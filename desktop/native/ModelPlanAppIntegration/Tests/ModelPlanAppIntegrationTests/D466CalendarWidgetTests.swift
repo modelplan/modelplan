@@ -270,8 +270,8 @@ final class D466CalendarWidgetTests: XCTestCase {
             kind: "reset_credit", confirmedAt: at("2026-11-26T00:29:00Z"), confirmedAtBasis: "firstSeen")
         let now = at("2026-11-26T09:11:00Z")
         let zh = EngineResetEventWording(english: false, calendar: utc), en = EngineResetEventWording(english: true, calendar: utc)
-        XCTAssertEqual(zh.title(event, now: now), "已确认 · 今天 00:29", "an absolute time, never \"09:11 前\"")
-        XCTAssertEqual(en.title(event, now: now), "Confirmed · Today 00:29")
+        XCTAssertEqual(zh.title(event, now: now), "00:29 收到确认", "an absolute time, never \"09:11 前\"")
+        XCTAssertEqual(en.title(event, now: now), "Confirmation received 00:29")
         XCTAssertEqual(zh.bankedConfirmedDetail(event, now: now), "今天 00:29 发放，你多了 1 次重置，已在储备里")
         XCTAssertEqual(en.bankedConfirmedDetail(event, now: now), "Issued today 00:29: +1 reset, now in Reserve")
         XCTAssertFalse(event.restartedReading(in: try restartedAccount(after: event), at: now), "a banked reset is never a window reset")
@@ -300,10 +300,12 @@ final class D466CalendarWidgetTests: XCTestCase {
         let facts = [DockNextFact(kind: .fiveHourReset, at: at("2026-11-26T21:04:00Z")),
                      DockNextFact(kind: .weeklyReset, at: at("2026-12-02T05:42:00Z"))]
         let peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
-        let zh = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(zh, ["接下来 · 现在闲时", "21:04 5 小时额度重置", "22:00–02:00 高峰"])
-        let en = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: true, calendar: utc).map(\.value)
-        XCTAssertEqual(en, ["Next · Off-peak now", "21:04 5-hour reset", "22:00–02:00 Peak"])
+        let zh = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: false, calendar: utc)
+        XCTAssertEqual(zh.map(\.value), ["接下来 · 闲时", "21:04 5小时额度重置", "22:00 进入高峰 · 持续 4h"])
+        XCTAssertEqual(zh.map(\.showsNoticeInk), [false, false, true])
+        let en = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: true, calendar: utc)
+        XCTAssertEqual(en.map(\.value), ["Next · Off-peak", "21:04 5h reset", "22:00 Peak starts · lasts 4h"])
+        XCTAssertEqual(en.map(\.showsNoticeInk), [false, false, true])
     }
 
     func testNextBlockInPeakAndRunOutAndTomorrow() {
@@ -312,9 +314,9 @@ final class D466CalendarWidgetTests: XCTestCase {
                      DockNextFact(kind: .fiveHourReset, at: at("2026-11-27T05:00:00Z"))]
         let peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
         let zh = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(zh, ["接下来 · 高峰中 · 02:00 结束", "明天 01:30 预计用完", "明天 05:00 5 小时额度重置"])
+        XCTAssertEqual(zh, ["接下来 · 高峰中 · 02:00 结束", "明天 01:30 预计用完", "明天 05:00 5小时额度重置"])
         let en = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: true, calendar: utc).map(\.value)
-        XCTAssertEqual(en, ["Next · In peak · ends 02:00", "Tomorrow 01:30 est. run-out", "Tomorrow 05:00 5-hour reset"])
+        XCTAssertEqual(en, ["Next · In peak · ends 02:00", "Tomorrow 01:30 est. run-out", "Tomorrow 05:00 5h reset"])
     }
 
     /// D514: the calendar (接下来) says a run-out in its clock-time form, "明天 09:00 预计用完", in the one run-out red, and
@@ -339,9 +341,9 @@ final class D466CalendarWidgetTests: XCTestCase {
                      DockNextFact(kind: .monthlyReset, at: at("2026-12-20T00:00:00Z")),
                      DockNextFact(kind: .fiveHourReset, at: at("2026-11-28T05:00:00Z"))]
         let zh = DockNextBlock.rows(facts: facts, peaks: [], hasPeakRules: false, now: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(zh, ["接下来 24 小时没有重置，也没有高峰", "之后 周六 05:00 5 小时额度重置", "之后 周三 05:42 每周额度重置"])
+        XCTAssertEqual(zh, ["接下来 24 小时没有重置，也没有高峰", "之后 周六 05:00 5小时额度重置", "之后 周三 05:42 每周额度重置"])
         let en = DockNextBlock.rows(facts: facts, peaks: [], hasPeakRules: false, now: now, english: true, calendar: utc).map(\.value)
-        XCTAssertEqual(en, ["No resets or peaks in the next 24 h", "Later Sat 05:00 5-hour reset", "Later Wed 05:42 weekly reset"])
+        XCTAssertEqual(en, ["No resets or peaks in the next 24 h", "Later Sat 05:00 5h reset", "Later Wed 05:42 weekly reset"])
         // Master spec §3.2: in an alert state the footer sentence already says it, so the block is left out.
         XCTAssertTrue(DockNextBlock.rows(facts: facts, peaks: [], hasPeakRules: false, now: now, english: false, inAlert: true, calendar: utc).isEmpty)
     }
@@ -354,7 +356,7 @@ final class D466CalendarWidgetTests: XCTestCase {
                      DockNextFact(kind: .weeklyReset, at: at("2026-11-26T23:00:00Z")),
                      DockNextFact(kind: .monthlyReset, at: at("2026-11-27T01:00:00Z"))]
         let zh = DockNextBlock.rows(facts: facts, peaks: [], hasPeakRules: false, now: now, english: false, inAlert: true, calendar: utc).map(\.value)
-        XCTAssertEqual(zh, ["接下来", "21:00 5 小时额度重置", "22:00 预计用完", "23:00 每周额度重置"])
+        XCTAssertEqual(zh, ["接下来", "21:00 5小时额度重置", "22:00 预计用完", "23:00 每周额度重置"])
     }
 
     /// macrev2-1289-6 (§3.2, approved): a normal card with no known reset, run-out or peak rule still says
@@ -380,7 +382,7 @@ final class D466CalendarWidgetTests: XCTestCase {
         row.peaks = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
         row.hasPeakRules = true
         let values = row.cardNextRows(at: now, english: false, calendar: utc).map(\.value)
-        XCTAssertEqual(values, ["接下来 · 现在闲时", "21:04 5 小时额度重置", "22:00–02:00 高峰"])
+        XCTAssertEqual(values, ["接下来 · 闲时", "21:04 5小时额度重置", "22:00 进入高峰 · 持续 4h"])
         XCTAssertTrue(row.cardNextRows(at: now, english: false, calendar: utc).allSatisfy { $0.kind == .event })
     }
 
@@ -441,6 +443,72 @@ final class D466CalendarWidgetTests: XCTestCase {
         // A refresh of the content (the clock ticking) re-answers the page.
         provider.onNewsTick?()
         withExtendedLifetime(bridge) {}
+    }
+
+    // MARK: b8-owner-65: one AIhot post, a done reset and the next one
+
+    /// The two Codex events the CLI projects from the publication of 2026-12-02 (AIhot post 2127987172976529572 confirms the
+    /// reset of 12-02 08:00 +08:00 and announces the next one "before 12-03 16:00 +08:00"), as the app decodes them.
+    private func b8Owner65Events() -> (done: EngineResetEvent, next: EngineResetEvent) {
+        let confirmedAt = at("2026-12-02T04:44:12Z"), deadline = at("2026-12-03T08:00:00Z")
+        let done = EngineResetEvent(id: "reset-2127647342405054646-1-1", rowID: "codex", provider: "openai", status: "confirmed",
+            publishedAt: at("2026-12-01T06:13:50Z"), expiresAt: confirmedAt.addingTimeInterval(86400), planIDs: nil,
+            confirms: "reset-2127647342405054646-1-1", confirmedAt: confirmedAt, confirmedAtBasis: "published")
+        let next = EngineResetEvent(id: "reset-2127987172976529572-2-1", rowID: "codex", provider: "openai", status: "announced",
+            publishedAt: confirmedAt, expiresAt: deadline.addingTimeInterval(86400), planIDs: nil, confirms: nil,
+            scheduledFrom: deadline, scheduledThrough: deadline, schedulePrecision: "deadline")
+        return (done, next)
+    }
+
+    /// The owner's card at 16:30 +08:00 said "接下来 24 小时没有重置，也没有高峰" although the announced reset was 23.5 h away:
+    /// 接下来 only knew the window resets. The announced reset is a timed fact there, whether or not it is still news.
+    func testB8Owner65NextBlockShowsTheAnnouncedOfficialReset() throws {
+        var shanghai = Calendar(identifier: .gregorian); shanghai.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let now = at("2026-12-02T08:30:13Z")
+        let (done, next) = b8Owner65Events()
+        XCTAssertNil(done.scheduledResetFact, "the done reset is not ahead")
+        let fact = try XCTUnwrap(next.scheduledResetFact)
+        XCTAssertEqual(fact, DockNextFact(kind: .officialReset, at: at("2026-12-03T08:00:00Z"), byDeadline: true))
+        var input = DockInstrumentInput(id: "member", name: "Codex", windows: [
+            .init(id: "week", period: .week, label: "Weekly", remainingPercent: 68, resetsAt: at("2026-12-09T05:00:00Z"), durationSeconds: 604800)])
+        input.dataState = .fresh
+        var row = DockContentRow(input: input, reason: "", nextStep: "")
+        row.officialResets = [done, next].compactMap(\.scheduledResetFact)
+        XCTAssertEqual(row.cardNextRows(at: now, english: false, calendar: shanghai).map(\.value),
+                       ["接下来", "明天 16:00 前 官方额度重置 · 已公告"])
+        XCTAssertEqual(row.cardNextRows(at: now, english: true, calendar: shanghai).map(\.value),
+                       ["Next", "By Tomorrow 16:00 official reset · announced"])
+        // Past its time it leaves 接下来 (the calendar keeps the marker until it is confirmed).
+        XCTAssertEqual(row.cardNextRows(at: at("2026-12-03T08:01:00Z"), english: false, calendar: shanghai).first?.value,
+                       "接下来 24 小时没有重置，也没有高峰")
+    }
+
+    /// The announcement's first clock was spent (the cockpit calendar drew it: a look, 30 min). In the 24 h before its
+    /// scheduled time it is news again under its own clock id, `<id>~due`, which the cockpit derives the same way.
+    @MainActor func testB8Owner65AnnouncedResetIsNewsAgainInTheDayBeforeIt() {
+        let (done, next) = b8Owner65Events()
+        let store = DockNewsClockStore()
+        let seenAt = at("2026-12-02T05:10:00Z"), due = at("2026-12-02T08:00:00Z")
+        XCTAssertEqual(next.newsIdentity(at: seenAt).id, next.id)
+        store.look([DockNewsClock.key(eventID: next.id, status: "announced")], at: seenAt)
+        var items = CockpitNewsBridge.items(events: [done, next], clock: store, now: due.addingTimeInterval(-60))
+        XCTAssertEqual(items.first { $0.status == .announced }?.id, next.id)
+        XCTAssertNil(items.first { $0.status == .announced }?.until, "retired 30 min after the look")
+        let now = at("2026-12-02T08:30:13Z")
+        let identity = next.newsIdentity(at: now)
+        XCTAssertEqual(identity.id, next.id + DockNewsClock.dueSuffix)
+        XCTAssertEqual(identity.anchor, due)
+        items = CockpitNewsBridge.items(events: [done, next], clock: store, now: now)
+        XCTAssertEqual(items.first { $0.status == .announced }?.id, next.id + "~due")
+        XCTAssertEqual(items.first { $0.status == .announced }?.until, at("2026-12-03T08:00:00Z"), "news until its time at the latest")
+        var reset = DockResetSignal(id: next.id, status: .announced, announcedAt: next.publishedAt, scheduledThrough: next.expiresAt, expiresAt: next.expiresAt)
+        reset.newsID = identity.id
+        XCTAssertNotNil(DockNoticeProjection.selected(for: signal(reset), at: now), "the hollow blue dot is back")
+        XCTAssertEqual(reset.newsKey, DockNewsClock.key(eventID: next.id + "~due", status: "announced"), "a card look retires the due clock")
+        // A confirmation keeps its own clock; an announcement published inside the lead has no second phase.
+        XCTAssertEqual(done.newsIdentity(at: now).id, done.id)
+        XCTAssertEqual(DockNewsClock.identity(eventID: "late", status: "announced", publishedAt: at("2026-12-02T10:00:00Z"),
+                                              scheduledThrough: at("2026-12-03T08:00:00Z"), at: at("2026-12-02T11:00:00Z")).id, "late")
     }
 
     // MARK: Calendar is a fixed tab, not a plugin

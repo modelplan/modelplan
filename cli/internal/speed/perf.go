@@ -50,13 +50,14 @@ type PerfLedger struct {
 
 	admission    consent.Admission
 	project      func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
-	codexNames   map[string]string                                      // while observing: Codex thread names read this run
+	codexNames   map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
 	titles       bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription string                                                 // while observing: the harness account's reference
 	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
 	usageCover   *usageCoverage                                         // with UsageRows: which rows accounting replaces (accounting.go)
 	// accountedUsage: UsageRows without the live records that overlap kept timing rows.
 	accountedUsage []PerfRow
+	zsplit         bool // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -167,7 +168,7 @@ func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache,
 func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	b, err := os.ReadFile(PerfPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return PerfLedger{SchemaVersion: 1}, true
+		return PerfLedger{SchemaVersion: LedgerSchema}, true
 	}
 	if err == nil {
 		idlework.Open()
@@ -177,8 +178,14 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 		return PerfLedger{}, false
 	}
 	idlework.Decode()
-	if json.Unmarshal(b, &l) != nil || l.SchemaVersion != 1 || l.Since.IsZero() {
-		return PerfLedger{}, false
+	if json.Unmarshal(b, &l) != nil || (l.SchemaVersion != 1 && l.SchemaVersion != LedgerSchema) || l.Since.IsZero() {
+		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
+	}
+	if l.SchemaVersion == 1 {
+		// The one migration of a v1 ledger: the non-idempotent ZCode split runs here and only here. The next write
+		// stamps schema 2, which a v1-only build refuses to write, so it can never append unsplit rows to a split ledger.
+		l.splitZCodeV1()
+		l.SchemaVersion, l.zsplit = LedgerSchema, true // readers see it at once; the next write keeps it
 	}
 	return l, true
 }
@@ -224,13 +231,18 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 			l.Live[i].ProjectLabel, changed = "", true
 		}
 	}
-	if !f(&l) && !created && !changed && !oversize {
+	if !f(&l) && !created && !changed && !oversize && !l.zsplit {
 		return nil
 	}
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
 	if b == nil {
-		return nil // nothing fits under the load limit: keep the old file rather than write one the loader would refuse
+		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
+		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
+		if l.zsplit {
+			return observeLong(cache, now, l.Since, roll)
+		}
+		return nil
 	}
 	if err := write(PerfPath(cache), b); err != nil {
 		return err
@@ -323,7 +335,7 @@ func (l *PerfLedger) reattribute(path, source string, fresh parser, now time.Tim
 		}
 		np := t.np
 		if np.Title == "" && source == "codex" && np.Thread != "" {
-			np.Title = l.codexTitle(np.Thread)
+			np.Title = l.codexLabels(np.Thread).name
 		}
 		for _, s := range stale {
 			l.attribute(s, key, source, t.cwd, np, s.GrantEpoch)
@@ -381,16 +393,17 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
-	// The tool's own title is known before the project, so the guard against a label that is the thread's own name
-	// sees it (macrevb-1299-7). It is read for that guard whatever the labels switch says and kept only while
-	// labels are on.
+	// The project label guard uses the tool's actual thread name regardless of display settings.
+	// An opt-in first-message title is for display only.
 	np := t.np
+	title := np.Title
 	if np.Title == "" && source == "codex" && np.Thread != "" {
-		np.Title = l.codexTitle(np.Thread)
+		labels := l.codexLabels(np.Thread)
+		np.Title, title = labels.name, labels.title
 	}
 	l.attribute(s, key, source, t.cwd, np, epoch)
 	if l.titles {
-		if title := cleanTitle(np.Title); title != "" {
+		if title := cleanTitle(title); title != "" {
 			s.Title = title
 		}
 	}
@@ -623,6 +636,11 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 	}
 }
 
+// LedgerSchema is the schema of perf.json and daily-long.json. 1 was written before the ZCode cache split and the source-row
+// reconciliation, which are not idempotent: a build that only knows 1 refuses to read or write 2, so it cannot mix
+// unsplit rows into a ledger that already was migrated. A v1 file is migrated once, on load, and written as 2.
+const LedgerSchema = 2
+
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
 const projectRule = 2
 
@@ -655,8 +673,7 @@ func (d SessionDay) CompleteTotal() (int64, bool) {
 // maxTitle: the longest session title kept, in characters.
 const maxTitle = 96
 
-// cleanTitle: a tool's session title on one line, bounded. It is the tool's own generated or user-set title,
-// never conversation content.
+// cleanTitle puts an authorized session title on one line and bounds its display length.
 func cleanTitle(t string) string {
 	t = strings.Join(strings.Fields(t), " ")
 	if r := []rune(t); len(r) > maxTitle {

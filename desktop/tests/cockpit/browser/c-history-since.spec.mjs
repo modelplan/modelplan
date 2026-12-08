@@ -34,13 +34,13 @@ const label=page=>page.locator('.ov-top .lbl').first().textContent();
 test('D63 a record shorter than 30 days labels the 30-day total with its start',async({page})=>{
  await open(page,fixture().data);
  await to30(page);
- expect(await label(page)).toBe('since 10-26');await expect(page.locator('.ov-top .ov-total')).toHaveText('1k');
+ expect(await label(page)).toBe('Since 10-26');await expect(page.locator('.ov-top .ov-total')).toHaveText('1k');
 });
 test('D63 imported history that starts earlier moves the start to the earliest day of either source',async({page})=>{
  const {data}=fixture({dailyFrom:localDay(14)});data.history.daily.push({at:localDay(14),source:'codex',origin:'import',observedOutputTokens:500});
  await open(page,data);
  await to30(page);
- expect(await label(page)).toBe('since 10-21');
+ expect(await label(page)).toBe('Since 10-21');
 });
 test('D63 the Chinese label says where the record starts',async({page})=>{
  await open(page,fixture().data,'zh-CN');
@@ -55,12 +55,12 @@ for(const back of [29,40])test(`D63 a record of ${back+1} days keeps the plain 3
 test('D63 the Subscription usage block names a record shorter than its window',async({page})=>{
  await open(page,fixture({dailyFrom:localDay(2)}).data);
  await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();
- await expect(page.locator('.sp-stats .stat-h')).toHaveText('7-day usage · Linked tools · Recorded since Nov 2');
+ await expect(page.locator('.sp-stats .stat-h')).toHaveText('7d usage · Linked tools · Recorded since Nov 2');
 });
 test('D63 a full week of record keeps the plain 7-day heading',async({page})=>{
  await open(page,fixture({dailyFrom:localDay(6)}).data);
  await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();
- await expect(page.locator('.sp-stats .stat-h')).toHaveText('7-day usage · Linked tools');
+ await expect(page.locator('.sp-stats .stat-h')).toHaveText('7d usage · Linked tools');
 });
 test('D63 a calendar-invalid first day is not shown as a shifted date',async({page})=>{
  await open(page,fixture({dailyFrom:'2026-02-30'}).data);

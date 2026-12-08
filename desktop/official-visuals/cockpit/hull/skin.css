@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0 */
 /* Copyright (c) 2026 ModelPlan. Owner window pack (2026-11-26), night only. */
+/* D604: two colourways. Deep graphite is the default and uses the plain rules below. The original side-frame grey is
+   selected by Settings > Appearance and arrives as html[data-skin="grey"]; its rules are at the end of this file and
+   point at the files under /assets/hull/grey/ (the pack's own bytes). */
 /* Load after the bundled night cockpit styles. */
-:root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown {
-  background-image: url("/assets/hull/cap-slab.svg");
-  filter: none;
-}
 :root[data-theme="night"] #cockpit .mp-title-edge {
   position: absolute;
   inset: 0 0 auto;
@@ -15,9 +14,42 @@
 
 :root[data-theme="night"] #cockpit[data-shell="closed"] .mp-title-edge { display: none; }
 
-/* Closed cap, hairline under the rim (owner test build 6): moving the art up 1 px (hull.css) left its last painted row on the
-   walls' top edge (30 px), so at a fractional page zoom (the native Auto fit) both edges were half covered and the desktop
-   showed through as a light line between the cap and the title bar. The cap box (17 px) already reaches 1 px under the
-   walls; a second layer paints that last box row in the art's own bottom colour so the cap overlaps the joint again. The
-   walls are painted over it, so nothing new is visible at whole scales. */
-:root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown{background-image:url("/assets/hull/cap-slab.svg"),linear-gradient(#1b1b1a,#1b1b1a);background-size:620px 17px,620px 1px;background-position:center -1px,center 16px;background-repeat:no-repeat}
+/* Keep the slab's measured box and rack inset. */
+:root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown {
+  background-position: center -1px;
+  filter: none;
+}
+
+/* Fill the joint behind the last two rows of cap art and the first three rows of wall. */
+:root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown::before {
+  content: "";
+  position: absolute;
+  inset: 14px 0 -2px;
+  z-index: -1;
+  background: #1b1b1a;
+}
+
+/* ---- D604: original side-frame grey (owner window pack 2026-11-26, 原侧框灰) ---- */
+/* Open: the aft plate and the wall tile; the plate's own wall mask follows the grey tile. */
+:root[data-theme="night"][data-skin="grey"]{
+  --hull-aft:image-set(url("/assets/hull/grey/aft-890-1x.png") 1x,url("/assets/hull/grey/aft-890-2x.png") 2x);
+  --hull-wall:image-set(url("/assets/hull/grey/lower-skin-890-1x.png") 1x,url("/assets/hull/grey/lower-skin-890-2x.png") 2x);
+}
+:root[data-theme="night"][data-skin="grey"] #cockpit{--hull-lower-skin-mask:url("/assets/hull/grey/lower-skin-890-1x.png")}
+@media(min-resolution:2dppx){
+:root[data-theme="night"][data-skin="grey"] #cockpit{--hull-lower-skin-mask:url("/assets/hull/grey/lower-skin-890-2x.png")}
+}
+/* Closed: the aft plate and the cap slab. */
+:root[data-theme="night"][data-skin="grey"] #cockpit[data-shell="closed"]{
+  --hull-aft:image-set(url("/assets/hull/grey/aft-closed-1x.png") 1x,url("/assets/hull/grey/aft-closed-2x.png") 2x);
+  --hull-cap:url("/assets/hull/grey/cap-slab.svg");
+}
+:root[data-theme="night"][data-skin="grey"] #cockpit[data-shell="closed"] .ck-shell .hull-crown{background-image:url("/assets/hull/grey/cap-slab.svg")}
+/* The seam backing keeps graphite's tone ratio to the plate (24,27,29 -> 36,39,42, about 1.5x): #1b1b1a -> #282827. */
+:root[data-theme="night"][data-skin="grey"] #cockpit[data-shell="closed"] .ck-shell .hull-crown::before{background:#282827}
+/* The header plate's top lip. */
+:root[data-theme="night"][data-skin="grey"] #cockpit .mp-title-edge{background-image:image-set(url("/assets/hull/grey/title-edge-1x.png") 1x,url("/assets/hull/grey/title-edge-2x.png") 2x)}
+/* The 890 canopy frame (cockpit.css paints the 2x raster at every density); the other canopy layers are shared. */
+:root[data-skin="grey"] .ck-portrow::before{background-image:url("/assets/hull/grey/canopy-890-2x.png")}
+/* The open-window switch keeps the app's earlier art in grey; graphite uses the pack's own. */
+:root[data-skin="grey"] .ck-head .shutter-slider::before{background-image:url("/assets/porthole-switch-open-grey@3x.png")}

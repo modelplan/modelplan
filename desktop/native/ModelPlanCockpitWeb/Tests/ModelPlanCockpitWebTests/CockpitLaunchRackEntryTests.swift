@@ -26,18 +26,24 @@ import XCTest
   }
   /// `notch`: nil keeps the visible status item; `.some(edge)` hides it (the app's anchor is nil) on a display whose notch
   /// ends at `edge` (nil edge: no notch), D378.
-  private func make(reduceMotion: Bool = false, hiddenItemNotch notch: CGFloat?? = nil) throws -> Fixture {
+  private func make(reduceMotion: Bool = false, hiddenItemNotch notch: CGFloat?? = nil,
+                    statusWidth: @escaping @MainActor () -> CGFloat = { 28 }) throws -> Fixture {
     _ = NSApplication.shared
     guard let screen = NSScreen.main else { throw XCTSkip("needs a display") }
     let usable = screen.visibleFrame
     // A status item's frame in the menu bar, left of centre so the cockpit has room on both sides.
-    var icon = CGRect(x: (usable.minX + usable.width * 0.4).rounded(), y: usable.maxY, width: 28, height: max(1, screen.frame.maxY - usable.maxY))
+    var icon = CGRect(x: (usable.minX + usable.width * 0.4).rounded(), y: usable.maxY, width: statusWidth(), height: max(1, screen.frame.maxY - usable.maxY))
     let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
     let session = CockpitShellSession()
     let visible = notch == nil, shown = icon
     let page = CockpitWindowController(bundle: try bundle(), context: context,
       appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion), shellSession: session,
-      anchor: { visible ? shown : nil })
+      anchor: {
+        guard visible else { return nil }
+        var frame = shown
+        frame.size.width = statusWidth()
+        return frame
+      })
     if let notch {
       let display = CockpitScreen(frame: screen.frame, visibleFrame: usable, notchRightEdge: notch)
       page.screens = { [display] }
@@ -106,7 +112,7 @@ import XCTest
     XCTAssertEqual(failures, [])
   }
 
-  /// D430/D439/D446/D447 normal entry: the icon open slides the one-piece boom down with its clamp open; once the cockpit
+  /// D430/D439/D446/D538 normal entry: the icon open slides the one-piece boom down with its clamp open; once the cockpit
   /// is home the clamp closes on the lug (drawn only while attached), then nothing redraws at rest. The strip key's
   /// detach opens the clamp and the lug goes with the cockpit.
   func testIconOpenClosesTheClampOnTheLugAndDetachOpensIt() async throws {
@@ -126,8 +132,7 @@ import XCTest
     XCTAssertNotNil(pose.lug, "the lug is on the canopy while attached")
     XCTAssertEqual(fixture.page.verificationBoom.clampTarget, 1)
     let panel = try XCTUnwrap(fixture.page.verificationRack.panel)
-    XCTAssertEqual(panel.width, CockpitLaunchRack.statusWidths.width, "the boom is the widest status width seen")
-    XCTAssertGreaterThanOrEqual(CockpitLaunchRack.statusWidths.widest, fixture.icon.width)
+    XCTAssertEqual(panel.width, CockpitDockingBoom.visibleWidth)
     var redraws = 0
     fixture.page.verificationRackDrawn = { redraws += 1 }
     try await wait(250)
@@ -329,8 +334,28 @@ import XCTest
     XCTAssertEqual(failures, [])
   }
 
+  func testD538StatusTextChangesKeepTheVisibleRackAtThirtyPoints() async throws {
+    var statusWidth: CGFloat = 52
+    let fixture = try make(reduceMotion: true, statusWidth: { statusWidth })
+    defer { fixture.page.discard() }
+    let window = try open(fixture)
+    try await until("the attached entrance is settled") { self.settledAtHome(fixture, window) }
+    XCTAssertEqual(try XCTUnwrap(fixture.page.verificationRack.panel).width, 30)
+
+    // A resize re-reads the status-item frame and redraws the real rack.
+    for (width, size) in [(CGFloat(60), CockpitSize.percent80), (45, .percent100), (28, .percent80)] {
+      statusWidth = width
+      fixture.page.updateAppearance(.init(theme: .night, locale: .en, profile: .full, reduceMotion: true, size: size))
+      let panel = try XCTUnwrap(fixture.page.verificationRack.panel)
+      let anchor = try XCTUnwrap(fixture.page.rackIcon())
+      XCTAssertEqual(anchor.width, width)
+      XCTAssertEqual(panel.width, 30)
+      XCTAssertEqual(panel.midX, anchor.midX, accuracy: 0.5)
+    }
+  }
+
   /// b7-owner-14 (owner 11-29): the boom had one width with the cockpit open and another closed. Through the real
-  /// controller: open from the icon (a 28 pt status item, narrower than the old closed clamp-only width), settle, close
+  /// controller: open from the icon, settle, close
   /// the shutter, settle: the rack's panel keeps its width and its place under the icon.
   func testB7Owner14TheBoomKeepsItsWidthAcrossAShutterToggle() async throws {
     let fixture = try make(reduceMotion: true)
@@ -338,7 +363,7 @@ import XCTest
     let window = try open(fixture)
     try await until("the attached entrance is settled") { self.settledAtHome(fixture, window) }
     let open = try XCTUnwrap(fixture.page.verificationRack.panel)
-    XCTAssertEqual(open.width, CockpitDockingBoom.drawnWidth(widest: CockpitLaunchRack.statusWidths.width))
+    XCTAssertEqual(open.width, CockpitDockingBoom.visibleWidth)
     fixture.page.toggleShutter()
     try await until("the shutter is closed and the rack still") {
       fixture.page.verificationLayout?.shutterClosed == true && !fixture.page.shutterMoving && !fixture.page.verificationRack.moving

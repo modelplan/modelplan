@@ -18,7 +18,7 @@ export const rowsTemplate = m => [m.rows.length ? `repeat(${m.rows.length},minma
 // B3 (owner 11-29): the numbers of the reserve line (reset count, credits, balance) use value ink; the words stay quiet.
 const NUM = /([$¥€]?\d[\d,.]*)/;
 export const numInk = text => String(text).split(NUM).map((p, i) => i % 2 ? `<b class="qrv-n">${esc(p)}</b>` : esc(p)).join('');
-const bar = c => `<span class="qmeter"><span class="qbar">${Array.from({length:10},(_,i)=>`<i${i<c.lit?' class="on"':''}></i>`).join('')}</span>${c.timeLit==null?'':`<span class="qtime" data-frac="${c.timeLeft}" aria-hidden="true">${Array.from({length:10},(_,i)=>`<i${i<c.timeLit?' class="on"':''}></i>`).join('')}</span>`}</span>`;
+const bar = c => `<span class="qmeter"><span class="qbar">${Array.from({length:10},(_,i)=>`<i${i<c.lit?' class="on"':''}></i>`).join('')}</span>${c.timeLit==null?'':`<span class="qtime" data-frac="${c.timeLeft}" aria-hidden="true">${Array.from({length:10},(_,i)=>`<i${i<c.timeLit?(i===c.timeLit-1?' class="on cur"':' class="on"'):''}></i>`).join('')}</span>`}</span>`;
 const paint = c => ` style="--qf:${fillColour(c.level)||'var(--lcd-muted)'};--qn:${numberColour(c.level)||'var(--lcd-ink)'}"`;
 // G3-109: an extra whose period has no copy (role "other") shows its name alone, never a raw key like extra.per.other.
 const extraName = c => c.name || t('eng.other');
@@ -51,7 +51,7 @@ function lines(col,c,m,row,lead,named){
   const age=col.state==='stale'&&col.ageMin!=null&&row===lead?ageText(col.ageMin):'';
   // CKP-ENG-26: an unknown reset time leaves line 1 empty (no "reset ?" in every cell); the hover still says it.
   const reset=c.resetIn==null?NONE:pick(t('eng.resetLine',{t:countdown(c.resetIn)}),t('eng.resetNarrow',{t:countdown(c.resetIn,{narrow:true})}));
-  const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.remaining===0?L(t('eng.usedUp'),t('eng.usedUp'),'crit')
+  const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.full?NONE:c.remaining===0?L(t('eng.usedUp'),t('eng.usedUp'),c.level==='none'?'':'crit')
     :c.runOutMin!=null?pick(t('eng.estLine',{t:countdown(c.runOutMin)}),t('eng.estNarrow',{t:countdown(c.runOutMin,{narrow:true})}),RUN_OUT_TONE)
     :c.plenty?pick(t('eng.plenty'),t('eng.plentyNarrow'),'plenty')
     :NONE;
@@ -72,9 +72,12 @@ const hoverTag = c => c.extra && has('extra.quota.'+c.period) ? t('extra.hover',
 function title(col,c,ui){return [col.name,hoverTag(c),c.value==null?t('eng.noReading'):t(ui.used?'eng.used':'eng.left',{v:Math.round(c.value)}),
   c.level==='low'?t('eng.lvLow'):c.level==='mid'?t('eng.lvMid'):'',c.runOutMin!=null?t('eng.runOut',{t:dhm(c.runOutMin)}):c.plenty?t('eng.plenty'):'',c.resetIn!=null?t('eng.resetIn',{t:dhm(c.resetIn)}):c.value!=null&&!col.grey?t('eng.resetUnknown'):'',
   c.lapsed||col.state==='error'?t('eng.unreadable'):'',(c.lapsed||col.grey)&&col.attemptAt!=null?t('eng.lastTry',{at:hm(col.attemptAt)}):''].filter(Boolean).join(' · ');}
+// D535: dots tooltip fact: "time elapsed X% · used Y% · at this pace …" (only with a known time position and reading).
+const paceFact=c=>c.timeLeft==null||c.remaining==null||c.lapsed?'':t('eng.hcPace',{e:Math.round((1-c.timeLeft)*100),u:Math.round(100-c.remaining),p:c.runOutMin!=null?t('eng.paceRunOut',{t:dhm(c.runOutMin)}):t('eng.paceLasts')});
 function factsOf(col,c,ui){return [c.value==null?t('eng.noReading'):t(ui.used?'eng.used':'eng.left',{v:Math.round(c.value)}),
   c.level==='low'?t('eng.lvLow'):c.level==='mid'?t('eng.lvMid'):'',c.resetIn!=null?t('eng.resetIn',{t:dhm(c.resetIn)}):c.value!=null&&!col.grey?t('eng.resetUnknown'):'',
   c.runOutMin!=null?t('eng.runOut',{t:dhm(c.runOutMin)}):c.plenty?t('eng.plenty'):'',
+  paceFact(c),
   c.lapsed||col.state==='error'?t('eng.unreadable'):'',(c.lapsed||col.grey)&&col.attemptAt!=null?t('eng.lastTry',{at:hm(col.attemptAt)}):''].filter(Boolean);}
 const readBasis=(col,c)=>[c.runOutMin!=null?t('eng.hcEstimate'):'',col.ageMin!=null?t('eng.hcRead',{a:ageText(col.ageMin)}):''].filter(Boolean).join(' · ');
 const qtxt=(l,n)=>`<em class="qtxt ql${n}${l.cls?' '+l.cls:''}" data-full="${esc(l.full)}" data-short="${esc(l.short)}">${esc(l.full)}</em>`;
@@ -116,8 +119,12 @@ function today(col,m){
  const range=m.range||'today';
  const cost=approxCost(col.cost);
  const parts=(col.shared?`<span class="qtokens shared">—</span>`:col.today==null?'':`<span class="qtokens">${tok(col.today)}</span>`)+(cost?`<span class="qcost" title="${esc(t('eng.costHint'))}" aria-label="${esc(cost+' · '+t('eng.costHint'))}">${esc(cost)}</span>`:'')+(col.speed==null?'':`<span class="qaverage" aria-label="${esc(t('eng.averageAria',{n:col.speed}))}">${Math.round(col.speed)}<em> t/s</em></span>`);
- const h=todayHover(col,m),hc=h?` tabindex="0" ${hcAttrs(`range:${col.id}`,h.title,h.facts,h.basis)}`:col.quotaOnly&&!col.noUsage?` tabindex="0" ${hcAttrs(`range:${col.id}`,t('eng.quotaOnlyAria'),[],'')}`:` aria-label="${esc(t(range==='today'?'eng.todayBasis':'eng.rangeBasis'))}"`;
- return `<div class="qrow qrow-t"${hc}>${parts||(col.noUsage?`<span class="qq">${t('eng.noUsage',{r:t('eng.noUsageRange'+cap(range))})}</span>`:col.quotaOnly?`<span class="qq">${t('eng.quotaOnly')}</span><span class="qq-why">${t('eng.quotaOnlyWhy')}</span><span class="qq-go">${t('eng.quotaOnlyGo')}</span>`:'')}</div>`;}
+ if(!parts&&col.quotaOnly&&!col.noUsage){
+  const hc=hcAttrs(`range:${col.id}`,t('eng.quotaOnlyAria'),[]);
+  return `<button type="button" class="qrow qrow-t" tabindex="0" ${hc}><span class="qq">${t('eng.quotaOnly')}</span><span class="qq-why">${t('eng.quotaOnlyWhy')}</span><span class="qq-go">${t('eng.quotaOnlyGo')}</span></button>`;
+ }
+ const h=todayHover(col,m),hc=h?` tabindex="0" ${hcAttrs(`range:${col.id}`,h.title,h.facts,h.basis)}`:` aria-label="${esc(t(range==='today'?'eng.todayBasis':'eng.rangeBasis'))}"`;
+ return `<div class="qrow qrow-t"${hc}>${parts||(col.noUsage?`<span class="qq">${t('eng.noUsage',{r:t('eng.noUsageRange'+cap(range))})}</span>`:'')}</div>`;}
 // Within 48 h an expiry reads in whole hours ("40h"), under an hour in minutes.
 const expiryLeft = m => m < 60 ? `${Math.max(1,Math.round(m))}m` : `${Math.round(m/60)}h`;
 function reserve(col,m,ui){
@@ -203,7 +210,8 @@ export function engineView(m,{changed=new Set(),lang='zh-CN',now=Date.now()}={})
  // CKP-ENG-56 / D95: one add affordance in the first empty bay; paged bays stay blank (CKP-ENG-03).
  const empty=Array.from({length:n-m.cols.length},(_,i)=>emptyColumn(m,m.cols.length+i,addLabel,i===0&&m.pages<2)).join('');
  const emptyKeys=Array.from({length:n-m.cols.length},()=>emptyKey(addLabel)).join('');
- const labels=m.empty?'':m.rows.map(r=>`<span class="lb lb-${r}">${t(r==='other'?otherHeading(m):LABEL[m.rowPeriods[r]]||'eng.other')}</span>`).join('')+`<span class="lb lb-t" aria-label="${esc(t((m.range||'today')==='today'?'eng.todayBasis':'eng.rangeBasis'))}">${t('eng.range'+cap(m.range||'today'))}</span>`+(m.reserve?`<span class="lb lb-r" tabindex="0" aria-label="${esc(t('eng.reserveHint'))}" data-tip="${esc(t('eng.reserveHint'))}">${t('eng.reserve')}</span>`:'');
+ const basis=`<i class="lb-basis" data-basis="${m.used?'used':'left'}">${t(m.used?'eng.headUsed':'eng.head')}</i>`;
+ const labels=m.empty?'':m.rows.map((r,i)=>`<span class="lb lb-${r}">${t(r==='other'?otherHeading(m):LABEL[m.rowPeriods[r]]||'eng.other')}${i===0?basis:''}</span>`).join('')+`<span class="lb lb-t" aria-label="${esc(t((m.range||'today')==='today'?'eng.todayBasis':'eng.rangeBasis'))}">${t('eng.range'+cap(m.range||'today'))}</span>`+(m.reserve?`<span class="lb lb-r" tabindex="0" aria-label="${esc(t('eng.reserveHint'))}" data-tip="${esc(t('eng.reserveHint'))}">${t('eng.reserve')}</span>`:'');
  const keys=`<div class="eng-krow${m.pages>1?' paged':''}"><button class="ek ek-all${m.scoped?'':' on'}" data-all data-mat="part" aria-pressed="${!m.scoped}" aria-label="${t('eng.allAria')}"><span>${t('eng.all')}</span><i class="bl" aria-hidden="true"></i></button>${pager(m)}<div class="eng-keys" style="--n:${n}">${m.cols.map(key).join('')}${emptyKeys}</div></div>`;
  return `${keys}<div class="eng-lcd cls-${m.cls}${m.rich?' few-rich':''}${m.reserve?' has-res':''}" data-mat="well" style="--n:${n};--rows:${rowsTemplate(m)}">${m.empty?`<p class="ec-empty">${t('eng.empty')}</p>`:`<div class="eng-labels">${labels}</div><div class="eng-cols">${m.cols.map(col=>column(col,m,ui,changed)).join('')}${empty}</div>`}</div>`;
 }

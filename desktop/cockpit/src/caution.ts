@@ -3,9 +3,7 @@
 // the blink conditions and the public-screen list.
 // - RED: a current window at or below the red line T (Settings threshold), which includes an exhausted window.
 //   "Credits being drawn" is red too, but no reader reports it yet, so it never appears here.
-// - AMBER: a quota forecast to run out before its reset while still above T (cockpitForecastV1). An engine
-//   that does not negotiate it creates no amber condition.
-//   WP-03: a forecast whose reset time is unknown is amber too ("预计 40m 后用完" with no reset part).
+// - AMBER (D539): at or below the warning threshold, or a run-out forecast before reset (or with no known reset).
 // - Public reset announcements/confirmations, lower-effort advice and banked resets expiring within 48 hours are
 //   list-only (blue); they never light the lamp. Credits being drawn and non-reset official notices have no producer
 //   field yet, so they are not listed.
@@ -16,8 +14,10 @@ import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
-import {currentWindow,runOutMinutes} from './prototype-data-adapter.js';
+import {withoutConfirmedAnnouncements} from './reset-events.js';
+import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
 import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,type Both} from '../study/rocket-r1/alert-sentence.js';
+import {quotaColour} from '../study/rocket-r1/quota-colour.js';
 import {tables} from '../study/rocket-r1/i18n.js';
 import {relativeMoment,dhm} from '../study/rocket-r1/mfd-pages/fmt.js';
 import '../study/rocket-r1/strings/common.js';
@@ -56,8 +56,7 @@ export interface CautionItem {
  readonly settings?:true;
  /** A grey row is either a retained (stale) reading or one that cannot be read at all (WP-12: only the latter merge). */
  readonly kind?:'stale'|'unreadable';
- /** G3-106: the reset moment of the window cycle an amber forecast caution belongs to. The forecast comes and goes with
-  *  the recent usage rate, so for amber only a new cycle (or a red escalation) is a recurrence, never a paused forecast. */
+ /** The reset moment of the window cycle. An amber forecast can pause within a cycle. */
  readonly cycle?:number;
 }
 /** A window with a real current reading, with what tells its cycles apart. */
@@ -71,7 +70,7 @@ const LADDER=['Low','Med','High','XHigh','Max'] as const;
 const ladderLevel=(v:unknown)=>{if(typeof v!=='string')return -1;const aliases:Readonly<Record<string,number>>={low:0,med:1,medium:1,high:2,xhigh:3,max:4};return aliases[v.toLowerCase()]??-1;};
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 
-export function cautionItems(data:WireCockpitData,now:number,redBelow:number):CautionItem[] {
+export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number):CautionItem[] {
  const lamp:{item:CautionItem;remaining:number;resetAt:number}[]=[],list:CautionItem[]=[],grey:CautionItem[]=[];
  const members=cockpitMembers(data),verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
  // CKP-MFD-55: available resets (banked resets with time left), joined only through a verified reference.
@@ -97,21 +96,25 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
    continue;
   }
   if(account.valueState==='none'){
-   const code=account.lastFailure?.code??null;
+   // b8-owner-61: a member with no value always says why; the row's reason stands in when the account has no failure.
+   const code=account.lastFailure?.code??row.reason.code??null;
    if(isUnreadable(code)){const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,settings:true,detail:openSettingsAction(),text:s.text,short:s.short});}
    continue;
   }
   const extra=available(key,unstable),detail=extra?{detail:resetsAvailable(extra.partial?null:extra.n)}:{};
   for(const w of account.windows){
    if(!currentWindow(account,w,now)||w.remainingPercent===null)continue;
+   if(w.remainingPercent<=0&&windowIsFull(data,row.id,account,w,now))continue;// D507: full at 100%, no used-up alert
    const resetAt=w.resetsAt?Date.parse(w.resetsAt):NaN,resetMinutes=Number.isFinite(resetAt)&&resetAt>now?(resetAt-now)/60000:null;
    const out=runOutMinutes(data,row.id,account,w,now,true);
    const s=alertSentence({kind:'quota',subscription:subscription(row),window:{en:w.label.en,zh:w.label.zh},remaining:w.remainingPercent,runOutMinutes:out,resetMinutes});
-   if(w.remainingPercent>redBelow){
-    if(out!==null)lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt,'forecast']),stable:JSON.stringify([key,w.id,'amber']),level:'amber',topic:'quota',who:subscription(row),member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
+   const severity=quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
+   if(severity==='normal'||severity==='none')continue;
+   if(severity==='warning'){
+    lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt,'amber']),stable:JSON.stringify([key,w.id,'amber']),level:'amber',topic:'quota',who:subscription(row),member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
     continue;
    }
-   lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt]),stable:JSON.stringify([key,w.id,'red']),level:'red',topic:'quota',who:subscription(row),member:key,text:s.text,short:s.short,...detail}});
+   lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt]),stable:JSON.stringify([key,w.id,'red']),level:'red',topic:'quota',who:subscription(row),member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
   }
  }
  // ALR-51 / CKP-MFD-56: the producer drops the Dock surface from a signed-out or unreadable tool row, so such a row is not
@@ -135,7 +138,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
  }
  // CKP-MFD-28 (study mfd-adapter.js resetAlert): an announced public reset is placed at its window's middle, to the
  // half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
- for(const e of data.details?.resetEvents??[]){
+ for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // D466 / DOCK-3.7-05: an announcement is listed for its news clock only (30 min after a look, 3 present hours, 24 h).
   if(!newsLive(e,data,now))continue;const m=members.find(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));if(!m)continue;// a plan-scoped announcement belongs to that plan's subscription only (CKP-MFD-56)
   const s=(lang:'en'|'zh-CN')=>lang==='en'?m.row.name.en:m.row.name.zh,id=JSON.stringify(['reset',e.id]),stable=id;
@@ -161,9 +164,11 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
  // D63: a declared plan's published peak-rate window (cockpitPeaksV1), from the same time-of-day windows the CLI's
  // advice reads. Blue and list-only; a peak already over is not listed. Unlike the reset-card loop above, unstable members
  // are not skipped: a peak window is publication data, not a personal reading that may be wrong.
+ const peakRows=new Set<string>();
  for(const peak of data.details?.peaks??[]){
   const m=members.find(x=>x.row.id===peak.rowId),start=Date.parse(peak.startsAt),end=peak.endsAt?Date.parse(peak.endsAt):NaN;
-  if(!m||!Number.isFinite(start)||(Number.isFinite(end)&&end<=now))continue;
+  if(!m||!Number.isFinite(start)||(Number.isFinite(end)&&end<=now)||start>now+24*60*60_000||peakRows.has(peak.rowId))continue;
+  peakRows.add(peak.rowId);
   const s=(lang:'en'|'zh-CN')=>lang==='en'?m.row.name.en:m.row.name.zh,id=JSON.stringify(['peak',peak.rowId,peak.startsAt]),stable=JSON.stringify(['peak',peak.rowId]);
   // A peak the producer did not confirm (a tool-read ZCode subscription, or a tentative window) says so, in the sentence and the tooltip.
   const tentative=peak.status!=='confirmed',tip=tentative?both('host.alPeakTip',()=>({})):undefined;
@@ -188,7 +193,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number):Ca
  }
  // D474 decision 3: a subscription never read on this Mac has no column, but its grey line still says why.
  for(const {key,row,account} of unseenMembers(data)){
-  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??null;if(!isUnreadable(code))continue;
+  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??row.reason.code??null;if(!isUnreadable(code))continue;
   const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});
   grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,settings:true,detail:openSettingsAction(),text:s.text,short:s.short});
  }

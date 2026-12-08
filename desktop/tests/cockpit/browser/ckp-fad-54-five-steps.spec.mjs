@@ -93,7 +93,7 @@ test('CKP-FAD-52 an unaliased long model name and a long usage line stay within 
  const long=card(page,'Future');
  await expect(long).toHaveCount(1);
  for(const line of await lines(long))expect([...line].length,line).toBeLessThanOrEqual(9);
- expect(await long.locator('.fd-strip').getAttribute('aria-label')).toBe('Future Research Model: Unlisted');
+ expect(await long.locator('.fd-strip').getAttribute('aria-label')).toBe('Future Research Model: Unlisted · Max');
  for(const ch of await page.locator('.fd-ch:not(.empty)').all())for(const line of await lines(ch))expect([...line].length,line).toBeLessThanOrEqual(9);
 });
 
@@ -109,7 +109,7 @@ test('CKP-FAD-55 the lamp reads every verified session: a running session at pos
  await expect(card(page,'Sol 6.1').locator('.fd-indicator')).toHaveAttribute('data-state','used');
 });
 
-for(const [locale,one,two,off] of [['zh-CN','1 个会话在跑','2 个会话在跑','没有会话在跑'],['en','1 session running','2 sessions running','no session running']])
+for(const [locale,one,two,off] of [['zh-CN','1 个会话运行中','2 个会话运行中','没有运行中的会话'],['en','1 session running','2 sessions running','no session running']])
 test('D467 (G3-164) the session row has no label, and each lamp is named and has a tooltip ('+locale+')',async({page})=>{
  await open(page,{locale,sol:[solSession(1,'high',null,'running')]});
  await expect(page.locator('.fd-scale .sc-led')).toHaveText('');
@@ -124,7 +124,7 @@ test('D467 (G3-164) the session row has no label, and each lamp is named and has
  await expect(card(page,'Sol 6.1').locator('.fd-indicator')).toHaveAttribute('title','Sol 6.1 · '+two);
 });
 
-for(const [locale,caption] of [['en','Lamp = a session is running'],['zh-CN','灯 = 有会话在跑']])
+for(const [locale,caption] of [['en','Lamp = a session is running'],['zh-CN','灯 = 有会话运行中']])
 test('D467 / CKP-STRIP-07 the Option help map names the lamp ('+locale+')',async({page})=>{
  await open(page,{locale,sol:[solSession(1,'high',null,'running')]});
  await page.keyboard.down('Alt');
@@ -298,10 +298,10 @@ test('G3-134 an unlisted model with a readable name gets a card: its name, "Unli
  const card3=card(page,'Sol 6.2');
  await expect(card3).toHaveCount(1);
  await expect(card3.locator('.fd-strip')).toHaveAttribute('data-card','unlisted');
- expect(await lines(card3)).toEqual(['Sol 6.2','Unlisted']);
+ expect(await lines(card3)).toEqual(['Sol 6.2','Unlisted','Max']);
  await expect(card3.locator('.fd-cap')).toBeHidden();
  await expect(card3.locator('.fd-indicator')).toHaveAttribute('data-state','used'); // its session is idle
- expect(await card3.locator('.fd-strip').getAttribute('aria-label')).toBe('Sol 6.2: Unlisted');
+ expect(await card3.locator('.fd-strip').getAttribute('aria-label')).toBe('Sol 6.2: Unlisted · Max');
  // macrevb-1052-5: no lever means no slider: out of the keyboard and accessibility trees, no out-of-range aria-valuenow.
  const slider=card3.locator('.fd-travel');
  await expect(slider).toBeHidden();await expect(slider).toHaveAttribute('tabindex','-1');await expect(slider).not.toHaveAttribute('role','slider');

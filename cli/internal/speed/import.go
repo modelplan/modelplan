@@ -80,6 +80,10 @@ type RetryFile struct {
 	Spans []Span `json:"spans"`
 }
 
+// importSources: the sources the history importer reads. ZCode's history is its database
+// (zcode.go); the others are log files.
+var importSources = []string{"claude-code", "codex", "zcode"}
+
 // RetryKey is the ledger's identity of an unreadable log.
 func RetryKey(path string) string {
 	h := sha256.Sum256([]byte(path))
@@ -135,6 +139,7 @@ func LoadImported(cache string) (l ImportLedger, ok bool) {
 	if l.Rows == nil {
 		l.Rows = []PerfRow{}
 	}
+	l.splitZCodeImported() // saved before the cache split: normalised on load, kept by the next write
 	return l, true
 }
 
@@ -217,7 +222,7 @@ func MarkOwedAttempt(cache string, sources []string, a consent.Admission, now ti
 // from before archived threads were read. A fresh profile owes nothing.
 func OwedSourcesAt(cache string, a consent.Admission, now time.Time) []string {
 	var owed []string
-	for _, source := range []string{"claude-code", "codex"} {
+	for _, source := range importSources {
 		if at, ok := owedAt(cache, a, source); ok && !now.Before(at) {
 			owed = append(owed, source)
 		}
@@ -230,7 +235,7 @@ func OwedSourcesAt(cache string, a consent.Admission, now time.Time) []string {
 func NextOwedAt(cache string, a consent.Admission, now time.Time) (time.Time, bool) {
 	var next time.Time
 	found := false
-	for _, source := range []string{"claude-code", "codex"} {
+	for _, source := range importSources {
 		if at, ok := owedAt(cache, a, source); ok {
 			if at.Before(now) {
 				at = now
@@ -292,7 +297,7 @@ func MarkOwedCancelled(cache string, a consent.Admission) error {
 		return errors.New("imported history unreadable; left as it is")
 	}
 	changed := false
-	for _, source := range []string{"claude-code", "codex"} {
+	for _, source := range importSources {
 		// Only a recorded allow is marked: an undecided default-on scope was never read
 		// automatically, and its later first allow must not be blocked (macrevd-967-6).
 		if mark := recordedMark(a, source); mark != nil {
@@ -347,7 +352,10 @@ type ImportOptions struct {
 	Days   int // 0 = ImportDefaultDays; capped at ImportMaxDays
 	Claude *ImportRoot
 	Codex  *ImportRoot
-	Now    time.Time
+	// ZCode: Dir is ZCode's database file (ZCodeDB). Its model_usage table keeps every request, so
+	// the days before the live ledger started are imported from it (nil: no consent, not read).
+	ZCode *ImportRoot
+	Now   time.Time
 	// Auto marks the run as the first-run import.
 	Auto bool
 	// Admission: the consent in force; nil reads the current one. A source without its history
@@ -396,6 +404,7 @@ type importJob struct {
 	dirs        []string // under the root
 	// reread: the source's older span is replaced, rows included, by this run's (glm-967-2).
 	reread bool
+	db     bool   // the source is a database file (root.Dir), not a folder of logs
 	prefix string // file name prefix, "" for any
 	newP   func() parser
 	parser string
@@ -411,6 +420,9 @@ type importJob struct {
 	epoch     *GrantEpoch
 	live      func() consent.Admission
 	withdrawn bool
+	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
+	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
+	unreadable bool
 	// cleared: the source's clear boundary (cleared.go) when the run started; nothing before it
 	// is read, and a clear during the run withdraws the source as a grant change does.
 	cleared time.Time
@@ -449,6 +461,9 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		{source: "claude-code", root: o.Claude, dirs: []string{"projects"}, newP: func() parser { return newClaude(now) }, parser: ParserClaude},
 		// G3-112: Codex moves archived threads to archived_sessions; their turns are history too.
 		{source: "codex", root: o.Codex, dirs: CodexImportDirs, prefix: "rollout-", newP: func() parser { return newCodex() }, parser: ParserCodex},
+	}
+	if o.ZCode != nil {
+		jobs = append(jobs, &importJob{source: "zcode", root: o.ZCode, parser: ParserZCode, db: true})
 	}
 	if Off() {
 		for _, j := range jobs {
@@ -506,13 +521,15 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	// One pass per source: files that may hold turns of a missing range.
 	prog := &importProgress{fn: o.Progress}
 	for _, j := range active {
-		if len(j.ranges) > 0 {
-			j.list = j.files(j.earliest())
+		if len(j.ranges) > 0 && j.db {
+			prog.total++
+		} else if len(j.ranges) > 0 {
+			j.list = j.files(ctx, j.earliest())
 			prog.total += len(j.list)
 		}
 		if len(j.pend) > 0 { // find the unreadable logs again by their hash (no path is stored)
 			byKey := map[string]string{}
-			found, complete := j.walk(time.Time{})
+			found, complete := j.walk(ctx, time.Time{})
 			for _, f := range found {
 				byKey[RetryKey(f)] = f
 			}
@@ -573,7 +590,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	committed := false
 	for _, j := range active {
 		j := j
-		if j.withdrawn {
+		if j.withdrawn || j.unreadable {
 			continue
 		}
 		write := func() error {
@@ -628,8 +645,11 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 }
 
 func consentTool(source string) string {
-	if source == "claude-code" {
+	switch source {
+	case "claude-code":
 		return "claude"
+	case "zcode":
+		return "zai"
 	}
 	return source
 }
@@ -686,6 +706,9 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			return errGrantWithdrawn
 		}
 		return nil
+	}
+	if j.db {
+		return j.readDB(admitted, prog)
 	}
 	var work []importItem
 	withdraw := func(i int) error {
@@ -805,6 +828,61 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 	return nil
 }
 
+// readDB imports one database's finished requests that started in the job's ranges. Only token
+// counts, model and times are read (readZCode's columns, as the live reader reads them); a request
+// still running is left to the live reader.
+func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
+	defer func() { prog.done++; prog.report() }()
+	db, err := openRO(j.root.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		j.unreadable = true
+		return nil // no database: nothing to import, and nothing covered
+	}
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if !hasColumns(db, "model_usage", "model_id", "started_at", "completed_at", "output_tokens") {
+		j.unreadable = true
+		return nil // another layout: the live reader reads it as it can; the span stays owed
+	}
+	tmp := &PerfLedger{}
+	var after int64
+	for {
+		if err := admitted(); err != nil {
+			if errors.Is(err, errGrantWithdrawn) {
+				j.withdrawn, j.status, j.rows, j.turns = true, StatusNoConsent, nil, 0
+				return nil
+			}
+			return err
+		}
+		rows, err := readZCode(db, after, nil)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			after = max(after, r.rowid)
+			at := time.UnixMilli(r.start)
+			if r.start <= 0 || r.end <= 0 || !inRange(j.ranges, at) || at.Before(j.cleared) || at.After(j.now) {
+				continue
+			}
+			cfg := config{model: clip(r.model)}
+			end := time.UnixMilli(r.end)
+			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+			tmp.addTurn(j.source, j.parser, turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}}, false)
+			j.turns++
+		}
+		if len(rows) < dbBatch {
+			break
+		}
+	}
+	for _, r := range tmp.Rows {
+		r.Origin = OriginImport
+		j.rows = append(j.rows, r)
+	}
+	return nil
+}
+
 func inRange(ranges []span, t time.Time) bool {
 	for _, r := range ranges {
 		if r.has(t) {
@@ -821,21 +899,21 @@ var (
 	importOpen    = openLog
 )
 
-// files lists the source's logs modified since `since`, in a stable order. Links, directories and
+// files lists the source's logs that may hold records since `since`. Links, directories and
 // the harness's sub-agent folders are not followed.
-func (j *importJob) files(since time.Time) []string {
-	out, _ := j.walk(since)
+func (j *importJob) files(ctx context.Context, since time.Time) []string {
+	out, _ := j.walk(ctx, since)
 	return out
 }
 
 // walk is files plus whether the scan saw every log: false when a folder could not be listed or the
 // scan stopped at its cap. A missing root is complete (there are no logs).
-func (j *importJob) walk(since time.Time) ([]string, bool) {
+func (j *importJob) walk(ctx context.Context, since time.Time) ([]string, bool) {
 	var out []string
 	visited, complete := 0, true
 	for _, dir := range j.dirs {
 		var ok bool
-		out, visited, ok = j.walkDir(filepath.Join(j.root.Dir, dir), since, out, visited)
+		out, visited, ok = j.walkDir(ctx, filepath.Join(j.root.Dir, dir), since, out, visited)
 		complete = complete && ok
 	}
 	sort.Strings(out)
@@ -843,13 +921,13 @@ func (j *importJob) walk(since time.Time) ([]string, bool) {
 }
 
 // walkDir adds one folder's logs to out; visited counts entries across all of a source's folders.
-func (j *importJob) walkDir(root string, since time.Time, out []string, visited int) ([]string, int, bool) {
+func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, out []string, visited int) ([]string, int, bool) {
 	if !filepath.IsAbs(root) {
 		return out, visited, true
 	}
 	complete := true
 	_ = importWalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if visited++; visited > maxImportFiles {
+		if visited++; visited > maxImportFiles || ctx.Err() != nil {
 			complete = false
 			return fs.SkipAll
 		}
@@ -878,8 +956,21 @@ func (j *importJob) walkDir(root string, since time.Time, out []string, visited 
 				return nil
 			}
 		}
-		if fi, e := d.Info(); e != nil || !fi.Mode().IsRegular() || fi.ModTime().Before(since) {
+		fi, err := d.Info()
+		if err != nil || !fi.Mode().IsRegular() {
 			return nil
+		}
+		if fi.ModTime().Before(since) {
+			if j.source != "claude-code" {
+				return nil
+			}
+			if j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch) {
+				complete = false
+				return fs.SkipAll
+			}
+			if newest := claudeTailTimestamp(root, path); !newest.IsZero() && newest.Before(since) {
+				return nil
+			}
 		}
 		out = append(out, path)
 		return nil
@@ -1148,7 +1239,7 @@ func RemoveImportedUnder(cache string, a consent.Admission) error {
 	// Every source with a recorded allow now is marked, imported or still owed: the user asked
 	// for no imported history under these grants (macrevd-967-1).
 	removed := led.Removed
-	for _, source := range []string{"claude-code", "codex"} {
+	for _, source := range importSources {
 		if mark := recordedMark(a, source); mark != nil {
 			if removed == nil {
 				removed = map[string]*GrantMark{}
@@ -1292,7 +1383,7 @@ func ImportStatus(cache string) ImportState {
 		return st
 	}
 	st.AutoRan, st.Rows = l.AutoRan != nil, len(l.Rows)
-	for _, src := range []string{"claude-code", "codex"} {
+	for _, src := range importSources {
 		c, has := l.Coverage[src]
 		if !has {
 			continue

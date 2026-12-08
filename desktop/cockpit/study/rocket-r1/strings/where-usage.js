@@ -5,7 +5,7 @@ import {register} from '../i18n.js';
 register('mfd', {
   wuIndependent: ['line', '独立对话', 'Independent chats'],
   wuHome: ['line', '主目录', 'Home folder'],
-  wuNone: ['line', '无项目', 'No project'],
+  wuNone: ['line', '没有项目', 'No project'],
   wuHidden: ['line', '项目名已隐藏', 'Project name hidden'],
   wuUnnamed: ['line', '未命名项目', 'Unnamed project'],
   wuUntitled: ['line', '未命名会话', 'Untitled session'],
@@ -22,6 +22,7 @@ register('mfd', {
   wuShare: ['aria', '占本时段 token 的 {s}%', '{s}% of the tokens in this range'],
   wuCost: ['aria', '估算费用 {c}（按 API 价目估算）', 'Estimated cost {c} (API list prices)'],
   wuApprox: ['aria', '{m}（按日期推定的模型）', '{m} (model assumed by date)'],
+  wuReviewUnpriced: ['aria', '未计价：自动审查按 {m} 估价，发布数据里还没有它的价格', 'Not priced: Auto Review is priced as {m}, which the publication has no price for'],
   wuReviewTip: ['aria', 'Codex 自动审查，合成一行，不算模型', 'Codex Auto Review, folded into one row; never a model'],
   wuCutScope: ['text', '只列出全部订阅前列的行；其余计入"其他"，不按订阅区分', 'Only the top rows of all subscriptions are listed; the rest are in "other", not split by subscription'],
   wuMoreBelow: ['line', '另有 {n} 个会话不在列表中', {one: '{n} more session not listed', other: '{n} more sessions not listed'}],

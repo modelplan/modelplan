@@ -22,6 +22,10 @@ export const unit = n => n >= 1e6 ? [(n / 1e6).toFixed(1), 'M'] : n >= 1e3 ? [St
 export const sign = v => v > 0.05 ? '+' + v.toFixed(1) : v < -0.05 ? '−' + Math.abs(v).toFixed(1) : '±0';
 export const times = v => v == null || !isFinite(v) ? '—' : '×' + (v >= 10 ? v.toFixed(0) : v.toFixed(2));
 // Quota status (spec 2.1, one rule everywhere): ok above 50 %, mid above threshold to 50 % (D22), low at/below "turn red below" (ui.redAt, 25).
+// D516 section 2.4: the quota % a page shows follows the Settings choice (ui.pctMode, the engine table's basis); colour stays keyed to what is left.
+export const pctShown = (r, ui) => r == null ? null : ui?.pctMode === 'used' ? 100 - r : r;
+export const pctCell = (r, ui) => r == null ? '--' : pctShown(r, ui) + '%';
+export const pctCaption = ui => `<span class="pct-basis">${tx(ui, ui?.pctMode === 'used' ? 'mfd.pctHeadUsed' : 'mfd.pctHeadLeft')}</span>`;
 export const level = (r, redAt = 25) => r == null ? 'none' : r <= redAt ? 'low' : r <= 50 ? 'mid' : 'ok';
 
 const loc = ui => ui.lang === 'en' ? 'en' : 'zh-CN';
@@ -50,7 +54,7 @@ const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateStrin
 // 10月22日 / Oct 22
 export const md = (ms, ui) => new Intl.DateTimeFormat(loc(ui), ui.lang === 'en' ? {month: 'short', day: 'numeric'} : {month: 'long', day: 'numeric'}).format(ms);
 export const mon = (ms, ui) => new Intl.DateTimeFormat(loc(ui), {month: 'short'}).format(ms);
-const wd = (ms, ui) => new Intl.DateTimeFormat(loc(ui), {weekday: 'short'}).format(ms);
+export const wd = (ms, ui) => new Intl.DateTimeFormat(loc(ui), {weekday: 'short'}).format(ms);
 // An absolute time: 17:23 today, 周六 17:30 within a week, 11月3日 later.
 export function when(ms, ui) {
   if (ms == null) return '';

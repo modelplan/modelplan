@@ -35,6 +35,7 @@ type Ledger struct {
 	Files         map[string]Cursor `json:"files,omitempty"` // by a hash of the log's path
 	Counted       []CountedRequest  `json:"counted,omitempty"`
 
+	Newer   bool    `json:"-"` // the file on disk is of a newer schema: read as empty, never written over
 	cleared Cleared // while observing: the clear boundaries (cleared.go)
 }
 
@@ -189,6 +190,8 @@ func Load(cache string) Ledger {
 	var on Ledger
 	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
 		l.Rows, l.Files, l.Counted = on.Rows, on.Files, on.Counted
+	} else if on.SchemaVersion > 1 {
+		l.Newer = true
 	}
 	return l
 }
@@ -263,6 +266,9 @@ func observe(cache string, now time.Time, f func(*Ledger) bool) error {
 	}
 	defer unlock()
 	l := Load(cache)
+	if l.Newer {
+		return nil // a newer build's ledger: not ours to overwrite
+	}
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}

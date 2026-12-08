@@ -20,10 +20,16 @@ import (
 //
 // Token accounting matches ccusage (tokenacct, ccusage@58866ba6 rust/adapters/opencode): a
 // completed compaction is billed usage of its own; rows a fork copied from its parent (seq at
-// or below the fork boundary) are not counted again; output is output + reasoning + whatever
-// part of a reported total the other buckets leave unexplained.
+// or below the fork boundary) are not counted again; output is output + reasoning, and the part of a
+// reported total the other buckets leave unexplained is kept apart in the recorded total.
+//
+// opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
+// counted as generated output (#1433). Rows saved by the earlier definition keep their /1 stamp, so the two
+// definitions never merge into one row; they are not rewritten.
+const ParserOpenCode = "opencode-db/2"
 
-const ParserOpenCode = "opencode-db/1"
+// parserOpenCodeV1 is the earlier definition's stamp.
+const parserOpenCodeV1 = "opencode-db/1"
 
 // OpenCodeDB: $MODELPLAN_OPENCODE_DB, else <data home>/opencode/opencode.db, else the first
 // release channel's opencode-<channel>.db there.
@@ -99,16 +105,16 @@ func readOpenCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &tokens, &r.cwd, &r.np.ID, &r.np.Name, &input, &read, &write, &at) != nil {
 			continue
 		}
-		if b, ok := tokenacct.OpenCodeTokens(tokens); ok {
-			r.out = b.Output + b.Reasoning
-			if r.out < b.Output {
-				r.out = b.Output // saturated
-			}
+		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
+		if b, reportedTotal, ok := tokenacct.OpenCodeTokens(tokens); ok {
+			r.out = sat(b.Output, b.Reasoning)
+			// Keep the recorded total for ranking and unpriced-token coverage.
+			total := max(reportedTotal, b.Total)
+			r.TotalTokens = &total
 		}
 		if cut, ok := forks[r.session]; ok && at.Valid && at.Int64 <= cut {
 			r.start = 0 // copied parent history: the row position moves on, nothing counts
 		}
-		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
 		r.key = "opencode:" + id
 		if id == "" {
 			r.key = "opencode~" + itoa64(r.start) + "|" + r.model + "|" + tokens

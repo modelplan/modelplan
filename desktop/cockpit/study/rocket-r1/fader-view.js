@@ -8,6 +8,7 @@ import {shortLabel} from './short-label.js';
 import {t} from './i18n.js';
 import {tokShort, approxCost} from './mfd-pages/fmt.js';
 import {configShare} from './mfd-pages/views.js';
+import {shareLabel} from './mfd-pages/share.js';
 import './strings/faders.js';
 
 export const LADDER = ['Low', 'Med', 'High', 'XHigh', 'Max'];
@@ -76,7 +77,7 @@ export function faderModel(d, ui) {
 
 function channel(f, ui, colour) {
   const row = l => f.e.find(r => r[0] === l) || null, levels = f.e.map(r => r[0]);
-  const cur = f.current && row(f.current) ? f.current : null, base = cur || f.rec;
+  const cur = f.current && (f.unlisted || row(f.current)) ? f.current : null, base = cur || f.rec;
   const tier = f.tier, costOf = (l, fast) => { const n = row(l)?.[2], factor = fast && tier ? tier.cost : 1; return typeof n === 'number' && Number.isFinite(n) && n >= 0 && typeof factor === 'number' && Number.isFinite(factor) ? n * factor : null; }, speedOf = fast => fast && tier ? tier.speed : 1;
   // The trial: the effort being tried (S.previews, the ghost cap) and/or ⚡ being tried (the comparison view's args).
   // G3-87 (build 14c, owner): an open comparison alone is not a trial. Pressing the LCD only selects the model for the
@@ -138,15 +139,20 @@ export function effortLine(cur, rec) {
 // G3-145: the large slot is 52 px wide, so a small cost has a short form: "<$0.01" under a cent, two decimals under a dollar
 // ("≈$0.004" and "≈$0.012" are seven characters and clipped). The accessible text keeps the full estimate (bigFull).
 const cardCost = v => v < 0.01 ? '<$0.01' : v < 1 ? `≈$${v.toFixed(2)}` : approxCost(v);
-const pctOf = share => Math.max(share > 0 ? 1 : 0, Math.round(share * 100));
 /** The card's lines as plain text (V1-FINAL §7 table), the source for both the view and the 9-character check.
  * state: normal | unused | norecord | try. big: the large slot. bar: share 0..1 or null. use: [tokens, share %] or null.
  * eff: {cur, rec, note}: the small last line (note replaces it: 档位未报告 / 试算中). */
 export function card(c, f = {}) {
   const use = f.use && f.use.tokens > 0 ? f.use : null;
   const lines = {name: c.label, state: 'normal', big: '', bigKind: '', bar: null, use: null, eff: null, tryLine: '', nowLine: ''};
-  // G3-134: a model the publication does not list has no efforts, no ★ and no lever; the card says so.
-  if (c.unlisted) { lines.state = 'unlisted'; lines.big = t('fad.cardUnlisted'); lines.bigKind = 'note'; return lines; }
+  // An unlisted model can report its current effort independently of the publication.
+  if (c.unlisted) {
+    lines.state = 'unlisted';
+    lines.big = t('fad.cardUnlisted');
+    lines.bigKind = 'note';
+    if (c.cur) lines.eff = {cur: c.cur, rec: ''};
+    return lines;
+  }
   if (c.trial) {
     const tr = c.trial, fastOnly = tr.fast != null && tr.effort === c.base;
     lines.state = 'try';
@@ -174,13 +180,15 @@ export function card(c, f = {}) {
     const priced = typeof use.cost === 'number' && Number.isFinite(use.cost) && use.cost > 0;
     // D464 (owner 11-26, as the band's range row): tokens are the big figure; ≈cost moves to the small line with the share.
     lines.bigFull = tokShort(use.tokens); lines.big = clip(lines.bigFull); lines.bigKind = 'tokens';
-    const tok = tokShort(use.tokens), cost = priced ? cardCost(use.cost) : '', pct = pctOf(use.share) + '%';
+    const tok = tokShort(use.tokens), cost = priced ? cardCost(use.cost) : '', pct = shareLabel(use.share);
     // D405: the first part is set larger than the share, so the share stays on the line only while both fit the 52 px slot
     // (seven characters together); otherwise the bar alone shows it, and the accessible name keeps it.
     // Without a public price the small line keeps the tokens with the share, as before.
     const first = priced ? cost : tok;
     lines.bar = Math.max(0, Math.min(1, use.share)); lines.useFull = [priced ? approxCost(use.cost) : tok, pct];
-    lines.use = [...first].length + [...pct].length <= USE_FIT ? [first, pct] : [clip(first)];
+    // b8-owner-78: the share is never dropped for the cost: a cost that is too long loses its "≈" first ("$185 45%"), then is clipped.
+    const short = first.replace(/^≈/, '');
+    lines.use = [...first].length + [...pct].length <= USE_FIT ? [first, pct] : [...short].length + [...pct].length <= USE_FIT ? [short, pct] : [clip(first)];
   } else if (f.live || f.recorded) {
     lines.state = 'norecord'; lines.big = t('fad.cardNoRecord'); lines.bigKind = 'note';
   } else {
@@ -230,7 +238,10 @@ export function lcdView(c) {
 }
 
 export function stripAria(c) {
-  if (c.unlisted) return `${c.name}: ${t('fad.cardUnlisted')}`;
+  if (c.unlisted) {
+    const label = `${c.name}: ${t('fad.cardUnlisted')}`;
+    return c.cur ? `${label} · ${c.cur}` : label;
+  }
   const current = t('fad.stripAria', {m: c.name, cur: c.cur || t('fad.unreportedAria'), rec: c.rec, x: c.recX != null ? t('fad.stripAriaX', {x: times(c.recX)}) : '',
     more: c.others.length ? t('fad.stripAriaMore', {more: c.others.map(([e, n]) => `${e}×${n}`).join(' ')}) : '',
     use: c.card && c.card.use ? t('fad.stripAriaUse', {u: [c.card.useFull[0] !== c.card.bigFull ? c.card.bigFull : '', c.card.useFull.join(' ')].filter(Boolean).join(' · ')}) : ''});

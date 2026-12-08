@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Owner build 6 (2026-11-27): the Overview's alert lines are capped so the chart keeps at least 55% of the page body, and the rest
-// collapse into one "+N ▸" line that opens the full list; a tooltip never covers the totals headline. Built page, synthetic data.
+// D536 (2026-12-01, supersedes owner build 6's budget): the Overview's alert slot is fixed (30 px, two lines, "+N ▸" ends line 2) so the
+// totals row and the chart never move; a tooltip never covers the totals headline. Built page, synthetic data.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
-import {alertBudget,CHART_MIN_SHARE} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const NOW=new Date(2026,10,4,12).getTime(),H=36e5;
@@ -35,24 +34,56 @@ async function open(page,data,locale){
 }
 const box=(page,sel)=>page.locator(sel).first().evaluate(e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,height:r.height};});
 
-test('the alert budget is two lines on the build-6 screen, three at most however tall, and never below two',()=>{
- expect(alertBudget(209)).toBe(2);expect(alertBudget(120)).toBe(2);expect(alertBudget(600)).toBe(3);expect(CHART_MIN_SHARE).toBe(.55);
-});
+const slot=async page=>({
+ alerts:await box(page,'.pg-overview .ov-alerts'),top:await box(page,'.pg-overview .ov-top'),chart:await box(page,'.pg-overview [data-fill="ov"]'),
+ base:await page.locator('.pg-overview .ov-base').evaluate(e=>e.getBoundingClientRect().bottom),foot:await box(page,'.pg-overview .ov-foot')});
+
+// D536 R1..R4: the alert slot is fixed, so the totals row, the chart and its baseline sit at the same place for 0, 1 and 4 alerts.
+for(const locale of ['en','zh-CN'])
+ test(`D536: the totals row and the chart baseline do not move with 0, 1 or 4 alerts (${locale})`,async({page})=>{
+  const got=[];
+  for(const n of [0,1,4]){
+   await open(page,withAlerts(n),locale);
+   const a=await slot(page);got.push(a);
+   expect(a.alerts.height).toBeCloseTo(30,0);
+   await expect(page.locator('.pg-overview .ov-alerts li')).toHaveCount(n===0?1:Math.min(n,2));
+   if(n===0)await expect(page.locator('.pg-overview .ov-none')).toHaveText(locale==='en'?'No notices':'没有提醒');
+   if(n>2){await expect(page.locator('.pg-overview .ov-alerts li').last().locator('.ov-more')).toHaveText('+'+(n-2)+' ▸');await page.locator('.pg-overview .ov-more').click();await expect(page.locator('.mfd-alerts.all li')).toHaveCount(n);}
+  }
+  for(const k of ['top','chart','foot'])for(const side of ['top','bottom','left','right'])expect(got[1][k][side]).toBeCloseTo(got[0][k][side],1),expect(got[2][k][side]).toBeCloseTo(got[0][k][side],1);
+  expect(got[1].base).toBeCloseTo(got[0].base,1);expect(got[2].base).toBeCloseTo(got[0].base,1);
+ });
 
 for(const locale of ['en','zh-CN'])
- for(const [n,lines,more] of [[0,0,null],[2,2,null],[5,2,'+4'],[8,2,'+7']])
-  test(`b6: ${n} alerts keep the chart at 55% of the page, ${more?`one alert and "${more} ▸"`:`${n} line(s), no "+N"`} (${locale})`,async({page})=>{
-   await open(page,withAlerts(n),locale);
-   const li=page.locator('.pg-overview .mfd-alerts li');await expect(li).toHaveCount(lines);
-   if(more){await expect(li.last()).toHaveClass(/\bal-more\b/);await expect(li.last()).toHaveText(more+' ▸');}
-   else await expect(page.locator('.pg-overview .al-more')).toHaveCount(0);
-   const chart=await box(page,'.pg-overview .mfd-fill'),body=await box(page,'.pg-overview');
-   expect(chart.height).toBeGreaterThanOrEqual(body.height*CHART_MIN_SHARE-1);
-   if(more){ // the "+N" line opens the full list, which holds every alert
-    await li.last().locator('button').click();
-    await expect(page.locator('.mfd-alerts.all li')).toHaveCount(n);
-   }
-  });
+ test(`D536: the chart fills the width with 7 bars slots and a label under each day (${locale})`,async({page})=>{
+  await open(page,withAlerts(1),locale);
+  await expect(page.locator('.pg-overview .ov-bucket')).toHaveCount(7);
+  await expect(page.locator('.pg-overview .ov-ax')).toHaveCount(7);
+  await expect(page.locator('.pg-overview .ov-ax.cur')).toHaveText(locale==='en'?'Today':'今天');
+  const [area,svg]=await Promise.all([box(page,'.pg-overview [data-fill="ov"]'),box(page,'.pg-overview svg.ov-chart')]);
+  expect(Math.abs(svg.right-area.right)).toBeLessThan(2);expect(Math.abs(svg.left-area.left)).toBeLessThan(2);
+  // each label is centred under its slot
+  const slots=await page.locator('.pg-overview .ov-hit').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return (r.left+r.right)/2;}));
+  const labels=await page.locator('.pg-overview .ov-ax').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return (r.left+r.right)/2;}));
+  labels.forEach((x,i)=>expect(Math.abs(x-slots[i])).toBeLessThan(3));
+ });
+
+// D536 / b8-owner-47: one bottom key row. A key never changes slot between pages: the middle cap is the range on every page that has one.
+for(const locale of ['en','zh-CN'])
+ test(`D536: the bottom key row has the same three slots on every page, the range key in the middle (${locale})`,async({page})=>{
+  await open(page,withAlerts(1),locale);
+  const geometry=()=>page.locator('.mfd-ok > *').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right,r.top,r.bottom].map(v=>Math.round(v*10)/10);}));
+  let first=null;
+  for(const id of ['overview','sub','tune','where','calendar']){
+   await page.locator(`.mfd-pk .pk[data-mfd="page:${id}"]`).click();
+   const g=await geometry();expect(g).toHaveLength(3);
+   if(first)expect(g).toEqual(first);else first=g;
+   const mid=page.locator('.mfd-ok > *').nth(1);
+   // the subscription list (3+ rows, no subject) has no time choice yet: its middle cap stays empty (D536 table)
+   if(id!=='sub')await expect(mid).toHaveAttribute('data-opt','range');
+   for(const k of [0,2])await expect(page.locator('.mfd-ok > *').nth(k)).not.toHaveAttribute('data-opt','range');
+  }
+ });
 
 for(const locale of ['en','zh-CN'])
  test(`b6: the "On this Mac" tooltip sits below the totals row, never over its headline (${locale})`,async({page})=>{

@@ -662,6 +662,7 @@ func (v PerfView) accounted() PerfView {
 }
 
 type accountingParser struct {
+	claudeResponses              claudeResponses
 	parent                       string
 	foreignAt                    int
 	threadMarked, ownMarker      bool
@@ -685,6 +686,11 @@ func (p *accountingParser) line(off, end int64, b []byte) { p.lineDoc(off, end, 
 
 // lineDoc is line with a Claude Code line's reduced form (claudeDoc) already made, or nil.
 func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
+	type claudeUsageMessage struct {
+		ID    string          `json:"id"`
+		Model string          `json:"model"`
+		Usage json.RawMessage `json:"usage"`
+	}
 	var e struct {
 		Type      string    `json:"type"`
 		Timestamp time.Time `json:"timestamp"`
@@ -710,11 +716,16 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 				Total map[string]int64 `json:"total_token_usage"`
 			} `json:"info"`
 		} `json:"payload"`
-		Message struct {
-			ID    string          `json:"id"`
-			Model string          `json:"model"`
-			Usage json.RawMessage `json:"usage"`
-		} `json:"message"`
+		Message claudeUsageMessage `json:"message"`
+		Data    struct {
+			Message *struct {
+				Timestamp time.Time          `json:"timestamp"`
+				RequestID string             `json:"requestId"`
+				SessionID string             `json:"sessionId"`
+				Sidechain bool               `json:"isSidechain"`
+				Message   claudeUsageMessage `json:"message"`
+			} `json:"message"`
+		} `json:"data"`
 	}
 	if p.source == "codex" && !bytes.Contains(b, []byte("token_count")) && !bytes.Contains(b, []byte("token_usage_record")) && !bytes.Contains(b, []byte("turn_context")) && !bytes.Contains(b, []byte("session_meta")) && !bytes.Contains(b, []byte("compacted")) && !bytes.Contains(b, []byte("thread_settings_applied")) {
 		return
@@ -744,6 +755,16 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		return
 	}
 	if p.source == "claude-code" {
+		responseID := p.claudeResponses.request(b)
+		if nested := e.Data.Message; e.Type == "progress" && nested != nil && len(nested.Message.Usage) > 0 {
+			e.Type, e.Timestamp, e.Message = "assistant", nested.Timestamp, nested.Message
+			e.RequestID = nested.RequestID
+			// The flag lives on the nested assistant record (ccusage 45ab8193 record.rs:187).
+			e.Sidechain = nested.Sidechain
+			if nested.SessionID != "" {
+				e.SessionID = nested.SessionID
+			}
+		}
 		if e.Type != "assistant" || len(e.Message.Usage) == 0 || e.Message.Model == "<synthetic>" || e.Timestamp.IsZero() {
 			return
 		}
@@ -772,6 +793,9 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 					key = usageHash(key, e.Timestamp)
 				}
 			}
+		}
+		if responseID != "" {
+			key = responseID
 		}
 		session := e.SessionID
 		if session == "" {

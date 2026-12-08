@@ -161,9 +161,32 @@ func (x *Index) Resolve(source, raw string) (string, bool) {
 	if x.ids[raw] {
 		return raw, true
 	}
+	if source != "" {
+		// A tool's own id names a board identity through the shared alias table (D541).
+		if slug, ok := ToolAlias(source, raw); ok {
+			raw = slug
+			if x.ids[raw] {
+				return raw, true
+			}
+		}
+	}
 	k := Key(raw)
 	if id, seen := x.keys[k]; seen {
 		return id, id != ""
+	}
+	// ccusage@56b9a7b6 and @9f5f8c47: Grok Build's routing suffix may be
+	// removed for an identity lookup. Fast is a distinct model variant.
+	if Harness(source) == "grok" && strings.HasPrefix(k, "grok-") {
+		switch {
+		case strings.HasSuffix(k, "-build-fast"):
+			k = strings.TrimSuffix(k, "-build-fast") + "-fast"
+			id := x.keys[k]
+			return id, id != ""
+		case strings.HasSuffix(k, "-build"):
+			k = strings.TrimSuffix(k, "-build")
+			id := x.keys[k]
+			return id, id != ""
+		}
 	}
 	if b := Base(k); b != k {
 		if id := x.keys[b]; id != "" {

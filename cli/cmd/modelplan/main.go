@@ -21,6 +21,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/connections"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detach"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/diagnostics"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
@@ -214,6 +215,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
+	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
+	detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	if len(args) > 0 && args[0] == "app-server" {
 		return appServerCmd(args[1:], stdin, stdout, stderr)
 	}
@@ -567,11 +570,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "doctor":
 		s, _ := st.State()
 		d, _, lerr := publication.Load(st)
-		s.Base = publication.DisplayBase(s.Base)
-		if s.LastError != "" {
-			s.LastError = "previous sync failed"
-		}
-		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": s}
+		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s)}
 		if d != nil {
 			out["source"], out["release"], out["models"], out["units"] = d.Source, d.Release, len(d.Models), d.Units
 		}
@@ -772,7 +771,11 @@ func statusline(stdin io.Reader, stdout io.Writer, style render.Style, st *store
 
 func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.Style, st *store.Store, c common, harness, modelID, effort string, preview bool) int {
 	now := time.Now()
+	style.QuotaRed, style.QuotaYellow = statuslineThresholds()
 	var acct *quota.Account
+	if harness == "codex" && !preview {
+		acct = quota.CodexStatusAccount(st.Dir, now)
+	}
 	if harness == "claude-code" && (preview || consent.Allowed("claude", consent.Local)) {
 		// A custom endpoint (GLM through Z.ai) decides which model an id means and which plan pays.
 		in.Endpoint = digest.Endpoint(os.Getenv("ANTHROPIC_BASE_URL"))
@@ -788,17 +791,16 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		quota.Evaluate(&a, now)
 		acct = &a
 	}
-	s, _ := st.State()
-	if !c.offline && time.Since(s.CheckedAt) > staleAfter && time.Since(s.LastAttemptAt) > backgroundEvery {
+	d, s, err := publication.Load(st)
+	if harness != "codex" && !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
 	if in.FastMode != nil && *in.FastMode {
 		tail += " ⚡fast"
 	}
-	d, s, err := publication.Load(st)
 	hint := ""
-	if acct != nil {
+	if acct != nil && harness == "claude-code" {
 		// Explicit status-line flags also identify the current configuration for
 		// personal advice; do not substitute the publication's recommended effort.
 		if modelID != "" {
@@ -957,19 +959,19 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	}
 	// Without the status line nothing else keeps the publication fresh for Claude Code. With no
 	// publication at all (just installed) the first prompt waits briefly for one, so it gets the
-	// brief, and a sync that does not finish in time goes on in the background for the next
-	// prompt; otherwise a stale one is refreshed in the background.
-	d, _, _ := publication.Load(st)
-	if s, _ := st.State(); !c.offline && time.Since(s.LastAttemptAt) > backgroundEvery {
+	// brief. Further checks run in the background when due.
+	d, s, _ := publication.Load(st)
+	if !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		if d == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), firstSyncWait)
 			client.NoCheckDelay = true
 			_, _ = client.Sync(ctx, false)
 			cancel()
-			if d, _, _ = publication.Load(st); d == nil {
+			d, s, _ = publication.Load(st)
+			if d == nil && !time.Now().Before(publication.StateFor(s, c.base).NextCheckAt) {
 				_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 			}
-		} else if time.Since(s.CheckedAt) > staleAfter {
+		} else {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
@@ -1063,8 +1065,12 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 		var other *advise.OtherPlan
 		looked := false
 		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
-			if fact.Kind == "low" {
-				fact.Down, fact.Cheaper = advise.NoticeSteps(acct, report, d, now)
+			if fact.Kind == "low" || fact.Kind == "wait" || (fact.Kind == "pace" && fact.Verdict == "tight") {
+				// A wait (a tight shorter window under a relaxed longer one) is no reason to step down:
+				// only a genuinely tight notice carries the step-down and cheaper-model hints.
+				if fact.Kind != "wait" {
+					fact.Down, fact.Cheaper = advise.NoticeSteps(acct, report, d, now)
+				}
 				if !looked {
 					other, looked = otherPlanWithRoom(st, report, harness, now), true
 				}
@@ -1119,7 +1125,7 @@ func threadAccount(report quota.Report, harness, model string) *quota.Account {
 // back the low or run-out quota notice that thread was sent, when it still holds. Nothing else
 // is sent, refreshed or marked; the next prompt carries on as usual.
 func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, source string, now time.Time) int {
-	if session == "" || (source != "compact" && source != "resume") || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
+	if session == "" || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
 		return 0
 	}
 	paths := quotaPaths(st)
@@ -1133,13 +1139,29 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 		model = "" // as on a prompt: the status line's reading for this session, not the start's default
 	}
 	acct := threadAccount(report, harness, model)
-	n := advise.Load(st.Dir).QuotaResend(session, acct, now)
-	if n == nil {
+	// Every session start gets the one line of where the account stands against time; a compacted
+	// or resumed one also gets back the low or run-out notice it was sent, while it still holds.
+	var lines []string
+	level := advise.LevelNotice(acct, now)
+	if source == "compact" || source == "resume" {
+		if n := advise.Load(st.Dir).QuotaResend(session, acct, now); n != nil {
+			d, _, _ := publication.Load(st)
+			if n.Kind == "low" {
+				n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
+			}
+			if level != nil && level.Window == n.Window {
+				level = nil // the resent line already says where that window stands
+			}
+			lines = append(lines, style.QuotaNotice(*n))
+		}
+	}
+	if level != nil {
+		lines = append([]string{style.QuotaNotice(*level)}, lines...)
+	}
+	if len(lines) == 0 {
 		return 0
 	}
-	d, _, _ := publication.Load(st)
-	n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
-	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": style.QuotaNotice(*n)}})
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": strings.Join(lines, "\n")}})
 	fmt.Fprintln(stdout, string(b))
 	return 0
 }
@@ -1252,7 +1274,7 @@ func filterSource(es []advise.Event, source string) []advise.Event {
 
 // desktopCmd prints the personal snapshot (docs/personal-snapshot.md) for the desktop app: one
 // call gives it the sessions, quota, advice and measured speed. Like the hooks it refreshes the
-// Codex account reading, native readers, CodexBar and a stale publication in the background, records the quota
+// Codex account reading, native readers, CodexBar and the publication in the background when due, records the quota
 // history and Codex speed, and arms switch-back; it marks nothing as told, which the app does
 // for its own notifications.
 func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHistory bool) int {
@@ -1261,7 +1283,7 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 	if !c.offline && !readOnly {
 		refreshAccountLater(st)
 		refreshNativeLater(st)
-		if publicationSyncDue(d, ps, now) {
+		if scheduledPublicationSyncDue(st, d, ps, c.base, now) {
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
@@ -1376,6 +1398,7 @@ func observeLive(st *store.Store, codexHome string, refs func() map[string]strin
 		codexHome = ""
 	}
 	logs := x.activeLogs(claude, codexHome, now)
+	logs = append(logs, x.idleLogs(claude, codexHome, now)...)
 	paths := make([]string, len(logs))
 	for i, log := range logs {
 		paths[i] = log.Path
