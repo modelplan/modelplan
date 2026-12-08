@@ -23,7 +23,7 @@ final class AUD03UnconfirmedReadingTests: XCTestCase {
         XCTAssertEqual(decoded.projection.rows[0].accounts[0].accountUnconfirmed, true)
     }
 
-    func testCardReasonWording() {
+    @MainActor func testCardReasonWording() {
         XCTAssertEqual(EngineDockContentProvider.accountUnconfirmedText(english: true), "Last reading · account not confirmed")
         XCTAssertEqual(EngineDockContentProvider.accountUnconfirmedText(english: false), "上次读数 · 账号未确认")
     }
