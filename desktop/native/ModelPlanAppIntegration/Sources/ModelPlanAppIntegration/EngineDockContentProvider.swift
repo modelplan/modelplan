@@ -51,6 +51,32 @@ public struct EngineContentAndDeadline: Sendable {
     public var retainedWindows: [EngineRetainedWindow] = []
 }
 
+/// AUD-10: the producer's published peaks as the card's windows. A peak whose status is not "confirmed" (unverified plan
+/// applicability or extra conditions) is tentative, the cockpit calendar's rule, so the card never presents it as definite.
+enum EngineDockPeaks {
+    /// The tool a row or peak id names: the producer's `zai` row is ZCode / GLM, which other ids spell `zcode` or `glm` (the
+    /// engine's CanonicalTool), with or without a source prefix. Every other id is itself.
+    static func key(_ id: String) -> String {
+        var value = id
+        for prefix in ["native:", "codexbar:"] where value.hasPrefix(prefix) { value = String(value.dropFirst(prefix.count)) }
+        return value == "zcode" || value == "glm" ? "zai" : value
+    }
+    /// One member's published peak windows and whether its plan has peak rules at all (a declared plan, or ZCode / GLM, whose
+    /// provider-wide windows apply to a subscription the tool read itself, D328): such a card says "Off-peak" / "In peak".
+    static func forMember(rowID: String, wire: [WireCockpitPeak]) -> (windows: [DockPeakWindow], hasRules: Bool) {
+        let mine = wire.filter { key($0.rowId) == key(rowID) }
+        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || key(rowID) == "zai")
+    }
+    static func windows(_ peaks: [WireCockpitPeak]) -> [DockPeakWindow] {
+        peaks.compactMap { peak in
+            guard let from = EngineResetTimestampContract.date(peak.startsAt) else { return nil }
+            let to = EngineResetTimestampContract.date(peak.endsAt)
+            if let to, to <= from { return nil }
+            return DockPeakWindow(from: from, to: to, tentative: peak.status != "confirmed")
+        }
+    }
+}
+
 /// The merged generated row decoder rejects malformed non-null reset timestamps
 /// as an invalid row. There is no runtime override for this decoder contract.
 enum EngineResetTimestampContract {
@@ -423,18 +449,13 @@ public enum EngineDeadlineFacts {
                 windowObservations: observations, cardReadingState: cardState,
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
-            let memberPeaks=wirePeaks.filter { $0.rowId == member.rowID }
-            presentation.peaks=memberPeaks.compactMap { peak in
-                guard let from=date(peak.startsAt) else { return nil }
-                let to=date(peak.endsAt)
-                if let to, to <= from { return nil }
-                return DockPeakWindow(from:from,to:to)
-            }
+            let memberPeaks=EngineDockPeaks.forMember(rowID:member.rowID,wire:wirePeaks)
+            presentation.peaks=memberPeaks.windows
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
             // carry a done reset and the next one; the done one never hides the next).
             let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
             presentation.officialResets = memberEvents.filter { !confirmedIDs.contains($0.id) }.compactMap(\.scheduledResetFact)
-            presentation.hasPeakRules = !memberPeaks.isEmpty || member.rowID.hasPrefix("declared:") || member.rowID == "zai"
+            presentation.hasPeakRules = memberPeaks.hasRules
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
             // DOCK-3.8-53 (WP-15; was D87 slice 9's Settings link): any other named cause offers one more read.
