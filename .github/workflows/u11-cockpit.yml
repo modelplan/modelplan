@@ -260,7 +260,7 @@ jobs:
   # The single result the merge gate and ci-ok read under the old job name: green only when every shard is green.
   webkit:
     needs: [queue-scope, webkit-shard]
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && needs.queue-scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -362,7 +362,7 @@ jobs:
   # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
   # needs every other job of this workflow (scripts/tests/ci-ok.test.mjs checks that none is left out).
   result:
-    needs: [queue-scope, webkit, visual]
+    needs: [queue-scope, webkit-shard, webkit, visual]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -377,6 +377,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
             {"queue-scope": "success",
+            "webkit-shard": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
             "webkit": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
             "visual": "${{ needs.queue-scope.outputs.visual == 'true' && 'success' || needs.queue-scope.outputs.visual == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs
