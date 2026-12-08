@@ -167,6 +167,15 @@ public enum EngineDeadlineFacts {
     /// an announcement already confirmed gives way to its confirmation; a confirmed direct reset whose window reading
     /// has restarted is no longer news (macrev2-1289-4, DOCK-3.7-03; a banked reset never is); a retired item is filtered
     /// out before the newest is chosen (macrev2-1289-2), so a still-live older event takes the slot.
+    /// 12-03 design: what this Mac's own reading lets the confirmed card say. No value now: it cannot be read; a kept, stale or
+    /// expired value: out of date; otherwise the reading either shows the change or does not yet.
+    static func resetReading(account: RowsAccount, rowFresh: Bool, rose: Bool, now: Date) -> EngineResetEventWording.Reading {
+        guard account.valueState == .current || account.valueState == .retained else { return .unreadable }
+        let expired = EngineResetTimestampContract.date(account.freshUntil).map { now >= $0 } ?? false
+        if account.valueState == .retained || !rowFresh || expired { return .stale }
+        return rose ? .observed : .notSeen
+    }
+
     static func newsEvent(_ events: [EngineResetEvent], account: RowsAccount, clock: DockNewsClockStore, at now: Date) -> EngineResetEvent? {
         let confirmedIDs = Set(events.filter { $0.status == "confirmed" }.compactMap(\.confirms))
         return events.filter { event in
@@ -303,7 +312,7 @@ public enum EngineDeadlineFacts {
                 let wording = EngineResetEventWording(english: english)
                 reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
+                    detail: wording.detail(event, reading: Self.resetReading(account: account, rowFresh: row.state == .fresh, rose: signal.reset?.readingRetiresDot == true, now: context.now), now: context.now),
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? "● Confirmed" : "● 已确认") : (english ? "○ Announced" : "○ 已公告")))
             }
