@@ -163,7 +163,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   const scopeMember=scope==='all'||!data?null:cockpitMembers(data).find(m=>m.key===scope)??null,scopeAccount=scopeMember?accountIds.get(scopeMember.key)??null:null;
   const members=new Set(scopedFaders(faders.map(f=>({id:f.id,accounts:f.accounts,sessions:(scopeBindings.get(f.id)??[]).map(sub=>({sub}))})),scopeAccount).map(f=>f.id));
   const shown=faders.filter(f=>members.has(f.id));
-  const rank=new Map(pins.map((id,i)=>[id,i])),period=cardUsage(data?.history,rangeNow());/* b9-owner-103: pinned first, then the selected period's use, unused last */const ordered=orderForPeriod(shown,f=>({pin:rank.get(f.sourceId)??null,live:f.lamps.some(l=>l.active),tokens:period.get(f.sourceId)?.tokens??0,ability:starAbility(f.e,f.rec)}));return {accounts,faders:showAllModels?ordered:ordered.slice(0,FADER_SET_LIMIT)};
+  const rank=new Map(pins.map((id,i)=>[id,i])),period=scope==='all'||!data?cardUsage(data?.history,rangeNow()):scopedCardUsage(data,scopeMember?.account.subscriptionRef??'',rangeNow(),renderedNow||Date.now());/* b9-owner-103: pinned first, then the selected period's use, unused last */const ordered=orderForPeriod(shown,f=>({pin:rank.get(f.sourceId)??null,live:f.lamps.some(l=>l.active),tokens:period.get(f.sourceId)?.tokens??0,ability:starAbility(f.e,f.rec)}));return {accounts,faders:showAllModels?ordered:ordered.slice(0,FADER_SET_LIMIT)};
  }
  // CKP-MFD-50: a model's own 7-day use for the effort page title: its tokens and its share of everything recorded in those
  // seven days (local history only). Absent when the history does not rank the model. ≈$ joins with estimated cost (WP-06).
