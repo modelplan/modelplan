@@ -120,7 +120,8 @@ func zcodeLoginStampSeal(cache, dir string, admit func() bool) (stamp, seal stri
 		case zcodeCommitWithdrawn:
 			return "", zcodeStampWithdrawn
 		case zcodeCommitFailed:
-			// Not persisted (lock busy, or a read-only process with nothing to lock): the stamp is
+			// Not persisted (lock busy, a read-only process with nothing to lock, or the save itself
+			// failed, macrevb-1624-1): the stamp is
 			// still right for this projection, but it is not memoized, so the next one writes it.
 			return stamp, seal
 		}
@@ -330,16 +331,18 @@ const (
 // while taking the consent lock, and consent commits (and their cleanup hooks, EraseScope) never
 // take zcodeStampFileMu, so the two cannot deadlock. nil admit (no grant-bound projection) writes
 // under zcodeStampFileMu alone, as before.
-func zcodeStampCommit(admit func() bool, write func()) zcodeCommitResult {
+func zcodeStampCommit(admit func() bool, write func() error) zcodeCommitResult {
 	zcodeStampBeforeCommit()
 	if admit == nil {
 		zcodeStampFileMu.Lock()
 		defer zcodeStampFileMu.Unlock()
-		write()
+		if write() != nil {
+			return zcodeCommitFailed
+		}
 		return zcodeCommitted
 	}
 	for attempt := 0; attempt < 3; attempt++ {
-		withdrawn := false
+		withdrawn, writeFailed := false, false
 		current, _ := consent.Current()
 		err := consent.Publish(current.Fence(), func() error {
 			if !admit() {
@@ -348,12 +351,18 @@ func zcodeStampCommit(admit func() bool, write func()) zcodeCommitResult {
 			}
 			zcodeStampFileMu.Lock()
 			defer zcodeStampFileMu.Unlock()
-			write()
+			if err := write(); err != nil {
+				writeFailed = true
+				return err
+			}
 			return nil
 		})
 		switch {
 		case withdrawn:
 			return zcodeCommitWithdrawn
+		case writeFailed:
+			// macrevb-1624-1: the save itself failed; nothing is persisted, so it is not a commit.
+			return zcodeCommitFailed
 		case err == nil:
 			return zcodeCommitted
 		case !errors.Is(err, consent.ErrChanged):
@@ -380,9 +389,9 @@ func loadZCodeStampFile(cache string) zcodeStampFile {
 	return f
 }
 
-func saveZCodeStampFile(cache string, f zcodeStampFile) {
+func saveZCodeStampFile(cache string, f zcodeStampFile) error {
 	b, _ := json.Marshal(f)
-	_ = writeAtomic(zcodeStampPath(cache), append(b, '\n'))
+	return writeAtomic(zcodeStampPath(cache), append(b, '\n'))
 }
 
 func zcodeSealStamp(cache, seal string) string {
@@ -405,13 +414,13 @@ func zcodeSaveLastStamp(cache, stamp string, admit func() bool) zcodeCommitResul
 		}
 		return zcodeCommitted
 	}
-	return zcodeStampCommit(admit, func() {
+	return zcodeStampCommit(admit, func() error {
 		f := loadZCodeStampFile(cache)
 		if f.Last == stamp {
-			return
+			return nil
 		}
 		f.Last = stamp
-		saveZCodeStampFile(cache, f)
+		return saveZCodeStampFile(cache, f)
 	})
 }
 
@@ -433,7 +442,7 @@ func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, stor
 		return "", ""
 	}
 	// A04: the seal commits under the consent fence, which asks admit again right before the write.
-	if zcodeStampCommit(admit, func() {
+	if zcodeStampCommit(admit, func() error {
 		f := loadZCodeStampFile(cache)
 		kept := f.Seals[:0]
 		for _, s := range f.Seals {
@@ -446,7 +455,7 @@ func zcodeRememberSeal(cache, dir string, sel zcodeSelected, format string, stor
 			f.Seals = f.Seals[len(f.Seals)-zcodeSealsKept:]
 		}
 		f.Last = stamp
-		saveZCodeStampFile(cache, f)
+		return saveZCodeStampFile(cache, f)
 	}) != zcodeCommitted {
 		return "", ""
 	}
