@@ -6,6 +6,11 @@
 # workflow_run and workflow_dispatch both run the default branch's copy of this file and of the script, so no pull request
 # can change what it accepts. A newer evaluation rereads everything, so a replaced pending one loses nothing.
 # Switch: vars.MAIN_TRAIN == 'on'. Rollback: set it off; green stays where it is (the last verified commit).
+# D587 WP3 (only with vars.TRAIN_RED_INCIDENT == 'on'; unset = no red or revert job runs): red reruns the first red train's failed legs once, keeps one train-red incident per red range and attributes a
+# reproduced product failure (scripts/train/red.mjs). revert opens one revert PR for a proved culprit only while
+# vars.TRAIN_REVERT == 'on' (environment train-revert, secret TRAIN_REVERT_TOKEN: an author token that can push a branch
+# and open a pull request, so the revert gets the normal review and checks). Rollback: unset TRAIN_REVERT; the incident
+# and the build hold stay, and the fixer acts on the attribution.
 name: train-ok
 on:
   workflow_run:
@@ -65,3 +70,61 @@ jobs:
           path: ${{ runner.temp }}/train-evidence.json
           if-no-files-found: ignore
           retention-days: 90
+  red:
+    needs: publish
+    # CR-1796709538: off unless TRAIN_RED_INCIDENT is on (unset: no rerun, no incident, no revert; today's behaviour).
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    outputs:
+      revert: ${{ steps.red.outputs.revert }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Rerun once, attribute, keep the incident
+        id: red
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRAIN_RED_INCIDENT: ${{ vars.TRAIN_RED_INCIDENT }}
+          TRAIN_REVERT: ${{ vars.TRAIN_REVERT }}
+        run: node scripts/train/red.mjs
+  revert:
+    needs: red
+    if: ${{ !cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on' }}
+    runs-on: ubuntu-latest
+    environment: train-revert
+    timeout-minutes: 10
+    # The job's own token only reads (green, the train attempts, the incident, the culprit PR) for the re-verification
+    # before any write; the author token pushes the revert branch, opens the PR and records it on the incident.
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Open the one revert PR (author token only here)
+        env:
+          GH_TOKEN: ${{ secrets.TRAIN_REVERT_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.red.outputs.revert }}
+        run: node scripts/train/revert.mjs

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 5f62b9d81223e757ee8c91468a097f8ef60d597676c1ec8735c0498216cdd72a
+// Schema SHA-256: e5c27e1af8fa302ef47b7e06c35a057be0b038e21ce161bd47722a1764b6cdb2
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -522,7 +522,7 @@ export type WireProposedResetSchedule = {
 };
 
 export type WireProposedResetSource = {
-  readonly "kind": "publication";
+  readonly "kind": "publication" | "aihot-fallback";
   readonly "links"?: ReadonlyArray<WireProposedResetLink>;
   readonly "publicationId": string;
   readonly "url"?: string;
@@ -3404,7 +3404,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "properties": {
       "kind": {
         "enum": [
-          "publication"
+          "publication",
+          "aihot-fallback"
         ],
         "type": "string"
       },

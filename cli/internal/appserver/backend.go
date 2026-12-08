@@ -152,6 +152,11 @@ func ResetEventsEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityResetEventFallbackV1 opts into reset events reported by the AIhot API while the
+// publication is stale or failing (D559). Their source.kind is "aihot-fallback": a report that
+// ModelPlan has not confirmed. Without the capability such events are never sent.
+const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 

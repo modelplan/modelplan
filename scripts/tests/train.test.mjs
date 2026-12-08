@@ -72,7 +72,9 @@ test("train-ok.yml listens to the train and to every hosted-leg workflow, and ru
   assert.match(text, /concurrency:\n  group: train-ok\n  cancel-in-progress: false\n/);
   assert.match(text, /vars\.MAIN_TRAIN == 'on'/);
   assert.doesNotMatch(text, /pull_request|self-hosted/);
-  assert.deepEqual([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), ["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"]);
+  // The publish job holds only the gates App's two secrets; WP3's revert job is the only holder of the author token (trainOkProblems in workflow-policy.mjs).
+  assert.deepEqual([...text.split("\n  publish:\n")[1].split(/\n  [a-z-]+:\n/)[0].matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), ["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"]);
+  assert.deepEqual([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), ["GATES_APP_ID", "GATES_APP_PRIVATE_KEY", "TRAIN_REVERT_TOKEN"]);
 });
 
 test("runnerOk: owner legs need an owner Mac of the right pool; any accepts hosted", () => {

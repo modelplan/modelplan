@@ -47,10 +47,9 @@ On the lane workstation check disk and the lane cache before every run:
 
 ```sh
 df -h ~
-du -sh ~/mp/build/M3
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ~/mp/bin/heavy \
-  swift test --package-path desktop/native/ModelPlanInstruments \
-  --scratch-path ~/mp/build/M3 --cache-path ~/mp/build/M3/cache --jobs 2
+du -sh ~/build/native-scratch
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path desktop/native/ModelPlanInstruments \
+  --scratch-path ~/build/native-scratch --cache-path ~/build/native-scratch/cache --jobs 2
 ```
 
 Fixtures use synthetic IDs and values, a fixed clock and explicit calendars. Test
