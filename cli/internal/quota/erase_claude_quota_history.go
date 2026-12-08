@@ -44,13 +44,14 @@ var errUnreadableQuotaLedger = errors.New("quota history unreadable; retry clean
 // be told apart: it goes, as in filterSavedLoginHistory. One that could not be read stays, and the
 // cleanup is retried.
 func filterQuotaHistoryRows(path string, drop func(map[string]json.RawMessage) bool) error {
-	b, status := readBounded(path, 4<<20)
+	b, status := readHistoryLedger(path, 4<<20)
 	if status == "missing" {
 		return nil
 	}
 	if status == "unreadable" {
-		// A permission or I/O error says nothing about the content: the ledger may be valid and hold
-		// other scopes' rows. Keep it and leave the cleanup owed (macrevb-1583-2).
+		// macrevb-1569-1, macrevb-1583-2: a read that failed (permission, I/O) says nothing about the
+		// contents; the ledger may be a valid one holding other tools' history. It stays byte for byte
+		// and the cleanup obligation stays owed, so a retry filters it once it reads again.
 		return errUnreadableQuotaLedger
 	}
 	var doc map[string]json.RawMessage

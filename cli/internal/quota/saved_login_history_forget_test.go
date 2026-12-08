@@ -64,10 +64,13 @@ func ledgerRows(t *testing.T, path string) []ledgerRow {
 	return doc.Cycles
 }
 
-func TestForgetSavedLoginErasesDerivedQuotaHistory(t *testing.T) {
+// recordSavedLoginHistory records a real saved-sign-in Codex reading twice into both ledgers,
+// beside a Claude row and a session-log Codex row.
+func recordSavedLoginHistory(t *testing.T) (cache string, isSaved func(ledgerRow) bool, now time.Time) {
+	t.Helper()
 	t.Setenv("MODELPLAN_HISTORY", "")
 	cache, refresh := quota.SavedLoginHistoryFixture(t)
-	now := quota.SavedLoginHistoryNow
+	now = quota.SavedLoginHistoryNow
 	if err := history.Observe(cache, otherAccounts(now.Add(-time.Hour)), now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +96,7 @@ func TestForgetSavedLoginErasesDerivedQuotaHistory(t *testing.T) {
 	if err := history.Observe(cache, r, now.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	isSaved := func(x ledgerRow) bool { return x.Source == "codex" && x.Plan == saved[0].Plan && x.Limit != "reserve" }
+	isSaved = func(x ledgerRow) bool { return x.Source == "codex" && x.Plan == saved[0].Plan && x.Limit != "reserve" }
 	for _, path := range []string{history.Path(cache), history.PacePath(cache)} {
 		n := 0
 		for _, x := range ledgerRows(t, path) {
@@ -106,8 +109,18 @@ func TestForgetSavedLoginErasesDerivedQuotaHistory(t *testing.T) {
 		}
 	}
 
+	return cache, isSaved, now
+}
+
+func TestForgetSavedLoginErasesDerivedQuotaHistory(t *testing.T) {
+	cache, isSaved, now := recordSavedLoginHistory(t)
 	forgetSavedLogin(t, cache)
 
+	assertOnlySavedLoginRowsErased(t, cache, isSaved, now)
+}
+
+func assertOnlySavedLoginRowsErased(t *testing.T, cache string, isSaved func(ledgerRow) bool, now time.Time) {
+	t.Helper()
 	for _, path := range []string{history.Path(cache), history.PacePath(cache)} {
 		var claude, reserve bool
 		for _, x := range ledgerRows(t, path) {
@@ -169,5 +182,73 @@ func TestForgetSavedLoginErasesUntrackedCodexRowsFromTheSavedLoginEra(t *testing
 		if got["codex/new"] || !got["codex/old"] || !got["claude-code/"] || len(got) != 2 {
 			t.Fatalf("%s: rows after Forget = %v", filepath.Base(path), got)
 		}
+	}
+}
+
+// macrevb-1569-1: a ledger that cannot be read right now (permission, I/O) may be a valid one with
+// other tools' history. Forget keeps it byte for byte and leaves the cleanup owed; once it reads
+// again, the retry removes only the saved-sign-in rows.
+func TestForgetSavedLoginKeepsLedgerOnRecoverableReadError(t *testing.T) {
+	for _, failing := range []string{"cycles.json", "pace.json"} {
+		t.Run(failing, func(t *testing.T) {
+			cache, isSaved, now := recordSavedLoginHistory(t)
+			paths := []string{history.Path(cache), history.PacePath(cache)}
+			before := map[string][]byte{}
+			for _, path := range paths {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[path] = b
+			}
+			unreadable := true
+			quota.FailQuotaHistoryReadsForTest(t, func(path string) bool { return unreadable && filepath.Base(path) == failing })
+
+			s, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			erase := func(scope string, forget bool, guard consent.EraseGuard) error {
+				return quota.EraseScopeGuarded(quota.Paths{Cache: cache}, scope, forget, guard)
+			}
+			receipt, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "aud01-forget-unreadable", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+				ConsentTextVersion: consent.TextVersion, Forget: []string{consent.ScopeCodexAccountUsageSavedLogin}},
+				consent.GrantHooks{Cleanup: func(scope string, forget bool) error {
+					return quota.EraseScope(quota.Paths{Cache: cache}, scope, forget)
+				}})
+			if err != nil || len(receipt.CleanupPending) != 1 || receipt.CleanupPending[0] != consent.ScopeCodexAccountUsageSavedLogin {
+				t.Fatalf("an unreadable ledger must leave the cleanup owed: %v %+v", err, receipt)
+			}
+			if !consent.Capture().CleanupPending(consent.ScopeCodexAccountUsageSavedLogin) {
+				t.Fatal("cleanup not recorded as owed")
+			}
+			got, err := os.ReadFile(filepath.Join(cache, "observed", failing))
+			if err != nil {
+				t.Fatalf("Forget removed the unreadable %s: %v", failing, err)
+			}
+			if string(got) != string(before[filepath.Join(cache, "observed", failing)]) {
+				t.Fatalf("Forget changed the unreadable %s", failing)
+			}
+
+			// A retry while it still fails keeps it and keeps the obligation.
+			if err := consent.RetryCleanup(consent.Path(), erase); err != nil {
+				t.Fatal(err)
+			}
+			if !consent.Capture().CleanupPending(consent.ScopeCodexAccountUsageSavedLogin) {
+				t.Fatal("a failed retry cleared the obligation")
+			}
+			if got, _ := os.ReadFile(filepath.Join(cache, "observed", failing)); string(got) != string(before[filepath.Join(cache, "observed", failing)]) {
+				t.Fatalf("a failed retry changed %s", failing)
+			}
+
+			unreadable = false
+			if err := consent.RetryCleanup(consent.Path(), erase); err != nil {
+				t.Fatal(err)
+			}
+			if consent.Capture().CleanupPending(consent.ScopeCodexAccountUsageSavedLogin) {
+				t.Fatal("cleanup still owed after a retry that could read the ledger")
+			}
+			assertOnlySavedLoginRowsErased(t, cache, isSaved, now)
+		})
 	}
 }
