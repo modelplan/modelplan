@@ -341,6 +341,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	unlockSnapshot()
+	if old, ok := previous["opencodego"]; ok && old.Admission != nil && old.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
+		// PRIV-11: this pass may replace or drop the cached store reading (a new read, a failure, a
+		// withdrawn admission). Mark a reference an older build made for it under the shared key basis
+		// first, so Forget of the store scope still finds it. Nothing is read. Busy: nothing is
+		// replaced in this pass, and the next pass marks it.
+		if err := markOpenCodeStoreRefs(p.Cache, []string{old.SubscriptionRef}, now); err != nil {
+			return err
+		}
+	}
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
 		ZaiMembership: zaiMembership(p.Cache, old, state)}
 	if selected != nil {

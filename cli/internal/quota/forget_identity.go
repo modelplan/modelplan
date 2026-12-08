@@ -72,19 +72,11 @@ func forgetScopeIdentity(cache, tool, scopeClass, scope string) error {
 	for _, name := range []string{"native.json", "codexbar.json"} {
 		if storeScope && name == "native.json" {
 			// PRIV-11: the store scope's own readings are in native.json (forgetScopedNative removes
-			// them); their references go too. This also finds a reference made before the store
-			// scope had its own basis, while its reading is still kept.
-			if b, status := readBounded(filepath.Join(cache, "observed", name), 4<<20); status == "" {
-				var doc struct {
-					Providers []codexbarEntry `json:"providers"`
-				}
-				if json.Unmarshal(b, &doc) == nil {
-					for _, e := range doc.Providers {
-						if e.Provider == tool && e.Admission != nil && e.Admission.Scope == scope {
-							collect(map[string]any{"subscriptionRef": e.SubscriptionRef})
-						}
-					}
-				}
+			// them); their references go too, including one made before the store scope had its own
+			// basis. Such a reference whose reading was since replaced or revoked carries the
+			// OpenCodeStore mark (markOpenCodeStoreRefs) and goes below.
+			for _, ref := range openCodeStoreStampedRefs(cache) {
+				refs[ref] = true
 			}
 			continue
 		}
@@ -105,7 +97,7 @@ func forgetScopeIdentity(cache, tool, scopeClass, scope string) error {
 		}
 	}
 	for id, item := range m.Refs {
-		if refs[item.Ref] || storeScope && item.Basis == openCodeStoreIdentityBasis {
+		if refs[item.Ref] || storeScope && (item.Basis == openCodeStoreIdentityBasis || item.OpenCodeStore) {
 			delete(m.Refs, id)
 			continue
 		}

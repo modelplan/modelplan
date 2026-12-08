@@ -153,3 +153,88 @@ func TestPRIV11StoreForgetErasesLegacySharedBasisReference(t *testing.T) {
 		t.Fatalf("legacy store reference %q survived Forget", legacy)
 	}
 }
+
+func priv11SeedLegacy(t *testing.T, p Paths, now time.Time) string {
+	t.Helper()
+	legacy := assignSubscription(p.Cache, nativeIdentityBasis(Selection{Provider: "opencodego"}), fakeGoKey, now)
+	b, _ := os.ReadFile(nativePath(p.Cache))
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(doc["providers"], &entries); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e["provider"] == "opencodego" {
+			e["subscriptionRef"] = legacy
+		}
+	}
+	doc["providers"], _ = json.Marshal(entries)
+	b, _ = json.Marshal(doc)
+	if err := os.WriteFile(nativePath(p.Cache), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return legacy
+}
+
+// macrev2-1581-1: a store reference an older build made under the shared basis is erased by Forget even
+// after the upgraded reader replaced the cached reading (refresh, then Forget) or a revoke dropped it
+// (revoke, then Forget). References owned by another key and another tool stay, and the cleanup never
+// reads OpenCode's store.
+func TestPRIV11LegacyStoreReferenceSurvivesNeitherRefreshNorRevoke(t *testing.T) {
+	for _, sequence := range []string{"refresh", "revoke"} {
+		t.Run(sequence, func(t *testing.T) {
+			isolateHome(t)
+			ks := &keyServer{body: goOKBody}
+			useClient(t, ks.serve(t), "opencode.ai")
+			p := nativePaths(t)
+			t.Setenv("OPENCODE_API_KEY", "")
+			t.Setenv("MODELPLAN_IDENTITY", "")
+			openCodeSavedLogin(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			d529Grant(t, true)
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			legacy := priv11SeedLegacy(t, p, now)
+			keyRef := assignSubscription(p.Cache, nativeIdentityBasis(Selection{Provider: "opencodego"}), "fake-other-go-key", now)
+			otherRef := assignSubscription(p.Cache, "api-key:minimax:global", "fake-minimax-key", now)
+			switch sequence {
+			case "refresh":
+				if err := RefreshNative(context.Background(), p, now.Add(2*NativeEvery)); err != nil {
+					t.Fatal(err)
+				}
+				if got := storeEntryRef(t, p.Cache); got == "" || got == legacy {
+					t.Fatalf("refresh kept reference %q; the test proves nothing", got)
+				}
+			case "revoke":
+				if err := EraseScope(p, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, false); err != nil {
+					t.Fatal(err)
+				}
+				if refs := openCodeStoreStampedRefs(p.Cache); len(refs) != 0 {
+					t.Fatalf("revoke kept store readings %v; the test proves nothing", refs)
+				}
+			}
+			if !hasRef(subscriptionItems(t, p.Cache), legacy) {
+				t.Fatal("legacy reference gone before Forget; the test proves nothing")
+			}
+			// Forget reads no credential: OpenCode's store is gone by now.
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			if err := EraseScope(p, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, true); err != nil {
+				t.Fatal(err)
+			}
+			items := subscriptionItems(t, p.Cache)
+			if hasRef(items, legacy) {
+				t.Fatalf("legacy store reference and last-seen item survived Forget (%s first)", sequence)
+			}
+			if !hasRef(items, keyRef) || !hasRef(items, otherRef) {
+				t.Fatalf("Forget removed another owner's reference: %+v", items)
+			}
+		})
+	}
+}
