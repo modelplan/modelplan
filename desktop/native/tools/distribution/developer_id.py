@@ -3,7 +3,7 @@
 """Developer ID signing and notarization of the official release app (D594, Bundle ID per D550).
 
 Runs only inside the macos-release environment job of .github/workflows/macos-release.yml, on a manual dispatch
-from main or a macos-vX.Y.Z tag. Stages, each a separate workflow step:
+from main only (macrevb-1550-1: a tag would choose the very workflow code that checks it). Stages, each a separate workflow step:
 
   keychain   import the Developer ID identity into a temporary keychain (the .p12 never stays on disk)
   sign       sign nested code inside-out, then the app, with hardened runtime and a secure timestamp; re-pin the
@@ -48,7 +48,7 @@ NOTARY = ('APPLE_NOTARY_KEY_P8_BASE64', 'APPLE_NOTARY_KEY_ID', 'APPLE_NOTARY_ISS
 ALL_SECRETS = SIGNING + NOTARY
 TOKENS = ('GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN')
 WORKFLOW = 'modelplan/modelplan/.github/workflows/macos-release.yml'
-RELEASE_REF = re.compile(r'refs/heads/main|refs/tags/macos-v[0-9]+\.[0-9]+\.[0-9]+')
+RELEASE_REF = re.compile(r'refs/heads/main')
 # Apple's Developer ID G2 intermediate (valid 2021-09-22 to 2031-09-17), pinned so the chain never depends on the image.
 CA_URL = 'https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer'
 CA_SHA256 = 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a'
@@ -73,11 +73,11 @@ class StageError(Exception):
 
 
 def authorize(env):
-    """Only a manual dispatch of this workflow, in the canonical repository, from main or a macos-vX.Y.Z tag."""
+    """Only a manual dispatch of this workflow, in the canonical repository, from the protected main branch."""
     ref = env.get('GITHUB_REF', '')
     if (env.get('GITHUB_EVENT_NAME') != 'workflow_dispatch' or env.get('GITHUB_REPOSITORY') != 'modelplan/modelplan'
             or not RELEASE_REF.fullmatch(ref) or env.get('GITHUB_WORKFLOW_REF') != f'{WORKFLOW}@{ref}'):
-        raise StageError('Developer ID signing runs only from a manual macos-release.yml dispatch on main or a macos-vX.Y.Z tag')
+        raise StageError('Developer ID signing runs only from a manual macos-release.yml dispatch on main')
 
 
 def require(env, names):
@@ -197,16 +197,29 @@ def cleanup(root, run):
     state = Path(root) / STATE
     if not state.exists():
         return 'nothing to remove'
+    # Every operation runs even when an earlier one fails; any failure makes the step fail (macrevb-1550-3), naming only
+    # the operation, never tool output.
+    failed = []
     original = state / 'original-keychains.json'
     if original.is_file():
         try:
-            run(['security', 'list-keychains', '-d', 'user', '-s', *json.loads(original.read_text())], check=False)
+            if run(['security', 'list-keychains', '-d', 'user', '-s', *json.loads(original.read_text())], check=False).returncode:
+                failed.append('restore the keychain search list')
         except (OSError, ValueError, StageError):
-            pass
-    run(['security', 'delete-keychain', state / 'signing.keychain-db'], check=False)
+            failed.append('restore the keychain search list')
+    keychain = state / 'signing.keychain-db'
+    try:
+        deleted = run(['security', 'delete-keychain', keychain], check=False).returncode == 0
+    except (OSError, StageError):
+        deleted = False
+    # A keychain that was never created is not a failure; one that is still on disk after the delete is.
+    if not deleted and keychain.exists():
+        failed.append('delete the temporary keychain')
     shutil.rmtree(state, ignore_errors=True)
     if state.exists():
-        raise StageError('Could not remove the temporary signing directory')
+        failed.append('remove the temporary signing directory')
+    if failed:
+        raise StageError('Cleanup incomplete: could not ' + ', '.join(failed))
     return 'removed'
 
 
@@ -374,6 +387,29 @@ def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None):
     return record
 
 
+NOTARY_STATES = ('Accepted', 'Invalid', 'Rejected', 'In Progress')
+
+
+def notary_findings(text, redact):
+    """Only the fields needed to fix a rejection (macrevb-1550-5): status, summary and each issue's path, message and
+    severity, redacted and bounded. Nothing else from the log or the response is printed."""
+    try:
+        log = json.loads(text)
+    except ValueError:
+        return 'notary log: unreadable'
+    if not isinstance(log, dict):
+        return 'notary log: unreadable'
+    lines = [f"notary status: {log.get('status') if log.get('status') in NOTARY_STATES else 'unexpected'}"]
+    summary = log.get('statusSummary')
+    if isinstance(summary, str):
+        lines.append('summary: ' + summary[:300])
+    for issue in (log.get('issues') or [])[:50]:
+        if isinstance(issue, dict):
+            fields = [str(issue.get(k, ''))[:300] for k in ('severity', 'path', 'message')]
+            lines.append('issue: ' + ' | '.join(fields))
+    return redact('\n'.join(lines))[:20000]
+
+
 def verify_signed(app, record, team, run):
     """Nothing in the bundle changed since the sign stage, and its signatures still hold."""
     helper = app / HELPER
@@ -426,8 +462,9 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
                 log = state / 'notary-log.json'
                 run(['xcrun', 'notarytool', 'log', request, *notary, log], check=False)
                 if log.is_file():
-                    print(log.read_text()[:20000])  # Apple's per-file findings; holds no credential
-            raise StageError(f'Apple notarization did not accept the app (status {status!r}); nothing archived')
+                    print(notary_findings(log.read_text(), run.redact if hasattr(run, 'redact') else (lambda text: text)))
+            shown = status if status in NOTARY_STATES else 'unexpected'
+            raise StageError(f'Apple notarization did not accept the app (status {shown}); nothing archived')
     finally:
         key.unlink(missing_ok=True)
         shutil.rmtree(work, ignore_errors=True)

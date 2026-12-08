@@ -54,6 +54,12 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(AppUpdateLamp.lit(after: .failed, wasLit: false))
     }
 
+    /// R1393-7: a scheduled check never opens Sparkle's window, whether the app is focused or not.
+    func testScheduledFindNeverShowsAWindow() {
+        XCTAssertFalse(AppUpdateSchedule.showsScheduledWindow(immediateFocus: true))
+        XCTAssertFalse(AppUpdateSchedule.showsScheduledWindow(immediateFocus: false))
+    }
+
     @MainActor func testDefaultBuildHasNoUpdater() {
         // The test bundle carries no SUFeedURL, and without MODELPLAN_SPARKLE no updater is compiled in.
         XCTAssertNil(AppUpdateServiceFactory.make(bundle: Bundle(for: AppUpdateTests.self)))

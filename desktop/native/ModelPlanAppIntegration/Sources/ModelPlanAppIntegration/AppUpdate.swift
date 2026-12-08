@@ -46,6 +46,8 @@ public struct AppUpdateConfiguration: Equatable, Sendable {
 public enum AppUpdateSchedule {
     public static let baseInterval: TimeInterval = 86_400
     public static let maximumJitter: TimeInterval = 3_600
+    /// R1393-7: Sparkle asks whether its own window may show a scheduled find; never, focused or not (gentle reminder).
+    public static func showsScheduledWindow(immediateFocus: Bool) -> Bool { false }
     /// `unit` is a uniform random number in 0..<1; out-of-range input is clamped.
     public static func interval(unit: Double) -> TimeInterval {
         baseInterval + maximumJitter * min(max(unit.isFinite ? unit : 0, 0), 1)
@@ -189,9 +191,11 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     // opens About, whose "Check for updates" shows Sparkle's own window.
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
+    /// R1393-7: a scheduled find never shows Sparkle's window, in either focus state; the gear lamp is the reminder.
+    /// Only "Check for updates" (a user-initiated check, which never comes through here) shows Sparkle's UI.
     nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
                                                                           andInImmediateFocus immediateFocus: Bool) -> Bool {
-        immediateFocus
+        AppUpdateSchedule.showsScheduledWindow(immediateFocus: immediateFocus)
     }
 }
 #endif

@@ -32,8 +32,14 @@ channels, signatures are 64-byte EdDSA, URLs plain HTTPS, notes inline in Englis
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
    `appcast.xml`, `SHA256SUMS` and the build receipt. The first feed ever is run with `bootstrap`.
-3. Either check the draft and run again with `publish` (uploads archive, then appcast, to the update host and reads
-   them back), or upload the two files by hand in that order. Then publish the GitHub release.
+3. Check the draft, note the archive's SHA-256 from its `SHA256SUMS`, then run the workflow again from main with mode
+   `publish-draft`, the same version and that digest. The publish job (environment `macos-update`, owner approval,
+   R2 key only) builds and signs nothing: it takes the draft's own files, refuses any other bytes, writes the archive
+   create-only at the R2 origin (an existing archive is never replaced), waits until updates.modelplan.ai serves it,
+   and only then replaces the appcast and reads it back. Then publish the GitHub release.
+4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
+   A new feed keeps an earlier build only if its archive is on the update host under its own version and build name
+   and its EdDSA signature verifies against the app's public key.
 
 The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
 Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.

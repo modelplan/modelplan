@@ -40,12 +40,15 @@ trees and unreadable helpers fail closed; nothing is tagged or published.
 ## Developer ID release (D594)
 
 `.github/workflows/macos-release.yml` produces the signed, notarized official app. It
-starts only from a manual dispatch on `main` or a `macos-vX.Y.Z` tag (a tag must
-name a commit already on `main`). Its `build` job has no secrets and builds the
-same ad-hoc package as the CI path. Only its `sign` job is bound to the
-`macos-release` environment (owner as required reviewer, deployment refs `main`
-and `macos-v*` only), and `scripts/workflow-policy.mjs` refuses any other
-workflow that names that environment. `developer_id.py` runs four steps:
+starts only from a manual dispatch on the protected `main` branch; tags are refused,
+because a tag would select the very workflow code that is meant to check it. Its
+`build` job has no secrets and builds the same ad-hoc package as the CI path. Only
+its `sign` job is bound to the `macos-release` environment (owner as required
+reviewer), and `scripts/workflow-policy.mjs` reads the parsed YAML to refuse any other
+workflow or job that names that environment in any form, and any read of the
+protected keys outside the `sign` job's step-level `env` bindings. A failed keychain
+restore or delete fails the cleanup step. A rejected notarization prints only the
+status, summary and issues from Apple's log, redacted.
 
 1. `keychain`: imports the Developer ID Application identity from
    `MACOS_CERTIFICATE_P12_BASE64`/`MACOS_CERTIFICATE_PASSWORD` and Apple's pinned
@@ -83,8 +86,9 @@ and `desktop/native/update/sparkle-public-key.txt`, and sign Sparkle's
 `Autoupdate`, `Updater.app` and framework before the app. The receipt records
 `updateCandidate: true` and the feed.
 
-The `feed` job is the only job bound to the `macos-update` environment (owner
-approval, `main` and `macos-v*` only). It never sees a Developer ID or notary key,
+The `feed` and `publish` jobs are the only jobs bound to the `macos-update`
+environment (owner approval, `main` only); `feed` reads only the Sparkle key and
+`publish` only the R2 key. It never sees a Developer ID or notary key,
 and the `sign` job never sees the update keys (`scripts/workflow-policy.mjs`).
 It runs `update_publish.py receipt` (the stapled archive of this version, build and
 feed only, renamed `ModelPlan-<version>-<build>-arm64.zip`), fetches Sparkle
@@ -92,11 +96,14 @@ feed only, renamed `ModelPlan-<version>-<build>-arm64.zip`), fetches Sparkle
 `SPARKLE_ED25519_PRIVATE_KEY` (stdin only, checked against the app's own public
 key) into the one appcast (`update_feed.py`), and leaves a draft GitHub release
 with the archive, `appcast.xml`, `SHA256SUMS` and the receipt. With the `publish`
-input it then runs `update_publish.py upload`: archive first, appcast last, to the
-`modelplan-updates` R2 bucket through its S3 API (`R2_UPDATES_ACCOUNT_ID`,
-`R2_UPDATES_ACCESS_KEY_ID`, `R2_UPDATES_SECRET_ACCESS_KEY`, handed to curl on
-stdin), never replacing an existing archive, and reads both back from
-`updates.modelplan.ai`.
+Publication is a separate dispatch (mode `publish-draft` with the reviewed archive
+SHA-256): `update_publish.py draft` takes the draft's own files and checks them against
+that digest, the receipt and `SHA256SUMS`, then `update_publish.py upload` writes the
+archive create-only at the `modelplan-updates` R2 origin (`If-None-Match: *`; an
+existing object is never replaced, whatever the CDN answers), waits until
+`updates.modelplan.ai` serves its exact bytes, and only then replaces the appcast.
+The R2 key (`R2_UPDATES_ACCOUNT_ID`, `R2_UPDATES_ACCESS_KEY_ID`,
+`R2_UPDATES_SECRET_ACCESS_KEY`) is handed to curl on stdin.
 
 ### Credential helper re-pin
 

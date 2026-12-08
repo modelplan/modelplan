@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
-import { MACOS_RELEASE_PATH, macosReleaseProblems } from "../workflow-policy.mjs";
+import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -1492,22 +1492,40 @@ test("train-ok.yml may mint only the pinned gates App token (merge-gates environ
   assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
 });
 
-test("D594/D531: only the sign and feed jobs of macos-release.yml name the release environments or a secret", () => {
+test("D594/D531: only the listed jobs of macos-release.yml name the release environments or a secret", () => {
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
   assert.deepEqual(workflowProblems(real, MACOS_RELEASE_PATH), []);
-  const borrowed = "on: pull_request\njobs:\n  steal:\n    runs-on: macos-latest\n    environment: macos-release\n";
-  assert.ok(workflowProblems(borrowed, ".github/workflows/other.yml").includes("only macos-release.yml may use the macos-release or macos-update environment"));
-  assert.ok(workflowProblems(borrowed.replace("macos-release", "macos-update"), ".github/workflows/other.yml").length > 0);
-  // The two jobs never hold each other's keys.
-  assert.ok(macosReleaseProblems(real.replace("SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}", "SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}"), MACOS_RELEASE_PATH).length > 0);
-  assert.ok(macosReleaseProblems(real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"), MACOS_RELEASE_PATH).length > 0);
-  assert.ok(macosReleaseProblems(real.replace("    environment: macos-update\n", ""), MACOS_RELEASE_PATH).length > 0);
-  const objectForm = "jobs:\n  steal:\n    environment:\n      name: \"macos-release\"\n";
-  assert.ok(macosReleaseProblems(objectForm, ".github/workflows/other.yml").length > 0);
-  assert.ok(macosReleaseProblems(real.replace("on:\n  workflow_dispatch:", "on:\n  workflow_dispatch:\n  pull_request:"), MACOS_RELEASE_PATH).length > 0);
-  assert.ok(macosReleaseProblems(real.replace("  build:\n", "  build:\n    env:\n      LEAK: ${{ secrets.MACOS_TEAM_ID }}\n"), MACOS_RELEASE_PATH).length > 0);
-  assert.ok(macosReleaseProblems(real.replace("    environment: macos-release\n", ""), MACOS_RELEASE_PATH).length > 0);
+  // macrevb-1550-2: every YAML spelling of the environment in another workflow is refused.
+  for (const env of Object.keys(RELEASE_ENVIRONMENTS)) {
+    for (const other of [
+      `on: pull_request\njobs:\n  steal:\n    runs-on: macos-latest\n    environment: ${env}\n`,
+      `jobs:\n  steal:\n    environment:\n      name: "${env}"\n`,
+      `jobs:\n  steal:\n    environment: {name: ${env}, url: "https://x"}\n`,
+      `jobs:\n  steal:\n    environment: { "name" : '${env}' }\n`,
+      `jobs:\n  steal: {runs-on: macos-latest, environment: ${env}}\n`,
+    ]) assert.ok(workflowProblems(other, ".github/workflows/other.yml").includes("only macos-release.yml may use the release environments"), other);
+  }
+  const bad = [
+    real.replace("on:\n  workflow_dispatch:", "on:\n  workflow_dispatch:\n  pull_request:"),
+    real.replace("  build:\n", "  build:\n    env:\n      LEAK: ${{ secrets.MACOS_TEAM_ID }}\n"),
+    real.replace("    environment: macos-release\n", ""),
+    real.replace("    environment: macos-release\n", "    environment: {name: macos-release}\n    env:\n      MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}\n"),
+    real.replace("    environment: macos-release\n", "    environment: macos-release\n    env:\n      ALL: ${{ toJSON(secrets) }}\n"),
+    real.replace("  build:\n", "  build:\n    environment: macos-release\n"),
+    real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.GITHUB_TOKEN_OTHER }}"),
+  ];
+  for (const b of bad) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
+  // D531: each macos-update job holds only its own key, and neither holds a Developer ID key.
+  for (const b of [
+    real.replace("SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}", "SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}"),
+    real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"),
+    real.replace("R2_UPDATES_ACCOUNT_ID: ${{ secrets.R2_UPDATES_ACCOUNT_ID }}", "R2_UPDATES_ACCOUNT_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"),
+    real.replace("    environment: macos-update\n", ""),
+    real.replace("  build:\n", "  build:\n    environment: {name: macos-update}\n"),
+  ]) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
+  // The inline object form is accepted for the right job (it is the same request).
+  assert.deepEqual(macosReleaseProblems(real.replace("    environment: macos-release\n", "    environment: {name: macos-release}\n"), MACOS_RELEASE_PATH), []);
   for (const f of fs.readdirSync(".github/workflows").filter((n) => /\.ya?ml$/.test(n)))
     assert.deepEqual(macosReleaseProblems(fs.readFileSync(path.join(".github/workflows", f), "utf8"), ".github/workflows/" + f), [], f);
 });

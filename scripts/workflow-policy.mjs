@@ -672,31 +672,72 @@ export function reviewLabelProblems(text) {
 }
 
 // D594: the macos-release environment holds the Developer ID certificate and the notary key; D531: the macos-update
-// environment holds the Sparkle EdDSA key and the R2 upload key. Only macos-release.yml names either, that workflow
-// starts only from workflow_dispatch, its sign job is the one macos-release job, its feed job the one macos-update job,
-// and no other job there names a secret. Neither job sees the other's keys. The enforced boundary is each environment
-// itself (owner as required reviewer, deployment refs main and macos-v* only).
+// environment holds the Sparkle EdDSA key (feed job) and the R2 upload key (publish job). Only the listed jobs of
+// macos-release.yml may request them, that workflow starts only from workflow_dispatch, and the protected keys are read only
+// in step-level env bindings of that job (never job-wide, never in `with`, never as a whole secrets object). The enforced
+// boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
+// the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
-const MACOS_RELEASE_NAME = /^\s*(?:-\s*)?(?:environment|name)\s*:\s*["']?macos-(?:release|update)["']?\s*(?:#.*)?$/m;
-const UPDATE_SECRETS = new Set(["SPARKLE_ED25519_PRIVATE_KEY", "R2_UPDATES_ACCOUNT_ID", "R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY"]);
+export const RELEASE_ENVIRONMENTS = {
+  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"] },
+  // D531: the feed job signs with the Sparkle key only; the publish job uploads the reviewed draft with the R2 key only.
+  "macos-update": { jobs: ["feed", "publish"], jobSecrets: { feed: ["SPARKLE_ED25519_PRIVATE_KEY"], publish: ["R2_UPDATES_ACCOUNT_ID", "R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY"] } },
+};
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`);
+const SECRET_REF = /\bsecrets\b/;
+const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
+const environmentName = (env) => (typeof env === "string" ? env : env && typeof env === "object" && typeof env.name === "string" ? env.name : env == null ? null : String(JSON.stringify(env)));
+function secretUses(node, path = [], out = []) {
+  if (typeof node === "string") { if (SECRET_REF.test(node)) out.push({ path, value: node }); }
+  else if (Array.isArray(node)) node.forEach((x, i) => secretUses(x, [...path, i], out));
+  else if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { if (SECRET_REF.test(k)) out.push({ path: [...path, k], value: k }); secretUses(v, [...path, k], out); }
+  return out;
+}
 export function macosReleaseProblems(text, path = "") {
   const problems = [];
-  const named = [text, decodedVariant(text)].some((t) => t.split("\n").some((l) => !/^\s*#/.test(l) && MACOS_RELEASE_NAME.test(l)));
+  const live = [text, decodedVariant(text)].flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
+  const mentioned = RELEASE_ENV_WORD().test(live);
   if (path !== MACOS_RELEASE_PATH) {
-    if (named) problems.push("only macos-release.yml may use the macos-release or macos-update environment");
+    // Any other workflow that so much as names a release environment is refused, whatever YAML form it uses.
+    if (mentioned) problems.push("only macos-release.yml may use the release environments");
     return problems;
   }
   if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
-  const jobs = jobBlocks(text);
-  const envJobs = (name) => jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${name}$`).test(l)));
-  const signJobs = envJobs("macos-release"), feedJobs = envJobs("macos-update");
-  const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && /\bsecrets\b/.test(l)));
-  if (signJobs.length !== 1 || feedJobs.length > 1 || holders.some((j) => j !== signJobs[0] && j !== feedJobs[0]))
-    problems.push("macos-release.yml reads secrets only in its one macos-release job and its one macos-update job");
-  const secretNames = (job) => new Set((job?.lines ?? []).filter((l) => !/^\s*#/.test(l)).flatMap((l) => [...l.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1])));
-  if ([...secretNames(signJobs[0])].some((s) => UPDATE_SECRETS.has(s)) || [...secretNames(feedJobs[0])].some((s) => !UPDATE_SECRETS.has(s)))
-    problems.push("macos-release.yml keeps the update keys in the macos-update job and the Developer ID keys out of it");
   if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) { problems.push(`macos-release.yml must parse as YAML: ${parsed.error}`); return problems; }
+  if (parsed.doc) {
+    const doc = parsed.doc, jobs = doc.jobs && typeof doc.jobs === "object" ? doc.jobs : {};
+    for (const [key, value] of Object.entries(doc)) if (key !== "jobs" && secretUses(value).length) problems.push(`macos-release.yml reads secrets outside a job (${key})`);
+    const holders = {};
+    for (const [id, job] of Object.entries(jobs)) {
+      const env = environmentName(job?.environment);
+      if (env !== null) {
+        if (!RELEASE_ENVIRONMENTS[env]?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
+        else (holders[env] ??= []).push(id);
+      }
+      const allowed = env !== null && RELEASE_ENVIRONMENTS[env]?.jobs.includes(id) ? new Set(RELEASE_ENVIRONMENTS[env].jobSecrets?.[id] ?? RELEASE_ENVIRONMENTS[env].secrets) : new Set();
+      for (const use of secretUses(job)) {
+        const stepEnv = use.path.length === 4 && use.path[0] === "steps" && typeof use.path[1] === "number" && use.path[2] === "env";
+        const names = [...use.value.matchAll(SECRET_NAMES)].map((m) => m[1] ?? m[2]);
+        const whole = use.value.replace(SECRET_NAMES, "").match(SECRET_REF);
+        if (!stepEnv || whole || !names.length) problems.push(`macos-release.yml: job ${id} reads secrets outside a step env binding`);
+        for (const n of names) if (!allowed.has(n)) problems.push(`macos-release.yml: job ${id} may not read secret ${n}`);
+      }
+    }
+    for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
+      if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+    return [...new Set(problems)];
+  }
+  // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
+  const jobs = jobBlocks(text);
+  for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS)) {
+    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`).test(l)));
+    if (envJobs.length !== rule.jobs.length) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+  }
+  const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: /.test(l)));
+  const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && SECRET_REF.test(l)));
+  if (holders.some((j) => !envJobs.includes(j))) problems.push("macos-release.yml reads secrets only in its release environment jobs");
   return problems;
 }
 

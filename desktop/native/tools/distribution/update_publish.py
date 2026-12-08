@@ -6,9 +6,9 @@ Runs only in the feed job of .github/workflows/macos-release.yml (environment ma
 
   receipt  check the sign job's build receipt (Developer ID, notarized, stapled, this version and build, this feed)
            and copy the archive under its never-reused feed name ModelPlan-<version>-<build>-arm64.zip
-  upload   put the archive, then appcast.xml, into the R2 bucket through its S3 API (archive first, so the feed
-           never names a missing file; an existing archive is never replaced), then read both back from the public
-           host and compare bytes
+  draft    take the files of the reviewed draft release (archive digest given by the owner), never a rebuild
+  upload   write the archive create-only at the R2 origin (an existing object is never replaced), wait until the
+           public host serves its exact bytes, and only then replace appcast.xml and read it back
 
 The R2 key is read from the environment and handed to curl on stdin (a config file), never on argv or disk.
 Cache rules follow the update-host request: the appcast is served with max-age=300, archives are immutable.
@@ -103,21 +103,22 @@ def _config(lines):
 
 
 class Curl:
-    """Runs curl with its whole configuration on stdin, so no key reaches argv, the process list or a file."""
+    """Runs curl with its whole configuration on stdin, so no key reaches argv, the process list or a file. Returns the
+    HTTP status code (as text) and redacted diagnostics; transport failures give status '000'."""
 
     def __init__(self, hidden=()):
         self.hidden = [value for value in hidden if value]
 
-    def __call__(self, lines, output=None):
-        args = ['curl', '--disable', '--fail', '--silent', '--show-error', '--proto', '=https', '--config', '-']
-        if output is not None:
-            args += ['--output', str(output)]
+    def __call__(self, lines, output):
+        args = ['curl', '--disable', '--silent', '--show-error', '--proto', '=https', '--max-time', '900',
+                '--output', str(output), '--write-out', '%{http_code}', '--config', '-']
         child = {k: v for k, v in os.environ.items() if not k.startswith('R2_') and k not in ('SPARKLE_ED25519_PRIVATE_KEY', 'GH_TOKEN', 'GITHUB_TOKEN')}
-        result = subprocess.run(args, input=_config(lines), capture_output=True, text=True, env=child, timeout=900)
-        text = result.stdout + result.stderr
+        result = subprocess.run(args, input=_config(lines), capture_output=True, text=True, env=child, timeout=960)
+        code = result.stdout.strip()[-3:] if result.returncode == 0 else '000'
+        text = result.stderr
         for value in self.hidden:
             text = text.replace(value, '***')
-        return result.returncode, text.strip()[-2000:]
+        return code, text.strip()[-2000:]
 
 
 def object_url(account, key):
@@ -136,7 +137,23 @@ def public_key(url, download_base):
     return key
 
 
-def upload(directory, archive_name, feed, download_base, env, curl=None, sleep=time.sleep, wait=360):
+def wait_public(curl, url, expected, scratch, sleep, wait):
+    """True once the public host serves exactly these bytes; any error or other bytes means try again until wait ends."""
+    deadline = wait
+    while True:
+        code, _ = curl([('url', url), ('header', 'Cache-Control: no-cache')], scratch)
+        if code == '200' and scratch.is_file() and sha256(scratch) == expected:
+            scratch.unlink(missing_ok=True)
+            return True
+        if deadline <= 0:
+            scratch.unlink(missing_ok=True)
+            return False
+        sleep(30); deadline -= 30
+
+
+def upload(directory, archive_name, feed, download_base, env, curl=None, sleep=time.sleep, wait=600):
+    """R1393-2/-4: the archive is written create-only at the origin (an existing object is never replaced, whatever the
+    public CDN says), and the appcast changes only after the public host serves the archive's exact bytes."""
     directory = Path(directory)
     if not ARCHIVE_NAME.fullmatch(archive_name):
         raise PublishError('unexpected archive name')
@@ -144,52 +161,99 @@ def upload(directory, archive_name, feed, download_base, env, curl=None, sleep=t
     for path in (archive, appcast):
         if path.is_symlink() or not path.is_file():
             raise PublishError(f'{path.name} is missing')
-    if archive_name.encode() not in appcast.read_bytes():
-        raise PublishError('appcast.xml does not name this archive')
+    archive_url = f'{download_base.rstrip("/")}/{archive_name}'
+    if archive_url.encode() not in appcast.read_bytes():
+        raise PublishError('appcast.xml does not name this archive on the update host')
     values = r2_settings(env)
     curl = curl or Curl(values.values())
     auth = [('aws-sigv4', 'aws:amz:auto:s3'), ('user', f"{values['R2_UPDATES_ACCESS_KEY_ID']}:{values['R2_UPDATES_SECRET_ACCESS_KEY']}")]
-    archive_url = f'{download_base.rstrip("/")}/{archive_name}'
     archive_key, feed_key = public_key(archive_url, download_base), public_key(feed, download_base)
     account = values['R2_UPDATES_ACCOUNT_ID']
+    scratch = directory / '.served'
+    want = sha256(archive)
 
-    # Archives are never overwritten: a build already on the host must be byte-identical, or the upload stops here.
-    existing = directory / '.existing-archive'
-    code, _ = curl([('url', archive_url)], output=existing)
-    if code == 0:
-        same = sha256(existing) == sha256(archive)
-        existing.unlink()
+    # 1. The origin, read with the bucket key, decides whether the archive exists: never the public CDN.
+    code, detail = curl([('url', object_url(account, archive_key))] + auth, scratch)
+    if code == '200':
+        same = sha256(scratch) == want
+        scratch.unlink(missing_ok=True)
         if not same:
-            raise PublishError(f'{archive_name} already exists on the update host with other bytes; build a new number')
+            raise PublishError(f'{archive_name} already exists at the origin with other bytes; nothing changed')
+    elif code == '404':
+        scratch.unlink(missing_ok=True)
+        # Create-only at the origin: a concurrent or earlier object makes R2 answer 412 instead of replacing it.
+        put(curl, auth, object_url(account, archive_key), archive, ARCHIVE_HEADERS + ('If-None-Match: *',), scratch)
     else:
-        existing.unlink(missing_ok=True)
-        put(curl, auth, object_url(account, archive_key), archive, ARCHIVE_HEADERS)
-    put(curl, auth, object_url(account, feed_key), appcast, APPCAST_HEADERS)
+        scratch.unlink(missing_ok=True)
+        raise PublishError(f'cannot tell whether {archive_name} exists at the origin (HTTP {code}); nothing changed')
 
-    # Read back from the public host: the new archive at once; the appcast once the 5-minute cache has turned over.
-    check = directory / '.served'
-    code, detail = curl([('url', archive_url)], output=check)
-    if code or sha256(check) != sha256(archive):
-        raise PublishError(f'the update host does not serve the uploaded archive ({detail or "bytes differ"})')
-    deadline = wait
-    while True:
-        code, _ = curl([('url', feed), ('header', 'Cache-Control: no-cache')], output=check)
-        if code == 0 and sha256(check) == sha256(appcast):
-            break
-        if deadline <= 0:
-            raise PublishError('the update host still serves another appcast; check the cache rule for the appcast URL')
-        sleep(30); deadline -= 30
-    check.unlink(missing_ok=True)
+    # 2. The appcast changes only once the public host serves the archive it will name.
+    if not wait_public(curl, archive_url, want, scratch, sleep, wait):
+        raise PublishError('the update host does not serve the archive yet; the appcast was left unchanged')
+    put(curl, auth, object_url(account, feed_key), appcast, APPCAST_HEADERS, scratch)
+    if not wait_public(curl, feed, sha256(appcast), scratch, sleep, wait):
+        raise PublishError('the update host still serves another appcast; check the cache rule for the appcast URL')
     return {'archive': archive_url, 'appcast': feed}
 
 
-def put(curl, auth, url, path, headers):
-    digest = sha256(path)
+def put(curl, auth, url, path, headers, scratch):
     lines = [('url', url), ('upload-file', str(path))] + auth + [('header', h) for h in headers]
-    lines.append(('header', f'x-amz-content-sha256: {digest}'))
-    code, detail = curl(lines)
-    if code:
-        raise PublishError(f'upload of {Path(path).name} failed: {detail}')
+    lines.append(('header', f'x-amz-content-sha256: {sha256(path)}'))
+    code, detail = curl(lines, scratch)
+    scratch.unlink(missing_ok=True)
+    if code == '412':
+        raise PublishError(f'{Path(path).name} appeared at the origin meanwhile; it was not replaced')
+    if code != '200':
+        raise PublishError(f'upload of {Path(path).name} failed (HTTP {code}) {detail}'.strip())
+
+
+def gh_api(args):
+    """GitHub API through gh (GH_TOKEN from the job); returns stdout bytes."""
+    result = subprocess.run(['gh', 'api', *args], capture_output=True, timeout=900)
+    if result.returncode:
+        raise PublishError(f'gh api {args[-1].split("?")[0]} failed')
+    return result.stdout
+
+
+def draft(version, reviewed_sha, feed, download_base, output, repository, api=gh_api):
+    """R1393-5: the files of the draft release macos-v<version>, exactly as the owner reviewed them (archive SHA-256),
+    with the receipt and SHA256SUMS that the feed job wrote. Nothing is rebuilt or re-signed."""
+    if not re.fullmatch('[0-9a-f]{64}', reviewed_sha or ''):
+        raise PublishError('give the reviewed archive SHA-256 (64 lowercase hex characters) from the draft SHA256SUMS')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?', version):
+        raise PublishError('unexpected version')
+    releases = json.loads(api(['--paginate', '--slurp', f'repos/{repository}/releases?per_page=100']))
+    releases = [r for page in releases for r in (page if isinstance(page, list) else [page])]
+    drafts = [r for r in releases if r.get('draft') is True and r.get('tag_name') == f'macos-v{version}']
+    if len(drafts) != 1:
+        raise PublishError(f'expected exactly one draft release macos-v{version}, found {len(drafts)}')
+    assets = {a['name']: a['id'] for a in drafts[0].get('assets', [])}
+    archives = [n for n in assets if ARCHIVE_NAME.fullmatch(n) and n.startswith(f'ModelPlan-{version}-')]
+    if len(archives) != 1 or not {'appcast.xml', 'SHA256SUMS', 'build-receipt.json'} <= set(assets):
+        raise PublishError('the draft must hold one archive, appcast.xml, SHA256SUMS and build-receipt.json')
+    output = Path(output)
+    if output.exists():
+        raise PublishError('output directory already exists')
+    output.mkdir(parents=True)
+    for name in archives + ['appcast.xml', 'SHA256SUMS', 'build-receipt.json']:
+        (output / name).write_bytes(api(['-H', 'Accept: application/octet-stream', f'repos/{repository}/releases/assets/{assets[name]}']))
+    name = archives[0]
+    build = name[len(f'ModelPlan-{version}-'):-len('-arm64.zip')]
+    if sha256(output / name) != reviewed_sha:
+        raise PublishError('the draft archive is not the one reviewed')
+    sums = {line.split()[1]: line.split()[0] for line in (output / 'SHA256SUMS').read_text().splitlines() if len(line.split()) == 2}
+    if sums.get(name) != reviewed_sha or sums.get('appcast.xml') != sha256(output / 'appcast.xml'):
+        raise PublishError('SHA256SUMS does not match the draft files')
+    record = json.loads((output / 'build-receipt.json').read_text())
+    expected = {'bundleIdentifier': APP_ID, 'signing': 'Developer ID Application', 'notarized': True, 'stapled': True,
+                'updateCandidate': True, 'updateFeedURL': feed, 'version': version, 'build': build, 'archiveSHA256': reviewed_sha}
+    for key, value in expected.items():
+        if record.get(key) != value:
+            raise PublishError(f'build receipt {key} does not match the reviewed draft')
+    if f'{download_base.rstrip("/")}/{name}'.encode() not in (output / 'appcast.xml').read_bytes():
+        raise PublishError('appcast.xml does not name this archive on the update host')
+    (output / 'ARCHIVE').write_text(name)
+    return name
 
 
 def main(argv=None):
@@ -202,6 +266,12 @@ def main(argv=None):
     r.add_argument('--feed', required=True)
     r.add_argument('--output', type=Path, required=True)
     r.add_argument('--github-output', type=Path)
+    d = sub.add_parser('draft')
+    d.add_argument('--version', required=True)
+    d.add_argument('--archive-sha256', required=True)
+    d.add_argument('--feed', required=True)
+    d.add_argument('--download-base', required=True)
+    d.add_argument('--output', type=Path, required=True)
     u = sub.add_parser('upload')
     u.add_argument('--dir', type=Path, required=True)
     u.add_argument('--archive', required=True)
@@ -214,6 +284,9 @@ def main(argv=None):
             with open(args.github_output, 'a') as handle:
                 handle.write(f'name={name}\n')
         print(f'notarized archive accepted for the feed as {name}')
+    elif args.stage == 'draft':
+        name = draft(args.version, args.archive_sha256, args.feed, args.download_base, args.output, os.environ['GITHUB_REPOSITORY'])
+        print(f'reviewed draft accepted: {name}')
     else:
         print(json.dumps(upload(args.dir, args.archive, args.feed, args.download_base, os.environ), indent=2))
 

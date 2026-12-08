@@ -129,7 +129,8 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[4]
         self.assertFalse((root / '.github/workflows/macos-update.yml').exists(), 'one release workflow signs and feeds')
         self.text = (root / '.github/workflows/macos-release.yml').read_text()
-        self.before, self.feed = self.text.split('\n  feed:\n', 1)
+        self.before, rest = self.text.split('\n  feed:\n', 1)
+        self.feed, self.publish = rest.split('\n  publish:\n', 1)
 
     def test_manual_only_and_the_feed_is_fixed_in_the_repository(self):
         self.assertIn('workflow_dispatch:', self.text)
@@ -147,14 +148,16 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn('name: modelplan-macos-developer-id', self.feed)
         self.assertLess(self.feed.index('update_publish.py receipt'), self.feed.index('update_feed.py sign'))
 
-    def test_draft_first_and_upload_only_on_request(self):
+    def test_draft_first_and_publication_only_of_the_reviewed_draft(self):
         self.assertIn('--draft', self.feed)
-        self.assertLess(self.feed.index('--draft'), self.feed.index('update_publish.py upload'))
-        upload = self.feed[self.feed.index('Upload to the update host'):]
-        self.assertIn('if: ${{ inputs.publish }}', upload.split('run:')[0])
+        self.assertNotIn('update_publish.py upload', self.feed)
+        self.assertNotIn('R2_UPDATES', self.feed)
+        self.assertIn("inputs.mode == 'publish-draft'", self.publish.split('\n')[0])
+        self.assertLess(self.publish.index('update_publish.py draft'), self.publish.index('update_publish.py upload'))
+        self.assertIn('--archive-sha256 "$REVIEWED"', self.publish)
         for publisher in ('wrangler', 'aws s3', 'rclone', 'git push'):
             self.assertNotIn(publisher, self.text)
-
+        self.assertIn('--download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE"', self.feed)
 
 if __name__ == '__main__':
     unittest.main()

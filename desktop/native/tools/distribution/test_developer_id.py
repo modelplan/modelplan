@@ -179,8 +179,10 @@ def setUpModule():
 class Authorization(unittest.TestCase):
     def test_only_manual_dispatch_of_this_workflow_from_main_or_a_release_tag(self):
         devid.authorize(trusted_env())
-        devid.authorize(trusted_env(GITHUB_REF='refs/tags/macos-v1.2.3',
-                                    GITHUB_WORKFLOW_REF='modelplan/modelplan/.github/workflows/macos-release.yml@refs/tags/macos-v1.2.3'))
+        # macrevb-1550-1: a release tag chooses the workflow code that would check it, so no tag is accepted.
+        with self.assertRaises(devid.StageError):
+            devid.authorize(trusted_env(GITHUB_REF='refs/tags/macos-v1.2.3',
+                                        GITHUB_WORKFLOW_REF='modelplan/modelplan/.github/workflows/macos-release.yml@refs/tags/macos-v1.2.3'))
         for name, value in [('GITHUB_EVENT_NAME', 'pull_request'), ('GITHUB_EVENT_NAME', 'merge_group'),
                             ('GITHUB_EVENT_NAME', 'push'), ('GITHUB_EVENT_NAME', 'pull_request_target'),
                             ('GITHUB_EVENT_NAME', 'workflow_run'), ('GITHUB_REF', 'refs/heads/feature'),
@@ -281,6 +283,31 @@ class Keychain(unittest.TestCase):
         self.assertEqual(mac.search_list, ['/Users/runner/Library/Keychains/login.keychain-db'])
         self.assertFalse((self.root / devid.STATE).exists())
         devid.cleanup(self.root, mac)  # idempotent: a job that failed before setup has nothing to remove
+
+    def test_cleanup_failures_are_reported_and_every_step_still_runs(self):
+        """macrevb-1550-3: a failed restore or delete fails the step, and the other operations still run."""
+        for failing in ('list-keychains', 'delete-keychain'):
+            with self.subTest(failing=failing):
+                root = Path(tempfile.mkdtemp(dir=self.root))
+                mac = FakeMac(); devid.setup_keychain(trusted_env(), root, mac, fetch_ca=self.ca)
+                keychain = root / devid.STATE / 'signing.keychain-db'
+                keychain.write_bytes(b'synthetic keychain')
+                def broken(args, *, input=None, check=True, mac=mac):
+                    if args[0] == 'security' and args[1] == failing and '-s' in args or (args[0] == 'security' and args[1] == failing == 'delete-keychain'):
+                        mac.calls.append([str(a) for a in args]); return Result(returncode=1, stderr='synthetic-p12-password')
+                    if args[0] == 'security' and args[1] == 'delete-keychain':
+                        Path(args[-1]).unlink(missing_ok=True)
+                    return mac(args, input=input, check=check)
+                with self.assertRaisesRegex(devid.StageError, 'Cleanup incomplete') as caught:
+                    devid.cleanup(root, broken)
+                self.assertNotIn('synthetic-p12-password', str(caught.exception))
+                ran = [c[1] for c in mac.calls if c[0] == 'security']
+                self.assertIn('delete-keychain', ran)
+                self.assertTrue(any(c[:2] == ['security', 'list-keychains'] and '-s' in c for c in mac.calls))
+                self.assertFalse((root / devid.STATE).exists() and failing == 'list-keychains')
+
+    def test_cleanup_with_nothing_created_succeeds(self):
+        self.assertEqual(devid.cleanup(Path(tempfile.mkdtemp(dir=self.root)), FakeMac()), 'nothing to remove')
 
     def test_unauthorized_setup_touches_nothing(self):
         mac = FakeMac()
@@ -389,6 +416,24 @@ class Signing(unittest.TestCase):
         with self.assertRaises(devid.StageError):
             devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin)
         self.assertEqual(mac.signed, [])
+
+
+class NotaryLog(unittest.TestCase):
+    def test_only_the_needed_fields_are_printed_and_redacted(self):
+        """macrevb-1550-5: a rejection prints status, summary and issues only, through the redactor."""
+        log = json.dumps({'status': 'Invalid', 'statusSummary': 'Archive contains critical validation errors',
+                          'jobId': 'secret-job', 'sha256': 'f' * 64, 'ticketContents': [{'path': 'x'}],
+                          'issues': [{'severity': 'error', 'path': 'ModelPlan.app/Contents/MacOS/ModelPlan',
+                                      'message': 'The signature does not include a secure timestamp. SYNTHKEY01', 'docUrl': 'https://x'}]})
+        runner = devid.Runner(trusted_env())
+        text = devid.notary_findings(log, runner.redact)
+        self.assertIn('notary status: Invalid', text)
+        self.assertIn('secure timestamp', text)
+        self.assertNotIn('SYNTHKEY01', text)
+        for hidden in ('secret-job', 'f' * 64, 'ticketContents', 'docUrl'):
+            self.assertNotIn(hidden, text)
+        self.assertIn('unexpected', devid.notary_findings(json.dumps({'status': 'made-up <script>'}), runner.redact))
+        self.assertEqual(devid.notary_findings('not json', runner.redact), 'notary log: unreadable')
 
 
 class Notarization(unittest.TestCase):
@@ -566,20 +611,27 @@ class WorkflowShape(unittest.TestCase):
     def test_secrets_only_in_the_two_protected_jobs(self):
         jobs = self.jobs()
         holders = [name for name, text in jobs.items() if 'secrets.' in text]
-        self.assertEqual(holders, ['sign', 'feed'])
+        self.assertEqual(holders, ['sign', 'feed', 'publish'])
         self.assertIn('\n    environment: macos-release\n', '\n' + jobs['sign'] + '\n')
         self.assertIn('\n    environment: macos-update\n', '\n' + jobs['feed'] + '\n')
+        self.assertIn('\n    environment: macos-update\n', '\n' + jobs['publish'] + '\n')
         for name, text in jobs.items():
-            if name not in ('sign', 'feed'):
+            if name not in ('sign', 'feed', 'publish'):
                 self.assertNotIn('environment:', text)
         # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS))
-        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])),
-                         {'SPARKLE_ED25519_PRIVATE_KEY', 'R2_UPDATES_ACCOUNT_ID', 'R2_UPDATES_ACCESS_KEY_ID', 'R2_UPDATES_SECRET_ACCESS_KEY'})
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['publish'])),
+                         {'R2_UPDATES_ACCOUNT_ID', 'R2_UPDATES_ACCESS_KEY_ID', 'R2_UPDATES_SECRET_ACCESS_KEY'})
         self.assertIn('needs: [build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
-        self.assertIn('if: ${{ inputs.publish }}', jobs['feed'])
         self.assertIn('--draft', jobs['feed'])
+        # R1393-5: publishing never builds or signs; it takes the reviewed draft.
+        self.assertIn("inputs.mode == 'publish-draft'", re.search(r'^    if: (.*)$', jobs['publish'], re.M).group(1))
+        for name in ('build', 'sign', 'feed'):
+            self.assertIn("inputs.mode == 'build'", re.search(r'^    if: (.*)$', jobs[name], re.M).group(1))
+        for forbidden in ('package-neutral.sh', 'developer_id.py', 'update_feed.py', 'needs:'):
+            self.assertNotIn(forbidden, jobs['publish'])
         self.assertNotIn('secrets: inherit', self.workflow)
         self.assertNotIn('toJSON(secrets', self.workflow)
         self.assertNotIn('set -x', self.workflow)
@@ -589,7 +641,7 @@ class WorkflowShape(unittest.TestCase):
             with self.subTest(job=name):
                 condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
                 for needle in ("github.repository == 'modelplan/modelplan'", "github.event_name == 'workflow_dispatch'",
-                               "github.ref == 'refs/heads/main'", "startsWith(github.ref, 'refs/tags/macos-v')"):
+                               "github.ref == 'refs/heads/main'"):
                     self.assertIn(needle, condition)
                 self.assertRegex(text, r'\n    runs-on: macos-\d+|\n    runs-on: macos-latest')
                 self.assertNotIn('self-hosted', text)
@@ -601,13 +653,14 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('developer_id.py cleanup', cleanup.split('- name:')[0])
         self.assertEqual(self.workflow.count('uses: actions/checkout@'), self.workflow.count('persist-credentials: false'))
 
-    def test_actions_are_pinned_and_a_tag_must_be_on_main(self):
+    def test_actions_are_pinned_and_no_tag_reaches_a_job(self):
         for line in self.workflow.splitlines():
             if 'uses:' in line and not line.strip().startswith('#'):
                 self.assertRegex(line, r'uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+$')
-        build = self.jobs()['build']
-        self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD', build)
-        self.assertLess(build.index('merge-base --is-ancestor'), build.index('package-neutral.sh'))
+        for name, text in self.jobs().items():
+            condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
+            self.assertNotIn('refs/tags', condition, name)
+            self.assertNotIn('startsWith(github.ref', condition, name)
 
     def test_ad_hoc_ci_path_stays_secret_free(self):
         text = (ROOT / '.github/workflows/macos-distribution.yml').read_text()
