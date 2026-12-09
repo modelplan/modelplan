@@ -127,6 +127,11 @@ type PerfRow struct {
 	EligibleRequests     int   `json:"eligibleRequests"`
 	EligibleOutputTokens int64 `json:"eligibleOutputTokens"`
 	GenMs                int64 `json:"genMs"`
+	// End to end: requests whose first token is unknown, timed from start to end with the wait
+	// included. Never part of the generation rate above.
+	EndToEndRequests     int   `json:"endToEndRequests,omitempty"`
+	EndToEndOutputTokens int64 `json:"endToEndOutputTokens,omitempty"`
+	EndToEndMs           int64 `json:"endToEndMs,omitempty"`
 	// Finished turns under this one configuration, tools included; a turn whose requests ran under
 	// more than one configuration is only counted as excluded.
 	Turns                    int   `json:"turns"`
@@ -484,6 +489,10 @@ func (l *PerfLedger) addTurn(source, parser string, t turn, hourly bool) {
 			r.EligibleRequests++
 			r.EligibleOutputTokens += q.out
 			r.GenMs += q.gen.Milliseconds()
+		} else if q.e2eEligible() {
+			r.EndToEndRequests++
+			r.EndToEndOutputTokens += q.out
+			r.EndToEndMs += q.e2e.Milliseconds()
 		}
 		r.seen(q.end)
 	}
