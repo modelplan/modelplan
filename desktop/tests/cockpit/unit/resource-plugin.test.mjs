@@ -190,7 +190,8 @@ test('D407 R1 arcs take the status colour by level (normal / amber / red), track
  assert.equal(stroke('cpu'),TOKENS.low);assert.equal(stroke('memory'),TOKENS.mid);assert.equal(stroke('disk'),TOKENS.ok);
 });
 
-test('D548 each ring is a bright head with an afterglow fading linearly to 15 % at the start; the sweep line follows the higher of CPU and memory in its own colour; D667 no halo or tinted disc',()=>{
+// D667: the heads have no halo and the radar no tinted disc (asserted below).
+test('D548 each ring is a bright head with an afterglow fading linearly to 15 % at the start; the sweep line follows the higher of CPU and memory in its own colour',()=>{
  const state=resourcePlugin.accept({samples:[sample(T0,{cpuUser:30,cpuSystem:10,memApp:26*GB,memWired:0,memCompressed:0,memCached:0,diskFree:300*GB})]},undefined);
  const area=drawInto(resourcePlugin.column(state,context('en')).draw);
  for(const id of ['cpu','memory','disk']){

@@ -98,7 +98,8 @@ test('D405 a name in the second gap tries that effort like the first',async({pag
  await expect(channels(page).nth(0).locator('.fd-ghost')).toBeVisible();
 });
 
-test('D405 / D667 the upper and lower tiers split the deck about evenly (tall; less the height the cards take from the strip); the tilt is light only',async({page})=>{
+// D667: measured less the height the cards take from the session strip (--console-x).
+test('D405 the upper and lower tiers split the deck about evenly (tall); the tilt is light only',async({page})=>{
  await openThrottles(page);
  const deck=await rect(page.locator('.ck-deck')),strip=await rect(channels(page).nth(0).locator('.fd-strip')),travel=await rect(channels(page).nth(0).locator('.fd-travel'));
  const x=await page.locator('#cockpit').evaluate(e=>parseFloat(getComputedStyle(e).getPropertyValue('--console-x'))||0),upper=strip.b-deck.t-x,lower=deck.b-travel.t;
@@ -340,7 +341,7 @@ const columnGeometry=page=>page.locator('.dk-fad').evaluate(fad=>{const fr=fad.g
  const tierBottom=fad.classList.contains('paged')?fr.top+tierH:fr.top+parseFloat(a.top)+parseFloat(a.height);
  return {top:fr.top,H:fr.height,upper:fr.top+parseFloat(b.top)+parseFloat(b.height),tierTop:fr.top+parseFloat(a.top),tierBottom,
   card:{top:Math.min(...strips.map(s=>s.top)),bottom:Math.max(...strips.map(s=>s.bottom))},slot:{top:Math.min(...cores.map(c=>c.top)),bottom:Math.max(...cores.map(c=>c.bottom))}};});
-test('D419 / D667 the full lever column follows the measured prototype ratios (cards about half, slots inside the tier; two banks)',async({page})=>{
+test('D419 the full lever column follows the measured prototype ratios (cards about half, slots inside the tier; two banks)',async({page})=>{
  await openThrottles(page,{paged:true});
  // D667: the height the session strip frees (--console-x) goes to the cards only; the ratios hold on the rest of the column, whose
  // lever tier keeps its place on the bank keys (positions below the cards move down by x).
@@ -362,7 +363,7 @@ test('D419 / D667 the full lever column follows the measured prototype ratios (c
 
 // D419 round 4: the card panel's lip (lit edge over a lighter face) sits at the prototype's ratio of the column height and
 // casts a shadow on the top of the lever tier (whole-proposed.png: highlight row 1078 = .481 H, tier top 1086 = .499 H).
-test('D419 / D667 the upper panel ends in a lip at the measured ratio, with a shadow on the lever tier (full)',async({page})=>{
+test('D419 the upper panel ends in a lip at the measured ratio, with a shadow on the lever tier (full)',async({page})=>{
  await openThrottles(page,{tier:'tall',height:890});
  // D667: the cards take the height the strip frees (x); the ratios hold on the rest of the column, x lower.
  const x=await page.locator('#cockpit').evaluate(e=>parseFloat(getComputedStyle(e).getPropertyValue('--console-x'))||0),fad0=await rect(page.locator('.dk-fad')),fad={...fad0,t:fad0.t+x},H=fad0.h-x;

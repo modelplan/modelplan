@@ -30,7 +30,8 @@ function fixture(){
 }
 const subscription=async page=>{await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
 
-test('D59 / CKP-SHELL-50 / D667 the strip range keys switch the usage block between the 7- and 30-day records',async({page})=>{
+// D667: the range key is now the strip's (the big screen no longer repeats it).
+test('D59 / CKP-SHELL-50 the range key switches the usage block between the 7- and 30-day records',async({page})=>{
  await open(page,fixture());await subscription(page);
  const stats=page.locator('.sp-stats'),lit=page.locator('[data-range-key][aria-checked="true"]');
  await expect(page.locator('[data-opt="range"]')).toHaveCount(0);// D667: no second range key on the big screen

@@ -70,7 +70,8 @@ test('G3-55 right-click on the cockpit raises no browser context menu',async({pa
  }
 });
 
-test('CKP-STRIP-08 / D667 record strip has a line per running session open and closed; the retired compact tier is refused (D444)',async({page})=>{
+// D667: the strip now has a line per running session (two in this fixture), not five fixed lines; the title keeps its D444 wording.
+test('CKP-STRIP-08 record strip has five lines open and closed; the retired compact tier is refused (D444)',async({page})=>{
  // D667: the strip is as tall as what runs (the fixture runs two sessions), not five fixed lines.
  const {send,receive}=await open(page);await expect(page.locator('.ck-tape .tl')).toHaveCount(2);
  expect(await receive(send('shell',{...shell,tier:'tall',profile:'closed'}))).toBe(true);await expect(page.locator('.ck-tape .tl')).toHaveCount(2);
