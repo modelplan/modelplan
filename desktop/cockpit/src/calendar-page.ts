@@ -19,7 +19,10 @@ const el=<K extends keyof HTMLElementTagNameMap>(tag:K,className?:string,text?:s
 const pct=(v:number)=>`${(Math.max(0,Math.min(1,v))*100).toFixed(3)}%`;
 const nameOf=(model:CalModel,sub:number,locale:Locale)=>{const s=model.subs[sub];return s?(locale==='en'?s.name.en:s.name.zh).split(' / ')[0]!:'';};
 /** D466/D519: an announcement chip says its state in one whole short word (never a cut "官方重"); the dot beside it is hollow (announced) or solid (confirmed). */
-const officialWord=(x:CalItem)=>t(x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
+const officialWord=(x:CalItem)=>t(x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
+/** The account sentence of a confirmed message (what changed for THIS account), or '' before a confirmation. */
+const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',weeklyObserved:'cal.noteWeeklyObserved',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
+export const noteWords=(x:CalItem):string=>x.note?t(NOTE[x.note]!):'';
 const stateClass=(x:CalItem)=>x.kind==='official'||x.kind==='credit'?(x.status==='confirmed'?' conf':' ann'):'';
 const weekday=(at:number)=>t('plugin.calWd'+new Date(at).getDay());
 
@@ -31,8 +34,8 @@ export function itemWords(x:CalItem,locale:Locale):string {
   case 'resetMonth':return t('cal.resetMonth',{w:x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')});
   case 'peak':return t(x.tentative?'cal.peakTentative':'cal.peakSpan');
   case 'runout':return t('cal.runOut');
-  case 'official':return t(x.status==='confirmed'?'cal.officialConf':'cal.officialAnn')+(x.until!==null?` · ${t('cal.until',{d:monthDay(x.until)})}`:'');
-  case 'credit':return t(x.status==='confirmed'?'cal.creditConf':'cal.creditAnn');
+  case 'official':return t(x.stage==='awaiting'?'cal.officialAwait':x.status==='confirmed'?'cal.officialConf':'cal.officialAnn')+(x.until!==null?` · ${t('cal.until',{d:monthDay(x.until)})}`:'')+(x.undated?` · ${t('cal.timeTbd')}`:'')+(x.note?` · ${noteWords(x)}`:'');
+  case 'credit':return t(x.stage==='awaiting'?'cal.creditAwait':x.stage==='observed'?'cal.creditObs':x.status==='confirmed'?'cal.creditConf':'cal.creditAnn')+(x.undated?` · ${t('cal.timeTbd')}`:'')+(x.note&&x.stage!=='observed'?` · ${noteWords(x)}`:'');
   case 'reserve':return t('cal.reserveLine');
  }
 }
@@ -151,7 +154,7 @@ const rangeWords=(a:number,b:number,locale:Locale)=>t('cal.range',{a:dateWords(a
 /** "58m", "2h35m", "1d20h": how far ahead a moment is. */
 const rel=(ms:number)=>{const m=Math.max(1,Math.round(ms/60_000));if(m<60)return m+'m';const h=Math.floor(m/60);if(h<24)return m%60?h+'h'+String(m%60).padStart(2,'0')+'m':h+'h';const d=Math.floor(h/24);return h%24?d+'d'+(h%24)+'h':d+'d';};
 /** A short chip word for a drawn reset ("5小时", "每周", the monthly window's name). */
-const chipWord=(x:CalItem,locale:Locale)=>x.kind==='reset5h'?t('cal.chip5h'):x.kind==='resetWeek'?t('cal.weekChip'):x.kind==='resetMonth'?(x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')):x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):officialWord(x);
+const chipWord=(x:CalItem,locale:Locale)=>x.kind==='reset5h'?t('cal.chip5h'):x.kind==='resetWeek'?t('cal.weekChip'):x.kind==='resetMonth'?(x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')):x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'&&x.stage==='observed'?t('cal.creditChip'):officialWord(x);
 /** A reset said short, for the day view's chips ("5 小时重置"). */
 const shortWords=(x:CalItem,locale:Locale)=>x.kind==='reset5h'?t('cal.reset5hS'):x.kind==='resetWeek'?t('cal.resetWeekS'):x.kind==='resetMonth'?t('cal.resetMonthS',{w:x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')}):x.kind==='runout'?t('cal.runChip'):itemWords(x,locale);
 
@@ -248,7 +251,7 @@ function settle(rows:readonly HTMLElement[],want:readonly number[],h:number,lh:n
  for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!,i===ys.length-1?h-lh:ys[i+1]!-lh));
  rows.forEach((r,i)=>{r.style.top=ys[i]!.toFixed(1)+'px';});
 }
-const allDayText=(x:CalItem,locale:Locale)=>x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'?t('cal.creditChip'):officialWord(x);
+const allDayText=(x:CalItem,locale:Locale)=>x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'&&x.stage==='observed'?t('cal.creditChip'):officialWord(x);
 const allDayClass=(x:CalItem)=>x.kind+(x.news?' news':x.kind==='official'||x.kind==='credit'?' past':'')+stateClass(x);
 
 /** 今天: the Apple day view (00–24 with an all-day lane and the now line) and the next 24 hours as a list on its right. */
