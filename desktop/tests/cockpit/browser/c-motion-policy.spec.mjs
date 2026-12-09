@@ -116,7 +116,7 @@ test('inactive cockpit schedules no animation frames or fast timers',async({page
   const after=row&&getComputedStyle(row).animationName;
   return {before,accepted,after};
  },send('visibility',{visible:true,occluded:true,key:false}));
- expect(flash).toEqual({before:'cockpit-red-alert-row-flash',accepted:true,after:'none'});
+ expect(flash).toEqual({before:'cockpit-alert-row-flash',accepted:true,after:'none'});// D667: the marked row's flash is neutral
  expect(await running(page)).toEqual([]);
  const before=await page.evaluate(()=>({...window.idleEnergyCalls}));
  await page.waitForTimeout(1100);

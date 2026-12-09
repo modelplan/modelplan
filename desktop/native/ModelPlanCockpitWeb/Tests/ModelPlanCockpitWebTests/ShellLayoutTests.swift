@@ -297,24 +297,27 @@ final class ShellLayoutTests: XCTestCase {
             let hang = (CockpitShellLayout.baseReserve * value.scale).rounded(.down)
             XCTAssertEqual(value.hullBottomInset, hang)
             let moved = value.clamping(origin: .init(x: 100, y: -5000), usable: usable)
-            XCTAssertEqual(moved.minY, usable.minY - hang, accuracy: 1e-9, "scale \(value.scale): dragged to the bottom the whole reserve hangs")
+            // D635: dragged to the bottom, everything but the title strip may hang below the edge (the whole reserve included).
+            XCTAssertEqual(moved.minY, usable.minY - value.scaledTitleDragFrame.minY, accuracy: 1e-9, "scale \(value.scale): dragged to the bottom only the strip stays")
+            XCTAssertLessThan(moved.minY, usable.minY - hang, "scale \(value.scale): more than the whole reserve hangs")
             let replayed = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: .init(x: 100, y: usable.minY - hang + 3), size: value.frame.size,
                                                                            screens: [.init(frame: usable, visibleFrame: usable)], bottomOverhang: value.hullBottomInset))
             XCTAssertEqual(replayed.minY, usable.minY - hang + 3, accuracy: 1e-9, "a remembered origin with the hull on screen is kept")
             XCTAssertLessThanOrEqual(value.flameOnlyInset, value.hullBottomInset, "the landing's body rule is never looser")
         }
     }
-    /// D454: only a cockpit the user drags to the screen's bottom edge hangs its flame off the screen: the hull's bottom
-    /// reaches the visible frame's bottom, and the flame-only strip under the bell row passes clicks through.
+    /// D454 (superseded by D635 for the drag): a cockpit the user drags to the screen's bottom edge hangs off it until only
+    /// the title strip is left on screen; the flame-only strip under the bell row still passes clicks through.
     func testD454DragToTheBottomHangsOnlyTheFlameOffScreen() throws {
         let usable = CGRect(x: 0, y: 70, width: 1470, height: 849)
         let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: 1000, y: 919, width: 28, height: 37), shutterClosed: false, screenWidth: 1470))
-        let moved = value.clamping(origin: .init(x: 200, y: -500), usable: usable)
+        // D635 supersedes D454: dragged to the bottom, the title strip (not the hull) rests on the visible frame's bottom edge.
+        let moved = value.clamping(origin: .init(x: 200, y: -5000), usable: usable)
         let rootBottom = moved.minY + value.canvasHeight - 905 * value.scale
         // b8-owner-44 (G3-159): the hull's bottom reaches the visible frame's bottom; the bell row and the flame hang below it.
-        XCTAssertEqual(rootBottom, usable.minY, accuracy: 2, "the hull's bottom on the visible frame's bottom edge (whole-point rounding)")
-        XCTAssertEqual(moved.minY, usable.minY - (CockpitShellLayout.baseReserve * value.scale).rounded(.down), accuracy: 1e-9, "the whole reserve may hang")
-        XCTAssertGreaterThanOrEqual(rootBottom, usable.minY - 1e-9, "the hull itself never goes off screen")
+        // D635 supersedes b8-owner-44 for the drag: only the title strip has to stay on screen, so the hull hangs below too.
+        XCTAssertEqual(moved.minY + value.scaledTitleDragFrame.minY, usable.minY, accuracy: 1e-9, "the title strip's bottom on the visible frame's bottom edge")
+        XCTAssertLessThan(rootBottom, usable.minY, "the hull itself may hang below the edge")
         XCTAssertLessThan(moved.minY, usable.minY, "the flame runs off the bottom")
         XCTAssertEqual(moved.size, value.frame.size)
         // The pass-through strip: the reserve below the 46 px bell row, on whole points, never into a bell.
@@ -514,7 +517,8 @@ final class ShellLayoutTests: XCTestCase {
     func testDetachedPositionClampsCompleteSilhouetteOnDisplayChange() throws {
         let value = try fit(680)
         let moved = value.clamping(origin: .init(x: -500, y: 9000), usable: .init(x: 100, y: 50, width: 1400, height: 800))
-        XCTAssertEqual(moved.minX, 100)
+        // D635: the left edge may go as far as the title strip's last 40 pt allow; the top edge stops at the visible frame's top.
+        XCTAssertEqual(moved.minX, 100 + 40 - value.scaledTitleDragFrame.maxX, accuracy: 1e-9)
         XCTAssertEqual(moved.maxY, 850)
         XCTAssertEqual(moved.size, value.frame.size)
     }

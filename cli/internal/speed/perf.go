@@ -84,7 +84,7 @@ type PerfSession struct {
 	// ProjectKind: repo | workspace | independent | home | none (projectid.go); "" for a session recorded before it.
 	ProjectKind string `json:"projectKind,omitempty"`
 	// Title: the tool's own generated or user-set session title, only while project labels are on (D470 3).
-	// Never the first message. Local only, like the label.
+	// A Codex thread with no name is titled by its first message (b8-owner-64). Local only, like the label.
 	Title string `json:"title,omitempty"`
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
@@ -127,6 +127,11 @@ type PerfRow struct {
 	EligibleRequests     int   `json:"eligibleRequests"`
 	EligibleOutputTokens int64 `json:"eligibleOutputTokens"`
 	GenMs                int64 `json:"genMs"`
+	// End to end: requests whose first token is unknown, timed from start to end with the wait
+	// included. Never part of the generation rate above.
+	EndToEndRequests     int   `json:"endToEndRequests,omitempty"`
+	EndToEndOutputTokens int64 `json:"endToEndOutputTokens,omitempty"`
+	EndToEndMs           int64 `json:"endToEndMs,omitempty"`
 	// Finished turns under this one configuration, tools included; a turn whose requests ran under
 	// more than one configuration is only counted as excluded.
 	Turns                    int   `json:"turns"`
@@ -266,6 +271,32 @@ func (l *PerfLedger) scanFresh(path, source, parser string, p, fresh parser, now
 			t.np.Thread = thread
 		}
 		l.addSession(fileKey(path), source, t)
+	}
+	// b11-owner-16: a session already recorded that this read gave no turn to is still given the title and project
+	// its tool keeps (a Codex thread by the id in the file name; a Claude title written after the last turn).
+	if thread != "" && l.backfillCodexThread(fileKey(path), thread) {
+		changed = true
+	}
+	if cp, ok := p.(*claudeParser); ok && l.titles && l.titleSessions(fileKey(path), source, cp.customTitle, cp.aiTitle) {
+		changed = true
+	}
+	return changed
+}
+
+// titleSessions: a transcript's own title entries, read in this pass, reach the sessions of that transcript even when
+// no turn finished in it. A user-set title replaces the stored one; a generated one only fills an empty title.
+func (l *PerfLedger) titleSessions(key, source, custom, ai string) bool {
+	changed := false
+	for i := range l.Sessions {
+		s := &l.Sessions[i]
+		if s.Key != key || s.Source != source {
+			continue
+		}
+		if t := cleanTitle(custom); t != "" && s.Title != t {
+			s.Title, changed = t, true
+		} else if t := cleanTitle(ai); t != "" && s.Title == "" {
+			s.Title, changed = t, true
+		}
 	}
 	return changed
 }
@@ -484,6 +515,10 @@ func (l *PerfLedger) addTurn(source, parser string, t turn, hourly bool) {
 			r.EligibleRequests++
 			r.EligibleOutputTokens += q.out
 			r.GenMs += q.gen.Milliseconds()
+		} else if q.e2eEligible() {
+			r.EndToEndRequests++
+			r.EndToEndOutputTokens += q.out
+			r.EndToEndMs += q.e2e.Milliseconds()
 		}
 		r.seen(q.end)
 	}

@@ -18,13 +18,13 @@ const ui = (more = {}) => ({now, lang: 'zh-CN', scope: 'codex', range: '7d', red
 const page = (a, u = ui()) => { setLanguage(u.lang); return plans.render(data(a), u); };
 const text = h => h.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
 
-test('the owner case: the used-up week is the hero, red, said once, with a red-tinted track', () => {
+test('the owner case: the used-up week is the hero, grey (D667), said once, with the plain track', () => {
   const h = page(acct());
   assert.match(h, /<div class="sp-w hero[^"]*"[^>]*><span class="lbl">每周/);
-  assert.match(h, /<b class="v lv-low">0<small>%<\/small><\/b><span class="st"><em class="crit">已用完<\/em>/);
+  assert.match(h, /<b class="v lv-grey">0<small>%<\/small><\/b><span class="st"><em class="used">已用完<\/em>/);
   assert.equal((h.match(/后重置/g) || []).length, 2, 'one reset phrase per window, never twice');
   assert.doesNotMatch(h, /7h20后|分钟前<\/em>/);
-  assert.match(h, /class="sg n20 lv-low dead"/);
+  assert.match(h, /class="sg n20 lv-grey dead"/);assert.doesNotMatch(h, /lv-low|class="crit"/);
   assert.equal((h.match(/<span class="sg n10 lv-ok">(?:<i class="on"[^>]*><\/i>){9}<i><\/i><\/span>/g) || []).length, 1, 'the 5小时 row lights 9 of 10');
 });
 test('the header: accent strip, white mark, plan dropped when the name has it, "{n} 分钟前更新"', () => {
@@ -60,10 +60,10 @@ test('the hero is the limiting window: used up, then run-out before the reset, t
   const a = acct({windows: [{kind: '5h', label: '5小时', remaining: 60, resetIn: 100, trend: -1, runOutMin: 40}, {kind: 'week', label: '每周', remaining: 30, resetIn: 5000, trend: null}], forecast: {runOutMin: 40}});
   const s = heroState(a, ui());
   assert.equal(s.hero.w.kind, '5h');
-  assert.equal(s.hero.lv, 'mid');
+  assert.equal(s.hero.lv, 'low', 'D667: red is the window in use that runs out before its reset');
   const h = page(a);
-  assert.match(h, /<em class="crit">预计 40m 后用完<\/em>/);
-  assert.equal((h.match(/<em class="crit">[^<]*用完/g) || []).length, 1, 'the run-out is said once');
+  assert.match(h, /<em class="warn">预计 40m 后用完<\/em>/, 'D667: the run-out words are the amber warning');
+  assert.equal((h.match(/<em class="warn">[^<]*用完/g) || []).length, 1, 'the run-out is said once');
   assert.equal(heroState(acct({windows: [{kind: '5h', label: '5小时', remaining: 80, resetIn: 100}, {kind: 'week', label: '每周', remaining: 30, resetIn: 5000}]}), ui()).hero.w.kind, 'week');
 });
 test('D504 plenty and D522 silence: plenty only for a weekly near reset, otherwise nothing in the state slot', () => {

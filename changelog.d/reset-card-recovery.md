@@ -1,0 +1,1 @@
+The widget card now words a confirmed reset by what this Mac can know: it says when the reading is out of date or cannot be read ("change to be checked"), an extra reset says this Mac has not read the new count until it does, an announcement with no schedule reads "time to be set", and one past its deadline says the deadline was reached.

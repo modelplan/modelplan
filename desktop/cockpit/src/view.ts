@@ -8,7 +8,7 @@ import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
 import { mountPrototypeHelp } from './prototype-help.js';
 import { prototypeFrame } from './prototype-frame.js';
 import { cockpitLayout } from './prototype-layout.js';
-import { renderPrototypeEngine } from './prototype-engine.js';
+import { renderPrototypeEngine, forgetRestores } from './prototype-engine.js';
 import { mountPrototypeDeck } from './prototype-deck.js';
 import { paintHud,wireHud } from './prototype-hud.js';
 import { mountPrototypeTape } from './prototype-tape.js';
@@ -91,12 +91,18 @@ function syncThrust(){const prev=root.dataset.thrust,next=thrustState(ignited,na
  const rangeShortcut=(event:KeyboardEvent)=>{if(!event.isTrusted||!active||disposed||!nativeShell||event.altKey||event.ctrlKey||event.metaKey||event.repeat||event.key.toLowerCase()!=='t')return;const target=event.target;if(target instanceof Element&&(target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return;const next=nextCockpitRange(nativeShell.range??INITIAL_RANGE);event.preventDefault();if(requestRange(next)){deck.range(next);headerRange.set(next);}};
  window.addEventListener('keydown',rangeShortcut);
  const caution=root.querySelector<HTMLButtonElement>('[data-caution]')!;const cautions=createCautionMemory(reportAcked);const motionQuery=matchMedia('(prefers-reduced-motion: reduce)');const finishCaution=(e:AnimationEvent)=>{if(e.animationName==='cockpit-caution-blink')caution.classList.remove('flash');};const syncReduced=()=>document.body.classList.toggle('reduced',reduceMotion||motionQuery.matches);/* body.reduced is the carried prototype CSS's Reduce Motion switch: app setting or OS preference. */const motionChanged=()=>{syncReduced();if(motionQuery.matches){caution.classList.remove('flash');stop();}};caution.addEventListener('animationend',finishCaution);motionQuery.addEventListener('change',motionChanged);
- function syncCaution(data:WireCockpitData,now:number){const items=cautionItems(data,now,redBelow(),yellowBelow());lampTip(items);const fresh=cautions.update(items,readWindows(data,now),active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches);if(!items.some(lights))caution.classList.remove('flash');else if(fresh&&active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches){caution.classList.remove('flash');void caution.offsetWidth;caution.classList.add('flash');}}
+ function syncCaution(data:WireCockpitData,now:number){const items=cautionItems(data,now,redBelow(),yellowBelow());lampTip(items);const fresh=cautions.update(items,readWindows(data,now),active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches);paintLamp();if(!items.some(lights))caution.classList.remove('flash');else if(fresh&&active&&nativeShell?.profile==='open'&&!reduceMotion&&!motionQuery.matches){caution.classList.remove('flash');void caution.offsetWidth;caution.classList.add('flash');}}
+ // D667 (owner 2026-12-09): the ALERT lamp is dark unless there are unread alerts; then it is the amber lamp art with the
+ // count. It is never red. Pressing it opens the list on the big screen; pressing it again closes the list and reads them,
+ // and the lamp stays dark until a new caution arrives.
+ function paintLamp(){const n=cautions.unread();caution.classList.toggle('lit',n>0);caution.classList.toggle('amber',n>0);caution.classList.remove('red');let count=caution.querySelector<HTMLElement>('.lamp-n');
+  if(n>0){if(!count){count=document.createElement('b');count.className='lamp-n';count.setAttribute('aria-hidden','true');caution.append(count);}count.textContent=n>9?'9+':String(n);}else count?.remove();
+  caution.setAttribute('aria-label',n>0?ht(locale,'host.alertUnread',{n}):ht(locale,'host.alertInactive'));}
  // D474 §7.1: the lamp's tooltip is the worst quota condition's long sentence, then how to open the list and its count
  // (amber and red, the reserve included); no count in the first line. Unlit: no tooltip.
  function lampTip(items:readonly CautionItem[]){const worst=items.find(lights),n=items.filter(counted).length;
   if(!worst){caution.removeAttribute('title');return;}caution.title=`${locale==='en'?worst.text.en:worst.text.zh}\n${ht(locale,'host.lampHint',{n})}`;}
- caution.onclick=e=>{if(!e.isTrusted||!active)return;caution.classList.remove('flash');if(e.detail>0)caution.blur();/* b8-owner-35: a pointer press leaves no focus (and no gold ring) on the lamp; Enter/Space (detail 0) keeps it */const uncovered=plugins.dismissScreen();if(uncovered&&deck.alertsOpen())return;deck.showAlerts(deck.alertsOpen()?undefined:cautions.acknowledge());};
+ caution.onclick=e=>{if(!e.isTrusted||!active)return;caution.classList.remove('flash');if(e.detail>0)caution.blur();/* b8-owner-35: a pointer press leaves no focus (and no gold ring) on the lamp; Enter/Space (detail 0) keeps it */const uncovered=plugins.dismissScreen();if(uncovered&&deck.alertsOpen())return;if(deck.alertsOpen()){cautions.acknowledge();deck.showAlerts();paintLamp();}else deck.showAlerts(cautions.peek());};
  const head=root.querySelector<HTMLElement>('.ck-head')!;head.style.pointerEvents='auto';
  const shutter=root.querySelector<HTMLButtonElement>('[data-shutter]')!;
  const requestShutter=(closed:boolean)=>{if(active&&nativeShell&&!nativeShell.forcedClosed&&(nativeShell.profile==='closed')!==closed)action('shutterToggle');};
@@ -147,6 +153,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  close.onclick=e=>{if(e.isTrusted)action('close');};
  // WP-22 (macrevb-1062-3): the porthole marks the selected model's rocket by its published name (the still's one key).
  const markPorthole=(id:string|null)=>{const name=id===null?null:lastData?.details?.publishedModels?.find(m=>m.id===id)?.name??null;root.dispatchEvent(new CustomEvent('model-select',{detail:name}));};
+ root.addEventListener('porthole-models',()=>{if(!active)return;plugins.openScreen(null);deck.showModels();});
  const unwireHud=wireHud(frame.hud,id=>{plugins.openScreen(null);hudSelected=id;markPorthole(id);deck.showTune(id);if(lastData)paintHud(frame.hud,lastData,locale,hudOptions());});
  let showProjectNames=true;
  const paintRecords=(data:WireCockpitData,at:number)=>{const shown=showProjectNames?data:withoutProjectNames(data);deck.render(shown,at);tape.render(shown,showProjectNames,at);};
@@ -154,7 +161,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   // D532 option B: a small blue lamp on the gear while an app update waits; the ALERT lamp keeps meaning alerts only.
   const update=nativeShell?.updateAvailable===true;frame.settings.toggleAttribute('data-update',update);frame.settings.setAttribute('aria-label',ht(locale,update?'host.settingsUpdateAria':'host.settingsAria'));
   const zh=locale==='zh-CN', closed=nativeShell?.profile==='closed', forced=!!nativeShell?.forcedClosed;
-  const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.setAttribute('aria-label',alert.classList.contains('lit')?(ht(locale,'host.alertActive')):(ht(locale,'host.alertInactive')));
+  const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.setAttribute('aria-label',alert.classList.contains('lit')?ht(locale,'host.alertUnread',{n:cautions.unread()}):(ht(locale,'host.alertInactive')));
   attach.setAttribute('aria-pressed',String(!nativeShell?.attached));attach.setAttribute('aria-label',nativeShell?.attached?(ht(locale,'host.detachAria')):(ht(locale,'host.attach')));close.setAttribute('aria-label',ht(locale,'host.closeAria'));
   reason.textContent=forced?(ht(locale,'host.forcedClosedReason')):'';
   shutter.setAttribute('aria-label',ht(locale,'host.shutterAria'));shutter.setAttribute('aria-pressed',String(closed));shutter.setAttribute('aria-describedby',reason.id);shutter.title=reason.textContent||ht(locale,closed?'host.portholeOpen':'host.portholeClose');shutter.disabled=!active||!nativeShell||forced;
@@ -246,7 +253,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  const syncWaitLine=()=>{if(root.dataset.engineWait!=='waiting')return;const line=frame.engine.querySelector<HTMLElement>('.ec-empty');if(!line)return;const k=waitLineKey('waiting');line.textContent=ht(locale,'host.'+k);bilingual(line,ht('en','host.'+k),ht('zh-CN','host.'+k));};
  const dropFloatingCards=()=>{dropEngineTips();for(const tip of root.ownerDocument.querySelectorAll('.hc-card,.ec-next'))tip.remove();};
  const waitLine=(key:'waiting'|'cleared'|'empty')=>{const k=waitLineKey(key);return bilingual(element('p',ht(locale,'host.'+k),'ec-empty'),ht('en','host.'+k),ht('zh-CN','host.'+k));};
- const setEmpty=(key:'waiting'|'cleared'|'empty',keepDeck=false)=>{detachEngineHover?.();detachEngineHover=null;dropFloatingCards();caution.removeAttribute('title');/* the lamp's tooltip names a subscription, its quota and reset */root.dataset.engineEmpty=String(key==='empty');root.dataset.engineWait=key==='empty'?'':key;const now=key==='cleared'&&painted;painted=key==='empty';armWait(now);headerRange.dim(key==='empty');plugins.bindEngine(null);plugins.clearPlacement();plugins.display(null,lastRenderedAt);base.clear();frame.hud.replaceChildren();frame.hud.hidden=true;hudSelected=null;markPorthole(null);caution.classList.remove('flash');refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.classList.remove('lit','red','amber');alert.setAttribute('aria-label',ht(locale,'host.alertInactive'));applyScope=null;engineRange=null;const lineKey=waitLineKey(key);const line=bilingual(element('p',ht(locale,'host.'+lineKey),'ec-empty'),ht('en','host.'+lineKey),ht('zh-CN','host.'+lineKey));
+ const setEmpty=(key:'waiting'|'cleared'|'empty',keepDeck=false)=>{detachEngineHover?.();detachEngineHover=null;dropFloatingCards();caution.removeAttribute('title');/* the lamp's tooltip names a subscription, its quota and reset */root.dataset.engineEmpty=String(key==='empty');root.dataset.engineWait=key==='empty'?'':key;const now=key==='cleared'&&painted;painted=key==='empty';armWait(now);headerRange.dim(key==='empty');plugins.bindEngine(null);plugins.clearPlacement();plugins.display(null,lastRenderedAt);base.clear();frame.hud.replaceChildren();frame.hud.hidden=true;hudSelected=null;markPorthole(null);caution.classList.remove('flash');refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;const alert=root.querySelector<HTMLElement>('.s6-alert')!;alert.classList.remove('lit','red','amber');alert.querySelector('.lamp-n')?.remove();alert.setAttribute('aria-label',ht(locale,'host.alertInactive'));applyScope=null;engineRange=null;const lineKey=waitLineKey(key);const line=bilingual(element('p',ht(locale,'host.'+lineKey),'ec-empty'),ht('en','host.'+lineKey),ht('zh-CN','host.'+lineKey));
   // CKP-SHELL-39, b8-owner-55 (D549): with no subscription read yet the quota table says so in two lines, naming a detected
   // tool when the host found one. The one way in is the Overview's key (and a text link on the other pages), not a button here.
   if(key==='empty'){const box=element('div',undefined,'ec-empty-box');box.dataset.detected=String(foundTools(detection).length);box.append(...emptyLines());frame.engine.replaceChildren(box);}
@@ -394,9 +401,9 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  // b8-owner-55 (D549): the empty state's connect key and links open Settings › Subscriptions at the row the host named.
  deck.bindConnect(key=>{if(!active)return false;action('openSettingsRow',key);return true;});
  return {
-  restoreAcked(ids){cautions.restore(ids);},
+  restoreAcked(ids){cautions.restore(ids);if(lastData)paintLamp();},
   restorePins(ids){deck.restorePins(ids);},
-  forgetAcked(){cautions.forget();},
+  forgetAcked(){cautions.forget();forgetRestores();},
   /** D604: the night colourway; hull/skin.css keys its overrides on `html[data-skin="grey"]`, graphite is the default. */
   skin(value){document.documentElement.dataset.skin=value;},
   configure(value,threshold,used=false,allModels=false,order=[],hidden=[],warningThreshold?:number){setMemberOrder(order);setHiddenMembers(hidden);selectedRedBelow=threshold;selectedYellowBelow=effectiveYellowBelow(warningThreshold,threshold);showUsedPercent=used;deck.showAllModels(allModels);locale=value.locale;headerRange.locale(locale);showProjectNames=value.showProjectNames;if(reduceMotion!==value.reduceMotion)clearFade();reduceMotion=value.reduceMotion;syncReduced();document.documentElement.lang=locale;document.documentElement.dataset.theme=value.theme;document.documentElement.dataset.reduceMotion=String(value.reduceMotion);document.documentElement.dataset.reduceTransparency=String(value.reduceTransparency);frame.hud.classList.toggle('solid',value.reduceTransparency);deck.locale(locale);tape.locale(locale);frame.settings.setAttribute('aria-label',ht(locale,'host.settingsAria'));setEmpty('waiting');},
@@ -411,7 +418,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   nextDeadline(){if(!lastData)return null;const own=minDeadline(minDeadline(nextDeadline(lastData,lastRenderedAt),newsClock.nextChange(drawnNews(lastData,lastRenderedAt),lastRenderedAt)),holdEnds()),plugin=plugins.nextDeadline();return own===null?plugin:plugin===null?own:Math.min(own,plugin);},
   expire(now){expireHold(now);},
   tick(now){if(expireHold(now))return;refreshDeadlines(now);},
-  clear(){const seen=pageShown&&(painted||root.dataset.engineWait==='cleared');forgetSeenSubscriptions();forgetReserveReadings();retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;lastReceived=null;showingHeld=false;stop();/* b9-owner-82: 'cleared' only when the clear happens under the user's eyes; a hidden or never-painted page (open after a close or an engine start) is just waiting */setEmpty(seen?'cleared':'waiting');if(detectionIdle)setEmpty('empty');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
+  clear(){const seen=pageShown&&(painted||root.dataset.engineWait==='cleared');forgetSeenSubscriptions();forgetRestores();forgetReserveReadings();retiredUnstableScopes.clear();caution.classList.remove('flash');lastData=null;heldHistory=null;lastReceived=null;showingHeld=false;stop();/* b9-owner-82: 'cleared' only when the clear happens under the user's eyes; a hidden or never-painted page (open after a close or an engine start) is just waiting */setEmpty(seen?'cleared':'waiting');if(detectionIdle)setEmpty('empty');if(nativeShell)nativeShell={...nativeShell,scope:'all'};delete root.dataset.scope;},
   active(value,now){const was=active;active=value;plugins.setInteractive(value);root.dataset.active=String(value);if(!value)finishShutter();frame.settings.disabled=!value;shellControls();if(!value){deck.cancelPress();stop();caution.classList.remove('flash');help.hide();}else if(!was&&lastData){if(now!==undefined)lastRenderedAt=now;syncCaution(lastData,lastRenderedAt);expireHold(now);}},
   news(items){newsClock.host(items);if(lastData)refreshDeadlines(lastRenderedAt);},
   seen(ids){if(setSeenSubscriptions(ids)&&lastData)renderData(lastData,lastRenderedAt);},

@@ -1,6 +1,16 @@
 // swift-tools-version: 5.9
 // SPDX-License-Identifier: MIT
+import Foundation
 import PackageDescription
+
+// D531: the Sparkle updater is compiled in only for a build that asks for it (MODELPLAN_SPARKLE=1, set by the
+// update release workflow). Every other build, including CI and builds from source, keeps D5: no updater, no
+// Sparkle package fetched, no framework in the app. The version is exact; bump it only in a reviewed PR.
+let sparkleUpdater = ProcessInfo.processInfo.environment["MODELPLAN_SPARKLE"] == "1"
+let sparklePackage: [Package.Dependency] = sparkleUpdater
+    ? [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6")] : []
+let sparkleProduct: [Target.Dependency] = sparkleUpdater ? [.product(name: "Sparkle", package: "Sparkle")] : []
+let sparkleDefine: [SwiftSetting] = sparkleUpdater ? [.define("MODELPLAN_SPARKLE")] : []
 
 // Composition lives above both packages: Settings already depends on the native Dock product.
 let package = Package(
@@ -21,7 +31,7 @@ let package = Package(
         .package(path: "../../../clients/swift/ModelPlanWire"),
         .package(path: "../../official-visuals/dock"),
         .package(path: "../../third-party/dock-resources"),
-    ],
+    ] + sparklePackage,
     targets: [
         .target(name: "ModelPlanAppIntegration", dependencies: [
             .product(name: "ModelPlanMenuVerification", package: "StatusMenu"),
@@ -42,7 +52,7 @@ let package = Package(
             .product(name: "ModelPlanSettings", package: "ModelPlanSettings"),
             .product(name: "ModelPlanOfficialDock", package: "dock"),
             .product(name: "ModelPlanDockResources", package: "dock-resources"),
-        ], resources: [.copy("Resources")]),
+        ] + sparkleProduct, resources: [.copy("Resources")], swiftSettings: sparkleDefine),
         .executableTarget(name: "ModelPlanCommunityApp", dependencies: [
             .product(name: "ModelPlanCockpitWeb", package: "ModelPlanCockpitWeb"),
             .product(name: "ModelPlanEngineClient", package: "ModelPlanEngineClient"),

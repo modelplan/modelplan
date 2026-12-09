@@ -3,7 +3,6 @@ import {t,has,formatCredits} from './i18n.js';
 import {esc, dhm, tok, hm, approxCost, countdown} from './mfd-pages/engine-fmt.js';
 import {fillColour, numberColour} from './colour-mode.js';
 import {emptyKey, emptyColumn} from './empty-bays.js';
-import {RUN_OUT_TONE} from './strings/run-out-words.js';
 import './strings/engine.js';
 import './strings/common.js';
 import './strings/review49.js';
@@ -52,9 +51,13 @@ function lines(col,c,m,row,lead,named){
   // CKP-ENG-22: a stale reading says how old it is, once per column on its first populated cell's line 1.
   const age=col.state==='stale'&&col.ageMin!=null&&row===lead?ageText(col.ageMin):'';
   // CKP-ENG-26: an unknown reset time leaves line 1 empty (no "reset ?" in every cell); the hover still says it.
-  const reset=c.resetIn==null?NONE:pick(t('eng.resetLine',{t:countdown(c.resetIn)}),t('eng.resetNarrow',{t:countdown(c.resetIn,{narrow:true})}));
-  const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.full?NONE:c.remaining===0?L(t('eng.usedUp'),t('eng.usedUp'),c.level==='none'?'':'crit')
-    :c.runOutMin!=null?pick(t('eng.estLine',{t:countdown(c.runOutMin)}),t('eng.estNarrow',{t:countdown(c.runOutMin,{narrow:true})}),RUN_OUT_TONE)
+  // D667: a used-up window says when it comes back ("1d2h后恢复") in the neutral line-1 ink, and nothing in red; with no
+  // known reset it says 已用完, also neutral.
+  const usedUp=c.level==='grey';
+  const reset=c.resetIn==null?NONE:usedUp?pick(t('eng.restoreLine',{t:countdown(c.resetIn)}),t('eng.restoreNarrow',{t:countdown(c.resetIn,{narrow:true})})):pick(t('eng.resetLine',{t:countdown(c.resetIn)}),t('eng.resetNarrow',{t:countdown(c.resetIn,{narrow:true})}));
+  // D667: the run-out estimate ("预计 … 后用完") is the amber warning; the red is the bar and number of that cell.
+  const est=c.drawing?L(t('eng.drawCell'),t('eng.drawCell'),'crit'):c.full?NONE:c.remaining===0?(usedUp&&c.resetIn!=null?NONE:L(t('eng.usedUp'),t('eng.usedUp')))
+    :c.runOutMin!=null?pick(t('eng.estLine',{t:countdown(c.runOutMin)}),t('eng.estNarrow',{t:countdown(c.runOutMin,{narrow:true})}),'warn')
     :c.plenty?pick(t('eng.plenty'),t('eng.plentyNarrow'),'plenty')
     :NONE;
   const more=c.more?` +${c.more}`:'';

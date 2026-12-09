@@ -28,12 +28,21 @@ import ModelPlanSettings
     func refreshTourAnchors()
     /// The menu bar menu's "Attach to menu bar": the same switch as the detach / put-back key (true = attached).
     func setAttached(_ attached: Bool)
+    /// D635: Center and Move to <display> (that display's frame; nil = where the cockpit is), attached or detached.
+    func centerCockpit(onDisplay displayFrame: CGRect?)
+    /// D635: Bring Cockpit Back.
+    func bringCockpitBack()
+    /// D635: true when `window` is the cockpit's own window.
+    func ownsWindow(_ window: NSWindow?) -> Bool
 }
 public extension EngineRowsConsoleSurface {
     func show(fromStatusItem: Bool) { show() }
     var isDetached: Bool { false }
     var isInFront: Bool { true }
     func setAttached(_ attached: Bool) {}
+    func centerCockpit(onDisplay displayFrame: CGRect?) {}
+    func bringCockpitBack() {}
+    func ownsWindow(_ window: NSWindow?) -> Bool { false }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
     var tourAnchorFrames: [String: CGRect] { [:] }
     func refreshTourAnchors() {}

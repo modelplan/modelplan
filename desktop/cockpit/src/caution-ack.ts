@@ -8,7 +8,10 @@
 // the window cycle it was given in (`CautionItem.cycle`, the reset moment) and ends only when that window is read in a
 // new cycle. A red caution keeps the G3-56 rule: a reading above the red line clears it within the cycle.
 // A red window that remains exhausted across a reset also starts a new condition.
-// G3-135: blinking itself marks the caution seen (no press needed), so it also reaches the host.
+// D667 (owner 2026-12-09, supersedes G3-135's "a blink marks it seen"): the lamp is dark unless there are unread
+// alerts. A blink says a caution is new but no longer reads it: only the second press of the lamp (the one that closes the
+// list it opened) acknowledges, and then the lamp stays dark until a new caution arrives. A caution that blinked this
+// session does not blink again (it stays lit, amber with the count, until it is read).
 // The acknowledged identities are opaque (no readings). The host keeps them in the app's own preferences: the page
 // reports every change through `onChange` and gets them back in the `load` message, so they outlive a restart. The
 // page's own web view has a non-persistent store and keeps nothing. A cycle travels as a fourth element (its reset
@@ -51,6 +54,10 @@ export interface CautionMemory {
  checkpoint():()=>void;
  /** The lamp was pressed: everything lit is acknowledged. Returns the newest acknowledged caution's stable identity. */
  acknowledge():string|null;
+ /** D667: how many lit cautions are not acknowledged yet (the lamp's count; 0 = dark lamp). */
+ unread():number;
+ /** D667: the newest unread caution's stable identity (the row the list marks when the lamp opens it), without acknowledging. */
+ peek():string|null;
  /** Identities the host remembered from an earlier run. They count as acknowledged and are not reported back. */
  restore(ids:readonly string[]):void;
  /** A store or consent barrier: everything acknowledged before it is forgotten, and nothing is reported for it. */
@@ -96,7 +103,7 @@ export function createCautionMemory(onChange:(ids:string[])=>void=()=>{}):Cautio
    // cannot blink yet (inactive, closed) leaves it unseen so the blink is not lost.
    const fresh=canBlink?lit.filter(x=>!acked.has(x.stable)&&!shown.has(x.stable)):[];
    const before=durable().join('|');
-   for(const x of fresh){shown.set(x.stable,x.cycle??null);acked.set(x.stable,x.cycle??null);newest=x.stable;const w=window_(x.stable),rem=w===null?undefined:read.get(w)?.remaining;if(typeof rem==='number'&&x.cycle===undefined)floor.set(x.stable,rem);}
+   for(const x of fresh){shown.set(x.stable,x.cycle??null);newest=x.stable;const w=window_(x.stable),rem=w===null?undefined:read.get(w)?.remaining;if(typeof rem==='number'&&x.cycle===undefined)floor.set(x.stable,rem);}
    // The baseline is the lowest reading while the forecast is lit, also when it cannot blink yet: a press before the first
    // blink, or a refill straight after, would otherwise make the refill reading itself the baseline (#1045 MP1045-2).
    for(const x of lit){if(x.cycle!==undefined||!amberStable(x.stable)||floor.has(x.stable))continue;const w=window_(x.stable),rem=w===null?undefined:read.get(w)?.remaining;if(typeof rem==='number')floor.set(x.stable,rem);}
@@ -104,6 +111,8 @@ export function createCautionMemory(onChange:(ids:string[])=>void=()=>{}):Cautio
    current=lit;if(newest!==null&&!litIds.includes(newest))newest=litIds.find(id=>!acked.has(id))??litIds[0]??null;
    return fresh.length>0;
   },
+  unread(){return current.filter(x=>!acked.has(x.stable)).length;},
+  peek(){const open=current.filter(x=>!acked.has(x.stable)).map(x=>x.stable);return newest!==null&&open.includes(newest)?newest:open[0]??null;},
   acknowledge(){
    const before=durable().join('|');for(const x of current)if(!acked.has(x.stable))acked.set(x.stable,x.cycle??null);if(durable().join('|')!==before)report();
    const ids=current.map(x=>x.stable);if(newest===null||!ids.includes(newest))newest=ids[0]??null;

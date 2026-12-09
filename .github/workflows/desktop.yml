@@ -789,10 +789,14 @@ jobs:
   # non-head entry that gui-defer covered skips it, and modelplan-gates accepts that only when the verified covering
   # run's native-headless is green (rules.mjs coverGuiState). Anything else (gui-defer skipped, failed or own=true,
   # and every push or PR run) runs it as before: only gui-defer succeeded with own=false defers.
+  #
+  # D655 step 0: not in the main train. train.yml calls the same task itself (train-native-headless, the train judge's evidence)
+  # and also calls this workflow for its hosted legs; the second native-headless only queued behind the first on the one
+  # non-GUI Mac (about 30 % of its busy time). Every other caller (PR, push, merge group, dispatch) still runs it.
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer]
-    if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
+    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
     with:
       task: native-headless

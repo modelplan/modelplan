@@ -29,6 +29,8 @@ public struct DockQuotaWindowInput: Sendable {
     /// The producer's estimated run-out for this current window (WP-03 forecast), when one is admitted. Master spec
     /// D539: a run-out before the reset is a warning even above the fixed threshold.
     public var runOutAt: Date?
+    /// D544: false for an API account's balance ring, whose card shows the balance row instead of a quota row.
+    public var showsCardRow = true
     public init(id: String, period: DockQuotaPeriod, label: String, remainingPercent: Double?, resetsAt: Date?, durationSeconds: TimeInterval?) {
         self.id=id;self.period=period;self.label=label;self.remainingPercent=remainingPercent
         self.resetsAt=resetsAt;self.durationSeconds=durationSeconds
@@ -57,6 +59,9 @@ public struct DockInstrumentInput: Sendable {
     public var working: DockWorkingSignal?
     /// A plugin ring (D327) instead of quota windows: evaluate draws it in the plugin ink and the card shows its rows.
     public var pluginRing: DockPluginRing?
+    /// D544: an API account's money ("¥36.00"), shown as the readout when no window gives a percentage (the
+    /// "balance only" basis, or no denominator yet). Nil for every subscription, whose readout stays "--".
+    public var balanceReadout: String?
     /// D507 / Pulse b22fcc3: windows at 0 % that may run over are full, not used up (ring at 100 % in the normal ink, never red).
     public var fullWindowIDs: Set<String> = []
     /// D661a: what this subscription showed last, so the automatic choice holds. Nil = no hysteresis.
@@ -119,6 +124,9 @@ public struct DockInstrumentReading: Equatable, Sendable {
     public var pluginRing: DockPluginRing? = nil
     /// D661a A1: "5h" / "周" / "wk" drawn before the number, only when the subscription has two or more windows.
     public var windowTag: String? = nil
+    /// D667: a used-up ring's centre text, when the window comes back ("1天后" / "in 1d"), drawn in the neutral ink in place
+    /// of a red "0%". Set by the view for its locale (DockRestoreText); nil everywhere else.
+    public var restoreReadout: String? = nil
     /// A transient display frame; the admitted reading and its observation time are never changed.
     /// `shown` keeps the outgoing number on screen while it fades out (G3-98).
     @_spi(DockResourceChecks) public func refreshSweepFrame(progress: Double, readout shown: String? = nil) -> DockInstrumentReading {
@@ -133,7 +141,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             remainingPercent: remainingPercent, readout: shown ?? readout, status: status, dataState: dataState,
             unavailableReason: unavailableReason, timeLeftFraction: timeLeftFraction,
             isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed,
-            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag)
+            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag, restoreReadout: restoreReadout)
     }
     /// Gallery-only fixture: the prototype varies level independently of its fixed 75% arc.
     @_spi(DockResourceChecks) public func comparisonFixture(status: DockQuotaStatus) -> DockInstrumentReading {
@@ -142,7 +150,30 @@ public struct DockInstrumentReading: Equatable, Sendable {
             duplicateAccountTag:duplicateAccountTag,
             outer: fixtureOuter, inner: inner, selectedWindowID: selectedWindowID, selectedWindowLabel: selectedWindowLabel,
             selectedResetAt: selectedResetAt, remainingPercent: remainingPercent, readout: readout, status: status,
-            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag)
+            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, restoreReadout: restoreReadout)
+    }
+}
+
+/// D667 (owner 2026-12-09): a used-up ring is dimmed and its centre says when the window comes back, never a red 0 %.
+public enum DockRestoreText {
+    /// A fresh quota reading whose shown window is at 0 % and not "full" (D507 full windows are normal, not used up).
+    public static func isUsedUp(_ r: DockInstrumentReading) -> Bool {
+        r.pluginRing == nil && r.dataState == .fresh && r.remainingPercent == 0 && r.status != .normal
+    }
+    /// "1天后" / "5小时后" / "40分钟后" (en "in 1d" / "in 5h" / "in 40m"): whole days, else whole hours, else minutes.
+    public static func text(until reset: Date, now: Date, chinese: Bool) -> String? {
+        let seconds = reset.timeIntervalSince(now)
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        let minutes = Int((seconds / 60).rounded(.up))
+        if minutes >= 1440 { let d = minutes / 1440; return chinese ? "\(d)天后" : "in \(d)d" }
+        if minutes >= 60 { let h = minutes / 60; return chinese ? "\(h)小时后" : "in \(h)h" }
+        return chinese ? "\(minutes)分钟后" : "in \(minutes)m"
+    }
+    /// The reading with its restore text for this locale and moment (unchanged when it is not used up).
+    public static func applied(_ r: DockInstrumentReading, now: Date, chinese: Bool) -> DockInstrumentReading {
+        var copy = r
+        copy.restoreReadout = isUsedUp(r) ? r.selectedResetAt.flatMap { text(until: $0, now: now, chinese: chinese) } : nil
+        return copy
     }
 }
 
@@ -168,6 +199,8 @@ public enum DockInstrumentProjection {
               let r=w.remainingPercent, r.isFinite, (0...100).contains(r) else {return nil}
         return r
     }
+    /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
+    public static let apiBalanceWindowID = "balance"
     public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow)) throws -> DockInstrumentReading {
         guard !input.id.isEmpty, input.windows.allSatisfy({!$0.id.isEmpty}), Set(input.windows.map(\.id)).count==input.windows.count else {throw DockLogicError.invalidCatalogue}
         guard now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite, yellowBelow.isFinite, (0...100).contains(redBelow), (0...100).contains(yellowBelow) else {throw DockLogicError.invalidTime}
@@ -180,8 +213,8 @@ public enum DockInstrumentProjection {
         }
         /// D507: a window that may run over is full at 100%, never red or amber.
         func isFull(_ r: Double?, _ w: DockQuotaWindowInput?) -> Bool { (r ?? 1) <= 0 && w.map { input.fullWindowIDs.contains($0.id) } == true }
-        // D539. Retained readings keep their number but carry no status colour.
-        func status(_ remaining: Double?, _ window: DockQuotaWindowInput?) -> DockQuotaStatus {
+        // D539 (one rule, QuotaColour.classify): the API balance ring has no forecast, so it turns amber at the shared yellow line like any window. Retained readings keep their number but carry no status colour.
+        func status(_ remaining: Double?, _ window: DockQuotaWindowInput? = nil) -> DockQuotaStatus {
             if isFull(remaining, window) { return .normal }
             let fresh = window.map { w in
                 if case .retained = w.validity { return false }
@@ -228,7 +261,7 @@ public enum DockInstrumentProjection {
         let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
         let shown=remaining.map{input.showUsedPercent ? 100-$0:$0}
-        let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? "--"
+        let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? (input.dataState == .fresh ? input.balanceReadout : nil) ?? "--"
         var time:Double?
         if let selected, value(selected) != nil, let reset=selected.resetsAt, reset>now,
            let duration=selected.durationSeconds, duration.isFinite, duration>0 {
