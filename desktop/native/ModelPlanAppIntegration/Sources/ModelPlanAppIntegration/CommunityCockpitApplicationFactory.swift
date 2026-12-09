@@ -274,7 +274,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var pageFailure: ((CockpitWindowFailure) -> Void)?
     var anchor: (() -> CGRect?)?
     var statusScreen: (() -> CGRect?)?
-    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (G3-128: attached is always
+    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (D627: attached goes to
     /// the menu bar icon's display).
     var openPoint: (() -> CGPoint?)?
     /// D204 (G3-94): the widget ignition's frame on screen; its press is not an outside click.
