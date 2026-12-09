@@ -58,14 +58,20 @@ public enum DockBindingWindow {
         guard let best = rule(candidates, now: now) else { memory?.clear(); return nil }
         guard let memory else { return best }
         if let held = memory.current(), let current = candidates.first(where: { $0.id == held.id }) {
-            if current.id == best.id { return current }
-            let stateChanged = current.runsOutFirst(now: now) != best.runsOutFirst(now: now)
+            if current.id == best.id { memory.record(current.id, at: now, resetsAt: current.resetsAt); return current }
+            // D661-2: the same ID with a reset date that has passed is a refilled window, not the one we held: no hold.
+            if let old = held.resetsAt, old <= now, current.resetsAt != old {
+                memory.record(best.id, at: now, resetsAt: best.resetsAt, force: true); return best
+            }
+            // D661-1: used up, forecast to run out and neither are three states; any change between them counts.
+            let stateChanged = current.tier(now: now) != best.tier(now: now)
             let muchLower = best.remaining <= current.remaining - switchPoints
             let longEnough = held.since > now || now.timeIntervalSince(held.since) >= holdSeconds
-            if (stateChanged || muchLower) && longEnough { memory.record(best.id, at: now); return best }
+            if (stateChanged || muchLower) && longEnough { memory.record(best.id, at: now, resetsAt: best.resetsAt); return best }
+            memory.record(current.id, at: now, resetsAt: current.resetsAt)
             return current
         }
-        memory.record(best.id, at: now)
+        memory.record(best.id, at: now, resetsAt: best.resetsAt, force: true)
         return best
     }
 
@@ -86,15 +92,18 @@ public final class DockWindowSelectionMemory: @unchecked Sendable {
     private let lock = NSLock()
     private var windowID: String?
     private var since = Date.distantPast
+    private var resetsAt: Date?
     public init() {}
-    func current() -> (id: String, since: Date)? {
+    func current() -> (id: String, since: Date, resetsAt: Date?)? {
         lock.lock(); defer { lock.unlock() }
-        return windowID.map { ($0, since) }
+        return windowID.map { ($0, since, resetsAt) }
     }
-    func record(_ id: String, at now: Date) {
+    /// Remembers the window and the reset date it showed. The hold clock restarts only when the window changes or `force`
+    /// says the same ID is a new cycle.
+    func record(_ id: String, at now: Date, resetsAt: Date?, force: Bool = false) {
         lock.lock(); defer { lock.unlock() }
-        guard windowID != id else { return }
-        windowID = id; since = now
+        if windowID != id || force { windowID = id; since = now }
+        self.resetsAt = resetsAt
     }
     func clear() { lock.lock(); windowID = nil; lock.unlock() }
 

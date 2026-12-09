@@ -15,7 +15,7 @@ final class D661BindingWindowTests: XCTestCase {
         return w
     }
     private func input(_ windows: [DockQuotaWindowInput]) -> DockInstrumentInput {
-        var i = DockInstrumentInput(id: "sub", name: "Synthetic", windows: windows); i.dataState = .fresh; return i
+        var i = DockInstrumentInput(id: "sub", name: "Synthetic", windows: windows); i.dataState = .fresh; i.bindingWindowSelection = true; return i
     }
 
     func testD661_weeklyForecastBeatsTheNearlyResetFiveHourWindow() throws {
@@ -54,5 +54,39 @@ final class D661BindingWindowTests: XCTestCase {
         XCTAssertEqual(try DockInstrumentProjection.evaluate(i, now: base).windowTag, "wk")
         i.windows = [week]
         XCTAssertNil(try DockInstrumentProjection.evaluate(i, now: base).windowTag)
+    }
+
+    /// D661-1: used up is a different state from forecast, so it wins inside the 10-point gap. Fails on the old runsOutFirst comparison.
+    func testD661_aUsedUpWindowBeatsAHeldForecastWindow() throws {
+        let memory = DockWindowSelectionMemory()
+        func pick(_ five: Double, at offset: TimeInterval) throws -> DockInstrumentReading {
+            var i = input([window("week", .week, 8, reset: 5 * hour, duration: 7 * day, runOut: hour),
+                           window("5h", .fiveHour, five, reset: 4 * hour, duration: 5 * hour)])
+            i.selectionMemory = memory
+            return try DockInstrumentProjection.evaluate(i, now: base.addingTimeInterval(offset))
+        }
+        XCTAssertEqual(try pick(60, at: 0).selectedWindowID, "week")
+        let r = try pick(0, at: 11 * 60)
+        XCTAssertEqual(r.selectedWindowID, "5h"); XCTAssertEqual(r.readout, "0%"); XCTAssertEqual(r.status, .critical)
+    }
+    /// D661-2: the same ID with a passed reset date is a refilled window. Fails on the ID-only hold lookup.
+    func testD661_aRefilledWindowWithTheSameIDReleasesAtOnce() throws {
+        let memory = DockWindowSelectionMemory()
+        func pick(_ five: DockQuotaWindowInput, at offset: TimeInterval) throws -> String? {
+            let week = window("week", .week, 40, reset: 5 * hour, duration: 7 * day, runOut: hour)
+            var i = input([week, five]); i.selectionMemory = memory
+            return try DockInstrumentProjection.evaluate(i, now: base.addingTimeInterval(offset)).selectedWindowID
+        }
+        XCTAssertEqual(try pick(window("5h", .fiveHour, 5, reset: 300, duration: 5 * hour, runOut: 200), at: 0), "5h")
+        XCTAssertEqual(try pick(window("5h", .fiveHour, 100, reset: 330 + 5 * hour, duration: 5 * hour), at: 330), "week")
+    }
+    /// D661-3: only an input that opts in (the widget) uses the binding-window choice; the menu input keeps the least remaining.
+    func testD661_theMenuInputKeepsTheLeastRemaining() throws {
+        let week = window("week", .week, 55, reset: 5 * day, duration: 7 * day, runOut: 2 * day)
+        let five = window("5h", .fiveHour, 46, reset: 22 * 60, duration: 5 * hour, runOut: 3.9 * hour)
+        var widget = input([week, five]); widget.selectionMemory = DockWindowSelectionMemory()
+        var menu = widget; menu.bindingWindowSelection = false; menu.selectionMemory = nil
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(widget, now: base).readout, "55%")
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(menu, now: base).readout, "46%")
     }
 }

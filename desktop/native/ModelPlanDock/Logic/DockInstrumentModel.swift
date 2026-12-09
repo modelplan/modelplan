@@ -63,6 +63,8 @@ public struct DockInstrumentInput: Sendable {
     public var selectionMemory: DockWindowSelectionMemory?
     /// Window tag language (D661a A1).
     public var englishLabels = false
+    /// D661: only the widget dial follows the window that stops the user first. Menu, console and cockpit keep the least-remaining pick.
+    public var bindingWindowSelection = false
     public init(id: String, name: String, windows: [DockQuotaWindowInput]) {self.id=id;self.name=name;self.windows=windows}
     /// D40 / DOCK-3.5-01: a subscription that shares its name shows "name · alias" when the user
     /// gave it an alias, else the producer's "name · 2" (the first of the group stays plain).
@@ -216,8 +218,10 @@ public enum DockInstrumentProjection {
             return .init(id:w.id,remaining:r,exhausted:r<=0 && !isFull(r,w),resetsAt:w.resetsAt,
                          runOutAt:retained||input.dataState != .fresh ? nil:w.runOutAt)
         }
+        let automatic=input.bindingWindowSelection
+            ? DockBindingWindow.select(candidates,now:now,memory:input.selectionMemory).flatMap{c in general.first{$0.id==c.id}} : nil
         let selected=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
-            ?? DockBindingWindow.select(candidates,now:now,memory:input.selectionMemory).flatMap{c in general.first{$0.id==c.id}} ?? general.first
+            ?? automatic ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
         let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
         let shown=remaining.map{input.showUsedPercent ? 100-$0:$0}

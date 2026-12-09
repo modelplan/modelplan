@@ -292,6 +292,10 @@ public enum EngineDeadlineFacts {
         for member in members {
             let row=member.row
             var input = makeInput(member, now: context.now)
+            // D661 / D661a: the widget dial follows the window that stops the user first and holds it between refreshes;
+            // the menu readout (menuStatusLines) builds its own input and keeps the least-remaining pick.
+            input.bindingWindowSelection = true
+            input.selectionMemory = DockWindowSelectionMemory.shared(for: member.id)
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
@@ -814,8 +818,7 @@ public enum EngineDeadlineFacts {
         // D42: most catalogue rows carry no vendor key; their tool ID names the mark.
         input.vendorResourceKey = row.vendorKey.flatMap { $0.isEmpty ? nil : $0 } ?? row.id
         input.duplicateAccountTag=member.duplicateTag
-        // D661a: the automatic window choice holds between refreshes; the tag follows the interface language.
-        input.selectionMemory=DockWindowSelectionMemory.shared(for: member.id)
+        // D661a: the window tag follows the interface language. The widget alone opts into the binding-window choice (project).
         input.englishLabels=english
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.

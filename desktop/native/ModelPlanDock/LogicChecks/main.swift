@@ -330,7 +330,7 @@ do {
             w.runOutAt=runOut.map{now.addingTimeInterval($0)};return w
         }
         func input(_ windows:[DockQuotaWindowInput]) -> DockInstrumentInput {
-            var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:windows);i.dataState = .fresh;return i
+            var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:windows);i.dataState = .fresh;i.bindingWindowSelection=true;return i
         }
         let day:TimeInterval=86400,hour:TimeInterval=3600
         // Worked example 1: weekly 55% (runs out in 2d4h, before its reset in 5d4h) against 5h 46% resetting in 22 minutes (runs out after that).
@@ -386,17 +386,61 @@ do {
         try expect(DockBindingWindow.select([cand("week",40),cand("5h",50)],now:now,memory:nil)?.id=="week","no memory, plain rule")
         let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:40,resetsAt:now.addingTimeInterval(5*hour),durationSeconds:604800)
         let five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:10,resetsAt:now.addingTimeInterval(hour),durationSeconds:18000)
-        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh;i.selectedWindowID="week"
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh;i.selectedWindowID="week";i.bindingWindowSelection=true
         i.selectionMemory=DockWindowSelectionMemory()
         try expect(try DockInstrumentProjection.evaluate(i,now:now).selectedWindowID=="week","a pinned window never switches")
         i.selectedWindowID=nil
         try expect(try DockInstrumentProjection.evaluate(i,now:now).selectedWindowID=="5h","unpinned follows the rule")
         try expect(try DockInstrumentProjection.evaluate(i,now:now.addingTimeInterval(1)).selectedWindowID=="5h","and repeated evaluation is stable")
     }
+    try test("D661-1 a used-up window beats a held forecast window even inside the 10-point gap") {
+        let hour:TimeInterval=3600
+        func cand(_ id:String,_ remaining:Double,runOut:TimeInterval? = nil) -> DockBindingWindow.Candidate {
+            .init(id:id,remaining:remaining,resetsAt:now.addingTimeInterval(5*hour),runOutAt:runOut.map{now.addingTimeInterval($0)})
+        }
+        let m=DockWindowSelectionMemory()
+        try expect(DockBindingWindow.select([cand("week",8,runOut:hour),cand("5h",60)],now:now,memory:m)?.id=="week","the forecast weekly window is held")
+        // 11 minutes later 5h is used up while weekly is still 8% with its forecast: eight points apart.
+        let later=now.addingTimeInterval(11*60)
+        try expect(DockBindingWindow.select([cand("week",8,runOut:hour),cand("5h",0)],now:later,memory:m)?.id=="5h","used up is a different state from forecast")
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[
+            DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:0,resetsAt:later.addingTimeInterval(hour),durationSeconds:18000),
+            {var w=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:8,resetsAt:later.addingTimeInterval(5*hour),durationSeconds:604800);w.runOutAt=later.addingTimeInterval(hour);return w}()])
+        i.dataState = .fresh;i.bindingWindowSelection=true;i.selectionMemory=DockWindowSelectionMemory()
+        let r=try DockInstrumentProjection.evaluate(i,now:later)
+        try expect(r.selectedWindowID=="5h" && r.readout=="0%" && r.status == .critical,"the centre shows the used-up 5h window in red")
+    }
+    try test("D661-2 a refilled window with the same ID is not held after its reset") {
+        func cand(_ id:String,_ remaining:Double,reset:TimeInterval,runOut:TimeInterval? = nil) -> DockBindingWindow.Candidate {
+            .init(id:id,remaining:remaining,resetsAt:now.addingTimeInterval(reset),runOutAt:runOut.map{now.addingTimeInterval($0)})
+        }
+        let m=DockWindowSelectionMemory()
+        // Five minutes before its reset 5h is forecast to run out first and is selected.
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600,runOut:3600),cand("5h",5,reset:300,runOut:200)],now:now,memory:m)?.id=="5h","5h selected before its reset")
+        // Just after the reset: same ID, new reset date, 100% remaining; no snapshot in between dropped it.
+        let after=now.addingTimeInterval(330)
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600,runOut:3600),cand("5h",100,reset:330+18000)],now:after,memory:m)?.id=="week","the refilled 5h window releases at once")
+        // Jitter in the reset date inside one cycle is not a reset.
+        let k=DockWindowSelectionMemory()
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600),cand("5h",20,reset:3600)],now:now,memory:k)?.id=="5h","start")
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600),cand("5h",25,reset:3601)],now:now.addingTimeInterval(60),memory:k)?.id=="5h","a small date change before the reset keeps the hold")
+    }
+    try test("D661-3 only the widget opts into the binding-window choice; the menu readout keeps the least remaining") {
+        let hour:TimeInterval=3600,day:TimeInterval=86400
+        var week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:55,resetsAt:now.addingTimeInterval(5*day),durationSeconds:7*day)
+        week.runOutAt=now.addingTimeInterval(2*day)
+        var five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:46,resetsAt:now.addingTimeInterval(22*60),durationSeconds:5*hour)
+        five.runOutAt=now.addingTimeInterval(3.9*hour)
+        var menu=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);menu.dataState = .fresh
+        var widget=menu;widget.bindingWindowSelection=true;widget.selectionMemory=DockWindowSelectionMemory()
+        try expect(try DockInstrumentProjection.evaluate(widget,now:now).readout=="55%","the widget shows weekly")
+        try expect(try DockInstrumentProjection.evaluate(menu,now:now).readout=="46%","the menu input never opts in, so it keeps 46%")
+        try expect(try DockInstrumentProjection.evaluate(menu,now:now).selectedWindowID=="5h","and again after a widget evaluation")
+    }
     try test("D661a A1 tag: only with two or more windows, localized, clear of the dot and the alias line") {
         let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:20,resetsAt:nil,durationSeconds:nil)
         let five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:80,resetsAt:nil,durationSeconds:nil)
-        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh;i.bindingWindowSelection=true
         try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="周","weekly in Chinese")
         i.englishLabels=true
         try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="wk","weekly in English")
