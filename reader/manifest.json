@@ -5,7 +5,7 @@
   "scope": "Publication validation and caching only. Excludes scoring, ranking, calibration, acquisition, publication and official visual implementation.",
   "files": {
     "public-reader.mjs": {
-      "sha256": "a848d395f9ac110175c8d4ae13ccd44f1bc9a5777244d91adbe7f2b64db83b31",
+      "sha256": "6731717766ed5115b89a738758a722384b9f8772584d902c44c69d302c1ebc39",
       "license": "MIT"
     },
     "public-reader.d.mts": {

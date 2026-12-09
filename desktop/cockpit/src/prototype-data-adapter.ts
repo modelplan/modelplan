@@ -94,6 +94,9 @@ export function scopedWindow(window:WireWindow):boolean {
  return (window.modelScope?.models?.length??0)>0 || window.poolKey!=='main';
 }
 
+// D544: a pay-as-you-go API account (DeepSeek): no quota window or reset (wording in api-account-text.ts).
+export function isAPIAccount(account:WireAccount):boolean { return account.kind==='api'; }
+
 // G3-109: a money balance in its reported ISO 4217 currency ("$12.34"); a money balance without a valid code is a
 // plain two-decimal number. Null for anything that is not a finite money balance.
 export function moneyText(credits:WireAccount['credits'],locale:'en'|'zh-CN'):string|null {

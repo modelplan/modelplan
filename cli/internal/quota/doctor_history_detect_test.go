@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 )
 
@@ -105,5 +107,31 @@ func TestDoctorRejectsSymlinkedGeminiRoot(t *testing.T) {
 	}
 	if row := diagnosticRow(t, ReaderDiagnostics(ProductionPaths(t.TempDir(), "1.0.0"), claudeTestNow), "gemini:history"); row.Detected != "no" {
 		t.Fatal(row)
+	}
+}
+
+// D628 (b10-owner-122): a quota-only Antigravity grant leaves antigravity.local_history undecided. Doctor names that
+// cause instead of the generic not_admitted, and does not call the history scope granted on the tool record's strength.
+func TestDoctorAntigravityHistoryNamesAnUndecidedScope(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	home, _ := os.UserHomeDir()
+	mkdirs(t, filepath.Join(home, ".gemini", "antigravity", "conversations"))
+	productionConsent(t, "antigravity", true)
+	p := ProductionPaths(t.TempDir(), "1.0.0")
+	row := diagnosticRow(t, ReaderDiagnostics(p, claudeTestNow), "antigravity:history")
+	if row.Admitted != "no" || row.State != "unavailable:scope_not_decided" || row.Consent != "none" {
+		t.Fatalf("%+v", row)
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion, At: time.Now().UTC()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row = diagnosticRow(t, ReaderDiagnostics(p, claudeTestNow), "antigravity:history")
+	if row.Admitted != "yes" || row.State == "unavailable:scope_not_decided" || row.State == "unavailable:not_admitted" {
+		t.Fatalf("%+v", row)
 	}
 }
