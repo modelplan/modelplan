@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Local push preflight (D481): runs only the cheap checks that matter for the diff against origin/main, one at a time,
 // and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
-//   node scripts/preflight.mjs [--strict]
+//   node scripts/preflight.mjs [--strict] [--pr-body <file>]
+// Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
+// third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
+// never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
 // Selected by the diff alone: skill copies (package-skill --check), related WebKit specs (at most 8, one file at a time;
 // the rest are printed as "CI will run"), the GUI-map script tests, and go test -short for the changed Go packages plus their importers (all packages when cli/go.mod or go.sum change; CI runs the long tests). Without Playwright WebKit the specs print SKIP and
 // the stamp records it; --strict refuses the stamp instead.
@@ -28,6 +31,14 @@ const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
 // Which WebKit specs relate to the changed files, best first. Score 3: the spec itself changed. 2: it imports a changed
 // module (or a file below a changed directory). 1: it names a changed file (e.g. cockpit.css, a string-table file) in its
 // text, or shares its stem with a changed cockpit file. Returns [{spec, score}] sorted by score, then path.
+// The notices script reports a failed `go list` as "notice check failed: Command '['go', ...". With GOPROXY=off that is a missing module cache, not a notice problem.
+export const NOTICE_GO_FAILURE = /notice check failed: Command '\['go',/;
+export const NOTICE_CACHE_SKIP = "pr-format: third-party notices: Go module cache missing; CI runs this check";
+// A failed run step whose output matches c.skipWhen is a SKIP (returns c.skipNote); any other failure stays a failure (null).
+export function stepSkip(c, output) {
+  return c.skipWhen && c.skipWhen.test(output) ? (c.skipNote ?? c.name) : null;
+}
+
 export function relatedWebkitSpecs(changed, browserSpecs) {
   const changedSet = new Set(changed);
   const watched = changed.filter((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f));
@@ -117,7 +128,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   }
   if (changed.some((f) => NOTICE_INPUTS.test(f))) {
     // pr-format (D664): the third-party notices check repo-checks runs; it reads Go module metadata, so it needs go.
-    if (goAvailable && pythonAvailable) checks.push({ name: "pr-format: third-party notices", kind: "run", cmd: "python3", args: ["scripts/third-party-notices.py"] });
+    if (goAvailable && pythonAvailable) checks.push({ name: "pr-format: third-party notices", kind: "run", cmd: "python3", args: ["scripts/third-party-notices.py"], env: { GOPROXY: "off" }, skipWhen: NOTICE_GO_FAILURE, skipNote: NOTICE_CACHE_SKIP });
     else checks.push({ name: "pr-format: third-party notices", kind: "note", skipped: true, note: "files covered by third-party notices changed; scripts/third-party-notices.py needs go and python3 (not both on PATH), so CI will run it" });
   }
   if (changed.some((f) => SKILL_PATHS.some((p) => f.startsWith(p)))) {
@@ -373,13 +384,17 @@ async function main() {
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
       const started = Date.now();
-      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
+      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port, ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
       const took = `${Math.round((Date.now() - started) / 1000)}s`;
       const perPackage = c.perPackage ? goPackageLines(`${r.stdout ?? ""}\n${r.stderr ?? ""}`) : [];
       if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
       if (r.timedOut) { failed++; console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`); continue; }
       if (r.status === 0) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
-      else {
+      else if (stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`)) {
+        const note = stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`);
+        console.log(`SKIP  ${label}: ${note}`);
+        skipped.push(note);
+      } else {
         failed++;
         console.log(`FAIL  ${label} (${took})`);
         process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`.split("\n").slice(-40).join("\n"));
