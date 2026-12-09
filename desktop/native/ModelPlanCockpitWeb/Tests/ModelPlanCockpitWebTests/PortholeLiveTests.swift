@@ -63,6 +63,20 @@ final class PortholeLiveTests: XCTestCase {
     XCTAssertNil(PortholeWire.parse(#"{"type":"stop","x":1}"#))
   }
 
+  /// ghglm-1623-1: page CSS pixels become view points at the page zoom (the cockpit renders at fit.scale, 0.9 at the 90 % size).
+  func testPageRectsScaleWithThePageZoom() {
+    let scene = CGRect(x: 300, y: 24, width: 285, height: 201), clip = CGRect(x: 24, y: 12, width: 588, height: 217)
+    let full = PortholePageMap(zoom: 1), small = PortholePageMap(zoom: 0.9)
+    XCTAssertEqual(full.view(scene), scene)
+    XCTAssertEqual(small.view(scene).minX, 270, accuracy: 1e-9); XCTAssertEqual(small.view(scene).width, 256.5, accuracy: 1e-9)
+    XCTAssertEqual(small.local(scene, in: clip).minX, (300 - 24) * 0.9, accuracy: 1e-9)
+    XCTAssertEqual(small.local(scene, in: clip).minY, (24 - 12) * 0.9, accuracy: 1e-9)
+    XCTAssertEqual(small.drawable(scene, backing: 2), CGSize(width: 513, height: 362))
+    XCTAssertEqual(PortholePageMap(zoom: 0).zoom, 1, "a missing zoom maps 1:1")
+    // The same transform the shell uses for every other page rect (CockpitShellLayout.windowRect: scale, then lift).
+    XCTAssertEqual(small.view(scene).size, scene.applying(CGAffineTransform(scaleX: 0.9, y: 0.9)).size)
+  }
+
   func testRenderPolicy() {
     var c = PortholeConditions()
     XCTAssertEqual(PortholeMode.of(c), .off, "closed porthole: no renderer (D631)")

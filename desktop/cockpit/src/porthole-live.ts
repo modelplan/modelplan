@@ -46,9 +46,12 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
   const dim=parseFloat(field.querySelector<HTMLElement>('.ck-still-dim')?.style.opacity??'0')||0;
   return s.width&&p.width?{path,frame:{l:s.left,t:s.top,r:s.right,b:s.bottom},clip:{l:p.left,t:p.top,r:p.right,b:p.bottom},dim}:null;
  }
+ function showStills(){if(field.dataset.live==='on')field.dataset.live='off';if(port.dataset.live==='on')port.dataset.live='off';}
  function send(){
   if(!live)return;
-  if(!open()||!scene){if(running){running=false;sentKey='';post({type:'stop'});}clearChips();return;}
+  // Not drawing (inactive, closing, hidden, no scene): the host drops its layer, so the stills come back at once; the next
+  // scene hides them again only when the host has drawn it (its anchors).
+  if(!open()||!scene){if(running){running=false;sentKey='';post({type:'stop'});}showStills();clearChips();return;}
   // Data refreshes repaint the HUD often; the host hears a scene only when it changed (no redraw, no chip relayout otherwise).
   const next=sceneMessage(scene,0,rectNow(),reduce(),backplate()),key=JSON.stringify(next);
   if(running&&key===sentKey)return;
@@ -75,7 +78,9 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
    return [{id:r.id,rank:r.rank,nose:{x:a.nose[0],y:a.nose[1]},box:{l:a.box[0],t:a.box[1],r:a.box[2],b:a.box[3]},full:chipWidth(r,r.name),tight:tight?chipWidth(r,tight):null,compact:CHIP_H}];});
   const plates=layoutPlates(input,{l:0,t:0,r:W,b:H},obstacles);
   clearChips();
-  const ox=rect.l-p.left,oy=rect.t-p.top,svgNS='http://www.w3.org/2000/svg';
+  // Chips and leaders are placed inside the layer, which fills the field; the field may reach outside the port (official
+  // canopy art box), so offsets come from the layer's own box, not the port's.
+  const lb=layer.getBoundingClientRect(),ox=rect.l-lb.left,oy=rect.t-lb.top,svgNS='http://www.w3.org/2000/svg';
   for(const plate of plates){
    const r=byId.get(plate.id)!;
    layer.append(chip(r,plate,ox,oy));

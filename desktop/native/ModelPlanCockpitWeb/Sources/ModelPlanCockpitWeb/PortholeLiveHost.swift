@@ -113,6 +113,8 @@ import WebKit
   }
   func setVisible(_ visible: Bool) { guard conditions.visible != visible else { return }; conditions.visible = visible; apply() }
   func setFieldOpen(_ open: Bool) { guard conditions.fieldOpen != open else { return }; conditions.fieldOpen = open; apply() }
+  /// The cockpit's page zoom or window changed: the same scene, re-placed and re-drawn at the new size.
+  func layoutChanged() { guard renderer != nil else { return }; compose(); drawFrame() }
   func discard() { conditions.pageWants = false; spec = nil; apply() }
 
   private func apply(rebuild: Bool = false) {
@@ -150,8 +152,10 @@ import WebKit
   }
 
   /// Page viewport points to the root view's coordinates.
-  private func rootRect(_ r: CGRect) -> CGRect {
-    guard let web, let root else { return r }
+  private var pageMap: PortholePageMap { PortholePageMap(zoom: web?.pageZoom ?? 1) }
+  private func rootRect(_ page: CGRect) -> CGRect {
+    guard let web, let root else { return page }
+    let r = pageMap.view(page)
     let inWeb = web.isFlipped ? r : CGRect(x: r.minX, y: web.bounds.height - r.maxY, width: r.width, height: r.height)
     return web.convert(inWeb, to: root)
   }
@@ -160,12 +164,13 @@ import WebKit
     guard let spec, let fleet, let v = ensureView() else { return }
     if renderer == nil { renderer = PortholeRenderer(atlas: atlasData, fleet: fleet) }
     guard let renderer else { tearDown(); return }
-    // Everything below is in page points (top-left origin): the view covers the port, its sublayers sit where the page put them.
-    let pageClip = spec.backplate?.clip ?? spec.rect
+    // The page sends CSS pixels (top-left origin); the map scales them by the page zoom into view points. The view covers the
+    // port, its sublayers sit where the page put them.
+    let pageClip = spec.backplate?.clip ?? spec.rect, map = pageMap
     v.frame = rootRect(pageClip)
     let scale = v.window?.backingScaleFactor ?? 2
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    let local = { (r: CGRect) -> CGRect in CGRect(x: r.minX - pageClip.minX, y: r.minY - pageClip.minY, width: r.width, height: r.height) }
+    let local = { (r: CGRect) -> CGRect in map.local(r, in: pageClip) }
     if let b = spec.backplate {
       if backplatePath != b.path, let data = backplateData(b.path), let image = NSImage(data: data) {
         v.backplate.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil); backplatePath = b.path
@@ -175,8 +180,8 @@ import WebKit
     v.metal.device = renderer.device
     v.metal.contentsScale = scale
     v.metal.frame = local(spec.rect)
-    let width = Int((spec.rect.width * scale).rounded()), height = Int((spec.rect.height * scale).rounded())
-    v.metal.drawableSize = CGSize(width: width, height: height)
+    let drawable = map.drawable(spec.rect, backing: scale), width = Int(drawable.width), height = Int(drawable.height)
+    v.metal.drawableSize = drawable
     CATransaction.commit()
     let next = PortholeLayout.make(spec, meshes: fleet)
     layout = next

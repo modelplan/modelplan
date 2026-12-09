@@ -2141,6 +2141,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     window.contentView?.setBoundsSize(shutterMoving || pending ? window.frame.size : frame.size)
     web?.frame = fit.webFrame
     web?.pageZoom = fit.scale
+    porthole?.layoutChanged()
     dragRegion?.frame = fit.scaledTitleDragFrame
     publishAppearance()
     if self.motion == nil { refreshRack() }

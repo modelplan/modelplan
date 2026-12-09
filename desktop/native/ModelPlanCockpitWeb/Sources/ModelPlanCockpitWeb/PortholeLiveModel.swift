@@ -36,6 +36,20 @@ public struct PortholeSceneSpec: Equatable, Sendable {
 }
 public enum PortholePageMessage: Equatable, Sendable { case loaded, stop, scene(PortholeSceneSpec) }
 
+/// Page CSS pixels (top-left origin) to web view points. The cockpit lays its page out at 636 CSS px and renders it at
+/// the web view's pageZoom (CockpitShellLayout fit.scale, e.g. 0.9 on a short display or at the 90 % size), so every page
+/// rectangle the porthole receives is scaled by that zoom before it becomes a view frame or a drawable size.
+public struct PortholePageMap: Equatable, Sendable {
+  public var zoom: CGFloat
+  public init(zoom: CGFloat) { self.zoom = zoom > 0 && zoom.isFinite ? zoom : 1 }
+  public func view(_ r: CGRect) -> CGRect { r.applying(CGAffineTransform(scaleX: zoom, y: zoom)) }
+  /// `r` relative to `origin`'s top-left corner, in view points.
+  public func local(_ r: CGRect, in origin: CGRect) -> CGRect { view(r.offsetBy(dx: -origin.minX, dy: -origin.minY)) }
+  public func drawable(_ r: CGRect, backing: CGFloat) -> CGSize {
+    CGSize(width: (r.width * zoom * backing).rounded(), height: (r.height * zoom * backing).rounded())
+  }
+}
+
 /// The page's `porthole` messages, strictly: public model ids, at most eight rockets, finite numbers in the field's ranges.
 public enum PortholeWire {
   public static let maxRockets = 8
