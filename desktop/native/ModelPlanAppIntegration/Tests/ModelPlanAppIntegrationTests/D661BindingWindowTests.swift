@@ -80,6 +80,20 @@ final class D661BindingWindowTests: XCTestCase {
         XCTAssertEqual(try pick(window("5h", .fiveHour, 5, reset: 300, duration: 5 * hour, runOut: 200), at: 0), "5h")
         XCTAssertEqual(try pick(window("5h", .fiveHour, 100, reset: 330 + 5 * hour, duration: 5 * hour), at: 330), "week")
     }
+    /// The card evaluates each window with a pin; those passes must not overwrite the held window of the dial. Fails when a pinned
+    /// evaluation still records into the memory (the dial then showed the last window the card visited).
+    func testD661a_pinnedPassesLeaveTheHoldAlone() throws {
+        let memory = DockWindowSelectionMemory()
+        let week = window("week", .week, 70, reset: 5 * day, duration: 7 * day)
+        let five = window("5h", .fiveHour, 41, reset: 4 * hour, duration: 5 * hour)
+        var i = input([week, five]); i.selectionMemory = memory
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(i, now: base).selectedWindowID, "5h")
+        for pin in ["week", "5h", "week"] {
+            var scoped = i; scoped.selectedWindowID = pin
+            XCTAssertEqual(try DockInstrumentProjection.evaluate(scoped, now: base.addingTimeInterval(1)).selectedWindowID, pin)
+        }
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(i, now: base.addingTimeInterval(2)).selectedWindowID, "5h")
+    }
     /// The hold belongs to the content provider that owns the registry: two providers with the same subscription IDs never
     /// share it (a held window from one used to decide the other's dial). Fails on the old process-wide registry.
     func testD661a_holdsAreOwnedByTheirRegistry() {

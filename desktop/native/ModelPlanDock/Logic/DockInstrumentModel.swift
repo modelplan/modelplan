@@ -218,9 +218,12 @@ public enum DockInstrumentProjection {
             return .init(id:w.id,remaining:r,exhausted:r<=0 && !isFull(r,w),resetsAt:w.resetsAt,
                          runOutAt:retained||input.dataState != .fresh ? nil:w.runOutAt)
         }
-        let automatic=input.bindingWindowSelection
+        // A pinned window never reaches the selection, so it never touches the hold either: the card evaluates every window
+        // with a pin (DockCardContent), and those single-window passes used to overwrite the held window.
+        let pinned=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
+        let automatic=pinned == nil && input.bindingWindowSelection
             ? DockBindingWindow.select(candidates,now:now,memory:input.selectionMemory).flatMap{c in general.first{$0.id==c.id}} : nil
-        let selected=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
+        let selected=pinned
             ?? automatic ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
         let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
