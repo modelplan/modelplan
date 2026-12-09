@@ -44,7 +44,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   // Owner legs ask for macos-latest (the train clause's os), hosted ones for macos-15 (D512).
   for (const m of calls) assert.equal(m[5], ["transport", "sequences"].includes(m[4]) ? "macos-15" : "macos-latest", m[1]);
   assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
-  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
+  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: (?:plan|\[plan, route\])\n(?:    if: .*\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)]; // D655: nine legs also wait for the router
   const TRAIN_CALLED = HOSTED_WORKFLOWS.filter((w) => !w.endsWith("/e2e-journey.yml")); // frozen, manual-only: not a train leg
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...TRAIN_CALLED].sort(), "train.yml calls every hosted-leg workflow except the frozen journey (macrevb-1543-2)");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));

@@ -3,6 +3,10 @@ name: U14 macOS skeleton
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   workflow_call:
+    inputs:
+      mac_route:
+        type: string
+        default: hosted
   workflow_dispatch:
     inputs:
       preference_case:
@@ -93,13 +97,36 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: macos-latest
+    runs-on: ${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer') && (inputs.mac_route == 'own' || (inputs.mac_route == 'retry-own' && github.run_attempt > 1))) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || 'macos-latest' }}
     timeout-minutes: 45
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       U14_CASE: ${{ inputs.preference_case || 'coexistence' }}
       U14_SCENARIOS: ${{ inputs.scenarios || 'all' }}
     steps:
+      - name: Own Mac train leg guard (D655)
+        if: ${{ runner.environment != 'github-hosted' }}
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          # Main's own train on the non-GUI Mac only; all scratch state moves into this job's throwaway directory.
+          [ "$GITHUB_REPOSITORY" = modelplan/modelplan ] && [ "$GITHUB_WORKFLOW_REF" = modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] && [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::an owner Mac runs main's train.yml only"; exit 1; }
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) echo "::error::event $GITHUB_EVENT_NAME may not use an owner Mac"; exit 1;; esac
+          case "$RUNNER_NAME" in *gui*|modelplan-mac-arm64-1) echo "::error::runner $RUNNER_NAME is not a train leg runner"; exit 1;; esac
+          scratch="$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB"
+          rm -rf "$scratch"
+          mkdir -p "$scratch/home" "$scratch/tmp" "$scratch/cache" "$scratch/go"
+          {
+            echo "HOME=$scratch/home"
+            echo "CFFIXED_USER_HOME=$scratch/home"
+            echo "TMPDIR=$scratch/tmp"
+            echo "XDG_CACHE_HOME=$scratch/cache"
+            echo "XDG_CONFIG_HOME=$scratch/home/.config"
+            echo "GOPATH=$scratch/go"
+            echo "GOCACHE=$scratch/cache/go-build"
+            echo "npm_config_cache=$scratch/cache/npm"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -151,3 +178,8 @@ jobs:
             printf '### Scratch cleanup\n\nfailed; scenario outcomes and the uploaded part-B evidence are unchanged.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+      - name: Own Mac train leg cleanup (D655)
+        if: ${{ always() && runner.environment != 'github-hosted' }}
+        shell: bash
+        timeout-minutes: 2
+        run: rm -rf "$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB" "$GITHUB_WORKSPACE/.tmp" "$GITHUB_WORKSPACE/node_modules"

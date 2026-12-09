@@ -38,6 +38,41 @@ jobs:
           # Expression == ignores case; only main itself is a train (a case-variant ref fails here, so no leg starts).
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+  # D655 step 1 (own Macs first, hosted as fallback; proposal /mnt/dev-data/exchange/own-mac-legs-1209/proposal-en.md): the router
+  # decides once, at the train start, where nine short hosted macOS legs run (scripts/train/own-mac-route.mjs). The switch is
+  # vars.MODELPLAN_TRAIN_OWN_MAC (off when unset; fallback = a leg GitHub never started and the train requeues, D648, goes to our
+  # non-GUI Mac; prefer = our Mac first while its expected wait is short). The legs' runs-on repeats the switch and every other
+  # condition (workflow-policy.mjs ownMacRunsOn), so a router answer alone never admits a pull request, a merge group or
+  # another caller. The router never fails a train: a leg treats a missing answer as hosted. Packaging and artifact-producing
+  # legs (macos-distribution, u10-candidate, u7-helper-producer, official-dock, u11-native) never take the route.
+  route:
+    name: own-mac-route
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mac_route: ${{ steps.route.outputs.mac_route }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Decide where the short macOS legs run
+        id: route
+        env:
+          MODE: ${{ vars.MODELPLAN_TRAIN_OWN_MAC }}
+          POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
+          MAX_WAIT_MIN: ${{ vars.OWN_MAC_MAX_WAIT }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/own-mac-route.mjs
+
   native:
     name: train-native
     needs: plan
@@ -84,33 +119,42 @@ jobs:
   # pull_request and merge_group guards keep the legs on; its Linux jobs run too. Permissions: what each one declares.
   hosted-ci:
     name: hosted-ci
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/ci.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   hosted-desktop:
     name: hosted-desktop
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: write
     uses: ./.github/workflows/desktop.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   hosted-dock-host-port:
     name: hosted-dock-host-port
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/dock-host-port.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   # No hosted-e2e-journey: the legacy beta07 app journey is frozen and manual-only (workflow_dispatch) until it is
   # revived; the train judge treats it as not applicable (scripts/train/train.mjs TRAIN_NOT_APPLICABLE).
@@ -137,13 +181,16 @@ jobs:
 
   hosted-repo-checks:
     name: hosted-repo-checks
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/repo-checks.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   hosted-u10-candidate:
     name: hosted-u10-candidate
@@ -167,43 +214,55 @@ jobs:
 
   hosted-u14-engine-drive:
     name: hosted-u14-engine-drive
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/u14-engine-drive.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   hosted-u14-macos:
     name: hosted-u14-macos
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/u14-macos.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   hosted-u4-swift-wire:
     name: hosted-u4-swift-wire
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/u4-swift-wire.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   hosted-u7-credential-agent:
     name: hosted-u7-credential-agent
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/u7-credential-agent.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}
 
   hosted-u7-helper-producer:
     name: hosted-u7-helper-producer
@@ -217,10 +276,13 @@ jobs:
 
   hosted-verification-pointer-helper:
     name: hosted-verification-pointer-helper
-    needs: plan
+    needs: [plan, route]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
       issues: read
     uses: ./.github/workflows/verification-pointer-helper.yml
+    with:
+      mac_route: ${{ needs.route.outputs.mac_route || 'hosted' }}

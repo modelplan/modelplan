@@ -6,6 +6,10 @@ run-name: "${{ inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', in
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   workflow_call:
+    inputs:
+      mac_route:
+        type: string
+        default: hosted
   push:
     branches: [main]
     paths: ["desktop/**", "codex/ui/**", "codex/lib/**", "codex/cli-pin.json", "cli/internal/snapshot/**", "cli/internal/digest/**", "cli/internal/desktopcontract/**", "cli/internal/contracttest/**", "schema/**", "testdata/contract-v1/**", ".github/workflows/desktop.yml"]
@@ -357,9 +361,32 @@ jobs:
     # The ModelPlanCockpitWeb test classes (or test methods) behind #if MODELPLAN_TEST_ONLY_SPI are not compiled
     # by the pinned trusted-mac.yml U11 job, which runs `swift test` without the flag. Compile and run them here on a
     # hosted Mac, only those classes. test_spi_gated_tests_run.py (native-partition) fails if a gated class is in no workflow.
-    runs-on: macos-15
+    runs-on: ${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer') && (inputs.mac_route == 'own' || (inputs.mac_route == 'retry-own' && github.run_attempt > 1))) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || 'macos-15' }}
     timeout-minutes: 25
     steps:
+      - name: Own Mac train leg guard (D655)
+        if: ${{ runner.environment != 'github-hosted' }}
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          # Main's own train on the non-GUI Mac only; all scratch state moves into this job's throwaway directory.
+          [ "$GITHUB_REPOSITORY" = modelplan/modelplan ] && [ "$GITHUB_WORKFLOW_REF" = modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] && [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::an owner Mac runs main's train.yml only"; exit 1; }
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) echo "::error::event $GITHUB_EVENT_NAME may not use an owner Mac"; exit 1;; esac
+          case "$RUNNER_NAME" in *gui*|modelplan-mac-arm64-1) echo "::error::runner $RUNNER_NAME is not a train leg runner"; exit 1;; esac
+          scratch="$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB"
+          rm -rf "$scratch"
+          mkdir -p "$scratch/home" "$scratch/tmp" "$scratch/cache" "$scratch/go"
+          {
+            echo "HOME=$scratch/home"
+            echo "CFFIXED_USER_HOME=$scratch/home"
+            echo "TMPDIR=$scratch/tmp"
+            echo "XDG_CACHE_HOME=$scratch/cache"
+            echo "XDG_CONFIG_HOME=$scratch/home/.config"
+            echo "GOPATH=$scratch/go"
+            echo "GOCACHE=$scratch/cache/go-build"
+            echo "npm_config_cache=$scratch/cache/npm"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.pr && needs.pr-ref.outputs.sha || '' }}
@@ -368,6 +395,11 @@ jobs:
         run: |
           swift test --package-path desktop/native/ModelPlanCockpitWeb --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
             -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter '(CockpitControllerNoWindowTests|CockpitContextMenuAndReloadTests|CockpitLifecycleAuditTests|CockpitActivationFrontTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests|CockpitCloseFadeAndHostTests|CockpitDeliveryBacklogTests|CoordinatorPrewarmTests|CockpitRecoveryControllerTests|CockpitDeliveryFairnessTests|CockpitScreenSelectionTests|PluginDeliveryTests|CockpitCommandMHideTests)'
+      - name: Own Mac train leg cleanup (D655)
+        if: ${{ always() && runner.environment != 'github-hosted' }}
+        shell: bash
+        timeout-minutes: 2
+        run: rm -rf "$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB" "$GITHUB_WORKSPACE/.tmp" "$GITHUB_WORKSPACE/node_modules"
 
   app-smoke:
     permissions:

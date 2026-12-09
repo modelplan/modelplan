@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+// D655 step 1: the main train may send nine short macOS legs to the owner's non-GUI Mac (router in train.yml, switch
+// MODELPLAN_TRAIN_OWN_MAC, off by default). Proposal: /mnt/dev-data/exchange/own-mac-legs-1209/proposal-en.md.
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import { routeDecision, parsePoolState, backlogCounts, normalizeMode } from "../train/own-mac-route.mjs";
+import { OWN_MAC_FILES, OWN_MAC_GUARD, OWN_MAC_CLEANUP, ownMacRunsOn, ownMacProblems, workflowProblems, parseWorkflowYaml } from "../workflow-policy.mjs";
+
+const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
+const NOW = 1_800_000_000_000;
+
+test("D655 router: the mode switch is off unless fallback or prefer, and an unknown value is off", () => {
+  assert.equal(normalizeMode(undefined), "off");
+  assert.equal(normalizeMode(""), "off");
+  assert.equal(normalizeMode("on"), "off");
+  assert.equal(normalizeMode("PREFER"), "prefer");
+  assert.equal(normalizeMode(" fallback "), "fallback");
+});
+
+test("D655 router: the pool counts as alive only with a non-zero count younger than ten minutes", () => {
+  const s = Math.floor(NOW / 1000);
+  assert.equal(parsePoolState(s + ":1", NOW).alive, true);
+  assert.equal(parsePoolState(s - 599 + ":1", NOW).alive, true);
+  assert.equal(parsePoolState(s - 601 + ":1", NOW).alive, false, "stale evidence ages out");
+  assert.equal(parsePoolState(s + ":0", NOW).alive, false, "zero runners");
+  for (const bad of [undefined, "", "x", ":1", s + ":", s + ":-1", s + 5000 + ":1"]) assert.equal(parsePoolState(bad, NOW).alive, false, String(bad));
+});
+
+test("D655 router: backlog counts only jobs on the non-GUI label, never this run's own", () => {
+  const jobs = [
+    { status: "queued", labels: ["self-hosted", "modelplan-mac-nongui"], run_id: 1 },
+    { status: "in_progress", labels: ["modelplan-mac-nongui"], run_id: 2 },
+    { status: "queued", labels: ["modelplan-mac-gui"], run_id: 3 },
+    { status: "queued", labels: ["modelplan-mac-nongui"], run_id: 9 },
+    { status: "completed", labels: ["modelplan-mac-nongui"], run_id: 4 },
+  ];
+  assert.deepEqual(backlogCounts(jobs, 9), { queued: 1, running: 1 });
+});
+
+test("D655 router: off and a dead pool always route hosted; fallback only retries on our Mac; prefer goes own when the wait is short", () => {
+  const base = { alive: true, queued: 0, running: 0 };
+  assert.equal(routeDecision({ ...base, mode: "off" }).route, "hosted");
+  assert.equal(routeDecision({ ...base, mode: "prefer", alive: false }).route, "hosted", "own Mac not online");
+  assert.equal(routeDecision({ ...base, mode: "fallback", alive: false }).route, "hosted");
+  assert.equal(routeDecision({ ...base, mode: "fallback" }).route, "retry-own", "first attempt hosted, a requeued never-started leg goes to our Mac");
+  assert.equal(routeDecision({ ...base, mode: "prefer" }).route, "own");
+  // Wait = (queued x run + running x run/2 + the train's own native-headless) / slots; default limit 15 min.
+  const w = (queued, running) => routeDecision({ ...base, mode: "prefer", queued, running });
+  assert.equal(w(0, 1).route, "own", "10 reserve + 5 = 15 min is still within the limit");
+  assert.equal(w(1, 0).route, "retry-own", "10 + 10 = 20 min is over the limit: hosted first, our Mac only for a requeue");
+  assert.equal(w(1, 0).own, false);
+  assert.equal(w(1, 0).waitMin, 20);
+  assert.equal(routeDecision({ ...base, mode: "prefer", queued: 1, maxWaitMin: 25 }).route, "own", "the limit is configurable");
+  assert.equal(routeDecision({ ...base, mode: "prefer", queued: 2, running: 1, capacity: 2 }).waitMin, 17.5);
+});
+
+test("D655 router: a read error never blocks the train and never picks our Mac", () => {
+  const r = routeDecision({ mode: "prefer", alive: true, error: "HTTP 502" });
+  assert.equal(r.route, "hosted");
+  assert.match(r.reason, /HTTP 502/);
+});
+
+// --- the workflow side -----------------------------------------------------------------------------------------------
+const LEGS = [
+  ["ci.yml", "claude-code-macos", "macos-latest"], ["desktop.yml", "cockpit-spi-tests", "macos-15"], ["dock-host-port.yml", "contracts", "macos-15"],
+  ["u4-swift-wire.yml", "swift-decoder", "macos-latest"], ["u7-credential-agent.yml", "fake-contract", "macos-latest"],
+  ["verification-pointer-helper.yml", "pointer-helper", "macos-latest"], ["u14-engine-drive.yml", "engine-drive", "macos-latest"],
+  ["u14-macos.yml", "macos-skeleton", "macos-latest"], ["repo-checks.yml", "notices-macos", "macos-latest"],
+];
+const OWN = ["self-hosted", "macOS", "ARM64", "modelplan-mac-nongui"];
+
+// GitHub's expression subset used by the route (&&, ||, ==, >, string and boolean literals, fromJSON) evaluated as JavaScript.
+const evalRoute = (expr, ctx) => new Function("github", "inputs", "vars", "return (" + expr.replace(/fromJSON\(/g, "JSON.parse(") + ")")(ctx.github, ctx.inputs, ctx.vars);
+const exprOf = (line) => /^runs-on: \$\{\{ (.*) \}\}$/.exec(line.trim())[1];
+const TRAIN = { repository: "modelplan/modelplan", workflow_ref: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", ref: "refs/heads/main", ref_protected: true, event_name: "push", run_attempt: 1 };
+const ctx = (g = {}, i = { mac_route: "own" }, v = { MODELPLAN_TRAIN_OWN_MAC: "prefer" }) => ({ github: { ...TRAIN, ...g }, inputs: i, vars: v });
+
+test("D655: the nine legs are exactly the admitted files, each job routed through the one fixed expression and its guard", () => {
+  assert.deepEqual([...OWN_MAC_FILES].sort(), LEGS.map(([f]) => ".github/workflows/" + f).sort());
+  for (const [file, job, hosted] of LEGS) {
+    const path = ".github/workflows/" + file, text = read(path);
+    assert.deepEqual(ownMacProblems(text, path), [], path);
+    assert.deepEqual(workflowProblems(text, path), [], path);
+    assert.ok(text.includes("\n    " + ownMacRunsOn(hosted) + "\n"), path + " " + job + " uses the fixed route with hosted label " + hosted);
+    assert.ok(text.includes("\n  workflow_call:\n    inputs:\n      mac_route:\n        type: string\n        default: hosted\n"), path + " takes mac_route");
+  }
+});
+
+test("D655: only a push or dispatch of main's train.yml with the switch on and an own route reaches our Mac; PR, merge queue, schedule and every other caller stay hosted", () => {
+  for (const [file, , hosted] of LEGS) {
+    const route = exprOf(ownMacRunsOn(hosted).replace(/^runs-on: /, "runs-on: "));
+    assert.deepEqual(evalRoute(route, ctx()), OWN, file + " control: the train on our Mac");
+    assert.deepEqual(evalRoute(route, ctx({ event_name: "workflow_dispatch" })), OWN, "main dispatch");
+    // retry-own: only a rerun attempt.
+    assert.equal(evalRoute(route, ctx({}, { mac_route: "retry-own" })), hosted, "first attempt of a retry-own train stays hosted");
+    assert.deepEqual(evalRoute(route, ctx({ run_attempt: 2 }, { mac_route: "retry-own" })), OWN, "a requeued attempt goes to our Mac");
+    assert.equal(evalRoute(route, ctx({}, { mac_route: "hosted" })), hosted);
+    assert.equal(evalRoute(route, ctx({ run_attempt: 3 }, { mac_route: "hosted" })), hosted, "route hosted never reaches our Mac, whatever the attempt");
+    assert.equal(evalRoute(route, ctx({}, {})), hosted, "no route input (a direct run of the workflow)");
+    // The switch.
+    for (const off of [undefined, "", "off", "on", "true"]) assert.equal(evalRoute(route, ctx({}, { mac_route: "own" }, { MODELPLAN_TRAIN_OWN_MAC: off })), hosted, "switch " + off);
+    assert.deepEqual(evalRoute(route, ctx({}, { mac_route: "own" }, { MODELPLAN_TRAIN_OWN_MAC: "fallback" })), OWN);
+    // Events and refs that can carry unreviewed code.
+    for (const event_name of ["pull_request", "pull_request_target", "merge_group", "schedule", "workflow_run", "issue_comment", "repository_dispatch"])
+      for (const mac_route of ["own", "retry-own"])
+        assert.equal(evalRoute(route, ctx({ event_name, run_attempt: 2 }, { mac_route })), hosted, event_name + " " + mac_route);
+    for (const g of [
+      { workflow_ref: "modelplan/modelplan/.github/workflows/" + file + "@refs/heads/main" },
+      { workflow_ref: "modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main" },
+      { workflow_ref: "modelplan/modelplan/.github/workflows/train.yml@refs/pull/9/merge" },
+      { workflow_ref: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/gh-readonly-queue/main/pr-9" },
+      { workflow_ref: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/feature" },
+      { workflow_ref: "other/modelplan/.github/workflows/train.yml@refs/heads/main" },
+      { ref: "refs/heads/feature" }, { ref: "refs/pull/9/merge" }, { ref: "refs/heads/gh-readonly-queue/main/pr-9-abc" }, { ref: "refs/heads/MAIN" },
+      { ref_protected: false }, { repository: "fork/modelplan" },
+    ]) assert.equal(evalRoute(route, ctx({ run_attempt: 2, ...g })), hosted, JSON.stringify(g));
+  }
+});
+
+test("D655: each own-Mac job starts with the guard step, ends with the cleanup step, and the guard refuses what the route should have", () => {
+  for (const [file, job] of LEGS) {
+    const text = read(".github/workflows/" + file);
+    const at = text.indexOf("\n  " + job + ":\n");
+    assert.ok(at > 0, job);
+    const body = text.slice(at, text.indexOf("\n  # ", at + 5) > 0 ? undefined : undefined);
+    const steps = body.indexOf("\n    steps:\n") + "\n    steps:\n".length;
+    assert.ok(body.slice(steps).startsWith(OWN_MAC_GUARD), file + " guard is the first step");
+    assert.ok(body.includes(OWN_MAC_CLEANUP), file + " cleanup");
+  }
+  assert.match(OWN_MAC_GUARD, /GITHUB_WORKFLOW_REF" = modelplan\/modelplan\/\.github\/workflows\/train\.yml@refs\/heads\/main/);
+  assert.match(OWN_MAC_GUARD, /GITHUB_REF" = refs\/heads\/main/);
+  assert.match(OWN_MAC_GUARD, /push\|workflow_dispatch/);
+  assert.match(OWN_MAC_GUARD, /\*gui\*\|modelplan-mac-arm64-1/);
+  assert.match(OWN_MAC_GUARD, /RUNNER_TEMP/);
+  assert.match(OWN_MAC_CLEANUP, /if: \$\{\{ always\(\) && runner\.environment != 'github-hosted' \}\}/);
+});
+
+test("D655: the policy refuses a widened route, a missing guard or cleanup, and the route outside the nine files", () => {
+  const path = ".github/workflows/u4-swift-wire.yml", real = read(path);
+  assert.deepEqual(ownMacProblems(real, path), []);
+  const route = ownMacRunsOn("macos-latest");
+  const bad = {
+    "a pull_request branch": real.replace("github.event_name == 'push'", "github.event_name == 'pull_request' || github.event_name == 'push'"),
+    "a merge_group event": real.replace("github.event_name == 'workflow_dispatch'", "github.event_name == 'merge_group'"),
+    "any workflow ref": real.replace("github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main'", "true"),
+    "no protected ref": real.replace(" && github.ref_protected", ""),
+    "no switch": real.replace(" && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer')", ""),
+    "the GUI label": real.replace("modelplan-mac-nongui", "modelplan-mac-gui"),
+    "a bare self-hosted label": real.replace(route, "runs-on: [self-hosted, macOS, ARM64, modelplan-mac-nongui]"),
+    "no guard step": real.replace(OWN_MAC_GUARD, ""),
+    "no cleanup step": real.replace(OWN_MAC_CLEANUP, ""),
+    "a looser guard": real.replace(OWN_MAC_GUARD, OWN_MAC_GUARD.replace("push|workflow_dispatch", "push|workflow_dispatch|pull_request")),
+  };
+  for (const [why, text] of Object.entries(bad)) { assert.notEqual(text, real, why); assert.ok(ownMacProblems(text, path).length > 0 || workflowProblems(text, path).length > 0, why); }
+  // Another workflow cannot borrow the route, and the file list is closed.
+  assert.ok(workflowProblems(real, ".github/workflows/attacker.yml").length > 0, "route in a workflow outside the nine");
+  assert.ok(workflowProblems(read(".github/workflows/u4-swift-wire.yml").replace("u4-swift-wire", "u4-swift-wire"), ".github/workflows/trusted-mac.yml").length > 0);
+});
+
+test("D655: train.yml routes first, never lets a router failure skip a leg, and keeps packaging legs hosted", () => {
+  const train = read(".github/workflows/train.yml");
+  assert.match(train, /\n  route:\n    name: own-mac-route\n    needs: plan\n    runs-on: ubuntu-latest\n/);
+  const route = train.split("\n  route:\n")[1].split(/\n  [a-z-]+:\n/)[0];
+  assert.match(route, /permissions:\n      contents: read\n      actions: read\n/);
+  assert.doesNotMatch(route, /secrets\.|environment:/);
+  assert.match(route, /MODELPLAN_TRAIN_OWN_MAC/);
+  for (const [file] of LEGS) {
+    const stemName = file.replace(/\.yml$/, "");
+    const job = train.split("\n  hosted-" + stemName + ":\n")[1].split(/\n  [a-z0-9-]+:\n/)[0];
+    assert.match(job, /needs: \[plan, route\]/, stemName);
+    assert.match(job, /if: \$\{\{ !cancelled\(\) && needs\.plan\.result == 'success' \}\}/, stemName + " runs even when the router failed");
+    assert.match(job, /with:\n      mac_route: \$\{\{ needs\.route\.outputs\.mac_route \|\| 'hosted' \}\}/, stemName);
+  }
+  // Packaging and artifact producers never take the route.
+  for (const stemName of ["macos-distribution", "u10-candidate", "u7-helper-producer", "official-dock", "u11-native"]) {
+    const part = train.split("\n  hosted-" + stemName + ":\n")[1];
+    if (part) assert.doesNotMatch(part.split(/\n  [a-z0-9-]+:\n/)[0], /mac_route/, stemName);
+    assert.doesNotMatch(read(".github/workflows/" + stemName + ".yml"), /modelplan-mac-nongui/, stemName);
+  }
+});

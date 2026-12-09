@@ -226,6 +226,20 @@ classes and failing step names only, never runner names or groups. With `TRAIN_R
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
+D655 step 1, own Macs first for nine short legs (off by default). The train's `route` job (`scripts/train/own-mac-route.mjs`) answers once per
+train: `hosted` (today's behaviour), `own` (the non-GUI Mac is online per `MAC_NONGUI_POOL_STATE` and its expected wait is at most
+`OWN_MAC_MAX_WAIT`, default 15 min) or `retry-own` (hosted first; a leg GitHub never started and `requeue` reruns goes to our Mac).
+The switch is the repository variable `MODELPLAN_TRAIN_OWN_MAC`: unset or `off` = hosted, `fallback` = retry-own only, `prefer` = own
+while the wait is short, else retry-own. The nine legs are `claude-code-macos`, `cockpit-spi-tests`, `contracts` (dock-host-port),
+`swift-decoder`, `fake-contract`, `pointer-helper`, `engine-drive`, `macos-skeleton` and `notices-macos`; their `runs-on` is one fixed
+expression (`ownMacRunsOn` in `scripts/workflow-policy.mjs`, pinned by test) that names our Mac only for a push or dispatch of main's
+protected `train.yml` with the switch on, so a pull request, a merge group, a schedule or any other caller gets the hosted label. Each such
+job starts with a guard step (main's train only, never a GUI Mac or the V1 host, HOME, TMPDIR and caches moved into a throwaway directory
+under `RUNNER_TEMP`) and ends with a cleanup step. Packaging and artifact-producing legs (macos-distribution, u10-candidate,
+u7-helper-producer, official-dock, u11-native) stay hosted. The runner group must admit the nine files at `refs/heads/main` before the
+switch is turned on; the owner runs that change (`owner-runner-group.sh`), not this repository. Rollback: set the switch to `off`
+(it is repeated in every leg's `runs-on`, so reruns also go hosted).
+
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
 
