@@ -6,6 +6,76 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.83 (2026-12-09)
+
+- The usage ledgers (perf.json, daily-long.json) are written as schema 1 again, so the app's bundled engine (v0.5.82) keeps reading and updating a profile the standalone CLI also writes. This build still reads schema 2 and writes such a file back as 1 without splitting ZCode usage a second time. Schema 2 returns in a later release, once every app and plugin pin names an engine that reads it.
+
+- A ZCode account stamp or seal derived from ZCode's sign-in files is now written under the same consent lock that guards saved readings, and only after the saved-login grant and its Keychain choice are checked again inside that lock, so a withdrawal in another process that lands between the stamp's last check and its write can no longer leave a derived stamp on disk.
+
+- When the ModelPlan publication is stale (no successful check for 2 hours) or its last sync failed, the app engine asks AIhot's public reset feeds directly (Codex, Antigravity, Claude and Grok Bot, only for tools the user has), at most once every 15 minutes per feed, and offers any matching reset as "reported by AIhot, not yet confirmed by ModelPlan" with AIhot's page and the original post as links. Clients opt in with the new `resetEventFallbackV1` capability; the publication always wins once it carries the same event.
+
+- OpenCode usage is stamped opencode-db/2 now that the unexplained part of a reported total is kept apart from output, so rows saved by the earlier definition never merge with new ones. A ZCode import that found no database or no usage table no longer marks its span as imported, so the range is read again once the database is readable. The usage ledgers (perf.json, daily-long.json) are written as schema 2, which an older CLI refuses to read or write, so it can no longer append unsplit ZCode rows to a migrated profile; the ZCode split now runs only when a schema 1 ledger is first loaded. cycles.json, speed.json and cleared.json of a newer schema are left as they are instead of being reset.
+
+- Forgetting Codex's saved sign-in (codex.account_usage.saved_login) now also erases the usage percentages, reset times and pace that its readings left in the local quota history (`cycles.json`, `pace.json`), under the ledgers' locks. Other tools' history and Codex history read from the session logs or the Codex runtime stay. History rows written before this release cannot be told apart, so Codex rows last written since the saved sign-in reader arrived go too.
+
+- Show a quiet no-subscription reason for OpenCode Go when a valid key has no Go plan.
+
+- A Z.ai / GLM / ZCode quota answer that carries no usable limit (HTTP 200 with an empty `limits` list, or only kinds the reader does not know) is no longer taken as a reading with no windows: the last good reading stays, marked stale, and the next read comes at the normal 10-minute cadence instead of after the 30-minute failure back-off. The card no longer flips to "no usage windows" for a few minutes every hour.
+
+- A Claude Code local slash command (`/model`, `/compact`) no longer reads as a working turn for 90 seconds, and Codex tool-search calls count as tool work.
+
+- The calendar and the engine table no longer show a run-out forecast that falls at or after the window's own reset; such a forecast is dropped everywhere, like a window that lasts to its reset.
+
+- Kiro: when kiro-cli rejects an option or exits before answering, the reader asks once more with no options instead of reporting a closed service; a missing usage call no longer says the CLI is "too old"; overage and bonus credits show as their own windows.
+
+- The Resources column radar now matches the approved D548 drawing: each ring ends in a round bright head with a faint halo and a seamless afterglow fading from 100 % to 15 % (no more stripes), the rings are thinner with wider gaps, the centre arrow glyph is replaced by a small pivot dot, and the sweep line is drawn over the rings so it can be seen.
+
+- The cockpit subscription page no longer shows the "Plan details" website link next to the subscription name; plan pages change too often for a stable link.
+
+- Draw ZCode's and Kiro's marks on the white card as their drawing instead of a white square, and give the lever cards the same scoped use and share as the Models page when a subscription is selected.
+
+- An open cockpit no longer closes when the system clock or time zone changes (for example after a time sync). The engine still restarts to pick up the new time, but the cockpit stays open and reconnects; a real sleep or lock closes it as before.
+
+- The cockpit now has two night colourways, deep graphite (the default) and the original side-frame grey, chosen in Settings under Appearance and switched live without reopening the cockpit. The quota widget is unchanged. Deep graphite also takes the owner's newer title edge.
+
+- The Codex plugin's `get_model_dashboard` tool returns public publication data only by default. Your own Codex quota, other plans' quota, hints and measured efforts are included only when `include_my_usage: true` is passed, and the tool description now says plainly that this puts them into the conversation (it used to say local usage is never sent anywhere). The in-chat card and the panels you open still show your quota, as their descriptions state.
+
+- The Codex plugin's `get_model_dashboard` tool no longer includes this machine's setup state (local CLI and Node paths, hook activity times, the automatic-hints preference, CodexBar provider status, installed plugin versions) by default; `setup` is null and none of it is read unless `include_my_usage: true` is passed, the same opt-in as your own quota. The setup check passes it because you asked for that check; the in-chat card and the panels you open are unchanged.
+
+- Codex top-up credits now follow the reference reader: a positive balance shows even when Codex omits the has-credits flag, an unflagged zero or a malformed balance is ignored, and the main Codex bucket's wallet wins over an extra bucket's.
+
+- A Copilot quota at 100% that allows overage now reads as full in the desktop cockpit, not used up. The engine marks the window itself (`full`), so the reading needs no subscription binding, and both the engine table and the Subscription page use it.
+
+- The Cursor quota pool previously labelled "Cursor Models" now reads "Grok Build Models", following the app's rename. Provider ids, paths and credentials are unchanged.
+
+- The cockpit header now shows a small blue lamp on the gear while an app update is waiting; pressing the gear then opens Settings on About. The red ALERT lamp keeps meaning alerts only.
+
+- The menu-bar menu no longer shows "Couldn't read" for a detected tool that has never produced a good reading on this Mac (for example Kiro before its first read); that problem appears only in Settings. Once a tool has had a good reading in this session, a later failure still shows in the menu as before. Forgetting data clears the memory.
+
+- The desktop app and cockpit use the new user-visible names (D638): Quota Gauges (was Quota Widget), Launch button (was Ignition), Attach to menu bar and Float as window (were Put back and Detach), Model Map (was the 3D launch field), Effort sliders (were Faders) and Porthole everywhere (the English help map no longer says Window). Code identifiers and stored settings keep their old names.
+
+- Every surface now gives the same reason for a reader failure. Gemini CLI on a retired consumer tier says to use Antigravity instead of "not signed in"; an Antigravity app whose local service cannot be verified says to restart it; a kiro-cli that rejects the engine option says the version is incompatible and to update it, instead of suggesting a retry; and "not signed in" is shown only when the tool is signed out. Antigravity's per-model quotas are labelled by model instead of "Other limit".
+
+- Grok Build history now records the cost the CLI wrote in each usage.json turn (costUsdTicks) instead of leaving it unpriced, and the quota package can read the official `grok usage --json` output as a reading.
+
+- Quota advice follows pace, not thrift: a window is surplus when its allowance left leads the time left by 5 points (tight when it trails by 5), the longest window decides the direction, a tight five-hour window under a relaxed week is a short wait instead of "save", the hook notices state both numbers and the verdict, and the Skill, task-start brief and wording no longer push below ★ unless usage runs ahead of time.
+
+- Consent boundaries hold at the moment of use: a Codex reading taken through Codex's saved sign-in is no longer shown, or counted as a live reading, while `MODELPLAN_READERS=passive` (or any mode that refuses the saved sign-in) is in force; a ZCode sign-in projection that captured its grant before a withdrawal no longer opens ZCode's sign-in files or writes an account stamp afterwards; and an API key (entered, from the environment or from OpenCode's store) is no longer sent when a consent change commits between the reader's check and the request. With only the OpenCode store grant, the OpenCode key variable is not loaded at all.
+
+- The Skill's Python quota reader and the Codex plugin's fallback no longer read around your reader choices: the plugin uses the Python reader only when the ModelPlan CLI is not installed (a failing or timed-out CLI now shows quota as unavailable), and the Python reader reads Codex session logs and the Claude Code status-line snapshot only while the profile it reads from has no ModelPlan consent store, its `MODELPLAN_PROFILE_ROOT` is usable and `MODELPLAN_READERS` / `MODELPLAN_HISTORY` do not turn reading off. It decides and reads under the consent store's lock, so a reader choice saved meanwhile is never read around; otherwise those sources report `consent_required`.
+
+- Forgetting Claude Code's local history (claude.local_history) now also erases the usage percentages, reset times, model and effort that the status line left in the local quota history (`cycles.json`, `pace.json`), under the ledgers' locks; a busy ledger makes the Forget retry instead of reporting success. Claude rows fed only by Claude's saved sign-in, and other tools' rows, stay. Claude rows written before this release cannot be told apart and go too. The status line now writes quota history under the reader lock and the current consent, so a Forget cannot be undone by a reading already in flight.
+
+- Forgetting OpenCode Go's stored-key scope (opencodego.account_usage.opencode_store) now also erases the local account reference and last-seen time ModelPlan derived from the key it read, so a later grant for the same key starts a new reference instead of linking activity across the Forget. A reference an earlier version made for that key is marked when its cached reading is replaced or dropped, and erased by the same Forget. References for a key read under the API-key scope, and for other tools, stay. Readings taken with OpenCode's stored key now get a reference of their own, so one stored-key reading may show a new subscription reference once after the upgrade.
+
+- Usage accounting keeps already recorded responses when the computer's clock is corrected backwards, rescans an unchanged session log after a time-zone change makes its responses eligible, and stops reparsing archived logs every 30 seconds.
+
+- Test-only: four quota and app-server tests (reader-lock retry, first Codex read, shared publish contention, helper consent change) no longer fail on a loaded machine; the test client waits up to 30 s for a reply instead of 3 s.
+
+- Test-only: the quota descendant-timeout test no longer fails on a loaded machine, and the ZCode clear test no longer fails on a filesystem with a coarse modification time.
+
+- Test-only: the reset-events real-binary test no longer fails on a fast machine by spending its retries inside the publication loader's one-second settle window.
+
 ## CLI v0.5.82 (2026-12-07)
 
 - The menu-bar item now has an automatic display, the new default: just the icon normally; a compact number (about 42 pt wide, no pill) only while the tracked quota is below your alert line; the icon with a red dot when it is used up; and the icon alone again if macOS squeezes the item out of view. The accessibility label always carries the full reading, for example "ModelPlan · Codex 0%". "Icon only", "Tightest percentage" and "Two windows" stay in Settings.

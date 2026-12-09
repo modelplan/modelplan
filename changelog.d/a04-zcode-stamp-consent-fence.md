@@ -1,1 +1,0 @@
-A ZCode account stamp or seal derived from ZCode's sign-in files is now written under the same consent lock that guards saved readings, and only after the saved-login grant and its Keychain choice are checked again inside that lock, so a withdrawal in another process that lands between the stamp's last check and its write can no longer leave a derived stamp on disk.
