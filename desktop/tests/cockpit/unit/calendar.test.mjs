@@ -434,3 +434,123 @@ test('macrev2-1291-4 a row-wide published peak is every subscription of the row\
  assert.equal(glm.length,2);
  for(const i of glm)assert.ok(shaped.peaks.some(p=>p.sub===i),`subscription ${i} has the peak`);
 });
+
+// 12-03 design (LIFECYCLE.md): one stage and one account note per reset message, shared by the calendar, the key dot and the reserve "+1".
+const lifecycle=(mutate)=>{
+ const {data,ref}=display(),iso=t=>new Date(t).toISOString();
+ data.subscriptions=[{subscriptionRef:ref,accounts:[]}];
+ const account=data.projection.rows[0].accounts[0],weekly=account.windows.find(w=>w.id==='weekly');
+ weekly.durationSeconds=7*86400;weekly.resetsAt=iso(NOW+6*86400e3);// the period began a day ago
+ const ev=(id,status,extra={})=>({version:1,id,rowId:'claude',provider:'anthropic',kind:'direct_reset',status,publishedAt:iso(NOW-30*3600e3),expiresAt:iso(local(2026,11,20)),source:{kind:'publication',publicationId:'p'},...extra});
+ mutate({data,account,weekly,ev,iso});
+ return data;
+};
+
+test('12-03 D466: a confirmed direct reset says this Mac has not seen it until the weekly period changes, then settles',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const confirmed=({ev,iso})=>ev('c','confirmed',{confirmedAt:iso(NOW-3600e3),schedule:{from:iso(NOW-3600e3),through:iso(NOW-3600e3),precision:'exact'}});
+ const before=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];});
+ const off=calendarModel(before,NOW).items.find(x=>x.kind==='official');
+ assert.deepEqual([off.stage,off.note],['confirmed','weeklyNotSeen']);
+ const after=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];c.weekly.resetsAt=c.iso(NOW+7*86400e3-1800e3);});
+ const done=calendarModel(after,NOW).items.find(x=>x.kind==='official');
+ assert.deepEqual([done.stage,done.note],['observed','weeklyObserved']);
+ const stale=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];c.account.valueState='stale';});
+ assert.equal(calendarModel(stale,NOW).items.find(x=>x.kind==='official').note,'readingStale');
+});
+
+test('12-03 D537: an announcement past its time awaits confirmation, and leaves the calendar 24 h after it',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const data=lifecycle(({data,ev,iso})=>{data.details.resetEvents=[ev('a','announced',{schedule:{from:iso(NOW-2*3600e3),through:iso(NOW-2*3600e3),precision:'exact'}})];});
+ assert.equal(calendarModel(data,NOW).items.find(x=>x.kind==='official').stage,'awaiting');
+ assert.equal(calendarModel(data,NOW+21*3600e3).items.some(x=>x.kind==='official'),true);
+ assert.equal(calendarModel(data,NOW+23*3600e3).items.some(x=>x.kind==='official'),false,'the pending record is kept 24 h past its time');
+});
+
+test('12-03: an announcement with no schedule is "time to be set", never placed as if its publication time were the event',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const data=lifecycle(({data,ev})=>{data.details.resetEvents=[ev('u','announced')];});
+ const x=calendarModel(data,NOW).items.find(y=>y.kind==='official');
+ assert.equal(x.undated,true);assert.equal(x.allDay,true);assert.equal(x.stage,'announced');
+ const dated=lifecycle(({data,ev,iso})=>{data.details.resetEvents=[ev('d','announced',{schedule:{from:iso(NOW+3600e3),through:iso(NOW+3600e3),precision:'exact'}})];});
+ assert.equal(calendarModel(dated,NOW).items.find(y=>y.kind==='official').undated,false);
+});
+
+test('12-03: a banked reset counts as arrived only after a count read after the confirmation exceeds the count read before it',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ (await import('../../../cockpit/.tmp/compiled/src/reset-evidence.js')).forgetReserveReadings();// earlier tests in this file read the same subscription at NOW
+ const build=(readAt,count)=>lifecycle(({data,account,ev,iso})=>{
+  account.observedAt=iso(readAt);
+  const cards=data.details.subscriptions[0].resetCards;cards.count=count;cards.sources=[{source:'x',observedAt:iso(readAt)}];cards.items=Array.from({length:count},(_,i)=>({id:'k'+i,expiresAt:iso(local(2026,11,20))}));
+  data.details.resetEvents=[ev('k','confirmed',{kind:'reset_credit',confirmedAt:iso(NOW-3600e3)})];
+ });
+ const credit=d=>calendarModel(d,NOW).items.find(x=>x.kind==='credit');
+ assert.equal(credit(build(NOW-3*3600e3,2)).stage,'confirmed','one reading before the confirmation is only a baseline');
+ assert.deepEqual([credit(build(NOW-20*60e3,2)).stage,credit(build(NOW-10*60e3,2)).note],['confirmed','creditNotSeen']);
+ const arrived=credit(build(NOW-5*60e3,3));
+ assert.deepEqual([arrived.stage,arrived.note],['observed','creditObserved']);
+});
+
+// ghglm-1589-1/4/5: the reserve readings are page memory of this Mac's own reads. The announced phase records them too, an empty
+// inventory is a reading of 0, the inventory's own observation time stamps them, and the store/consent clear erases them.
+const creditDisplay=(readAt,count,status,{accountAt}={})=>lifecycle(({data,account,ev,iso})=>{
+ account.observedAt=iso(accountAt??readAt);
+ const cards=data.details.subscriptions[0].resetCards;cards.count=count;cards.sources=[{source:'x',observedAt:iso(readAt)}];
+ cards.items=Array.from({length:count},(_,i)=>({id:'k'+i,expiresAt:iso(local(2026,11,20))}));
+ data.details.resetEvents=[ev('k',status,{kind:'reset_credit',...(status==='confirmed'?{confirmedAt:iso(NOW-3600e3)}:{})})];
+});
+const creditOf=async(d)=>{const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');return calendarModel(d,NOW).items.find(x=>x.kind==='credit');};
+
+test('ghglm-1589 an observed reserve increase expires with the reading: past freshUntil the note is readingStale, not creditObserved',async()=>{
+ const {forgetReserveReadings}=await import('../../../cockpit/.tmp/compiled/src/reset-evidence.js');
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ forgetReserveReadings();
+ await creditOf(creditDisplay(NOW-3*3600e3,2,'announced'));
+ const d=creditDisplay(NOW-5*60e3,3,'confirmed');
+ const credit=at=>calendarModel(d,at).items.find(x=>x.kind==='credit');
+ assert.equal(credit(NOW).stage,'observed','control: fresh reading');
+ const until=Date.parse(d.projection.rows[0].accounts[0].freshUntil);
+ assert.ok(until>NOW&&until<NOW+2*3600e3);
+ const late=credit(until+60e3);
+ assert.deepEqual([late.stage,late.note],['confirmed','readingStale']);
+ forgetReserveReadings();
+});
+
+test('ghglm-1589-4 a count read while the message was only announced is the baseline; 0 to 1 counts, and one refresh carrying the confirmation counts',async()=>{
+ const {forgetReserveReadings}=await import('../../../cockpit/.tmp/compiled/src/reset-evidence.js');
+ forgetReserveReadings();
+ assert.equal((await creditOf(creditDisplay(NOW-3*3600e3,2,'announced'))).stage,'announced');
+ const arrived=await creditOf(creditDisplay(NOW-5*60e3,3,'confirmed'));
+ assert.deepEqual([arrived.stage,arrived.note],['observed','creditObserved'],'the announced-phase reading (2) is the baseline for the later 3');
+ forgetReserveReadings();
+ await creditOf(creditDisplay(NOW-3*3600e3,0,'announced'));
+ assert.equal((await creditOf(creditDisplay(NOW-5*60e3,1,'confirmed'))).stage,'observed','an empty inventory is a baseline of 0');
+ forgetReserveReadings();
+});
+
+test('ghglm-1589-5 the reserve reading is stamped with the inventory\'s own time, not the account\'s',async()=>{
+ const {forgetReserveReadings}=await import('../../../cockpit/.tmp/compiled/src/reset-evidence.js');
+ forgetReserveReadings();
+ // The account was read after the confirmation, but the card inventory (count 2) was read before it: not a count after.
+ await creditOf(creditDisplay(NOW-3*3600e3,1,'announced'));
+ const stale=await creditOf(creditDisplay(NOW-2*3600e3,2,'confirmed',{accountAt:NOW-60e3}));
+ assert.equal(stale.stage,'confirmed','a reading from before the confirmation is no evidence after it');
+ forgetReserveReadings();
+});
+
+test('ghglm-1589-1 the store/consent clear erases the reserve readings: a baseline from before it cannot settle a later event',async()=>{
+ const {CockpitBridge}=await import('../../../cockpit/.tmp/compiled/src/bridge.js');
+ const {forgetReserveReadings}=await import('../../../cockpit/.tmp/compiled/src/reset-evidence.js');
+ const {appearance,commands,pageId,source,shell}=await import('../fixture.mjs');
+ forgetReserveReadings();
+ let id=100;
+ const view={clear(){},render(){},nextDeadline(){return null;},tick(){},configure(){},updateAppearance(){},shell(){},active(){},dispose(){}};
+ const bridge=new CockpitBridge(pageId,source.origin,()=>{},view,()=>`00000000-0000-4000-8000-${String(++id).padStart(12,'0')}`);
+ const send=commands();bridge.documentHidden(false);bridge.ready();assert.equal(bridge.receive(send('load',{appearance,shell}),source),true);
+ await creditOf(creditDisplay(NOW-3*3600e3,2,'announced'));
+ assert.equal((await creditOf(creditDisplay(NOW-5*60e3,3,'confirmed'))).stage,'observed','control: without a clear the baseline settles it');
+ assert.equal(bridge.clear(send('clear',{storeEpoch:'epoch-b',generation:'43',viewRevision:'4'}),source),true);
+ const after=await creditOf(creditDisplay(NOW-5*60e3,3,'confirmed'));
+ assert.deepEqual([after.stage,after.note],['confirmed','creditNotSeen'],'Forget erases the derived readings');
+ forgetReserveReadings();
+});

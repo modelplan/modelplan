@@ -18,6 +18,8 @@ import {engineModel,statusBySub,tightest,widthClass} from '../study/rocket-r1/en
 import {pluginHostOf,pluginWords} from './plugin-host.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {shownEvent} from './reset-events.js';
+import {stateOf} from './reset-evidence.js';
+import {remindsAttention} from './reset-lifecycle.js';
 import {calendarModel,type CalModel} from './calendar-model.js';
 import {paintStrip,stripCard} from './calendar-page.js';
 import {mountHoverCards} from './hover-card.js';
@@ -103,7 +105,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  const shortCount=new Map<string,number>();for(const m of members)shortCount.set(shortOf(m.row),(shortCount.get(shortOf(m.row))??0)+1);
  const keyNames=new Map<string,string>();
  for(const m of members){const s=shortOf(m.row);keyNames.set(m.key,(shortCount.get(s)??0)>1?accountLabel(s,m.account,locale):s);}
- const accounts=members.map(({key,row,account})=>{
+ const accounts=members.map(({key,row,account})=>{const member={key,row,account};
   const mark=row.vendorKey||row.id,brand=Object.hasOwn(logos,mark)?{colour:colours.get(key)!,logo:logos[mark]!}:null;
   const name=locale==='en'?row.name.en:row.name.zh,label=accountLabel(name,account,locale);
   const ids=new Map<string,number>(),bases=new Map<string,number>(),meanings=new Map<string,number>(),semantics=new Map<WireWindow,string>();
@@ -118,8 +120,11 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const live=(data.details?.resetEvents??[]).filter(e=>e.rowId===row.id&&(!e.planIds?.length||e.planIds.includes(account.plan.id))&&newsLive(e,data,now));
   // b8-owner-73: the dot speaks for ONE event (the newest phase); a confirmation that names its announcement replaces it, and
   // an older confirmed event no longer turns a newer announcement solid. Only the shown event is marked as seen.
-  const shown=shownEvent(live),news=shown?[shown]:[];
-  const plus=live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').length;
+  // 12-03 design: the dot only asks while the message is still to be read (announced, due, confirmed); a past-due message awaiting
+  // confirmation and one this Mac's own reading has caught up with are quiet. The reserve "+1" is drawn only once this Mac has read the new count.
+  const stages=new Map(live.map(e=>[e,stateOf(data,member,e,now)] as const));
+  const shown=shownEvent(live.filter(e=>remindsAttention(stages.get(e)!.stage))),news=shown?[shown]:[];
+  const plus=live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit'&&stages.get(e)!.stage==='observed').length;
   // G3-109: a money balance (Grok Build) has no credits/points; the reserve row shows it in its reported currency.
   const money=moneyText(account.credits,locale);
   const detail=prototypeEngineSupplement(account,data), cards=detail.resetCards?.map(c=>({count:c.count,expiresAt:c.expiresAt?Date.parse(c.expiresAt):null}))??[];
