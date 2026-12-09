@@ -13,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1] / "walkthrough"
 sys.path.insert(0, str(ROOT))
 import walkthrough as w  # noqa: E402
+import dogfood_seed as d  # noqa: E402
 
 
 def ring(name, y):
@@ -181,6 +182,240 @@ class Seed(unittest.TestCase):
         self.assertEqual(env["HOME"], env["CFFIXED_USER_HOME"])
 
 
+class DogfoodSeed(unittest.TestCase):
+    """seed-dogfood.json (owner build 6, 2026-11-27): realistic data, a step subset in zh-Hans and en."""
+    NOW = datetime.datetime(2026, 11, 27, 9, 0, tzinfo=datetime.timezone.utc)
+    SEED = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+    STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+    STRINGS = ROOT.parents[2] / "cockpit/study/rocket-r1/strings"
+
+    def test_realistic_shape(self):
+        codex = w.codex_reading(self.SEED, self.NOW, {"storeEpoch": "e", "generation": 3})
+        self.assertEqual(codex["plan"], "prolite")  # Pro 100
+        self.assertEqual(codex["credits"]["count"], len(codex["credits"]["items"]))
+        self.assertTrue(codex["credits"]["identityObserved"] and all(re.fullmatch("[0-9a-f]{64}", i["id"]) for i in codex["credits"]["items"]))
+        self.assertEqual(codex["usageCredits"]["balance"], 1865)
+        self.assertEqual({x["resetMode"] for x in codex["windows"]}, {"fixed"})
+        quota = w.declared_quota(self.SEED, self.NOW)
+        self.assertEqual({x["kind"] for x in quota["windows"]}, {"five_hour", "weekly", "monthly"})
+        self.assertEqual(quota["resetCards"][0]["expiresAt"], "2026-11-28T15:00:00Z")
+        models = {s["model"] for s in self.SEED["sessions"]} | {m["model"] for m in self.SEED["history"]["models"]}
+        self.assertGreaterEqual(len(models - {"codex-auto-review"}), 4)
+        self.assertIn("codex-auto-review", models)
+
+    def test_seed_files_exist_before_the_consent_grant(self):
+        """1298-1: the grant answers unknown_tool for a scope whose tool the detector cannot find yet."""
+        home = Path(tempfile.mkdtemp())
+        seen = {}
+
+        class Recording(FakeHost):
+            def run(self, command, env=None, stdin=None, timeout=None):
+                args = command[2:]
+                if args[:1] == ["grant"]:
+                    seen["grant"] = {f["path"]: (home / f["path"]).exists() for f in self.SEED_FILES}
+                    seen["allow"] = json.loads(stdin)["allow"]
+                return argparse.Namespace(returncode=0, stdout=json.dumps(
+                    {"storeEpoch": "e", "generation": 1, "consentTextVersion": "v"}), stderr="")
+        Recording.SEED_FILES = self.SEED["files"]
+        w.seed_profile(Recording(), "cli", home, self.SEED, self.NOW)
+        self.assertTrue(seen["grant"] and all(seen["grant"].values()), seen)
+        self.assertIn("antigravity.runtime_usage", seen["allow"])
+        self.assertTrue((home / ".gemini/antigravity").is_dir())  # the detector's Antigravity signal
+
+    def test_old_seed_shape_is_unchanged(self):
+        seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+        self.assertNotIn("resetCards", w.declared_quota(seed, self.NOW))
+        self.assertNotIn("credits", w.codex_reading(seed, self.NOW, {"storeEpoch": "e", "generation": 1}))
+        self.assertEqual([s["id"] for s in d.select_steps(self.STEPS, seed, "en")], [s["id"] for s in self.STEPS if not s.get("profiles")])
+
+    def test_step_subset_keeps_its_requirements_and_order(self):
+        chosen = d.select_steps(self.STEPS, self.SEED, "zh-Hans")
+        ids = [s["id"] for s in chosen]
+        self.assertEqual(set(ids), set(self.SEED["walk"]["only"]))
+        for index, step in enumerate(chosen):
+            self.assertTrue(set(step.get("requires", [])) <= set(ids[:index]), step["id"])
+        self.assertLess(ids.index("d-freshen"), ids.index("cockpit-open"))
+
+    def test_zh_targets_are_the_cockpit_strings(self):
+        pairs = set()
+        for f in self.STRINGS.glob("*.js"):
+            pairs.update(re.findall(r"\[\s*'[a-z]+'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\]", f.read_text(encoding="utf-8")))
+        zh_of = {}
+        for zh, en in pairs:
+            zh_of.setdefault(en, set()).add(zh)
+        for english, chinese in self.SEED["walk"]["targets"]["zh-Hans"].items():
+            kind_en, text_en = english.split(":", 1)
+            kind_zh, text_zh = chinese.split(":", 1)
+            if "Shortcut key" in text_en or kind_en in ("value", "title") or kind_zh != kind_en:
+                continue  # templates, native alerts and native menu titles: covered below
+            with self.subTest(english=english):
+                self.assertIn(text_zh.rstrip(" ·"), zh_of.get(text_en.rstrip(" ·"), set()) | {z for e, zs in zh_of.items() if e.startswith(text_en.rstrip(" ·")) for z in zs})
+        self.assertIn(("快捷键 {digit}", "Shortcut key {digit}"), pairs)
+
+    def test_retarget_reaches_actions_and_checks(self):
+        chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        text = json.dumps(chosen["j-tab-second"], ensure_ascii=False)
+        self.assertIn("label~: · 快捷键 1", text)
+        self.assertNotIn("Shortcut key", text)
+        self.assertIn("label:总览", text)
+        for step in ("shutter-closed", "porthole-open"):
+            self.assertIn("label:舷窗快门", json.dumps(chosen[step], ensure_ascii=False))
+
+    def test_zh_quit_title_is_the_apps_menu_item(self):
+        """ghglm-1298-1: the zh-Hans status menu says 退出 ModelPlan (EngineRowsText.quit)."""
+        swift = (ROOT.parents[1] / "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsText.swift").read_text(encoding="utf-8")
+        english, chinese = re.search(r'static let quit = SettingsText\("([^"]+)", "([^"]+)"\)', swift).groups()
+        self.assertEqual(self.SEED["walk"]["targets"]["zh-Hans"]["title:" + english], "title:" + chinese)
+
+    def zh_walker(self, tree, out):
+        walk = walker(FakeHost(tree), out, [])
+        walk.targets = d.targets_for(self.SEED, "zh-Hans")
+        return walk
+
+    def test_zh_shutter_actions_use_the_localized_label(self):
+        """sol-1298-3: closeShutter/openShutter name the shutter themselves; in zh-Hans it is 舷窗快门."""
+        def tree(label, value):
+            return {"windows": [{"role": "AXWindow", "frame": [0, 0, 900, 600], "children": [
+                {"id": "s", "role": "AXButton", "label": label, "value": value, "frame": [100, 100, 40, 40]}]}]}
+        with tempfile.TemporaryDirectory() as out:
+            walk = self.zh_walker(tree("舷窗快门", "0"), out)
+            walk.op_closeShutter({})
+            self.assertEqual(walk.host.calls[-1], ("click", 120.0, 120.0))
+            walk = self.zh_walker(tree("舷窗快门", "1"), out)
+            walk.op_openShutter({})
+            self.assertEqual(walk.host.calls[-1], ("click", 120.0, 120.0))
+            # The English walk is unchanged: no mapping, the English label.
+            english = walker(FakeHost(tree("Porthole shutter", "0")), out, [])
+            english.op_closeShutter({})
+            self.assertEqual(english.host.calls[-1], ("click", 120.0, 120.0))
+            with self.assertRaises(w.WalkthroughError):
+                self.zh_walker(tree("Porthole shutter", "0"), out).op_closeShutter({})
+
+    def test_zh_quit_presses_the_localized_menu_item(self):
+        """ghglm-1298-1: quit (and the restart's quit) press 退出 ModelPlan in zh-Hans, so the app is not signalled."""
+        class Process:
+            def poll(self):
+                return 0
+        tree = {"windows": [], "extras": {"children": [{"id": "status-item", "frame": [800, 0, 20, 20]}]}}
+        with tempfile.TemporaryDirectory() as out:
+            walk = self.zh_walker(tree, out)
+            self.assertEqual(w.quit_app(walk.host, walk, Process()), (0, False))
+            presses = [c for c in walk.host.calls if c[0] == "press"]
+            self.assertEqual(presses, [("press", 42, "title", "退出 ModelPlan")])
+            english = walker(FakeHost(tree), out, [])
+            w.quit_app(english.host, english, Process())
+            self.assertEqual([c for c in english.host.calls if c[0] == "press"], [("press", 42, "title", "Quit ModelPlan")])
+
+    def test_both_legs_walk_the_card_steps(self):
+        """sol-1298-2: the critical-ring pixel probe needs the synthetic seed's red ring; a dogfood leg skips that probe
+        (not the step), so widget-rest passes and popup-card and the other card steps run."""
+        synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+        rest = {seed_name: next(s for s in d.select_steps(self.STEPS, seed, "en") if s["id"] == "widget-rest")
+                for seed_name, seed in (("synthetic", synthetic), ("dogfood", self.SEED))}
+        self.assertIn("mirrorPixels", [a["op"] for a in rest["synthetic"]["actions"]])
+        self.assertNotIn("mirrorPixels", [a["op"] for a in rest["dogfood"]["actions"]])
+        for language in ("en", "zh-Hans"):
+            ids = [s["id"] for s in d.select_steps(self.STEPS, self.SEED, language)]
+            self.assertTrue({"widget-rest", "popup-card", "d-card-second", "card-third-ring", "card-pointer-away"} <= set(ids))
+        # A dogfood widget (GLM Max, Codex; no synthetic-critical ring) walks widget-rest to a pass.
+        tree = {"windows": [widget(300.0, [120.0, 170.0, 220.0])]}
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(walker(FakeHost(tree), Path(out), [rest["dogfood"]]).walk_steps()[0]["status"], "pass")
+            self.assertEqual(walker(FakeHost(tree), Path(out), [rest["synthetic"]]).walk_steps()[0]["status"], "fail")
+
+    def test_profile_actions_filter_nested_actions(self):
+        actions = [{"op": "a"}, {"op": "when", "then": [{"op": "b", "profiles": ["dogfood"]}, {"op": "c"}]}, {"op": "d", "profiles": ["synthetic"]}]
+        self.assertEqual(d.profile_actions(actions, "synthetic"), [{"op": "a"}, {"op": "when", "then": [{"op": "c"}]}, {"op": "d", "profiles": ["synthetic"]}])
+        self.assertEqual(d.profile_actions(actions, "dogfood"), [{"op": "a"}, {"op": "when", "then": [{"op": "b", "profiles": ["dogfood"]}, {"op": "c"}]}])
+
+    def test_refreshed_live_sessions_end_by_the_refresh_once_each(self):
+        """macrevc-1298-3, with a controlled clock: seed, let the original samples expire, refresh, and read the rollouts
+        the way the live reader does (live.go setLive: last activity within 5 minutes and not after now)."""
+        live_seed = [s for s in self.SEED["sessions"] if s.get("live")]
+        window = datetime.timedelta(minutes=5)
+
+        def rollouts(home):
+            out = {}
+            for path in (Path(home) / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"):
+                stamps = [datetime.datetime.strptime(json.loads(l)["timestamp"], "%Y-%m-%dT%H:%M:%S.000Z").replace(tzinfo=datetime.timezone.utc)
+                          for l in path.read_text(encoding="utf-8").splitlines()]
+                out[path] = max(stamps)
+            return out
+
+        def live(found, now):
+            return [p for p, last in found.items() if now - window < last <= now]
+
+        with tempfile.TemporaryDirectory() as home:
+            d.write_sessions(home, self.SEED, self.NOW)
+            first = rollouts(home)
+            self.assertEqual(len(live(first, self.NOW)), len(live_seed))      # live at the seeding too
+            self.assertFalse([p for p, last in first.items() if last > self.NOW])
+            later = self.NOW + datetime.timedelta(minutes=30)
+            self.assertEqual(live(first, later), [])                          # the original samples expired
+            refreshed = d.write_sessions(home, self.SEED, later, live_only=True)
+            found = rollouts(home)
+            self.assertEqual(len(refreshed), len(live_seed))
+            self.assertEqual(sorted(live(found, later)), sorted(refreshed))   # all of them, read immediately
+            self.assertFalse([p for p, last in found.items() if last > later])
+            for path in refreshed:
+                self.assertGreaterEqual(found[path], later - window)
+            # Each seed session is on disk exactly once: the refresh replaced its earlier rollout.
+            self.assertEqual(len(found), len(first))
+            cwds = [json.loads(p.read_text(encoding="utf-8").splitlines()[0])["payload"]["cwd"] for p in refreshed]
+            self.assertEqual(len(cwds), len(set(zip(cwds, [s["model"] for s in live_seed]))))
+            # Refreshing again at the same instant is idempotent.
+            self.assertEqual(sorted(d.write_sessions(home, self.SEED, later, live_only=True)), sorted(refreshed))
+            self.assertEqual(len(rollouts(home)), len(first))
+
+    def test_times_and_sessions(self):
+        self.assertEqual(d.resolve_times({"a": ["@now-2m", "@now+1d", "x"]}, self.NOW), {"a": ["2026-11-27T08:58:00Z", "2026-11-28T09:00:00Z", "x"]})
+        with tempfile.TemporaryDirectory() as home:
+            live = d.write_sessions(home, self.SEED, self.NOW, live_only=True)
+            self.assertEqual(len(live), sum(1 for s in self.SEED["sessions"] if s.get("live")))
+            every = d.write_sessions(home, self.SEED, self.NOW)
+            self.assertGreater(len(every), 60)  # sessions plus about four sessions a day for 30 days
+            lines = [json.loads(l) for l in live[0].read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(lines[0]["type"], "session_meta")
+            self.assertTrue(lines[0]["payload"]["cwd"].startswith(home))
+            self.assertTrue(all(re.search(r"/\.codex/sessions/\d{4}/\d\d/\d\d/rollout-.*\.jsonl$", str(p)) for p in every))
+            d.write_files(home, self.SEED["files"], self.NOW)
+            kiro = Path(home) / ".local/bin/kiro-cli"
+            self.assertTrue(os.access(kiro, os.X_OK))
+            state = json.loads((Path(home) / "Library/Caches/modelplan/observed/antigravity-v1.json").read_text())
+            self.assertEqual(state["nextAt"], "2026-11-27T09:30:00Z")
+            with self.assertRaises(ValueError):
+                d.write_files(home, [{"path": "../x", "text": ""}], self.NOW)
+
+    def test_reset_events_readdress_the_publication_or_change_nothing(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as cache:
+            cache = Path(cache)
+            client = json.dumps({"schemaVersion": 1, "kind": "client", "data": {"resets": []}}, separators=(",", ":")).encode()
+            h = hashlib.sha256(client).hexdigest()
+            manifest = {"schemaVersion": 1, "comparisonVersion": "c", "methods": {"index": "i"}, "components": {"client": {"schemaVersion": 1, "hash": h, "bytes": len(client)}}}
+            pid = d.identity(manifest)
+            manifest["publicationId"] = pid
+            (cache / "objects").mkdir()
+            (cache / "objects" / (h + ".json")).write_bytes(client)
+            (cache / "releases" / pid).mkdir(parents=True)
+            (cache / "releases" / pid / "manifest.json").write_text(json.dumps(manifest))
+            (cache / "state.json").write_text(json.dumps({"publicationId": pid, "componentHash": h}))
+            result = d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)
+            self.assertTrue(result["patched"], result)
+            state = json.loads((cache / "state.json").read_text())
+            new = json.loads((cache / "releases" / state["publicationId"] / "manifest.json").read_text())
+            self.assertEqual(d.identity(new), state["publicationId"])
+            body = (cache / "objects" / (state["componentHash"] + ".json")).read_bytes()
+            self.assertEqual(hashlib.sha256(body).hexdigest(), new["components"]["client"]["hash"])
+            self.assertEqual(len(json.loads(body)["data"]["resets"]), 2)
+            self.assertEqual(hashlib.sha256((cache / "releases" / state["publicationId"] / "manifest.json").read_bytes()).hexdigest(), state["manifestHash"])
+            # a manifest whose identity this code cannot reproduce is left alone
+            (cache / "releases" / state["publicationId"] / "manifest.json").write_text(json.dumps(dict(new, comparisonVersion="other")))
+            before = (cache / "state.json").read_text()
+            self.assertFalse(d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)["patched"])
+            self.assertEqual((cache / "state.json").read_text(), before)
+
+
 class Script(unittest.TestCase):
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
@@ -307,7 +542,7 @@ class Steps(unittest.TestCase):
         entry = re.search(r"^\s*portBig:\s*\['aria',\s*'[^']*',\s*'([^']*)'\]", strings.read_text(encoding="utf-8"), re.MULTILINE)
         self.assertIsNotNone(entry, "the field opener's accessibility label exists in the host string table")
         label = entry.group(1)
-        self.assertEqual(label, "Open the Model Map \u00b7 Or click anywhere on the view")
+        self.assertEqual(label, "Open the Model Fleet \u00b7 Or click anywhere on the view")
         self.assertRegex(source.read_text(encoding="utf-8"), r"setAttribute\('aria-label',\s*ht\([^;\n]*'host\.portBig'\)\)")
         text = json.dumps(self.STEPS, ensure_ascii=False)
         self.assertIn("label:" + label, text)
@@ -326,7 +561,7 @@ class Steps(unittest.TestCase):
         row = {"label": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier",
                "title": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier", "frame": [1372, 142, 168, 12]}
         second = {"label": "GPT-6.2 Sol · ★Med · ability 39.1 · $0.24/task · ability–cost frontier", "frame": [1372, 154, 168, 12]}
-        key = {"title": "Open the Model Map · Or click anywhere on the view", "frame": [1834, 97, 22, 22]}
+        key = {"title": "Open the Model Fleet · Or click anywhere on the view", "frame": [1834, 97, 22, 22]}
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, second, row]}]}
         self.assertIs(w.resolve(tree, "label~:GPT-6.2 Astra · ★Med · ability"), row)
 

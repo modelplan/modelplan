@@ -10,6 +10,10 @@ register('host', {
   lastKnownReading: ['line', '读数过期', 'Stale'],
   readingTimeUnknown: ['line', '读数时间未知', 'Reading time unknown'],
   creditsLabel: ['silk', '点数', 'Credits'],
+  apiPlan: ['line', '按量付费', 'Pay as you go'],
+  apiBasis: ['line', '观测基准 {base} · 剩余 {percent}%', 'Baseline {base} · {percent}% left'],
+  apiBaselineSince: ['line', '本机自 {date} 起观测', 'Watched here since {date}'],
+
   alertActive: ['lcd', '有告警', 'Alert on'],
   alertInactive: ['line', '告警未激活', 'Alert inactive'],
   // D474 §7.1: the ALERT lamp's tooltip, under the worst quota sentence (long form).
@@ -105,10 +109,10 @@ register('host', {
   fieldSearch: ['aria', '搜索模型', 'Search models'],
   fieldNoWebGL: ['text', '当前无法显示三维视图。', 'The 3D view needs WebGL, which is not available here.'],
   fieldEmpty: ['line', '还没有已发布模型。', 'No published models yet.'],
-  portBig: ['aria', '打开模型星图 · 点击视野也可以打开', 'Open the Model Map · Or click anywhere on the view'],
+  portBig: ['aria', '打开模型舰队 · 点击视野也可以打开', 'Open the Model Fleet · Or click anywhere on the view'],
   hudAbility: ['silk', '能力', 'Ability'],
   hudCost: ['silk', '成本', 'Cost'],
-  helpNote1: ['prose', '舷窗：点击打开模型星图。', 'Porthole: click to open the Model Map.'],
+  helpNote1: ['prose', '舷窗：点击打开模型舰队。', 'Porthole: click to open the Model Fleet.'],
   helpNote2: ['prose', '舷窗开关：拖动或按一下，收起或展开。', 'Porthole shutter: drag or press to fold or expand the Porthole.'],
   helpNote3: ['prose', '告警灯：按一下查看全部提醒并停止闪烁。', 'Alert lamp: press for all notices and to stop flashing.'],
   helpNote4: ['prose', '设置：在独立窗口调整偏好或重新显示提示。', 'Settings: adjust preferences or show hints again in its window.'],

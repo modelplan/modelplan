@@ -117,7 +117,7 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(zh.detail(announced, rose: false, now: now), "距截止 21h00")
         XCTAssertEqual(en.detail(announced, rose: false, now: now), "21h00 to the deadline")
         XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T07:20:00Z")), "距截止 40m")
-        XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T08:00:00Z")), "", "no countdown once the deadline has passed")
+        XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T08:00:00Z")), "今天 16:00 已到截止时间", "no countdown once the deadline has passed: the elapsed deadline instead (LIFECYCLE.md awaiting confirmation)")
         let confirmed = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
         XCTAssertEqual(zh.detail(confirmed, rose: false, now: now), "本机每周额度尚未见重置")
@@ -127,6 +127,42 @@ final class D166ResetCreditTests: XCTestCase {
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
         XCTAssertEqual(zh.detail(credit, rose: false, now: now), zh.bankedConfirmedDetail(credit, now: now), "a banked reset says where it went")
         XCTAssertEqual(zh.countdown(2 * 86_400 + 3 * 3_600), "2d03h")
+    }
+
+    /// 12-03 design (LIFECYCLE.md): the confirmed message says only what this Mac can know, including when the reading is out
+    /// of date or cannot be read (a second Mac, an app opened after the confirmation), and an undated announcement is "time to be set".
+    func testResetCardRecovery_D466_D537_WordsSayOnlyWhatThisMacKnows() throws {
+        let zh = EngineResetEventWording(english: false, calendar: shanghai), en = EngineResetEventWording(english: true, calendar: shanghai)
+        let now = at("2026-11-12T11:00:00Z")
+        let direct = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
+            "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
+        XCTAssertEqual(zh.detail(direct, reading: .notSeen, now: now), "本机每周额度尚未见重置")
+        XCTAssertEqual(zh.detail(direct, reading: .observed, now: now), "本机已读到新的每周周期")
+        XCTAssertEqual(zh.detail(direct, reading: .stale, now: now), "本机读数过期，变化待核对")
+        XCTAssertEqual(en.detail(direct, reading: .stale, now: now), "This Mac's reading is out of date; the change is to be checked")
+        XCTAssertEqual(zh.detail(direct, reading: .unreadable, now: now), "本机读不到，账户变化待核对")
+        XCTAssertEqual(en.detail(direct, reading: .unreadable, now: now), "This Mac cannot read the account; the change is to be checked")
+        let credit = try decoded(liveShapedRows(["status": "confirmed", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
+            "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
+        XCTAssertEqual(zh.detail(credit, reading: .notSeen, now: now), "官方已确认 · 本机尚未读到新增次数", "an unobserved banked reset never claims the +1")
+        XCTAssertEqual(en.detail(credit, reading: .notSeen, now: now), "Confirmed publicly · this Mac has not read the new count yet", "#1586's approved credit-pending wording")
+        XCTAssertEqual(zh.detail(credit, reading: .observed, now: now), zh.bankedConfirmedDetail(credit, now: now))
+        XCTAssertEqual(zh.detail(credit, reading: .unreadable, now: now), "本机读不到，账户变化待核对")
+        let undated = try decoded(liveShapedRows(["schedule": NSNull()]))
+        XCTAssertEqual(zh.title(undated, now: now), "时间待定")
+        XCTAssertEqual(en.title(undated, now: now), "Time to be set")
+        XCTAssertEqual(zh.detail(undated, reading: .notSeen, now: now), "", "an announcement claims nothing about this Mac")
+    }
+
+    /// Codex P1 on #1597: a banked reset's arrival comes from reserve-count evidence (a count read at or after the confirmation
+    /// above the one read before it), not from the direct-reset dot-retirement predicate, which is always false for a credit.
+    func testReserveRose_D466_D537_BankedArrivalNeedsBaselineAndALargerLaterCount() {
+        let confirmed = at("2026-11-12T10:20:00Z"), before = confirmed.addingTimeInterval(-3_600), after = confirmed.addingTimeInterval(600)
+        XCTAssertTrue(EngineDockContentProvider.reserveRose([(1, before), (2, after)], confirmedAt: confirmed))
+        XCTAssertTrue(EngineDockContentProvider.reserveRose([(0, before), (1, after)], confirmedAt: confirmed), "an empty reserve is a baseline of 0")
+        XCTAssertFalse(EngineDockContentProvider.reserveRose([(2, before), (2, after)], confirmedAt: confirmed), "an unchanged count is not arrival")
+        XCTAssertFalse(EngineDockContentProvider.reserveRose([(2, after)], confirmedAt: confirmed), "no baseline: to be checked")
+        XCTAssertFalse(EngineDockContentProvider.reserveRose([(1, before)], confirmedAt: confirmed), "nothing read after the confirmation")
     }
 
     /// The confirmed dot shows for three hours after the confirmation, inside a 24-hour hard cap.
@@ -249,6 +285,63 @@ final class D166ResetCreditTests: XCTestCase {
                        "a banked reset never waits for or clears with a window restart")
     }
 
+    /// Reset lifecycle: the dot goes out with the news clock, the card keeps saying the message until the record settles,
+    /// the same on a second Mac that never saw the dot.
+    @MainActor func testCardKeepsTheMessageAfterTheDotAndSettlesOnTheLocalReadingOrCap() throws {
+        let confirmed = at("2026-11-12T10:00:00Z"), week: Int64 = 604800
+        let routine = try currentAccount(observed: confirmed.addingTimeInterval(60), resets: confirmed.addingTimeInterval(TimeInterval(week) - 86400), duration: week)
+        let restarted = try currentAccount(observed: confirmed.addingTimeInterval(120), resets: confirmed.addingTimeInterval(60 + TimeInterval(week)), duration: week)
+        let direct = event("direct", kind: "direct_reset", confirmed: confirmed)
+        let clock = DockNewsClockStore(), now = confirmed.addingTimeInterval(180)
+        clock.look([DockNewsClock.key(eventID: "direct", status: "confirmed")], at: now)
+        let later = now.addingTimeInterval(DockNewsClock.lookGrace)
+        XCTAssertNil(EngineDockContentProvider.newsEvent([direct], account: routine, clock: clock, at: later), "the dot is out 30 min after the look")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct], account: routine, at: later)?.id, "direct", "the card still says it")
+        XCTAssertNil(EngineDockContentProvider.cardEvent([direct], account: restarted, at: later), "the local reading caught up: the block is gone")
+        // An announcement whose window has passed is awaiting confirmation for 24 h, then the record retires.
+        let through = confirmed.addingTimeInterval(3600)
+        let announced = EngineResetEvent(id: "a", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),
+            expiresAt: confirmed.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([announced], account: routine, at: through.addingTimeInterval(23 * 3600))?.id, "a")
+        XCTAssertNil(EngineDockContentProvider.cardEvent([announced], account: routine, at: through.addingTimeInterval(24 * 3600)))
+        // An announcement a confirmation names gives way to it; a banked confirmation stays until it expires.
+        let credit = event("credit", kind: "reset_credit", confirmed: confirmed)
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([credit], account: restarted, at: later)?.id, "credit")
+        // Second Mac: a clock with no entry for this event and a confirmed event first seen late still shows the card.
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct], account: routine, at: confirmed.addingTimeInterval(20 * 3600))?.id, "direct")
+    }
+
+    /// macrev2-1586: late banked confirmation is unverified; a forecast ahead lives in Next only; the cap never outlives expiry.
+    @MainActor func testLateBankedConfirmationIsUnverifiedAndPendingCapNeverOutlivesExpiry() throws {
+        let confirmed = at("2026-11-12T10:00:00Z")
+        let wording = EngineResetEventWording(english: true)
+        XCTAssertEqual(wording.bankedUnverifiedDetail(), "Confirmed publicly · this Mac has not read the new count yet")
+        let early = EngineResetEvent(id: "u", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed,
+            expiresAt: confirmed.addingTimeInterval(3600), planIDs: nil, confirms: nil)
+        XCTAssertFalse(early.pendingRetired(at: confirmed.addingTimeInterval(47 * 3600)), "the cap is a bound, expiry is checked by the caller")
+        XCTAssertTrue(early.pendingRetired(at: confirmed.addingTimeInterval(48 * 3600)))
+        // D537: an announcement published two hours before its deadline has no dot at the deadline.
+        let through = confirmed.addingTimeInterval(7200)
+        let late = EngineResetEvent(id: "l", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed,
+            expiresAt: confirmed.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
+        let account = try currentAccount(observed: confirmed, resets: confirmed.addingTimeInterval(86400))
+        XCTAssertEqual(EngineDockContentProvider.newsEvent([late], account: account, clock: DockNewsClockStore(), at: through.addingTimeInterval(-1))?.id, "l")
+        XCTAssertNil(EngineDockContentProvider.newsEvent([late], account: account, clock: DockNewsClockStore(), at: through))
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([late], account: account, at: through)?.id, "l", "awaiting confirmation stays on the card")
+    }
+
+    /// macrev2-1586-3: the card says an announcement once. The shown card-only event is left out of Next.
+    @MainActor func testNextDoesNotRepeatTheAnnouncementTheCardAlreadySays() throws {
+        let t = at("2026-11-12T10:00:00Z"), through = t.addingTimeInterval(72 * 3600)
+        let a = EngineResetEvent(id: "a", rowID: "codex", provider: "openai", status: "announced", publishedAt: t,
+            expiresAt: t.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
+        let b = EngineResetEvent(id: "b", rowID: "codex", provider: "openai", status: "announced", publishedAt: t,
+            expiresAt: t.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
+        XCTAssertEqual(EngineDockContentProvider.nextOfficialResets([a, b], excluding: [], cardOnly: nil).count, 2, "in the news phase Next lists both")
+        XCTAssertEqual(EngineDockContentProvider.nextOfficialResets([a, b], excluding: [], cardOnly: "a").count, 1, "the card-only event is not listed twice")
+        XCTAssertEqual(EngineDockContentProvider.nextOfficialResets([a, b], excluding: ["b"], cardOnly: "a").count, 0)
+    }
+
     /// macrev2-1289-2: a retired newer event gives the slot to a still-live older one.
     @MainActor func testAStillLiveOlderEventTakesTheSlotWhenTheNewerRetires() throws {
         let confirmed = at("2026-11-12T10:00:00Z")
@@ -311,8 +404,10 @@ final class D166ResetCreditTests: XCTestCase {
         clock = through.addingTimeInterval(60)
         row = try XCTUnwrap(notice(), "the forecast stays after its window, awaiting confirmation")
         XCTAssertEqual(row.value, "Awaiting confirmation")
-        XCTAssertNotNil(DockNoticeProjection.selected(for: try XCTUnwrap(entry.composition.resetSignals.first { $0.id == member }), at: clock),
-                        "the ring stays while it awaits confirmation")
+        // D537 / LIFECYCLE.md (awaiting confirmation): the dot ends at the scheduled time; the card keeps the message.
+        XCTAssertNil(entry.composition.resetSignals.first { $0.id == member }?.reset, "no dot once the deadline has passed")
+        XCTAssertEqual(row.pill, "Pending", "the state word is neutral and says it awaits confirmation")
+        XCTAssertTrue(row.detail.hasPrefix("Deadline "), "the elapsed deadline, no countdown: " + row.detail)
         XCTAssertEqual(titles, [])
 
         let confirmedAt = clock.addingTimeInterval(-30)
@@ -327,7 +422,9 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(titles, ["Codex banked resets confirmed"])
         row = try XCTUnwrap(notice())
         XCTAssertTrue(row.value.hasPrefix("Confirmation received "), row.value)
-        XCTAssertTrue(row.detail.hasPrefix("Issued ") && row.detail.hasSuffix(": +1 reset, now in Reserve"), "D466: a banked reset only adds to the Reserve: \(row.detail)")
+        // 12-03 design (LIFECYCLE.md): "cannot read the account" is a member with no reading now (this fixture's accounts have valueState
+        // none); "has not read the new count yet" is a readable account with no larger count (D166ResetCreditTests unit assertions above).
+        XCTAssertEqual(row.detail, "This Mac cannot read the account; the change is to be checked", "12-03: no reading at all never claims the +1")
         let signal = try XCTUnwrap(entry.composition.resetSignals.first { $0.id == member })
         XCTAssertEqual(DockNoticeProjection.selected(for: signal, at: clock)?.tone, DockNotice.resetConfirmedTone)
         XCTAssertNotNil(DockNoticeProjection.selected(for: signal, at: confirmedAt.addingTimeInterval(3 * 3600)), "D466: the news clock, not a 3 h wall clock, retires the dot")

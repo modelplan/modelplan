@@ -707,11 +707,68 @@
       ],
       "source": "https://github.com/qunqin24/Pulse/tree/fd98328a9063b2be1f6e2446ebdde201915cda26",
       "usedBy": [
-        "DeepSeek balance reader (D543): Swift-to-Go adaptation of Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing, purse choice) and DeepSeekBalanceBasis.swift (since-top-up baseline); ModelPlan modifications are in cli/internal/quota/deepseek.go",
+        "DeepSeek balance reader (D543): Swift-to-Go adaptation of Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing, purse choice) and DeepSeekBalanceBasis.swift (since-top-up baseline); ModelPlan modifications are in cli/internal/quota/deepseek.go; the API balance ring (D544) adapts DeepSeekBalanceBasis.swift and BalanceRing.swift (remaining-direction ring), in APIBalanceRing.swift",
         "Upstream third-party notices at that revision preserved as provenance; no Pulse icons, web-console sign-in or UI are included"
       ],
       "paths": [
-        "cli/internal/quota/deepseek.go"
+        "cli/internal/quota/deepseek.go",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/APIBalanceRing.swift"
+      ]
+    },
+    {
+      "id": "token-monitor-antigravity-agy",
+      "kind": "source-port",
+      "name": "Token Monitor",
+      "version": "282dbc6ce08463d0346a9278dbb05d1c562c9a1d",
+      "licenseSpdxId": "MIT",
+      "copyright": [
+        "Copyright (c) 2026 Javis"
+      ],
+      "licenseTextPath": "licenses/token-monitor/LICENSE.txt",
+      "licenseFiles": [
+        {
+          "path": "licenses/token-monitor/LICENSE.txt",
+          "sourceFile": "LICENSE",
+          "sha256": "250136de456c31d659e54c1804c43a27dadad175336b67226e9509d6310f923c"
+        }
+      ],
+      "source": "https://github.com/Javis603/token-monitor/tree/282dbc6ce08463d0346a9278dbb05d1c562c9a1d",
+      "usedBy": [
+        "Antigravity standalone agy fallback (D563/D628): JavaScript-to-Go adaptation of src/shared/providers/antigravity/cliQuota.js (findAgy, readAntigravityCliQuota, parseCliUsage; first ported at 9c63e554b7e901b27e4487b86364e349fdf20455); ModelPlan modifications are in cli/internal/quota/antigravity_agy.go"
+      ],
+      "paths": [
+        "cli/internal/quota/antigravity_agy.go"
+      ]
+    },
+    {
+      "id": "pulse-antigravity-agy",
+      "kind": "source-port",
+      "name": "Pulse",
+      "version": "e66568fcaec664274cd2615c8e190c556d1d6a92",
+      "licenseSpdxId": "Apache-2.0",
+      "copyright": [
+        "Copyright (c) 2026 qunqin24"
+      ],
+      "licenseTextPath": "licenses/pulse/LICENSE.txt",
+      "licenseFiles": [
+        {
+          "path": "licenses/pulse/LICENSE.txt",
+          "sourceFile": "LICENSE",
+          "sha256": "70bb8a2fe5879d148ef66a069beb84929727879c4a0323d1045b3f166ebbab9e"
+        },
+        {
+          "path": "licenses/pulse/THIRD_PARTY_NOTICES.md",
+          "sourceFile": "THIRD_PARTY_NOTICES.md",
+          "sha256": "b150905e59e27f043e77a0d5465ccf62d70d3ac1dd477212d2d7995cc8286732"
+        }
+      ],
+      "source": "https://github.com/qunqin24/Pulse/tree/e66568fcaec664274cd2615c8e190c556d1d6a92",
+      "usedBy": [
+        "Antigravity standalone agy fallback (D563/D628/D634): Swift-to-Go adaptation of Sources/Pulse/Providers/AntigravityCLIUsage.swift (locateCLI, no launch without a network, version minimum 1.1.11, and weigh at 7e248229aee22cab3c9c4001916b6afa43c53b77: asked only when no language server produced figures); ModelPlan modifications are in cli/internal/quota/antigravity_agy.go",
+        "Upstream third-party notices preserved as provenance; no Pulse icons or other providers are included"
+      ],
+      "paths": [
+        "cli/internal/quota/antigravity_agy.go"
       ]
     },
     {
@@ -799,7 +856,7 @@
       "version": "0.186.1",
       "licenseSpdxId": "MIT",
       "copyright": [
-        "Copyright \u00a9 2010-2026 three.js authors"
+        "Copyright © 2010-2026 three.js authors"
       ],
       "licenseTextPath": "licenses/three/LICENSE",
       "licenseFiles": [

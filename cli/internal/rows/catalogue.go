@@ -21,6 +21,11 @@ var titles = []title{
 	{"antigravity", "Antigravity", "Antigravity", ""}, {"minimax", "MiniMax", "MiniMax", ""},
 	{"deepseek", "DeepSeek API", "DeepSeek API", ""},
 }
+
+// apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota
+// windows or resets. Every other tool's accounts are subscriptions.
+var apiAccountTools = map[string]bool{"deepseek": true}
+
 var toolPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 var refPattern = regexp.MustCompile(`^[a-f0-9]{16}$`)
 

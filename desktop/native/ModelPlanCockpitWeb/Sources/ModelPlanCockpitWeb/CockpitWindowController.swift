@@ -2338,12 +2338,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       }
       var frames: [String: CGRect] = [:]
       for (key, a) in raw where a.count == 4 && a.allSatisfy(\.isFinite) && a[2] > 0 && a[3] > 0 {
-        // Same page-to-screen path as the detach / put-back key: page units, bottom-origin, porthole band cropped.
+        // Page units, bottom-origin; the web view stands on the window's bottom edge, so windowRect is already the window's
+        // local rect. The detach key's lift by the cropped porthole band keeps that one key at the top edge; applying it to
+        // a measured element put every ring that band too low (b11-owner-1).
         let page = CGRect(x: a[0], y: layout.pageSize.height - a[1] - a[3], width: a[2], height: a[3])
-        let local = layout.windowRect(page: page).offsetBy(dx: 0, dy: -layout.portholeHeight)
+        let local = layout.windowRect(page: page)
         let frame = window.convertToScreen(content.convert(local, to: nil))
         if !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0 { frames[key] = frame }
       }
+      frames["window"] = window.frame   // the tour's fallback when a ring's own control is not on screen
       self.tourAnchorFrames = frames
     }
   }
