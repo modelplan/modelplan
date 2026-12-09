@@ -25,7 +25,7 @@ async function strip(page,spec) {
   return {inPeak:hit.classList.contains('in-peak'),peaks:[...hit.querySelectorAll('.st-peak')].map(box),resets:[...hit.querySelectorAll('.st-reset')].map(box)};
  },spec);
 }
-test('a peak that is live now starts at the strip top and ends at its real end; a reset sits where its time says',async({page})=>{
+test('D474 a peak that is live now starts at the strip top and ends at its real end; a reset sits where its time says',async({page})=>{
  const r=await strip(page,{hour:16,minute:6});
  expect(r.peaks.length).toBe(2);
  const live=r.peaks[0];
@@ -35,7 +35,7 @@ test('a peak that is live now starts at the strip top and ends at its real end; 
  expect(r.peaks[1].bottom).toBeCloseTo(1,2);
  expect(r.resets[0].top).toBeCloseTo(205/1440,2);    // between the two peaks, outside both
 });
-test('in peak now the strip says so: the rail is tinted and the live block is solid',async({page})=>{
+test('D474 in peak now the strip says so: the rail is tinted and the live block is solid',async({page})=>{
  const live=await strip(page,{hour:16,minute:6});expect(live.inPeak).toBe(true);
  const off=await strip(page,{hour:10,minute:0});expect(off.inPeak).toBe(false);
 });
