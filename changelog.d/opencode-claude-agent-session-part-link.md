@@ -1,0 +1,1 @@
+OpenCode 2 history leaves out a claude-agent row that names its Claude Code session, whether the link sits in the row or, in newer OpenCode, in its session_part rows, so that usage is counted once, by the Claude source. Databases without session_part keep the inline rule.
