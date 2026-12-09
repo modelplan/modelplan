@@ -406,6 +406,31 @@
       }
     },
     {
+      "id": "antigravity.agy_cli",
+      "reader": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "status": "unmigrated",
+      "upstream": [
+        "Token Monitor",
+        "Pulse",
+        "CodexBar"
+      ],
+      "note": "D563 (owner 2026-12-04), widened by D628 and D634 (2026-12-08): standalone agy on any refresh (attempt floor and backoff apply) when no language server produced figures; agy 1.1.11+ (usage --json from 1.5.22, print-mode /usage with the log at the null device before); Gemini.app's bundled agy found last; consent re-admitted before every launch; replay pending a real agy capture",
+      "summary": "agy usage --json (or legacy print-mode /usage) with self-update off and do-nothing open/xdg-open first on PATH; zero turns and no conversation id required",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/antigravity/cliQuota.js",
+            "covers": "findAgy, runAgy, readAntigravityCliQuota (version gate, usage --json), parseCliUsage (SUCCESS, num_turns 0, no conversation id)"
+          }
+        ]
+      }
+    },
+    {
       "id": "antigravity.language_server",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",

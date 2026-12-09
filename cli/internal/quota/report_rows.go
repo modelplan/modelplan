@@ -74,6 +74,9 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 		}
 		profileKey := fmt.Sprintf("report:%s:%d", account.Source, index)
 		value := rows.AccountInput{ToolID: tool, DeclaredPlanID: declared, ProfileKey: profileKey, Source: account.Source, Route: route, PlanID: account.Plan, Beta: account.Beta}
+		if account.sourceDetail == string(rows.SourceDetailCLI) {
+			value.SourceDetail = rows.SourceDetailCLI
+		}
 		if account.Subscription != nil && account.Subscription.Status == "verified" {
 			ref := account.Subscription.Ref
 			value.SubscriptionRef = &ref

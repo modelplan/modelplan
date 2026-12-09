@@ -89,7 +89,7 @@ test('audit F 6: daily bars and heatmap cells keep their calendar dates across t
  const values=Array(182).fill(null);values[181]=1e6;values[180]=2e6;values[179]=3e6; // 2 Nov, 1 Nov, 31 Oct
  const a={id:'member0',short:'Pro',name:'Pro',colour:'#6aa8ff',vendor:'openai'};
  const d={now,accounts:[a],daily:[{accountId:a.id,values,imported:[],coverageStart:new Date(2026,9,1).getTime()}]};
- const view={lang:'en',days:7,stack:true,scope:null,fill:{}},list=[{a,daily:d.daily[0]}];
+ const view={lang:'en',days:7,stack:true,scope:a.id,fill:{}},list=[{a,daily:d.daily[0]}]; // a subscription tab: ≈$ bars (D656)
  const label=day=>md(new Date(2026,day[0],day[1],12).getTime(),view);
  const svg=overviewBars(d,view,list),tipOf=total=>svg.match(new RegExp(`data-total="${total}"[^>]*data-tip="([^"\\n&]*)`))?.[1];
  assert.ok(tipOf(3000000).startsWith(label([9,31])),tipOf(3000000));

@@ -204,6 +204,23 @@ const (
 	RouteUnknown        Route = "unknown"
 )
 
+// SourceDetail is the finer lane inside a route, for the label only (Token Monitor@9c63e554
+// connectionPresentation.js:sourceForReading: `source` plus `sourceDetail`). It never takes part in an
+// account's identity: members stay keyed by row and route.
+type SourceDetail string
+
+const (
+	// SourceDetailCLI: the tool's own command-line program answered (Antigravity: `agy usage --json`, D563).
+	SourceDetailCLI SourceDetail = "cli"
+)
+
+func safeSourceDetail(detail SourceDetail) SourceDetail {
+	if detail == SourceDetailCLI {
+		return detail
+	}
+	return ""
+}
+
 func safeRoute(route Route) Route {
 	switch route {
 	case RouteSavedLoginAPI, RouteRuntimeRPC, RouteLocalLog, RouteAPIKeyAPI,
