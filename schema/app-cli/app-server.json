@@ -44,6 +44,13 @@
             }
           ]
         },
+        "kind": {
+          "enum": [
+            "subscription",
+            "api"
+          ],
+          "type": "string"
+        },
         "lastFailure": {
           "anyOf": [
             {
@@ -100,6 +107,12 @@
             "browser_session",
             "manual",
             "unknown"
+          ],
+          "type": "string"
+        },
+        "sourceDetail": {
+          "enum": [
+            "cli"
           ],
           "type": "string"
         },
@@ -2851,6 +2864,14 @@
               "type": "null"
             }
           ]
+        },
+        "baseline": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "baselineSince": {
+          "format": "date-time",
+          "type": "string"
         },
         "currency": {
           "pattern": "^[A-Z]{3}$",
