@@ -45,9 +45,16 @@ jobs:
             echo '```'
           } > "$RUNNER_TEMP/body.md"
           if [ "$CODE" = 0 ]; then
+            # A clean run always leaves a record: on the open issue (then closes it), else on the latest closed one, else on a new issue that is closed at once.
+            if [ -z "$num" ]; then
+              num=$(gh issue list --label routine --state closed --search "$title in:title" --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+            fi
             if [ -n "$num" ]; then
               gh issue comment "$num" --body-file "$RUNNER_TEMP/body.md"
-              gh issue close "$num" --comment "All pinned selectors unchanged in this weekly run."
+              gh issue close "$num" --comment "All pinned selectors unchanged in this weekly run." || true
+            else
+              url=$(gh issue create --title "$title" --label routine --label priority:P2 --body-file "$RUNNER_TEMP/body.md")
+              gh issue close "${url##*/}" --comment "All pinned selectors unchanged in this weekly run."
             fi
             exit 0
           fi

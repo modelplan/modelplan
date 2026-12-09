@@ -155,3 +155,12 @@ test("D653 item 4: the weekly selector check runs --upstream and lands its findi
   assert.match(wf, /gh issue comment/);
   assert.match(wf, /gh issue close/);
 });
+
+test("D653 item 4: a clean run with no open routine issue still leaves a record", () => {
+  const wf = readFileSync(new URL("../../.github/workflows/route-selectors-weekly.yml", import.meta.url), "utf8");
+  const clean = wf.slice(wf.indexOf('if [ "$CODE" = 0 ]'), wf.indexOf("exit 0", wf.indexOf('if [ "$CODE" = 0 ]')));
+  assert.match(clean, /--state closed/, "falls back to the latest closed routine issue");
+  assert.match(clean, /gh issue create[^\n]*--label routine/, "first clean run creates the issue");
+  assert.match(clean, /gh issue close/);
+  assert.ok((clean.match(/gh issue (comment|create)/g) ?? []).length >= 2);
+});
