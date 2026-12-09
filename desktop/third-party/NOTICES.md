@@ -1579,7 +1579,7 @@ Licence: `Apache-2.0`.
 
 Copyright (c) 2026 qunqin24
 
-Used in: DeepSeek balance reader (D543): Swift-to-Go adaptation of Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing, purse choice) and DeepSeekBalanceBasis.swift (since-top-up baseline); ModelPlan modifications are in cli/internal/quota/deepseek.go; Upstream third-party notices at that revision preserved as provenance; no Pulse icons, web-console sign-in or UI are included.
+Used in: DeepSeek balance reader (D543): Swift-to-Go adaptation of Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing, purse choice) and DeepSeekBalanceBasis.swift (since-top-up baseline); ModelPlan modifications are in cli/internal/quota/deepseek.go; the API balance ring (D544) adapts DeepSeekBalanceBasis.swift and BalanceRing.swift (remaining-direction ring), in APIBalanceRing.swift; Upstream third-party notices at that revision preserved as provenance; no Pulse icons, web-console sign-in or UI are included.
 
 Source: https://github.com/qunqin24/Pulse/tree/fd98328a9063b2be1f6e2446ebdde201915cda26
 

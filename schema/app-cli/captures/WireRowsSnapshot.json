@@ -119,6 +119,7 @@
         },
         "accounts": [
           {
+            "kind": "subscription",
             "today": {
               "observedOutputTokens": 12000,
               "generationTps": 42,
@@ -169,7 +170,9 @@
             "credits": {
               "balance": 42.5,
               "unit": "synthetic",
-              "currency": "USD"
+              "currency": "USD",
+              "baseline": 42.5,
+              "baselineSince": "2026-10-29T12:00:00.123456789Z"
             },
             "valueState": "current",
             "observedAt": "2026-10-29T12:00:00.123456789Z",

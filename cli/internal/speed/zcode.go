@@ -54,8 +54,17 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 	if hasColumns(db, "model_usage", "status") {
 		end = "CASE WHEN mu.status = 'completed' THEN COALESCE(mu.completed_at, 0) ELSE 0 END"
 	}
+	// The request's own timing (first token, duration), read when the database has it.
+	timing := []string{}
+	for _, name := range []string{"first_token_at", "time_to_first_token_ms", "duration_ms"} {
+		expr := "0"
+		if hasColumns(db, "model_usage", name) {
+			expr = "COALESCE(mu." + name + ", 0)"
+		}
+		timing = append(timing, expr)
+	}
 	q := `SELECT mu.rowid, CAST(mu.id AS TEXT), COALESCE(mu.session_id, ''), COALESCE(mu.model_id, ''),
-		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(kinds, ",") + `
+		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `
 		FROM model_usage mu` + join + ` WHERE mu.rowid > ?` + inRowIDs("mu.rowid", pending) + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
 	rows, err := db.Query(q, after)
 	if err != nil {
@@ -67,9 +76,10 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		var r dbRow
 		var id string
 		var input, read, write, reported sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &input, &read, &write, &reported) != nil {
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported) != nil {
 			continue
 		}
+		r.timed = true
 		r.TokenKinds = zcodeKinds(nullCount(input), nullCount(read), nullCount(write))
 		if reported.Valid && reported.Int64 > 0 {
 			// ccusage 941de4c1: a residual in the recorded total never

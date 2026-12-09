@@ -77,6 +77,10 @@ type dbRow struct {
 	TokenKinds
 	cwd string
 	np  nativeProject
+	// timed: the database records the request's own timing (ZCode). durMs: its duration, ttftMs: the
+	// wait for the first token, firstAt: when the first token came (unix ms); 0 when unrecorded.
+	timed                  bool
+	durMs, ttftMs, firstAt int64
 }
 
 // openRO opens an existing database for reading only.
@@ -401,13 +405,37 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	return true
 }
 
-// addDBRow: one finished request as a one-request turn. Its time is end to end (the request's
-// start to its end, the wait for the first token included), so it is never an eligible
-// generation sample; tokens, days, sessions and projects count as for the logs.
+// dbRequest: a finished request. Tokens, days, sessions and projects count as for the logs. Time,
+// two tiers (Tokei docs/output-speed.md): a database that records the first token (ZCode
+// first_token_at, time_to_first_token_ms) gives generation time = duration - wait, an eligible
+// generation sample; a timed row without a usable first token keeps only the end-to-end time
+// (start to end, the wait included), which is never a generation sample. A database that records
+// no timing (OpenCode) gives neither.
+func dbRequest(r dbRow, cfg config, end time.Time) request {
+	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+	if !r.timed {
+		return q
+	}
+	dur := time.Duration(r.durMs) * time.Millisecond
+	if dur <= 0 {
+		dur = end.Sub(time.UnixMilli(r.start))
+	}
+	ttft := time.Duration(r.ttftMs) * time.Millisecond
+	if ttft <= 0 && r.firstAt >= r.start && r.firstAt > 0 {
+		ttft = time.Duration(r.firstAt-r.start) * time.Millisecond
+	}
+	if ttft > 0 && dur > ttft {
+		q.ttft, q.gen = ttft, dur-ttft
+	} else if dur > 0 {
+		q.e2e = dur
+	}
+	return q
+}
+
 func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 	at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
 	cfg := config{model: clip(r.model)}
-	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+	q := dbRequest(r, cfg, end)
 	t := turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}, cwd: r.cwd, np: r.np}
 	l.add(source, parser, t)
 	if r.session != "" {
@@ -443,7 +471,7 @@ func (l *PerfLedger) liveDB(source string, r dbRow, now time.Time) {
 		last = time.UnixMilli(r.end)
 	}
 	cfg := config{model: clip(r.model)}
-	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: last}
+	q := dbRequest(r, cfg, last)
 	var qs []request
 	if r.end > 0 {
 		qs = []request{q}

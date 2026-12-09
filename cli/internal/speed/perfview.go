@@ -51,8 +51,13 @@ func basisOf(parser string) Basis {
 	if parser == ParserClaude {
 		t.First, t.End = "thinking-start", "last-block-logged"
 	}
-	if parser == ParserOpenCode || parser == parserOpenCodeV1 || parser == ParserZCode {
+	if parser == ParserOpenCode || parser == parserOpenCodeV1 {
 		t = Timing{Start: "request-started", First: "unavailable", End: "request-completed", Quality: "harness-db-end-to-end"}
+	}
+	if parser == ParserZCode {
+		// A request with a recorded first token gives generation speed; one without keeps the
+		// end-to-end time, wait included (the endToEnd* sums).
+		t = Timing{Start: "request-started", First: "first-token-at-when-recorded", End: "request-completed", Quality: "harness-db-first-token-or-end-to-end"}
 	}
 	return Basis{TokenBasis: "harness-reported-output", Timing: t, Quantile: quantileName}
 }
@@ -64,6 +69,9 @@ type PerfSums struct {
 	EligibleRequests         int   `json:"eligibleRequests"`
 	EligibleOutputTokens     int64 `json:"eligibleOutputTokens"`
 	GenMs                    int64 `json:"genMs"`
+	EndToEndRequests         int   `json:"endToEndRequests,omitempty"`
+	EndToEndOutputTokens     int64 `json:"endToEndOutputTokens,omitempty"`
+	EndToEndMs               int64 `json:"endToEndMs,omitempty"`
 	Turns                    int   `json:"turns"`
 	TurnMs                   int64 `json:"turnMs"`
 	TurnOutputTokens         int64 `json:"turnOutputTokens"`
@@ -79,6 +87,9 @@ func (s *PerfSums) add(r *PerfRow) {
 	s.EligibleRequests += r.EligibleRequests
 	s.EligibleOutputTokens += r.EligibleOutputTokens
 	s.GenMs += r.GenMs
+	s.EndToEndRequests += r.EndToEndRequests
+	s.EndToEndOutputTokens += r.EndToEndOutputTokens
+	s.EndToEndMs += r.EndToEndMs
 	s.Turns += r.Turns
 	s.TurnMs += r.TurnMs
 	s.TurnOutputTokens += r.TurnOutputTokens
