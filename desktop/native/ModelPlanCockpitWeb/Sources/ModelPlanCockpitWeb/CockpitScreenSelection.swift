@@ -19,9 +19,10 @@ public struct CockpitScreen: Equatable, Sendable {
   }
 }
 
-/// Build 14c (G3-79, G3-80) and build 15 (G3-128): which display the cockpit and the launch field use. Attached, it is
-/// always the menu bar icon's display; a detached open goes to the screen the user clicked on, a drag follows the
-/// pointer to any display, and a remembered position is replayed only while it is still on some display.
+/// Build 14c (G3-79, G3-80) and D627 (owner 12-08, supersedes build 15's G3-128): which display the cockpit and the
+/// launch field use. Attached, it is the display of what was clicked (the app's target: the clicked menu bar icon's
+/// display, else the widget's); a detached open goes to the screen the user clicked on, a drag follows the pointer to
+/// any display, and a remembered position is replayed only while it is still on some display.
 public enum CockpitScreenSelection {
   /// The system's displays, the main one (the key window's) first so it is the fallback.
   @MainActor public static func system() -> [CockpitScreen] {
@@ -54,17 +55,18 @@ public enum CockpitScreenSelection {
     if let anchor, let screen = overlapping(anchor, in: screens) { return screen }
     return screens.first
   }
-  /// G3-128 (owner, build 15; supersedes D204's "display pressed on"): where an attached cockpit, its launch rack and a
-  /// put back go: always the display of the menu bar status item (the screen of the status item button's window, which
-  /// `anchor` is measured in), whatever opened it. The widget's ignition on another display, a stale click point or the
-  /// display a detached cockpit was dragged to never moves home. Without a visible icon (G3-46/D378: hidden or squeezed
-  /// off by a full menu bar) prefer the status item window’s display when known, then the display at the global origin.
-  /// Reference: CodexBar and Pulse anchor their status item's panel to the status item button, so on several displays
-  /// it always drops from the menu bar that holds the item.
-  public static func attachedScreen(anchor: CGRect?, statusScreen: CGRect? = nil, screens: [CockpitScreen]) -> CockpitScreen? {
+  /// D627 (owner 12-08, supersedes G3-128's "always the status item's display"): where an attached cockpit, its launch
+  /// rack and a put back go. `target` is the app's choice, the display of what was clicked: a click on the menu bar icon
+  /// -> that copy's display; the widget's red button and every other open (shortcut, auto open, reopen, put back) -> the
+  /// widget's display. It wins over an icon reported on another display. Without a target (no app), the icon's display.
+  /// The status item window's display and the display at the global origin are never used: AppKit moves that window
+  /// to the last active menu bar, which made the open alternate between displays (owner report b10-owner-124).
+  /// Reference: CodexBar and Pulse hang their status item's menu from the button that was clicked (AppKit drops
+  /// `NSStatusItem.menu` from the pressed copy, on its display); the widget's display has no reference (our own widget).
+  public static func attachedScreen(target: CGRect?, anchor: CGRect?, screens: [CockpitScreen]) -> CockpitScreen? {
+    if let target, let screen = screens.first(where: { $0.frame == target }) { return screen }
     if let anchor, let screen = overlapping(anchor, in: screens) { return screen }
-    if let statusScreen, let screen = screens.first(where: { $0.frame == statusScreen }) { return screen }
-    return screens.first { $0.frame.origin == .zero } ?? screens.first
+    return screens.first
   }
   /// `rect` moved just enough to lie inside `usable` (its left and bottom edges win when it is larger).
   /// `bottomOverhang` lets the bottom edge go that far below `usable` (the top edge rule is unchanged).

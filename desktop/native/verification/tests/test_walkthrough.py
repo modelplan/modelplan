@@ -321,14 +321,14 @@ class Steps(unittest.TestCase):
 
     def test_the_hud_row_is_clicked_by_its_title_not_inside_the_field_key(self):
         step = next(s for s in self.STEPS if s["id"] == "hud-select")
-        # Test build 10 (run 47962558746): since D474/#1291 each row is titled by its model first, then its rank.
-        self.assertEqual(step["actions"][0], {"op": "click", "target": "label~:· No. 1 ·"})
-        row = {"label": "GPT-6.2 Astra · No. 1 · ★Med · ranked by ability and price",
-               "title": "GPT-6.2 Astra · No. 1 · ★Med · ranked by ability and price", "frame": [1372, 142, 168, 12]}
-        second = {"label": "GPT-6.2 Sol · No. 2 · ★Med · ranked by ability and price", "frame": [1372, 154, 168, 12]}
+        # Test build 10 (run 47962558746): since D474/#1291 each row is titled by its model first, then its facts (D637: no rank any more).
+        self.assertEqual(step["actions"][0], {"op": "click", "target": "label~:GPT-6.2 Astra · ★Med · ability"})
+        row = {"label": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier",
+               "title": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier", "frame": [1372, 142, 168, 12]}
+        second = {"label": "GPT-6.2 Sol · ★Med · ability 39.1 · $0.24/task · ability–cost frontier", "frame": [1372, 154, 168, 12]}
         key = {"title": "Open the Model Map · Or click anywhere on the view", "frame": [1834, 97, 22, 22]}
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, second, row]}]}
-        self.assertIs(w.resolve(tree, "label~:· No. 1 ·"), row)
+        self.assertIs(w.resolve(tree, "label~:GPT-6.2 Astra · ★Med · ability"), row)
 
     def test_the_effort_page_is_recognised_by_its_chart_label(self):
         # Test build 10: the chart reads "<model>: ability (left axis) and cost per task (right axis) by effort: ..." (D515 effort screen v2).

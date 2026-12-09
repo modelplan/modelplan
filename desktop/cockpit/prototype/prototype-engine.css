@@ -73,19 +73,53 @@
 .cls-narrow .qnum{font-size:16px;line-height:19px}
 .cls-narrow .qrow-t{font-size:11px}.cls-narrow .qaverage{font-size:10px}.cls-narrow .qrow-r{font-size:10px}
 
-/* D376: the pager under the 全部 key. The key keeps the top 16pt of the band; the pager takes the rest. */
-.ck-eng .eng-krow.paged .ek-all{height:16px}
-.eng-pg{position:absolute;left:0;top:17.5px;width:calc(var(--bz) + var(--eng-pl) + var(--eng-lab));height:13px;display:flex;align-items:center;gap:1.25px}
-.ck-eng .eng-pk{flex:none;width:10px;min-width:0;height:13px;padding:0;font-size:10px;line-height:1;color:var(--lcd-muted);border-radius:2px;position:relative;z-index:1}
-.ck-eng .eng-pk::after{content:"";position:absolute;left:-1px;right:-1px;top:-1px;bottom:-9px}
-.ck-eng .eng-pk.lv-amber{color:var(--st-mid)}.ck-eng .eng-pk.lv-red{color:var(--st-low)}
-.ck-eng .eng-pk[aria-disabled=true]{opacity:.35}
-.ck-eng .eng-pgn{flex:1 1 0;min-width:0;height:13px;display:grid;place-items:center;font:700 10px/1 var(--f-lcd);color:var(--lcd-ink);border-radius:2.5px}
-/* b7-sweep-2: the 2px bezel and two 12.75px arrows left 12px for "1/2", which is 17px wide in zh: clip. A 1px bezel and 10px arrows leave 20px. */
-.ck-eng .eng-pgn.bank-lcd{border-width:1px;padding:0;overflow:visible;white-space:nowrap}
-
-
-
+/* D612: the hull-edge page key. A 9 x 26 key on the hull face outside the table frame (the cockpit widens .ck-eng over its side
+   padding so the key is not clipped): the strip's own key material, silk-grey chevron and number, no glow, no colour but the red
+   number when a hidden subscription alerts. Hit area 16 x 34 around it. */
+.eng-pgn{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ck-eng .eng-pk{position:absolute;top:0;width:9px;height:26px;padding:0;border:0;border-radius:3px;display:block;cursor:pointer;color:var(--silk);
+  background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised);font:500 10px/1 var(--f-silk);z-index:2}
+.ck-eng .eng-pk-next{right:-14px}.ck-eng .eng-pk-prev{left:-14px}
+.ck-eng .eng-pk::after{content:"";position:absolute;top:-4px;bottom:-4px}
+.ck-eng .eng-pk-next::after{left:-5px;right:-2px}.ck-eng .eng-pk-prev::after{left:-2px;right:-5px}
+.ck-eng .eng-chev{position:absolute;left:2.75px;top:4.5px;width:3.5px;height:7px;overflow:visible;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:transform .12s}
+.ck-eng .eng-pk-n{position:absolute;left:0;right:0;top:13px;height:10px;text-align:center;font:500 10px/10px var(--f-silk);letter-spacing:0;white-space:nowrap;overflow:visible}
+.ck-eng .eng-pk-n.plus{letter-spacing:-1px}
+.ck-eng .eng-pk:hover,.ck-eng .eng-pk:focus-visible{color:var(--silk-hi)}
+.ck-eng .eng-pk-next:hover .eng-chev{transform:translateX(1px)}.ck-eng .eng-pk-prev:hover .eng-chev{transform:translateX(-1px)}
+.ck-eng .eng-pk:focus-visible{outline:0;box-shadow:var(--raised),inset 0 0 0 1px color-mix(in srgb,var(--lcd-ink) 40%,transparent)}
+.ck-eng .eng-pk:active{transform:translateY(1px);background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed);color:var(--silk-hi)}
+.ck-eng .eng-pk.alert .eng-pk-n{color:var(--st-low)}
+body.reduced .ck-eng .eng-chev{transition:none}body.reduced .ck-eng .eng-pk:hover .eng-chev{transform:none}
+/* D612: a page change fades the new page in with a short slide toward the key that was pressed (0.28 s); reduced motion is a 0.15 s fade. */
+@keyframes eng-page-in{from{opacity:0;transform:translateX(var(--pg-dx,0))}to{opacity:1;transform:none}}
+@keyframes eng-page-fade{from{opacity:0}to{opacity:1}}
+.eng-krow[data-turn] .eng-keys,.eng-krow[data-turn]~.eng-lcd .eng-cols{animation:eng-page-in .28s cubic-bezier(.2,.8,.2,1) 1}
+.eng-krow[data-turn=next]{--pg-dx:28px}.eng-krow[data-turn=prev]{--pg-dx:-28px}
+body.reduced .eng-krow[data-turn] .eng-keys,body.reduced .eng-krow[data-turn]~.eng-lcd .eng-cols{animation:eng-page-fade .15s linear 1}
+@media(prefers-reduced-motion:reduce){.eng-krow[data-turn] .eng-keys,.eng-krow[data-turn]~.eng-lcd .eng-cols{animation:eng-page-fade .15s linear 1}}
+/* D612: the one-time nudge (28 pt left and back) that tells a first overflow where the rest is; reduced motion lights the digit twice instead. */
+@keyframes eng-nudge{0%{transform:none}28%{transform:translateX(-28px)}60%{transform:translateX(-28px)}100%{transform:none}}
+@keyframes eng-nudge-lite{0%,100%{color:var(--silk)}25%,75%{color:var(--silk-hi)}50%{color:var(--silk)}}
+.eng-krow[data-nudge] .eng-keys{animation:eng-nudge .8s cubic-bezier(.2,.8,.2,1) 1.2s 1 backwards}
+.eng-krow[data-nudge] .eng-pk-next{animation:eng-nudge-lite .6s linear 1.2s 1 backwards}
+body.reduced .eng-krow[data-nudge] .eng-keys{animation:none}
+@media(prefers-reduced-motion:reduce){.eng-krow[data-nudge] .eng-keys{animation:none}}
+/* D612: the sideways swipe follows the finger. Keys and columns slide under their frames (the 全部 key and the row names stay); the strip
+   springs back when released short. Its release is the end of a 0.14 s animation that every wheel event restarts. */
+@keyframes eng-sw-idle{from,to{opacity:1}}
+.u11-engine-table.sw-idle{animation:eng-sw-idle .14s linear 1}
+.u11-engine-table[data-swiping] :is(.eng-keys,.eng-cols){overflow:clip;overflow-clip-margin:4px}
+.u11-engine-table[data-swiping] .eng-keys .ek,.u11-engine-table[data-swiping] .eng-cols>*{transform:translateX(var(--swipe,0px));transition:none;animation:none}
+.u11-engine-table[data-swipe-back] .eng-keys .ek,.u11-engine-table[data-swipe-back] .eng-cols>*{transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+body.reduced .u11-engine-table[data-swipe-back] .eng-keys .ek,body.reduced .u11-engine-table[data-swipe-back] .eng-cols>*{transition:none}
+@media(prefers-reduced-motion:reduce){.u11-engine-table[data-swipe-back] .eng-keys .ek,.u11-engine-table[data-swipe-back] .eng-cols>*{transition:none}}
+/* D612: the swipe menu and hover card for the hidden side (a popover in the cockpit, in the strip's key colours). */
+.eng-pgmenu{position:absolute;z-index:30;min-width:150px;max-width:210px;padding:4px;border-radius:5px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised),0 4px 14px rgba(0,0,0,.45);display:grid;gap:1px}
+.eng-pgmenu button{display:flex;gap:6px;align-items:baseline;width:100%;padding:3px 6px;border:0;border-radius:3px;background:none;color:var(--silk-hi);font:500 11px/14px var(--f-silk);text-align:left;cursor:pointer;white-space:nowrap}
+.eng-pgmenu button:hover,.eng-pgmenu button:focus-visible{background:color-mix(in srgb,var(--silk-hi) 14%,transparent);outline:0}
+.eng-pgmenu .k{flex:none;color:var(--silk)}.eng-pgmenu .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.eng-pgmenu .p{flex:none;font-family:var(--f-lcd);color:var(--lcd-ink)}
+.eng-pgmenu .al{color:var(--st-low)}
 
 .cls-narrow .qcell{padding-left:4px;padding-right:4px}.cls-narrow .qnum small{font-size:10px}
 .cls-narrow .qline{gap:2px}

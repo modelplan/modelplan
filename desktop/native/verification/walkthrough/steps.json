@@ -1328,7 +1328,7 @@
     {
       "id": "hud-select",
       "title": "HUD row",
-      "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button titled by its rank (\"1 Astra \u2605Med\"); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
+      "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button labelled by its model, effort, ability, cost and basis (the rank was dropped by D637); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
       "prototype": "desktop/cockpit/study/rocket-r1 hud-selection",
       "requires": [
         "porthole-enlarged-closed"
@@ -1336,7 +1336,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label~:· No. 1 ·"
+          "target": "label~:GPT-6.2 Astra · ★Med · ability"
         },
         {
           "op": "wait",

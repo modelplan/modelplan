@@ -6,13 +6,21 @@ register('fad', {
   sessionLive: ['aria', '{n} 个会话运行中', '{n} session running'],
   sessionLiveMany: ['aria', '{n} 个会话运行中', '{n} sessions running'],
   sessionUsed: ['aria', '这段时间用过', 'used in this range'],
+  tipRec: ['aria', '推荐档位 ★{e}：ModelPlan 按能力和成本给 {m} 推荐的档位', 'Recommended effort ★{e}: the effort ModelPlan recommends for {m} by ability and cost'],
   sessionNone: ['aria', '没有运行中的会话', 'no session running'],
   // Model card lines (V1-FINAL §7, CKP-FAD-50…52): each line is at most 9 characters in both languages.
   cardUnused: ['lcd', '未使用', 'Unused'],
   cardUnlisted: ['lcd', '未收录', 'Unlisted'],
+  // D541/D637 (2026-12-08): no ★ effort published / no ModelPlan score. The card line stays within 9 characters.
+  cardNoStar: ['lcd', '无推荐档位', 'No rec.'],
+  cardUnscored: ['lcd', '未评分', 'No score'],
+  cardNoStarAria: ['aria', '无推荐档位', 'No recommended effort'],
+  cardUnscoredAria: ['aria', '未评分，还没有 ModelPlan 能力分', 'Not scored: no ModelPlan score yet'],
   cardNoRecord: ['lcd', '还没有用量', 'No usage'],
   cardUnreported: ['lcd', '档位未报告', 'Effort ?'],
   cardTry: ['lcd', '试 {e}', 'Try {e}'],
+  cardUnrepTag: ['lcd', '未报告', 'n/a'], // b10-owner-166: "未报告 ★Med" (current effort not reported; compared with ★)
+  cardNowTag: ['lcd', '当前', 'Now'], // "当前 ★Med" (the reported current effort is the ★ one)
   cardNow: ['lcd', '当前 {e}', 'Now {e}'],
   cardVsRec: ['lcd', '比', 'vs'], // owner choice 11-29: the reference line when the current effort is unreported, "比 ★Med"
   cardTrying: ['lcd', '试算中', 'Trying'],
@@ -30,6 +38,8 @@ register('fad', {
   // accessible names and tooltips (not drawn)
   running: ['aria', '运行 {t}', 'running {t}'],
   stripAria: ['aria', '{m}：{cur}，推荐 ★{rec}{x}{more}{use}。点一下打开档位页，长按收藏到第 1 组。只是试算，不改工具设置', '{m}: {cur}, recommended ★{rec}{x}{more}{use}. Click to open the effort page, long-press to pin to bank 1. A trial only; your tool settings stay unchanged'],
+  // D640: no ★ recommendation; the lever rests on the highest-ability effort, named without a star or a "recommended" word.
+  stripAriaTop: ['aria', '{m}：{cur}，无推荐档位，按 {rec} 显示{more}{use}。点一下打开档位页，长按收藏到第 1 组。只是试算，不改工具设置', '{m}: {cur}, no recommended effort, shown at {rec}{more}{use}. Click to open the effort page, long-press to pin to bank 1. A trial only; your tool settings stay unchanged'],
   stripAriaUse: ['aria', '；这段时间 {u}', '; in this range {u}'],
   stripAriaX: ['aria', '，成本是推荐的 {x}', ', cost {x} of the recommendation'],
   stripAriaMore: ['aria', '，另有 {more}', ', also {more}'],
