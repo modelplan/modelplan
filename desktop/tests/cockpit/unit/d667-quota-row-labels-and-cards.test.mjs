@@ -72,3 +72,18 @@ test('D667 (4b) the effort line is never wider than 9 cells (a Chinese character
  assert.deepEqual(effortLine('Med','Med'),{cur:'',rec:'Med',kind:'now',tag:'当前'});
  assert.equal(fitsCells('未报告 ★High'),false);assert.equal(fitsCells('当前 ★Med'),true);
 });
+
+// ghglm-1653-2: the trial's reference line ("当前 ★High") is measured in cells too; ★ and the name stay whole, the tag goes first.
+test('D667 (4c) the trial reference line is never wider than 9 cells (ladder x current x ★ x language)',()=>{
+ const wide=s=>[...s].reduce((n,c)=>n+(c.codePointAt(0)>=0x2e80&&c.codePointAt(0)<=0xa4cf?2:1),0);
+ for(const lang of ['zh-CN','en']){
+  setLanguage(lang);
+  for(const rec of LADDER)for(const cur of LADDER){
+   const ch=faderModel({faders:[{...f,rec,current:cur,use:{tokens:5e6,share:.4}}],accounts:[{id:'a',colour:'#0096ae'}]},{bank:0,bankSize:3,selModel:null,previews:{glm:cur==='Max'?'Low':'Max'},view:null}).channels[0];
+   const line=ch.card.nowLine;
+   assert.ok(wide(line)<=CARD_LINE,`${lang} rec ${rec} cur ${cur}: "${line}" is ${wide(line)} cells`);
+   assert.ok(line.includes(cur),`${lang}: the effort name is whole: ${line}`);
+   if(cur===rec&&wide(`★${cur}`)<=CARD_LINE)assert.ok(line.includes('★'),`${lang}: the ★ is kept: ${line}`);
+  }
+ }
+});

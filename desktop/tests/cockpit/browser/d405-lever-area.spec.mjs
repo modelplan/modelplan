@@ -113,7 +113,7 @@ test('D405 the upper and lower tiers split the deck about evenly (tall); the til
 });
 
 test('D405 the card token count is clearly larger and brighter than the card\'s other small lines',async({page})=>{
- // The visual fixture's cards carry use in the range ("212M 17%").
+ // The visual fixture's cards carry use in the range (priced "≈$64 17%"; unpriced D667 "17%").
  await page.setViewportSize({width:636,height:890});
  await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);

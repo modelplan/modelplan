@@ -176,8 +176,10 @@ export function card(c, f = {}) {
     // the current effort is unreported), then ONE line: an arrow for the direction, the ability change in % with no symbol, then "$" and
     // the cost change in %. The changes are relative to the reference (trial / reference - 1), the big screen's delta. One arrow when
     // both move the same way, one arrow per value when they do not.
-    if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur === c.rec && fits(t('fad.cardNow', {e: '★' + c.cur})) ? '★' + c.cur : c.cur});
-    else if (c.top && !c.rec) lines.nowLine = t('fad.cardNow', {e: c.top});
+    // ghglm-1653-2: measured in cells like the effort line; when the tag does not fit the ★ (or the name) stays whole, never cut.
+    const nowText = (e, starred) => { const now = x => t('fad.cardNow', {e: x}); return [starred && now('★' + e), starred && '★' + e, now(e), e].find(s => s && fitsCells(s)) || e; };
+    if (c.cur) lines.nowLine = nowText(c.cur, c.cur === c.rec);
+    else if (c.top && !c.rec) lines.nowLine = nowText(c.top, false);
     else if (c.rec) { lines.nowRec = c.rec; lines.nowLine = t('fad.cardVsRec') + ' ★' + c.rec; }
     const baseE = c.cur || c.rec || c.top, share = (e, fast) => f.e && e ? configShare({e: f.e, rec: f.rec}, f.tier, e, !!fast) : null;
     const from = share(baseE, c.currentFast), to = share(tr.effort, tr.fast ?? c.currentFast);
@@ -199,7 +201,7 @@ export function card(c, f = {}) {
     const tok = tokShort(use.tokens), cost = priced ? cardCost(use.cost) : '', pct = shareLabel(use.share);
     // D405: the first part is set larger than the share, so the share stays on the line only while both fit the 52 px slot
     // (seven characters together); otherwise the bar alone shows it, and the accessible name keeps it.
-    // Without a public price the small line keeps the tokens with the share, as before.
+    // Without a public price the small line carries the share only (D667; the large figure already is the tokens).
     const first = priced ? cost : tok;
     lines.bar = Math.max(0, Math.min(1, use.share)); lines.useFull = [priced ? approxCost(use.cost) : tok, pct];
     // b8-owner-78: the share is never dropped for the cost: a cost that is too long loses its "≈" first ("$185 45%"), then is clipped.
@@ -226,7 +228,7 @@ export function cardText(k) {
 
 /* ---------- views ---------- */
 // V1-FINAL §7 / CKP-FAD-50…52 (WP-08): the card is about use. Subscription-colour top edge, model name, ≈cost large
-// (tokens when there is no public price), a share bar in the subscription colour, "212M 17%", and a small effort line
+// (tokens when there is no public price), a share bar in the subscription colour, "≈$64 17%" (just "17%" without a price), and a small effort line
 // "High ★Med". A trial swaps the middle for blue "试 XHigh / 当前 High". The five ability bars are gone (CKP-FAD-04).
 const STAR_TEXT = rec => `<span class="cd-rec">${STAR}${esc(rec)}</span>`;
 // The option B readout (owner choice 11-29): arrows are drawn (SVG), so their width is the same on every platform; % is a small sign.

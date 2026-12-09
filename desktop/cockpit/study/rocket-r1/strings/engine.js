@@ -55,7 +55,7 @@ register('eng', {
   balance: ['lcd', '余额 {v}', 'Balance {v}'], // G3-109: a money balance in the reserve row
   creditWords: ['lcd', '{n} 点', {"one": "{n} credit", "other": "{n} credits"}],
   other: ['silk', '额外', 'Extra'], // a window of unknown kind (row three, D417)
-  extra: ['silk', '额外', 'Extra'], // D417: heading of the third row when its columns name different windows (each cell names its own)
+  extra: ['silk', '额外', 'Extra'], // D417/D667: heading of the third row on every page (each cell names its own window)
   // round D2: each quota cell's period tag (the extras use extra.name: Fable·周)
   t5h: ['lcd', '5小时', '5h'],
   tDay: ['lcd', '日', 'day'],

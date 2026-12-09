@@ -59,7 +59,7 @@ function lines(col,c,m,row,lead,named){
     :NONE;
   const more=c.more?` +${c.more}`:'';
   const join=(...p)=>p.filter(Boolean).join(' ');
-  // C33: a cell names its window only when its row heading cannot (額外 over mixed windows). Wide: the name leads line 1.
+  // D667 (supersedes C33): the third-row heading is always 额外/Extra, so every extra cell names its own window. Wide: the name leads line 1.
   // Narrow: the name takes line 1 and the reset moves to line 2, unless the window also has an estimate (or is used up):
   // then the name moves into the hover and the lines stay reset / estimate.
   if(named&&narrow&&!est.full) return [L(join(named.narrow,age)+more),L(reset.full,reset.short)];
