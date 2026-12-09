@@ -11,12 +11,13 @@ import {md} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
 
+const modes=[['usd','a'],['tokens',null]];
 globalThis.document??={documentElement:{}};
 setLanguage('en');
 
-test('visible bars drawn newest-first fail even when hit targets and tips are in order',()=>{
- const values=[1000,2000,3000],d=series(values),view={lang:'en',days:3,stack:true,scope:null,fill:{}};
- const svg=overviewBars(d,view,[{a:account,daily:d.daily[0]}]);
+for(const [unit,scope] of modes)test(`visible bars drawn newest-first fail even when hit targets and tips are in order (${unit})`,()=>{
+ const values=[1000,2000,3000],d=series(values),view={lang:'en',days:3,stack:true,scope,fill:{}};
+ const svg=overviewBars(d,view,[{a:account,daily:tokenSeries(d)}]);
  const bars=[...svg.matchAll(/<path class="ov-bar"[^>]*\sd="M([\d.]+),/g)].map(m=>Number(m[1]));
  // Mirror only the visible bar paths: every bar's M x becomes the x of the bar at the opposite end.
  const mirrored=bars.length&&svg.replace(/(<path class="ov-bar"[^>]*\sd="M)([\d.]+)(,)/g,(_,a,x,c)=>a+bars[bars.length-1-bars.indexOf(Number(x))]+c);
@@ -35,11 +36,13 @@ test('the helper fails a reversed order and names both orders',()=>{
 const now=new Date(2026,10,12,12).getTime();
 const account={id:'a',short:'Codex',name:'Codex',colour:'#4a8cff'};
 const series=values=>({now,accounts:[account],daily:[{accountId:'a',values,imported:[],coverageStart:new Date(2026,9,1).getTime()}]});
+// D656: 全部 (scope null) plots tokens, a subscription tab (scope 'a') plots ≈$; the order rules hold in both.
+const tokenSeries=d=>({...d.daily[0],priced:d.daily[0].values.map(v=>v??0),unpriced:d.daily[0].values.map(()=>0)});
 
-for(const stack of [true,false]){
- test(`Overview bars (${stack?'stacked':'split'}): oldest day first, today last, in x and in the tip dates`,()=>{
-  const values=[1000,2000,3000,4000,5000,6000,7000],d=series(values),view={lang:'en',days:7,stack,scope:null,fill:{}};
-  const svg=overviewBars(d,view,[{a:account,daily:d.daily[0]}]),buckets=overviewBuckets(svg);
+for(const [unit,scope] of modes)for(const stack of [true,false]){
+ test(`Overview bars (${stack?'stacked':'split'}, ${unit}): oldest day first, today last, in x and in the tip dates`,()=>{
+  const values=[1000,2000,3000,4000,5000,6000,7000],d=series(values),view={lang:'en',days:7,stack,scope,fill:{}};
+  const svg=overviewBars(d,view,[{a:account,daily:tokenSeries(d)}]),buckets=overviewBuckets(svg);
   assert.equal(buckets.length,7);
   assertAscending(buckets.map(b=>b.x),'hit target x positions');
   assert.ok(buckets.every(b=>b.barX!==null),'every day has a visible bar');
