@@ -19,12 +19,14 @@ const POOL_TOOL = {codex: 'Codex', claude: 'Claude Code'};
 // The bottom key row is the view's own (compareKeys): ‹ 返回 <page>, ⚡ 快速 关 | 开.
 
 // One reading of the comparison for the card, its keys and its clicks, so the three always agree.
+// D640: with no ★ and no reported effort the page rests on the highest-ability effort that has a cost (the lever's default), never on ''.
+const bestOf = m => m.e.reduce((b, r) => numeric(r[1]) && numeric(r[2]) && (!b || r[1] > b[1] || (r[1] === b[1] && r[2] < b[2])) ? r : b, null)?.[0] ?? '';
 export function cmpState(d, ui, args) {
   const m = modelOf(d, args.modelId);
   if (!m) return null;
   const now = currentOf(d, {...ui, scope: null}, m.id), tool = now?.tool || POOL_TOOL[m.pool];
   const reported = args.current !== undefined ? args.current : now?.effort ?? null;
-  const cur = rowOf(m, reported) ? reported : null, base = cur || m.rec;
+  const cur = rowOf(m, reported) ? reported : null, base = cur || m.rec || bestOf(m);
   const tier = d.speedTiers[`${tool}|${m.id}`] || d.speedTiers[`${tool}|${m.pool}`] || null, curFast = !!tier && !!(args.currentFast ?? now?.fast ?? false);
   const trialFast = !!tier && !!(args.fast ?? curFast), trial = args.trial && rowOf(m, args.trial) ? args.trial : base;
   // G3-87: a trial only when the tried configuration differs from the real one (current, or ★ when unreported).
@@ -149,7 +151,8 @@ export function comparison(d, ui, args) {
   const s = cmpState(d, ui, args);
   if (!s) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
   const {m, cur, base, tier, trial} = s;
-  const cols = {C: colOf(m, tier, base, s.curFast), T: colOf(m, tier, trial, s.trialFast), R: colOf(m, tier, m.rec, false)};
+  if (!rowOf(m, base)) return `<p class="mp-empty">${t('mfd.noModels')}</p>`;
+  const cols = {C: colOf(m, tier, base, s.curFast), T: colOf(m, tier, trial, s.trialFast), R: rowOf(m, m.rec) ? colOf(m, tier, m.rec, false) : null};
   const words = websiteWords(ui.lang), size = fill(ui, 'cmp', {w: 300, h: 60}), levels = m.e.map(r => r[0]), top = topRow(m)?.[0] ?? 'Max';
   const hasAbility = numeric(topRow(m)?.[1]) && topRow(m)[1] > 0;
   const bolted = f => f ? `<i class="er-bolt" aria-hidden="true">${bolt()}</i>` : '';
@@ -157,11 +160,11 @@ export function comparison(d, ui, args) {
   // b10-owner-166: a reported current that is the ★ effort reads "当前 ★Med · 推荐" (narrow form), never the unreported path
   const nowText = cur === m.rec ? (x => `${esc(x.slice(0, x.indexOf('★')))}<em class="er-g">${esc(x.slice(x.indexOf('★')) + ' ' + t('mfd.erIsRec'))}</em>`)(t('mfd.erNow', {e: '★' + base})) : esc(t('mfd.erNow', {e: base}));
   const nowSide = cur ? `<span class="er-now">${nowText}${bolted(s.curFast)}</span>`
-    : s.trying ? `<span class="er-now ref">${esc(t('mfd.erRef', {e: base}))}</span>` : `<span class="er-now ref">${esc(t('mfd.erUnreported'))}</span>`;
+    : s.trying ? `<span class="er-now ref">${esc(t(m.rec ? 'mfd.erRef' : 'mfd.erRefPlain', {e: base}))}</span>` : `<span class="er-now ref">${esc(t('mfd.erUnreported'))}</span>`;
   const trySide = s.trying ? `<i class="er-arrow" aria-hidden="true">→</i><span class="er-try">${esc(t('mfd.erTry', {e: trial}))}${bolted(s.trialFast)}</span>` : '';
   const head = `<div class="cmp-h"><b class="mfd-title">${esc(t('mfd.erTitle', {m: m.short}))}</b><span class="er-sw">${nowSide}${trySide}</span></div>`;
   // the two changes (raw values, rounded once at the end) and the gauges (shares of the top effort at standard speed)
-  const vc = shareOfTop(m, cols.C), vt = shareOfTop(m, cols.T), vr = shareOfTop(m, cols.R);
+  const vc = shareOfTop(m, cols.C), vt = shareOfTop(m, cols.T), vr = cols.R ? shareOfTop(m, cols.R) : {};
   const dCost = signedPct(ratioOf(cols.T.cost, cols.C.cost)), dAbl = signedPct(ratioOf(cols.T.r[1], cols.C.r[1]));
   const change = x => `<b class="er-d" data-trying="${s.trying}">${s.trying && x ? `<i>${x.sign}</i>${x.n}<small>%</small>` : '<span class="er-none">—</span>'}</b>`;
   const column = (k, name, x) => `<div class="er-c er-c-${k}"><div class="er-l"><span class="er-name">${esc(name)}</span>${change(x)}</div>${gaugeHtml(k, vc[k], s.trying ? vt[k] : null, vr[k], s.trying, top, !cur)}</div>`;
@@ -172,13 +175,13 @@ export function comparison(d, ui, args) {
   // b10-owner-164: the shown effort is the ★ one -> its name and "· 推荐" in star gold (narrow form: 320 px); no legend line.
   // An unreported current already reads "推荐 ★High", so it takes no suffix.
   const idOf = l => {
-    const isRec = l === m.rec, shown = l === baseEffort, key = shown ? (s.trying ? 'erReadTry' : cur ? 'erReadNow' : 'erReadRec') : 'erReadView';
+    const isRec = l === m.rec, shown = l === baseEffort, key = shown ? (s.trying ? 'erReadTry' : cur ? 'erReadNow' : m.rec ? 'erReadRec' : 'erReadTop') : 'erReadView';
     const text = t('mfd.' + key, {e: (isRec && key !== 'erReadRec' ? '★' : '') + l}), suffix = isRec && key !== 'erReadRec', at = text.indexOf('★');
     const html = at < 0 ? esc(text) : esc(text.slice(0, at)) + `<em class="er-g">${esc(text.slice(at) + (suffix ? ' ' + t('mfd.erIsRec') : ''))}</em>`;
     return {html, suffix};
   };
   // hover titles (existing title mechanism): what this reading is, and what ★ means when it is the ★ effort
-  const tipOf = l => [l === baseEffort ? t(s.trying ? 'mfd.erTipTry' : cur ? 'mfd.erTipNow' : 'mfd.erTipRec', {e: l, m: m.short}) : '', l === m.rec && !(l === baseEffort && !s.trying && !cur) ? t('mfd.erTipRec', {e: l, m: m.short}) : ''].filter(Boolean).join('\n');
+  const tipOf = l => [l === baseEffort && (s.trying || cur || m.rec) ? t(s.trying ? 'mfd.erTipTry' : cur ? 'mfd.erTipNow' : 'mfd.erTipRec', {e: l, m: m.short}) : '', l === m.rec && !(l === baseEffort && !s.trying && !cur) ? t('mfd.erTipRec', {e: l, m: m.short}) : ''].filter(Boolean).join('\n');
   const read = l => { const c = colOf(m, tier, l, mode), a = abilityText(c.r[1]), p = costText(c.cost);
     const id = idOf(l), tip = tipOf(l);
     return `<span class="er-r${l === baseEffort ? ' base' : ''}${l === baseEffort && s.trying ? ' try' : ''}" data-hv="${esc(l)}" data-effort="${esc(l)}"${tip ? ` title="${esc(tip)}"` : ''}><b class="er-id">${id.html}</b><span class="er-vals"><span class="er-k">${GLYPH.ability}${id.suffix ? '' : `<i>${esc(t('mfd.erAbility'))}</i>`}<b class="er-a">${a}</b></span><span class="er-k">${GLYPH.cost}<b class="er-p">${p}</b><i>${esc(t('mfd.erPerTask'))}</i></span>${bolted(mode)}</span></span>`; };
@@ -187,7 +190,7 @@ export function comparison(d, ui, args) {
   const keyCls = l => `${l === base && cur ? 'cur' : ''} ${l === trial && s.trying ? 'try' : ''}`.trim();
   const keys = `<div class="cmp-lad">${levels.map(l => { const c = colOf(m, tier, l, mode); return `<button type="button" class="lad ${keyCls(l)} ${l === m.rec ? 'rec' : ''}" data-mfd="try:${esc(l)}" data-hover="${esc(l)}" data-hv="${esc(l)}" ${l === m.rec ? ` title="${esc(t('mfd.erTipRec', {e: l, m: m.short}))}"` : ''} aria-label="${esc(t('mfd.erKeyAria', {e: l, a: abilityText(c.r[1]), c: costText(c.cost)}))}">${l === m.rec ? '★' : ''}${esc(l)}</button>`; }).join('')}</div>`;
   // footer: which effort the session is on (a trial never changes it), and the website links; a missing ability score is said here
-  const status = !hasAbility ? t('mfd.noAbility') : !cur ? t('mfd.erUnreportedTry') : s.trying ? t('mfd.erKeep', {e: base}) : t('mfd.erOn', {e: base});
+  const status = !hasAbility ? t('mfd.noAbility') : !cur ? (m.rec ? t('mfd.erUnreportedTry') : t('mfd.erUnreportedTryPlain', {e: base})) : s.trying ? t('mfd.erKeep', {e: base}) : t('mfd.erOn', {e: base});
   const href = modelUrl(m.publishedId ?? m.id), room = size.w - textW(status) * 1.2 - 14;
   const full = textW(words.compare + ' ↗') * 1.2 <= room, how = full && (textW(words.compare + ' ↗') + textW(words.how + ' ↗')) * 1.2 + 10 <= room;
   const links = `<span class="cmp-links">${full ? secondaryLink(href, words.compare) + (how ? secondaryLink(methodologyUrl('cost-basis'), words.how) : '')

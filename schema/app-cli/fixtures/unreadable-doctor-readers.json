@@ -124,6 +124,16 @@
     },
     {
       "admitted": "no",
+      "beta": false,
+      "consent": "none",
+      "detected": "no",
+      "last": "unknown",
+      "provider": "deepseek",
+      "state": "unavailable:not_admitted",
+      "windows": 0
+    },
+    {
+      "admitted": "no",
       "beta": true,
       "consent": "none",
       "detected": "no",

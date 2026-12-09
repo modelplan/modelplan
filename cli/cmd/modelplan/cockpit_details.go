@@ -286,7 +286,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
 		var pricer speed.Pricer
 		if publishesPrices(view.PublicModels) {
-			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers)
+			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 		}
 		enrichRecentSessions(result.RecentSessions, perf, pricer)
 	}

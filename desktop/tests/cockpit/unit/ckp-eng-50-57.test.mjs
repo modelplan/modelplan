@@ -127,10 +127,14 @@ test('CKP-ENG-56 at most one quiet add affordance, in the first empty bay',()=>{
   assert.equal((html.match(/class="ec-add"/g)||[]).length,1);
   assert.match(html.split('ec ec-bay')[1],/class="ec-add"/,'the first empty bay');}
  assert.equal((view(['a','b','c'].map(id=>account(id,[win('5h',75,90)]))).match(/class="ec-add"/g)||[]).length,0);
- // Page 2 of seven subscriptions: its empty bays stay blank (CKP-ENG-03).
+ // D612: seven subscriptions: page 1 has no add slot; the last page offers the one (the hull page key sits at the other end).
  setLanguage('en');
  const m=engineModel({accounts:Array.from({length:7},(_,i)=>account('p'+i,[win('5h',75,90)])),alerts:[],now:NOW},{few:'a',page:1,scope:null,tint:true,pctMode:'left',redAt:25,ack:null,lang:'en',now:NOW});
- assert.equal((engineView(m,{lang:'en',now:NOW}).match(/class="ec-add"/g)||[]).length,0);
+ assert.equal((engineView(m,{lang:'en',now:NOW}).match(/class="ec-add"/g)||[]).length,1);
+ const first=engineView(engineModel({accounts:Array.from({length:7},(_,i)=>account('p'+i,[win('5h',75,90)])),alerts:[],now:NOW},{few:'a',page:0,scope:null,tint:true,pctMode:'left',redAt:25,ack:null,lang:'en',now:NOW}),{lang:'en',now:NOW});
+ assert.equal((first.match(/class="ec-add"/g)||[]).length,0);
+ assert.match(first,/eng-pk-next[^>]*>.*?eng-pk-n">1</s,'one subscription hides after page 1');assert.doesNotMatch(first,/eng-pk-prev/);
+ const last=engineView(m,{lang:'en',now:NOW});assert.match(last,/eng-pk-prev[^>]*>.*?eng-pk-n">6</s);assert.doesNotMatch(last,/eng-pk-next/);
 });
 
 const wire=(observed,{valueState='current',failure=null}={})=>({valueState,observedAt:observed==null?null:new Date(NOW-observed*60000).toISOString(),lastFailure:failure==null?null:{at:new Date(NOW-failure*60000).toISOString(),code:'network'},windows:[]});
