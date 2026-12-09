@@ -180,6 +180,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
