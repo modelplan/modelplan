@@ -44,7 +44,9 @@ test('both editions have reproducible bounded manifests; community excludes rese
     const html=readFileSync(root+'index.html','utf8');
     for(const rule of ["connect-src 'none'","frame-src 'none'","object-src 'none'","base-uri 'none'","form-action 'none'"])assert.ok(html.includes(rule));
     const script=readFileSync(root+'src/main.js','utf8')+readFileSync(root+'src/view.js','utf8');
-    assert.doesNotMatch(script,/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/);
+    // D612 (COORD-RULING 1574 round 3): the hull page key's 0.5 s press-and-hold is the ONE page timer (started on press, cleared on release); every other timer stays banned.
+    const HOLD_TIMER=/holdTimer\s*=\s*window\.setTimeout\(/g,withoutHoldTimer=text=>text.replace(HOLD_TIMER,'');
+    assert.doesNotMatch(withoutHoldTimer(script),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/);
     // WP-22 (D298, was D39/D-A): the reserved launch-field component is the one runtime script; it schedules its own
     // frames and is loaded only when the enlarged view opens, never by the page's module graph.
     const scene='runtime/field-scene/launch-field.js';
@@ -60,7 +62,9 @@ test('both editions have reproducible bounded manifests; community excludes rese
       assert.match(readFileSync(root+'field.html','utf8'),/href="runtime\/field-scene\/launch-field\.css"/);
     }
     else for(const gone of ['src/field-page.js','src/field-shape.js'])assert.equal(Object.hasOwn(manifest.files,gone),false);
-    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')&&name!==scene))assert.doesNotMatch(readFileSync(root+name,'utf8'),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);
+    let holdTimers=0;
+    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')&&name!==scene)){const text=readFileSync(root+name,'utf8');holdTimers+=(text.match(HOLD_TIMER)||[]).length;assert.doesNotMatch(withoutHoldTimer(text),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);}
+    assert.equal(holdTimers,1,'exactly one hold timer in the page bundle');
     if(edition==='official'){assert.ok(Object.hasOwn(manifest.files,'assets/brands/SOURCES.md'));assert.match(readFileSync(root+'NOTICES.txt','utf8'),/Vendor marks: third-party trademarks.*assets\/brands\/SOURCES[.]md/);}
     else assert.equal(existsSync(root+'assets/brands'),false,'community has no vendor marks');
     // D207: the scene flies the website's fleet r4 rockets; their atlases ship once, beside the vendor marks under the
