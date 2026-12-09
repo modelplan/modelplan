@@ -75,6 +75,13 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
+      - name: Refuse an owner test run before any code runs (ruling 1393c)
+        # First step of the first job: no checkout, npm ci or build code has run, so a compromised dependency has no
+        # trigger (SOL-1393-14). Fails closed; sign and feed need build, so they never start.
+        if: ${{ inputs.owner_test }}
+        run: |
+          echo "::error::owner-test runs are disabled until the dependency-free sealing follow-up"
+          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false

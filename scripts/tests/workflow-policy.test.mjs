@@ -1681,14 +1681,22 @@ test("D665 + ruling 1393b: no dependency install beside a secret, no artifact at
   const stopStep = real.match(/\n      - name: Stop an owner test run before any upload \(ruling 1393b\)\n[^]*?\n {10}exit 1\n/)[0];
   const sealedUpload = "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-sealed\n          path: ${{ runner.temp }}/sealed/ModelPlan-owner-test-unsigned.sealed\n          if-no-files-found: error\n          retention-days: 1\n";
   const signHead = "\n  sign:\n";
+  const refuse = real.match(/\n      - name: Refuse an owner test run before any code runs \(ruling 1393c\)\n[^]*?\n {10}exit 1\n/)[0];
   for (const b of [
     real.replace(signHead, "\n" + sealedUpload + signHead),
-    real.replace(stopStep, "\n"),
-    real.replace(stopStep, stopStep.replace("exit 1", "exit 0")),
-    real.replace(stopStep, stopStep.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test && inputs.updater }}")),
-    real.replace(stopStep, stopStep.replace("        run: |", "        continue-on-error: true\n        run: |")),
-    real.replace(stopStep, "\n").replace(signHead, stopStep.slice(1) + signHead),
-  ]) { assert.notEqual(b, real); assert.ok(has(b, /owner test run|ruling 1393b/), b.length); }
+    real.replace(refuse, "\n"),
+    real.replace(refuse, refuse.replace("exit 1", "exit 0")),
+    real.replace(refuse, refuse.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test && inputs.updater }}")),
+    real.replace(refuse, refuse.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test || inputs.updater }}")),
+    real.replace(refuse, refuse.replace("        run: |", "        continue-on-error: true\n        run: |")),
+    real.replace(refuse, refuse.replace("owner-test runs are disabled", "owner-test runs are fine")),
+    // not first: moved behind the checkout, or behind the version step
+    real.replace(refuse, "\n").replace("\n      - name: Check the version, channel", refuse + "\n      - name: Check the version, channel"),
+    real.replace(refuse, "\n").replace(stopStep, "\n" + refuse.slice(1) + stopStep.slice(1)),
+  ]) { assert.notEqual(b, real); assert.ok(has(b, /owner test run|ruling 1393/), b.length); }
+  for (const b of [real.replace(refuse, "\n"), real.replace(refuse, refuse.replace("exit 1", "exit 0")), real.replace(refuse, "\n").replace("\n      - name: Check the version, channel", refuse + "\n      - name: Check the version, channel")]) assert.ok(has(b, /very first step/));
+  // Ruling 1393c: the refusal is the first step of the first job, before checkout, setup and any build step.
+  assert.match(real, /\njobs:\n\n?  build:\n[^]*?\n    steps:\n      - name: Refuse an owner test run before any code runs \(ruling 1393c\)\n(?: {8}#[^\n]*\n)*        if: \$\{\{ inputs\.owner_test \}\}\n        run: \|\n          echo "::error::owner-test runs are disabled until the dependency-free sealing follow-up"\n          exit 1\n      - uses: actions\/checkout@/);
   for (const b of [
     real.replace(plainGuard, plainGuard.replace("        if: ${{ !inputs.owner_test }}\n", "")),
     real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_test || inputs.updater")),

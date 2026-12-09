@@ -813,10 +813,13 @@ function ownerTestHandoffProblems(doc, jobs) {
       if (releaseOnly && typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name);
       if (!releaseOnly) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run; owner test runs upload nothing (ruling 1393b)`);
     }
-    if (job?.needs == null && uploads.length) {
-      const stop = steps.findIndex((s) => OWNER_TEST_ON.test(String(s.if ?? "").trim()) && s["continue-on-error"] == null && typeof s.run === "string" && /(^|\n)\s*exit 1\s*$/.test(s.run.trim()));
-      if (stop < 0 || stop > steps.indexOf(uploads[0]))
-        problems.push(`macos-release.yml: job ${id} must stop an owner test run (exit 1) before its first upload (ruling 1393b)`);
+    if (job?.needs == null) {
+      // Ruling 1393c: the very first step of every entry job, before any checkout or setup step, so no dependency code runs.
+      const s0 = steps[0];
+      const ok = s0 && s0.uses == null && OWNER_TEST_ON.test(String(s0.if ?? "").trim()) && s0["continue-on-error"] == null && typeof s0.run === "string"
+        && s0.run.includes("owner-test runs are disabled until the dependency-free sealing follow-up") && /(^|\n)\s*exit 1\s*$/.test(s0.run.trim());
+      if (!ok)
+        problems.push(`macos-release.yml: job ${id} must stop an owner test run (exit 1) as its very first step, before any checkout or setup step (ruling 1393c)`);
     }
   }
   for (const [id, job] of Object.entries(jobs)) {

@@ -880,6 +880,21 @@ class WorkflowShape(unittest.TestCase):
         for gone in ('handoff.py', '.sealed', 'MACOS_OWNER_TEST_HANDOFF'):
             self.assertNotIn(gone, code)
 
+    def test_1393c_an_owner_test_run_is_refused_at_the_first_step_of_the_first_job(self):
+        """Ruling 1393c (SOL-1393-14): a compromised build dependency could print owner test files to the public log, so
+        owner_test is refused before checkout, setup or any build code runs; sign and feed need build and never start."""
+        build = self.steps('build')
+        head, condition, body = build[0]
+        self.assertTrue(head.startswith('name: Refuse an owner test run'), head)
+        self.assertEqual(condition, '${{ inputs.owner_test }}')
+        self.assertNotIn('continue-on-error', body)
+        self.assertIn('owner-test runs are disabled until the dependency-free sealing follow-up', body)
+        self.assertTrue(body.rstrip().endswith('exit 1'), body)
+        for head, _, _ in build[1:]:
+            self.assertNotIn('Refuse an owner test run', head)
+        # Build is the first job in the file.
+        self.assertEqual(re.findall(r'^  (\w[\w-]*):$', self.workflow.split('\njobs:\n', 1)[1], re.M)[0], 'build')
+
     def test_d665_no_dependency_install_or_app_build_beside_a_secret(self):
         """npm ci (and the lockfile's code), SwiftPM, pip and go run only in the build job, which has no secret,
         no environment and no write permission."""
