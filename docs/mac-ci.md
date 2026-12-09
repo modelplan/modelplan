@@ -95,7 +95,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
-| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head |
+| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; D655: not in the main train, which runs train-native-headless itself |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
 | `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
