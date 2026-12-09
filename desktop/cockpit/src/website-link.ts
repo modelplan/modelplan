@@ -2,7 +2,7 @@
 // CKP-MFD-24: the MFD's secondary website links. The page never sends a URL over the bridge; it names one of the
 // typed public pages and native builds the address. Anything else is not a website link.
 const value=/^[A-Za-z0-9._-]{1,64}$/;
-const pages:Readonly<Record<string,(url:URL)=>string|null>>={'/plans':u=>u.searchParams.get('seller'),'/effort':u=>u.searchParams.get('model'),'/methodology':u=>u.hash.slice(1)};
+const pages:Readonly<Record<string,(url:URL)=>string|null>>={'/effort':u=>u.searchParams.get('model'),'/methodology':u=>u.hash.slice(1)};
 export function websiteAction(href:string):string|null {
  let url:URL;try{url=new URL(href);}catch{return null;}
  const read=pages[url.pathname];

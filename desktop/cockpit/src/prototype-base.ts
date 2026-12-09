@@ -88,9 +88,13 @@ function flameNode(){const flame=document.createElement('i');flame.className='bz
 
 // Paints the row into its own layer under the root; returns a disposer.
 export function mountPrototypeBase(root:HTMLElement,data:()=>WireCockpitData|null,label:(light:BaseLight)=>string) {
- let layer=root.querySelector<HTMLElement>(':scope > .ck-base');
+ let layer=root.querySelector<HTMLElement>(':scope > .ck-base:not(.ck-base-out)');
  if(!layer){layer=document.createElement('div');layer.className='ck-base';root.append(layer);}
- const base=layer;let last='';
+ const base=layer;let last='',lastCols='';
+ // D612: on a page turn the old bells fade out on a copy in this sibling layer while the new ones fade in; the copy leaves the document when its fade ends.
+ let out=root.querySelector<HTMLElement>(':scope > .ck-base-out');
+ if(!out){out=document.createElement('div');out.className='ck-base ck-base-out';out.setAttribute('aria-hidden','true');root.append(out);}
+ const ghosts=out;
  const paint=()=>{
   const value=data();
   if(!value||!root.offsetWidth){if(base.childElementCount)base.replaceChildren();last='';return;}
@@ -119,12 +123,17 @@ export function mountPrototypeBase(root:HTMLElement,data:()=>WireCockpitData|nul
    nodes.push(b);
   }
   for(const [k,s] of sockets.entries()){const e=document.createElement('span');e.className='bz-empty';for(const [n,v] of flameDynamics(lights.length+k))e.style.setProperty(n,v);e.setAttribute('aria-hidden','true');e.style.setProperty('left',px(s.x));e.style.setProperty('--cw',px(s.cw));const line=document.createElement('i');line.className='bz-line';e.append(line);e.append(flameNode());nodes.push(e);}
+  // The columns the nozzles hang under: a page turn changes them, a refresh of the same page does not.
+  const cols=JSON.stringify([lights.map(z=>[z.key,z.col,z.name??'']),sockets.length]),turning=lastCols!==''&&cols!==lastCols&&!!root.querySelector('.eng-krow[data-turn]');lastCols=cols;
+  const leaving=turning?[...base.children]:[];
   base.replaceChildren(...nodes);
+  if(turning){base.dataset.swap='';ghosts.replaceChildren();for(const o of leaving){const g=o.cloneNode(true) as HTMLElement;g.removeAttribute('role');g.removeAttribute('aria-label');g.addEventListener('animationend',e=>{if(e.target===g)g.remove();});ghosts.append(g);}}
+  else{delete base.dataset.swap;}
  };
  const engine=root.querySelector<HTMLElement>('.ck-eng');
  const mutations=new MutationObserver(paint),resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(paint);
  if(engine){mutations.observe(engine,{childList:true,subtree:true});resize?.observe(engine);}
  resize?.observe(root);
  // Clearing is synchronous: no private name may outlive a clear or a waiting/empty page (privacy contract).
- return {paint,clear(){base.replaceChildren();last='';},dispose(){mutations.disconnect();resize?.disconnect();base.replaceChildren();}};
+ return {paint,clear(){base.replaceChildren();ghosts.replaceChildren();last='';lastCols='';delete base.dataset.swap;},dispose(){mutations.disconnect();resize?.disconnect();base.replaceChildren();ghosts.remove();}};
 }

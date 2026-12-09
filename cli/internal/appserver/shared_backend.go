@@ -39,7 +39,11 @@ type SharedConfig struct {
 	// ResetFallback returns publication-shaped AIhot records while the publication is stale or
 	// failing, nil otherwise, and never blocks (D559). Optional.
 	ResetFallback func(has func(row string) bool) []json.RawMessage
-	Detect        func() detect.Report
+	// ResetFallbackWake reports the next instant the fallback needs a view built (the
+	// publication turning stale, a feed's retry coming due) so an idle engine is woken for it,
+	// once per distinct instant (A05). ok is false when there is none. Optional; cheap.
+	ResetFallbackWake func() (at time.Time, ok bool)
+	Detect            func() detect.Report
 	// LaterInstalled records each detection report and returns the tools detected now that
 	// were absent when this Mac's engine first looked (D238). Optional.
 	LaterInstalled func(detect.Report) map[string]bool
@@ -824,6 +828,8 @@ type watchState struct {
 	last           []fileStamp
 	codexStamps    []localFileStamp
 	nextCodexCheck time.Time
+	fallbackWoken  bool      // a wake was signalled for fallbackAt
+	fallbackAt     time.Time // the fallback deadline last signalled
 }
 
 // pollWatch is one poll of the change watcher: metadata of the watched inputs, the permitted
@@ -847,6 +853,14 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	deadline := b.todayDeadline.Load()
 	due := deadline != nil && !now.Before(*deadline) &&
 		b.todayDeadline.CompareAndSwap(deadline, nil)
+	if fn := b.config.ResetFallbackWake; fn != nil {
+		if at, ok := fn(); !ok {
+			w.fallbackWoken = false
+		} else if !now.Before(at) && (!w.fallbackWoken || !w.fallbackAt.Equal(at)) {
+			w.fallbackWoken, w.fallbackAt = true, at
+			due = true
+		}
+	}
 	// The first sample has no earlier stamp to compare: a write between the scheduler's read and this tick would
 	// otherwise be taken as the baseline, so the first sample wakes once.
 	if len(current) > stateFileStamp && (len(w.last) <= stateFileStamp || w.last[stateFileStamp] != current[stateFileStamp]) {
