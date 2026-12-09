@@ -472,7 +472,8 @@
           "status": "partial",
           "evidence": [
             "speed/activity_signals_test.go"
-          ]
+          ],
+          "reason": "only the activity signal is read (is it working now), no per-session records"
         },
         "title": {
           "status": "missing",
