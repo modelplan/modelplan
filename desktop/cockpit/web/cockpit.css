@@ -219,11 +219,7 @@ html:not([data-reduce-motion="true"]) #cockpit[data-active="true"][data-shell="o
    formulas at the fixed root height 905 open (D444: one layout) (root - console - tape - 40; D74 made the canopy 244/56 px, 28/8 px
    taller than the study's 216/48, and every row below it moves down by as much) and 691 closed
    (84.5 + eng - 4.5 + (root + 6 - 120 - eng - console - tape) / 3 - 6). */
-#cockpit{--hull-cap-h:244px;--hull-wall-top:var(--hull-cap-h);--hull-taper-top:514px}
-/* D662 (owner 12-09, b11-owner-2): closed, the side walls run up to y 21, behind the cap art, so the top corners are square and
-   flush like the 1126 skin pack render (no bevel or raised lip beside the cap). Only the upper wall moves: --hull-cap-h still
-   places the body, the strip and the lower walls, and the wall tile keeps its phase (the 9 px it moves up is added back). */
-#cockpit[data-shell="closed"]{--hull-wall-top:21px}
+#cockpit{--hull-cap-h:244px;--hull-taper-top:514px}
 #cockpit[data-shell="closed"]{--hull-cap-h:30px;--hull-taper-top:300px}
 :root[data-theme="night"] #cockpit .ck-shell :is(.hull-crown,.hull-record){display:none}
 :root[data-theme="night"] #cockpit .ck-shell :is(.hull-upper,.hull-cone,.hull-lower){display:block;bottom:auto;background-image:var(--hull-wall);background-size:636px 32px;background-repeat:repeat-y;-webkit-mask-composite:source-over;mask-composite:add;mask-mode:alpha}
@@ -233,7 +229,7 @@ html:not([data-reduce-motion="true"]) #cockpit[data-active="true"][data-shell="o
    the lower wall 1 px over the taper's last row and 1 px under the aft plate. The overlap rows are covered by the
    walls' own repeat-y skin masks, which match the neighbouring rows' columns (upper skin = taper row 0, lower skin =
    taper row 30), and the stage masks and tile phase keep their places, so nothing visible moves. */
-:root[data-theme="night"] #cockpit .ck-shell .hull-upper{top:var(--hull-wall-top);height:calc(var(--hull-taper-top) - var(--hull-wall-top) + 1px);background-position:50% calc(var(--hull-cap-h) - var(--hull-wall-top) + 9px);-webkit-mask-image:var(--hull-upper-mask),var(--hull-upper-skin-mask);mask-image:var(--hull-upper-mask),var(--hull-upper-skin-mask);-webkit-mask-size:636px var(--hull-upper-h),636px 32px;mask-size:636px var(--hull-upper-h),636px 32px;-webkit-mask-repeat:no-repeat,repeat-y;mask-repeat:no-repeat,repeat-y;-webkit-mask-position:50% calc(100% - 1px),50% calc(var(--hull-cap-h) - var(--hull-wall-top));mask-position:50% calc(100% - 1px),50% calc(var(--hull-cap-h) - var(--hull-wall-top))}
+:root[data-theme="night"] #cockpit .ck-shell .hull-upper{top:var(--hull-cap-h);height:calc(var(--hull-taper-top) - var(--hull-cap-h) + 1px);background-position:50% 9px;-webkit-mask-image:var(--hull-upper-mask),var(--hull-upper-skin-mask);mask-image:var(--hull-upper-mask),var(--hull-upper-skin-mask);-webkit-mask-size:636px var(--hull-upper-h),636px 32px;mask-size:636px var(--hull-upper-h),636px 32px;-webkit-mask-repeat:no-repeat,repeat-y;mask-repeat:no-repeat,repeat-y;-webkit-mask-position:50% calc(100% - 1px),50% 0;mask-position:50% calc(100% - 1px),50% 0}
 :root[data-theme="night"] #cockpit .ck-shell .hull-cone{top:var(--hull-taper-top);height:31px;background-position:50% calc(var(--hull-cap-h) + 9px - var(--hull-taper-top));-webkit-mask-image:var(--hull-taper-mask);mask-image:var(--hull-taper-mask);-webkit-mask-size:636px 31px;mask-size:636px 31px;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:0 0;mask-position:0 0}
 :root[data-theme="night"] #cockpit .ck-shell .hull-lower{top:calc(var(--hull-taper-top) + 30px);bottom:21px;height:auto;background-position:50% calc(var(--hull-cap-h) - 21px - var(--hull-taper-top));-webkit-mask-image:var(--hull-lower-mask),var(--hull-lower-skin-mask);mask-image:var(--hull-lower-mask),var(--hull-lower-skin-mask);-webkit-mask-size:636px var(--hull-lower-h),636px 32px;mask-size:636px var(--hull-lower-h),636px 32px;-webkit-mask-repeat:no-repeat,repeat-y;mask-repeat:no-repeat,repeat-y;-webkit-mask-position:50% calc(100% - 1px),50% 0;mask-position:50% calc(100% - 1px),50% 0}
 /* Overlap the inner edges of the wall masks. At fractional page zoom, two
