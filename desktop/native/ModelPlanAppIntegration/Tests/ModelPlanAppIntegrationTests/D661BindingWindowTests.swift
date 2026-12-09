@@ -80,6 +80,13 @@ final class D661BindingWindowTests: XCTestCase {
         XCTAssertEqual(try pick(window("5h", .fiveHour, 5, reset: 300, duration: 5 * hour, runOut: 200), at: 0), "5h")
         XCTAssertEqual(try pick(window("5h", .fiveHour, 100, reset: 330 + 5 * hour, duration: 5 * hour), at: 330), "week")
     }
+    /// The hold belongs to the content provider that owns the registry: two providers with the same subscription IDs never
+    /// share it (a held window from one used to decide the other's dial). Fails on the old process-wide registry.
+    func testD661a_holdsAreOwnedByTheirRegistry() {
+        let a = DockWindowSelectionMemories(), b = DockWindowSelectionMemories()
+        XCTAssertTrue(a.memory(for: "sub") === a.memory(for: "sub"))
+        XCTAssertFalse(a.memory(for: "sub") === b.memory(for: "sub"))
+    }
     /// D661-3: only an input that opts in (the widget) uses the binding-window choice; the menu input keeps the least remaining.
     func testD661_theMenuInputKeepsTheLeastRemaining() throws {
         let week = window("week", .week, 55, reset: 5 * day, duration: 7 * day, runOut: 2 * day)

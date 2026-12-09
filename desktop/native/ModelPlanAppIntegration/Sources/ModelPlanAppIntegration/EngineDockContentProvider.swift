@@ -244,6 +244,8 @@ public enum EngineDeadlineFacts {
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
     func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
     public let source: EngineDockMenuProvider
+    /// D661a: what each subscription's dial showed last. Per provider, so two providers never share a hold.
+    private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
@@ -295,7 +297,7 @@ public enum EngineDeadlineFacts {
             // D661 / D661a: the widget dial follows the window that stops the user first and holds it between refreshes;
             // the menu readout (menuStatusLines) builds its own input and keeps the least-remaining pick.
             input.bindingWindowSelection = true
-            input.selectionMemory = DockWindowSelectionMemory.shared(for: member.id)
+            input.selectionMemory = windowMemories.memory(for: member.id)
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.

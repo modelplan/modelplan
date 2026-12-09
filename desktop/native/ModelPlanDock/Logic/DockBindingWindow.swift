@@ -106,17 +106,18 @@ public final class DockWindowSelectionMemory: @unchecked Sendable {
         self.resetsAt = resetsAt
     }
     func clear() { lock.lock(); windowID = nil; lock.unlock() }
+}
 
-    private final class Registry: @unchecked Sendable {
-        let lock = NSLock()
-        var memories: [String: DockWindowSelectionMemory] = [:]
-    }
-    private static let registry = Registry()
-    /// One memory per subscription key for the life of the app.
-    public static func shared(for subscriptionID: String) -> DockWindowSelectionMemory {
-        registry.lock.lock(); defer { registry.lock.unlock() }
-        if let existing = registry.memories[subscriptionID] { return existing }
-        let made = DockWindowSelectionMemory(); registry.memories[subscriptionID] = made; return made
+/// One memory per subscription key, owned by whoever builds the widget content (the content provider), so the choice holds
+/// for the life of the app but never leaks between two providers that happen to use the same subscription IDs (tests).
+public final class DockWindowSelectionMemories: @unchecked Sendable {
+    private let lock = NSLock()
+    private var memories: [String: DockWindowSelectionMemory] = [:]
+    public init() {}
+    public func memory(for subscriptionID: String) -> DockWindowSelectionMemory {
+        lock.lock(); defer { lock.unlock() }
+        if let existing = memories[subscriptionID] { return existing }
+        let made = DockWindowSelectionMemory(); memories[subscriptionID] = made; return made
     }
 }
 
