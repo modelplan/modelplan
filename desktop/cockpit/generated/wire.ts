@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: d49cab2bc19ba639efc7e2e074ec7d0b1232311cf70e47718ac07305173abbdc
+// Schema SHA-256: 83e7d18105b2f005e16da3d2fa49dba7c4f7b613da62cc9a9195a99792fa6379
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -16,6 +16,7 @@ export type WireAccount = {
   readonly "refreshNotBefore"?: string | null | null;
   readonly "resetCards"?: WireResetCards;
   readonly "route": "saved_login_api" | "runtime_rpc" | "local_log" | "api_key_api" | "local_sqlite" | "status_line" | "browser_session" | "manual" | "unknown";
+  readonly "sourceDetail"?: "cli";
   readonly "subscriptionRef": string | null;
   readonly "today"?: WireAccountToday;
   readonly "valueState": "current" | "retained" | "none";
@@ -734,6 +735,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "browser_session",
           "manual",
           "unknown"
+        ],
+        "type": "string"
+      },
+      "sourceDetail": {
+        "enum": [
+          "cli"
         ],
         "type": "string"
       },

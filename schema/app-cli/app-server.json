@@ -110,6 +110,12 @@
           ],
           "type": "string"
         },
+        "sourceDetail": {
+          "enum": [
+            "cli"
+          ],
+          "type": "string"
+        },
         "subscriptionRef": {
           "anyOf": [
             {

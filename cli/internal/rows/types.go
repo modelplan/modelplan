@@ -107,6 +107,7 @@ type Account struct {
 	ResetCards       *ResetCards       `json:"resetCards,omitempty" null:"forbidden"`
 	RefreshNotBefore **time.Time       `json:"refreshNotBefore,omitempty" null:"coalesced"`
 	Route            Route             `json:"route"`
+	SourceDetail     SourceDetail      `json:"sourceDetail,omitempty" null:"forbidden"`
 	SubscriptionRef  *string           `json:"subscriptionRef" null:"coalesced"`
 	AccountLocator   *string           `json:"accountLocator" null:"coalesced"`
 	Plan             Plan              `json:"plan"`

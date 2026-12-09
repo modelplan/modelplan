@@ -54,7 +54,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 			list = []AccountInput{{}}
 		}
 		for _, raw := range list {
-			a := Account{Route: safeRoute(raw.Route), AccountLocator: safeRef(p.AccountLocator, in.IdentityOff), SubscriptionRef: safeRef(raw.SubscriptionRef, in.IdentityOff), Plan: planValue(c.id, raw.PlanID, c.declared), Beta: raw.Beta, ValueState: ValueStateNone, Windows: []Window{}}
+			a := Account{Route: safeRoute(raw.Route), SourceDetail: safeSourceDetail(raw.SourceDetail), AccountLocator: safeRef(p.AccountLocator, in.IdentityOff), SubscriptionRef: safeRef(raw.SubscriptionRef, in.IdentityOff), Plan: planValue(c.id, raw.PlanID, c.declared), Beta: raw.Beta, ValueState: ValueStateNone, Windows: []Window{}}
 			if c.declared != "" {
 				a.Route = RouteManual
 			} else if apiAccountTools[c.id] {
