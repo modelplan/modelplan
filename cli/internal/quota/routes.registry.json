@@ -774,6 +774,32 @@
         "verdict": "port",
         "runtime": "swift",
         "io": "strategy selection is a Swift pipeline over app types; ported as Go (#1493), checked by the replays and route-selectors.mjs"
+      },
+      "activity": {
+        "tool": "codex",
+        "signal": "session-file",
+        "implemented": true,
+        "authority": {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "354-372",
+              "covers": "Codex rollout verdict: task_started, tool calls and their outputs, task_complete and turn_aborted"
+            }
+          ]
+        },
+        "ours": [
+          {
+            "path": "cli/internal/speed/activity.go",
+            "lines": "300-316",
+            "covers": "Codex rollout verdict"
+          }
+        ],
+        "replay": "TestD521CodexActivityReplay/codex.oauth"
       }
     },
     {

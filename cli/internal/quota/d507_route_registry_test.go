@@ -2,6 +2,7 @@
 package quota
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -406,6 +407,39 @@ func TestD507ReplayShapeMatcherRejectsDrift(t *testing.T) {
 			t.Errorf("drift accepted: %s", bad)
 		}
 	}
+}
+
+// D521: the Codex rollout verdict (task start, tool call, tool output, completion) the codex.oauth route's
+// activity entry points at, driven through the production observer.
+func TestD521CodexActivityReplay(t *testing.T) {
+	t.Run("codex.oauth", func(t *testing.T) {
+		now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		o := speed.NewActivityObserver()
+		for i, step := range []struct{ payload, phase string }{
+			{"task_started", "model"}, {"function_call", "tool"}, {"function_call_output", "model"}, {"task_complete", ""},
+		} {
+			at := now.Add(time.Duration(i) * time.Second)
+			line := fmt.Sprintf("{\"timestamp\":%q,\"type\":\"response_item\",\"payload\":{\"type\":%q}}\n", at.Format(time.RFC3339Nano), step.payload)
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.WriteString(line)
+			f.Close()
+			os.Chtimes(path, at, at)
+			got := o.Observe(context.Background(), []speed.LiveLog{{Path: path, Source: "codex"}}, nil, at)
+			if step.phase == "" {
+				if len(got) != 0 && got[0].Phase != "" && got[0].Phase != "finished" {
+					t.Fatalf("%s: still working: %+v", step.payload, got)
+				}
+				continue
+			}
+			if len(got) != 1 || got[0].Phase != step.phase {
+				t.Fatalf("%s: %+v, want %s", step.payload, got, step.phase)
+			}
+		}
+	})
 }
 
 // D521 / b11-owner-4: every migrated route (pilot or local) declares its activity signal here, the
