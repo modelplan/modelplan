@@ -631,7 +631,7 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 /* D667: blank caps are not drawn; a bar with no option is not shown at all. */
 .mfd-ok .ok.off{display:none}.mfd-ok[hidden]{display:none}
 /* D413: a screen without a title row: its draw area is the whole well. */
-.mfd-screen .pl-screen[data-plugin="resources"]{padding:0;gap:0}
+.mfd-screen .pl-screen[data-plugin="resources"]{padding:0 0 28px;gap:0}/* ghglm-1656-3: the bottom line stays free for the hover bar */
 /* The Calendar and Resources keys are pressed while their screen is open, and press like every key. */
 .ck-eng .eng-keys .pl-key:active{transform:translateY(1px);box-shadow:var(--pressed)}
 .cal-wk .wk-adr.chip{height:13px;overflow:hidden}
