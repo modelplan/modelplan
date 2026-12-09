@@ -1,0 +1,1 @@
+The detached (app window) cockpit can be dragged partly off the left, right and bottom edges of a display like a normal Mac window, as long as its title strip stays reachable on some display; the top edge still stops under the menu bar. The attached cockpit is unchanged.

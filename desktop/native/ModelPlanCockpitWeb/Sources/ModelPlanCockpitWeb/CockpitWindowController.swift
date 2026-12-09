@@ -969,6 +969,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     panel.delegate = self
     // D510: Minimize / Command-M is the close control's gesture, never a miniaturize.
     panel.onHideRequest = { [weak self] in self?.requestClose() }
+    panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
     let root = NSView(frame: .zero)
     root.addSubview(view)
     let drag = CockpitTitleDrag(frame: .zero)
@@ -1957,7 +1958,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       // here, so before the first layout (a detached reopen with a remembered origin) that pair recursed until
       // the stack overflowed and the test process died with signal 11.
       if let layout {
-        remembered = CockpitScreenSelection.replayFrame(origin: origin, size: layout.frame.size, screens: displays, bottomOverhang: layout.hullBottomInset)
+        remembered = CockpitScreenSelection.replayFrame(origin: origin, size: layout.frame.size, screens: displays, bottomOverhang: layout.hullBottomInset, handle: layout.scaledTitleDragFrame)
           .flatMap { CockpitScreenSelection.overlapping($0, in: displays) }
       } else {
         remembered = coldReplayScreen(origin: origin, displays: displays, requested: requested)
@@ -1987,7 +1988,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         ?? CockpitShellLayout.menuBarEdgeAnchor(screen: display)
       guard let fit = CockpitShellLayout.fit(usable: display.visibleFrame, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size,
                                              screenWidth: display.frame.width, basis: sizeBasis()),
-            let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, bottomOverhang: fit.hullBottomInset),
+            let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame),
             let landed = CockpitScreenSelection.overlapping(replayed, in: displays), landed.frame == display.frame else { continue }
       return display
     }
@@ -2040,7 +2041,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #if MODELPLAN_TEST_ONLY_SPI
     if verificationPlacement != nil { return (fit, fit.clamping(origin: detachedOrigin ?? fit.frame.origin, usable: usable)) }
     #endif
-    let replayed = detachedOrigin.flatMap { CockpitScreenSelection.replayFrame(origin: $0, size: fit.frame.size, screens: screens(), bottomOverhang: fit.hullBottomInset) }
+    let replayed = detachedOrigin.flatMap { CockpitScreenSelection.replayFrame(origin: $0, size: fit.frame.size, screens: screens(), bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame) }
     return (fit, replayed ?? fit.frame)
   }
   private func applyLayout(animated: Bool = false, shutter: Bool = false) {
@@ -2055,6 +2056,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     layout = fit
     shutterScale = shutter ? fit.scale : nil
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
+    (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
     appearance = .init(theme: CockpitDayPolicy.resolve(appearance.theme), locale: appearance.locale, profile: fit.profile,
       reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin)
     // G3-108: the web view keeps the open canvas on the window's bottom edge and the page keeps the body at one place on
@@ -2446,16 +2448,18 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// G3-159: the transparent reserve under the hull for the current layout (the placement's fit before the first layout).
   private var hullBottomInset: CGFloat { layout?.hullBottomInset ?? placement()?.fit.hullBottomInset ?? 0 }
+  /// D635: the title strip in window points; a drag holds only this on a display, the rest of the window may hang off the edges.
+  private var titleHandle: CGRect? { layout?.scaledTitleDragFrame ?? placement()?.fit.scaledTitleDragFrame }
   /// A drag's frame: on the display under the pointer (the test placement's usable frame under the SPI seam).
   func dragFrame(start: CGRect, from: CGPoint, to point: CGPoint) -> CGRect {
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationPlacement {
       return CockpitScreenSelection.dragFrame(start: start, from: from, to: point, screens: [], fallback: verificationPlacement.usable,
-                                                bottomOverhang: hullBottomInset)
+                                                bottomOverhang: hullBottomInset, handle: titleHandle)
     }
     #endif
     return CockpitScreenSelection.dragFrame(start: start, from: from, to: point, screens: screens(), fallback: environment()?.0,
-                                            bottomOverhang: hullBottomInset)
+                                            bottomOverhang: hullBottomInset, handle: titleHandle)
   }
   private func cancelDrag() {
     dragRegion?.resetDragState()
@@ -3005,7 +3009,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// G3-159: the transparent reserve under the hull; AppKit's constraint judges the window without it, so the hull
   /// (not the flame margin) is what reaches the screen's bottom edge.
   var bottomOverhang: CGFloat = 0
+  /// D635: the title strip in window points. While it is reachable on some display the panel keeps its frame as it is, so
+  /// a detached cockpit can hang partly off an edge like a normal window; otherwise the constraint below applies.
+  var reachHandle: CGRect?
+  /// D635: true only while the cockpit is detached; the attached cockpit keeps the constraint it always had.
+  var reachApplies: () -> Bool = { false }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+    if reachApplies(), let reachHandle, CockpitScreenSelection.reachable(frameRect, handle: reachHandle, in: NSScreen.screens.map(\.visibleFrame)) { return frameRect }
     var judged = frameRect
     if pendingTopDrop > 0, frameRect.height > pendingTopDrop { judged.size.height -= pendingTopDrop }
     let drop = max(0, bottomOverhang)
