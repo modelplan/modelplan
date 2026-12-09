@@ -8,6 +8,7 @@
 // session seen); while sessions run it shows them, one to three rows; beyond three, three rows and "另 N 个 ›", which opens
 // the 去向 page's sessions view. The strip reports its line count so the freed height goes to the big screen.
 import {ht} from './host-text.js';
+import {TAPE_ROWS,tapeLineCount} from './prototype-layout.js';
 import {tapeLabel} from './a11y-labels.js';
 import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers} from './members.js';
@@ -22,11 +23,8 @@ const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 type TapeSession=NonNullable<WireCockpitData['details']>['sessions'][number];
 // CKP-STRIP-15: the frame owns what a line links to; the tape only reports which line.
 export interface TapeLink {knows(ref:string):boolean;hover(session:TapeSession|null):void;select(session:TapeSession):void;more():void;clear():void;}
-/** D667: at most this many running sessions get a row; more add the "另 N 个 ›" line. */
-export const TAPE_ROWS=3;
-/** D667: how many 16 px lines the strip needs for these sessions (pure, unit-tested): one with nothing running, one per
- *  running session up to three, and one more for the overflow line. */
-export function tapeLineCount(running:number):number {return running<=0?1:running>TAPE_ROWS?TAPE_ROWS+1:running;}
+/** D667: the strip's line count for a reading, before anything paints (the view sizes the console row from it first). */
+export function tapeLinesFor(data:WireCockpitData|null):number {const d=data?.details;return tapeLineCount(d?.sessionCoverage==='local-last-seen'?(d.sessions??[]).filter(s=>s.state==='running').length:0);}
 export function mountPrototypeTape(root:HTMLElement,link?:TapeLink,onLines?:(lines:number)=>void){
  const host=root.querySelector<HTMLElement>('.ck-tape')!;let locale:Locale='en',lines=0,data:WireCockpitData|null=null,named=true,now=0;
  function paint(){

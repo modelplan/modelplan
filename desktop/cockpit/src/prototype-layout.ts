@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 ModelPlan. Ported from cockpit-fit.js at 1d3f82429f1b853314ee120d4bd0007f84fc051d.
 const clamp = (n:number,a:number,b:number) => Math.max(a,Math.min(b,n));
+/** D667: at most this many running sessions get a row in the session strip; more add the "另 N 个 ›" line. */
+export const TAPE_ROWS=3;
+/** D667: how many 16 px lines the strip needs: one with nothing running, one per running session up to three, and one more
+ *  for the overflow line. */
+export function tapeLineCount(running:number):number {return running<=0?1:running>TAPE_ROWS?TAPE_ROWS+1:running;}
 /** Height of the session strip for `lines` 16 px lines (5 px padding and the 2 px bezel above and below). */
 export const tapeHeight = (lines:number) => 16*lines+14;
 /** The rows of the cockpit body. D667: the session strip is as tall as its lines (one with nothing running, up to four);

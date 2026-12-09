@@ -11,7 +11,7 @@ import { cockpitLayout } from './prototype-layout.js';
 import { renderPrototypeEngine } from './prototype-engine.js';
 import { mountPrototypeDeck } from './prototype-deck.js';
 import { paintHud,wireHud } from './prototype-hud.js';
-import { mountPrototypeTape } from './prototype-tape.js';
+import { mountPrototypeTape, tapeLinesFor } from './prototype-tape.js';
 import { cockpitMembers,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from './members.js';
 import { thrustState } from './thrust.js';
 import { mountPrototypeBase } from './prototype-base.js';
@@ -161,7 +161,9 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  root.addEventListener('porthole-models',()=>{if(!active)return;plugins.openScreen(null);deck.showModels();});
  const unwireHud=wireHud(frame.hud,id=>{plugins.openScreen(null);hudSelected=id;markPorthole(id);deck.showTune(id);if(lastData)paintHud(frame.hud,lastData,locale,hudOptions());});
  let showProjectNames=true;
- const paintRecords=(data:WireCockpitData,at:number)=>{const shown=showProjectNames?data:withoutProjectNames(data);deck.render(shown,at);tape.render(shown,showProjectNames,at);};
+ // D667: the strip's line count sizes the console row before the big screen measures and draws (no second, size-driven
+ // redraw that would replace what the pointer is on); the strip still paints after the deck, whose sessions it links to.
+ const paintRecords=(data:WireCockpitData,at:number)=>{const shown=showProjectNames?data:withoutProjectNames(data);applyLayout(tapeLinesFor(shown));deck.render(shown,at);tape.render(shown,showProjectNames,at);};
  function shellControls(){
   // D532 option B: a small blue lamp on the gear while an app update waits; the ALERT lamp keeps meaning alerts only.
   const update=nativeShell?.updateAvailable===true;frame.settings.toggleAttribute('data-update',update);frame.settings.setAttribute('aria-label',ht(locale,update?'host.settingsUpdateAria':'host.settingsAria'));
