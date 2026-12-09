@@ -22,13 +22,12 @@ import Foundation
         guard task == nil else { return }
         generation += 1
         let mine = generation
+        let wait = interval, napper = sleep
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                guard let self else { return }
-                let wait = self.interval, napper = self.sleep
                 await napper(wait)
-                guard !Task.isCancelled, let owner = self, owner.generation == mine else { return }
-                if done() { if owner.generation == mine { owner.task = nil }; return }
+                guard !Task.isCancelled, let poller = self, poller.generation == mine else { return }
+                if done() { if poller.generation == mine { poller.task = nil }; return }
             }
         }
     }
