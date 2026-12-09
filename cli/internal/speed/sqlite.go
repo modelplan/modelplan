@@ -490,6 +490,18 @@ func nullCount(n sql.NullInt64) *int64 {
 type dbSession struct {
 	id, cwd string
 	np      nativeProject
+	name    string // the tool's own session title when it keeps one apart from np.Title (OpenCode)
+}
+
+// title: the session's own title, "" for none or a placeholder the tool gives an unnamed session.
+func (s dbSession) title() string {
+	if s.np.Title != "" {
+		return s.np.Title
+	}
+	if openCodePlaceholder(s.name) {
+		return ""
+	}
+	return s.name
 }
 
 // reattributeDB recomputes, once, the project of this source's sessions recorded under an older project rule,
@@ -500,12 +512,21 @@ func (l *PerfLedger) reattributeDB(path, source string, sessions func(db *sql.DB
 		return false
 	}
 	stale := map[string][]*PerfSession{}
+	lacking := map[string][]*PerfSession{} // b11-owner-16: current-rule sessions with no title or project yet
 	for i := range l.Sessions {
-		if s := &l.Sessions[i]; s.Source == source && s.ProjectRule < projectRule {
-			stale[s.Key] = append(stale[s.Key], s)
+		s := &l.Sessions[i]
+		switch {
+		case s.Source != source:
+		default:
+			if s.ProjectRule < projectRule {
+				stale[s.Key] = append(stale[s.Key], s)
+			}
+			if l.needsBackfill(s) {
+				lacking[s.Key] = append(lacking[s.Key], s)
+			}
 		}
 	}
-	if len(stale) == 0 {
+	if len(stale) == 0 && len(lacking) == 0 {
 		return false
 	}
 	db, err := openRO(path)
@@ -517,10 +538,14 @@ func (l *PerfLedger) reattributeDB(path, source string, sessions func(db *sql.DB
 	if err != nil {
 		return false
 	}
+	changed := false
 	for _, r := range rows {
 		key := fileKey(source + ":" + r.id)
 		for _, s := range stale[key] {
 			l.attribute(s, key, source, r.cwd, r.np, s.GrantEpoch)
+		}
+		for _, s := range lacking[key] {
+			changed = l.backfillSession(s, sessionHint{cwd: r.cwd, np: r.np, title: r.title()}) || changed
 		}
 	}
 	for key, ss := range stale {
@@ -530,5 +555,5 @@ func (l *PerfLedger) reattributeDB(path, source string, sessions func(db *sql.DB
 			}
 		}
 	}
-	return true
+	return changed || len(stale) > 0
 }

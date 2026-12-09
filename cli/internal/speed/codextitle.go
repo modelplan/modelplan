@@ -63,6 +63,7 @@ func codexStateDBs() []string {
 type codexThreadLabels struct {
 	name  string // the actual thread name, also used for the project attribution guard
 	title string // display title, which may fall back to the first message
+	cwd   string // the thread's working folder, "" when the store has none
 }
 
 const maxCodexTitleInput = 1024
@@ -88,6 +89,12 @@ func (l *PerfLedger) codexLabels(thread string) codexThreadLabels {
 				labels.name, labels.title = n.String, n.String
 			}
 		}
+		if hasColumns(db, "threads", "id", "cwd") {
+			var c sql.NullString
+			if db.QueryRow(`SELECT cwd FROM threads WHERE id = ?`, thread).Scan(&c) == nil {
+				labels.cwd = strings.TrimSpace(c.String)
+			}
+		}
 		if l.titles && labels.name == "" && hasColumns(db, "threads", "id", "title") {
 			var n sql.NullString
 			if db.QueryRow(`SELECT substr(title, 1, ?) FROM threads WHERE id = ?`, maxCodexTitleInput, thread).Scan(&n) == nil {
@@ -95,10 +102,87 @@ func (l *PerfLedger) codexLabels(thread string) codexThreadLabels {
 			}
 		}
 		db.Close()
-		if labels.title != "" {
+		if labels.title != "" || labels.cwd != "" {
 			break
 		}
 	}
 	l.codexNames[thread] = labels
 	return labels
+}
+
+// codexHint is codexLabels as a hint for a session of the thread.
+func (l *PerfLedger) codexHint(thread string) sessionHint {
+	x := l.codexLabels(thread)
+	return sessionHint{cwd: x.cwd, np: nativeProject{Thread: thread, Title: x.name}, title: x.title}
+}
+
+// backfillCodexThread fills the recorded sessions of one rollout from its thread, found by the id in the file name.
+func (l *PerfLedger) backfillCodexThread(key, thread string) bool {
+	changed := false
+	var h *sessionHint
+	for i := range l.Sessions {
+		s := &l.Sessions[i]
+		if s.Source != "codex" || s.Key != key || !l.needsBackfill(s) {
+			continue
+		}
+		if h == nil {
+			x := l.codexHint(thread)
+			h = &x
+		}
+		changed = l.backfillSession(s, *h) || changed
+	}
+	return changed
+}
+
+// codexHintsByRollout reads every thread of the state databases once, keyed as a session of its rollout is (the file
+// key of rollout_path). It reaches sessions whose rollout is no longer among the recent ones, and does not depend on
+// the id in the file name. Titles are read only while project labels are on. A database without the columns is skipped.
+func (l *PerfLedger) codexHintsByRollout() map[string]sessionHint {
+	out := map[string]sessionHint{}
+	for _, path := range codexStateDBs() {
+		db, err := openRO(path)
+		if err != nil {
+			continue
+		}
+		if hasColumns(db, "threads", "id", "rollout_path") {
+			name, title, cwd := "''", "''", "''"
+			if hasColumns(db, "threads", "name") {
+				name = "COALESCE(name, '')"
+			}
+			if l.titles && hasColumns(db, "threads", "title") {
+				title = "COALESCE(substr(title, 1, " + itoa64(maxCodexTitleInput) + "), '')"
+			}
+			if hasColumns(db, "threads", "cwd") {
+				cwd = "COALESCE(cwd, '')"
+			}
+			if rows, err := db.Query("SELECT id, COALESCE(rollout_path, ''), " + name + ", " + title + ", " + cwd + " FROM threads"); err == nil {
+				for rows.Next() {
+					var id, rp, n, t, c string
+					if rows.Scan(&id, &rp, &n, &t, &c) != nil || rp == "" {
+						continue
+					}
+					key := fileKey(rp)
+					if _, done := out[key]; done {
+						continue // the newest database first
+					}
+					h := sessionHint{cwd: strings.TrimSpace(c), np: nativeProject{Thread: strings.ToLower(id), Title: n}, title: n}
+					if strings.TrimSpace(n) == "" {
+						h.title = cleanTitle(t)
+					}
+					out[key] = h
+				}
+				rows.Close()
+			}
+		}
+		db.Close()
+	}
+	return out
+}
+
+// backfillCodex fills the Codex sessions that lack a title or a project from the state databases.
+func (l *PerfLedger) backfillCodex() bool {
+	if !l.anyNeedsBackfill("codex") {
+		return false
+	}
+	return l.backfillByKey("codex", l.codexHintsByRollout())
 }

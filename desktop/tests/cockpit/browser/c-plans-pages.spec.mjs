@@ -129,7 +129,7 @@ test('CKP-MFD-65 a used model outside the ten-model field is still listed and se
 test('CKP-MFD-67 ten projects give ten rows',async({page})=>{
  const data=withHistory();
  data.history.projects.recent7d=Array.from({length:10},(_,i)=>({ref:'p'+i,label:'proj'+i,model:'gpt-6.1-sol',effort:'high',observedOutputTokens:10,share:.1}));
- await open(page,data);await page.locator('[data-mfd="page:where"]').click();
+ await open(page,data);await page.locator('[data-mfd="page:where"]').click();await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.mfd-page .wd-h')).toHaveText('7d · 10 projects');await expect(page.locator('.mfd-page .wd')).toHaveCount(10);
 });
 
@@ -202,15 +202,26 @@ for(const [kind,wide] of [
 
 test('CKP-MFD-67 / D667 the Breakdown page has Projects | Sessions and no second range key; project rows carry their share as a bar',async({page})=>{
  await open(page,withHistory());await page.locator('[data-mfd="page:where"]').click();
- expect(await page.locator('.ok[data-opt="where"] b').allTextContents()).toEqual(['Projects','Sessions']);
+ expect(await page.locator('.ok[data-opt="where"] b').allTextContents()).toEqual(['Projects','Sessions']);await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);await expect(page.locator('.mfd-ok .ok:not(.off)')).toHaveCount(1);
  await expect(page.locator('.mfd-page .wd-h')).toHaveText('7d · 2 projects');
  expect(await page.locator('.mfd-page .wd').evaluateAll(r=>r.map(x=>x.dataset.p+'%'))).toEqual(['90%','10%']);
  await expect(page.locator('.mfd-page .wd .wd-s').first()).toHaveText('90%');
 });
 
+// b11-owner-15: the page first paints on Sessions (the Projects choice is one click away).
+test('b11-owner-15 the Breakdown page first paints with Sessions on and Projects off',async({page})=>{
+ await open(page,withHistory());await page.locator('[data-mfd="page:where"]').click();
+ await expect(page.locator('.ok[data-opt="where"] b[data-choice="time"]')).toHaveClass(/\bon\b/);
+ await expect(page.locator('.ok[data-opt="where"] b[data-choice="proj"]')).not.toHaveClass(/\bon\b/);
+ await expect(page.locator('.mfd-page .wd-list')).toHaveCount(0);
+});
+
 test('CKP-MFD-67 the Sessions view titles its count; an empty period says so',async({page})=>{
  await open(page,withHistory(false));await page.locator('[data-mfd="page:where"]').click();
+ // The default is Sessions; switch to Projects (empty here), then back.
+ await expect(page.locator('.ok[data-opt="where"] b[data-choice="time"]')).toHaveClass(/\bon\b/);
+ await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.mfd-page .mp-empty')).toHaveText('No sessions in this period');
  await page.locator('.ok[data-opt="where"] b[data-choice="time"]').click();
  await expect(page.locator('.mfd-page .wd-h')).toHaveText('7d · 1 session');
@@ -226,7 +237,7 @@ test('CKP-MFD-68 the Models and Breakdown lists scroll inside the page, so a sho
  await open(page,withHistory());
  await page.locator('[data-mfd="page:tune"]').click();
  expect(await page.locator('.mfd-page .md-list').evaluate(e=>getComputedStyle(e).overflowY)).toBe('auto');
- await page.locator('[data-mfd="page:where"]').click();
+ await page.locator('[data-mfd="page:where"]').click();await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  expect(await page.locator('.mfd-page .wd-list').evaluate(e=>getComputedStyle(e).overflowY)).toBe('auto');
 });
 
