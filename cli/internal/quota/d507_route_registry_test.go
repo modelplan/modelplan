@@ -3,6 +3,7 @@ package quota
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 // D507 step 2: routes.registry.json is the one authority per native reader route. These tests are its
@@ -44,7 +46,8 @@ type registryRoute struct {
 		Command string   `json:"command"`
 		Cases   []string `json:"cases"`
 	} `json:"replay,omitempty"`
-	Reuse *struct {
+	Activity *registryActivity `json:"activity,omitempty"`
+	Reuse    *struct {
 		Verdict string `json:"verdict"`
 		Runtime string `json:"runtime"`
 		IO      string `json:"io"`
@@ -71,6 +74,19 @@ type registryCustom struct {
 	Gap       string `json:"gap"`
 	Reason    string `json:"reason"`
 	Ours      string `json:"ours"`
+}
+
+// registryActivity declares a route's live activity signal (D521): which tool's signal, its kind,
+// the reference it ports, and either our gate and parser with the end-to-end replay that runs from
+// the route's own reading to the row the widget and cockpit project, or why it is not read yet.
+type registryActivity struct {
+	Tool        string            `json:"tool"`
+	Signal      string            `json:"signal"`
+	Implemented bool              `json:"implemented"`
+	Authority   registryReference `json:"authority"`
+	Ours        []registryFile    `json:"ours,omitempty"`
+	Replay      string            `json:"replay,omitempty"`
+	Missing     string            `json:"missing,omitempty"`
 }
 
 type registryDeviation struct {
@@ -345,6 +361,67 @@ func TestD507ReplayShapeMatcherRejectsDrift(t *testing.T) {
 		replayShapeMatch("doc", shape, v, clock, &errs)
 		if len(errs) == 0 {
 			t.Errorf("drift accepted: %s", bad)
+		}
+	}
+}
+
+// D521 / b11-owner-4: every migrated route (pilot or local) declares its activity signal here, the
+// one registry, so a route with no activity path fails this check. An implemented signal names the
+// same tool, kind and reference file as speed.ActivitySignals, our gate and parser, and a replay
+// subtest for exactly this route; one not read yet says why.
+func TestD507EveryRouteDeclaresItsActivity(t *testing.T) {
+	reg := loadRouteRegistry(t)
+	var source strings.Builder
+	tests, _ := filepath.Glob("*_test.go")
+	for _, f := range tests {
+		b, _ := os.ReadFile(f)
+		source.Write(b)
+	}
+	for _, r := range reg.Routes {
+		if r.Status != "pilot" && r.Status != "local" {
+			continue
+		}
+		where := r.ID + " activity"
+		a := r.Activity
+		if a == nil {
+			t.Errorf("%s: route declares no activity signal (D521)", r.ID)
+			continue
+		}
+		var signal *speed.ActivitySignal
+		for i := range speed.ActivitySignals {
+			if speed.ActivitySignals[i].Tool == a.Tool {
+				signal = &speed.ActivitySignals[i]
+			}
+		}
+		if signal == nil || signal.Kind != a.Signal || signal.Implemented != a.Implemented {
+			t.Errorf("%s: %s/%s implemented=%v does not match speed.ActivitySignals %+v", where, a.Tool, a.Signal, a.Implemented, signal)
+			continue
+		}
+		checkRegistryReference(t, where+" authority", a.Authority)
+		cited := false
+		for _, f := range a.Authority.Files {
+			m := registryLines.FindStringSubmatch(f.Lines)
+			from, to := atoiOr(m[1]), atoiOr(m[1])
+			if m[3] != "" {
+				to = atoiOr(m[3])
+			}
+			for line := from; line <= to; line++ {
+				cited = cited || signal.Reference == fmt.Sprintf("%s@%s %s:%d", a.Authority.App, a.Authority.Commit[:7], f.Path, line)
+			}
+		}
+		if !cited {
+			t.Errorf("%s: authority does not cover the declared reference %q", where, signal.Reference)
+		}
+		if !a.Implemented {
+			if a.Missing == "" || a.Replay != "" || len(a.Ours) != 0 {
+				t.Errorf("%s: a signal not read yet says why and names no code or replay", where)
+			}
+			continue
+		}
+		checkRegistryFiles(t, where+" ours", a.Ours, true)
+		test, sub, _ := strings.Cut(a.Replay, "/")
+		if sub != r.ID || !strings.Contains(source.String(), "func "+test+"(t *testing.T)") || !strings.Contains(source.String(), strconv.Quote(r.ID)) {
+			t.Errorf("%s: replay %q is not a subtest of this package for this route", where, a.Replay)
 		}
 	}
 }

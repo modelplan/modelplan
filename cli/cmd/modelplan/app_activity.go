@@ -15,7 +15,9 @@ import (
 )
 
 // This observer lives in the existing app-server, not in the UI or an extra child. It runs every
-// two seconds, so it opens session logs and ModelPlan's own cache only, never a credential file.
+// two seconds, so it opens session logs and ModelPlan's own cache, never a credential file, and
+// for ZCode its CLI config.json, of which only the main model's endpoint is decoded
+// (quota.ZCodeStorefront).
 func appActivity(cache string) func(context.Context, consent.Admission, logindex.Ticket, time.Time) []rows.ActivityInput {
 	return appActivityClock(cache, time.Now, nil)
 }
@@ -50,13 +52,11 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		if allowed(consent.ScopeCodexLocalHistory, "codex") {
 			codex = quota.CodexHome()
 		}
-		// ZCode's ledger has no account. Its one configured key does, and that reading also proves
-		// ZCode points at Z.ai, so nothing needs to open ZCode's own settings here.
-		if allowed(consent.ScopeZaiLocalHistory, "zai") {
-			if zcodeRef = quota.ZCodeSubscription(cache, a, now); zcodeRef != "" {
-				zcode = filepath.Join(home, ".zcode")
-			}
-		}
+		// ZCode's ledger has no account (b11-owner-4; Pulse@fd98328 AgentActivity.swift:888-920).
+		// Its log is opened only after ZCode's local-history consent, a verified reading of the
+		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
+		// Z.ai or BigModel endpoint for ZCode's main model; every ZCode turn binds to that account.
+		zcode, zcodeRef = quota.ZCodeActivity(cache, a, now)
 		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
 		bindings := []speed.ActivityBinding{}
 		if len(logs) > 0 {

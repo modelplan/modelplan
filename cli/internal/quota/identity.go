@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -302,25 +303,85 @@ func CodexSubscription(cache string, now time.Time) string {
 	return s.ref
 }
 
+// zcodeLoginBasis is the identity basis of ZCode's QR-code sign-in (D632).
+const zcodeLoginBasis = "zcode-login:zai"
+
 // ZCodeSubscription returns the recorded reference only while the same provider
 // file and consent scope are current. It reads metadata and sanitized cache only.
+// On ZCode's QR-code sign-in (D632) it is the sign-in's local reference while that
+// route is the one production selects and the sign-in is still the good reading's.
 func ZCodeSubscription(cache string, admission consent.Admission, now time.Time) string {
 	if IdentityOff() {
 		return ""
 	}
 	home, _ := os.UserHomeDir()
-	g, ok := defaultZCodeGrant(home, admission.State(), admission.Mode(), false)
-	if !ok || !g.StillValid() {
+	state, mode := admission.State(), admission.Mode()
+	g, ok := defaultZCodeGrant(home, state, mode, false)
+	// The provider-file key route is selected unless its file was classified keyless (G3-158, the
+	// same rule as applyZCodeLogin); then the sign-in is. A selected key route never falls back.
+	if ok && !(ZCodeLoginPresent(home) && zcodeProviderCachedKeyless(cache, ZCodeProviderConfig(home))) {
+		if !g.StillValid() {
+			return ""
+		}
+		s := loadZaiConfigState(cache)
+		generation := readerGenerationID(g.Generation)
+		if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
+			!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
+			(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) {
+			return ""
+		}
+		return s.Good.SubscriptionRef
+	}
+	return zcodeSignInSubscription(cache, home, admission, now)
+}
+
+// zcodeSignInSubscription (D632; review PRIV-2, ACT-1): the sign-in's reference while production
+// would select the sign-in route (applyZCodeLogin), its scope and Keychain choice are allowed, the
+// sign-in files are present, and the account they name now (the projection's stamp for exactly the
+// current file metadata; nothing is opened here) is the account the good reading was filed under.
+func zcodeSignInSubscription(cache, home string, admission consent.Admission, now time.Time) string {
+	scope := consent.ScopeZaiAccountUsageSavedLogin
+	state, mode := admission.State(), admission.Mode()
+	if mode != consent.Automatic || nativeOff() || !state.AllowsScope(scope, mode) || admission.CleanupPending(scope) ||
+		state.ScopeKeychainStatus(scope, mode) != "allowed" || !ZCodeLoginPresent(home) {
 		return ""
 	}
+	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, cache))) {
+		return ""
+	}
+	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(cache, "zai")) {
+		return ""
+	}
+	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))
+	if stamp == "" || strings.HasPrefix(stamp, zcodeUnresolved) {
+		return ""
+	}
+	fence := state.Fence()
+	generation := readerGenerationID(fence.StoreEpoch + ":" + strconv.FormatUint(state.Revoked[scope], 10) + ":zcode-login:" + stamp)
 	s := loadZaiConfigState(cache)
-	generation := readerGenerationID(g.Generation)
-	if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
-		!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
-		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) {
+	if s.Good == nil || s.Good.SubscriptionRef == "" || s.GoodGeneration != generation || s.LoginGeneration != generation ||
+		!state.CaptureAllowed(s.Good.Admission, scope) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
+		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) ||
+		subscriptionBasisOf(cache, s.Good.SubscriptionRef) != zcodeLoginBasis {
 		return ""
 	}
 	return s.Good.SubscriptionRef
+}
+
+// subscriptionBasisOf names the identity basis a reference was made under, "" when it is not known.
+func subscriptionBasisOf(cache, ref string) string {
+	b, status := readBounded(subscriptionsPath(cache), 256<<10)
+	var m subscriptionMap
+	if ref == "" || status != "" || json.Unmarshal(b, &m) != nil || m.SchemaVersion != 1 {
+		return ""
+	}
+	for _, item := range m.Refs {
+		if item.Ref == ref {
+			return item.Basis
+		}
+	}
+	return ""
 }
 
 func ClaudeSubscription(cache string) string {

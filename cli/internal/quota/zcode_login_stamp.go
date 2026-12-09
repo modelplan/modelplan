@@ -60,6 +60,20 @@ func zcodeLoginStamp(cache, dir string) string {
 // grant (or its Keychain choice) was withdrawn after the caller captured it. Nothing was opened.
 const zcodeStampWithdrawn = "withdrawn"
 
+// zcodeMemoStamp is the account stamp the projection last computed for exactly the sign-in files'
+// current metadata, or "" when it has not looked at them yet. It opens no sign-in file (D632
+// activity binding).
+func zcodeMemoStamp(cache, dir string) string {
+	m, ok := zcodeStampMemo.Load(cache + "\x00" + dir)
+	if !ok {
+		return ""
+	}
+	if last := m.(zcodeStampMemoEntry); last.meta == zcodeLoginMeta(dir) {
+		return last.stamp
+	}
+	return ""
+}
+
 // zcodeLoginStampSeal also returns the keyed seal: the stored values as they are, which a read in
 // flight checks to know that nothing it opened was replaced meanwhile.
 //

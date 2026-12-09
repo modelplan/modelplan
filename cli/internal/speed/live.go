@@ -29,6 +29,11 @@ const LiveRateWindow = time.Minute
 const maxLive = 64
 const liveTail = 256 << 10
 
+// zcodeTail is the activity tail of ZCode's shared lifecycle log (Pulse@fd98328
+// AgentActivity.swift:141-144): heartbeats and memory samples flood it, so a verbose turn's
+// lifecycle records can sit far behind the newest 256 KiB (b11-owner-4).
+const zcodeTail = 2 << 20
+
 // LiveLog names a local log to inspect. Paths never leave the parser or its hashed cursor key.
 type LiveLog struct {
 	Path, Source string

@@ -3,17 +3,24 @@
 
 The existing app-server owns one 2-second, non-overlapping observer. The UI does
 not acquire a second log reader. Discovery reuses `ActiveLogs`' bounded regular
-file walk (no symlinks, at most 64 recent files); each read is at most 256 KiB.
+file walk (no symlinks, at most 64 recent files); each read is at most 256 KiB,
+2 MiB for ZCode's heartbeat-flooded log (Pulse@fd98328 AgentActivity.swift:141-144).
 An unchanged URL/mtime/size caches only reduced verdicts. Every scan evaluates
 deadlines again, including on cache hits. Model waits expire at 90 seconds and
 tool waits at 300 seconds from the decisive record timestamp. A tail with no
 recognized event uses a separately marked 30-second write-time fallback.
 
 Claude and Codex use their existing history roots. ZCode uses `cli/log` JSONL
-lifecycle events (`turn.started`, `turn.completed`, `turn.failed`) and turn IDs,
-so completing one overlapping turn cannot finish another. No ZCode settings file is
-opened here: ZCode is watched only when ModelPlan's cache holds a successful reading
-of its configured Coding Plan key, and its activity binds to that key's account.
+lifecycle events (`turn.started`, `turn.completed`, `turn.failed`) and turn IDs
+(a session id is optional, as in Pulse), so completing one overlapping turn cannot
+finish another. ZCode's log is opened only through `quota.ZCodeActivity` (b11-owner-4,
+Pulse@fd98328 AgentActivity.swift:904-920), in this order: the user allows ZCode's local
+history; the ZCode route production selects, the provider-file key or the QR-code sign-in
+(D632), holds a verified current reading of the account it names now (ModelPlan's cache and
+file metadata only); and the provider of ZCode's main model in `~/.zcode/cli/config.json`
+names a Z.ai or BigModel endpoint. Of that file only `model.main` and that provider's
+`options.baseURL` are decoded; an unchanged file is not read again. Every ZCode turn, and
+every new ZCode session in the performance ledger (b11-owner-7), binds to that account.
 All raw buffers are transient, never logged or placed in the verdict cache.
 The only content inspection is fixed Claude prefix comparisons: the interruption marker and the
 local slash-command markers (`<local-command-caveat>`, `<local-command-stdout>`,
@@ -39,8 +46,8 @@ The app-server records both itself every 30 seconds, so no plugin hook is needed
 a brand-new session can take up to that long to light. `refs[source]` is not session provenance:
 the legacy fallback now disappears when multiple different accounts share a
 source, and the new observer excludes that fallback entirely. Missing or
-conflicting session bindings remain unbound. The ZCode DB observer records no
-subscription reference, so ZCode binds through its one configured key instead. No
+conflicting session bindings remain unbound. ZCode binds through the account of its
+selected route instead (`quota.ZCodeActivity`). No
 provider-wide animation is substituted.
 
 Rows carry optional per-account activity with session/account references,

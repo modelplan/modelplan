@@ -363,12 +363,16 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 	if err != nil || !os.SameFile(fi, opened) {
 		return nil, os.ErrInvalid
 	}
-	offset := max(int64(0), fi.Size()-liveTail)
+	tail := int64(liveTail)
+	if log.Source == "zcode" {
+		tail = zcodeTail
+	}
+	offset := max(int64(0), fi.Size()-tail)
 	if _, err = f.Seek(offset, io.SeekStart); err != nil {
 		return nil, err
 	}
 	idlework.Open()
-	b, err := io.ReadAll(io.LimitReader(f, liveTail))
+	b, err := io.ReadAll(io.LimitReader(f, tail))
 	idlework.Read(len(b))
 	if err != nil {
 		return nil, err
@@ -426,7 +430,9 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 		}
 		key := fileKey(log.Path)
 		if log.Source == "zcode" {
-			if l.Session == "" || l.Turn == "" {
+			// Pulse@fd98328 AgentActivity.swift:497: a turn id is all a lifecycle record needs. A
+			// record without a session id still settles or opens its own turn (b11-owner-4).
+			if l.Turn == "" {
 				continue
 			}
 			turn := l.Session + "\x00" + l.Turn
@@ -434,8 +440,13 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 				continue
 			}
 			seen[turn] = true
-			// Match the existing DB ledger's session correlation, not the shared log file.
-			key = fileKey("zcode:" + l.Session)
+			// Match the existing DB ledger's session correlation, not the shared log file. A
+			// sessionless turn is its own unit; it binds through the ZCode account, not a session.
+			if l.Session != "" {
+				key = fileKey("zcode:" + l.Session)
+			} else {
+				key = fileKey("zcode-turn:" + l.Turn)
+			}
 		}
 		v := SessionActivity{TurnActivity: turnActivity(phase, at), Source: log.Source, SessionKey: key}
 		if !now.Before(v.ExpiresAt) {
