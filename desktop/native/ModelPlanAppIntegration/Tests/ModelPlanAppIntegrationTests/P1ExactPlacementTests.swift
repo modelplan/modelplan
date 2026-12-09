@@ -866,7 +866,7 @@ extension P1ExactPlacementTests {
 
     /// G3-32: a ring shows the vendor's checked mark; without one, its initials fit the face.
     /// Build 7 showed "ini" (Gemini) and "k B" clipped by the ring: the whole name was drawn
-    /// into the 0.27 x D glyph box.
+    /// into the 0.27 x D glyph box (0.37 x D since D660).
     func testG332NoRingLabelIsClippedForAnyKnownVendor() async throws {
         let marked: Set<String> = ["openai", "claude", "cursor", "copilot", "kimi", "opencode", "deepseek", "gemini", "grok", "x", "qwen", "kiro",
             "minimax", "xiaomi", "antigravity", "amp", "droid", "zai", "zhipu"]

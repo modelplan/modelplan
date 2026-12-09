@@ -99,16 +99,49 @@ final class T2SkinValueTests: XCTestCase {
         XCTAssertLessThan(dim.g, white.g * 0.7, "-- reads dimmer than a live number")
     }
 
-    /// DOCK-3.1-15 (upright readouts) is in T2GeometryTests; DOCK-3.2-12: the ring's vendor mark is 0.27 D wide
-    /// (owner D47), square and centred on the ring, at S, M and L.
-    func testVendorGlyphIsPointTwoSevenOfDiameter() throws {
+    /// DOCK-3.1-15 (upright readouts) is in T2GeometryTests; DOCK-3.2-12: the ring's vendor mark box is 0.37 D wide
+    /// (owner D660, the study prototype's 45% x 82% face box; supersedes D47's 0.27 D), square and centred on the ring,
+    /// at S, M and L.
+    func testD660VendorGlyphIsPointThreeSevenOfDiameter() throws {
         for diameter in [CGFloat(36), 44, 52] {
             let station = try skin(diameter).station
-            XCTAssertEqual(station.glyphRect.width, 0.27 * diameter, accuracy: 1e-6, "D\(diameter)")
-            XCTAssertEqual(station.glyphRect.height, 0.27 * diameter, accuracy: 1e-6, "D\(diameter)")
+            XCTAssertEqual(station.glyphRect.width, 0.37 * diameter, accuracy: 1e-6, "D\(diameter)")
+            XCTAssertEqual(station.glyphRect.height, 0.37 * diameter, accuracy: 1e-6, "D\(diameter)")
             XCTAssertEqual(station.glyphRect.midX, station.centre.x, accuracy: 1e-6)
             XCTAssertEqual(station.glyphRect.midY, station.centre.y, accuracy: 1e-6)
         }
+    }
+
+    /// D660: the larger mark never touches the progress rings (nor their notch ticks, which sit on the ring band), the
+    /// flame throat or the alert/reserve badge. The box's corner is its farthest point from the centre, so a minimum gap
+    /// from the corner to each ring radius holds for any mark inside the box. S, M and L, with and without percentages.
+    func testD660VendorGlyphKeepsAGapFromRingsTicksAndBadge() throws {
+        for diameter in [CGFloat(36), 44, 52] {
+            for percentages in [true, false] {
+                let geometry = try T2Geometry.make(subscriptions: [.init(id: "member-a")], input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26), diameter: diameter))
+                let station = try XCTUnwrap(T2DockSkin.make(geometry: geometry, rows: [], showsPercentages: percentages).stations.first)
+                let unit = diameter / 52, label = "D\(diameter) percentages \(percentages)"
+                let corner = station.glyphRect.width * 2.0.squareRoot() / 2
+                let innerRingEdge = station.inner.radius - station.inner.width / 2
+                XCTAssertGreaterThanOrEqual(innerRingEdge - corner, 3 * unit - 1e-6, "\(label): gap to the inner ring is \((innerRingEdge - corner) / unit) units")
+                XCTAssertGreaterThanOrEqual(station.caseInnerRadius - corner, 3 * unit - 1e-6, "\(label): gap to the ring window is \((station.caseInnerRadius - corner) / unit) units")
+                let outerRingEdge = station.outer.radius - station.outer.width / 2
+                XCTAssertGreaterThanOrEqual(outerRingEdge - corner, 3 * unit - 1e-6, label)
+                let throat = try XCTUnwrap(station.radialOverlay).radius
+                XCTAssertLessThanOrEqual(throat, station.caseInnerRadius, "\(label): the throat stays inside the ring window")
+                // The badge: rectangle distance between the mark box and the event dot box.
+                let dx = max(station.eventRect.minX - station.glyphRect.maxX, station.glyphRect.minX - station.eventRect.maxX, 0)
+                let dy = max(station.eventRect.minY - station.glyphRect.maxY, station.glyphRect.minY - station.eventRect.maxY, 0)
+                XCTAssertGreaterThanOrEqual((dx * dx + dy * dy).squareRoot(), 2 * unit - 1e-6, "\(label): gap to the badge")
+            }
+        }
+    }
+
+    /// D660a: every vendor mark is drawn at an optical scale in (0, 1], so its width and height never exceed the box.
+    func testD660aEveryVendorMarkOpticalScaleStaysInsideTheBox() {
+        XCTAssertFalse(DockMarkOpticalScale.factors.isEmpty)
+        for (id, factor) in DockMarkOpticalScale.factors { XCTAssertTrue(factor > 0 && factor <= 1, id) }
+        XCTAssertEqual(DockMarkOpticalScale.factor("logo-unknown"), 1)
     }
 
     /// DOCK-3.1.1-11: the logo-to-flame keep-out. The throat (the radial overlay's radius) clears the mark's

@@ -7,6 +7,9 @@ import ModelPlanDock
 /// Translates the accepted geometry and checked resource names into the generic
 /// renderer's data-only skin. All coordinates remain in study space.
 public enum T2DockSkin {
+    /// D660 (supersedes D47's 0.27): the vendor mark's box is 0.37 of the dial diameter, as in the study prototype
+    /// (prototype-rocket.css: 45% x 82% of the face). Marks are further balanced by `DockMarkOpticalScale` (D660a).
+    public static let glyphBoxFraction: CGFloat = 0.37
     public static func make(geometry g: T2Geometry, rows: [DockInstrumentReading], showsPercentages: Bool, zaiMarkEnabled: Bool = false) throws -> DockInstrumentSkin {
         let d = g.input.diameter, unit = d / 52
         let bounds = g.outline.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
@@ -34,10 +37,11 @@ public enum T2DockSkin {
         let clockRadius = (52.0/2 + 2.2) * unit
         let clockDots = max(24, Int((2 * CGFloat.pi * (52.0/2 + 2.2) / 4.8).rounded()))
         // nozzle-art.js: openThroat(52), then zoom as a unit with the nozzle.
-        let glyphCorner = 27.0 * sqrt(2.0) / 2.0
+        // D660 (supersedes D47's 0.27 D): the logo box is 0.37 D, so its corner sets the throat; the throat stays inside the dual-window case.
+        let glyphCorner = glyphBoxFraction * 100.0 * sqrt(2.0) / 2.0
         let outlineAndGap = (1.25 + 3.0) * 100.0 / 52.0
         let sourceThroatRadius = (glyphCorner + outlineAndGap) * 52.0 / 100.0
-        let throatRadius = CGFloat(sourceThroatRadius) * unit
+        let throatRadius = min(CGFloat(sourceThroatRadius) * unit, max(0, dualWindowRadius - 0.4 * unit))
         let throatAlphas = (0...64).map { index -> Double in
             let position = Double(index) / 64
             let weight = pow(1 - position * position, 2)
@@ -50,7 +54,7 @@ public enum T2DockSkin {
                 "centre": [station.centre.x, station.centre.y], "diameter": d,
                 "logicalPoints": Int(d), "readout": rect(box(station.readoutCentre, 56*unit, 16*unit)),
                 "eventRect": rect(box(showsPercentages && !station.isOverflow ? CGPoint(x:station.readoutCentre.x+22*unit,y:station.readoutCentre.y) : CGPoint(x:station.centre.x+d*0.25,y:station.centre.y-d*0.433013), 12*unit, 12*unit)),
-                "glyphRect": rect(box(station.centre, d*0.27, d*0.27)), "layers": layers, "glyphs": logos,
+                "glyphRect": rect(box(station.centre, d*glyphBoxFraction, d*glyphBoxFraction)), "layers": layers, "glyphs": logos,
                 "outer": ["radius":outerRadius,"width":outerWidth,"minimumVisibleFraction":minimumArc,"opacity":1.0,"trackOpacity":1.0],
                 "inner": ["radius":innerRadius,"width":innerWidth,"minimumVisibleFraction":1.0/60,"opacity":0.85,"trackOpacity":0.65],
                 "clock": ["radius":clockRadius,"dotRadius":0.65*unit,"backWidth":1.5*unit,"positions":clockDots,"pixelSnap":true], // D167: 1x dots snap to device pixels; palette "clock" is white 80% (cockpit --time-dot-on), ≥3.5:1 on the 55% backing over any wallpaper

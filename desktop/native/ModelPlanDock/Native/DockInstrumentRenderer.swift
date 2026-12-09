@@ -138,7 +138,9 @@ public struct DockNozzlePose: Equatable, Sendable {
         func ink(_ name:String) throws -> CGColor {guard let v=skin.palette[name],v.valid else{throw DockArtworkError.invalidManifest};return v.cg}
         func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false) throws {
             guard rect.minX.isFinite,rect.minY.isFinite,rect.width>0,rect.height>0,rect.width<=4096,rect.height<=4096 else{throw DockArtworkError.invalidManifest}
-            let size=Int(ceil(max(rect.width,rect.height)*CGFloat(scale)))
+            // D660a: a vendor mark is drawn at its optical scale (equal ink area across makers), centred in its box.
+            let optical:CGFloat=fitVisibleGlyph ? DockMarkOpticalScale.factor(resource) : 1
+            let size=Int(ceil(max(rect.width,rect.height)*optical*CGFloat(scale)))
             var image: CGImage
             do { image = try fitVisibleGlyph ? resources.fittedGlyph(resource,targetPixelSize:max(1,size)) : resources.image(resource,maximumPixelSize:max(1,size),preserveSourcePixels:preserveSourcePixels) }
             catch DockArtworkError.missingResource {
@@ -151,7 +153,7 @@ public struct DockNozzlePose: Equatable, Sendable {
             let drawSize: CGSize
             if isVector || fitVisibleGlyph {
                 guard fitVisibleGlyph || max(image.width,image.height) >= size else { throw DockArtworkError.corruptResource(resource) }
-                let fit = min(rect.width / CGFloat(image.width), rect.height / CGFloat(image.height))
+                let fit = min(rect.width * optical / CGFloat(image.width), rect.height * optical / CGFloat(image.height))
                 drawSize = CGSize(width:CGFloat(image.width)*fit,height:CGFloat(image.height)*fit)
             } else {
                 guard image.width>=Int(ceil(rect.width*CGFloat(scale))),image.height>=Int(ceil(rect.height*CGFloat(scale))) else{throw DockArtworkError.corruptResource(resource)}

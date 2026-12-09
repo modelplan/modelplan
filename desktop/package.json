@@ -12,18 +12,20 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@modelplan/public-reader": "file:../reader",
     "@tauri-apps/api": "2.12.1",
     "@tauri-apps/plugin-http": "2.8.0",
     "@tauri-apps/plugin-notification": "2.5.1",
     "@tauri-apps/plugin-opener": "2.7.0",
     "@tauri-apps/plugin-store": "2.5.0",
-    "zod": "4.6.5",
-    "@modelplan/public-reader": "file:../reader"
+    "zod": "4.6.5"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@tauri-apps/cli": "2.12.1",
     "@types/node": "24.9.1",
     "esbuild": "0.28.1",
+    "pngjs": "7.0.0",
     "typescript": "7.0.2"
   },
   "engines": {
