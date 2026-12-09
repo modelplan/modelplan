@@ -1392,6 +1392,7 @@
       "order": [
         "antigravity.hub",
         "antigravity.language_server",
+        "antigravity.agy_cli",
         "antigravity.local_history"
       ],
       "fallbackOn": [
@@ -1409,11 +1410,13 @@
       "ours": {
         "path": "cli/internal/quota/antigravity_state.go",
         "symbol": "collectAntigravity",
-        "covers": "the running app's hub descriptor (2.34) or its language server; no agy CLI, OAuth or offline store"
+        "covers": "the running app's hub descriptor (2.34) or its language server; the standalone agy CLI only when no language server produced figures (D563/D628/D634); no OAuth or offline store"
       },
       "guards": [
         "TestD507RouteReplays",
-        "TestAntigravityNativeFailureGenerationAndLegacyRecovery"
+        "TestAntigravityNativeFailureGenerationAndLegacyRecovery",
+        "TestAgyReadingKeepsRuntimeRouteAndAddsSourceDetail",
+        "TestAgyIsNotLaunchedOffline"
       ],
       "authority": {
         "app": "Token Monitor",
@@ -1426,6 +1429,12 @@
             "symbol": "fetchAntigravityLimits",
             "lines": "162-297",
             "bodyHash": "sha256:2e03f3d00e89cd5582b73beb27696552032f2209408ddb7a7189e33d1a980cbd"
+          },
+          {
+            "path": "src/shared/providers/antigravity/cliQuota.js",
+            "symbol": "readAntigravityCliQuota",
+            "lines": "70-88",
+            "bodyHash": "sha256:5809890ec8324efc3f1c30925cdb705d57771685b2018023e0742be0c5f0d5fe"
           }
         ]
       },
@@ -1461,9 +1470,14 @@
       ],
       "deviations": [
         {
-          "behaviour": "no standalone agy CLI fallback yet (Token Monitor default, Pulse and CodexBar fallback)",
-          "reason": "allowed only after verified language servers yield no figures, agy >= 1.5.22; not built yet",
+          "behaviour": "the agy CLI is asked after the language servers, not first (Token Monitor default order), and only when they produced no figures",
+          "reason": "the running app is the verified source; agy is the fallback (Pulse and CodexBar order)",
           "decision": "D563"
+        },
+        {
+          "behaviour": "agy is never launched offline, below 1.1.11, or when the do-nothing open/xdg-open stubs cannot be written; consent is re-admitted before every launch",
+          "reason": "no browser or network side effects from a quota read",
+          "decision": "D628"
         },
         {
           "behaviour": "no OAuth-file or offline-store strategy (CodexBar)",
