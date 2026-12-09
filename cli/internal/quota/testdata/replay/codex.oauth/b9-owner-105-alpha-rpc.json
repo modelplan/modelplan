@@ -1,0 +1,256 @@
+{
+  "schema": "modelplan-replay-case/1",
+  "id": "b9-owner-105-alpha-rpc",
+  "route": "codex.oauth",
+  "report": "b9-owner-105 (owner 2026-12-04 13:35Z, build 7): valid Codex sign-in, the Codex app's 0.171.0-alpha.13.2 app-server answers every account/rateLimits/read with an error, the newest session log is 15 h old; the Codex row kept showing the old values",
+  "clock": "2026-12-04T13:35:00Z",
+  "capture": {
+    "format": "modelplan doctor shapes (#914), codex tool: the auth source keeps key names and value types only (never a token), the sessions source keeps the rate_limits structure with times as offsets from the clock. No owner capture was taken for b9-owner-105 (diagnostics were still being collected); the shapes follow the doctor-shapes allow-list for the codex tool and CodexBar a26ca57b5's wham/usage tests.",
+    "manifest": {
+      "schema": "modelplan-shape-manifest/1",
+      "tool": "codex",
+      "files": [
+        {
+          "source": "auth",
+          "output": "codex/auth.json",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "tokens",
+              "kind": "struct"
+            },
+            {
+              "name": "access_token",
+              "kind": "struct"
+            },
+            {
+              "name": "refresh_token",
+              "kind": "struct"
+            },
+            {
+              "name": "id_token",
+              "kind": "struct"
+            },
+            {
+              "name": "account_id",
+              "kind": "struct"
+            },
+            {
+              "name": "last_refresh",
+              "kind": "time"
+            },
+            {
+              "name": "OPENAI_API_KEY",
+              "kind": "struct"
+            }
+          ]
+        },
+        {
+          "source": "sessions",
+          "output": "codex/sessions.jsonl",
+          "records": 1,
+          "keptFields": [
+            {
+              "name": "payload",
+              "kind": "struct"
+            },
+            {
+              "name": "rate_limits",
+              "kind": "struct"
+            },
+            {
+              "name": "primary",
+              "kind": "struct"
+            },
+            {
+              "name": "secondary",
+              "kind": "struct"
+            },
+            {
+              "name": "used_percent",
+              "kind": "struct"
+            },
+            {
+              "name": "window_minutes",
+              "kind": "struct"
+            },
+            {
+              "name": "resets_at",
+              "kind": "time"
+            },
+            {
+              "name": "plan_type",
+              "kind": "enum"
+            }
+          ]
+        }
+      ]
+    },
+    "shapes": {
+      "auth": {
+        "OPENAI_API_KEY": null,
+        "tokens": {
+          "access_token": "<string>",
+          "refresh_token": "<string>",
+          "id_token": "<string>",
+          "account_id": "<string>"
+        },
+        "last_refresh": "-3600s"
+      },
+      "sessions": {
+        "timestamp": "-54000s",
+        "type": "event_msg",
+        "payload": {
+          "type": "token_count",
+          "rate_limits": {
+            "plan_type": "pro",
+            "primary": {
+              "used_percent": 61,
+              "window_minutes": 300,
+              "resets_at": "-43200s"
+            },
+            "secondary": {
+              "used_percent": 38,
+              "window_minutes": 10080,
+              "resets_at": "345600s"
+            }
+          }
+        }
+      }
+    }
+  },
+  "synthetic": {
+    "note": "auth.json signed in (token valid for 10 days); app-server initialize works, the rate-limit read fails with a JSON-RPC internal error (rpc_error); one session log 15 h old reporting 61% / 38%",
+    "files": {
+      "auth": {
+        "OPENAI_API_KEY": null,
+        "tokens": {
+          "access_token": "<jwt exp=240h>",
+          "refresh_token": "refresh-sig-REPLAY-TOKEN-CANARY",
+          "id_token": "<jwt email>",
+          "account_id": "acct-canary-id"
+        },
+        "last_refresh": "2026-12-04T12:35:00Z"
+      },
+      "sessions": {
+        "timestamp": "2026-12-03T22:35:00Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "token_count",
+          "rate_limits": {
+            "limit_id": "codex",
+            "plan_type": "pro",
+            "primary": {
+              "used_percent": 61,
+              "window_minutes": 300,
+              "resets_at": 1796348100
+            },
+            "secondary": {
+              "used_percent": 38,
+              "window_minutes": 10080,
+              "resets_at": 1796736900
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "wham/usage": {
+        "user_id": "user-canary-id",
+        "account_id": "acct-canary-id",
+        "email": "someone@example.com",
+        "plan_type": "pro",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 22,
+            "limit_window_seconds": 18000,
+            "reset_after_seconds": 9000,
+            "reset_at": 1796400300
+          },
+          "secondary_window": {
+            "used_percent": 43,
+            "limit_window_seconds": 604800,
+            "reset_after_seconds": 345600,
+            "reset_at": 1796736900
+          }
+        }
+      }
+    },
+    "appServer": {
+      "version": "0.171.0-alpha.13.2",
+      "initialize": "{\"id\":1,\"result\":{\"userAgent\":\"codex_cli_rs/0.171.0-alpha.13.2\"}}",
+      "rateLimits": "{\"id\":2,\"error\":{\"code\":-32603,\"message\":\"internal error\"}}"
+    }
+  },
+  "steps": [
+    {
+      "id": "scheduled-read",
+      "do": "refresh",
+      "status": 200,
+      "at": "0m",
+      "note": "the scheduled read after the owner opened the app"
+    }
+  ],
+  "expect": [
+    {
+      "id": "read-by-saved-signin",
+      "step": "scheduled-read",
+      "check": "route",
+      "want": {
+        "route": "oauth"
+      },
+      "why": "main asks only codex app-server, and the app's 0.171.0-alpha.13.2 CLI fails every rate-limit read; #1493 reads the saved sign-in first (CodexBar resolveStrategies)"
+    },
+    {
+      "id": "row-current",
+      "step": "scheduled-read",
+      "check": "account_shown",
+      "want": {
+        "valueState": [
+          "current"
+        ]
+      },
+      "why": "main asks only codex app-server, and the app's 0.171.0-alpha.13.2 CLI fails every rate-limit read; #1493 reads the saved sign-in first (CodexBar resolveStrategies)"
+    },
+    {
+      "id": "row-read-now-not-15h-ago",
+      "step": "scheduled-read",
+      "check": "observed_at_step",
+      "why": "with the runtime failing, the row falls back to the 15 h old session log"
+    },
+    {
+      "id": "one-usage-request",
+      "step": "scheduled-read",
+      "check": "requests",
+      "want": {
+        "total": 1
+      },
+      "why": "main never asks chatgpt.com"
+    },
+    {
+      "id": "broken-runtime-not-asked",
+      "step": "scheduled-read",
+      "check": "runtime_reads",
+      "want": {
+        "total": 0
+      },
+      "why": "main asks the broken app-server for rate limits on every read"
+    },
+    {
+      "id": "no-token-on-screen-or-disk",
+      "check": "no_text",
+      "want": {
+        "texts": [
+          "sig-REPLAY-TOKEN-CANARY",
+          "refresh-sig",
+          "acct-canary-id",
+          "user-canary-id",
+          "someone@example.com"
+        ]
+      },
+      "step": "scheduled-read"
+    }
+  ]
+}
