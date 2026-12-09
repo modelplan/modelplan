@@ -815,8 +815,9 @@ class WorkflowShape(unittest.TestCase):
             self.assertNotRegex(line, r'\[@\]', line)
 
     def test_package_kind_flags_reach_every_command_for_both_inputs(self):
-        """macrevb-1594-1 + R1393-6: replay the four step bodies with stubbed commands for every owner_test x updater
-        combination (bash 3.2 safe: no arrays); --update-feed-url reaches sign and notarize only with the updater."""
+        """macrevb-1594-1 + ruling 1393: replay the four step bodies with stubbed commands for every owner_test x updater
+        combination (bash 3.2 safe: no arrays); --update-feed-url reaches sign and notarize only for a release package
+        with the updater (an owner test package with the updater is follow-up R1393-6b)."""
         import subprocess
         bodies = []
         for job in ('build', 'sign'):
@@ -843,7 +844,8 @@ class WorkflowShape(unittest.TestCase):
                 else:
                     self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))
                 if 'developer_id.py' in call:
-                    self.assertEqual('--update-feed-url https://updates.modelplan.ai/macos/appcast.xml' in call, updater == 'true', (head, updater, call))
+                    self.assertEqual('--update-feed-url https://updates.modelplan.ai/macos/appcast.xml' in call,
+                                     updater == 'true' and owner == 'false', (head, owner, updater, call))
                     self.assertNotIn('--update-feed-url  ', call)
 
     def test_ad_hoc_ci_path_stays_secret_free(self):

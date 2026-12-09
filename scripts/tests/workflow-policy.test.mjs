@@ -1633,16 +1633,14 @@ test("D617: owner-test signing runs only through the main-only macos-release sig
   assert.ok(workflowProblems("on: workflow_dispatch\njobs:\n  owner:\n    environment: macos-release\n    runs-on: macos-latest\n", ".github/workflows/owner-test-sign.yml").length > 0);
 });
 
-test("SOL-1393-12: the unsigned build-to-sign handoff is a one-day artifact named for its package kind", () => {
+test("Ruling 1393: an owner test run carries no updater and never reaches the feed (R1393-6b is a follow-up)", () => {
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
-  const name = "${{ inputs.owner_test && 'modelplan-macos-owner-test-unsigned' || 'modelplan-macos-release-unsigned' }}";
-  const upload = real.split("\n      - uses: actions/upload-artifact@").slice(1).map((s) => s.split("\n      - ")[0]).find((s) => s.includes("ModelPlan-arm64-unsigned.zip"));
-  assert.ok(upload, "the unsigned handoff upload");
-  assert.ok(upload.includes("          name: " + name + "\n"), upload);
-  assert.match(upload, /\n {10}retention-days: 1\n/);
-  const download = real.split("\n      - uses: actions/download-artifact@").slice(1).map((s) => s.split("\n      - ")[0]).find((s) => /\/unsigned$/m.test(s));
-  assert.ok(download && download.includes("          name: " + name + "\n"), download);
-  // Release artifacts keep their names and retention.
-  assert.match(real, /name: modelplan-macos-developer-id\n[^]*?retention-days: 14\n/);
-  assert.match(real, /name: modelplan-macos-update-signed\n[^]*?retention-days: 30\n/);
+  assert.match(real, /\n {10}MODELPLAN_SPARKLE: \$\{\{ inputs\.updater && !inputs\.owner_test && '1' \|\| '0' \}\}\n/);
+  const feedFlags = real.match(/^ {10}feed=;.*$/gm) ?? [];
+  assert.equal(feedFlags.length, 2, "sign and notarize");
+  for (const line of feedFlags) assert.ok(line.includes('[ "$OWNER_TEST" != true ]'), line);
+  assert.match(real, /\n  feed:\n[^]*?\n    if: \$\{\{[^\n]*&& inputs\.updater && !inputs\.owner_test \}\}\n/);
+  // The unsigned build-to-sign handoff is unchanged from main (D617): one artifact, kept one day.
+  const upload = real.split("\n      - uses: actions/upload-artifact@").slice(1).map((x) => x.split("\n      - ")[0]).find((x) => x.includes("ModelPlan-arm64-unsigned.zip"));
+  assert.ok(upload && upload.includes("          name: modelplan-macos-release-unsigned\n") && /\n {10}retention-days: 1(\n|$)/.test(upload), upload);
 });
