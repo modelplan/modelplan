@@ -1,0 +1,1 @@
+The cockpit's third quota row is always headed 额外 / Extra (each cell names its own window, so a single MCP column no longer renames the row), a model card without a public price no longer prints its token count a second time, and the effort line drops or shortens its tag instead of clipping the ★ ("未报 ★Med", "★High").

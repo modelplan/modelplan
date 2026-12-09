@@ -85,9 +85,9 @@ const readBasis=(col,c)=>[c.runOutMin!=null?t('eng.hcEstimate'):'',col.ageMin!=n
 const qtxt=(l,n)=>`<em class="qtxt ql${n}${l.cls?' '+l.cls:''}" data-full="${esc(l.full)}" data-short="${esc(l.short)}">${esc(l.full)}</em>`;
 function cell(col,c,row,m,ui,fresh,lead){
   const different=c.extra||c.period!==m.rowPeriods[row], tag=different?periodTag(c):'';
-  // C33: the name is drawn only under the 额外 heading (each cell names its own window); a named heading says it once.
-  const mixed=otherHeading(m)===t('eng.extra');
-  const named=c.extra?(mixed?{wide:extraName(c),narrow:extraShort(c)}:null):different?{wide:tag,narrow:tag}:null;
+  // D667 (b11-owner-21): the third row's heading is always 额外 / Extra, so an extra cell always names its own window
+  // (the heading used to turn into "MCP" when only one window kind was present, and back into 额外 when a second appeared).
+  const named=c.extra?{wide:extraName(c),narrow:extraShort(c)}:different?{wide:tag,narrow:tag}:null;
   const [l1,l2]=lines(col,c,m,row,lead,named);
   const title_=t('eng.hcWindowTitle',{s:col.short,w:c.all&&c.all.length>1?t('eng.extra'):hoverTag(c)});
   const facts=c.all&&c.all.length>1?c.all.map(x=>title(col,x,ui).split(' · ').slice(1).join(' · ')):factsOf(col,c,ui);
@@ -180,13 +180,9 @@ function column(col,m,ui,changed){
 // §7.1 key: full name · plan · alias · updated, and the news line during the clock.
 const keyFacts=col=>[col.plan?t('eng.hcKeyPlan',{p:col.plan}):'',col.alias&&col.alias!==col.short?t('eng.hcKeyAlias',{a:col.alias}):'',col.updated||'',col.news?t(col.news==='confirmed'?'eng.newsConfirmed':'eng.newsAnnounced'):''].filter(Boolean);
 const key=col=>`<button class="ek bd-r${col.on?' on':''}${col.off?' off':''}" data-sub="${esc(col.id)}" data-col="${esc(col.id)}" data-mat="part" aria-pressed="${col.on}" ${hcAttrs('key:'+col.id,col.name,keyFacts(col))}><span class="ek-identity"><img class="lamp" src="assets/brands/${esc(col.logo)}" alt=""><span class="ek-name" data-full="${esc(col.short)}" data-short="${esc(col.alias||col.short)}" title="${esc(col.name)}">${esc(col.short)}</span></span><i class="bl" style="--v:${esc(col.colour)}"></i><span class="ki">${col.key}</span>${col.news?`<i class="ek-news ${col.news==='confirmed'?'solid':'hollow'}" data-news="${esc(col.newsMarks||'')}" role="img" aria-label="${esc(t(col.news==='confirmed'?'eng.newsConfirmed':'eng.newsAnnounced'))}"></i>`:''}</button>`;
-// D417: the third row's heading names what its cells are when every column agrees (MCP, Opus, ...); mixed columns
-// carry their own names in the cells and the heading says only that these are extra windows, never a bare "Other".
-export function otherHeading(m) {
-  const names = new Set(), cells = (m.cols || []).map(c => c && c.cells && c.cells.other).filter(Boolean);
-  for (const c of cells) names.add(c.extra && c.named && c.name && [...c.name].length <= 6 && !c.more ? c.name : '');
-  return names.size === 1 && cells.length && [...names][0] ? [...names][0] : t('eng.extra');
-}
+// D667 (b11-owner-21, supersedes D417's per-page heading): the third row's heading is one fixed word, 额外 / Extra (eng.extra),
+// on every page and with every set of columns; each cell carries its own window name (MCP, Opus, Fable, ...). A heading that
+// changed with the columns on screen read as two different rows in two screenshots of the same cockpit.
 function pageDescription(l,m) { return t('rev49.page',{p:l.page+1,names:(l.accounts||[]).map(a=>a.name+(a.status?' · '+t(a.status==='red'?'eng.lvLow':'eng.lvMid'):'')).join(', '),scope:t(m.scoped?'rev49.pageSub':'rev49.pageAll')}); }
 
 // D612 (supersedes D376's "◀ 1/2 ▶" and D611's seam light): the hull-edge page key. One narrow key on the hull beside the strip
@@ -241,7 +237,7 @@ export function engineView(m,{changed=new Set(),lang='zh-CN',now=Date.now()}={})
  const empty=Array.from({length:n-m.cols.length},(_,i)=>emptyColumn(m,m.cols.length+i,addLabel,i===0&&m.page===m.pages-1)).join('');
  const emptyKeys=Array.from({length:n-m.cols.length},()=>emptyKey(addLabel)).join('');
  const basis=`<i class="lb-basis" data-basis="${m.used?'used':'left'}">${t(m.used?'eng.headUsed':'eng.head')}</i>`;
- const labels=m.empty?'':m.rows.map((r,i)=>`<span class="lb lb-${r}">${t(r==='other'?otherHeading(m):LABEL[m.rowPeriods[r]]||'eng.other')}${i===0?basis:''}</span>`).join('')+`<span class="lb lb-t" aria-label="${esc(t((m.range||'today')==='today'?'eng.todayBasis':'eng.rangeBasis'))}">${t('eng.range'+cap(m.range||'today'))}</span>`+(m.reserve?`<span class="lb lb-r" tabindex="0" aria-label="${esc(t('eng.reserveHint'))}" data-tip="${esc(t('eng.reserveHint'))}">${t('eng.reserve')}</span>`:'');
+ const labels=m.empty?'':m.rows.map((r,i)=>`<span class="lb lb-${r}">${t(r==='other'?'eng.extra':LABEL[m.rowPeriods[r]]||'eng.other')}${i===0?basis:''}</span>`).join('')+`<span class="lb lb-t" aria-label="${esc(t((m.range||'today')==='today'?'eng.todayBasis':'eng.rangeBasis'))}">${t('eng.range'+cap(m.range||'today'))}</span>`+(m.reserve?`<span class="lb lb-r" tabindex="0" aria-label="${esc(t('eng.reserveHint'))}" data-tip="${esc(t('eng.reserveHint'))}">${t('eng.reserve')}</span>`:'');
  const pg=pager(m);
  const keys=`<div class="eng-krow">${pg.marker}${pg.before}<button class="ek ek-all${m.scoped?'':' on'}" data-all data-mat="part" aria-pressed="${!m.scoped}" aria-label="${t('eng.allAria')}"><span>${t('eng.all')}</span><i class="bl" aria-hidden="true"></i></button><div class="eng-keys" style="--n:${n}">${m.cols.map(key).join('')}${emptyKeys}</div>${pg.after}</div>`;
  return `${keys}<div class="eng-lcd cls-${m.cls}${m.rich?' few-rich':''}${m.reserve?' has-res':''}" data-mat="well" style="--n:${n};--rows:${rowsTemplate(m)}">${m.empty?`<p class="ec-empty">${t('eng.empty')}</p>`:`<div class="eng-labels">${labels}</div><div class="eng-cols">${m.cols.map(col=>column(col,m,ui,changed)).join('')}${empty}</div>`}</div>`;

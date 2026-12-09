@@ -121,6 +121,7 @@ test('D405 the card token count is clearly larger and brighter than the card\'s 
  expect(await receive(send('load',{appearance,shell}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:fixture.data}))).toBe(true);
+ for(const x of fixture.publication.faders)x.use.cost=64;// D667: an unpriced card's small line holds the share alone; the larger-than-share check needs the priced layout (cost, then share)
  await renderVisualDeck(page,fixture,'en');
  const sol=channels(page).nth(0);
  const [tok,pct,eff]=await Promise.all(['.cd-use .cd-tok','.cd-use .cd-pct','.cd-eff'].map(s=>sol.locator(s).evaluate(e=>{const s=getComputedStyle(e);return {size:parseFloat(s.fontSize),weight:Number(s.fontWeight),colour:s.color};})));

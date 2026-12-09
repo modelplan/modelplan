@@ -70,10 +70,10 @@ for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','读数
   assert.equal(cellsOf(view([noReset],lang))[0].value,'--','no reset time: lapses after 24 h');
  });
 
-test('C33: a cell names its extra window only under the 额外 heading; narrow moves the name to line 1 or the hover',()=>{
+test('C33 / D667: an extra cell always names its own window (the heading is a fixed 额外); narrow moves the name to line 1 or the hover',()=>{
  const mcp=(id,more={})=>account(id,[win('5h',90,60)],{extras:[{...win('month',100,21540),name:'MCP',named:true,period:'month',...more}]});
  const same=cellsOf(view([mcp('a'),mcp('b')],'zh-CN')).filter(c=>c.row==='other');
- assert.ok(same.every(c=>!c.l1.includes('MCP')),'the heading names it once');
+ assert.ok(same.every(c=>c.l1.includes('MCP')),'D667: the heading is always 额外, so the cell names MCP even when every column agrees');
  const mixed=[mcp('a'),account('b',[win('5h',90,60)],{extras:[{...win('week',64,3000),name:'Opus',named:true,period:'week'}]})];
  const wide=cellsOf(view(mixed,'zh-CN')).filter(c=>c.row==='other');
  assert.equal(wide[0].l1,'MCP 14d23h 后重置');assert.match(wide[0].html,/MCP · 每月额度/);

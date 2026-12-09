@@ -23,20 +23,20 @@ test('D405 the scale is two gap columns, each with every effort name, Low to Max
  assert.doesNotMatch(html,/sc-lcd/,'no empty LCD placeholder in the scale');
 });
 
-test('D405 the token count keeps its share on the line only while both fit the larger type',()=>{
+test('D405 / D667 the token count keeps its share on the line only while both fit the larger type (a priced card; unpriced cards: see d667)',()=>{
  setLanguage('en');
- for(const [tokens,share,want] of [[212e6,.17,['212M','17%']],[1e3,1,['1k','100%']],[480e6,.81,['480M','81%']],[125e6,1,['125M']],[1000e9,1,['1000B']],[12.5e6,.05,['12.5M','5%']],[12.5e6,.45,['12.5M']]]){
-  const c=channel(fader({use:{tokens,share}}));
+ for(const [tokens,share,want] of [[212e6,.17,['≈$64','17%']],[1e3,1,['$64','100%']],[480e6,.81,['≈$64','81%']],[125e6,1,['$64','100%']],[1000e9,1,['$64','100%']],[12.5e6,.05,['≈$64','5%']],[12.5e6,.45,['≈$64','45%']]]){
+  const c=channel(fader({use:{tokens,share,cost:64}}));
   assert.deepEqual(c.card.use,want,`${tokens} ${share}`);
   // The share stays in the accessible name and on the bar.
   assert.match(stripAria(c),new RegExp(String(Math.round(share*100))+'%'));assert.equal(c.card.bar,share);
  }
 });
 
-test('D405 the token count is its own element on the card, the share beside it',()=>{
+test('D405 / D667 the small line is its own element on the card, the share beside it',()=>{
  setLanguage('en');
- const html=lcdView(channel(fader({use:{tokens:212e6,share:.17}})));
- assert.match(html,/<span class="cd-use"><b class="cd-tok">212M<\/b> <span class="cd-pct">17%<\/span><\/span>/);
+ const html=lcdView(channel(fader({use:{tokens:212e6,share:.17,cost:64}})));
+ assert.match(html,/<span class="cd-use"><b class="cd-tok">≈\$64<\/b> <span class="cd-pct">17%<\/span><\/span>/);
  const solo=lcdView(channel(fader({use:{tokens:1000e9,share:1}})));
- assert.match(solo,/<span class="cd-use"><b class="cd-tok">1000B<\/b><\/span>/);
+ assert.match(solo,/<span class="cd-use"><b class="cd-tok share">100%<\/b><\/span>/,'D667: unpriced, the large figure is the tokens; the small line is the share only');
 });
