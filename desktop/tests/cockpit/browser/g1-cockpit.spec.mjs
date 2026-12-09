@@ -55,11 +55,11 @@ test('CKP-STRIP-04 ALERT stays English while its accessible label localizes',asy
 test('CKP-STRIP-07 Option opens and dismisses the help map without a help key',async({page})=>{
  const {send,receive}=await open(page);const map=page.locator('#help-map'),detach=page.locator('[data-detach]');
  await expect(page.locator('[data-help],button[aria-label="Help"]')).toHaveCount(0);const before=await detach.boundingBox();
- await page.keyboard.down('Alt');await expect(map).toBeVisible();await expect(map.locator('[data-target="[data-detach]"]')).toContainText('Detach');
+ await page.keyboard.down('Alt');await expect(map).toBeVisible();await expect(map.locator('[data-target="[data-detach]"]')).toContainText('Float as window');
  const otherLabels=()=>map.locator('.an:not([data-target="[data-detach]"])').evaluateAll(nodes=>nodes.map(n=>({target:n.dataset.target,x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
  const labelsBefore=await otherLabels();expect(await detach.boundingBox()).toEqual(before);await page.keyboard.up('Alt');await expect(map).toBeHidden();
  expect(await receive(send('shell',{...shell,attached:false}))).toBe(true);
- await page.keyboard.down('Alt');await expect(map.locator('[data-target="[data-detach]"]')).toContainText('Put back');expect(await otherLabels()).toEqual(labelsBefore);await page.keyboard.up('Alt');await expect(map).toBeHidden();
+ await page.keyboard.down('Alt');await expect(map.locator('[data-target="[data-detach]"]')).toContainText('Attach to menu bar');expect(await otherLabels()).toEqual(labelsBefore);await page.keyboard.up('Alt');await expect(map).toBeHidden();
 });
 
 test('G3-55 right-click on the cockpit raises no browser context menu',async({page})=>{
@@ -158,15 +158,15 @@ test('CKP-ENG-09 reserve uses reported reset counts and credits, not a public co
 test('D88 attached shows the detach key and detached shows put back in the same strip slot',async({page})=>{
  const {send,receive}=await open(page);const key=page.locator('.ck-head [data-detach]');
  const slots=async()=>Promise.all(['[data-settings]','[data-detach]','[data-close]'].map(s=>page.locator('.ck-head '+s).boundingBox()));
- await expect(key).toBeVisible();await expect(key).toHaveAttribute('aria-label','Detach');await expect(key).toHaveAttribute('aria-pressed','false');
+ await expect(key).toBeVisible();await expect(key).toHaveAttribute('aria-label','Float as window');await expect(key).toHaveAttribute('aria-pressed','false');
  const attached=await slots();expect(attached[1].x).toBeGreaterThan(attached[0].x);expect(attached[2].x-attached[1].x).toBeCloseTo(attached[1].x-attached[0].x,0);
  await key.click();expect(await page.evaluate(()=>window.__g1Messages.filter(m=>m.type==='action').at(-1)?.action)).toBe('detach');
  expect(await receive(send('shell',{...shell,attached:false}))).toBe(true);
- await expect(key).toBeVisible();await expect(key).toHaveAttribute('aria-label','Put back');await expect(key).toHaveAttribute('aria-pressed','true');
+ await expect(key).toBeVisible();await expect(key).toHaveAttribute('aria-label','Attach to menu bar');await expect(key).toHaveAttribute('aria-pressed','true');
  expect((await slots()).map(r=>r.x)).toEqual(attached.map(r=>r.x));
  await key.click();expect(await page.evaluate(()=>window.__g1Messages.filter(m=>m.type==='action').at(-1)?.action)).toBe('putBack');
- expect(await receive(send('shell',{...shell,attached:true}))).toBe(true);await expect(key).toHaveAttribute('aria-label','Detach');
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(key).toHaveAttribute('aria-label','分离');
+ expect(await receive(send('shell',{...shell,attached:true}))).toBe(true);await expect(key).toHaveAttribute('aria-label','Float as window');
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(key).toHaveAttribute('aria-label','独立窗口');
 });
 
 test('CKP-SHELL-03 gear, detach and close share a strip key geometry and order',async({page})=>{
@@ -260,11 +260,11 @@ test('CKP-ENG-11 alert washes a whole column without warning marks and missing c
  await expect(table.locator('svg,img,canvas,[class*="hatch"],.warning-icon')).toHaveCount(0);expect(await table.innerText()).not.toMatch(/[▲!]/);
 });
 
-test('CKP-ENG-03 paged subscriptions keep empty bays blank and signal an off-page caution',async({page})=>{
+test('CKP-ENG-03 paged subscriptions keep empty bays blank (the last page offers one add slot) and signal an off-page caution',async({page})=>{
  const data=visualFixture().data;data.details=null;for(const row of data.projection.rows)for(const w of row.accounts[0].windows)w.remainingPercent=75;
  for(let i=data.projection.rows.length;i<7;i++){const row=structuredClone(data.projection.rows[0]),ref=(i+1).toString(16).padStart(16,'0');row.id='synthetic-'+i;row.name={en:'Synthetic '+i,zh:'模拟 '+i};row.accounts[0].subscriptionRef=ref;row.accounts[0].accountLocator=ref;for(const w of row.accounts[0].windows)w.remainingPercent=i===6?20:75;data.projection.rows.push(row);data.subscriptions.push({subscriptionRef:ref,accounts:[{tool:row.id,account:structuredClone(row.accounts[0])}]});}
- await open(page,data);await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(6);await expect(page.locator(".eng-pk[data-bpage=\"1\"]")).toHaveClass(/\blv-red\b/);
- await page.locator('[data-bpage="1"]').click();await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);await expect(page.locator('.eng-keys .ek-bay')).toHaveCount(5);const bays=page.locator('.eng-cols .ec-bay');await expect(bays).toHaveCount(5);await expect(bays.locator('.qvalue,.qbar,.qtime')).toHaveCount(0);for(const bay of await bays.all())expect((await bay.innerText()).trim()).toBe('');
+ await open(page,data);await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(6);await expect(page.locator(".eng-pk[data-bpage=\"1\"]")).toHaveClass(/\balert\b/);
+ await page.locator('[data-bpage="1"]').click();await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);await expect(page.locator('.eng-keys .ek-bay')).toHaveCount(5);const bays=page.locator('.eng-cols .ec-bay');await expect(bays).toHaveCount(5);await expect(bays.locator('.qvalue,.qbar,.qtime')).toHaveCount(0);await expect(page.locator('.eng-cols .ec-add')).toHaveCount(1);/* D612: the last page offers the one add slot */for(const [i,bay] of (await bays.all()).entries())if(i>0)expect((await bay.innerText()).trim()).toBe('');
 });
 
 test('CKP-ENTRY-03 opens on usage with no comparison when publication is absent',async({page})=>{

@@ -45,7 +45,7 @@ public struct SettingsStructure: Equatable, Sendable {
     /// Confirmed task65 data table; this is not an artwork or native-window release.
     public static let task65 = SettingsStructure(provisional: [
         .init(id: "general", title: .init("General", "通用"), groups: [Settings65Homes.general]),
-        .init(id: "dock", title: .init("Quota Widget", "额度挂件"), groups: Settings65Homes.dock),
+        .init(id: "dock", title: .init("Quota Gauges", "额度仪表"), groups: Settings65Homes.dock),
         .init(id: "cockpit", title: .init("Cockpit", "驾驶舱"), groups: [Settings65Homes.cockpit]),
         .init(id: "appearance", title: .init("Appearance", "外观"), groups: [Settings65Homes.appearance]),
         .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [Settings65Homes.subscriptionOrder, Settings65Homes.subscriptions]),
@@ -59,7 +59,7 @@ public struct SettingsStructure: Equatable, Sendable {
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.
     /// Current content only, not a final page/visual freeze. Regrouping changes this input table alone.
     public static let provisional = SettingsStructure(provisional: [
-        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "main", keys: [.theme,.size,.motion,.transparency])]),
+        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "main", keys: [.skin,.theme,.size,.motion,.transparency])]),
         .init(id: "rings", title: .init("Rings and numbers", "圈和数字"), groups: [.init(id: "main", keys: [.percentageMode,.showPercentages,.percentagePin,.redBelow,.yellowBelow,.sliverAlert,.showAllModels])]),
         .init(id: "position", title: .init("Position and behavior", "位置和行为"), groups: [.init(id: "main", keys: [.showDock,.autoHide,.reveal,.magnification,.fullscreen,.captureHiding,.activeDisplay,.dockDisplay,.dockEdge,.dockPosition,.order])]),
         .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "main", keys: [.login,.automaticUpdates,.menuDisplay,.openShortcut,.dockShortcut,.language,.cockpitSize,.opening,.countdown,.resetHints,.loginSystemSettings])]),

@@ -73,11 +73,11 @@ test('CKP-STRIP-16 the strip shows the session total (input, cache and output), 
  await open(page,data);await expect(page.locator('.ck-tape .t-observed').first().locator('.t-tok')).toHaveText('3k');
 });
 
-test('G3-134 an unlisted but readable model shows its prettified name with a dim "Not listed" badge',async({page})=>{
+test('G3-134 an unlisted but readable model shows its prettified name with a dim "Unlisted" badge',async({page})=>{
  const data=stripData();Object.assign(data.details.sessions[1],{model:'unknown',modelDisplay:'Sol 6.2'});
  const {send,receive}=await open(page,data),line=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]');
- await expect(line.locator('.t-model')).toHaveText('Sol 6.2');await expect(line.locator('.t-model')).not.toHaveClass(/\bt-unknown\b/);await expect(line.locator('.t-badge')).toHaveText('Not listed');await expect(line.locator('.t-eff')).toHaveText('Med');
- expect(await line.getAttribute('aria-label')).toContain('Sol 6.2 Not listed Med');
+ await expect(line.locator('.t-model')).toHaveText('Sol 6.2');await expect(line.locator('.t-model')).not.toHaveClass(/\bt-unknown\b/);await expect(line.locator('.t-badge')).toHaveText('Unlisted');await expect(line.locator('.t-eff')).toHaveText('Med');
+ expect(await line.getAttribute('aria-label')).toContain('Sol 6.2 Unlisted Med');
  const [badge,name]=await Promise.all([line.locator('.t-badge'),line.locator('.t-model')].map(l=>l.evaluate(e=>getComputedStyle(e).color+'|'+getComputedStyle(e).opacity)));expect(badge).not.toBe(name);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(line.locator('.t-badge')).toHaveText('未收录');
  // A name the producer could not read at all stays the dim "Unknown model", with no badge.

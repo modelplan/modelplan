@@ -131,7 +131,24 @@ const (
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
 // that produced it stands. A saved-sign-in capture is stamped with its own scope and also needs the
 // runtime scope it extends; a revoke of either withdraws it. Others need the runtime scope.
-func codexCaptureAllowed(state consent.State, stamp *consent.CaptureStamp) bool {
+// PRIV-10: provenance alone is not enough for a saved-sign-in capture. The saved-sign-in scope must
+// also be admitted now, in the current mode: MODELPLAN_READERS=passive (or any mode that refuses a
+// credential scope) changes no persisted grant, so the watermarks above would still pass. A snapshot
+// that came through the saved sign-in (its stamp or its route) is withheld until it is admitted again.
+func codexCaptureAllowed(admission consent.Admission, snap *accountSnap) bool {
+	if snap == nil {
+		return true
+	}
+	stamp := snap.Admission
+	if snap.Route == "oauth" || stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+		if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
+			return false
+		}
+	}
+	return codexStampAllowed(admission.State(), stamp)
+}
+
+func codexStampAllowed(state consent.State, stamp *consent.CaptureStamp) bool {
 	if stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
 		runtime := *stamp
 		runtime.Scope = consent.ScopeCodexRuntimeUsage
@@ -148,9 +165,7 @@ func forgetCodexSavedLoginReading(cache string) error {
 	if s == nil {
 		return nil
 	}
-	own := func(x *accountSnap) bool {
-		return x != nil && (x.Route == "oauth" || x.Admission != nil && x.Admission.Scope == consent.ScopeCodexAccountUsageSavedLogin)
-	}
+	own := codexSavedLoginSnap
 	switch {
 	case own(s):
 		if err := os.Remove(accountPath(cache)); err != nil && !os.IsNotExist(err) {
@@ -161,6 +176,11 @@ func forgetCodexSavedLoginReading(cache string) error {
 		return save(cache, s)
 	}
 	return nil
+}
+
+// codexSavedLoginSnap: the reading came by the saved sign-in, under its scope.
+func codexSavedLoginSnap(x *accountSnap) bool {
+	return x != nil && (x.Route == "oauth" || x.Admission != nil && x.Admission.Scope == consent.ScopeCodexAccountUsageSavedLogin)
 }
 
 // codexModelsSource: the snapshot that holds the last model list, the failed snapshot itself
@@ -476,7 +496,7 @@ func CodexRuntimeAvailable(cache string, admission consent.Admission, now time.T
 		return false
 	}
 	s := loadAccount(cache)
-	if s == nil || s.Status != "ok" || s.ObservedAt.After(now) || now.Sub(s.ObservedAt) >= staleAfter || !codexCaptureAllowed(admission.State(), s.Admission) {
+	if s == nil || s.Status != "ok" || s.ObservedAt.After(now) || now.Sub(s.ObservedAt) >= staleAfter || !codexCaptureAllowed(admission, s) {
 		return false
 	}
 	for _, window := range s.Windows {
@@ -842,16 +862,20 @@ type rlWindow struct {
 }
 
 type rlSnapshot struct {
-	LimitID   *string   `json:"limitId"`
-	LimitName *string   `json:"limitName"`
-	Primary   *rlWindow `json:"primary"`
-	Secondary *rlWindow `json:"secondary"`
-	PlanType  *string   `json:"planType"`
-	Credits   *struct {
-		HasCredits bool            `json:"hasCredits"`
-		Unlimited  bool            `json:"unlimited"`
-		Balance    json.RawMessage `json:"balance"`
-	} `json:"credits"`
+	LimitID   *string    `json:"limitId"`
+	LimitName *string    `json:"limitName"`
+	Primary   *rlWindow  `json:"primary"`
+	Secondary *rlWindow  `json:"secondary"`
+	PlanType  *string    `json:"planType"`
+	Credits   *rlCredits `json:"credits"`
+}
+
+// rlCredits is a snapshot's usage-credit wallet; the flag is camelCase on the app-server and snake_case on wham/usage.
+type rlCredits struct {
+	HasCredits bool            `json:"hasCredits"`
+	HasSnake   bool            `json:"has_credits"`
+	Unlimited  bool            `json:"unlimited"`
+	Balance    json.RawMessage `json:"balance"`
 }
 
 type rlResponse struct {
@@ -1110,6 +1134,12 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// Token Monitor@e154726c: the wallet is account-wide, so the main codex bucket's reading wins over whichever
+	// extra bucket sorts first.
+	if main := snaps["codex"]; main != nil && main.Credits != nil {
+		c := main.Credits
+		s.Usage, s.UsageRead = creditsFrom(c.HasCredits || c.HasSnake, c.Unlimited, c.Balance, now), true
+	}
 	for _, k := range keys {
 		x := snaps[k]
 		if x == nil {
@@ -1127,7 +1157,7 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 			s.Plan = clip(*x.PlanType)
 		}
 		if c := x.Credits; c != nil && !s.UsageRead {
-			s.Usage, s.UsageRead = creditsFrom(c.HasCredits, c.Unlimited, c.Balance, now), true
+			s.Usage, s.UsageRead = creditsFrom(c.HasCredits || c.HasSnake, c.Unlimited, c.Balance, now), true
 		}
 		for _, w := range []*rlWindow{x.Primary, x.Secondary} {
 			if w == nil || w.UsedPercent == nil || w.WindowDurationMins == nil || *w.WindowDurationMins <= 0 {
@@ -1234,7 +1264,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		return
 	}
 	s := loadAccount(cache)
-	if s != nil && !codexCaptureAllowed(admission.State(), s.Admission) {
+	if s != nil && !codexCaptureAllowed(admission, s) {
 		return
 	}
 	if s != nil && s.Status == toolcli.RuntimeMissing && now.Sub(s.ObservedAt) <= accountKeep && !s.ObservedAt.After(now) {
@@ -1245,7 +1275,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	var failed *accountSnap
 	if s != nil && s.Status != "ok" && s.Good != nil && !s.ObservedAt.After(now.Add(5*time.Minute)) &&
 		!s.Good.ObservedAt.After(now) && now.Sub(s.Good.ObservedAt) <= accountKeep &&
-		codexCaptureAllowed(admission.State(), s.Good.Admission) {
+		codexCaptureAllowed(admission, s.Good) {
 		failed, s = s, s.Good
 	}
 	// failureSource names the failed refresh; shown says whether the retained windows are the ones shown.
@@ -1355,7 +1385,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		if olderPlan {
 			break
 		}
-		w.Origin = "runtime"
+		w.Origin, w.savedLogin = "runtime", codexSavedLoginSnap(s)
 		found := false
 		for i := range a.Windows {
 			x := &a.Windows[i]
@@ -1522,11 +1552,7 @@ func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 	}
 	snap.PlanType = b.PlanType
 	if c := b.Credits; c != nil {
-		snap.Credits = &struct {
-			HasCredits bool            `json:"hasCredits"`
-			Unlimited  bool            `json:"unlimited"`
-			Balance    json.RawMessage `json:"balance"`
-		}{c.HasCredits, c.Unlimited, c.Balance}
+		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}
 	}
 	return snap
 }

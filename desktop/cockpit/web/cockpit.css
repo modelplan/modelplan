@@ -23,7 +23,7 @@
 @media(prefers-reduced-motion:reduce){#cockpit .activity.state-pulse{animation:none!important}}
 
 /* Adapt the existing MIT renderer port to the native window and its live controls. */
-#cockpit .ck-eng{display:block;overflow:hidden;pointer-events:auto}
+#cockpit .ck-eng{display:block;overflow:hidden;pointer-events:auto;position:relative;margin-inline:calc(-1 * var(--pad-x));padding-inline:var(--pad-x)}/* D612: the box reaches the hull faces so the page keys beside the strip are inside it */
 #cockpit .ck-deck{pointer-events:auto;padding-left:var(--bz);display:grid;grid-template-columns:var(--fad-w) minmax(0,1fr);column-gap:var(--gutter);align-items:stretch}
 #cockpit .dk-fad{display:grid!important;flex-direction:initial}
 /* D485 (owner 2026-11-28): the card bay is as tall as the big screen's top half. The lamp row is the tab row (same top, same --row-h);
@@ -865,3 +865,18 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 #cockpit .pk-seg .h{gap:2px;padding:0 1px;letter-spacing:.02em}
 #cockpit .pk-seg .sep{margin:0 2px}
 #cockpit .pk-seg .cur[data-short="false"]{padding:0 2px}
+
+/* D612: nozzle flames cross-fade on a page turn. The old page's bells fade out on a copy over the layer (0.14 s), the new ones fade in
+   after them (0.16 s); an empty bay is a dark bell either way. Reduced motion is one 0.15 s fade. The copy takes no pointer and no reader. */
+@keyframes bz-swap-out{from{opacity:1}to{opacity:0}}
+@keyframes bz-swap-in{from{opacity:0}to{opacity:1}}
+.ck-base.ck-base-out{z-index:2}
+.ck-base-out .bz,.ck-base-out .bz-empty{animation:bz-swap-out .14s linear 1 forwards}
+.ck-base:not(.ck-base-out)[data-swap] :is(.bz,.bz-empty){animation:bz-swap-in .16s linear .14s 1 backwards}
+html[data-reduce-motion="true"] .ck-base-out .bz,html[data-reduce-motion="true"] .ck-base-out .bz-empty{animation:bz-swap-out .15s linear 1 forwards}
+html[data-reduce-motion="true"] .ck-base:not(.ck-base-out)[data-swap] :is(.bz,.bz-empty){animation:bz-swap-in .15s linear 1 backwards}
+@media(prefers-reduced-motion:reduce){.ck-base-out .bz,.ck-base-out .bz-empty{animation:bz-swap-out .15s linear 1 forwards}.ck-base:not(.ck-base-out)[data-swap] :is(.bz,.bz-empty){animation:bz-swap-in .15s linear 1 backwards}}
+
+/* D532 option B: the update lamp sits on the gear's top-right corner, a solid info-blue dot that never blinks. It is not an alert (red) and not a reset dot (D466). */
+.ck-head [data-settings]{position:relative}
+.ck-head [data-settings][data-update]::after{content:"";position:absolute;right:-2px;top:-2px;width:8px;height:8px;border-radius:50%;background:var(--trial);box-shadow:0 0 0 1.5px var(--ck-key-ring,#15181d),0 0 4px color-mix(in srgb,var(--trial) 60%,transparent);pointer-events:none}

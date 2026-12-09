@@ -158,7 +158,7 @@ img.mg{object-fit:contain;background:none}
 .dk-mfd .fc-lead{stroke:color-mix(in srgb,var(--lcd-ink) 35%,transparent);stroke-width:.7}
 .dk-mfd .fc-m.old{stroke-dasharray:2 2}
 .dk-mfd .fc-front{fill:none;stroke:var(--gold);stroke-width:1.8;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--gold) 40%,transparent))}
-.dk-mfd .fc-star{fill:var(--gold)}.dk-mfd .fc-star.dim{fill:color-mix(in srgb,var(--gold) 33%,transparent)}
+.dk-mfd .fc-pt{fill:var(--gold);pointer-events:none}.dk-mfd .fc-pt.dim{fill:color-mix(in srgb,var(--gold) 33%,transparent)}.dk-mfd .fc-star{fill:var(--gold)}.dk-mfd .fc-star.dim{fill:color-mix(in srgb,var(--gold) 33%,transparent)}
 .dk-mfd .fc-cur{fill:var(--lcd-ink);stroke:var(--slot-deep);stroke-width:1}
 .dk-mfd .fc-try{fill:none;stroke:var(--blue);stroke-width:1.4}
 .dk-mfd .fc-l{font:10px var(--f-lcd);fill:color-mix(in srgb,var(--lcd-ink) 80%,transparent);paint-order:stroke;stroke:#05080f;stroke-width:3px;stroke-linejoin:round}.dk-mfd .fc-l.dim{fill:var(--lcd-muted)}.dk-mfd .fc-l.sel{font-weight:500;fill:var(--lcd-ink)}.dk-mfd .fc-l.old{font-style:italic}
@@ -194,6 +194,8 @@ img.mg{object-fit:contain;background:none}
 .er-r.base,.pg-compare.viewing .er-r.hot{display:flex}
 .pg-compare.viewing .er-r.base:not(.hot){display:none}
 .er-r.try .er-id{color:var(--trial)}
+.er-g{font-style:normal;color:var(--gold-lcd)}
+.dk-mfd .eg-cur.ref{fill:var(--gold-lcd)}.ev-cur.ref{color:var(--gold-lcd)}
 .er-vals{display:flex;align-items:baseline;gap:10px;min-width:0;overflow:hidden}
 .er-k{display:inline-flex;align-items:baseline;gap:4px}.er-k i{font:400 11px/20px var(--f-lcd);font-style:normal;color:var(--lcd-muted)}.er-k b{font:600 14px/20px var(--f-lcd)}
 .dk-mfd .er-lg{width:16px;height:8px;align-self:center;flex:none;overflow:visible}
@@ -343,6 +345,8 @@ dl.ss{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 6px;margin:2
 .md-ab b,.md-cb b{display:block;height:100%;width:var(--p,0%);min-width:3px;border-radius:2px;background:color-mix(in srgb,var(--lcd-ink) 85%,transparent)}
 .md-cb b{background:var(--pc-cost)}
 .md-row.idle{opacity:1}
+.md-tag{font:500 10px/1 var(--f-lcd);color:var(--lcd-muted);font-style:normal}
+.md-row .md-an:is(:not(:has(+ .md-ab b))){color:var(--lcd-muted)}
 .md-row.idle .md-n,.md-row.idle .md-an,.md-row.idle .md-cn,.md-row.idle .md-s,.md-row.idle .md-e{color:var(--lcd-muted);opacity:1}
 .md-row.idle .md-ab b,.md-row.idle .md-cb b{opacity:.45}
 /* D470 去向 on history.usage (master spec §2.3, §6.1): tokens the big figure, ≈$ small, share as a 2 pt bar under the row.

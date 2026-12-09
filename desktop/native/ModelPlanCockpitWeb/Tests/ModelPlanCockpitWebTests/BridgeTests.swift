@@ -357,15 +357,15 @@ final class BridgeTests: XCTestCase {
     _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
     let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
     _ = try state.accept(reply(display,"rendered",2),source:source)
-    let link=try XCTUnwrap(CockpitWebsiteLink(page:"plans",value:"openai"))
-    XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openWebsite","page":"plans","value":"openai"]),source:source),.action(.openWebsite(link)))
-    XCTAssertEqual(link.url.absoluteString,"https://modelplan.ai/plans?seller=openai")
-    XCTAssertEqual(CockpitWebsiteLink(page:"effort",value:"gpt-6.1-sol")?.url.absoluteString,"https://modelplan.ai/effort?model=gpt-6.1-sol")
+    let link=try XCTUnwrap(CockpitWebsiteLink(page:"effort",value:"gpt-6.1-sol"))
+    XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openWebsite","page":"effort","value":"gpt-6.1-sol"]),source:source),.action(.openWebsite(link)))
+    XCTAssertEqual(link.url.absoluteString,"https://modelplan.ai/effort?model=gpt-6.1-sol")
+    XCTAssertNil(CockpitWebsiteLink(page:"plans",value:"openai"),"the plans page is no longer a website link")
     XCTAssertEqual(CockpitWebsiteLink(page:"methodology",value:"effort-ladder")?.url.absoluteString,"https://modelplan.ai/methodology#effort-ladder")
     var sequence=4
-    for extra:[String:Any] in [["page":"home","value":"x"],["page":"plans","value":"a b"],["page":"plans","value":"https://evil.example"],
-                               ["page":"plans","value":String(repeating:"x",count:65)],["page":"plans"],["value":"x"],
-                               ["page":"plans","value":"x","url":"https://evil.example"]] {
+    for extra:[String:Any] in [["page":"home","value":"x"],["page":"effort","value":"a b"],["page":"effort","value":"https://evil.example"],
+                               ["page":"effort","value":String(repeating:"x",count:65)],["page":"effort"],["value":"x"],
+                               ["page":"effort","value":"x","url":"https://evil.example"]] {
       XCTAssertThrowsError(try state.accept(reply(load,"action",sequence,extra:extra.merging(["action":"openWebsite"]){$1}),source:source),"\(extra)")
       sequence += 1
     }
@@ -378,6 +378,20 @@ final class BridgeTests: XCTestCase {
     _ = try state.accept(reply(display,"rendered",2),source:source)
     XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsSubscriptions"]),source:source),.action(.openSettingsSubscriptions))
     XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsSubscriptions","pane":"about"]),source:source),"no pane or URL crosses")
+  }
+  /// D532 option B: the gear's update lamp opens Settings on About through one fixed action with no payload.
+  func testOpenSettingsUpdateIsAFixedActionWithNoPayload() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
+    _ = try state.accept(reply(display,"rendered",2),source:source)
+    XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsUpdate"]),source:source),.action(.openSettingsUpdate))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsUpdate","pane":"about"]),source:source),"no pane or URL crosses")
+  }
+  /// D532 option B: the shell carries updateAvailable only while an update waits.
+  func testShellStateSendsTheUpdateLampOnlyWhenTrue() {
+    XCTAssertNil(CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall).fields["updateAvailable"])
+    XCTAssertEqual(CockpitShellState(closed:false,attached:true,forcedClosed:false,tier:.tall,updateAvailable:true).fields["updateAvailable"] as? Bool,true)
   }
   /// b8-owner-55 (D549): the detection list is checked before it is sent; a connect press names `supported`, `detected` or
   /// a tool the host sent as detected, nothing else.

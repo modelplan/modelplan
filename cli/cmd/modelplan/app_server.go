@@ -3,11 +3,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/aihotfallback"
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
@@ -101,6 +104,13 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
+	// D559: while the publication is stale or its last sync failed, reset events reported by the
+	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
+	aihot := aihotfallback.New("modelplan-cli/" + version)
+	// Like MODELPLAN_BASE for the publication: tests point it at a host they set up.
+	if base := os.Getenv("MODELPLAN_AIHOT_BASE"); base != "" {
+		aihot.Base = base
+	}
 	shared, err := appserver.NewSharedBackend(appserver.SharedConfig{
 		Granted: func() {
 			if importer != nil {
@@ -115,7 +125,29 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			}
 		},
 		ResetPublication: func() (*digest.Digest, error) { d, _, err := publication.LoadShared(st); return d, err }, // read only (WP-17)
-		Detect:           detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
+		ResetFallback: func(has func(string) bool) []json.RawMessage {
+			if options.Offline || options.ReadOnly {
+				return nil
+			}
+			d, state, err := publication.LoadShared(st)
+			return aihot.Records(aihotfallback.Needed(d, aihotfallback.OwnState(state, appPublicationBase()), err, time.Now()), has)
+		},
+		// A05: the staleness transition and each feed's retry deadline wake an idle engine.
+		ResetFallbackWake: func() (time.Time, bool) {
+			if options.Offline || options.ReadOnly {
+				return time.Time{}, false
+			}
+			state, err := st.State()
+			if err != nil {
+				return time.Time{}, false
+			}
+			own := aihotfallback.OwnState(state, appPublicationBase())
+			if aihotfallback.Stale(own, time.Now()) {
+				return aihot.NextDue()
+			}
+			return aihotfallback.StaleAt(own)
+		},
+		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {
 			return quota.EraseScopeGuarded(quota.ProductionPaths(st.Dir, version), scope, forget, guard)
 		},
@@ -123,6 +155,8 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	var backend appserver.Backend = shared
 	if err != nil {
 		backend = appserver.UnavailableBackend{}
+	} else {
+		aihot.OnChange = shared.Notify
 	}
 	handlers := map[string]appserver.Handler{"plugin/install": appserver.PluginInstallHandler(options.Offline, options.ReadOnly)}
 	publication, err := queries.PublicationHandler(queries.VerifiedPublication{Store: st})

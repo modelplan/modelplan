@@ -11,9 +11,14 @@ Reads the files CockpitPerfMeasurementTests (CommunityCockpitEntryTests.testWP17
 
 and uses summarize_timing.py for the stage samples. Writes perf-summary.json and perf-summary.md next to them, prints the
 markdown, and exits 1 only when a measurement could not be taken (fewer than N=10 samples, fewer than 60 idle seconds,
-a missing file). Budgets are printed beside the numbers and are NOT enforced here (WP-17 needs the numbers first).
+a missing file) or when a measured number is over its budget (D653: the budgets are enforced; one "PERF OVER BUDGET" line per
+metric on stderr). --report-only prints the numbers and the over-budget lines but exits 0 for them (measurement problems still
+fail). The budget values are CKP-SHELL-19/53/54 (G3-123): they are not changed here.
 
-  perf_report.py --dir <dir> [--cores N] [--meta key=value ...]
+Not measured by this harness (no timing or CPU file is written for them): the 3D porthole (D644) frame cap of 12 fps when open,
+0 frames when closed or hidden, and its idle CPU. They are listed in the report so nobody reads their absence as a pass.
+
+  perf_report.py --dir <dir> [--cores N] [--meta key=value ...] [--report-only]
 """
 from __future__ import annotations
 
@@ -110,6 +115,16 @@ def build(directory: str, cores: int = 0, meta: dict | None = None) -> dict:
             "budgetCheck": checks, "problems": problems}
 
 
+UNMEASURED = ["3D porthole (D644): 12 fps cap while open", "3D porthole (D644): 0 frames while closed or hidden",
+              "3D porthole (D644): idle CPU while open"]
+
+
+def over_budget(result: dict) -> list:
+    """One line per metric that is over its budget, naming the statistic, the measured value and the budget."""
+    return [f"PERF OVER BUDGET: {c['name']} {c['statistic']} = {fmt(c['value'])} > budget {fmt(c['budget'])}"
+            for c in result["budgetCheck"] if c["status"] == "over"]
+
+
 def fmt(value) -> str:
     if value is None:
         return "-"
@@ -118,7 +133,7 @@ def fmt(value) -> str:
 
 def markdown(result: dict) -> str:
     sections = result["sections"]
-    lines = ["## WP-17 cockpit measurement (report only, budgets not enforced)", ""]
+    lines = ["## WP-17 cockpit measurement (budgets enforced, D653)", ""]
     meta = result.get("meta") or {}
     if meta:
         lines += [", ".join(f"{k}={v}" for k, v in meta.items()), ""]
@@ -138,8 +153,12 @@ def markdown(result: dict) -> str:
     lines += ["| budget | statistic | measured | budget | |", "|---|---|---:|---:|---|"]
     for c in result["budgetCheck"]:
         lines.append(f"| {c['name']} | {c['statistic']} | {fmt(c['value'])} | budget {fmt(c['budget'])} | {c['status']} |")
+    over = over_budget(result)
+    if over:
+        lines += ["", "Over budget:"] + [f"- {line}" for line in over]
     if result["problems"]:
         lines += ["", "Measurement problems:"] + [f"- {p}" for p in result["problems"]]
+    lines += ["", "Not measured by this harness:"] + [f"- {item}" for item in UNMEASURED]
     return "\n".join(lines) + "\n"
 
 
@@ -148,6 +167,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--dir", required=True)
     parser.add_argument("--cores", type=int, default=0)
     parser.add_argument("--meta", nargs="*", default=[], help="key=value pairs recorded in the summary (runner, commit ...)")
+    parser.add_argument("--report-only", action="store_true", help="do not fail on an over-budget number (measurement problems still fail)")
     args = parser.parse_args(argv)
     meta = dict(item.split("=", 1) for item in args.meta if "=" in item)
     result = build(args.dir, args.cores, meta)
@@ -158,7 +178,10 @@ def main(argv: list[str]) -> int:
     with open(os.path.join(args.dir, "perf-summary.md"), "w", encoding="utf-8") as handle:
         handle.write(text)
     print(text, end="")
-    return 1 if result["problems"] else 0
+    over = over_budget(result)
+    for line in over:
+        print(line, file=sys.stderr)
+    return 1 if result["problems"] or (over and not args.report_only) else 0
 
 
 if __name__ == "__main__":

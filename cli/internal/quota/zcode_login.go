@@ -813,6 +813,12 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 		}
 		e.Windows = append(e.Windows, w)
 	}
+	if len(e.Windows) == 0 {
+		// A06: a billing answer with no usable balance is not a reading, as for the quota-limit route
+		// (parseZai, b10-owner-146): the last good reading stays, stale, and the next read comes soon.
+		e.ErrorCode, e.Error = zaiNoLimitsCode, "no usable limits in the answer"
+		return e
+	}
 	for _, p := range r.Data.Plans {
 		if p.Status == "active" {
 			if name := label(p.Name); name != "" {

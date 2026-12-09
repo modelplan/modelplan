@@ -78,6 +78,7 @@ test('same-floor invalidation and a new session cannot revive old deliveries',()
 test('openWebsite carries a typed page and value, never a URL (CKP-MFD-24)',()=>{
   const f=fixture();
   for(const bad of [undefined,'plans','plans/','/openai','home/x','plans/a b','plans/a?b=1','https://evil.example/x','plans/'+'x'.repeat(65)])assert.equal(f.bridge.action('openWebsite',bad),false,String(bad));
+  assert.equal(f.bridge.action('openWebsite','plans/openai'),false,'the plans page is no longer a website link');
   assert.equal(f.bridge.action('openWebsite','methodology/effort-ladder'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openWebsite');assert.equal(last.page,'methodology');assert.equal(last.value,'effort-ladder');assert.equal(last.url,undefined);
 });
@@ -90,6 +91,14 @@ test('D63 openField may name the clicked rocket by its published display name, n
 test('openSettingsSubscriptions is one fixed action with no payload (CKP-SHELL-39)',()=>{
   const f=fixture();assert.equal(f.bridge.action('openSettingsSubscriptions'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openSettingsSubscriptions');assert.equal(last.key,undefined);assert.equal(last.tool,undefined);
+});
+test('D532 option B: the update lamp rides the shell and its gear action is fixed with no payload',()=>{
+  const f=fixture();
+  assert.equal(f.bridge.action('openSettingsUpdate'),true);
+  const last=f.events.at(-1);assert.equal(last.action,'openSettingsUpdate');assert.equal(last.key,undefined);assert.equal(last.pane,undefined);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:true}),source),true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:'yes'}),source),false,'only a boolean');
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,update:true}),source),false,'no other key');
 });
 test('only fixed actions are emitted, history is limited to currently displayed rows',()=>{
   const f=fixture();assert.equal(f.bridge.action('openURL'),false);assert.equal(f.bridge.action('chooseSetup','x'),false);
@@ -323,6 +332,28 @@ test('showAllModels (D135) is an optional boolean on load and appearance; off by
    assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{showAllModels:true}}),source),false);
   }
  }finally{console.warn=original;}
+});
+
+test('skin (D604) is an optional graphite|grey colourway on load and appearance; absent means graphite; anything else is rejected',()=>{
+ for(const [input,expected] of [['grey','grey'],['graphite','graphite'],[undefined,'graphite']]){
+  const seen=[],view={clear(){},configure(){},updateAppearance(){},skin(value){seen.push(value);},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  const extra=input===undefined?{}:{skin:input};
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,...extra}),source),true);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,...extra}),source),true);
+  assert.deepEqual(seen,[expected,expected]);
+ }
+ for(const bad of ['Grey','slate','',1,true,null,{}]){
+  const view={clear(){},configure(){},updateAppearance(){},skin(){throw Error('a rejected message must not reach the view');},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{skin:'grey'}}),source),false);
+ }
+ // A view without the optional hook keeps working (older pages).
+ const view={clear(){},configure(){},updateAppearance(){},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+ const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+ assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:'grey'}),source),true);
 });
 
 test('pinnedModels (D136): restored from load before configure, reported after each long-press, strictly validated',()=>{

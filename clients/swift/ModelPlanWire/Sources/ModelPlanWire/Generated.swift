@@ -17,7 +17,7 @@ public enum WireErrorCode {
 
 // Generated from Go supervision; key names only, never environment values.
 public enum WireChildEnvironment {
-    public static let allowedKeys: Set<String> = ["HOME", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY"]
+    public static let allowedKeys: Set<String> = ["DEEPSEEK_API_KEY", "HOME", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY"]
 }
 
 // This support code is emitted with the DTOs; it never stores engine state.
@@ -507,6 +507,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `codexCustomProvider`
     case `teamUnsupported`
     case `noPlan`
+    case `unsupportedClient`
+    case `optionRejected`
     case `other`
     case `readersOff`
     case `noConsent`
@@ -568,6 +570,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "codex_custom_provider": self = .`codexCustomProvider`
         case "team_unsupported": self = .`teamUnsupported`
         case "no_plan": self = .`noPlan`
+        case "unsupported_client": self = .`unsupportedClient`
+        case "option_rejected": self = .`optionRejected`
         case "other": self = .`other`
         case "readers_off": self = .`readersOff`
         case "no_consent": self = .`noConsent`
@@ -631,6 +635,8 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`codexCustomProvider`: return "codex_custom_provider"
         case .`teamUnsupported`: return "team_unsupported"
         case .`noPlan`: return "no_plan"
+        case .`unsupportedClient`: return "unsupported_client"
+        case .`optionRejected`: return "option_rejected"
         case .`other`: return "other"
         case .`readersOff`: return "readers_off"
         case .`noConsent`: return "no_consent"
@@ -6372,6 +6378,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
     case `antigravityRuntimeUsage`
     case `zaiAccountUsageApiKey`
     case `minimaxAccountUsageApiKey`
+    case `deepseekAccountUsageApiKey`
     case `opencodegoAccountUsageApiKey`
     case `zaiAccountUsageSavedLogin`
     case unknown(String)
@@ -6389,6 +6396,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case "antigravity.runtime_usage": self = .`antigravityRuntimeUsage`
         case "zai.account_usage.api_key": self = .`zaiAccountUsageApiKey`
         case "minimax.account_usage.api_key": self = .`minimaxAccountUsageApiKey`
+        case "deepseek.account_usage.api_key": self = .`deepseekAccountUsageApiKey`
         case "opencodego.account_usage.api_key": self = .`opencodegoAccountUsageApiKey`
         case "zai.account_usage.saved_login": self = .`zaiAccountUsageSavedLogin`
         default: self = .unknown(rawValue)
@@ -6408,6 +6416,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case .`antigravityRuntimeUsage`: return "antigravity.runtime_usage"
         case .`zaiAccountUsageApiKey`: return "zai.account_usage.api_key"
         case .`minimaxAccountUsageApiKey`: return "minimax.account_usage.api_key"
+        case .`deepseekAccountUsageApiKey`: return "deepseek.account_usage.api_key"
         case .`opencodegoAccountUsageApiKey`: return "opencodego.account_usage.api_key"
         case .`zaiAccountUsageSavedLogin`: return "zai.account_usage.saved_login"
         case .unknown(let value): return value

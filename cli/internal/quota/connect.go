@@ -116,6 +116,9 @@ func (s QuotaSource) check() error {
 	if s.Backend == BackendCodexBar && s.Provider == "minimax" {
 		return fmt.Errorf("connections.json: MiniMax uses only the native environment-key reader")
 	}
+	if s.Backend == BackendCodexBar && s.Provider == "deepseek" {
+		return fmt.Errorf("connections.json: DeepSeek uses only the native environment-key reader")
+	}
 	if s.KeyEnv != "" && !envName.MatchString(s.KeyEnv) {
 		return fmt.Errorf("connections.json: %s: keyEnv is not an environment variable name", s.Provider)
 	}
@@ -253,9 +256,18 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.Read = "env:" + x.KeyEnv
 				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions, refresh or cross-region requests. Only sanitized quota and keyed-hash references are cached."
 			}
+			if x.Provider == "deepseek" {
+				x.Host = DeepSeekHost()
+				x.Hosts = []string{x.Host}
+				x.EndpointNotice = DeepSeekEndpointNotice
+				x.Read = "env:" + x.KeyEnv
+				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
+			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
-				x.KeySet = os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
+				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
+				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = openCodeGoStorePresent()
@@ -500,8 +512,16 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
 	}
+	if tool == "opencodego" {
+		// PRIV-11: a revoke, a key-scope Forget or a disconnect drops the store readings below but
+		// keeps identities; mark the legacy shared-basis references they carry, so a later Forget of
+		// the store scope still finds them.
+		if err := markOpenCodeStoreRefs(p.Cache, openCodeStoreStampedRefs(p.Cache), time.Now()); err != nil {
+			return err
+		}
+	}
 	if identity {
-		if err := forgetScopeIdentity(p.Cache, tool, scopeClass); err != nil {
+		if err := forgetScopeIdentity(p.Cache, tool, scopeClass, scope); err != nil {
 			return err
 		}
 	}
@@ -525,6 +545,9 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	if tool == "codex" && scopeClass != consent.Bridge {
 		files = append(files, "codex-account.json")
+	}
+	if tool == "deepseek" {
+		files = append(files, "deepseek-baseline.json") // the separate peak file of an earlier build of this reader
 	}
 	for _, name := range files {
 		if err := os.Remove(filepath.Join(observed, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -678,6 +701,20 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	}
 	if name == "native.json" && tool == "zai" {
 		delete(doc, zaiMembershipKey)
+	}
+	if name == "native.json" {
+		// macrevb-1447-2: a prepaid balance and its since-top-up marks go with the provider's reading.
+		for _, key := range []string{"balances", "balanceMarks"} {
+			if len(doc[key]) == 0 || string(doc[key]) == "null" {
+				continue
+			}
+			var byProvider map[string]json.RawMessage
+			if json.Unmarshal(doc[key], &byProvider) != nil {
+				return errors.New("cached balances invalid")
+			}
+			delete(byProvider, tool)
+			doc[key], _ = json.Marshal(byProvider)
+		}
 	}
 	keys := []string{"providers"}
 	if name == "cycles.json" || name == "pace.json" {
