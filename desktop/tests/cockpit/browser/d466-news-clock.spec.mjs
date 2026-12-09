@@ -146,9 +146,11 @@ function seventh(){
   row.accounts[0].subscriptionRef=ref;row.accounts[0].accountLocator=ref;rows.push(row);
   data.subscriptions.push({subscriptionRef:ref,accounts:[{tool:row.id,account:structuredClone(row.accounts[0])}]});
   data.details.subscriptions.push({...structuredClone(data.details.subscriptions[0]),subscriptionRef:ref,resetCounts:[]});}
- // The announcement belongs to the seventh subscription only; the first six are red, so its line is past the budget.
+ // The announcement belongs to the seventh subscription only; two banked-reset expiry lines (amber, list-only, ranked
+ // before news) fill the overview's two lines, so its line is past the budget. (D667: red quota lines are no longer in the
+ // overview, so they cannot fill it.)
  data.details.resetEvents[0].rowId='synthetic-7';
- rows.slice(0,6).forEach(r=>{for(const w of r.accounts[0].windows)w.remainingPercent=10;});
+ for(const i of [1,2])data.details.subscriptions[i].resetCards={state:'complete',count:1,truncated:false,sources:[],items:[{id:String(i).padStart(64,'0'),expiresAt:iso(NOW+30*H)}]};
  data.details.subscriptions[0].resetCounts=[];
  return data;
 }

@@ -164,7 +164,8 @@ for(const theme of ['night','day'])test(`THM-10-02 metal text reaches 4.5:1 and 
   for(const colour of behind)expect(contrast(ink,colour),`${text} on ${surface} ${theme}`).toBeGreaterThanOrEqual(4.5);
  }
  const lcd=await surfaceColours(page,'.fd-strip');
- for(const level of ['ok','mid','low']){
+ // D667: bars are green (ok) or red (a run-out before the reset); amber is only the run-out words, never a bar.
+ for(const level of ['ok','low']){
   const bar=page.locator(`.qcell.lv-${level} .qbar i.on`).first();await expect(bar).toHaveCount(1);
   const [paint]=await bar.evaluate(e=>{const c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});c.canvas.width=c.canvas.height=1;c.fillStyle=getComputedStyle(e).backgroundColor;c.fillRect(0,0,1,1);return [[...c.getImageData(0,0,1,1).data].slice(0,3)];});
   for(const colour of lcd)expect(contrast(paint,colour),`${level} bar ${paint} on LCD ${colour} in ${theme}`).toBeGreaterThanOrEqual(3);

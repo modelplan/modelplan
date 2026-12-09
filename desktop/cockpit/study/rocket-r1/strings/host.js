@@ -16,6 +16,8 @@ register('host', {
 
   alertActive: ['lcd', '有告警', 'Alert on'],
   alertInactive: ['line', '告警未激活', 'Alert inactive'],
+  // D667: the lamp is lit (amber, with the count) only while alerts are unread.
+  alertUnread: ['aria', '{n} 条未读提醒', '{n} unread alerts'],
   // D474 §7.1: the ALERT lamp's tooltip, under the worst quota sentence (long form).
   lampHint: ['aria', '点一下打开提醒列表（{n} 条提醒）', 'Click to open the notice list ({n} notices)'],
   shortcutKey0: ['line', '快捷键 0', 'Shortcut key 0'],

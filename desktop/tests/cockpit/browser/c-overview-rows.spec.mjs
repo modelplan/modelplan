@@ -172,10 +172,12 @@ function advice({remaining=20,state='running',effort='high',bound=true}={}){
 const blue=page=>page.locator('.pg-overview .mfd-alerts li.al-blue');
 test('CKP-MFD-27 a running session on a red quota gets one blue lower-effort line that does not light the lamp more',async({page})=>{
  await open(page,advice());
- await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-red\b/);
+ // D667: the red quota line belongs to the lamp, not to the top of the overview; the blue advice line stays there.
+ await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-blue\b/);
  await expect(blue(page)).toHaveCount(1);await expect(blue(page)).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
- await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(1);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);
- await expect(page.locator('[data-caution]')).toHaveClass(/\bred\b/);
+ await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(0);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);
+ await expect(page.locator('[data-caution]')).toHaveClass(/\bamber\b/);await expect(page.locator('[data-caution] .lamp-n')).toHaveText('1');
+ await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-red')).toHaveCount(1);await page.locator('[data-caution]').click();
  // The full list from the lamp carries it too.
  await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
 });
@@ -190,7 +192,7 @@ for(const [name,options] of [['an idle session',{state:'idle'}],['the recommende
  });
 test('CKP-MFD-27 no advice when the model is not published',async({page})=>{
  const data=advice();data.details.sessions[0].model='model-z';
- await open(page,data);await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(1);await expect(blue(page)).toHaveCount(0);
+ await open(page,data);await expect(page.locator('[data-caution]')).toHaveClass(/\blit\b/);await expect(blue(page)).toHaveCount(0);// D667: the red line is on the lamp
 });
 
 // CKP-MFD-28: a public reset with its expected time, from the announcement's schedule.

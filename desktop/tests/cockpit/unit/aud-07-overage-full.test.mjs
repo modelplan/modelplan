@@ -39,5 +39,6 @@ const render=(full)=>{setLanguage('en');const a=acct(full);return plans.render({
 test('AUD-07 the Subscription page does not call a full window used up',()=>{
  const over=render(true),spent=render(false);
  assert.doesNotMatch(over,/used up/);assert.doesNotMatch(over,/ dead"/);assert.doesNotMatch(over,/lv-low/);
- assert.match(spent,/used up/);assert.match(spent,/lv-low/);
+ // D667: a spent window is grey (lv-grey), never red.
+ assert.match(spent,/used up/);assert.match(spent,/lv-grey/);assert.doesNotMatch(spent,/lv-low|class="crit"/);
 });
