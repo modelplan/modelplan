@@ -657,6 +657,9 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .ck-eng .ec:is(:hover,:focus-within) .ec-strip-bar,.ck-eng .ec-strip:focus-visible .ec-strip-bar{background:color-mix(in srgb,var(--lcd-ink) 12%,transparent)}
 .ck-eng .ec-strip-bar i{position:absolute;left:0;right:0;display:block;font-style:normal}
 .ck-eng .ec-strip-bar .st-peak{background:var(--c);opacity:.38;border-radius:1px;min-height:2px}
+.ck-eng .ec-strip.in-peak .ec-strip-bar{background:color-mix(in srgb,var(--c) 28%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 55%,transparent)}
+.ck-eng .ec-strip.in-peak .ec-strip-bar .st-peak{opacity:.9;min-height:3px}
+.ck-eng .ec-strip.in-peak .ec-strip-bar .st-peak:first-of-type{opacity:1;box-shadow:0 0 6px var(--c)}
 .ck-eng .ec-strip-bar .st-reset{left:0;right:0;height:2px;margin-top:-1px;background:var(--lcd-muted)}
 .ck-eng .ec-strip-bar .st-run{left:0;right:0;height:0;margin-top:-.5px;border-top:1.5px dashed var(--st-low);background:none}
 .ck-eng .ec-strip-bar .st-off{left:0;right:0;height:2px;margin-top:-1px;border-radius:0;background:var(--trial)}

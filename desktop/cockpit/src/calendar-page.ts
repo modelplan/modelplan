@@ -70,6 +70,8 @@ export function paintStrip(column:HTMLElement,model:CalModel,sub:number,locale:L
   else if(x.kind==='official'||x.kind==='credit')marked(mark('st-off',x.at),x);
   else mark('st-reset',x.at);
  }
+ // b11-owner-14 (option B): in peak now, the whole rail takes the maker tint and the live block turns solid, so "in peak" reads at a glance.
+ if(own.some(x=>x.kind==='peak'&&x.at<=model.now&&(x.end===null||x.end>model.now))){hit.classList.add('in-peak');hit.style.setProperty('--c',model.subs[sub]!.colour);}
  column.append(hit);hit.dataset.marks=String(own.length);
  return hit;
 }
