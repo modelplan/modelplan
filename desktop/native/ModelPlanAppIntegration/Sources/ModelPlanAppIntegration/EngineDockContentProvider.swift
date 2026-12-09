@@ -200,7 +200,7 @@ public enum EngineDeadlineFacts {
     /// only when a count read at or after the confirmation exceeds the latest count read before it (never from the
     /// confirmation alone, never without a baseline). Independent of the direct-reset dot-retirement predicate.
     private var reserveReadings: [String: [(count: Int, at: Date)]] = [:]
-    static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
+    nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
         guard let baseline = readings.last(where: { $0.at < confirmedAt }),
               let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
         return latest.count > baseline.count
