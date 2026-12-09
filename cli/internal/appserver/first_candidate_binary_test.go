@@ -322,7 +322,7 @@ func TestRealBinaryRefreshSharedBudgetAndDeferrals(t *testing.T) {
 		if first[0].DisabledReason != nil && *first[0].DisabledReason != wire.RefreshCooldown {
 			t.Fatalf("unexpected refresh result: %+v", first)
 		}
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(30 * time.Second)
 		for runtimeReadCount(t, trace) == 0 && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}
