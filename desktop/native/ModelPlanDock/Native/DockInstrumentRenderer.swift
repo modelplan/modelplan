@@ -253,7 +253,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                 guard dash.count<=16,dash.allSatisfy({$0.isFinite && $0>0 && $0<=256}) else{throw DockArtworkError.invalidManifest}
                 c.setLineDash(phase:0,lengths:dash)
             }
-            // D65: a used-up window (0 % remaining) draws its whole track in the skin's dark red, where the arc would be.
+            // D65, re-graded by D667: a used-up window (0 % remaining) draws its whole track in the skin's used-up ink, now a dim
+            // neutral (no red).
             if usedUp(arc), let red = skin.palette["usedUpTrack"], red.valid {
                 c.setAlpha(1);c.setStrokeColor(red.cg)
             } else { c.setStrokeColor(try ink("track")) }
@@ -270,7 +271,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     c.strokePath();c.restoreGState()
                 }
             }
-            if let arc,let fraction=arc.fraction,fraction.isFinite,(0...1).contains(fraction),fraction>0 {
+            // D667: a used-up window draws no status arc (in "used" mode that would be a full red ring); the dimmed track says it.
+            if let arc,plugin != nil || !usedUp(arc),let fraction=arc.fraction,fraction.isFinite,(0...1).contains(fraction),fraction>0 {
                 // D399: an urgent inner (5 h) ring is drawn brighter, in its status colour.
                 if plugin == nil {c.setAlpha(DockRingBrightness.arcOpacity(base:recipe.opacity,status:arc.status,isInner:isInner))}
                 c.setStrokeColor(try pluginInk ?? ink(arc.status.rawValue))
@@ -432,8 +434,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // b8-owner-11: no checked mark is a white monogram, never a blank (a skin may still opt out explicitly).
                     try text(DockVendorFallback.mark(reading.name), station.glyphRect, skin.aliasText, DockWhiteMark.ink, fit: true)
                 }
-                // D65 option B (the prototype's used-up nozzle): a window at 0 % tints the face light red and dims
-                // the vendor mark. Skins without these inks (community) draw nothing extra.
+                // D65 option B, re-graded by D667: a window at 0 % dims the face (a neutral shade over the nozzle gradient, which
+                // stays visible) and the vendor mark. Skins without these inks (community) draw nothing extra.
                 if usedUp(reading.outer) || (reading.inner != nil && usedUp(reading.inner)) {
                     if let face = skin.palette["usedUpFace"], face.valid {
                         c.setFillColor(face.cg)
@@ -472,6 +474,9 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // macrevb-1096-5: the label stays in the normal readout ink; the number takes the tone.
                     let labelInk=skin.readoutPalette?[DockQuotaStatus.normal.rawValue] ?? "text"
                     try text(reading.readout,station.readout,skin.text,try ink(labelInk),numberColor:try ink(textColor))
+                } else if let restore = reading.restoreReadout {
+                    // D667: a used-up ring says when it comes back, in the neutral ink, fitted to the readout box.
+                    try text(restore,station.readout,skin.text,try ink("unknown"),fit:true)
                 } else { try text(reading.readout,station.readout,skin.text,try ink(textColor)) }
             }
             if let alias=reading.alias,let rect=station.aliasRect {try text(alias,rect,skin.aliasText,try ink("alias"))}

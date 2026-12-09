@@ -34,6 +34,8 @@ enum SettingsWords {
         case "tightest": pair = ("Tightest percentage", "最紧的百分比")
         case "automatic" where key == .menuDisplay: pair = ("Automatic", "自动")
         case "twoWindows": pair = ("Two windows", "两个窗口")
+        case "stable" where key == .updateChannel: pair = ("Stable", "正式版")
+        case "beta" where key == .updateChannel: pair = ("Beta", "测试版")
         case "zh-CN": pair = ("Simplified Chinese", "简体中文")
         case "en": pair = ("English", "英语")
         case "hold": pair = ("Hold the Launch button", "按住启动键")

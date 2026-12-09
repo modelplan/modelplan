@@ -39,8 +39,7 @@
 .ck-eng .ec{position:relative;display:grid;grid-template-rows:var(--rows);min-width:0;min-height:0;color:var(--lcd-ink)}
 .ck-eng .ec+.ec::before{content:"";position:absolute;left:0px;top:0;bottom:0;width:1px;background:var(--lcd-rule)}
 .ck-eng .ec-empty{grid-column:1/-1;align-self:center;text-align:center;font:11px var(--f-lcd);color:var(--lcd-muted)}
-.ck-eng .ec.tint-amber{background:color-mix(in srgb,var(--st-mid) 9%,transparent)}
-.ck-eng .ec.tint-red{background:color-mix(in srgb,var(--st-low) 10%,transparent)}
+/* D667 (owner 2026-12-09): no whole-column red or amber wash; a column's state is said by its own cells only. */
 .ck-eng .ec.grey{background:none}
 .ck-eng .ec.dimmed{opacity:.5}
 .ck-eng .qcell{--qf:var(--st-ok);position:relative;min-width:0;min-height:0;display:grid;align-content:center;row-gap:4px;padding:0 4px;color:var(--lcd-ink)}
@@ -130,4 +129,20 @@ body.reduced .u11-engine-table[data-swipe-back] .eng-keys .ek,body.reduced .u11-
 /* D519: red TEXT under 18 px (the run-out and used-up second lines) uses --st-crit-text (var(--st-crit-text), 4.5:1); bars and the lamp keep --st-low. */
 .ck-eng .qcell .qlines .ql2.crit{color:var(--st-crit-text)}
 /* D519: the narrow run-out line "{t}用完" is one CJK word longer than the old "{t}完"; it is fitted (10 px floor, tighter tracking) instead of clipped. */
-.cls-narrow .qlines .ql2.crit.crit{font-size:10px;letter-spacing:-.1em}
+.cls-narrow .qlines .ql2.crit.crit,.cls-narrow .qlines .ql2.warn.warn{font-size:10px;letter-spacing:-.1em}
+/* D667: the run-out estimate ("预计 … 后用完") is the amber warning; a used-up window is grey: its empty bar stays the ghost
+   track and its number takes the muted ink, with "x后恢复" on line 1 in the same neutral ink as any reset. */
+.ck-eng .qcell .qlines .ql2.warn{color:var(--st-mid)}
+.ck-eng .qcell.lv-grey .qnum{color:var(--lcd-muted)}
+.ck-eng .qcell.lv-grey .qbar i{background:var(--lcd-ghost);box-shadow:none}
+/* D667: the quota-restore moment. When a used-up window comes back, its light bar relights segment by segment (about
+   0.5 s, 50 ms apart); Reduce Motion (the app setting or the OS) shows the lit bar at once. */
+@keyframes q-relight{from{opacity:.12;box-shadow:none}to{opacity:1}}
+.ck-eng .qcell.relight .qbar i.on{animation:q-relight 120ms ease-out both}
+.ck-eng .qcell.relight .qbar i:nth-child(2){animation-delay:50ms}.ck-eng .qcell.relight .qbar i:nth-child(3){animation-delay:100ms}
+.ck-eng .qcell.relight .qbar i:nth-child(4){animation-delay:150ms}.ck-eng .qcell.relight .qbar i:nth-child(5){animation-delay:200ms}
+.ck-eng .qcell.relight .qbar i:nth-child(6){animation-delay:250ms}.ck-eng .qcell.relight .qbar i:nth-child(7){animation-delay:300ms}
+.ck-eng .qcell.relight .qbar i:nth-child(8){animation-delay:350ms}.ck-eng .qcell.relight .qbar i:nth-child(9){animation-delay:400ms}
+.ck-eng .qcell.relight .qbar i:nth-child(10){animation-delay:450ms}
+body.reduced .ck-eng .qcell.relight .qbar i{animation:none}
+@media (prefers-reduced-motion:reduce){.ck-eng .qcell.relight .qbar i{animation:none}}

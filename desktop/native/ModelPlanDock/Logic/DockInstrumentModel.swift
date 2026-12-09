@@ -116,6 +116,9 @@ public struct DockInstrumentReading: Equatable, Sendable {
     public var readoutDimmed = false
     /// Set for a plugin ring (DockPluginRingProjection): fixed ink, faint outer segment, no status colour.
     public var pluginRing: DockPluginRing? = nil
+    /// D667: a used-up ring's centre text, when the window comes back ("1天后" / "in 1d"), drawn in the neutral ink in place
+    /// of a red "0%". Set by the view for its locale (DockRestoreText); nil everywhere else.
+    public var restoreReadout: String? = nil
     /// A transient display frame; the admitted reading and its observation time are never changed.
     /// `shown` keeps the outgoing number on screen while it fades out (G3-98).
     @_spi(DockResourceChecks) public func refreshSweepFrame(progress: Double, readout shown: String? = nil) -> DockInstrumentReading {
@@ -130,7 +133,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             remainingPercent: remainingPercent, readout: shown ?? readout, status: status, dataState: dataState,
             unavailableReason: unavailableReason, timeLeftFraction: timeLeftFraction,
             isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed,
-            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r })
+            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, restoreReadout: restoreReadout)
     }
     /// Gallery-only fixture: the prototype varies level independently of its fixed 75% arc.
     @_spi(DockResourceChecks) public func comparisonFixture(status: DockQuotaStatus) -> DockInstrumentReading {
@@ -139,7 +142,30 @@ public struct DockInstrumentReading: Equatable, Sendable {
             duplicateAccountTag:duplicateAccountTag,
             outer: fixtureOuter, inner: inner, selectedWindowID: selectedWindowID, selectedWindowLabel: selectedWindowLabel,
             selectedResetAt: selectedResetAt, remainingPercent: remainingPercent, readout: readout, status: status,
-            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing)
+            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, restoreReadout: restoreReadout)
+    }
+}
+
+/// D667 (owner 2026-12-09): a used-up ring is dimmed and its centre says when the window comes back, never a red 0 %.
+public enum DockRestoreText {
+    /// A fresh quota reading whose shown window is at 0 % and not "full" (D507 full windows are normal, not used up).
+    public static func isUsedUp(_ r: DockInstrumentReading) -> Bool {
+        r.pluginRing == nil && r.dataState == .fresh && r.remainingPercent == 0 && r.status != .normal
+    }
+    /// "1天后" / "5小时后" / "40分钟后" (en "in 1d" / "in 5h" / "in 40m"): whole days, else whole hours, else minutes.
+    public static func text(until reset: Date, now: Date, chinese: Bool) -> String? {
+        let seconds = reset.timeIntervalSince(now)
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        let minutes = Int((seconds / 60).rounded(.up))
+        if minutes >= 1440 { let d = minutes / 1440; return chinese ? "\(d)天后" : "in \(d)d" }
+        if minutes >= 60 { let h = minutes / 60; return chinese ? "\(h)小时后" : "in \(h)h" }
+        return chinese ? "\(minutes)分钟后" : "in \(minutes)m"
+    }
+    /// The reading with its restore text for this locale and moment (unchanged when it is not used up).
+    public static func applied(_ r: DockInstrumentReading, now: Date, chinese: Bool) -> DockInstrumentReading {
+        var copy = r
+        copy.restoreReadout = isUsedUp(r) ? r.selectedResetAt.flatMap { text(until: $0, now: now, chinese: chinese) } : nil
+        return copy
     }
 }
 

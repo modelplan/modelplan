@@ -24,6 +24,10 @@ export const widthClass = (n, colWidth = null) => Number.isFinite(colWidth) && c
 const BAR_LEVEL = {none: 'none', normal: 'ok', warning: 'mid', critical: 'low'};
 export const levelOf = (r, redAt, {runOutBefore = false, drawing = false, fresh = true, yellowAt} = {}) =>
   BAR_LEVEL[quotaColour(drawing && r != null ? 0 : r, {fresh, forecast: runOutBefore, red: redAt, yellow: yellowAt})];
+// D667: the engine cell's own level. 'grey' is a used-up window (never red), 'low' a run-out before the reset (or credits
+// being drawn), 'ok' everything else that has a fresh reading, 'none' no reading or a kept/stale one.
+export const cellLevel = (r, {runOutBefore = false, drawing = false, fresh = true} = {}) =>
+  !fresh || r == null || !Number.isFinite(r) ? 'none' : drawing || (runOutBefore && r > 0) ? 'low' : r <= 0 ? 'grey' : 'ok';
 // Lit segments of the 10-segment bar: tens, rounded, but a window with anything left keeps one segment lit, so only a
 // used-up window shows an empty bar.
 // In used mode (Settings "used", D130) the bar fills with what is used, 100 - r, by the same rule; colours stay keyed to r.
@@ -66,7 +70,11 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   const runOutBefore = runOutMin != null && r != null && r > 0 && (w.resetIn == null || runOutMin < w.resetIn);
   // D507 step 3 / Pulse b22fcc3: a limit that may run over (producer pace "full") is full at 100%, not used up: no red, no drawing.
   const full = r === 0 && !grey && w.full === true;
-  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, level = full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !GREY.has(a.state), yellowAt: ui.yellowAt});
+  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing;
+  // D667 (owner 2026-12-09, restraint pass step 1): red only while a window is in use and projected to run out before its
+  // reset (or drawing credits); a used-up window is grey (empty bar, "x后恢复" in neutral text); a low reading with no
+  // run-out forecast is calm. The fixed thresholds no longer colour a cell; they still order the alert list.
+  const level = full ? 'ok' : cellLevel(r, {runOutBefore, drawing, fresh: !GREY.has(a.state)});
   return {focusIdentity: w.focusIdentity ?? null, kind: w.kind, period: PERIODS[w.kind] || w.kind, remaining: r, value: r == null ? null : ui.pctMode === 'used' ? 100 - r : r, level, lit: litSegments(r, ui.pctMode === 'used'),
     drawing, full, noData: r == null && a.state === 'ok', lapsed: gone,
     runOutMin: runOutBefore ? runOutMin : null,
@@ -137,7 +145,7 @@ function columnOf(a, i, ui, status, now) {
   // D466: `news` is the key's one blue dot (hollow = announced, solid = confirmed) while a reset announcement is news.
   return {id: a.id, name: a.name, short: a.short, alias:a.alias, plan: a.plan || '', updated: a.updated || '', colour: a.colour, logo: a.logo, key: i + 1, news: a.news || null, newsMarks: a.newsMarks || '',
     on: ui.scope === a.id, off: !!ui.scope && ui.scope !== a.id,
-    state: a.state, grey, ageMin: a.ageMin ?? null, status: st, tint: ui.tint && st ? st : null,
+    state: a.state, grey, ageMin: a.ageMin ?? null, status: st, tint: null /* D667: no column wash, whatever ui.tint says */,
     quotaOnly: a.support === 'quota-only' && (a.state === 'ok' || a.state === 'stale'), noUsage: !!a.noUsage && a.support === 'quota-only' && (a.state === 'ok' || a.state === 'stale'), today: a.todayTokens ?? null,
     // G-a: a source shared with another subscription cannot be split: the range cell is "—" and says why on hover.
     shared: a.state === 'ok' || a.state === 'stale' ? a.shared ?? null : null, tool: a.tool || '', unpricedShare: a.unpricedShare ?? null, kinds: a.kinds ?? null,

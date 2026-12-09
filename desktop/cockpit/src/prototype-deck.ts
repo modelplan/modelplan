@@ -388,7 +388,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   // Owner D38: urgency order, subscription and time left; resets and stale readings are list-only (blue).
   // The overview follows the selected scope; the full list (the global lamp's destination) never does.
   const allAlerts=data?cautionItems(data,now,redBelow(),yellowBelow()).map(x=>({member:x.member,level:x.level,stable:x.stable,text:locale==='en'?x.text.en:x.text.zh,detail:x.detail?locale==='en'?x.detail.en:x.detail.zh:null,tip:x.tip?locale==='en'?x.tip.en:x.tip.zh:null,settings:x.settings===true,kind:x.kind,dot:x.dot??null,news:x.news??null,topic:x.topic,who:x.who?locale==='en'?x.who.en:x.who.zh:null})):[];
-  const alerts=allAlerts.filter(x=>scope==='all'||x.member===scope).map(({level,text,kind,dot,news,settings,member})=>({level,text,kind,dot,news,settings,name:accounts.find(a=>a.id===ids.get(member))?.short??''}));
+  const alerts=allAlerts.filter(x=>scope==='all'||x.member===scope).map(({level,text,kind,dot,news,settings,member,topic})=>({level,text,kind,dot,news,settings,topic/* D667: the overview drops only the lamp's quota lines */,name:accounts.find(a=>a.id===ids.get(member))?.short??''}));
   // Public model data for the frontier (owner D39/D-B): the shared selection for this scope, ten at most.
   const published=publishedFleet(data,scope,now);
   // macrevc-1058-4: the Models list also shows an eligible model the history ranks as used even when it falls outside the ten-model field.

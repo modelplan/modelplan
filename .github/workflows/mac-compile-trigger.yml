@@ -14,7 +14,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited]
 permissions: {}
 concurrency:
-  group: mac-compile-trigger-${{ github.event.pull_request.number }}
+  # Events whose job is skipped (the if: below) get their own group: a PR body edit or a draft push must never cancel
+  # the in-flight run of a real head and then skip itself (#1393 @169c8955: no compile for 2.5 h).
+  group: mac-compile-trigger-${{ github.event.pull_request.number }}-${{ (github.event.pull_request.draft || (github.event.action == 'edited' && !github.event.changes.base)) && 'skipped' || 'run' }}
   cancel-in-progress: true
 jobs:
   trigger:

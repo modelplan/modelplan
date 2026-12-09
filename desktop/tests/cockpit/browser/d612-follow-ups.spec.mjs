@@ -148,7 +148,7 @@ test('D653 readings for a subscription on the page that is not shown keep arrivi
  expect(await receive(send('display',{data}))).toBe(true);
  await next.click();
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
- await expect(cell()).toHaveClass(/tint-red/);
+ await expect(cell()).not.toHaveClass(/tint-/);// D667: no column wash; 8 % with no run-out forecast is calm
  expect((await cell().innerText()).replace(/\s+/g,' ')).toMatch(/^8 % /);
  // The subscription of page 1 was not touched.
  await page.locator('.eng-pk-prev').click();
