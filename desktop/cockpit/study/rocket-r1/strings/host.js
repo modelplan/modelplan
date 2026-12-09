@@ -110,6 +110,9 @@ register('host', {
   fieldNoWebGL: ['text', '当前无法显示三维视图。', 'The 3D view needs WebGL, which is not available here.'],
   fieldEmpty: ['line', '还没有已发布模型。', 'No published models yet.'],
   portBig: ['aria', '打开模型舰队 · 点击视野也可以打开', 'Open the Model Fleet · Or click anywhere on the view'],
+  // D644 / D637: the live porthole flies only scored models; this line under the HUD counts the rest.
+  portUnscored: ['text', '另有 {n} 个模型未评分 · 看模型页 ›', '{n} more models not scored · See Models ›'],
+  portMore: ['aria', '在模型舰队里看另外 {n} 个模型', 'See {n} more models in the Model Fleet'],
   hudAbility: ['silk', '能力', 'Ability'],
   hudCost: ['silk', '成本', 'Cost'],
   helpNote1: ['prose', '舷窗：点击打开模型舰队。', 'Porthole: click to open the Model Fleet.'],

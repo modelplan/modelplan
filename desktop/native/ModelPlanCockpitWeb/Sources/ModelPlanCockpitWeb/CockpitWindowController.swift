@@ -113,6 +113,11 @@ final class BundleScheme: NSObject, WKURLSchemeHandler {
   func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 }
 
+@MainActor private final class PortholeMessageProxy: NSObject, WKScriptMessageHandler {
+  weak var owner: CockpitWindowController?
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { owner?.receivePorthole(message) }
+}
+
 @MainActor private final class MessageProxy: NSObject, WKScriptMessageHandler {
   weak var owner: CockpitWindowController?
   func userContentController(
@@ -253,6 +258,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// The app's own right-click menu for the page. Nil shows nothing; WebKit's menu never appears.
   public var contextMenuProvider: (() -> NSMenu?)?
   private let proxy = MessageProxy()
+  /// D644: the live porthole under the page (official edition with Metal; nil until built and after discard).
+  private var porthole: PortholeLiveHost?
+  private let portholeProxy = PortholeMessageProxy()
   private var observers: [NSObjectProtocol] = []
   private var freshnessObservers: [(NotificationCenter, NSObjectProtocol)] = []
   /// Spec item 2: the app's one wake/unlock/clock/display source; nil keeps this page's own observers.
@@ -931,6 +939,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     config.setURLSchemeHandler(scheme, forURLScheme: "modelplan-cockpit")
     proxy.owner = self
     config.userContentController.add(proxy, name: "cockpit")
+    // D644: the porthole's own channel carries only public scene data (porthole-live.ts); it never reaches the bridge.
+    let bundle = self.bundle
+    let portholeHost = PortholeLiveHost(
+      fleet: { try? bundle.resource(path: "runtime/porthole-3d/porthole-fleet.bin") },
+      atlas: { try? bundle.resource(path: "assets/art/rockets/\($0.atlas)-256.webp") },
+      backplate: { try? bundle.resource(path: $0) })
+    porthole?.discard(); porthole = portholeHost
+    portholeProxy.owner = self
+    config.userContentController.add(portholeProxy, name: "porthole")
     #if MODELPLAN_TEST_ONLY_SPI
       configureVerification?(config)
     #endif
@@ -975,6 +992,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
     root.addSubview(drag); dragRegion = drag
+    portholeHost.attach(web: view, root: root)
     panel.contentView = root
     self.window = panel
     web = view
@@ -1268,6 +1286,17 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if let reason = pending.tick, !ending { sendFreshnessTick(reason) }
     if pending.display, !ending { onReady?() }
   }
+  fileprivate func receivePorthole(_ message: WKScriptMessage) {
+    guard message.webView === web, message.frameInfo.isMainFrame,
+      message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
+      message.frameInfo.securityOrigin.host == "bundle", message.frameInfo.securityOrigin.port == 0,
+      message.frameInfo.request.url == pageURL, web?.url == pageURL, let raw = message.body as? String else { return }
+    porthole?.receive(raw)
+  }
+  #if MODELPLAN_TEST_ONLY_SPI
+  /// Design 5.2 test hooks: the porthole's policy and GPU state.
+  var verificationPorthole: PortholeLiveHost? { porthole }
+  #endif
   fileprivate func receive(_ message: WKScriptMessage) {
     guard message.webView === web, message.frameInfo.isMainFrame,
       message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
@@ -1308,6 +1337,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         }
         waiter?.resume()
       case .action(let intent):
+        // D644 / design 3.7: the porthole pauses while the Model Map is open; fieldClosed() resumes it.
+        if case .openField = intent { porthole?.setFieldOpen(true) } else if case .openFieldAt = intent { porthole?.setFieldOpen(true) }
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
@@ -1518,6 +1549,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // accrues nothing; shown again, it gets a fresh grace period and its bootstrap is monitored again. Everything
     // that delivers to the page stays behind the query-ticket guard below.
     let visible = value.visible && !value.occluded
+    porthole?.setVisible(visible && shown)
     // Withdraw the actual surface at once, even if WebKit has yet to
     // acknowledge the message that stops its page's motion.
     if shown { web?.isHidden = !visible || bridge.queryTicket == nil }
@@ -1819,6 +1851,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// the page's HUD, faders and porthole. Presentation only: a page that cannot show it keeps working.
   /// Owner 11-19 (#1062): tells the page the enlarged field closed, so a click bouncing off the close does not reopen it.
   public func fieldClosed() {
+    porthole?.setFieldOpen(false)
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.fieldClosed() else { return }
     send(raw, onRejected: { true })
   }
@@ -2109,6 +2142,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     window.contentView?.setBoundsSize(shutterMoving || pending ? window.frame.size : frame.size)
     web?.frame = fit.webFrame
     web?.pageZoom = fit.scale
+    porthole?.layoutChanged()
     dragRegion?.frame = fit.scaledTitleDragFrame
     publishAppearance()
     if self.motion == nil { refreshRack() }
@@ -2929,6 +2963,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   public func discard() {
     guard !ending else { return }
+    porthole?.discard(); porthole = nil
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelSystemSignals?(); cancelSystemSignals = nil
