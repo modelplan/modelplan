@@ -3130,6 +3130,23 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     assert.equal(R.prReview({ paths: R.prPaths([rec]), files: [rec], codexDecides: true, renamed: R.hasRename([rec]) }).cls, R.IMPORTANT, JSON.stringify(rec));
     assert.equal(ev(pass, [rec]).state, R.PENDING, JSON.stringify(rec));
   }
+  // D663: at the Codex fallback GLM counts on EVERY IMPORTANT head; Sol still counts; without the marker nothing changes.
+  const fbOf = (sha = H) => comment(C.fallbackBody("quota", sha));
+  const glmMerge = () => comment(v("merge", H, "ghglm")), solMerge = () => comment(v("merge", H, "ghsol"));
+  const gptPr = pr({ labels: [{ name: "review:gpt" }] }), codexPr = pr({ labels: [{ name: "review:codex" }] });
+  const cases = [["sensitive credentials", pr(), [file("cli/internal/setup/oauth_flow.go")]], ["sensitive CI trust", pr(), perm("@@ -3,4 +3,4 @@\n permissions:\n-  contents: read\n+  contents: write\n jobs:")], ["review:gpt label", gptPr, gateRule], ["review:codex label", codexPr, gateRule], ["no file list", pr(), []]];
+  for (const [name, p, files] of cases) {
+    assert.equal(ev(wait, files, [glmMerge()], p).state, R.PENDING, `${name}: no fallback, GLM is advice`);
+    assert.equal(ev(wait, files, [solMerge()], p).state, R.SUCCESS, `${name}: Sol counts`);
+    if (!files.length) continue;
+    assert.equal(ev(wait, files, [fbOf(), glmMerge()], p).state, R.SUCCESS, `${name}: fallback, GLM counts`);
+    assert.equal(ev(wait, files, [fbOf(), solMerge()], p).state, R.SUCCESS, `${name}: fallback, Sol still counts`);
+    assert.equal(ev(wait, files, [fbOf(), comment(v("block", H, "ghglm"))], p).state, R.FAILURE, `${name}: fallback, a GLM block blocks`);
+    assert.equal(ev(wait, files, [glmMerge(), fbOf()], p).state, R.PENDING, `${name}: D567 stale advisory GLM never counts`);
+    assert.equal(ev(wait, files, [fbOf(OLD), glmMerge()], p).state, R.PENDING, `${name}: a fallback of another head does not count`);
+  }
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, override: 2, codexDecides: true, fallback: true }).cls, R.NORMAL, "REVIEW-TIER at the fallback");
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, fallback: true }).cls, R.IMPORTANT, "fallback without Codex mode: unchanged");
   // Explicit asks and an unreadable list stay IMPORTANT.
   assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, labels: [{ name: "review:codex" }], codexDecides: true }).cls, R.IMPORTANT);
   assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, override: 2, codexDecides: true }).cls, R.IMPORTANT);

@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { GLM_MODEL } from "./providers.mjs";
 import { fallbackMarked } from "../merge-gates/codex.mjs";
@@ -121,7 +121,8 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!checks.ci) return skip("ci has not passed at this head");
   const all = verdictLines(items);
   const atHead = all.filter((v) => v.sha === head);
-  const gpt = wantsGpt(pr);
+  // D663: at the Codex fallback a labelled PR is routed NORMAL (codexDecided), so a GLM verdict settles it like any other.
+  const gpt = wantsGpt(pr) && !(codexDecided && cls === NORMAL);
   // D395: on a NORMAL PR no assignment holds the GLM reviewer back (a Codex lane that took an earlier head during a GLM outage
   // keeps nothing); a workflow assignment (ghsol or ghglm) is the provider pair, never one provider (D396-1).
   // An outside PR (owner dispatch, advice only) ignores any assignment too: nothing it posts can count (D395-4).
@@ -165,7 +166,11 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // latest earlier GPT verdict.
   // Only an official review (a lane that counts on this tier: never a shadow lane, nor Terra on tier 2, nor (ghglm) outside
   // REVIEW_GLM_TIERS) may narrow the scope; the others stay in `earlier` as context, but the first counting review is full.
-  const official = earlier.filter((v) => eligible.includes(v.lane));
+  // D663-1 (round-cap ruling on #1645): on a head routed by the Codex fallback (codexDecided NORMAL) only a Sol verdict may be a
+  // delta baseline; a GLM verdict never is (a stale advisory one from an IMPORTANT head could narrow the first binding review).
+  const downgraded = !!codexDecided && cls === NORMAL;
+  const counted = (v) => !downgraded || SOL_LANES.includes(v.lane);
+  const official = earlier.filter((v) => eligible.includes(v.lane) && counted(v));
   let record = null;
   for (let i = official.length - 1; i >= 0 && !record; i--) {
     const r = extractRecord(official[i].body);
@@ -182,7 +187,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
     earlier.push(...prior);
     for (const v of prior) { const r = extractRecord(v.body); if (r) record = { sha: v.sha, lane: v.lane, text: r }; }
   }
-  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: gpt || (advisoryGlm && providers.includes("glm")) };
+  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: wantsGpt(pr) || downgraded || (advisoryGlm && providers.includes("glm")) };
 }
 
 // The R19 record block: the line "Record: <sha>" and the lines after it up to the first blank line (at most 15 lines),
@@ -463,7 +468,7 @@ export function postProblem({ pr, items, head, lane, posted = lane, force = fals
   if (!REVIEW_TIERS.includes(tier)) return `tier ${tier} is unknown`;
   // D395: the class is read again too; without a file list it is IMPORTANT (fail closed: GLM decides nothing).
   const cls = files ? prClass(pr, files, items, codex) : IMPORTANT;
-  const gpt = wantsGpt(pr);
+  const gpt = wantsGpt(pr) && !(route?.codexDecided && route.cls === NORMAL);   // D663: GLM counts at the Codex fallback
   // Tier 0 and an outside PR (D395 advisory review): only the GLM verdict goes out, once per head, and only on the owner's dispatch
   // for an outside PR; nothing else is checked (the gate counts no verdict there).
   const advisory = tier === 0 || outsidePr(pr);

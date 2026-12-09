@@ -11,8 +11,8 @@ import {inflateSync} from 'node:zlib';
 // each shape, relative to the root. The D74 canopy (#801) is 28 px taller than the study's (D444: one layout),
 // so the open shapes, the root and every row below the canopy move down by as much; the closed shapes are unchanged.
 const shapes=[
- {tier:'tall',closed:false,canvas:951,plate:890,upper:[244,270],cone:514,lower:338,phase:253},
- {tier:'tall',closed:true,canvas:951,plate:890,upper:[30,270],cone:300,lower:338,phase:39},
+ {tier:'tall',closed:false,canvas:951,plate:890,upper:[244,270],upperPos:9,cone:514,lower:338,phase:253},
+ {tier:'tall',closed:true,canvas:951,plate:890,upper:[21,279],upperPos:18,cone:300,lower:338,phase:39},
 ];
 async function open(page,s){
  await page.setViewportSize({width:636,height:s.canvas});
@@ -81,7 +81,7 @@ for(const s of shapes)test(`B13 ${s.tier}${s.closed?' closed':''}: study hull wa
    canopyMask:name(canopy.webkitMaskImage),canopySize:canopy.webkitMaskSize,body:getComputedStyle(document.querySelector('.ck-shell'),'::before').clipPath};});
  const v2=s.closed?'closed':s.plate,lowerMask=s.closed?890:s.plate;
  // G3-118: the upper wall reaches 1 px under the taper and the lower wall 1 px over the taper and under the aft plate.
- expect(v.upper).toMatchObject({display:'block',box:[-8,s.upper[0],636,s.upper[1]+1],pos:'50% 9px',
+ expect(v.upper).toMatchObject({display:'block',box:[-8,s.upper[0],636,s.upper[1]+1],pos:`50% ${s.upperPos}px`,
   mask:`upper-walls-${v2}-1x.png,upper-skin-${v2}-1x.png`,size:`636px ${s.closed?283:s.plate===890?283:277}px, 636px 32px`});
  expect(v.cone).toMatchObject({display:'block',box:[-8,s.cone,636,31],pos:`50% ${s.phase-s.cone}px`,mask:'taper-890-1x.png',size:'636px 31px'});
  expect(v.lower).toMatchObject({display:'block',box:[-8,s.cone+30,636,s.lower+2],pos:`50% ${s.phase-s.cone-30}px`,
@@ -119,6 +119,8 @@ for(const [tier,top] of [['tall',214]])test(`B13 ${tier} closed: the slab is the
  expect(rows[top+10],'nothing above the slab').toEqual([-1,-1]);
  expect(rows[top+24],'slab below its 8 px cuts').toEqual([8,627]);
  expect(rows[top+31],'wall under the slab').toEqual([8,627]);
+ // D662 (owner 12-09): the walls run up to y 21, so the closed top corners are square and flush with the cap art's first row, like the 1126 skin pack render (no bevel or lip).
+ for(const y of [21,22,23])expect(rows[top+y],`square corner at y ${y}`).toEqual([8,627]);
 });
 
 // Strip logo (owner, repeatedly): the study's rocket mark beside the live "ModelPlan" wordmark, Plan in red.

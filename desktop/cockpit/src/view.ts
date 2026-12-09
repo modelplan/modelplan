@@ -147,6 +147,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  close.onclick=e=>{if(e.isTrusted)action('close');};
  // WP-22 (macrevb-1062-3): the porthole marks the selected model's rocket by its published name (the still's one key).
  const markPorthole=(id:string|null)=>{const name=id===null?null:lastData?.details?.publishedModels?.find(m=>m.id===id)?.name??null;root.dispatchEvent(new CustomEvent('model-select',{detail:name}));};
+ root.addEventListener('porthole-models',()=>{if(!active)return;plugins.openScreen(null);deck.showModels();});
  const unwireHud=wireHud(frame.hud,id=>{plugins.openScreen(null);hudSelected=id;markPorthole(id);deck.showTune(id);if(lastData)paintHud(frame.hud,lastData,locale,hudOptions());});
  let showProjectNames=true;
  const paintRecords=(data:WireCockpitData,at:number)=>{const shown=showProjectNames?data:withoutProjectNames(data);deck.render(shown,at);tape.render(shown,showProjectNames,at);};

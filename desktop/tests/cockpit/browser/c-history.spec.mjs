@@ -48,6 +48,7 @@ test('D36 the Subscription usage block reads the linked tools, and unknown kinds
 test('D36 an unlabelled project is named by its rank',async({page})=>{
  await open(page,fixture().data);
  await page.getByRole('button',{name:'Breakdown',exact:true}).click();
+ await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.wd-n').first()).toHaveText('Project 1');
 });
 
@@ -89,6 +90,7 @@ test('SET-9-19 project names off: a labelled project in the ranking is named by 
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  await page.getByRole('button',{name:'Breakdown',exact:true}).click();
+ await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.wd-n').first()).toHaveText('Project 1');
  expect(await receive(send('appearance',{...appearance,showProjectNames:true}))).toBe(true);
  await expect(page.locator('.wd-n').first()).toHaveText('desktop-secret');

@@ -96,6 +96,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// b7-owner-11h (owner 11-29): the closed cap art (`cap-slab.svg`, 9 px tall) starts 7 px below the window's top edge in
     /// the graphite pack (D451/D452; the box is 17 px, the art sits at y 8 and the crown rule lifts it 1 px). The rack
     /// must end on the art's first row, not on the window's edge, or a 7 px gap shows between boom and slab.
+    /// D662 (owner 12-09): the closed side walls now run up to the same row (page y 21 in the shell, cockpit.css --hull-wall-top),
+    /// so the top corners are square and flush with the art's first row; the inset is unchanged and the page and this line still agree.
     /// Pinned to the built page by b7-closed-cap-inset.spec.mjs.
     public static let closedCapInset: CGFloat = 7
     public static func shoulderDrop(closed: Bool) -> CGFloat { closed ? closedCapInset : 32 }
@@ -331,8 +333,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
         height > 0 && point.x >= frame.minX && point.x < frame.maxX && point.y >= frame.minY && point.y < frame.minY + min(height, frame.height)
     }
     public func clamping(origin: CGPoint, usable: CGRect) -> CGRect {
-        CockpitScreenSelection.clamp(CGRect(origin: origin, size: frame.size), into: usable,
-                                     bottomOverhang: hullBottomInset)
+        // D635: only the title strip is held on the display; the rest of the window may hang off its edges.
+        CockpitScreenSelection.clamp(CGRect(origin: origin, size: frame.size), handle: scaledTitleDragFrame, into: usable)
     }
 }
 

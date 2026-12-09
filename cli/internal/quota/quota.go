@@ -255,6 +255,8 @@ type Account struct {
 	Stale          bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
 	retained bool
+	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
+	sourceDetail string
 	Harness  *Harness `json:"harness,omitempty"`
 	Windows  []Window `json:"windows"`
 	Cards    []Card   `json:"cards,omitempty"`
