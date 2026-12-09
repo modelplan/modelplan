@@ -6,6 +6,12 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.84 (2026-12-09)
+
+- DeepSeek is now an API-only account: `modelplan connect deepseek` (or DEEPSEEK_API_KEY being set) reads the prepaid balance, split into granted and topped-up money, with no reset windows, and the key is only read from the environment and never stored. Usage from Claude Code, OpenCode and Codex logs that names a DeepSeek model is priced from the published peak list price, halved inside the published off-peak windows.
+
+- A reset message now says where it is and what it means for this Mac. The cockpit calendar shows an announcement past its time as awaiting confirmation and drops it a day later, marks an announcement with no schedule "time to be set", and a confirmed reset states whether this Mac has seen the new weekly period or the extra reset (or that its reading is out of date). The key dot goes quiet once the message is awaiting confirmation or this Mac has caught up, and a banked reset's +1 appears only after this Mac reads the larger reserve.
+
 ## CLI v0.5.83 (2026-12-09)
 
 - The usage ledgers (perf.json, daily-long.json) are written as schema 1 again, so the app's bundled engine (v0.5.82) keeps reading and updating a profile the standalone CLI also writes. This build still reads schema 2 and writes such a file back as 1 without splitting ZCode usage a second time. Schema 2 returns in a later release, once every app and plugin pin names an engine that reads it.
