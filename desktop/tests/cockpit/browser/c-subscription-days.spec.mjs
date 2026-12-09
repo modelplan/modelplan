@@ -28,18 +28,19 @@ function fixture(){
    {subscriptionRef:ref,kind:'weekly',attribution:'unattributed',cycles:[{startedAt:at(9),resetsAt:at(2),points:70,hadDrop:false,spent:[]},{startedAt:at(16),resetsAt:at(9),points:55,hadDrop:false,spent:[]}]}]};
  return data;
 }
-const subscription=async page=>{await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
+const subscription=async page=>{await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
 
-test('D59 / CKP-SHELL-50 the range key switches the usage block between the 7- and 30-day records',async({page})=>{
+test('D59 / CKP-SHELL-50 / D667 the strip range keys switch the usage block between the 7- and 30-day records',async({page})=>{
  await open(page,fixture());await subscription(page);
- const stats=page.locator('.sp-stats'),key=page.locator('[data-opt="range"]');
+ const stats=page.locator('.sp-stats'),lit=page.locator('[data-range-key][aria-checked="true"]');
+ await expect(page.locator('[data-opt="range"]')).toHaveCount(0);// D667: no second range key on the big screen
  await expect(stats).toHaveAttribute('data-days','7');await expect(stats).toContainText('1k');await expect(stats).toContainText('40 t/s');
- await expect(key.locator('b.on')).toHaveText('7d');
- await key.locator('b',{hasText:/^30d$/}).click();
+ await expect(lit).toHaveAttribute('data-range-key','7d');
+ await page.locator('[data-range-key="30d"]').click();
  await expect(stats).toHaveAttribute('data-days','30');await expect(stats).toContainText('48k');await expect(stats).toContainText('35 t/s');
- await expect(key.locator('b.on')).toHaveText('30d');
- // A press on the key itself steps on: 30d → Today, which has no statistics yet and says so (never another range's numbers).
- await key.click({position:{x:2,y:2}});await expect(stats).toHaveAttribute('data-days','today');
+ await expect(lit).toHaveAttribute('data-range-key','30d');
+ // Today has no statistics yet and says so (never another range's numbers).
+ await page.locator('[data-range-key="today"]').click();await expect(stats).toHaveAttribute('data-days','today');
  await expect(stats).toContainText('No usage statistics for today yet');
 });
 

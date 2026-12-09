@@ -98,10 +98,10 @@ test('D405 a name in the second gap tries that effort like the first',async({pag
  await expect(channels(page).nth(0).locator('.fd-ghost')).toBeVisible();
 });
 
-test('D405 the upper and lower tiers split the deck about evenly (tall); the tilt is light only',async({page})=>{
+test('D405 / D667 the upper and lower tiers split the deck about evenly (tall; less the height the cards take from the strip); the tilt is light only',async({page})=>{
  await openThrottles(page);
  const deck=await rect(page.locator('.ck-deck')),strip=await rect(channels(page).nth(0).locator('.fd-strip')),travel=await rect(channels(page).nth(0).locator('.fd-travel'));
- const upper=strip.b-deck.t,lower=deck.b-travel.t;
+ const x=await page.locator('#cockpit').evaluate(e=>parseFloat(getComputedStyle(e).getPropertyValue('--console-x'))||0),upper=strip.b-deck.t-x,lower=deck.b-travel.t;
  expect(upper/lower,`upper ${upper} vs lower ${lower}`).toBeGreaterThan(.92);
  expect(upper/lower,`upper ${upper} vs lower ${lower}`).toBeLessThan(1.08);
  // No 3D: no perspective and no transform other than 2D translation anywhere in the deck.
@@ -340,9 +340,12 @@ const columnGeometry=page=>page.locator('.dk-fad').evaluate(fad=>{const fr=fad.g
  const tierBottom=fad.classList.contains('paged')?fr.top+tierH:fr.top+parseFloat(a.top)+parseFloat(a.height);
  return {top:fr.top,H:fr.height,upper:fr.top+parseFloat(b.top)+parseFloat(b.height),tierTop:fr.top+parseFloat(a.top),tierBottom,
   card:{top:Math.min(...strips.map(s=>s.top)),bottom:Math.max(...strips.map(s=>s.bottom))},slot:{top:Math.min(...cores.map(c=>c.top)),bottom:Math.max(...cores.map(c=>c.bottom))}};});
-test('D419 the full lever column follows the measured prototype ratios (cards about half, slots inside the tier; two banks)',async({page})=>{
+test('D419 / D667 the full lever column follows the measured prototype ratios (cards about half, slots inside the tier; two banks)',async({page})=>{
  await openThrottles(page,{paged:true});
- const g=await columnGeometry(page),at=y=>(y-g.top)/g.H;
+ // D667: the height the session strip frees (--console-x) goes to the cards only; the ratios hold on the rest of the column, whose
+ // lever tier keeps its place on the bank keys (positions below the cards move down by x).
+ const g0=await columnGeometry(page),x=await page.locator('#cockpit').evaluate(e=>parseFloat(getComputedStyle(e).getPropertyValue('--console-x'))||0);
+ const g={...g0,H:g0.H-x,upper:g0.upper-x,tierTop:g0.tierTop-x,tierBottom:g0.tierBottom-x,card:{top:g0.card.top,bottom:g0.card.bottom-x},slot:{top:g0.slot.top-x,bottom:g0.slot.bottom-x}},at=y=>(y-g.top)/g.H;
  expect(g.H).toBeCloseTo(257,0);
  expect(Math.abs(at(g.upper)-.497),`upper tier (lamps + cards) ${at(g.upper).toFixed(3)} of the column`).toBeLessThanOrEqual(.02);
  expect(Math.abs((g.card.bottom-g.card.top)/g.H-.392),`card ${((g.card.bottom-g.card.top)/g.H).toFixed(3)} of the column`).toBeLessThanOrEqual(.02);
@@ -354,14 +357,15 @@ test('D419 the full lever column follows the measured prototype ratios (cards ab
  expect(Math.abs((g.slot.bottom-g.slot.top)/g.H-.367),'slot length').toBeLessThanOrEqual(.01);
  // the effort names sit on the prototype's detent rows: Max .554 H, Low .866 H
  const rows=await page.locator('.fd-scale .sc-travel[data-gap="1"] .sc-l').evaluateAll(l=>Object.fromEntries(l.map(e=>{const r=e.getBoundingClientRect();return [e.dataset.level,r.top+r.height/2];})));
- expect(Math.abs(at(rows.Max)-.554)).toBeLessThanOrEqual(.01);expect(Math.abs(at(rows.Low)-.866)).toBeLessThanOrEqual(.01);
+ expect(Math.abs(at(rows.Max-x)-.554)).toBeLessThanOrEqual(.01);expect(Math.abs(at(rows.Low-x)-.866)).toBeLessThanOrEqual(.01);
 });
 
 // D419 round 4: the card panel's lip (lit edge over a lighter face) sits at the prototype's ratio of the column height and
 // casts a shadow on the top of the lever tier (whole-proposed.png: highlight row 1078 = .481 H, tier top 1086 = .499 H).
-test('D419 the upper panel ends in a lip at the measured ratio, with a shadow on the lever tier (full)',async({page})=>{
+test('D419 / D667 the upper panel ends in a lip at the measured ratio, with a shadow on the lever tier (full)',async({page})=>{
  await openThrottles(page,{tier:'tall',height:890});
- const fad=await rect(page.locator('.dk-fad')),H=fad.h;
+ // D667: the cards take the height the strip frees (x); the ratios hold on the rest of the column, x lower.
+ const x=await page.locator('#cockpit').evaluate(e=>parseFloat(getComputedStyle(e).getPropertyValue('--console-x'))||0),fad0=await rect(page.locator('.dk-fad')),fad={...fad0,t:fad0.t+x},H=fad0.h-x;
  // D485: the window starts at .47 H, below the card text (the cards now end just above the divider), so it still finds the lip.
  const gap=Math.round(fad.l+15),y0=Math.floor(fad.t+.47*H),y1=Math.ceil(fad.t+.72*H);
  const png=decodePng(await page.screenshot({clip:{x:gap,y:y0,width:1,height:y1-y0}}));
@@ -383,7 +387,7 @@ for(const [tier,height,len] of [['tall',890,.7353]])
    await openThrottles(page,{tier,height,paged});
    const g=await columnGeometry(page),L=g.tierBottom-g.tierTop-(paged?0:2);
    if(paged){const bank=await rect(page.locator('.fd-bank'));expect(bank.h,'page keys shown').toBeGreaterThan(10);expect(g.tierBottom).toBeLessThanOrEqual(bank.t);}
-   else{expect(Math.abs(g.tierBottom-(g.top+g.H)-2),'tier bottom at the column bottom plus the 2 px bleed to the big screen frame (D453)').toBeLessThanOrEqual(.6);expect(await page.locator('.fd-bank [data-bank]').count()).toBe(0);expect(L,'taller than the paged tier').toBeGreaterThan(tier==='tall'?.46*g.H:.5*g.H);}
+   else{expect(Math.abs(g.tierBottom-(g.top+g.H)-2),'tier bottom at the column bottom plus the 2 px bleed to the big screen frame (D453)').toBeLessThanOrEqual(.6);expect(await page.locator('.fd-bank [data-bank]').count()).toBe(0);const x=await page.locator('#cockpit').evaluate(e=>parseFloat(getComputedStyle(e).getPropertyValue('--console-x'))||0);/* D667: the cards take the strip's freed height */expect(L,'taller than the paged tier').toBeGreaterThan(tier==='tall'?.46*(g.H-x):.5*(g.H-x));}
    const trv=await rect(channels(page).nth(0).locator('.fd-travel'));
    expect(Math.abs(trv.h-Math.max(97,len*L+16)),'travel = .7353 L + 16 px, floor 97 px').toBeLessThanOrEqual(.6);
    expect(g.slot.top,'slot inside the tier at the top').toBeGreaterThanOrEqual(g.tierTop+(tier==='tall'?.0637*L-.6:.032*L-.6));
@@ -394,17 +398,19 @@ for(const [tier,height,len] of [['tall',890,.7353]])
    if(!paged){const k=await rect(channels(page).nth(0).locator('.fd-cap'));expect(k.h).toBeGreaterThan(8);}
   });
 
-// D485 (owner 2026-11-28): the card bay is the big screen's top half. Lamp row = tab row (top, height); card tops = the big screen's
-// surface top; the divider under the cards (the lever tier's top edge) is at the big screen's mid-height; console bottom = big screen bottom.
-test('D485 lamp row = tab row, cards start at the big screen top, the card-bay divider is at the big screen mid-height',async({page})=>{
+// D485 (owner 2026-11-28): lamp row = tab row (top, height); card tops = the big screen's surface top; console bottom = big screen
+// bottom. D667 (supersedes the divider at the big screen's mid-height): the big screen now also takes the old key row and the
+// height the session strip frees; the cards take that freed height (x) and the lever tier keeps its D485 size on the bank keys,
+// so the divider sits where D485 put it in the 257 px console, x lower.
+test('D485 / D667 lamp row = tab row, cards start at the big screen top, the cards take the freed height above an unchanged lever tier',async({page})=>{
  await openThrottles(page);
  const tab=await rect(page.locator('.mfd-pk')),lamps=await rect(channels(page).nth(0).locator('.fd-leds')),screen=await rect(page.locator('.mfd-screen'));
  const mfd=await rect(page.locator('.dk-mfd')),fad=await rect(page.locator('.dk-fad'));
  const divider=await page.locator('.dk-fad').evaluate(e=>e.getBoundingClientRect().top+parseFloat(getComputedStyle(e,'::after').top));
  expect(Math.abs(lamps.t-tab.t),'lamp row top = tab row top').toBeLessThanOrEqual(.5);
  expect(Math.abs(lamps.h-tab.h),'lamp row height = tab row height').toBeLessThanOrEqual(.5);
- const mid=screen.t+screen.h/2;
- expect(Math.abs(divider-mid),`divider ${divider} at screen mid-height ${mid}`).toBeLessThanOrEqual(.5);
+ const x=await page.locator('#cockpit').evaluate(e=>parseFloat(getComputedStyle(e).getPropertyValue('--console-x'))||0),H0=fad.h-x,mid=fad.t+x+22+(H0-44)/2;
+ expect(Math.abs(divider-mid),`divider ${divider} at the D485 place ${mid} (x ${x})`).toBeLessThanOrEqual(.5);
  for(const c of await channels(page).evaluateAll(l=>l.map(c=>{const r=c.querySelector('.fd-strip').getBoundingClientRect();return {t:r.top,b:r.bottom};}))){
   expect(Math.abs(c.t-screen.t),'card top = big screen surface top').toBeLessThanOrEqual(.5);
   expect(divider-c.b,'cards end above the divider').toBeGreaterThan(1);expect(divider-c.b,'cards end just above the divider').toBeLessThan(8);
@@ -414,9 +420,10 @@ test('D485 lamp row = tab row, cards start at the big screen top, the card-bay d
 
 // D434 (owner 11-25): the junction between the lever column and the big screen, measured on the prototype (whole-proposed.png):
 // a 3.5 px dark gutter (6 prototype px) between the left panel's edge and the big screen's own graphite frame, the frame 3 px above
-// the tab row and 2 px below the bottom key row, the tab row on the lamp row, and the bottom key row on the bank keys.
+// the tab row, and the tab row on the lamp row. D667 (supersedes the bottom key row on the bank keys): the big screen reaches the
+// bottom of the console, level with the bank keys' bottom.
 for(const [tier,height] of [['tall',890]])
- test(`D434 the big screen sits in its own frame behind a 3.5 px gutter, aligned with the lever column (${tier})`,async({page})=>{
+ test(`D434 / D667 the big screen sits in its own frame behind a 3.5 px gutter, aligned with the lever column (${tier})`,async({page})=>{
   await openThrottles(page,{tier,height,paged:true});
   const fad=await rect(page.locator('.dk-fad')),mfd=await rect(page.locator('.dk-mfd'));
   const frame=await page.locator('.ck-deck').evaluate(d=>{const a=getComputedStyle(d,'::after');return {content:a.content,bg:a.backgroundColor,inset:[a.top,a.right,a.bottom,a.left].map(parseFloat),radius:parseFloat(a.borderTopLeftRadius)};});
@@ -425,13 +432,11 @@ for(const [tier,height] of [['tall',890]])
   // gutter: the frame's left edge is mfd.l + inset (negative); the left panel ends at fad.r
   const gutter=mfd.l+(-5.5)-fad.r;
   expect(Math.abs(gutter-3.5),'dark gutter between the two panels').toBeLessThanOrEqual(.6);
-  // tab row on the lamp row; bottom key row on the bank keys; the screen ends a little above the tier's front edge
-  const tab=await rect(page.locator('.mfd-pk')),lamps=await rect(channels(page).nth(0).locator('.fd-leds')),keys=await rect(page.locator('.dk-mfd > :last-child')),bank=await rect(page.locator('.fd-bank'));
+  // tab row on the lamp row; D667: the screen reaches the console bottom, level with the bank keys
+  const tab=await rect(page.locator('.mfd-pk')),lamps=await rect(channels(page).nth(0).locator('.fd-leds')),bank=await rect(page.locator('.fd-bank'));
   expect(Math.abs(tab.t-lamps.t),'tab row top on the lamp row top').toBeLessThanOrEqual(1);
-  expect(Math.abs(keys.b-bank.b),'bottom key row on the bank keys').toBeLessThanOrEqual(1);
-  const g=await columnGeometry(page),screen=await rect(page.locator('.mfd-screen'));
-  expect(g.tierBottom-screen.b,'screen bottom above the tier front edge (prototype: 10 px = 6 CSS px, within 3)').toBeGreaterThan(-1);
-  expect(Math.abs(g.tierBottom-screen.b-6),'screen bottom vs tier front edge').toBeLessThanOrEqual(tier==='tall'?3.5:6);
+  const screen=await rect(page.locator('.mfd-screen'));
+  expect(Math.abs(screen.b-bank.b),'screen bottom level with the bank keys').toBeLessThanOrEqual(1);
  });
 
 // D453/D455 (owner 11-26/27): the lever console's front edge is flush with the bottom of the right big-screen panel (the frame behind the

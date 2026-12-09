@@ -157,13 +157,12 @@ test('D501 the popover is forgotten when another page is shown, and 今天 never
  await expect(page.locator('.pg-calendar .cal-page')).toHaveAttribute('data-view','today');await expect(page.locator('.pg-calendar .cal-pop')).toHaveCount(0);
 });
 
-// #1347 adds the bottom range keys 今天 / 7天 / 30天 to this page (the same app range as the header); with them present the keys
-// pick the view, without them the range still arrives from the app (shell), which this spec drives in the other tests.
-test('D501 the bottom range keys 今天 / 7天 / 30天 switch the view',async({page})=>{
+// D667: the strip's range keys 今天 / 7天 / 30天 (the one app range; the big screen no longer repeats them) pick the view.
+test('D501 / D667 the strip range keys 今天 / 7天 / 30天 switch the view',async({page})=>{
  const {cal}=await open(page,{range:'7d'});
- const keys=page.locator('.mfd-ok [data-opt="range"] b[data-choice]');
- test.skip(await keys.count()===0,'the bottom range keys arrive with #1347');
- await expect(keys).toHaveText(['今天','7天','30天']);
+ await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);
+ const keys=page.locator('[data-range-key]');
+ await expect(keys.locator('.rk-label')).toHaveText(['今天','7天','30天']);
  await keys.nth(0).click();await expect(cal).toHaveAttribute('data-view','today');
  await keys.nth(2).click();await expect(cal).toHaveAttribute('data-view','30d');
  await keys.nth(1).click();await expect(cal).toHaveAttribute('data-view','7d');

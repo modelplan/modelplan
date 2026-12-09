@@ -124,10 +124,10 @@ test('WP-10 the date keys show the host range and a click asks the app with rang
  expect(await checked(page)).toEqual(['today']);
  await page.locator('[data-range-key="today"]').focus();await page.keyboard.press('ArrowRight');
  expect(await asks(page)).toEqual(['today','7d']);
- // the host decides: its shell is the source of truth for both the keys and the MFD footer key
+ // the host decides: its shell is the source of truth for the keys (D667: the MFD has no second range key)
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
  expect(await checked(page)).toEqual(['30d']);
- await expect(page.locator('[data-opt="range"] b.on')).toHaveText('30d');
+ await expect(page.locator('[data-opt="range"]')).toHaveCount(0);
  // T (the other surface of the same range) moves the keys too
  await page.keyboard.press('t');
  expect(await checked(page)).toEqual(['today']);
@@ -185,14 +185,16 @@ test(`WP-10 a drag across or out and back on the porthole switch never toggles i
  await page.locator('[data-shutter]').focus();await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowLeft');expect(await toggles()).toBe(3);
 });
 
-// macrev2-1056-5: the footer key and the header keys show the same range at the same time, before the host echo.
-test('WP-10 a footer range choice moves the header keys at once, before the host echo',async({page})=>{
+// macrev2-1056-5 / D667: [ and ] step the header keys at once, before the host echo, and stop at the ends (no wrap).
+test('WP-10 / D667 [ and ] step the range and move the header keys at once, before the host echo',async({page})=>{
  await openWithData(page,{range:'7d'});
- await page.locator('[data-opt="range"] b',{hasText:/^30d$/}).click();
+ await page.keyboard.press(']');
  expect(await asks(page)).toEqual(['30d']);
  expect(await checked(page)).toEqual(['30d']);
- await page.locator('[data-range-key="today"]').click();
- await expect(page.locator('[data-opt="range"] b.on')).toHaveText('Today');
+ await page.keyboard.press(']');expect(await asks(page)).toEqual(['30d']);
+ await page.keyboard.press('[');await page.keyboard.press('[');
+ expect(await asks(page)).toEqual(['30d','7d','today']);expect(await checked(page)).toEqual(['today']);
+ await page.keyboard.press('[');expect(await asks(page)).toEqual(['30d','7d','today']);
 });
 
 // macrev2-1056-6: Increase Contrast wins over the day palette for the date keys.

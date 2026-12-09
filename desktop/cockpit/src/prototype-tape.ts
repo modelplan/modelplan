@@ -4,6 +4,9 @@
 // Owner decision D277 (2026-11-16, CKP-STRIP-09/16/17): chip · tool · project · model + effort · elapsed · tokens · right
 // end, where the right end is "● 58 t/s" with the cursor while running and "6m ago" when idle. The strip is "now": it
 // follows the render clock and the minute ticks, never the global time range.
+// D667 (owner 2026-12-09, restraint pass): with nothing running the strip is one line, "没有会话在跑 · 最近：…" (the last
+// session seen); while sessions run it shows them, one to three rows; beyond three, three rows and "另 N 个 ›", which opens
+// the 去向 page's sessions view. The strip reports its line count so the freed height goes to the big screen.
 import {ht} from './host-text.js';
 import {tapeLabel} from './a11y-labels.js';
 import type {WireCockpitData} from '../generated/wire.js';
@@ -19,16 +22,21 @@ const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 type TapeSession=NonNullable<WireCockpitData['details']>['sessions'][number];
 // CKP-STRIP-15: the frame owns what a line links to; the tape only reports which line.
 export interface TapeLink {knows(ref:string):boolean;hover(session:TapeSession|null):void;select(session:TapeSession):void;more():void;clear():void;}
-export function mountPrototypeTape(root:HTMLElement,link?:TapeLink){
- const host=root.querySelector<HTMLElement>('.ck-tape')!;let locale:Locale='en',count=5,data:WireCockpitData|null=null,named=true,now=0;
+/** D667: at most this many running sessions get a row; more add the "另 N 个 ›" line. */
+export const TAPE_ROWS=3;
+/** D667: how many 16 px lines the strip needs for these sessions (pure, unit-tested): one with nothing running, one per
+ *  running session up to three, and one more for the overflow line. */
+export function tapeLineCount(running:number):number {return running<=0?1:running>TAPE_ROWS?TAPE_ROWS+1:running;}
+export function mountPrototypeTape(root:HTMLElement,link?:TapeLink,onLines?:(lines:number)=>void){
+ const host=root.querySelector<HTMLElement>('.ck-tape')!;let locale:Locale='en',lines=0,data:WireCockpitData|null=null,named=true,now=0;
  function paint(){
   const detail=data?.details,coverage=detail?.sessionCoverage??'unavailable';
   host.dataset.sessionsAvailable=String(!!detail&&coverage==='local-last-seen');
   const sessions=coverage==='local-last-seen'?(detail?.sessions??[]).filter(s=>s.state==='running'||s.state==='idle').slice().sort((a,b)=>Number(b.state==='running')-Number(a.state==='running')):[];
   host.setAttribute('aria-label',tapeLabel(k=>ht(locale,k),coverage,sessions.length));
-  // D467 / master §6.1: with nothing running the last-seen sessions sit under one header, in ink-3.
-  const idleOnly=sessions.length>0&&!sessions.some(s=>s.state==='running'),cap=idleOnly?count-1:count;
-  const shown=sessions.length>cap?sessions.slice(0,cap-1):sessions.slice(0,cap),members=data?cockpitMembers(data):[];
+  // D667: running sessions only, at most TAPE_ROWS rows; with none running one quiet line names the last session seen.
+  const running=sessions.filter(s=>s.state==='running'),seenAt=(s:TapeSession)=>Date.parse(s.lastObservedAt??'')||0,recent=sessions.filter(s=>s.state!=='running').sort((a,b)=>seenAt(b)-seenAt(a))[0]??null;
+  const shown=running.slice(0,TAPE_ROWS),members=data?cockpitMembers(data):[];
   // The chip is the session's subscription colour (study tape.js); an unbound session stays neutral.
   // A published model reads by its short name, as on the faders and the HUD; anything else as reported.
   const names=new Map((detail?.publishedModels??[]).map(m=>[m.id,shortLabel(m.name)])),modelName=(id:string)=>names.get(id)??id;
@@ -37,16 +45,17 @@ export function mountPrototypeTape(root:HTMLElement,link?:TapeLink){
   // title is the tool's own, shown only while project names are on; ≈$ is the session's estimate so far, small, from the
   // recorded session (absent while unknown, never $0).
   const costs=new Map((detail?.recentSessions??[]).map(r=>[r.sessionRef,approxCost(r.costUsd??NaN)]));
-  const rows:string[]=idleOnly?[`<span class="tl t-head">${esc(ht(locale,'host.idleHead'))}</span>`]:[];
-  rows.push(...shown.map(s=>{
+  // G3-100: no project in the tool's own definition reads "No project"; with names turned off the label stays hidden ("--").
+  // glm-909-1: the producer's state decides, so a name hidden by `project-labels off` never reads "No project".
+  const projectOf=(s:TapeSession)=>{const state=s.projectState??(s.projectLabel===UNNAMED?'unnamed':s.projectLabel===null?'none':'named');
+   return !named||state==='hidden'?'--':state==='unnamed'?(ht(locale,'host.projectUnnamed')):state==='none'?(ht(locale,'host.projectNone')):s.projectLabel??'--';};
+  const linkedTo=(s:TapeSession)=>!!link&&(!!s.subscriptionRef||link.knows(s.sessionRef));
+  const rows:string[]=shown.map(s=>{
    const line=sessionLine(s,now,locale,modelName);
    const running=line.running?(ht(locale,'host.running')):(ht(locale,'host.lastSeen')),rateLabel=line.rate===null?'':(ht(locale,'host.sessionRate'))+Math.round(line.rate)+' t/s';
-   // G3-100: no project in the tool's own definition reads "No project"; with names turned off the label stays hidden ("--").
-   // glm-909-1: the producer's state decides, so a name hidden by `project-labels off` never reads "No project".
-   const state=s.projectState??(s.projectLabel===UNNAMED?'unnamed':s.projectLabel===null?'none':'named');
-   const project=!named||state==='hidden'?'--':state==='unnamed'?(ht(locale,'host.projectUnnamed')):state==='none'?(ht(locale,'host.projectNone')):s.projectLabel??'--';
+   const project=projectOf(s);
    const sessionTitle=named&&s.title?s.title:'',cost=costs.get(s.sessionRef)??'';
-   const linked=!!link&&(!!s.subscriptionRef||link.knows(s.sessionRef));
+   const linked=linkedTo(s);
    // CKP-STRIP-16: an unknown elapsed time or token count leaves its cell empty (the grid keeps its columns), never "--".
    const model=line.unknownModel?ht(locale,'host.unknownModel'):line.model,badge=ht(locale,'host.unlistedModel'),elapsed=line.elapsed===null?'':ht(locale,'host.sessionElapsed',{d:line.elapsed}),tokens=line.tokens===null?'':ht(locale,'host.sessionTokens',{n:line.tokens});
    const right=line.running?`●${line.rate===null?'':` ${esc(Math.round(line.rate))}<em class="t-unit"> t/s</em>`}<i class="t-cur" aria-hidden="true"></i>`:esc(line.ago??'');
@@ -54,29 +63,39 @@ export function mountPrototypeTape(root:HTMLElement,link?:TapeLink){
    <i class="chip"></i><span class="t-tool" title="${esc(s.source)}">${esc(line.tool)}</span><span class="t-proj">${esc(project)}</span><span class="t-title"${sessionTitle?` title="${esc(sessionTitle)}"`:''}>${esc(sessionTitle)}</span>
    <span class="t-me"><span class="t-model${line.unknownModel?' t-unknown':line.unlisted?' t-unlisted':''}" title="${esc(line.unlisted?(s.modelDisplay??''):s.model)}">${esc(model)}</span>${line.unlisted?` <span class="t-badge">${esc(badge)}</span>`:''}${line.effort?` <span class="t-eff">${esc(line.effort)}</span>`:''}</span>
    <span class="t-elapsed">${esc(line.elapsed??'')}</span><span class="t-tok">${esc(line.tokens??'')}</span><span class="t-cost">${esc(cost)}</span><span class="t-live">${right}</span></button>`;
-  }));
-  // CKP-STRIP-50: the last line of an overflowing strip is a button to the where page ("另有 3 个会话 ▸"); with no
-  // session at all one grey line says so.
-  if(sessions.length>shown.length)rows.push(`<button class="tl t-overflow" type="button" data-more="1">${esc(ht(locale,'host.moreSessions',{n:sessions.length-shown.length}))}</button>`);
-  else if(coverage==='local-last-seen'&&sessions.length===0)rows.push(`<span class="tl t-none">${esc(ht(locale,'host.noSessions'))}</span>`,`<span class="tl t-hint">${esc(ht(locale,'host.noSessionsHint'))}</span>`);
-  while(rows.length<count)rows.push('<span class="tl t-blank" aria-hidden="true"></span>');
+  });
+  // CKP-STRIP-50 / D667: past three running sessions a short last line opens the where page's sessions ("另 2 个 ›").
+  if(running.length>shown.length)rows.push(`<button class="tl t-overflow" type="button" data-more="1">${esc(ht(locale,'host.moreSessionsShort',{n:running.length-shown.length}))}</button>`);
+  // D667: nothing running is one quiet line; the last session seen follows it and links like a row does.
+  else if(!shown.length){
+   const quiet=coverage==='local-last-seen'?`<span class="t-none">${esc(ht(locale,'host.tapeQuiet'))}</span>`:'';
+   let last='';
+   if(quiet&&recent){const line=sessionLine(recent,now,locale,modelName),model=line.unknownModel?ht(locale,'host.unknownModel'):line.model;
+    const words=[line.tool,projectOf(recent),[model,line.effort].filter(Boolean).join(' '),line.ago??''].filter(Boolean).join('  ');
+    last=`<i class="t-sep" aria-hidden="true"> · </i><button class="t-recent" type="button"${linkedTo(recent)?'':' aria-disabled="true" tabindex="-1"'} data-session="${esc(recent.sessionRef)}" data-state="idle">${esc(ht(locale,'host.tapeRecent'))}${esc(words)}</button>`;}
+   rows.push(`<div class="tl t-quiet">${quiet}${last}</div>`);
+  }
+  const want=tapeLineCount(running.length);
   // macrev2-1024-3: a repaint keeps the keyboard focus on the same still-listed session (or the overflow button).
   const had=host.contains(document.activeElement)?document.activeElement as HTMLElement:null,keep=had?.dataset.session??(had?.dataset.more?'':null);
   host.classList.toggle('t-has-title',named&&shown.some(s=>!!s.title));host.classList.toggle('t-has-cost',shown.some(s=>!!costs.get(s.sessionRef)));
   host.innerHTML=`<div class="t-lines">${rows.join('')}</div>`;
+  if(want!==lines){lines=want;host.style.setProperty('--tape-lines',String(lines));onLines?.(lines);}
   if(keep!==null&&had)(keep===''?host.querySelector<HTMLElement>('[data-more]'):[...host.querySelectorAll<HTMLElement>('[data-session]')].find(e=>e.dataset.session===keep))?.focus({preventScroll:true});
   for(const [i,chip] of [...host.querySelectorAll<HTMLElement>('.t-observed .chip')].entries())chip.style.setProperty('--v',colours[i]??NEUTRAL);
  }
- const sessionAt=(target:EventTarget|null)=>{const row=target instanceof Element?target.closest<HTMLElement>('.t-observed'):null;if(!row||row.getAttribute('aria-disabled')==='true')return null;return data?.details?.sessions.find(s=>s.sessionRef===row.dataset.session)??null;};
+ const sessionAt=(target:EventTarget|null)=>{const row=target instanceof Element?target.closest<HTMLElement>('[data-session]'):null;if(!row||row.getAttribute('aria-disabled')==='true')return null;return data?.details?.sessions.find(s=>s.sessionRef===row.dataset.session)??null;};
  if(link){
   host.addEventListener('pointerover',e=>link.hover(sessionAt(e.target)));host.addEventListener('pointerleave',()=>link.hover(null));
   host.addEventListener('focusin',e=>link.hover(sessionAt(e.target)));host.addEventListener('focusout',()=>link.hover(null));
-  host.addEventListener('click',e=>{if(!e.isTrusted)return;const target=e.target instanceof Element?e.target:null;if(target?.closest('.t-overflow')){link.more();return;}const session=sessionAt(e.target);if(session)link.select(session);else if(!target?.closest('.t-observed'))link.clear();});
+  host.addEventListener('click',e=>{if(!e.isTrusted)return;const target=e.target instanceof Element?e.target:null;if(target?.closest('.t-overflow')){link.more();return;}const session=sessionAt(e.target);if(session)link.select(session);else if(!target?.closest('[data-session]'))link.clear();});
  }
  paint();return {
   /** Recovery contract: the tape's own render state, restored with the view after a refused render (glm-990-1). */
   checkpoint(){const saved={data,named,now};return ()=>{({data,named,now}=saved);};},
-  locale(value:Locale){locale=value;paint();},layout(value:number){count=value===5?5:3;root.style.setProperty('--tape-lines',String(count));paint();},render(value:WireCockpitData,namesShown=true,at=Date.now()){data=value;named=namesShown;now=at;paint();},
+  locale(value:Locale){locale=value;paint();},
+  /** D667: the strip's current line count (the view sizes the strip and the big screen from it). */
+  lines(){return lines;},render(value:WireCockpitData,namesShown=true,at=Date.now()){data=value;named=namesShown;now=at;paint();},
   /** A minute tick: elapsed time and age move with the clock, not only with a new reading. */
   refresh(at:number){now=at;paint();},clear(){data=null;paint();}};
 }

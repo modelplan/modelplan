@@ -141,7 +141,7 @@ test('CKP-PLG-52 pin keeps the plugin on page 1 with many subscriptions; unpinne
  await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(1);
  // A shortcut digit still selects subscriptions only.
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  await expect(page.locator('.eng-keys .ek[data-sub]').first()).toHaveAttribute('aria-pressed','true');
 });
 

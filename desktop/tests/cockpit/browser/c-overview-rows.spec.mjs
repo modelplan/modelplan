@@ -56,7 +56,7 @@ test('CKP-MFD-62 the Grid key draws days by four-hour bands for the 7-day range,
  expect(Math.max(...bands.map(b=>b.h))).toBeLessThanOrEqual(20);
  expect(bands.find(b=>b.tip.startsWith('Nov 1')).tip).toBe('Nov 1 · whole day\nCodex 4k\nNo hourly record this day; drawn from the daily total');
  expect(bands.find(b=>b.tip.startsWith('Nov 2')).step).toBe('s0');
- await expect(page.locator('[data-opt="range"]')).toHaveCount(1);await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
+ await expect(page.locator('[data-opt="range"]')).toHaveCount(0);/* D667: the strip's keys are the one range */await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
 });
 
 test('CKP-MFD-62 hovering a heatmap cell shows its day, hours and the tokens per subscription',async({page})=>{
@@ -68,12 +68,12 @@ test('CKP-MFD-62 hovering a heatmap cell shows its day, hours and the tokens per
 });
 
 test('CKP-MFD-62 a subscription scope draws the heatmap in its vendor colour',async({page})=>{
- await open(page,hourly());await page.keyboard.press('1');await grid(page);
+ await open(page,hourly());await page.keyboard.press('Alt+1');await grid(page);
  const heat=page.locator('.pg-overview svg.ov-heat');await expect(heat).toHaveClass(/\bvendor\b/);
  const hv=await heat.evaluate(e=>e.style.getPropertyValue('--hv'));expect(hv).toMatch(/^#[0-9a-f]{6}$/i);
  const rgb=`rgb(${[1,3,5].map(i=>parseInt(hv.slice(i,i+2),16)).join(', ')})`;
  expect(await heat.locator('rect.hm.s4').first().evaluate(e=>getComputedStyle(e).fill)).toBe(rgb);
- await page.keyboard.press('0');
+ await page.keyboard.press('Alt+0');
  expect(await page.locator('.pg-overview svg.ov-heat rect.hm.s4').first().evaluate(e=>getComputedStyle(e).fill)).not.toBe(rgb);
 });
 
