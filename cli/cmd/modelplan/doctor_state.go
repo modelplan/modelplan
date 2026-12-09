@@ -22,7 +22,7 @@ func doctorState(s store.State) map[string]any {
 	top.OtherBase, top.OtherAttemptAt, top.OtherNextCheckAt, top.OtherFailures = "", time.Time{}, time.Time{}, 0
 	top.Base = publication.DisplayBase(top.Base)
 	if top.LastError != "" {
-		top.LastError = "previous sync failed"
+		top.LastError = store.CleanLastError(top.LastError) // a fixed class, never saved text
 	}
 	out := map[string]any{}
 	b, _ := json.Marshal(top)

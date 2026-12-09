@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 )
 
 // ErrInsideAppBundle: the program lives inside another application's bundle. ModelPlan never runs
@@ -175,7 +177,8 @@ func Start(cmd *exec.Cmd) error {
 		if env == nil {
 			env = os.Environ()
 		}
-		cmd.Env = append(append([]string(nil), env...), runTag+"="+st.tag)
+		// A tool probe launched from Finder has no proxy variable; it gets the system proxy like our own requests.
+		cmd.Env = append(netproxy.Default.ChildEnv(env), runTag+"="+st.tag)
 	}
 	return cmd.Start()
 }
