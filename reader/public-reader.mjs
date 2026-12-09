@@ -758,7 +758,11 @@ var clientDigestSchema = z3.object({
       price: modelPriceSchema.optional(),
       // client-v1.6, additive: the same price from each maker endpoint that lists the model (GLM: zai is the
       // international USD list, zhipuai is BigModel). `price` stays the default; this never replaces it.
-      pricesByProvider: z3.record(z3.string().regex(/^[a-z0-9-]{1,40}$/), modelPriceSchema).optional()
+      // zod drops an own "__proto__" key while parsing a record, so the provider-id check must see the raw keys.
+      pricesByProvider: z3.unknown().superRefine((raw, ctx) => {
+        if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
+          ctx.addIssue({ code: "custom", message: "invalid_client_prices_by_provider" });
+      }).pipe(z3.record(z3.string().regex(/^[a-z0-9-]{1,40}$/), modelPriceSchema)).optional()
     }).strict()
   ),
   lineups: z3.array(

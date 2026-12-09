@@ -103,6 +103,8 @@ test('pricesByProvider carries per-endpoint prices beside the default price, and
   await verifyClientDigest(await publication(withMap()));
   await rejects(withMap(m => { delete m.price; }), 'invalid_client_prices_by_provider');
   await rejects(withMap(m => { m.pricesByProvider = {}; }), 'invalid_client_prices_by_provider');
+  // zod skips an own "__proto__" key in a record, so the provider-id check would never see it.
+  await rejects(withMap(m => { Object.defineProperty(m.pricesByProvider, '__proto__', {value: m.pricesByProvider.zai, enumerable: true, writable: true, configurable: true}); }), 'invalid_client_prices_by_provider');
   for (const edit of [
     m => { m.pricesByProvider.zai.input = 0; }, m => { m.pricesByProvider.zai.extra = 1; }, m => { m.pricesByProvider.zai.source = 'openrouter'; },
     m => { m.pricesByProvider.Zai = m.pricesByProvider.zai; }, m => { m.pricesByProvider.zai = null; },
