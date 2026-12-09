@@ -144,8 +144,10 @@ they could not walk shows there as a gap), not a pass/fail of the run. The fourt
   and Antigravity `not_supported_yet` (`observed/antigravity-v1.json`): three unreadable subscriptions.
 - Six Codex sessions over five models plus a Codex Auto Review session (`codex-auto-review`), with long paths: the
   home directory itself, Codex scratch chats under `~/Documents/Codex/<date>/<slug>`, a `~/.codex/worktrees/<uuid>`
-  worktree. Live ones are rewritten to end "now" by the `d-freshen` step (`freshenSessions`), because the live strip
-  counts only sessions active in the last five minutes.
+  worktree. A session's last activity is `minutesAgo` before the moment it is written (its turns end there, never
+  after it). The `d-freshen` step (`freshenSessions`) rewrites the live ones against the step's own clock and removes
+  their earlier rollouts, so each shows once, because the live strip counts only sessions active in the last five
+  minutes and none whose last activity is in the future.
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path).
 - Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the synced public data after
@@ -159,9 +161,12 @@ they could not walk shows there as a gap), not a pass/fail of the run. The fourt
 Times in seed files are `@now`, `@now-90m`, `@now+3d` (minutes, hours, days) or minutes from the walk's start. The
 zh-Hans leg launches the app with `-AppleLanguages (zh-Hans)`. `walk.targets` replaces whole target strings per
 language: the cockpit labels in zh-Hans (checked against the cockpit's own string tables by the tests) and the Codex
-tab, whose realistic name is not `Codex`. Dogfood-only steps carry `"profiles": ["dogfood"]`: `d-card-second` (the
-GLM card), `d-freshen`, `d-mfd-calendar` and `d-mfd-resources`. Zoom: `air-1440x900` and `air-1470x956` walk the
-cockpit's Auto size; hosted Macs offer neither size, so they run at 1600x900 and 1280x960 (same height, so the same fit). The Auto size of a notched 1470x956 Air itself
+tab, whose realistic name is not `Codex`. Targets the harness names itself (the porthole shutter, the cockpit's Close
+button, the status menu's Quit item) go through the same map. Dogfood-only steps carry `"profiles": ["dogfood"]`: `d-card-second` (the
+GLM card), `d-freshen`, `d-mfd-calendar` and `d-mfd-resources`. An action can carry `profiles` too: the
+critical-ring pixel probe in `widget-rest` (`mirrorPixels`) needs the synthetic seed's red ring, so it runs only on
+the synthetic leg and both dogfood legs still walk `widget-rest` and the card steps after it. Zoom: `air-1440x900` and `air-1470x956` walk the
+cockpit's Auto size; hosted Macs offer neither size, so they run at 1600x900 and 1280x960 (nearly the same height, so the same fit). The Auto size of a notched 1470x956 Air itself
 (85 % capped by the height) is covered by `ShellLayoutTests` below.
 
 ### Two displays and the notch

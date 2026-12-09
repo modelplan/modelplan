@@ -68,15 +68,25 @@ def codex_extras(codex, now, observed):
     return extra
 
 
+TURN_SECONDS = 40   # one turn every 40 s; each turn's last event (task_complete) is 30 s after its start
+TURN_LAST = 31      # seconds from a turn's start (start + 1 s) to its task_complete
+
+
+def rollout_seconds(session):
+    """Seconds from a rollout's first line (session_meta) to its last one (the last turn's task_complete)."""
+    return TURN_SECONDS * (max(1, session.get("turns", 1)) - 1) + TURN_LAST
+
+
 def rollout_lines(session, start):
-    """One Codex rollout: session_meta (cwd), then per turn task_started, turn_context, token_count, task_complete."""
+    """One Codex rollout: session_meta (cwd), then per turn task_started, turn_context, token_count, task_complete.
+    The last line is at start + rollout_seconds(session)."""
     def line(moment, kind, payload):
         return json.dumps({"timestamp": moment.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": kind, "payload": payload})
     out = [line(start, "session_meta", {"cwd": session["cwd"], "id": session.get("id", "")})]
     total = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
     turns = max(1, session.get("turns", 1))
     for n in range(turns):
-        t = start + datetime.timedelta(seconds=40 * n + 1)
+        t = start + datetime.timedelta(seconds=TURN_SECONDS * n + 1)
         last = {"input_tokens": session.get("inputTokens", 0) // turns, "cached_input_tokens": session.get("cachedTokens", 0) // turns,
                 "output_tokens": session.get("outputTokens", 0) // turns, "reasoning_output_tokens": 0}
         for k in total:
@@ -104,23 +114,48 @@ def history_sessions(history, now):
     return sessions
 
 
+def session_id(session, start):
+    """A seed session keeps one id whenever it is (re)written (its index in the seed), so a refresh replaces its rollout;
+    a history session is identified by its start."""
+    if session.get("id"):
+        return session["id"]
+    if "seedIndex" in session:
+        key = "seed|%d|%s|%s" % (session["seedIndex"], session["cwd"], session["model"])
+    else:
+        key = "%s|%s|%s" % (session["cwd"], session["model"], start.isoformat())
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, key))
+
+
 def rollout_path(home, session, start):
-    sid = session.get("id") or str(uuid.uuid5(uuid.NAMESPACE_URL, "%s|%s|%s" % (session["cwd"], session["model"], start.isoformat())))
+    sid = session_id(session, start)
     return Path(home) / ".codex/sessions" / start.strftime("%Y/%m/%d") / ("rollout-%s-%s.jsonl" % (start.strftime("%Y-%m-%dT%H-%M-%S"), sid))
 
 
+def seed_session_start(session, now):
+    """A seed session's last activity is minutesAgo before now (never after now): its start is that minus its turns."""
+    end = now - datetime.timedelta(minutes=session.get("minutesAgo", 2))
+    return end - datetime.timedelta(seconds=rollout_seconds(session))
+
+
 def write_sessions(home, seed, now, live_only=False):
-    """Writes the seed's sessions (live ones end now, so the live strip counts them) and, unless live_only, its history."""
+    """Writes the seed's sessions and, unless live_only, its history. A seed session's last line is minutesAgo before
+    now, so a live one (minutesAgo of a few minutes) is inside the live strip's 5-minute window and never in the future.
+    Rewriting a seed session (the d-freshen refresh) removes its earlier rollout, so each one is on disk exactly once."""
     written = []
-    sessions = [dict(s, start=now - datetime.timedelta(minutes=s.get("minutesAgo", 2))) for s in seed.get("sessions", [])]
+    sessions = [dict(s, seedIndex=i, start=seed_session_start(s, now)) for i, s in enumerate(seed.get("sessions", []))]
     if live_only:
         sessions = [s for s in sessions if s.get("live")]
     elif seed.get("history"):
         sessions += history_sessions(seed["history"], now)
+    root = Path(home) / ".codex/sessions"
     for s in sessions:
         if s["cwd"] == "~" or s["cwd"].startswith("~/"):   # a cwd under the walk's HOME (the home dir itself, scratch chats)
             s = dict(s, cwd=str(home) + s["cwd"][1:])
         path = rollout_path(home, s, s["start"])
+        if "seedIndex" in s and root.is_dir():
+            for old in root.glob("*/*/*/rollout-*-%s.jsonl" % session_id(s, s["start"])):
+                if old != path:
+                    old.unlink()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(rollout_lines(s, s["start"])) + "\n", encoding="utf-8")
         written.append(path)
@@ -205,11 +240,20 @@ def retarget(value, mapping):
     return mapping.get(value, value) if isinstance(value, str) else value
 
 
+def profile_actions(actions, profile):
+    """An action with 'profiles' runs only for those profiles (a seed without walk.profile is 'synthetic'), such as the
+    critical-ring pixel probe, which needs the synthetic seed's red ring."""
+    return [dict(a, then=profile_actions(a["then"], profile)) if "then" in a else a
+            for a in actions if profile in a.get("profiles", (profile,))]
+
+
 def select_steps(steps, seed, language):
     """The steps a seed walks: a seed with walk.only walks those ids (in steps.json order), the others every step
-    without a 'profiles' list; a step with 'profiles' runs only for a seed whose walk.profile is listed."""
+    without a 'profiles' list; a step with 'profiles' runs only for a seed whose walk.profile is listed. Actions are
+    filtered the same way (profile_actions)."""
     walk = seed.get("walk", {})
     profile, only = walk.get("profile"), walk.get("only")
-    chosen = [s for s in steps if (s["id"] in only if only else not s.get("profiles"))
+    chosen = [dict(s, actions=profile_actions(s.get("actions", []), profile or "synthetic")) if s.get("actions") else s
+              for s in steps if (s["id"] in only if only else not s.get("profiles"))
               and (not s.get("profiles") or profile in s["profiles"])]
     return retarget(chosen, targets_for(seed, language))

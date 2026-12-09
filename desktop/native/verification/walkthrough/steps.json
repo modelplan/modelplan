@@ -170,7 +170,10 @@
           "seconds": 2
         },
         {
-          "op": "mirrorPixels"
+          "op": "mirrorPixels",
+          "profiles": [
+            "synthetic"
+          ]
         }
       ],
       "shot": {
@@ -1132,7 +1135,7 @@
         "dogfood"
       ],
       "title": "Live sessions end now (dogfood)",
-      "expected": "The seed's live Codex sessions are rewritten to end now, so the cockpit's live session cards show them (live = active in the last 5 minutes).",
+      "expected": "The seed's live Codex sessions are rewritten so their last activity is a few minutes before this step (never after it) and their earlier rollouts are removed, so the cockpit's live session cards show each once (live = active in the last 5 minutes).",
       "actions": [
         {
           "op": "freshenSessions"

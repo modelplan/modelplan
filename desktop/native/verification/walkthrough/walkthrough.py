@@ -273,6 +273,7 @@ class Walkthrough:
         self.facts = None
         self.ax_events = []  # slow-read events of the step being walked
         self.ax_event_count = 0
+        self.targets = {}  # the seed's target replacements for the walk's language (dogfood_seed.targets_for)
 
     def sample_slow_read(self, why):
         """The helper timed out or returned a truncated tree: sample the app and its WebContent process(es).
@@ -331,6 +332,11 @@ class Walkthrough:
             raise WalkthroughError("cannot prove absent on an incomplete tree: " + target)
         if resolve(tree, target) is not None:
             raise WalkthroughError("still on screen: " + target)
+
+    def localized(self, target):
+        """A target the harness names itself (not one from steps.json, which select_steps already retargets) in the
+        walk's language: the zh-Hans app has no 'Porthole shutter' or 'Quit ModelPlan'."""
+        return self.targets.get(target, target)
 
     def need(self, target):
         node = resolve(self.tree(), target)
@@ -419,7 +425,8 @@ class Walkthrough:
             self.measures["brightDesktop"] = False
 
     def op_freshenSessions(self, _):
-        """Rewrite the seed's live sessions so they end now: the live strip only counts sessions active in the last 5 minutes."""
+        """Rewrite the seed's live sessions to end minutesAgo before now (never after it), replacing their earlier rollouts:
+        the live strip counts only sessions active in the last 5 minutes and none whose last activity is in the future."""
         self.measures["liveSessions"] = len(dogfood_seed.write_sessions(self.home, self.seed, datetime.datetime.now(datetime.timezone.utc), live_only=True))
 
     def op_park(self, _):
@@ -525,7 +532,7 @@ class Walkthrough:
             self.await_target(target, action.get("timeout", 25))
             return
         # The icon closing the cockpit is its own step (cockpit-toggle-close); here the Close button backs it up.
-        for fallback in (None, "label:Close"):
+        for fallback in (None, self.localized("label:Close")):
             if fallback is not None:
                 self.host.helper("key", "escape")
                 button = resolve(self.tree(), fallback)
@@ -540,7 +547,7 @@ class Walkthrough:
         raise WalkthroughError("cockpit still open")
 
     def op_closeShutter(self, _):
-        shutter = self.need("label:Porthole shutter")
+        shutter = self.need(self.localized("label:Porthole shutter"))
         if str(shutter.get("value")) != "1":  # aria-pressed is true while closed.
             self.host.helper("click", *centre(shutter["frame"]))
 
@@ -622,7 +629,7 @@ class Walkthrough:
         self.host.helper("up")
 
     def op_openShutter(self, _):
-        shutter = self.need("label:Porthole shutter")
+        shutter = self.need(self.localized("label:Porthole shutter"))
         if str(shutter.get("value")) == "1":  # aria-pressed is true while closed.
             self.host.helper("click", *centre(shutter["frame"]))
 
@@ -979,7 +986,8 @@ def quit_app(host, walkthrough, process):
     try:
         walkthrough.op_click({"target": "status-item", "button": "right"})
         host.sleep(1)
-        walkthrough.op_press({"by": "title", "value": "Quit ModelPlan"})
+        by, value = walkthrough.localized("title:Quit ModelPlan").split(":", 1)
+        walkthrough.op_press({"by": by, "value": value})
     except WalkthroughError:
         pass
     code = wait_for_quit(host, process)
@@ -1064,9 +1072,9 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
         host.capture(out / "fresh-profile-cockpit.png")
         tree = walkthrough.tree()
         detail = {"waitedSeconds": FRESH_SECONDS, "fetchedAfterSeconds": fetched_after, "firstReadingSeconds": reading,
-                  "stateKeys": sorted(publication_state(home)), "hud": resolve(tree, "label:Published models") is not None,
+                  "stateKeys": sorted(publication_state(home)), "hud": resolve(tree, walkthrough.localized("label:Published models")) is not None,
                   "cockpit": resolve(tree, "label:ModelPlan Cockpit") is not None,
-                  "unavailableAlert": resolve(tree, "value:Cockpit unavailable") is not None}
+                  "unavailableAlert": resolve(tree, walkthrough.localized("value:Cockpit unavailable")) is not None}
         (out / "fresh-profile.tree.json").write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
         process.terminate()
         if wait_for_quit(host, process, 5) is None:
@@ -1198,6 +1206,7 @@ def run(args, host):
     walkthrough = Walkthrough(host, app, out, steps, seed, (frame[2], frame[3]))
     walkthrough.facts = facts
     walkthrough.home = home
+    walkthrough.targets = dogfood_seed.targets_for(seed, args.language)
     if args.language != "en":
         walkthrough.launch_args = ("-AppleLanguages", "(%s)" % args.language)
     fresh = ({"check": "publication-fresh-profile", "status": "info", "detail": {"skipped": "walk.skipFreshProfile"}}

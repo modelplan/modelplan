@@ -32,7 +32,9 @@
         "label^:Calendar · ": "label^:日历 · ",
         "label^:Calendar": "label^:日历",
         "label^:Resources · ": "label^:资源占用 · ",
-        "label^:Resource": "label^:资源"
+        "label^:Resource": "label^:资源",
+        "label:Published models": "label:已发布模型",
+        "title:Quit ModelPlan": "title:退出 ModelPlan"
       }
     }
   },
