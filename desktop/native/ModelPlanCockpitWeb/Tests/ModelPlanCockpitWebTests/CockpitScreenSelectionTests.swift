@@ -432,6 +432,8 @@ import XCTest
     // Inside the allowed range nothing moves, and the size never changes.
     XCTAssertEqual(put(-100, -200), CGRect(x: -100, y: -200, width: 300, height: 400))
     XCTAssertTrue(CockpitScreenSelection.reachable(put(-5000, -5000), handle: handle, in: [usable]))
+    XCTAssertFalse(CockpitScreenSelection.reachable(CGRect(x: 100, y: 500, width: 300, height: 400), handle: handle, in: [usable]), "the top edge above the visible frame's top is not reachable (it would be under the menu bar)")
+    XCTAssertEqual(CockpitScreenSelection.replayFrame(origin: CGPoint(x: 100, y: 500), size: size, screens: [CockpitScreen(frame: usable, visibleFrame: usable)], handle: handle)?.maxY, 800, "a replay pulls it down to the top edge")
     XCTAssertFalse(CockpitScreenSelection.reachable(CGRect(x: -175, y: 100, width: 300, height: 400), handle: handle, in: [usable]), "39 pt of strip is too little")
     XCTAssertTrue(CockpitScreenSelection.reachable(CGRect(x: -174, y: 100, width: 300, height: 400), handle: handle, in: [usable]))
     // Two displays side by side: a window straddling the seam is kept (the strip is on B), and a strip on neither is pulled back.

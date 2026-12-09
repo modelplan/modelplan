@@ -83,14 +83,15 @@ public enum CockpitScreenSelection {
   /// of some display. The top edge still stops at the visible
   /// frame's top, below the menu bar, so the strip is never under it.
   public static let reachMinWidth: CGFloat = 40
-  /// True when the title strip of a window at `rect` is reachable on one of `usables` (see `reachMinWidth`).
+  /// True when the title strip of a window at `rect` is reachable on one of `usables` (see `reachMinWidth`) and the window's
+  /// top edge is not above that display's visible frame (it never goes under the menu bar).
   public static func reachable(_ rect: CGRect, handle: CGRect, in usables: [CGRect]) -> Bool {
     let strip = handle.offsetBy(dx: rect.minX, dy: rect.minY)
     let reach = min(handle.width, reachMinWidth)
     let eps: CGFloat = 1e-6
     return usables.contains { usable in
       min(strip.maxX, usable.maxX) - max(strip.minX, usable.minX) >= reach - eps
-        && strip.minY >= usable.minY - eps && strip.maxY <= usable.maxY + eps
+        && strip.minY >= usable.minY - eps && rect.maxY <= usable.maxY + eps
     }
   }
   /// D635: `rect` moved just enough to keep its title strip reachable on `usable` (and its top edge at or below the top

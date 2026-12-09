@@ -306,12 +306,13 @@ final class ShellLayoutTests: XCTestCase {
             XCTAssertLessThanOrEqual(value.flameOnlyInset, value.hullBottomInset, "the landing's body rule is never looser")
         }
     }
-    /// D454: only a cockpit the user drags to the screen's bottom edge hangs its flame off the screen: the hull's bottom
-    /// reaches the visible frame's bottom, and the flame-only strip under the bell row passes clicks through.
+    /// D454 (superseded by D635 for the drag): a cockpit the user drags to the screen's bottom edge hangs off it until only
+    /// the title strip is left on screen; the flame-only strip under the bell row still passes clicks through.
     func testD454DragToTheBottomHangsOnlyTheFlameOffScreen() throws {
         let usable = CGRect(x: 0, y: 70, width: 1470, height: 849)
         let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: 1000, y: 919, width: 28, height: 37), shutterClosed: false, screenWidth: 1470))
-        let moved = value.clamping(origin: .init(x: 200, y: -500), usable: usable)
+        // D635 supersedes D454: dragged to the bottom, the title strip (not the hull) rests on the visible frame's bottom edge.
+        let moved = value.clamping(origin: .init(x: 200, y: -5000), usable: usable)
         let rootBottom = moved.minY + value.canvasHeight - 905 * value.scale
         // b8-owner-44 (G3-159): the hull's bottom reaches the visible frame's bottom; the bell row and the flame hang below it.
         // D635 supersedes b8-owner-44 for the drag: only the title strip has to stay on screen, so the hull hangs below too.
