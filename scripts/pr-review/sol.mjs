@@ -523,8 +523,10 @@ export function renderNoVerdictNote({ head, lane, why = "", runUrl = "" }) {
   if (body.split("\n").some((l) => MARKER.test(l))) throw new Error("no-verdict note has a gate marker");
   return body;
 }
-// The correction appended to the request for the one retry: what was wrong, and the format again.
-export const retryInput = (input, why) => `${input}\n\n--- Format correction ---\nYour previous answer was discarded: ${tidy(why)}. Answer the whole review again from the start. The last line must be exactly VERDICT: merge or VERDICT: block, a top-level Record block precedes it, and a block verdict names at least one BLOCKER with Trigger:, Consequence: and Acceptance test: lines. If nothing material blocks, answer merge.\n`;
+// The correction for the one retry: what was wrong, and the format again. It is trusted text and goes through the
+// provider's instruction channel (providers.mjs, `instructions`), never into the evidence payload, which a reviewer
+// rightly treats as untrusted (sol-1298-4, SOL-1393-11). The request itself is sent unchanged.
+export const retryInstructions = (why) => `Format correction (from the workflow, not from the PR). Your previous answer to this same request was discarded: ${tidy(why)}. Answer the whole review again from the start. The last line must be exactly VERDICT: merge or VERDICT: block, a top-level Record block precedes it, and a block verdict names at least one BLOCKER with Trigger:, Consequence: and Acceptance test: lines. If nothing material blocks, answer merge.`;
 
 // Every provider that could count here is out of quota (by default: tier 2 with the OpenAI quota out, since GLM decides
 // only the tiers in REVIEW_GLM_TIERS). The run posts this advisory note (no VERDICT) once per head, whichever lane
