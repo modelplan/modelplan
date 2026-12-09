@@ -1675,8 +1675,36 @@ test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL 
   const labelled = pr({ labels: [{ name: "review:codex" }] });
   const tier = S.prRoute(pr(), gate, R.feed(fb), true).tier;
   assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), null);
-  assert.match(S.postProblem({ pr: labelled, items: R.feed(fb), head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), /^scope changed, full review required/);
+  // D663: at the Codex fallback an explicit label no longer makes the head IMPORTANT, so the prepared NORMAL scope still fits.
+  assert.equal(S.postProblem({ pr: labelled, items: R.feed(fb), head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), null);
+  // Without the fallback the label keeps it IMPORTANT, as before.
+  assert.match(S.postProblem({ pr: labelled, items: [], head: H, lane: "ghsol", files: gate, codex: true, tier, cls: "normal" }), /^scope changed, full review required/);
   assert.match(S.renderScopeNote({ head: H, lane: "ghsol", preparedTier: tier, tier, preparedCls: "normal", cls: "important" }), /\(important\)/);
+});
+
+test("D663: at the Codex fallback every IMPORTANT head (sensitive, review:gpt, REVIEW-TIER) is settled by a counting (ghglm) verdict; before it nothing changes", () => {
+  const sensitive = [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const fb = [comment(C.fallbackBody("quota", H))];
+  const gptPr = pr({ labels: [{ name: "review:gpt" }] });
+  for (const [name, p, files, extra] of [["sensitive", pr(), sensitive, []], ["review:gpt", gptPr, t1, []], ["REVIEW-TIER", pr(), t1, [comment("REVIEW-TIER: 2")]]]) {
+    const items = (more = []) => R.feed([...extra, ...fb, ...more]);
+    const before = S.prRoute(p, files, R.feed(extra), true);
+    assert.equal(before.cls, R.IMPORTANT, `${name}: no fallback, IMPORTANT`);
+    const route = S.prRoute(p, files, items(), true);
+    assert.equal(route.cls, R.NORMAL, `${name}: fallback, GLM counts`);
+    assert.equal(route.tier, before.tier, `${name}: the tier is unchanged`);
+    const d = S.decideSol({ pr: p, files, items: items(), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fb });
+    assert.equal(d.review, true, name);
+    assert.equal(d.glmAdvisory, false, `${name}: the GLM answer is binding, not advisory`);
+    assert.ok(d.providers.includes("glm"), name);
+    assert.equal(S.postProblem({ pr: p, items: items(), head: H, lane: "ghglm", files, codex: true, tier: route.tier, cls: "normal" }), null, `${name}: GLM may post`);
+    // A GLM verdict at the head settles it for the reviewer workflow, a Sol verdict still does.
+    const settled = (lane) => S.decideSol({ pr: p, files, items: items([comment(v("merge", H, lane))]), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fb });
+    assert.equal(settled("ghglm").review, false, `${name}: GLM settles`);
+    assert.equal(settled("ghsol").review, false, `${name}: Sol settles`);
+  }
+  // Without the fallback marker the labelled head stays Sol-only and the GLM answer stays advice.
+  assert.equal(S.glmAdvisory(S.prRoute(gptPr, t1, [], true).cls, 1), true);
 });
 
 test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never prints the token", async () => {

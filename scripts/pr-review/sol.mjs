@@ -121,7 +121,8 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!checks.ci) return skip("ci has not passed at this head");
   const all = verdictLines(items);
   const atHead = all.filter((v) => v.sha === head);
-  const gpt = wantsGpt(pr);
+  // D663: at the Codex fallback a labelled PR is routed NORMAL (codexDecided), so a GLM verdict settles it like any other.
+  const gpt = wantsGpt(pr) && !(codexDecided && cls === NORMAL);
   // D395: on a NORMAL PR no assignment holds the GLM reviewer back (a Codex lane that took an earlier head during a GLM outage
   // keeps nothing); a workflow assignment (ghsol or ghglm) is the provider pair, never one provider (D396-1).
   // An outside PR (owner dispatch, advice only) ignores any assignment too: nothing it posts can count (D395-4).
@@ -182,7 +183,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
     earlier.push(...prior);
     for (const v of prior) { const r = extractRecord(v.body); if (r) record = { sha: v.sha, lane: v.lane, text: r }; }
   }
-  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: gpt || (advisoryGlm && providers.includes("glm")) };
+  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: wantsGpt(pr) || (advisoryGlm && providers.includes("glm")) };
 }
 
 // The R19 record block: the line "Record: <sha>" and the lines after it up to the first blank line (at most 15 lines),
@@ -463,7 +464,7 @@ export function postProblem({ pr, items, head, lane, posted = lane, force = fals
   if (!REVIEW_TIERS.includes(tier)) return `tier ${tier} is unknown`;
   // D395: the class is read again too; without a file list it is IMPORTANT (fail closed: GLM decides nothing).
   const cls = files ? prClass(pr, files, items, codex) : IMPORTANT;
-  const gpt = wantsGpt(pr);
+  const gpt = wantsGpt(pr) && !(route?.codexDecided && route.cls === NORMAL);   // D663: GLM counts at the Codex fallback
   // Tier 0 and an outside PR (D395 advisory review): only the GLM verdict goes out, once per head, and only on the owner's dispatch
   // for an outside PR; nothing else is checked (the gate counts no verdict there).
   const advisory = tier === 0 || outsidePr(pr);
