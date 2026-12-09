@@ -523,6 +523,69 @@ class Notarization(unittest.TestCase):
         self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
 
+class OwnerTestPackage(unittest.TestCase):
+    """D617: the owner test package (cockpit open) is also Developer ID signed and notarized, through the same sign job
+    and guards; it is marked as an owner test build, never an update candidate, and gets its own archive name."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.app, self.pin = make_app(self.root)
+        info_path = self.app / 'Contents/Info.plist'
+        info = plistlib.loads(info_path.read_bytes())
+        info.update(ModelPlanOwnerTestBuild=True, ModelPlanCockpitEntryEnabled=True)
+        info_path.write_bytes(plistlib.dumps(info))
+        self.output = self.root / 'signed-artifact'
+
+    def sign(self, mac, owner_test):
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        return devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=owner_test)
+
+    def test_owner_test_package_is_signed_notarized_and_marked(self):
+        mac = FakeMac(self.app)
+        record = self.sign(mac, True)
+        self.assertIs(record['ownerTestBuild'], True)
+        self.assertEqual(mac.signed[-1], self.app)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=True)
+        receipt = json.loads((self.output / 'build-receipt.json').read_text())
+        self.assertIs(receipt['ownerTestBuild'], True)
+        self.assertIs(receipt['updateCandidate'], False)
+        self.assertIs(receipt['notarized'], True)
+        self.assertEqual(receipt['archive'], 'ModelPlan-owner-test-arm64.zip')
+        self.assertTrue((self.output / 'ModelPlan-owner-test-arm64.zip').is_file())
+        self.assertFalse((self.output / 'ModelPlan-arm64.zip').exists())
+
+    def test_owner_test_package_without_the_owner_test_flag_is_refused(self):
+        mac = FakeMac(self.app)
+        with self.assertRaisesRegex(devid.StageError, 'owner test'):
+            self.sign(mac, False)
+        self.assertEqual(mac.signed, [])
+
+    def test_release_package_with_the_owner_test_flag_is_refused(self):
+        for change in ({'ModelPlanOwnerTestBuild': None}, {'ModelPlanCockpitEntryEnabled': False}, {'ModelPlanOwnerTestBuild': 'yes'}):
+            with self.subTest(change=change):
+                info_path = self.app / 'Contents/Info.plist'
+                original = info_path.read_bytes()
+                info = plistlib.loads(original)
+                for key, value in change.items():
+                    if value is None:
+                        info.pop(key)
+                    else:
+                        info[key] = value
+                info_path.write_bytes(plistlib.dumps(info))
+                mac = FakeMac(self.app)
+                with self.assertRaises(devid.StageError):
+                    self.sign(mac, True)
+                self.assertEqual(mac.signed, [])
+                info_path.write_bytes(original)
+
+    def test_notarizing_with_another_package_kind_than_signed_is_refused(self):
+        mac = FakeMac(self.app); self.sign(mac, True)
+        with self.assertRaises(devid.StageError):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=False)
+        self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
+
+
 class WorkflowShape(unittest.TestCase):
     """Text checks of the release workflow (no YAML parser on the macOS runner)."""
     @classmethod
@@ -585,6 +648,78 @@ class WorkflowShape(unittest.TestCase):
             condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
             self.assertNotIn('refs/tags', condition, name)
             self.assertNotIn('startsWith(github.ref', condition, name)
+
+    def test_owner_test_signing_uses_the_same_protected_job_and_stays_private(self):
+        """D617: one owner_test input on the same main-only dispatch; signing still only in the macos-release job."""
+        on = re.search(r'^on:\n((?:  .*\n|\n)*)', self.workflow, re.M).group(1)
+        self.assertIn('      owner_test:\n', on)
+        self.assertIn('        type: boolean\n', on[on.index('owner_test:'):])
+        self.assertIn('        default: false\n', on[on.index('owner_test:'):])
+        jobs = self.jobs()
+        self.assertEqual(set(jobs), {'build', 'sign'})
+        self.assertIn('--owner-test', jobs['build'])
+        self.assertIn('--owner-test', jobs['sign'])
+        for publisher in ('appcast', 'wrangler', 'aws s3', 'R2_'):
+            self.assertNotIn(publisher, self.workflow)
+
+    def steps(self, job):
+        """(name or uses, if, text) for each step of a job."""
+        text = self.jobs()[job]
+        out = []
+        for chunk in re.split(r'\n      - ', '\n' + text.split('\n    steps:\n', 1)[1])[1:]:
+            head = chunk.split('\n', 1)[0]
+            condition = re.search(r'^        if: (.*)$', chunk, re.M)
+            out.append((head, condition.group(1) if condition else '', chunk))
+        return out
+
+    def test_owner_test_package_is_delivered_only_as_a_draft_release(self):
+        """macrevb-1594-2: Actions artifacts of a public repository are readable by any signed-in reader; a draft
+        release is visible only to collaborators with write access. The owner test package never becomes an artifact."""
+        steps = self.steps('sign')
+        uploads = [s for s in steps if 'actions/upload-artifact@' in s[0]]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0][1], '${{ !inputs.owner_test }}')
+        deliver = [s for s in steps if 'draft release' in s[0]]
+        self.assertEqual(len(deliver), 1)
+        self.assertEqual(deliver[0][1], '${{ inputs.owner_test }}')
+        self.assertIn('gh release create', deliver[0][2])
+        self.assertIn('--draft', deliver[0][2])
+        self.assertIn('ModelPlan-owner-test-arm64.zip', deliver[0][2])
+        self.assertNotIn('secrets.', deliver[0][2])
+        self.assertLess(steps.index(deliver[0]), next(i for i, s in enumerate(steps) if 'Delete the temporary keychain' in s[0]))
+        self.assertIn('\n      contents: write\n', self.jobs()['sign'])
+        self.assertIn('\n      contents: read\n', self.jobs()['build'])
+
+    def test_step_bodies_never_expand_a_possibly_empty_array(self):
+        """macrevb-1594-1: the hosted runner's /bin/bash is 3.2, where an empty "${a[@]}" under set -u aborts."""
+        for line in self.workflow.splitlines():
+            self.assertNotRegex(line, r'\[@\]', line)
+
+    def test_package_kind_flags_reach_every_command_for_both_inputs(self):
+        """macrevb-1594-1: replay the four step bodies with stubbed commands for both input values."""
+        import subprocess
+        bodies = []
+        for job in ('build', 'sign'):
+            for head, _, chunk in self.steps(job):
+                if 'OWNER_TEST' in chunk and 'run: |' in chunk:
+                    bodies.append((head, chunk.split('run: |\n', 1)[1]))
+        self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
+        for owner in ('true', 'false'):
+            for head, body in bodies:
+                script = '\n'.join(line[10:] for line in body.splitlines())
+                stub = 'python3() { printf "%s\\n" "$*" >> "$LOG"; }\nbash() { printf "%s\\n" "$*" >> "$LOG"; }\n'
+                with tempfile.TemporaryDirectory() as directory:
+                    log = Path(directory) / 'log'
+                    result = subprocess.run(['bash', '-c', stub + script], capture_output=True, text=True,
+                                            env={'OWNER_TEST': owner, 'LOG': str(log), 'RUNNER_TEMP': directory, 'PATH': os.environ['PATH']})
+                    self.assertEqual(result.returncode, 0, (head, owner, result.stderr))
+                    calls = log.read_text().splitlines()
+                self.assertEqual(len(calls), 1, (head, owner, calls))
+                call = calls[0]
+                if 'check_cli_pin_consistency' in call:
+                    self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
+                else:
+                    self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))
 
     def test_ad_hoc_ci_path_stays_secret_free(self):
         text = (ROOT / '.github/workflows/macos-distribution.yml').read_text()
