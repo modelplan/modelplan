@@ -12,8 +12,10 @@ import shutil
 import signal
 import subprocess
 import tarfile
+import sys
 import threading
 import time
+import traceback
 
 from candidate import generate_bundle, git, regular_bytes
 from contracts import ROOT, digest, encoded, load_json, new_directory, write_private
@@ -28,6 +30,33 @@ UI_IDS = tuple(f'A{i:02d}' for i in range(1, 20))
 # Feature DRIs register assertion functions here after their production consumers
 # land. Empty infrastructure or a captured image never implies a scenario pass.
 SCENARIO_DRIVERS = {}
+
+
+def diagnose(exc, *scrub):
+    """Print the failure category, a scrubbed message and a short traceback tail to stderr.
+    Public source and scratch paths are replaced; nothing from the environment is printed."""
+    text=''.join(traceback.format_exception(type(exc),exc,exc.__traceback__))
+    for path,name in [(str(REPO),'$SOURCE'),*[(str(p),'$WORK') for p in scrub]]:
+        text=text.replace(path,name)
+    print('U14 failure: '+type(exc).__name__+': '+str(exc).replace(str(REPO),'$SOURCE')[:400],file=sys.stderr,flush=True)
+    print(text[-3000:],file=sys.stderr,flush=True)
+
+
+def app_diagnostics(work, started):
+    """Tail of the app's own stderr and any ModelPlan crash report written since the launch."""
+    log=Path(work)/'app.stderr.log'
+    try:
+        print('U14 app stderr tail:\n'+log.read_bytes()[-2000:].decode('utf-8','replace'),file=sys.stderr,flush=True)
+    except OSError:
+        print('U14 app stderr: none captured',file=sys.stderr,flush=True)
+    reports=Path('/Library/Logs/DiagnosticReports'),Path(os.path.expanduser('~'))/'Library/Logs/DiagnosticReports'
+    for directory in reports:
+        try:
+            found=[p for p in directory.glob('ModelPlan*') if p.stat().st_mtime>=started-5]
+        except OSError:
+            continue
+        for path in sorted(found)[:5]:
+            print('U14 crash report: '+str(path),file=sys.stderr,flush=True)
 
 
 class HarnessFailure(Exception):
@@ -274,6 +303,7 @@ def run_native(app,home,work,selected):
     checks=[]
     engine=SandboxedEngine(helper,home,sandbox)
     process=None
+    started=time.time()
     watchdog=None
     details={'schemaVersion':1,'scope':'hosted-synthetic-infrastructure',
              'nativeAppServerBinding':'unsupported-until-U6-U8','permissionPrompts':False,
@@ -290,9 +320,13 @@ def run_native(app,home,work,selected):
                           'helperSha256':digest(regular_bytes(helper)),
                           'helperVersion':details['helperVersion'],'separateBundledProcess':True}))
             checks.append({'id':'macos-bundled-app-server','outcome':'pass','evidence':[str(engine_report)]})
+            # The app runs from the scratch directory, never from the source checkout, and its stderr is kept
+            # (bounded when printed) so a launch failure is explainable.
+            app_log=open(work/'app.stderr.log','wb')
             process=subprocess.Popen(['/usr/bin/sandbox-exec','-f',str(sandbox),str(executable)],
-                                     env=child_environment(home),stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+                                     env=child_environment(home),stdin=subprocess.DEVNULL,cwd=work,
+                                     stdout=subprocess.DEVNULL,stderr=app_log,start_new_session=True)
+            app_log.close()
             deadline=time.monotonic()+1200
             def expire():
                 try:stop_owned(process)
@@ -314,6 +348,10 @@ def run_native(app,home,work,selected):
             details['registeredDrivers']=sorted(SCENARIO_DRIVERS)
             capabilities=sorted(context.capabilities)
             engine.shutdown()
+    except BaseException:
+        if process is not None:
+            app_diagnostics(work,started)
+        raise
     finally:
         stop_owned(process)
         stop_owned(engine.process)
@@ -363,6 +401,7 @@ def run(destination,case='coexistence',scenarios='all'):
             outcome='timeout' if 'timeout' in outcomes else 'fail' if 'fail' in outcomes else 'pass'
     except (OSError,ValueError,HarnessFailure,EngineFailure,subprocess.SubprocessError) as exc:
         # FetchFailure carries a fixed category (and, for a refused GitHub read, the status and rate-limit headers).
+        diagnose(exc,work)
         details['reason']=str(exc) if isinstance(exc,(HarnessFailure,credential_artifact.FetchFailure)) else type(exc).__name__
         if isinstance(exc,credential_artifact.FetchFailure) and exc.detail:details['reasonDetail']=exc.detail
         outcome='timeout' if isinstance(exc,(subprocess.TimeoutExpired,HarnessTimeout,EngineTimeout)) else 'fail'
@@ -391,7 +430,8 @@ def main():
     args=parser.parse_args()
     try:
         success=run(args.output.absolute(),args.case,args.scenarios)
-    except (ValueError,OSError,subprocess.SubprocessError):
+    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+        diagnose(exc)
         parser.exit(1,'U14 macOS harness failed before evidence generation.\n')
     if not success:parser.exit(1,'U14 macOS infrastructure failed; inspect the part-B bundle.\n')
     print('U14 part-B bundle created; UI feature scenarios remain unsupported.')

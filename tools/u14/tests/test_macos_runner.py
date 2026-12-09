@@ -240,3 +240,16 @@ class MacosHarnessTests(unittest.TestCase):
         self.assertIn('cleanup',summary.read_text())
         self.assertIn('failed',summary.read_text())
         self.assertEqual(manifest.read_bytes(),original)
+
+    def test_failure_diagnostics_name_the_category_and_scrub_source_paths(self):
+        import io, contextlib
+        try:
+            raise ValueError('source repository is dirty: ?? '+str(mac.REPO)+'/x')
+        except ValueError as exc:
+            err=io.StringIO()
+            with contextlib.redirect_stderr(err):
+                mac.diagnose(exc)
+        text=err.getvalue()
+        self.assertIn('U14 failure: ValueError: source repository is dirty',text)
+        self.assertNotIn(str(mac.REPO),text)
+        self.assertIn('$SOURCE',text)
