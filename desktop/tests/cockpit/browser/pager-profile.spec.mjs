@@ -17,7 +17,7 @@ test('pager switches a populated engine page within 150 ms',async({page})=>{
  const send=commands(),scenario=walkScenarios().find(s=>s.name==='many');
  for(const raw of [send('load',{appearance,shell,redBelow:25}),send('visibility',{visible:true,occluded:false,key:true}),send('plugins',{plugins:scenario.plugins}),send('display',{data:scenario.data})])
   expect(await page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw)).toBe(true);
- const box=await page.locator('.eng-pg [data-bpage="1"]').boundingBox();expect(box).not.toBeNull();
+ const box=await page.locator('.eng-pk[data-bpage="1"]').boundingBox();expect(box).not.toBeNull();
  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
  const profile=await page.evaluate(()=>window.__pagerProfile);console.log('pager profile',JSON.stringify(profile));
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');

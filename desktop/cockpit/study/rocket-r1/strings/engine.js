@@ -144,7 +144,15 @@ register('eng', {
   pgNextAria: ['aria', '下一页订阅', 'Next subscriptions'],
   pgAria: ['aria', '第 {p} 页，共 {n} 页', 'Page {p} of {n}'],
   pgAlert: ['aria', '第 {p} 页有{lv}的订阅', 'page {p} has a {lv} subscription'],
-});
+  // D612 hull page key: the group name, the key's value (the page it opens), its alert clause, the hover card and the menu.
+  pgGroupAria: ['aria', '订阅，显示第 {a} 到 {b} 个，共 {n} 个', 'Subscriptions, showing {a} to {b} of {n}'],
+  pgRange: ['aria', '第 {a} 到 {b} 个，共 {n} 个', '{a} to {b} of {n}'],
+  pgAlertName: ['aria', '{k} 号 {name} 有提醒', '{k} {name} has an alert'],
+  pgCardNext: ['text', '下一页 · {a}–{b}', 'Next · {a}–{b}'],
+  pgCardPrev: ['text', '上一页 · {a}–{b}', 'Previous · {a}–{b}'],
+  pgMore: ['text', '还有 {n} 个', '{n} more'],
+  // The ALERT list's tail for a subscription that is on another page of the strip.
+  pgOn: ['text', '在第 {p} 页', 'on page {p}'],});
 
 // Extra quotas (专项): the name with its period, shared by the engine table, the hover card, the Main screen and the
 // alerts (core.js builds the label). In a narrow column the name shrinks to a short tag (F·周, MCP).

@@ -328,7 +328,7 @@ async function toWeek(page,{send,receive,locale}={}){
 test('macrev2-1291-7 with 17 subscriptions the last column still has its strip, opens its own filtered calendar, and Today lists all 17',async({page})=>{
  const {send,receive}=await open(page,{data:many(17)});
  for(let i=0;i<2;i++)await page.locator('[data-bpage="1"]').click();
- await expect(page.locator('.eng-pgn')).toHaveText('3/3');
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','2');
  const last=cols(page).last();
  await expect(last.locator('.ec-strip')).toHaveCount(1);
  await last.locator('.ec-strip').click();

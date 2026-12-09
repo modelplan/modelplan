@@ -20,14 +20,14 @@ const clock=replay?.clock??WALK_CLOCK;
 test.use({timezoneId:'UTC'});
 const selectors=[
  '[data-range-key]', '[data-caution]', '.mfd-pk .pk', '.eng-krow [data-all]', '.eng-keys .ek[data-sub]',
- '.eng-keys .pl-key', '.eng-pg button:not([aria-disabled="true"])', '.hud .hp',
+ '.eng-keys .pl-key', '.eng-pk', '.hud .hp',
  '.mfd-ok .ok [data-choice]', '.mfd-page .md-row', '.fd-ch:not(.empty) .fd-strip',
  '.cmp-lad [data-mfd^="try:"]', '[data-bank]', '.pl-screen-x',
  '.mfd-page [data-mfd^="scope:"]', '.mfd-page .pc-hit[data-mfd^="try:"]',
  '.mfd-ok button[data-mfd="fast"]', '.mfd-ok button[data-mfd="back"]',
  '.mfd-page button[data-mfd="back"]', '.cal-page .w7-dh', '.cal-page button.cal-chip', '.ec-strip', '.fd-scale .sc-l:not(.na)',
 ];
-const topSelectors=new Set(['[data-range-key]','[data-caution]','.mfd-pk .pk','.eng-krow [data-all]','.eng-keys .ek[data-sub]','.eng-keys .pl-key','.eng-pg button:not([aria-disabled="true"])','.hud .hp']);
+const topSelectors=new Set(['[data-range-key]','[data-caution]','.mfd-pk .pk','.eng-krow [data-all]','.eng-keys .ek[data-sub]','.eng-keys .pl-key','.eng-pk','.hud .hp']);
 const random=seed=>()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed;};
 
 async function choices(page){
@@ -137,7 +137,7 @@ for(const scenario of walkScenarios(clock).filter(s=>!replay||s.name===replay.sc
   const data=scenario.data??scenario.afterLoading,top=a=>topSelectors.has(a.selector),same=(a,b)=>a.selector===b.selector&&a.key===b.key;
   await boot(data);
   const first=await choices(page),all=first.filter(top).map(a=>({...a,setup:[]}));
-  const forward=first.find(a=>a.selector.startsWith('.eng-pg')&&a.key==='1');
+  const forward=first.find(a=>a.selector.startsWith('.eng-pk')&&a.key==='1');
   if(forward){await step(forward);for(const a of (await choices(page)).filter(top))if(!all.some(x=>same(x,a)))all.push({...a,setup:[forward]});}
   const targets=long?all:all.slice(0,1);
   for(const a of targets){
