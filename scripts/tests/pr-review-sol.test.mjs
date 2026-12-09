@@ -1703,6 +1703,24 @@ test("D663: at the Codex fallback every IMPORTANT head (sensitive, review:gpt, R
     assert.equal(settled("ghglm").review, false, `${name}: GLM settles`);
     assert.equal(settled("ghsol").review, false, `${name}: Sol settles`);
   }
+  // D663-1: an advisory (ghglm) verdict posted while an earlier head was IMPORTANT is never the baseline of the first binding review.
+  const rec = (sha, lane) => comment(`${lane} review\n\nRecord: ${sha}\nreviewed\n\n${v("merge", sha, lane)}`);
+  const fbH = [comment(C.fallbackBody("quota", H))];
+  const adv = S.decideSol({ pr: pr(), files: sensitive, items: R.feed([rec(OLD, "ghglm"), ...fbH]), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fbH });
+  assert.equal(adv.review, true);
+  assert.equal(adv.since, null, "advisory GLM at the old head: full PR diff");
+  assert.equal(adv.record, null);
+  // A verdict that did count (fallback marker on its own head) may still be a delta baseline; a Sol verdict always.
+  const fbOld = [comment(C.fallbackBody("quota", OLD)), ...fbH];
+  const cnt = S.decideSol({ pr: pr(), files: sensitive, items: R.feed([rec(OLD, "ghglm"), ...fbOld]), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fbOld });
+  assert.equal(cnt.since, OLD, "a GLM verdict that counted is a baseline");
+  const sol = S.decideSol({ pr: pr(), files: sensitive, items: R.feed([rec(OLD, "ghsol"), ...fbH]), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fbH });
+  assert.equal(sol.since, OLD, "a Sol verdict is a baseline");
+  // D663-2: a head downgraded by the fallback keeps Sol first whatever REVIEW_PROVIDER_MODE says; GLM answers when Sol is unavailable.
+  const dg = S.decideSol({ pr: pr(), files: sensitive, items: R.feed(fbH), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fbH });
+  assert.equal(dg.gptFirst, true);
+  assert.deepEqual(P.providerOrder({ mode: dg.gptFirst ? "gpt-first" : "glm-first", now: new Date("2026-11-18T12:00:00Z"), allowed: dg.providers }), ["openai", "glm"]);
+  assert.equal(dg.glmAdvisory, false, "and the GLM answer is binding");
   // Without the fallback marker the labelled head stays Sol-only and the GLM answer stays advice.
   assert.equal(S.glmAdvisory(S.prRoute(gptPr, t1, [], true).cls, 1), true);
 });

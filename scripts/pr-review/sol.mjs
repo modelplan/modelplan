@@ -166,7 +166,11 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // latest earlier GPT verdict.
   // Only an official review (a lane that counts on this tier: never a shadow lane, nor Terra on tier 2, nor (ghglm) outside
   // REVIEW_GLM_TIERS) may narrow the scope; the others stay in `earlier` as context, but the first counting review is full.
-  const official = earlier.filter((v) => eligible.includes(v.lane));
+  // D663-1: at a head downgraded by the fallback (codexDecided NORMAL), an earlier (ghglm) verdict counted only if the fallback
+  // marker was on ITS head; one posted while that head was IMPORTANT was advisory and never the baseline of a binding review.
+  const downgraded = !!codexDecided && cls === NORMAL;
+  const counted = (v) => v.lane !== `(${GLM_LANE})` || !downgraded || fallbackMarked(items, v.sha) || fallbackMarked(comments, v.sha);
+  const official = earlier.filter((v) => eligible.includes(v.lane) && counted(v));
   let record = null;
   for (let i = official.length - 1; i >= 0 && !record; i--) {
     const r = extractRecord(official[i].body);
@@ -183,7 +187,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
     earlier.push(...prior);
     for (const v of prior) { const r = extractRecord(v.body); if (r) record = { sha: v.sha, lane: v.lane, text: r }; }
   }
-  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: wantsGpt(pr) || (advisoryGlm && providers.includes("glm")) };
+  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: wantsGpt(pr) || downgraded || (advisoryGlm && providers.includes("glm")) };
 }
 
 // The R19 record block: the line "Record: <sha>" and the lines after it up to the first blank line (at most 15 lines),
