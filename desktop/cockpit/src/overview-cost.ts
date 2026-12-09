@@ -8,7 +8,8 @@ interface HistoryLike {readonly coverage?:string;readonly daily?:readonly {reado
 export interface OverviewCost {
  /** Per subscription and local day: ≈cost (null: no record, 0: recorded without a price), and the day's priced and unpriced tokens. */
  readonly daily:readonly {accountId:string;values:(number|null)[];priced:number[];unpriced:number[]}[];
- readonly hourly:readonly {accountId:string;instants:number[];values:(number|null)[]}[];
+ /** Per subscription and local hour: ≈cost, and the hour's tokens (priced + unpriced; null with the cost: no record). */
+ readonly hourly:readonly {accountId:string;instants:number[];values:(number|null)[];tokens:(number|null)[]}[];
 }
 const HOUR=36e5,DAYS=182;
 const dayKey=(at:number)=>{const d=new Date(at);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
@@ -23,7 +24,7 @@ export function overviewCost(data:{readonly history?:HistoryLike|null}|null|unde
  const clock=new Date(now),top=now-clock.getMinutes()*6e4-clock.getSeconds()*1e3-clock.getMilliseconds();
  const instants=Array.from({length:24},(_,i)=>top-(23-i)*HOUR);
  const days=Array.from({length:DAYS},(_,i)=>dayKey(new Date(clock.getFullYear(),clock.getMonth(),clock.getDate()-(DAYS-1-i)).getTime()));
- const out:{accountId:string;values:(number|null)[];priced:number[];unpriced:number[]}[]=[],outHours:{accountId:string;instants:number[];values:(number|null)[]}[]=[];
+ const out:{accountId:string;values:(number|null)[];priced:number[];unpriced:number[]}[]=[],outHours:{accountId:string;instants:number[];values:(number|null)[];tokens:(number|null)[]}[]=[];
  for(const sub of h.subscriptions){
   const accountId=ids.get(sub.subscriptionRef);if(!accountId)continue;
   const sources=new Set(sub.sources.map(s=>s.source)),usd=new Map<string,number>(),priced=new Map<string,number>(),unpriced=new Map<string,number>();
@@ -32,8 +33,9 @@ export function overviewCost(data:{readonly history?:HistoryLike|null}|null|unde
   for(const b of daily)if(sources.has(b.source)){usd.set(b.at,(usd.get(b.at)??0)+(b.pricedTokens>0?b.estimatedUsd:0));priced.set(b.at,(priced.get(b.at)??0)+b.pricedTokens);unpriced.set(b.at,(unpriced.get(b.at)??0)+b.unpricedTokens);}
   out.push({accountId,values:days.map(day=>usd.get(day)??null),priced:days.map(day=>priced.get(day)??0),unpriced:days.map(day=>unpriced.get(day)??0)});
   const values:(number|null)[]=instants.map(()=>null);
-  for(const b of hourly){const index=Math.floor((Date.parse(b.at)-instants[0]!)/HOUR);if(sources.has(b.source)&&index>=0&&index<values.length)values[index]=(values[index]??0)+(b.pricedTokens>0?b.estimatedUsd:0);}
-  outHours.push({accountId,instants,values});
+  const tokens:(number|null)[]=instants.map(()=>null);
+  for(const b of hourly){const index=Math.floor((Date.parse(b.at)-instants[0]!)/HOUR);if(sources.has(b.source)&&index>=0&&index<values.length){values[index]=(values[index]??0)+(b.pricedTokens>0?b.estimatedUsd:0);tokens[index]=(tokens[index]??0)+b.pricedTokens+b.unpricedTokens;}}
+  outHours.push({accountId,instants,values,tokens});
  }
  return {daily:out,hourly:outHours};
 }
