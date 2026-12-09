@@ -6,7 +6,9 @@ import {t} from '../i18n.js';
 import '../strings/review49.js';
 
 const plotted = m => m.e.filter(row => row[1] != null && row[2] > 0);
-const starRow = m => m.e.find(row => row[0] === m.rec) ?? plotted(m).at(-1) ?? null;
+// D640: with no ★ the point is the highest-ability row (the row the Models list shows), drawn as a plain point, never a ★.
+const bestRow = m => plotted(m).reduce((b, x) => !b || x[1] > b[1] || (x[1] === b[1] && x[2] < b[2]) ? x : b, null);
+const starRow = m => m.rec ? m.e.find(row => row[0] === m.rec) ?? plotted(m).at(-1) ?? null : bestRow(m);
 
 /** D386: the shared frontier uses each model's recommended effort, not its other plotted efforts.
  * At one cost the most able point comes first (audit F 3). */
@@ -119,7 +121,8 @@ export function frontierSvg(models, {w: width, h: height, current = {}, axis = {
   const costTitle = axis.cost && lastTick + 8 <= plotR - costW ? `<text class="fc-al" x="${plotR}" y="${height - 4}" text-anchor="end">${esc(axis.cost)}</text>` : '';
   const marks = models.map(m => {
     const star = starRow(m), dot = seen(m);if (!star) return '';
-    return `<path class="fc-star ${leaders.has(m.id) ? '' : 'dim'}" d="${starPath(X(star[2]), Y(star[1]), m.id === selected ? 5 : 4)}"/>${dot ? `<circle class="fc-cur" cx="${X(dot[2]).toFixed(1)}" cy="${Y(dot[1]).toFixed(1)}" r="3"/>` : ''}`;
+    const dim = leaders.has(m.id) ? '' : 'dim';
+    return `${m.rec ? `<path class="fc-star ${dim}" d="${starPath(X(star[2]), Y(star[1]), m.id === selected ? 5 : 4)}"/>` : `<circle class="fc-pt ${dim}" cx="${X(star[2]).toFixed(1)}" cy="${Y(star[1]).toFixed(1)}" r="${m.id === selected ? 3.5 : 3}"/>`}${dot ? `<circle class="fc-cur" cx="${X(dot[2]).toFixed(1)}" cy="${Y(dot[1]).toFixed(1)}" r="3"/>` : ''}`;
   }).join('');
   // Occupied: every ★ (8x8) and the gold frontier, sampled every 4 px into 4x4 boxes, so a name never lands on the line.
   const taken = models.flatMap(m => [starRow(m), seen(m)].filter(Boolean)).map(row => ({x0: X(row[2]) - 4, x1: X(row[2]) + 4, y0: Y(row[1]) - 4, y1: Y(row[1]) + 4}));

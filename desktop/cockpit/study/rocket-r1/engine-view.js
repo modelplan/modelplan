@@ -38,6 +38,8 @@ const ageText = m => m >= 60 ? t('age.hoursShort',{h:Math.floor(m/60)}) : t('age
 // Each line is {full, short}; a narrow cell starts at its narrow form, a wide one falls back to it (host fit()).
 // §3.4 失败·2h: the age of the kept reading in whole units (45m, 2h, 3d).
 const failAge = m => m < 60 ? `${Math.max(1,Math.round(m))}m` : m < 1440 ? `${Math.round(m/60)}h` : `${Math.round(m/1440)}d`;
+// D612 (Codex P1 on #1574): the hidden side's card and list say what the destination column says about a kept or old reading, next to its number.
+export const hiddenQualifier = a => a.state === 'error-lastgood' ? t('eng.failedAge',{a:failAge(a.ageMin||0)}) : a.state === 'stale' && a.ageMin != null ? ageText(a.ageMin) : '';
 const L = (full, short = full, cls = '') => ({full, short: short || full, cls});
 const NONE = L('');
 function lines(col,c,m,row,lead,named){
@@ -187,18 +189,46 @@ export function otherHeading(m) {
 }
 function pageDescription(l,m) { return t('rev49.page',{p:l.page+1,names:(l.accounts||[]).map(a=>a.name+(a.status?' · '+t(a.status==='red'?'eng.lvLow':'eng.lvMid'):'')).join(', '),scope:t(m.scoped?'rev49.pageSub':'rev49.pageAll')}); }
 
-// D376: the pager sits under the 全部 key as "◀ 1/2 ▶" (the fader bank pager, smaller). Another page's amber/red
-// subscription (CKP-ENG-03) colours the arrow that points toward it; there are no LEDs.
+// D612 (supersedes D376's "◀ 1/2 ▶" and D611's seam light): the hull-edge page key. One narrow key on the hull beside the strip
+// end, "› N" on the right and "‹ N" on the left, N = how many subscriptions hide on that side. It sits outside the engine
+// table's frame (the host widens .ck-eng over the cockpit's side padding), is the strip's own key material, and never glows:
+// only its number turns red when a hidden subscription has an alert (the ALERT lamp's red). The group marker .eng-pgn carries
+// the current page for the host; it draws nothing.
+const pageSide = (m, side) => {
+  const pages = m.leds.filter(l => side < 0 ? l.page < m.page : l.page > m.page);
+  const items = pages.flatMap(l => l.accounts.map((a, j) => ({...a, k: (l.from ?? 0) + j + 1})));
+  const adj = m.leds[m.page + side];
+  const first = adj && adj.accounts.length ? (adj.from ?? 0) + 1 : null, last = first == null ? null : first + adj.accounts.length - 1;
+  // D612: the plugin columns (Calendar, Resources) on the pages of that side; the hover card names them on its last row.
+  const plugins = pages.flatMap(l => l.plugins || []);
+  return {items, first, last, plugins, alert: items.filter(a => a.status)};
+};
+const pageKey = (m, side, total) => {
+  const s = pageSide(m, side);
+  const n = s.items.length, label = t(side > 0 ? 'eng.pgNextAria' : 'eng.pgPrevAria');
+  const range = s.first == null ? '' : t('eng.pgRange', {a: s.first, b: s.last, n: total});
+  const alerts = s.alert.map(a => t('eng.pgAlertName', {k: a.k, name: a.name}));
+  const lvl = a => t(a.status === 'red' ? 'eng.lvLow' : 'eng.lvMid');
+  const title = s.first == null ? label : t(side > 0 ? 'eng.pgCardNext' : 'eng.pgCardPrev', {a: s.first, b: s.last});
+  // At most six rows: the plugin names take the last one, and a longer list ends with "N more" in place of its sixth.
+  const rows = s.plugins.length ? 5 : 6, shown = s.items.length > rows ? rows - 1 : s.items.length;
+  const facts = s.items.slice(0, shown).map(a => [a.k + ' ' + a.name, a.remaining == null ? '' : Math.round(a.remaining) + '%' + (hiddenQualifier(a) ? ' ' + hiddenQualifier(a) : ''), a.status ? lvl(a) : ''].filter(Boolean).join(' · '));
+  if (s.items.length > rows) facts.push(t('eng.pgMore', {n: s.items.length - shown}));
+  if (s.plugins.length) facts.push(s.plugins.join(' · '));
+  const chevron = side > 0 ? 'M.75 .75 3.25 3.5 .75 6.25' : 'M3.25 .75 .75 3.5 3.25 6.25';
+  return `<button type="button" class="eng-pk eng-pk-${side > 0 ? 'next' : 'prev'}${alerts.length ? ' alert' : ''}" data-bpage="${side}" data-mat="part" `
+    + `aria-label="${esc(label)}" aria-description="${esc([range, ...alerts].filter(Boolean).join(', '))}" data-hc="${esc(title)}" data-hc-key="pager:${side}" data-hc-facts="${esc(facts.join('\n'))}" data-hc-basis="">`
+    + `<svg class="eng-chev" viewBox="0 0 4 7" aria-hidden="true"><path d="${chevron}"/></svg><span class="eng-pk-n${n > 9 ? ' plus' : ''}">${n > 9 ? '9+' : n}</span></button>`;
+};
 function pager(m) {
-  if (m.pages < 2) return '';
-  const rank = l => l === 'red' ? 2 : l === 'amber' ? 1 : 0, level = pages => pages.reduce((best, l) => rank(l.level) > rank(best) ? l.level : best, null);
-  const before = level(m.leds.filter(l => l.page < m.page)), after = level(m.leds.filter(l => l.page > m.page));
-  const lv = l => l === 'red' ? ' lv-red' : l === 'amber' ? ' lv-amber' : '';
-  const aria = [t('eng.pgAria', {p: m.page + 1, n: m.pages}),
-    ...m.leds.filter(l => l.level).map(l => t('eng.pgAlert', {p: l.page + 1, lv: t(l.level === 'red' ? 'eng.lvLow' : 'eng.lvMid')}))].join(' · ');
-  return `<div class="eng-pg"><button class="key sm eng-pk${lv(before)}" data-bpage="-1" data-mat="part" aria-disabled="${m.page === 0}" aria-label="${t('eng.pgPrevAria')}">◀</button>`
-    + `<span class="eng-pgn bank-lcd" data-mat="well" data-page="${m.page}" aria-current="true" role="group" aria-label="${esc(aria)}">${m.page + 1}/${m.pages}</span>`
-    + `<button class="key sm eng-pk${lv(after)}" data-bpage="1" data-mat="part" aria-disabled="${m.page === m.pages - 1}" aria-label="${t('eng.pgNextAria')}">▶</button></div>`;
+  if (m.pages < 2 || !m.leds) return {before: '', after: '', marker: ''};
+  const total = m.leds.reduce((n, l) => n + l.accounts.length, 0), cur = m.leds[m.page];
+  const group = cur && cur.accounts.length ? t('eng.pgGroupAria', {a: (cur.from ?? 0) + 1, b: (cur.from ?? 0) + cur.accounts.length, n: total}) : t('eng.pgAria', {p: m.page + 1, n: m.pages});
+  return {
+    before: m.page > 0 ? pageKey(m, -1, total) : '',
+    after: m.page < m.pages - 1 ? pageKey(m, 1, total) : '',
+    marker: `<span class="eng-pgn" data-page="${m.page}" data-pages="${m.pages}" aria-current="true" role="group" aria-label="${esc(group)}"></span>`,
+  };
 }
 
 export const cautionView = c => `<button class="caution${c.level ? ' lit ' + c.level : ''}${c.flash ? ' flash' : ''}" data-caution data-mat="part" aria-label="${c.level ? t('eng.cautionLitAria') : t('eng.cautionAria')}"><span>ALERT</span></button>`;
@@ -208,10 +238,11 @@ export function engineView(m,{changed=new Set(),lang='zh-CN',now=Date.now()}={})
  const ui={lang,now,used:m.used},n=m.slots;
  const addLabel=esc(t("eng.addSubscription"));
  // CKP-ENG-56 / D95: one add affordance in the first empty bay; paged bays stay blank (CKP-ENG-03).
- const empty=Array.from({length:n-m.cols.length},(_,i)=>emptyColumn(m,m.cols.length+i,addLabel,i===0&&m.pages<2)).join('');
+ const empty=Array.from({length:n-m.cols.length},(_,i)=>emptyColumn(m,m.cols.length+i,addLabel,i===0&&m.page===m.pages-1)).join('');
  const emptyKeys=Array.from({length:n-m.cols.length},()=>emptyKey(addLabel)).join('');
  const basis=`<i class="lb-basis" data-basis="${m.used?'used':'left'}">${t(m.used?'eng.headUsed':'eng.head')}</i>`;
  const labels=m.empty?'':m.rows.map((r,i)=>`<span class="lb lb-${r}">${t(r==='other'?otherHeading(m):LABEL[m.rowPeriods[r]]||'eng.other')}${i===0?basis:''}</span>`).join('')+`<span class="lb lb-t" aria-label="${esc(t((m.range||'today')==='today'?'eng.todayBasis':'eng.rangeBasis'))}">${t('eng.range'+cap(m.range||'today'))}</span>`+(m.reserve?`<span class="lb lb-r" tabindex="0" aria-label="${esc(t('eng.reserveHint'))}" data-tip="${esc(t('eng.reserveHint'))}">${t('eng.reserve')}</span>`:'');
- const keys=`<div class="eng-krow${m.pages>1?' paged':''}"><button class="ek ek-all${m.scoped?'':' on'}" data-all data-mat="part" aria-pressed="${!m.scoped}" aria-label="${t('eng.allAria')}"><span>${t('eng.all')}</span><i class="bl" aria-hidden="true"></i></button>${pager(m)}<div class="eng-keys" style="--n:${n}">${m.cols.map(key).join('')}${emptyKeys}</div></div>`;
+ const pg=pager(m);
+ const keys=`<div class="eng-krow">${pg.marker}${pg.before}<button class="ek ek-all${m.scoped?'':' on'}" data-all data-mat="part" aria-pressed="${!m.scoped}" aria-label="${t('eng.allAria')}"><span>${t('eng.all')}</span><i class="bl" aria-hidden="true"></i></button><div class="eng-keys" style="--n:${n}">${m.cols.map(key).join('')}${emptyKeys}</div>${pg.after}</div>`;
  return `${keys}<div class="eng-lcd cls-${m.cls}${m.rich?' few-rich':''}${m.reserve?' has-res':''}" data-mat="well" style="--n:${n};--rows:${rowsTemplate(m)}">${m.empty?`<p class="ec-empty">${t('eng.empty')}</p>`:`<div class="eng-labels">${labels}</div><div class="eng-cols">${m.cols.map(col=>column(col,m,ui,changed)).join('')}${empty}</div>`}</div>`;
 }

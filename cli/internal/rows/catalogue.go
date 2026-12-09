@@ -19,6 +19,7 @@ var titles = []title{
 	{"qwen", "Qwen", "Qwen", ""}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode"},
 	{"kiro", "Kiro", "Kiro", ""}, {"amp", "Amp", "Amp", ""}, {"droid", "Droid", "Droid", ""},
 	{"antigravity", "Antigravity", "Antigravity", ""}, {"minimax", "MiniMax", "MiniMax", ""},
+	{"deepseek", "DeepSeek API", "DeepSeek API", ""},
 }
 var toolPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 var refPattern = regexp.MustCompile(`^[a-f0-9]{16}$`)
