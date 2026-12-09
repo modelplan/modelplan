@@ -250,12 +250,19 @@ class DogfoodSeed(unittest.TestCase):
                 continue  # templates, native alerts and native menu titles: covered below
             with self.subTest(english=english):
                 self.assertIn(text_zh.rstrip(" ·"), zh_of.get(text_en.rstrip(" ·"), set()) | {z for e, zs in zh_of.items() if e.startswith(text_en.rstrip(" ·")) for z in zs})
-        self.assertIn(("快捷键 {digit}", "Shortcut key {digit}"), pairs)
+        self.assertIn(("快捷键 ⌥{digit}", "Shortcut key ⌥{digit}"), pairs)  # D667: the cockpit label carries the ⌥ key
+
+    def test_shortcut_targets_name_the_option_key(self):
+        """Invariant: a walkthrough target for a subscription shortcut label is the label the cockpit renders (D667: ⌥1–⌥5)."""
+        for name in ("walkthrough/steps.json", "walkthrough/seed-dogfood.json"):
+            text = (ROOT / name.split("/", 1)[1]).read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r"Shortcut key (?!⌥)\d", text), [], name)
+            self.assertEqual(re.findall(r"快捷键 (?!⌥)\d", text), [], name)
 
     def test_retarget_reaches_actions_and_checks(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
         text = json.dumps(chosen["j-tab-second"], ensure_ascii=False)
-        self.assertIn("label~: · 快捷键 1", text)
+        self.assertIn("label~: · 快捷键 ⌥1", text)
         self.assertNotIn("Shortcut key", text)
         self.assertIn("label:总览", text)
         for step in ("shutter-closed", "porthole-open"):
