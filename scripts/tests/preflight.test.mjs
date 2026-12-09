@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { WEBKIT_CAP, freePort, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, withSnapshot } from "../preflight.mjs";
+import { GO_TEST_FLAGS, WEBKIT_CAP, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, withSnapshot } from "../preflight.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -92,6 +92,37 @@ test("a deleted Go package is skipped; surviving importers of it are checked", (
   assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./internal/dep", "./internal/other", "./internal/user"]);
   const only = selectChecks({ changed: ["cli/internal/old/a.go"], goAvailable: true, goExistingDirs: new Set(), goImporters: {} });
   assert.equal(only.find((x) => x.name === "go").kind, "note");
+});
+
+test("go test runs -short with a per-package timeout and a long step cap", () => {
+  const c = selectChecks({ changed: ["cli/internal/quota/a.go"], goAvailable: true });
+  const t = c.find((x) => x.name.startsWith("go test"));
+  assert.deepEqual(t.args, ["test", ...GO_TEST_FLAGS, "./internal/quota"]);
+  assert.ok(GO_TEST_FLAGS.includes("-short") && GO_TEST_FLAGS.includes("-timeout"));
+  assert.ok(t.timeoutMs > 600000 && t.perPackage);
+});
+
+test("reverse dependencies of changed Go packages are tested, transitively", () => {
+  const goImporters = { "internal/a": ["internal/b"], "internal/b": ["internal/c"], "internal/c": [], "internal/d": ["internal/c"], "cmd/x": ["internal/d"], "internal/z": [] };
+  assert.deepEqual(goAffectedDirs(["internal/c"], goImporters).sort(), ["cmd/x", "internal/a", "internal/b", "internal/c", "internal/d"]);
+  assert.deepEqual(goAffectedDirs(["internal/z"], goImporters), ["internal/z"]);
+  const goExistingDirs = new Set(Object.keys(goImporters));
+  const c = selectChecks({ changed: ["cli/internal/c/c.go"], goAvailable: true, goExistingDirs, goImporters });
+  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./cmd/x", "./internal/a", "./internal/b", "./internal/c", "./internal/d"]);
+});
+
+test("cli/go.mod or go.sum changes test every package; without go it is a note", () => {
+  for (const f of ["cli/go.mod", "cli/go.sum"]) {
+    const c = selectChecks({ changed: [f, "cli/internal/a/a.go"], goAvailable: true });
+    assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args, ["test", ...GO_TEST_FLAGS, "./..."]);
+    assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./..."]);
+    assert.equal(selectChecks({ changed: [f] }).find((x) => x.name === "go").kind, "note");
+  }
+});
+
+test("goPackageLines keeps per-package results and timeouts only", () => {
+  const out = "ok  \tx/internal/a\t1.2s\nnoise\npanic: test timed out after 10m0s\nFAIL\tx/internal/b\t600.0s\n--- FAIL: TestX (0.00s)\n?   \tx/cmd\t[no test files]";
+  assert.deepEqual(goPackageLines(out).map((l) => l.split(/\s/)[0]), ["ok", "panic:", "FAIL", "---", "?"]);
 });
 
 test("skill source or packaged copy changes run the skill copy check; other changes do not", () => {

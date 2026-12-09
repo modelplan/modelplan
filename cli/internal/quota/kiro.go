@@ -67,11 +67,41 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 	return parseKiro(raw, now)
 }
 
-// askKiro: initialize (Kiro sets up its sign-in while answering it), then getUsage.
+// kiroArgs are the options asked for first; kiroBareArgs is the one retry. A newer kiro-cli may drop or
+// rename --agent-engine or --auth-method (the vendor's V3 guide uses --agent-engine=v3 and a CLI login by
+// default), and then it exits before answering initialize. CodexBar (KiroStatusProbe.swift, f20961a91) also
+// retries without the harness option it added once that option is rejected.
+var (
+	kiroArgs     = []string{"acp", "--agent-engine", "v3", "--auth-method", "cli"}
+	kiroBareArgs = []string{"acp"}
+)
+
+// askKiro asks with the options first. When the CLI rejects an option, or goes away before it answered
+// initialize (the signature of a rejected option whose message ModelPlan does not recognize), it asks once
+// more with no options. A CLI that answered initialize and then closed is not retried.
 func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
+	raw, initialized, err := askKiroWith(ctx, bin, kiroArgs)
+	if err == nil || initialized || ctx.Err() != nil {
+		return raw, err
+	}
+	if code := errorCode(err); code != "option_rejected" && code != "closed" {
+		return raw, err
+	}
+	raw, _, err = askKiroWith(ctx, bin, kiroBareArgs)
+	return raw, err
+}
+
+// askKiroWith: initialize (Kiro sets up its sign-in while answering it), then getUsage. initialized says
+// whether the CLI answered initialize.
+func askKiroWith(ctx context.Context, bin string, args []string) (raw json.RawMessage, initialized bool, err error) {
+	raw, err = askKiroOnce(ctx, bin, args, &initialized)
+	return raw, initialized, err
+}
+
+func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bool) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*kiroTimeout)
 	defer cancel()
-	cmd, err := toolcli.CommandContext(ctx, bin, "acp", "--agent-engine", "v3", "--auth-method", "cli")
+	cmd, err := toolcli.CommandContext(ctx, bin, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +129,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
 	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
 	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
-	closedError := func() error {
+	rejectedError := func() error {
 		select {
 		case <-stderrDone:
 		case <-time.After(500 * time.Millisecond):
@@ -107,6 +137,12 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 		if stderr.rejectedEngineFlag() {
 			// A24: its own code, so the cause survives the common refresh (which keeps only the code).
 			return codeError("option_rejected", kiroEngineRejected)
+		}
+		return nil
+	}
+	closedError := func() error {
+		if err := rejectedError(); err != nil {
+			return err
 		}
 		return codeError("closed", "kiro-cli closed")
 	}
@@ -151,6 +187,11 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 			return nil, codeError("timeout", "timed out")
 		}
 		if malformed {
+			// A08: a startup or usage line on stdout does not hide an explicit option rejection on stderr;
+			// the bare retry must still run. Unrecognized stderr stays a parse error.
+			if err := rejectedError(); err != nil {
+				return nil, err
+			}
 			return nil, codeError("parse_error", "invalid Kiro reply")
 		}
 		return nil, closedError()
@@ -162,6 +203,7 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 	if _, err := wait(1); err != nil {
 		return nil, err
 	}
+	*initialized = true
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "_kiro/account/getUsage", "params": map[string]any{}}); err != nil {
 		return nil, err
 	}
@@ -169,6 +211,10 @@ func askKiro(ctx context.Context, bin string) (json.RawMessage, error) {
 }
 
 const kiroEngineRejected = "Kiro CLI rejected the --agent-engine option"
+
+// kiroNoUsageCall: the CLI answered but has no usage call. No version is implied: the vendor says to read
+// the advertised capabilities, not to judge by version.
+const kiroNoUsageCall = "Kiro CLI did not answer its usage call; update it"
 
 // kiroStderr keeps the first 4 KiB of the CLI's stderr, under a lock (exec copies it on its own goroutine).
 type kiroStderr struct {
@@ -185,13 +231,13 @@ func (s *kiroStderr) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// rejectedEngineFlag: the CLI said the --agent-engine option itself is not accepted. Anything else it
+// rejectedEngineFlag: the CLI said the --agent-engine or --auth-method option itself is not accepted. Anything else it
 // printed stays unnamed.
 func (s *kiroStderr) rejectedEngineFlag() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := strings.ToLower(string(s.buf))
-	if !strings.Contains(m, "agent-engine") {
+	if !strings.Contains(m, "agent-engine") && !strings.Contains(m, "auth-method") {
 		return false
 	}
 	return strings.Contains(m, "unexpected argument") || strings.Contains(m, "unrecognized") || strings.Contains(m, "unknown") || strings.Contains(m, "invalid value") || strings.Contains(m, "not accepted")
@@ -203,10 +249,10 @@ func kiroReason(msg string) string {
 	switch {
 	case strings.Contains(m, "sign in") || strings.Contains(m, "not authenticated") || strings.Contains(m, "login"):
 		return "Kiro CLI is signed out (kiro-cli login)"
-	case strings.Contains(m, "agent-engine"):
+	case strings.Contains(m, "agent-engine") || strings.Contains(m, "auth-method"):
 		return kiroEngineRejected
 	case strings.Contains(m, "method not found") || strings.Contains(m, "unsupported"):
-		return "Kiro CLI is too old for its usage call; update it"
+		return kiroNoUsageCall
 	}
 	return "other"
 }
@@ -242,9 +288,29 @@ type kiroBreakdown struct {
 	UsageWithPrecision kiroNum         `json:"currentUsageWithPrecision"`
 	LimitWithPrecision kiroNum         `json:"usageLimitWithPrecision"`
 	NextDateReset      json.RawMessage `json:"nextDateReset"`
+	// Overage on top of the plan (CodexBar KiroUsageLimitsAPI.swift UsageBreakdown): currentUsage is the
+	// total including overage; the cap is the most overage the account may spend.
+	CurrentOverages kiroNum     `json:"currentOveragesWithPrecision"`
+	OverageCap      kiroNum     `json:"overageCapWithPrecision"`
+	Bonuses         []kiroBonus `json:"bonuses"`
+}
+
+// kiroBonus: a bonus credit grant. The reference leaves its fields undecoded, so only the usual names are
+// read and a grant with no limit is ignored.
+type kiroBonus struct {
+	DisplayName string          `json:"displayName"`
+	Used        kiroNum         `json:"currentUsageWithPrecision"`
+	Limit       kiroNum         `json:"usageLimitWithPrecision"`
+	UsedPlain   kiroNum         `json:"used"`
+	LimitPlain  kiroNum         `json:"limit"`
+	ExpiresAt   json.RawMessage `json:"expiresAt"`
+	Expiry      json.RawMessage `json:"expiryDate"`
 }
 
 type kiroPayload struct {
+	OverageConfiguration *struct {
+		OverageStatus string `json:"overageStatus"`
+	} `json:"overageConfiguration"`
 	PlanName          string          `json:"planName"`
 	BillingCycleReset json.RawMessage `json:"billingCycleReset"` // yyyy-mm-dd, a timestamp or Unix seconds
 	UsageBreakdowns   []kiroBreakdown `json:"usageBreakdowns"`
@@ -361,13 +427,41 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		default:
 			continue
 		}
-		pct := math.Round(math.Max(0, math.Min(1, used/limit))*1000) / 10
-		name := kiroPoolName(b)
-		seen[name]++
-		if seen[name] > 1 {
-			name = name + " " + strconv.Itoa(seen[name])
+		// A pool's usage counts overage too; the plan window shows the plan alone, the overage its own window.
+		var overage float64
+		if o := b.CurrentOverages.v; o != nil && finiteF(*o) && *o > 0 && *o <= used {
+			overage = *o
+			used -= overage
 		}
-		e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: poolReset(b), ResetMode: "fixed", ObservedAt: now.UTC()})
+		add := func(name string, used, limit float64, reset *time.Time) {
+			pct := math.Round(math.Max(0, math.Min(1, used/limit))*1000) / 10
+			seen[name]++
+			if seen[name] > 1 {
+				name = name + " " + strconv.Itoa(seen[name])
+			}
+			e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		}
+		add(kiroPoolName(b), used, limit, poolReset(b))
+		if c := b.OverageCap.v; c != nil && finiteF(*c) && *c > 0 && !kiroOverageOff(payload) {
+			add("Overage", overage, *c, poolReset(b))
+		}
+		for _, g := range b.Bonuses {
+			gl, gu := g.Limit.v, g.Used.v
+			if gl == nil {
+				gl = g.LimitPlain.v
+			}
+			if gu == nil {
+				gu = g.UsedPlain.v
+			}
+			if gl == nil || gu == nil || !finiteF(*gl) || !finiteF(*gu) || *gl <= 0 {
+				continue
+			}
+			reset := kiroReset(g.ExpiresAt)
+			if reset == nil {
+				reset = kiroReset(g.Expiry)
+			}
+			add(cmpName(label(g.DisplayName), "Bonus"), *gu, *gl, reset)
+		}
 	}
 	if len(e.Windows) == 0 {
 		e.Error = "no limits reported"
@@ -379,13 +473,25 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 	return e
 }
 
+// kiroOverageOff: the account says overage is DISABLED; anything else (enabled or silent) keeps a capped row.
+func kiroOverageOff(p *kiroPayload) bool {
+	return p.OverageConfiguration != nil && strings.EqualFold(strings.TrimSpace(p.OverageConfiguration.OverageStatus), "DISABLED")
+}
+
+func cmpName(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
 func finiteF(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func kiroMessageCode(message string) string {
 	switch kiroReason(message) {
 	case "Kiro CLI is signed out (kiro-cli login)":
 		return "not_signed_in"
-	case "Kiro CLI is too old for its usage call; update it":
+	case kiroNoUsageCall:
 		return "schema_changed"
 	case kiroEngineRejected:
 		// A24: its own code, so the cause (an option this kiro-cli does not accept) survives the common refresh,

@@ -154,7 +154,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public static func collectionBehavior(detached: Bool) -> NSWindow.CollectionBehavior {
     detached ? [] : [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
   }
-  /// D49: the Quota Widget's resting level, one above the cockpit, so the cockpit never covers it. Its order among
+  /// D49: the Quota Gauges's resting level, one above the cockpit, so the cockpit never covers it. Its order among
   /// windows of other levels is all that changes; the widget never takes focus (non-activating panel).
   public static let widgetLevel = NSWindow.Level(rawValue: panelLevel.rawValue + 1)
   /// Windows the open cockpit brings up (the enlarged field, the Help overlay) sit above it and above the widget.
@@ -175,7 +175,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private let anchor: () -> CGRect?
   private let statusScreen: () -> CGRect?
   /// Build 14c (G3-79): the screen point an open came from (the widget's ignition click). Only a detached open uses it;
-  /// an attached cockpit always belongs to the menu bar icon's display (G3-128).
+  /// an attached cockpit goes to `statusScreen`, the app's target display (D627).
   private let openPoint: () -> CGPoint?
   /// The displays placement and drags use; tests replace it with a fixed arrangement.
   var screens: @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }
@@ -1939,8 +1939,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard let window, !window.frame.isEmpty else { return nil }
     return window.frame.origin
   }
-  /// The usable frame and icon rect the layout is fitted to. G3-128 (owner, build 15): attached (an open, the rack, the
-  /// catch zone and a put back) it is always the menu bar icon's display, whatever opened it. Build 14c (G3-79): a
+  /// The usable frame and icon rect the layout is fitted to. D627 (owner 12-08, supersedes G3-128): attached (an open,
+  /// the rack, the catch zone and a put back) it is the app's target display (`statusScreen`: the clicked icon's
+  /// display, else the widget's), under the icon there, else from that menu bar's right edge (D378). Build 14c (G3-79): a
   /// detached cockpit stays on the display its remembered origin is on while that is still a display; otherwise a
   /// detached open goes to the display the user clicked on (the widget's), and only without a click to the icon's
   /// display. The icon rect is the real icon only on its own display; elsewhere the cockpit opens at that display's
@@ -1962,16 +1963,18 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         remembered = coldReplayScreen(origin: origin, displays: displays, requested: requested)
       }
     }
-    // G3-128: attached, the status item's display; the click point (the widget's ignition, possibly on another display
-    // and kept from an earlier open) only places a detached open.
+    // D627: attached, the app's target display; the click point only places a detached open.
     let asked = shellSession.detached
       ? CockpitScreenSelection.openScreen(point: openPoint(), anchor: requested, screens: displays)
-      : CockpitScreenSelection.attachedScreen(anchor: requested, statusScreen: requested == nil ? statusScreen() : nil, screens: displays)
+      : CockpitScreenSelection.attachedScreen(target: statusScreen(), anchor: requested, screens: displays)
     guard let screen = remembered ?? asked else { return nil }
     // D378: no visible status item (the app's anchor is nil when it is hidden, not visible, occluded or off every
-    // screen): the menu bar's edge right of the notch. An icon on another display: that display's top right (G3-46).
+    // screen): the menu bar's edge right of the notch. An icon on another display: attached (D627), that display's
+    // menu bar edge with the launch tower; detached, its top right (G3-46).
     guard let requested else { return (screen.visibleFrame, CockpitShellLayout.menuBarEdgeAnchor(screen: screen)) }
-    let icon = screen.frame.intersects(requested) ? requested : CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame)
+    let elsewhere = shellSession.detached
+      ? CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame) : CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
+    let icon = screen.frame.intersects(requested) ? requested : elsewhere
     return (screen.visibleFrame, icon)
   }
   /// D500/D204 (macrev2-1349-1): before the first layout the window's size is not known, and it depends on the display it
@@ -2008,9 +2011,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   func rackIcon() -> CGRect? {
     guard let (_, usable, icon) = attachedFit(), icon.width > 0, icon.height > 0,
           [icon.minX, icon.minY, icon.width, icon.height].allSatisfy(\.isFinite) else { return nil }
-    if let requested = anchor() {
-      return icon == requested ? icon : nil
-    }
+    if let requested = anchor(), icon == requested { return icon }
     guard let screen = screens().first(where: { $0.visibleFrame == usable }),
           icon == CockpitShellLayout.menuBarEdgeAnchor(screen: screen) else { return nil }
     return icon
@@ -2030,7 +2031,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// The fit and the window frame an open or a relayout uses. Build 14c (G3-79): a detached cockpit's remembered
   /// origin is replayed only while it is still on some display; otherwise the cockpit takes its attached place on
-  /// the display `environment()` chose (attached: the icon's, G3-128; detached: the click's).
+  /// the display `environment()` chose (attached: the app's target, D627; detached: the click's).
   func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size, screenWidth: screenWidth(usable),
@@ -2311,12 +2312,40 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let zh = appearance.locale == .zhCN, detached = shellSession.detached
     // The host's menu (Settings, Reset Position, size, Help) with the detach / put-back item on top.
     let menu = contextMenuProvider?() ?? NSMenu(); menu.autoenablesItems = false
-    let item = NSMenuItem(title: detached ? (zh ? "放回" : "Put back") : (zh ? "分离" : "Detach"),
+    let item = NSMenuItem(title: detached ? (zh ? "贴在菜单栏" : "Attach to menu bar") : (zh ? "独立窗口" : "Float as window"),
                           action: CockpitMenuTarget.action, keyEquivalent: "")
     item.target = menuTarget; item.identifier = NSUserInterfaceItemIdentifier("cockpit.attachment")
     if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
     menu.insertItem(item, at: 0)
     return menu
+  }
+  /// D641: the tour's cockpit targets on screen, keyed shutter / expand / cap. The page's DOM answers asynchronously, so
+  /// this keeps the last answer; `refreshTourAnchors()` asks again. Empty while the cockpit is not settled on screen.
+  public private(set) var tourAnchorFrames: [String: CGRect] = [:]
+  public func refreshTourAnchors() {
+    guard let web, shown, !ending, window?.isVisible == true else { tourAnchorFrames = [:]; return }
+    let script = "(()=>{const q=s=>{const e=[...document.querySelectorAll(s)].find(x=>x.isConnected&&x.getClientRects().length);"
+      + "if(!e)return null;const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};const o={};"
+      + "const a=q('[data-shutter]');if(a)o.shutter=a;const b=q('[data-bigfield]');if(b)o.expand=b;"
+      + "const c=q('.fd-chs .fd-cap:not([hidden])')||q('.fd-chs .fd-travel');if(c)o.cap=c;return JSON.stringify(o)})()"
+    Task { @MainActor [weak self] in
+      let text = (try? await web.evaluateJavaScript(script)) as? String
+      guard let self else { return }
+      guard let text, self.shown, !self.ending, let window = self.window, window.isVisible, let layout = self.layout,
+            let content = window.contentView,
+            let raw = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: [Double]] else {
+        self.tourAnchorFrames = [:]; return
+      }
+      var frames: [String: CGRect] = [:]
+      for (key, a) in raw where a.count == 4 && a.allSatisfy(\.isFinite) && a[2] > 0 && a[3] > 0 {
+        // Same page-to-screen path as the detach / put-back key: page units, bottom-origin, porthole band cropped.
+        let page = CGRect(x: a[0], y: layout.pageSize.height - a[1] - a[3], width: a[2], height: a[3])
+        let local = layout.windowRect(page: page).offsetBy(dx: 0, dy: -layout.portholeHeight)
+        let frame = window.convertToScreen(content.convert(local, to: nil))
+        if !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0 { frames[key] = frame }
+      }
+      self.tourAnchorFrames = frames
+    }
   }
   /// D88: the detach / put-back key on screen, once the open has settled and no drag is moving the window.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? {

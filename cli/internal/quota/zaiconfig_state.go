@@ -341,6 +341,11 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		if s.Failures == 4 {
 			wait = time.Hour
 		}
+		if e.ErrorCode == zaiNoLimitsCode {
+			// b10-owner-146: an empty answer is not an outage. The kept reading shows stale and the next read
+			// comes at the normal cadence; the native dispatcher sees the code and does the same.
+			s.ErrorCode, s.Failures, wait = zaiNoLimitsCode, 0, zaiEmptyRetry
+		}
 		s.NextAt = now.Add(wait).UTC()
 		s.Availability = "upstream_changed"
 		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet"} {

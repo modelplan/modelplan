@@ -22,7 +22,7 @@ func RouteForSource(source string) rows.Route {
 			return rows.RouteSavedLoginAPI
 		case "copilot", "kiro", "antigravity":
 			return rows.RouteRuntimeRPC
-		case "zai", "minimax", "opencodego":
+		case "zai", "minimax", "opencodego", "deepseek":
 			return rows.RouteAPIKeyAPI
 		}
 	}

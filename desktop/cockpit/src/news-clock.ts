@@ -54,7 +54,9 @@ export function newsStart(e:NewsEvent,now:number):number|null {return newsIdenti
 /** The hard end of the clock: 24 h after its start, never past the event's own expiry. */
 export function newsCap(e:NewsEvent,now:number):number|null {
  const start=newsStart(e,now),expires=ms(e.expiresAt);if(start===null)return null;
- return Math.min(start+NEWS_CAP_MS,expires??Infinity);
+ // D537: an announcement's dot ends at its scheduled time whatever its publication lead (a late one has no due phase).
+ const through=e.status==='announced'?ms(e.schedule?.through):null;
+ return Math.min(start+NEWS_CAP_MS,expires??Infinity,through??Infinity);
 }
 
 export interface NewsClock {
@@ -137,6 +139,9 @@ export function createNewsClock():NewsClock {
 }
 /** D474 §5.1: an undated announcement (no schedule) that is never confirmed retires 48 h after publication. */
 export const NEWS_UNDATED_RETIRE_MS=48*3_600_000;
+/** Reset lifecycle (design-audit-1202): a dated announcement whose window has ended is "awaiting confirmation"; that record
+ *  stays this long past the window's end and then retires (the widget card uses the same bound). */
+export const NEWS_PENDING_RETIRE_MS=24*3_600_000;
 /** macrevb-1290-7: a direct reset counts as applied only when a window's current cycle began at or after its confirmation.
  *  The only tolerance is clock skew between the provider's reset stamp and the confirmation stamp: reset times arrive at
  *  whole-second or whole-minute precision, so 60 s covers rounding plus ordinary clock drift while a cycle that began
@@ -146,9 +151,17 @@ export const NEWS_RESTART_SKEW_MS=60_000;
  *  (b) a confirmed direct reset once the reading shows its window restarted (DOCK-3.7-03: a longer-than-5h window of that
  *  subscription whose current cycle started at or after the confirmation, within NEWS_RESTART_SKEW_MS). A confirmed banked reset never clears this
  *  way: the credit stays in the reserve until it is used. */
+/** An announcement the record no longer keeps: undated, 48 h after publication; dated, 24 h after its window ended. The card and
+ *  the calendar both stop here (the earlier of this and the event's own expiry). */
+export function pendingRetired(e:Pick<WireResetEvent,'status'|'publishedAt'|'schedule'>,now:number):boolean {
+ if(e.status!=='announced')return false;
+ const through=ms(e.schedule?.through),published=ms(e.publishedAt);
+ if(!e.schedule)return published!==null&&now>=published+NEWS_UNDATED_RETIRE_MS;
+ return through!==null&&now>=through+NEWS_PENDING_RETIRE_MS;
+}
 export function newsRetired(e:WireResetEvent,data:WireCockpitData,now:number):boolean {
  const published=ms(e.publishedAt);
- if(e.status==='announced'&&!e.schedule&&published!==null&&now>=published+NEWS_UNDATED_RETIRE_MS)return true;
+ if(pendingRetired(e,now))return true;
  if(e.status!=='confirmed'||e.kind==='reset_credit')return false;
  const confirmed=ms(e.confirmedAt)??published;if(confirmed===null)return false;
  for(const m of cockpitMembers(data,true)){

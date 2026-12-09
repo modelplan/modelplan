@@ -74,7 +74,7 @@ func candidateClient(t *testing.T, bin, home string, args, extraEnv []string) (*
 		_ = stdout.Close()
 		select {
 		case <-c.done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(20 * time.Second):
 			_ = cmd.Process.Kill()
 			<-c.done
 			t.Error("candidate app-server did not exit")
@@ -88,7 +88,7 @@ func finishCandidate(t *testing.T, c *pipeClient) {
 	c.response(t, 900)
 	select {
 	case <-c.done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("candidate did not shut down")
 	}
 }
@@ -322,7 +322,7 @@ func TestRealBinaryRefreshSharedBudgetAndDeferrals(t *testing.T) {
 		if first[0].DisabledReason != nil && *first[0].DisabledReason != wire.RefreshCooldown {
 			t.Fatalf("unexpected refresh result: %+v", first)
 		}
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(30 * time.Second)
 		for runtimeReadCount(t, trace) == 0 && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}

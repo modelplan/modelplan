@@ -6,7 +6,7 @@
      name the reference you followed; reviewers check the change matches it
      (docs/readers/integration-standard.md section 3). A deviation needs a reason here.
      Form: Reference: <app>@<commit-or-tag> <path>  or  Reference: none (<reason, 20+ characters>)
-     Reader changes (cli/internal/quota, detect, localusage, speed, consent) are enforced by the merge gate (D507):
+     Reader changes (cli/internal/quota, detect, localusage, speed, consent) are enforced by the merge gate:
      also fill the two blocks below, and "none" passes only with the reference-none-ok label.
 -->
 

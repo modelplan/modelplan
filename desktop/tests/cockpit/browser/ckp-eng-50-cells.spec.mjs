@@ -105,34 +105,35 @@ test('C27 failing reads put no dot on the 全部 key; the column says 失败 and
  await expect(page.locator('.ek-all .ek-stale')).toHaveCount(0);
  await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Stale·2h');
 });
-test('D376 one page: no pager, no strip, the keys keep full height',async({page})=>{
+test('D376/D612 one page: no page key, no strip, the keys keep full height',async({page})=>{
  const {data}=fixture(3);await open(page,data);
- await expect(page.locator('.eng-pg')).toHaveCount(0);
+ await expect(page.locator('.eng-pk')).toHaveCount(0);await expect(page.locator('.eng-pgn')).toHaveCount(0);
  const [all,sub]=await Promise.all([page.locator('.ek-all').boundingBox(),page.locator('.eng-keys .ek[data-sub]').first().boundingBox()]);
  expect(all.height).toBe(sub.height);
  const [eng,lcd]=await Promise.all([page.locator('.ck-eng').boundingBox(),page.locator('.eng-lcd').boundingBox()]);
  expect(Math.abs(eng.y+eng.height-(lcd.y+lcd.height)),'the table reclaims the strip row').toBeLessThanOrEqual(1);
 });
 
-test('CKP-ENG-01/03 D376 seven subscriptions: the pager sits under the 全部 key, the table reclaims the strip, the reserve row stays whole',async({page})=>{
+test('CKP-ENG-01/03 D612 seven subscriptions: one hull page key beside the strip end (outside the table frame), 全部 keeps its full height, the table reclaims the strip, the reserve row stays whole',async({page})=>{
  const {data,account,sync}=fixture(7);
  account(6).observedAt=iso(-60);
  for(const s of data.details.subscriptions)s.credits={balance:2368,observedAt:iso(-3)};
  sync();await open(page,data);
- await expect(page.locator('.eng-pg')).toBeVisible();await expect(page.locator('.eng-pgn')).toHaveText('1/2');
- await expect(page.locator('.eng-pgn')).toHaveAttribute('aria-label','Page 1 of 2');
+ await expect(page.locator('.eng-pk-next')).toBeVisible();await expect(page.locator('.eng-pk-prev')).toHaveCount(0);await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
+ await expect(page.locator('.eng-pk-next .eng-pk-n')).toHaveText('2');
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('aria-label',/^Subscriptions, showing 1 to 5 of 7$/);
  await expect(page.locator('.eng-foot,.ck-eng .eng-upd')).toHaveCount(0);
- const [lcd,pager,all,eng,reserve]=await Promise.all(['.eng-lcd','.eng-pg','.ek-all','.ck-eng','.eng-cols > .ec[data-col] .qrow-r'].map(s=>page.locator(s).first().boundingBox()));
- expect(pager.y,'under the 全部 key').toBeGreaterThanOrEqual(all.y+all.height-1);
- expect(pager.x).toBeGreaterThanOrEqual(all.x-1);expect(pager.x+pager.width,'fits the key width').toBeLessThanOrEqual(all.x+all.width+1);
- expect(pager.y+pager.height,'above the table').toBeLessThanOrEqual(lcd.y+1);
+ const [lcd,pager,all,sub,eng,reserve]=await Promise.all(['.eng-lcd','.eng-pk-next','.ek-all','.eng-keys .ek[data-sub]','.ck-eng','.eng-cols > .ec[data-col] .qrow-r'].map(s=>page.locator(s).first().boundingBox()));
+ expect(all.height,'全部 has the full key height').toBe(sub.height);
+ expect(pager.x,'beyond the table frame').toBeGreaterThanOrEqual(lcd.x+lcd.width);expect(pager.width).toBeCloseTo(9,0);
+ expect(Math.abs(pager.y-sub.y),'on the strip row').toBeLessThanOrEqual(0.5);expect(Math.abs(pager.height-sub.height)).toBeLessThanOrEqual(0.5);
  expect(Math.abs(eng.y+eng.height-(lcd.y+lcd.height)),'the table reclaims the old strip row').toBeLessThanOrEqual(1);
  expect(reserve.y+reserve.height,'the reserve row is whole inside the table').toBeLessThanOrEqual(lcd.y+lcd.height+0.5);
  await expect(page.locator('.eng-cols > .ec[data-col]').first().locator('.qrow-r .qrv-p')).toHaveText('Credits 2,368');
- // Page 2: the seventh subscription alone; the paged empty bays stay blank (CKP-ENG-03).
+ // Page 2: the seventh subscription alone; the last page offers the one add slot (D612) and the key moves to the left.
  await page.locator('.eng-pk[data-bpage="1"]').click();
- await expect(page.locator('.eng-pgn')).toHaveText('2/2');
- await expect(page.locator('.ec-add')).toHaveCount(0);
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
+ await expect(page.locator('.ec-add')).toHaveCount(1);await expect(page.locator('.eng-pk-next')).toHaveCount(0);await expect(page.locator('.eng-pk-prev .eng-pk-n')).toHaveText('5');
  const reserve2=await page.locator('.eng-cols > .ec[data-col] .qrow-r').first().boundingBox(),lcd2=await page.locator('.eng-lcd').boundingBox();
  expect(reserve2.y+reserve2.height).toBeLessThanOrEqual(lcd2.y+lcd2.height+0.5);
 });
@@ -145,11 +146,11 @@ test('sampling 11-22: the lower corners of All select All without paging',async(
   const box=await page.locator('.ek-all').boundingBox();
   await page.mouse.click(side==='left'?box.x+2:box.x+box.width-2,box.y+box.height-1);
   await expect(page.locator('.ek-all')).toHaveAttribute('aria-pressed','true');
-  await expect(page.locator('.eng-pgn')).toHaveText('1/2');
+  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
  }
  const arrow=await page.locator('.eng-pk[data-bpage="1"]').boundingBox();
- await page.mouse.click(arrow.x-0.5,arrow.y+arrow.height/2);
- await expect(page.locator('.eng-pgn')).toHaveText('2/2');
+ await page.mouse.click(arrow.x+arrow.width/2,arrow.y+arrow.height/2);
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
 });
 
 // D464 (reverses CKP-ENG-53's drop order): tokens never drop; speed drops before ≈cost.

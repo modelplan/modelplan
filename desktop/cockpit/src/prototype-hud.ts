@@ -10,6 +10,8 @@ import {chartFleetOf,frontierFleetOf,fleetOf,type HudModel,type HudOptions} from
 import {shortLabel} from '../study/rocket-r1/short-label.js';
 
 export type {HudModel,HudOptions};
+/** $/task as the Models page: cents below $10, one decimal below $100. */
+const taskCost=(v:number)=>'$'+(v>=100?Math.round(v):v>=10?v.toFixed(1):v.toFixed(2));
 const SVG='http://www.w3.org/2000/svg',ROWS=6;
 const svg=<K extends keyof SVGElementTagNameMap>(tag:K,attributes:Record<string,string|number>)=>{const e=document.createElementNS(SVG,tag);for(const [k,v] of Object.entries(attributes))e.setAttribute(k,String(v));return e;};
 
@@ -62,12 +64,12 @@ export function paintHud(host:HTMLElement,data:WireCockpitData|null|undefined,lo
  const chart=document.createElement('div');chart.className='hud-chart';chart.append(miniChart(rows,seenEfforts(rows),162,77,ht(locale,'host.hudChartLabel')));host.append(chart);
  const list=document.createElement('div');list.className='hud-list';
  for(const [i,m] of rows.entries()){
-  const row=document.createElement('button');row.type='button';row.className='hp'+(m.id===options.selected?' selected':'')+(m.dominated?' dominated':'');row.dataset.hudModel=m.id;row.dataset.hudName=m.name;{const facts=ht(locale,'host.hudRank',{n:i+1,e:m.rec}),basis=ht(locale,'host.hudBasis');row.dataset.hc=m.name;row.dataset.hcKey='hud:'+m.id;row.dataset.hcFacts=facts;row.dataset.hcBasis=basis;row.setAttribute('aria-label',`${m.name} · ${facts} · ${basis}`);}
+  const row=document.createElement('button');row.type='button';row.className='hp'+(m.id===options.selected?' selected':'')+(m.dominated?' dominated':'');row.dataset.hudModel=m.id;row.dataset.hudName=m.name;{const a=m.sel[1].toFixed(1),c=taskCost(m.sel[2]),facts=m.rec?ht(locale,'host.hudFacts',{e:m.rec,a,c}):ht(locale,'host.hudFactsNoStar',{e:m.sel[0],a,c}),basis=ht(locale,'host.hudBasis');row.dataset.hc=m.name;row.dataset.hcKey='hud:'+m.id;row.dataset.hcFacts=facts;row.dataset.hcBasis=basis;row.setAttribute('aria-label',`${m.name} · ${facts} · ${basis}`);}
   const n=document.createElement('span');n.className='hp-n';n.textContent=String(i+1);
   // A running session at ★ glows the star; at any other effort the name turns gold (porthole.js:56-63).
-  const atStar=m.latestEffort!==undefined&&m.latestEffort?.toLowerCase()===m.rec.toLowerCase(),elsewhere=m.latestEffort!==undefined&&!atStar;
+  const atStar=m.latestEffort!==undefined&&m.latestEffort?.toLowerCase()===m.rec.toLowerCase(),elsewhere=m.rec!==''&&m.latestEffort!==undefined&&!atStar;
   const name=document.createElement('b');name.textContent=m.short;if(elsewhere)name.className='gold';
-  const rec=document.createElement('span');rec.className='hp-rec'+(atStar?' on':'');rec.textContent='★'+m.rec;
+  const rec=document.createElement('span');rec.className='hp-rec'+(atStar?' on':'');rec.textContent=m.rec?'★'+m.rec:'';
   row.append(n,name,rec);
   // CKP-PORT-51: a small green dot after the ★ effort (final-3: at the row's end) while a session runs this model now.
   if(m.running){const on=document.createElement('i');on.className='hp-on';on.setAttribute('role','img');on.setAttribute('aria-label',ht(locale,'host.running'));row.append(on);}
