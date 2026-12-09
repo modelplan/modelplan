@@ -69,7 +69,8 @@ test('audit F 2 (CKP-MFD-19): the comparison measures against the session effort
  await expect(current).toHaveCount(0);
  await expect(chart.locator('.pc-cur-line')).toHaveCount(0);
  await expect(screen(page).locator('.er-now.ref')).toHaveCount(1);
- await expect(nums('current')).toHaveCount(0);
+ // b10-owner-166: the baseline stays as the gold ★ reference, no current column or line is drawn
+ await expect(nums('current')).toHaveCount(2);await expect(bars.locator('.ev-cur.ref')).toHaveCount(2);
 });
 
 test('audit F 5 (CKP-MFD-22): the comparison website link names the published model',async({page})=>{

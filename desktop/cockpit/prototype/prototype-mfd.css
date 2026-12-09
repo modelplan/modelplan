@@ -194,6 +194,8 @@ img.mg{object-fit:contain;background:none}
 .er-r.base,.pg-compare.viewing .er-r.hot{display:flex}
 .pg-compare.viewing .er-r.base:not(.hot){display:none}
 .er-r.try .er-id{color:var(--trial)}
+.er-g{font-style:normal;color:var(--gold-lcd)}
+.dk-mfd .eg-cur.ref{fill:var(--gold-lcd)}.ev-cur.ref{color:var(--gold-lcd)}
 .er-vals{display:flex;align-items:baseline;gap:10px;min-width:0;overflow:hidden}
 .er-k{display:inline-flex;align-items:baseline;gap:4px}.er-k i{font:400 11px/20px var(--f-lcd);font-style:normal;color:var(--lcd-muted)}.er-k b{font:600 14px/20px var(--f-lcd)}
 .dk-mfd .er-lg{width:16px;height:8px;align-self:center;flex:none;overflow:visible}

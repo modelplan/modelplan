@@ -82,6 +82,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        environment variable (zai: Z_AI_API_KEY, opencodego:
                                        OPENCODE_API_KEY; cursor: read-only editor sign-in; kimi: KIMI_CODE_API_KEY, --region china|international;
                                        minimax: MINIMAX_CODING_API_KEY, --region international|china;
+                                       deepseek: DEEPSEEK_API_KEY (API balance);
                                        kiro asks kiro-cli); the key is never
                                        stored. Providers without one stay on CodexBar
   modelplan codexbar [status|enable <provider…>|disable [provider…]|fetch|refresh]
@@ -785,6 +786,11 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		a := in.Account(now)
 		if !preview && consent.Allowed("claude", consent.Local) {
 			quota.AttachRecent(st.Dir, &a)
+			// PRIV-09: statusline() runs this inside consent.Publish under the reader lock, with the fence
+			// it loaded after taking that lock. The Allowed check above is therefore the current admission,
+			// and a Forget can neither commit (consent lock) nor run its cleanup (reader lock) until this
+			// write is done. Do not wrap it in LocalWrite: that takes the reader lock again and the write
+			// is dropped as busy (macrevb-1583-1).
 			_ = history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{a}}, now)
 			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
 		}

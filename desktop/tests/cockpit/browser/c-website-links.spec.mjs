@@ -19,31 +19,20 @@ async function open(page,locale='en') {
 const member=index=>(index+1).toString(16).padStart(16,'0');
 const links=page=>page.evaluate(()=>window.sent.filter(m=>m.type==='action'&&m.action==='openWebsite').map(({page,value})=>({page,value})));
 
-test('CKP-MFD-24 a scoped subscription links its plans page in the reader\'s language',async({page})=>{
+test('CKP-MFD-24 a scoped subscription shows no plan-details link, in either language',async({page})=>{
  const {send,receive}=await open(page);
  expect(await receive(send('shell',{...shell,scope:member(0)}))).toBe(true);
  await page.getByRole('button',{name:'Plans',exact:true}).click();
- const link=page.locator('.sp-h a.website-link');
- await expect(link).toHaveText('Plan details ↗');
- await expect(link).toHaveAttribute('href','https://modelplan.ai/plans?seller=openai');
- const url=page.url();await link.click();
- expect(await links(page)).toEqual([{page:'plans',value:'openai'}]);
- expect(page.url()).toBe(url);
- await link.evaluate(e=>e.click());
- expect(await links(page),'a scripted click asks for nothing').toHaveLength(1);
- const style=await link.evaluate(e=>{const s=getComputedStyle(e);return {size:parseFloat(s.fontSize),line:s.textDecorationLine,animation:s.animationName};});
- expect(style).toEqual({size:10,line:'none',animation:'none'});
-});
-
-test('CKP-MFD-24 the plans link is Chinese in Chinese and absent for an unknown maker',async({page})=>{
- const {send,receive}=await open(page,'zh-CN');
- expect(await receive(send('shell',{...shell,scope:member(0)}))).toBe(true);
- await page.getByRole('button',{name:'订阅',exact:true}).click();
- await expect(page.locator('.sp-h a.website-link')).toHaveText('套餐详情 ↗');
- // The visual fixture carries the CLI's real vendor keys (G3-47); Gemini CLI (the fourth row) has none.
- expect(await receive(send('shell',{...shell,scope:member(3)}))).toBe(true);
  await expect(page.locator('.sp-h b')).toBeVisible();
  await expect(page.locator('.sp-h a.website-link')).toHaveCount(0);
+ await expect(page.locator('.sp-h')).not.toContainText('Plan details');
+ expect(await page.locator('a[href*="/plans?seller="]').count()).toBe(0);
+ const zh=await open(page,'zh-CN');
+ expect(await zh.receive(zh.send('shell',{...shell,scope:member(0)}))).toBe(true);
+ await page.getByRole('button',{name:'订阅',exact:true}).click();
+ await expect(page.locator('.sp-h b')).toBeVisible();
+ await expect(page.locator('.sp-h a.website-link')).toHaveCount(0);
+ await expect(page.locator('.sp-h')).not.toContainText('套餐详情');
 });
 
 // The Effort page itself needs publication data; this presses the exact links its render emits.

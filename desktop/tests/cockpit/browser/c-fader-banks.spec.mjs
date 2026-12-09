@@ -65,7 +65,8 @@ test('build 14c: a trial on a fader with no live session draws the trial and the
  await screen.locator('.cmp-lad [data-mfd="try:Low"]').click();
  await expect(screen.locator('.er-now.ref')).toContainText('Ref ★');
  const gauges=screen.locator('.er-cols');
- await expect(gauges.locator('[data-role="current"]')).toHaveCount(0);
+ // b10-owner-166: the baseline is always drawn; with no reported current it is the gold ★ reference ("ref")
+ await expect(gauges.locator('.ev-cur.ref[data-role="current"]')).toHaveCount(2);await expect(gauges.locator('.eg-cur.ref')).toHaveCount(2);
  // Low against the top effort (Med: ability 40, cost 2): cost 50 %, ability 75 %.
  await expect(gauges.locator('.ev[data-role="trial"]')).toHaveText(['50%','75%']);
  const chart=screen.locator('svg.cmp-chart');await expect(chart).toHaveCount(1);
