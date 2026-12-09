@@ -134,3 +134,10 @@ test('ghglm-1610-9 an unreported current compared with the top effort of a no-�
   assert.match(starred,/(Ref|参考) ★Med/,'a ★ model keeps its starred reference');}
  setLanguage('en');
 });
+
+// CI fix (g3-178, D391): a scored model outside the member set (an unticked subscription's) is in no model view, even when the unattributed history ranks it.
+test('D391 a scored model outside the listed set gets no usage-only row; an unscored or unlisted one still does',()=>{
+ const v=view({knownIds:['a','b','p','glm-live'],scoredIds:['a','b','glm-live'],modelRanking:{recent7d:{top:[{name:'a',tokens:100},{name:'glm-live',tokens:90},{name:'p',tokens:80},{name:'ghost-x',tokens:60}],tokens:330}}});
+ const {rows}=usageRows(v,{range:'7d',scope:null});
+ assert.deepEqual(rows.map(r=>r.m.id),['a','p','ghost-x','b']);
+});

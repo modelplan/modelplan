@@ -389,8 +389,8 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   // Public model data for the frontier (owner D39/D-B): the shared selection for this scope, ten at most.
   const published=publishedFleet(data,scope,now);
   // macrevc-1058-4: the Models list also shows an eligible model the history ranks as used even when it falls outside the ten-model field.
-  const listModels=listFleet(data,scope,now,Infinity),knownIds=(data?.details?.publishedModels??[]).map(m=>m.id);
-  return {now,accounts,alerts,allAlerts,events:[],...historyView(data,ids,now,locale),recordStart:recordStart(),sessionRanking:(()=>{const live=lastSeen(members,ids);return [...live,...recentSeen(members,ids,new Set(live.map(x=>x.ref)))];})(),models:published,listModels,knownIds,lineup:[],selection:{scope:scope==='all'?null:ids.get(scope)??null,field:published},empty:accounts.length===0,ids,members};
+  const listModels=listFleet(data,scope,now,Infinity),knownIds=(data?.details?.publishedModels??[]).map(m=>m.id),scoredIds=(data?.details?.publishedModels??[]).filter(m=>m.efforts.some(e=>typeof e.ability==='number')).map(m=>m.id);
+  return {now,accounts,alerts,allAlerts,events:[],...historyView(data,ids,now,locale),recordStart:recordStart(),sessionRanking:(()=>{const live=lastSeen(members,ids);return [...live,...recentSeen(members,ids,new Set(live.map(x=>x.ref)))];})(),models:published,listModels,knownIds,scoredIds,lineup:[],selection:{scope:scope==='all'?null:ids.get(scope)??null,field:published},empty:accounts.length===0,ids,members};
  }
  // The first local day of the recorded history (cockpitHistoryV1 dailyFrom), as a local midnight.
  function recordStart(){const from=data?.history?.coverage==='local-history'?data.history.dailyFrom:null;if(!from||!/^\d{4}-\d{2}-\d{2}$/.test(from))return null;const [y,m,day]=from.split('-').map(Number),at=new Date(y!,m!-1,day!);if(at.getFullYear()!==y||at.getMonth()!==m!-1||at.getDate()!==day)return null;return at.getTime();}

@@ -33,7 +33,8 @@ export function usageRows(d, ui) {
   const rows = ms.map(m => ({m, tokens: used.get(m.id)?.tokens ?? null}));
   // D541/D637: a model the history ranks as used is listed even with no ModelPlan score ("未评分") or no catalogue entry ("未收录"): its
   // tokens count, it gets no ability bar and no ★. The row sits among the scored ones by the page range's tokens.
-  const known = new Set(d.knownIds ?? []), seen = new Set(rows.map(r => r.m.id));
+  // D391: a scored model that is not in the listed set belongs to a subscription outside the scope or unticked; no model view shows it.
+  const known = new Set(d.knownIds ?? []), seen = new Set([...rows.map(r => r.m.id), ...(d.scoredIds ?? [])]);
   const unscored = [];
   for (const r of ranking?.top ?? []) {
     const name = String(r.name ?? '').replace(/[^A-Za-z0-9 .\-()]/g, '').slice(0, 48).trim();
