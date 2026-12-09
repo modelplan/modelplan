@@ -182,6 +182,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
@@ -245,6 +246,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
@@ -317,6 +319,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CockpitPlacementMenuTests",
           "CommunityCockpitEntryTests",
           "EngineRowsEntryTests",
           "IgnitionEntryTests",

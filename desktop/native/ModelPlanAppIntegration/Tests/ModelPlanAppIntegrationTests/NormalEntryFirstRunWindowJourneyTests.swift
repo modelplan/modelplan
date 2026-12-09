@@ -37,6 +37,7 @@ import ModelPlanWire
         }
 
         let first = try makeApp()
+        first.displayList = { [] } // D635: one display, so no Move to items
         let login = JourneyLoginService()
         let notifications = JourneyNotificationService()
         first.notificationAuthorizationService = notifications
@@ -117,7 +118,7 @@ import ModelPlanWire
         let englishDockMenu = dock.menu()
         XCTAssertTrue(englishDockMenu.delegate is DockSliverMenu, "The Dock menu must use the shared component")
         // MENU-50 (WP-09): range selector, the range's total line (only with cockpit figures), then the fixed items.
-        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["Time range", "Open Cockpit", "Show Quota Gauges", "Find Quota Gauges", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["Time range", "Open Cockpit", "Bring Cockpit Back", "Center", "Show Quota Gauges", "Find Quota Gauges", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         XCTAssertNotNil(englishMenu.items.first?.view, "The range selector row is the first item")
         XCTAssertEqual(Array(englishDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["Open Cockpit", "Auto-Collapse", "Settings…", "Reset Position", "Quit ModelPlan"])
         let statusCockpit = try XCTUnwrap(englishMenu.items.first { $0.title == "Open Cockpit" })
@@ -215,7 +216,7 @@ import ModelPlanWire
         XCTAssertTrue(chineseMenu.delegate is DockStatusMenu)
         let chineseDockMenu = dock.menu()
         XCTAssertTrue(chineseDockMenu.delegate is DockSliverMenu)
-        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开驾驶舱", "显示额度仪表", "找到额度仪表", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开驾驶舱", "找回驾驶舱", "居中", "显示额度仪表", "找到额度仪表", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
         XCTAssertEqual(Array(chineseDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["打开驾驶舱", "自动收起", "设置…", "重置位置", "退出 ModelPlan"])
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "设置…" })
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "打开驾驶舱" })
