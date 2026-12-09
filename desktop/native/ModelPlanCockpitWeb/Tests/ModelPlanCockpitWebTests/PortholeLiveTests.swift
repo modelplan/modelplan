@@ -35,7 +35,7 @@ final class PortholeLiveTests: XCTestCase {
 
   static func sceneJSON(rockets: Int = 3, extra: String = "", id: String = "model-") -> String {
     let rs = (0..<rockets).map { i in
-      #"{"id":"\#(id)\#(i)","vehicle":"falcon9","x":\#(Double(i) - 4),"y":\#(6 + Double(i)),"z":-1,"head":"#123456","period":0.43}"#
+      ##"{"id":"\##(id)\##(i)","vehicle":"falcon9","x":\##(Double(i) - 4),"y":\##(6 + Double(i)),"z":-1,"head":"#123456","period":0.43}"##
     }.joined(separator: ",")
     return #"{"type":"scene","seq":3,"rect":{"x":300,"y":24,"w":285,"h":201},"rocketPt":40,"reduceMotion":false,"rockets":[\#(rs)],"orbits":[{"y":12,"body":"mars"},{"y":16,"body":null}]\#(extra)}"#
   }
