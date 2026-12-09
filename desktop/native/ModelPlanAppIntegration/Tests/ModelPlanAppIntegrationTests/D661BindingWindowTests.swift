@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import XCTest
 import ModelPlanDock
+@testable import ModelPlanAppIntegration
+import ModelPlanSettings
 
 /// D661 / D661a: the widget number follows the window that stops the user first (CodexBar order, hysteresis, A1 tag).
 final class D661BindingWindowTests: XCTestCase {
@@ -115,6 +117,14 @@ final class D661BindingWindowTests: XCTestCase {
         XCTAssertEqual(r.readout, "55%"); XCTAssertEqual(r.selectedWindowID, "week")
         var plain = provided; plain.selectionMemory = nil
         XCTAssertFalse(plain.forWidgetDial().bindingWindowSelection, "an input without the engine's hold stays on the default pick")
+    }
+    /// Ruling 1646b: the menu-bar title keeps the least-remaining pick on the provider's input.
+    @MainActor func testD661_menuTitleReadsTheTightestPercentage() {
+        let week = window("week", .week, 55, reset: 5 * day, duration: 7 * day, runOut: 2 * day)
+        let five = window("5h", .fiveHour, 46, reset: 22 * 60, duration: 5 * hour, runOut: 3.9 * hour)
+        var provided = input([week, five]); provided.bindingWindowSelection = false; provided.selectionMemory = DockWindowSelectionMemory()
+        var preferences = SettingsPreferences(); preferences.menuDisplay = .tightest
+        XCTAssertEqual(EngineMenuBarTitle.make(inputs: [provided], preferences: preferences, now: base), "46%")
     }
     /// D661-3: only an input that opts in (the widget) uses the binding-window choice; the menu input keeps the least remaining.
     func testD661_theMenuInputKeepsTheLeastRemaining() throws {
