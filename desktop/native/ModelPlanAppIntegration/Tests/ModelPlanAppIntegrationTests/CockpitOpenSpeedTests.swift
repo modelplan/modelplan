@@ -30,9 +30,15 @@ extension CommunityCockpitEntryTests {
                 try stdin.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: input))
                 try stdin.fileHandleForWriting.close()
             }
-            let deadline = ContinuousClock.now + .seconds(5)
+            // 30 s, not 5: a cold helper start on a loaded runner (train e7f13b77 on mac-gui-2) took longer than 5 s and
+            // surfaced as the misleading NSCocoaErrorDomain 256 "cannot open file". A real hang still fails, with its name.
+            let deadline = ContinuousClock.now + .seconds(30)
             while process.isRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-            if process.isRunning { process.terminate(); throw CocoaError(.fileReadUnknown) }
+            if process.isRunning {
+                process.terminate()
+                XCTFail("synthetic-home helper command timed out after 30 s: \(arguments.joined(separator: " "))")
+                throw CocoaError(.fileReadUnknown)
+            }
             XCTAssertEqual(process.terminationStatus, 0, arguments.joined(separator: " "))
             return try XCTUnwrap(JSONSerialization.jsonObject(with: output.fileHandleForReading.readDataToEndOfFile()) as? [String: Any])
         }
