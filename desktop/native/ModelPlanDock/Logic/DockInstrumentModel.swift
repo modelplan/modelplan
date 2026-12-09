@@ -113,10 +113,10 @@ public struct DockInstrumentReading: Equatable, Sendable {
     public var clockShowsElapsed = false
     /// DOCK-3.2-50: the shown window is a retained reading an hour old or older. Its number stays, in the dim ink.
     public var readoutDimmed = false
-    /// D661a A1: "5h" / "周" / "wk" drawn before the number, only when the subscription has two or more windows.
-    public var windowTag: String? = nil
     /// Set for a plugin ring (DockPluginRingProjection): fixed ink, faint outer segment, no status colour.
     public var pluginRing: DockPluginRing? = nil
+    /// D661a A1: "5h" / "周" / "wk" drawn before the number, only when the subscription has two or more windows.
+    public var windowTag: String? = nil
     /// A transient display frame; the admitted reading and its observation time are never changed.
     /// `shown` keeps the outgoing number on screen while it fades out (G3-98).
     @_spi(DockResourceChecks) public func refreshSweepFrame(progress: Double, readout shown: String? = nil) -> DockInstrumentReading {
