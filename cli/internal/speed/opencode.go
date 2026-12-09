@@ -150,7 +150,11 @@ func openCodeSessions(db *sql.DB) ([]dbSession, error) {
 				pname = "COALESCE(NULLIF(" + projectNameExpr(db) + ", ''), p.worktree, '')"
 			}
 		}
-		rows, err := db.Query(`SELECT COALESCE(s.id, ''), COALESCE(s.directory, ''), ` + pid + `, ` + pname + ` FROM ` + t + ` s` + join)
+		title := "''" // b11-owner-16: OpenCode keeps a generated or user-set title on the session
+		if hasColumns(db, t, "title") {
+			title = "COALESCE(s.title, '')"
+		}
+		rows, err := db.Query(`SELECT COALESCE(s.id, ''), COALESCE(s.directory, ''), ` + pid + `, ` + pname + `, ` + title + ` FROM ` + t + ` s` + join)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +162,7 @@ func openCodeSessions(db *sql.DB) ([]dbSession, error) {
 		var out []dbSession
 		for rows.Next() {
 			var s dbSession
-			if rows.Scan(&s.id, &s.cwd, &s.np.ID, &s.np.Name) == nil && s.id != "" {
+			if rows.Scan(&s.id, &s.cwd, &s.np.ID, &s.np.Name, &s.name) == nil && s.id != "" {
 				out = append(out, s)
 			}
 		}

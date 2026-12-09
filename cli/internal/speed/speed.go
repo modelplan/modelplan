@@ -226,7 +226,9 @@ func ObserveCodex(cache string, rollouts []string, background func(string) bool,
 		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scan(p, "codex", newCodex(), now) })
 	})
 	return errors.Join(accountingErr, err, observePerf(cache, now, in, func(l *PerfLedger) bool {
-		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scanFresh(p, "codex", ParserCodex, newCodex(), newCodex(), now) })
+		changed := scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scanFresh(p, "codex", ParserCodex, newCodex(), newCodex(), now) })
+		// b11-owner-16: sessions of older or out-of-list rollouts get their title and project from the thread store.
+		return l.backfillCodex() || changed
 	}))
 }
 
