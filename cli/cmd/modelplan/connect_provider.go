@@ -50,6 +50,8 @@ func consentHosts(provider, region string) []string {
 			region = "international"
 		}
 		return []string{quota.MiniMaxHost(region)}
+	case "deepseek":
+		return []string{quota.DeepSeekHost()}
 	case "opencodego":
 		return []string{"https://opencode.ai"}
 	case "copilot":
@@ -195,6 +197,9 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 	}
 	if id == "kimi" {
 		row.Access += " " + quota.KimiEndpointNotice + " No key was read or request sent; docs/kimi-code-quota.md."
+	}
+	if id == "deepseek" {
+		row.Access += " " + quota.DeepSeekEndpointNotice + " Missing keys remain no-key; no key was read."
 	}
 	if id == "minimax" {
 		row.Access += " " + quota.MiniMaxEndpointNotice + " Missing keys remain no-key; no key was read."

@@ -499,7 +499,7 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 			if r.Source == "codex" && unnamedModel(model) {
 				model = FallbackModel(d) // the dated approximation the row's model shows (modelApprox)
 			}
-			usd, ok := p.Request(r.Source, model, r.Tier, r.Buckets)
+			usd, ok := requestAt(p, r.Source, model, r.Tier, r.At, r.Buckets)
 			c.add(usd, r.Buckets.Sum(), ok)
 		}
 		c.settle()

@@ -218,8 +218,9 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		"zai":        {Status: "not-applicable"},
 		"kimi":       {Status: "not-applicable"},
 		"minimax":    {Status: "not-applicable"},
+		"deepseek":   {Status: "not-applicable"},
 	}
-	for _, p := range []string{"copilot", "cursor", "kiro", "opencodego", "zai", "kimi", "minimax"} {
+	for _, p := range []string{"copilot", "cursor", "kiro", "opencodego", "zai", "kimi", "minimax", "deepseek"} {
 		c := Connection{ID: "codexbar:" + p, Kind: "quota", Support: "quota-only", Installed: installed[p], History: Level{Status: "not-applicable", Reason: "quota-only"}}
 		x, on := sel[p]
 		if p == "minimax" {
@@ -227,6 +228,14 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 			access := x
 			if !on || x.Backend == quota.BackendOff {
 				access = quota.Selection{Provider: "minimax", Name: "MiniMax", Backend: quota.BackendOff, Region: "international", KeyEnv: "MINIMAX_CODING_API_KEY", Host: quota.MiniMaxHost("international"), EndpointNotice: quota.MiniMaxEndpointNotice, Read: "env:MINIMAX_CODING_API_KEY", Hosts: []string{quota.MiniMaxHost("international")}}
+			}
+			c.QuotaAccess = &access
+		}
+		if p == "deepseek" {
+			c.ID = "native:deepseek"
+			access := x
+			if !on || x.Backend == quota.BackendOff {
+				access = quota.Selection{Provider: "deepseek", Name: "DeepSeek", Backend: quota.BackendOff, Region: "global", KeyEnv: "DEEPSEEK_API_KEY", Host: quota.DeepSeekHost(), EndpointNotice: quota.DeepSeekEndpointNotice, Read: "env:DEEPSEEK_API_KEY", Hosts: []string{quota.DeepSeekHost()}}
 			}
 			c.QuotaAccess = &access
 		}
@@ -251,7 +260,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 				c.Installed = yesNo(e.onPath("copilot"), "not-found")
 			}
 			c.Read, c.Hosts, c.SecretPolicy = x.Read, x.Hosts, x.SecretPolicy
-			if p == "cursor" || p == "minimax" {
+			if p == "cursor" || p == "minimax" || p == "deepseek" {
 				c.QuotaAccess = &x
 			}
 			switch x.Blocked {
@@ -270,7 +279,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 				}
 			}
 			c.Quota = quotaLevel(c.ID)
-		case (p == "kimi" || p == "minimax") && !on:
+		case (p == "kimi" || p == "minimax" || p == "deepseek") && !on:
 			c.Authorization = Level{Status: "off", Reason: "not-enabled"}
 			c.Quota = Level{Status: "off", Binding: "unknown"}
 		case quota.CodexBarOff():
