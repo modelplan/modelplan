@@ -72,6 +72,37 @@ to an Actions artifact, which any signed-in reader of this public repository can
 The receipt keeps `updateCandidate: false`, so no feed or update host takes the package.
 It is for the owner's own testing; do not publish the draft.
 
+D665 (R1393-6b): with `updater` on as well, the owner test package carries Sparkle, the
+fixed feed URL and key, so the gear lamp works on a signed build (D625). It reads its
+channel's feed but is never in one: its receipt keeps `updateCandidate: false`, the
+`feed` job does not run for `owner_test`, and `update_publish.py receipt` refuses any
+receipt with `ownerTestBuild` set. A newer release build in the feed lights the lamp, and
+installing it replaces the owner test app with the release app (cockpit closed).
+
+Sealed handoff (D665, SOL-1393-12): the `build` job runs `npm ci` and the app build, so
+it holds no secret; the `sign` job holds the signing keys, so it installs nothing.
+Actions artifacts of this public repository can be downloaded by any signed-in reader, so
+the unsigned owner test app never crosses between the two in the clear.
+`handoff.py seal` encrypts it in the `build` job to the public key in the repository
+variable `MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY` (fresh AES-256 and HMAC keys per run,
+wrapped with RSA-OAEP), and only the `sign` job opens it with
+`MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY` from the `macos-release` environment, after checking
+the HMAC tag and the build job's SHA-256. That key opens owner test apps only and signs
+nothing. The release package's unsigned handoff stays a plain one-day artifact: it is
+published once signed. `scripts/workflow-policy.mjs` refuses a dependency install or app
+build in a job with an environment, secret or write permission, an artifact an owner test
+run could fill with an app in the clear, and a feed job that could see an owner test run.
+
+Owner setup, once (on a trusted Mac; the private key never goes into the repository):
+
+    python3 desktop/native/tools/distribution/handoff.py keygen --private-out handoff.pem > handoff.pub
+    gh variable set MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY -R modelplan/modelplan < handoff.pub
+    gh secret set MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY -R modelplan/modelplan --env macos-release < handoff.pem
+    rm -P handoff.pem
+
+Until both are set, an `owner_test` run stops at the seal or open step; release runs do not
+need them.
+
 Step bodies use `if`/`else` instead of arrays: the hosted `/bin/bash` is 3.2, where an
 empty array under `set -u` aborts.
 

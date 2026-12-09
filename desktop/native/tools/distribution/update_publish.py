@@ -74,6 +74,10 @@ def receipt(artifact, version, build, feed, output, check_archive=None):
     for key, value in expected.items():
         if record.get(key) != value:
             raise PublishError(f'build receipt {key} is {record.get(key)!r}, expected {value!r}')
+    # D665: an owner test package (updater on, for the gear lamp) is never an update candidate; refuse its receipt even if
+    # a later change ever marked it one.
+    if record.get('ownerTestBuild') is not False:
+        raise PublishError('an owner test build never enters a feed (D665)')
     if record.get('archiveSHA256') != sha256(archive):
         raise PublishError('archive differs from the one the sign job notarized')
     (check_archive or _release().check_archive)(archive)

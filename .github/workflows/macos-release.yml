@@ -22,10 +22,13 @@ name: macOS release signing
 # notarize it. Its archive ModelPlan-owner-test-arm64.zip goes only to a draft release visible to collaborators with
 # write access (never an Actions artifact, which public-repository readers can download); its receipt says
 # ownerTestBuild: true and updateCandidate: false, so no feed or update host ever takes it.
-# Ruling 1393 (round 6): owner_test and updater do not combine in this PR. An owner test run builds, signs and delivers
-# exactly the D617 package (no Sparkle, no feed URL), and the feed job does not run for it. The owner test package with
-# the updater (gear lamp on a signed build, D625) is follow-up R1393-6b, together with a handoff that never exposes the
-# unsigned owner test app as an Actions artifact (SOL-1393-12).
+# D665 (R1393-6b): owner_test combines with updater, so the owner tests the gear lamp on a signed build (D625): the owner
+# test app then carries Sparkle, the fixed feed URL and key and reads its channel's feed, but its receipt stays
+# updateCandidate: false and the feed job never runs for it, so it never enters a feed. The unsigned owner test app is
+# never an Actions artifact in the clear (SOL-1393-12, also closing #1594's handoff): the secret-free build job, which runs
+# npm ci and the app build, seals it to the public key in vars.MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY (handoff.py), and only
+# the sign job, inside macos-release, holds the private key and opens it. No dependency install or app build runs in a job
+# with a secret (scripts/workflow-policy.mjs, D665).
 on:
   workflow_dispatch:
     inputs:
@@ -84,12 +87,14 @@ jobs:
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || { echo "::error::version must be x.y.z or x.y.z-beta.N"; exit 1; }
           case "$VERSION" in *-beta.*|*-rc.*) [ "$CHANNEL" = beta ] || { echo "::error::a pre-release version goes to the beta channel"; exit 1; } ;; esac
-          # Release notes and the key are for the feed; an owner test package never enters one (D625).
-          if [ "$UPDATER" = true ] && [ "$OWNER_TEST" != true ]; then
-            for lang in en zh; do
-              test -s "desktop/native/update/notes/$VERSION.$lang.md" || { echo "::error::missing desktop/native/update/notes/$VERSION.$lang.md"; exit 1; }
-            done
+          if [ "$UPDATER" = true ]; then
             test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
+            # Release notes are for the feed; an owner test package never enters one (D625, D665).
+            if [ "$OWNER_TEST" != true ]; then
+              for lang in en zh; do
+                test -s "desktop/native/update/notes/$VERSION.$lang.md" || { echo "::error::missing desktop/native/update/notes/$VERSION.$lang.md"; exit 1; }
+              done
+            fi
           fi
           # Monotonic on main, so every published build number is higher than the last, so Sparkle offers each new build.
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
@@ -136,8 +141,8 @@ jobs:
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
-          # Ruling 1393: an owner test run never compiles the updater in (R1393-6b).
-          MODELPLAN_SPARKLE: ${{ inputs.updater && !inputs.owner_test && '1' || '0' }}
+          # D665: the owner test package carries the updater too (gear lamp), but never enters a feed.
+          MODELPLAN_SPARKLE: ${{ inputs.updater && '1' || '0' }}
           MODELPLAN_UPDATE_CHANNEL: ${{ inputs.channel }}
           MODELPLAN_APP_VERSION: ${{ inputs.version }}
           MODELPLAN_APP_BUILD: ${{ steps.version.outputs.build }}
@@ -175,9 +180,28 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/release-build/ModelPlan.app" "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip"
           echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # Release package only: it is published once signed. The owner test app goes only sealed (below, D665).
+        if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-release-unsigned
           path: ${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip
+          if-no-files-found: error
+          retention-days: 1
+      - name: Seal the owner test app for the signing job (D665)
+        # Anyone signed in can download this run's artifacts, so the unsigned owner test app crosses only as ciphertext
+        # that the macos-release environment's private key opens. This job holds the public key only.
+        if: ${{ inputs.owner_test }}
+        env:
+          MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY: ${{ vars.MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sealed"
+          python3 desktop/native/tools/distribution/handoff.py seal --archive "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" --output "$RUNNER_TEMP/sealed/ModelPlan-owner-test-unsigned.sealed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ inputs.owner_test }}
+        with:
+          name: modelplan-macos-owner-test-sealed
+          path: ${{ runner.temp }}/sealed/ModelPlan-owner-test-unsigned.sealed
           if-no-files-found: error
           retention-days: 1
 
@@ -220,9 +244,25 @@ jobs:
           subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
           PY
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-release-unsigned
           path: ${{ runner.temp }}/unsigned
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ inputs.owner_test }}
+        with:
+          name: modelplan-macos-owner-test-sealed
+          path: ${{ runner.temp }}/sealed
+      - name: Open the sealed owner test app (D665)
+        # The handoff key opens owner test apps only; it signs nothing. Read before the Developer ID keychain exists.
+        if: ${{ inputs.owner_test }}
+        env:
+          MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY: ${{ secrets.MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY }}
+          EXPECTED: ${{ needs.build.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          python3 desktop/native/tools/distribution/handoff.py open --sealed "$RUNNER_TEMP/sealed/ModelPlan-owner-test-unsigned.sealed" --output "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" --sha256 "$EXPECTED"
       - name: Check the unsigned archive is the build job's
         env:
           EXPECTED: ${{ needs.build.outputs.archive_sha256 }}
@@ -248,7 +288,7 @@ jobs:
           set -euo pipefail
           # No arrays: the hosted /bin/bash is 3.2, where an empty array under set -u aborts (macrevb-1594-1, ghglm-1393-2).
           owner=; [ "$OWNER_TEST" = true ] && owner=--owner-test
-          feed=; [ "$UPDATER" = true ] && [ "$OWNER_TEST" != true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
+          feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
           python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
       - name: Notarize, staple and verify
         env:
@@ -261,7 +301,7 @@ jobs:
         run: |
           set -euo pipefail
           owner=; [ "$OWNER_TEST" = true ] && owner=--owner-test
-          feed=; [ "$UPDATER" = true ] && [ "$OWNER_TEST" != true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
+          feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
           python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         # Release package only: Actions artifacts of this public repository are readable by any signed-in reader.
@@ -283,7 +323,7 @@ jobs:
           gh release create "owner-test-$GITHUB_RUN_ID" ModelPlan-owner-test-arm64.zip build-receipt.json SHA256SUMS \
             -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
             --title "ModelPlan owner test build (signed, run $GITHUB_RUN_ID)" \
-            --notes "Owner test package (D617): cockpit open, Developer ID signed and notarized. Draft only; never publish."
+            --notes "Owner test package (D617, D665): cockpit open, Developer ID signed and notarized; with the updater it reads its channel's feed but is never in one. Draft only; never publish."
       - name: Delete the temporary keychain
         if: always()
         run: python3 desktop/native/tools/distribution/developer_id.py cleanup
@@ -291,7 +331,8 @@ jobs:
   feed:
     needs: [build, sign]
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.updater && !inputs.owner_test }}
-    # Never for an owner test package (ruling 1393; its receipt is not an update candidate either).
+    # Never for an owner test package (D665; its receipt is not an update candidate either, and update_publish.py receipt
+    # takes only updateCandidate receipts).
     # The only job that reads the Sparkle EdDSA key; its environment requires the owner's approval and allows main only.
     # It receives the stapled archive, never a Developer ID secret, and uploads nothing to the update host.
     permissions:

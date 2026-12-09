@@ -30,7 +30,7 @@ class Receipt(unittest.TestCase):
         self.record = {'bundleIdentifier': 'ai.modelplan.app', 'edition': 'official', 'signing': 'Developer ID Application',
                        'notarized': True, 'stapled': True, 'hardenedRuntime': True, 'updateCandidate': True,
                        'updateFeedURL': FEED, 'version': '1.0.0', 'build': '4321', 'archive': 'ModelPlan-arm64.zip',
-                       'archiveSHA256': sha(self.zip)}
+                       'archiveSHA256': sha(self.zip), 'ownerTestBuild': False}
         self.checked = []
 
     def run_receipt(self, **change):
@@ -49,11 +49,29 @@ class Receipt(unittest.TestCase):
         for change in ({'notarized': False}, {'stapled': False}, {'signing': 'ad-hoc only, not Developer ID'},
                        {'updateCandidate': False}, {'updateFeedURL': 'https://evil.example/appcast.xml'},
                        {'version': '1.0.1'}, {'build': '4320'}, {'bundleIdentifier': 'ai.modelplan.other'},
-                       {'archiveSHA256': '0' * 64}):
+                       {'archiveSHA256': '0' * 64}, {'ownerTestBuild': True}, {'ownerTestBuild': None}):
             with self.subTest(change=change):
                 with self.assertRaises(publish.PublishError):
                     self.run_receipt(**change)
                 self.assertFalse((self.root / 'out').exists())
+
+
+    def test_d665_an_owner_test_receipt_never_reaches_the_feed(self):
+        """The receipt developer_id.py writes for an owner test package with the updater (D665) is refused as it is,
+        and also with its archive renamed or the candidate flag forced."""
+        (self.artifact / 'ModelPlan-arm64.zip').unlink()
+        (self.artifact / 'ModelPlan-owner-test-arm64.zip').write_bytes(self.zip)
+        owner = dict(self.record, updateCandidate=False, ownerTestBuild=True, archive='ModelPlan-owner-test-arm64.zip')
+        for change in ({}, {'updateCandidate': True}, {'archive': 'ModelPlan-arm64.zip'}):
+            with self.subTest(change=change):
+                with self.assertRaises(publish.PublishError):
+                    self.record = dict(owner, **change); self.run_receipt()
+                self.assertFalse((self.root / 'out').exists())
+        (self.artifact / 'ModelPlan-arm64.zip').write_bytes(self.zip)
+        for change in ({'updateCandidate': True, 'archive': 'ModelPlan-arm64.zip'},):
+            with self.assertRaises(publish.PublishError):
+                self.record = dict(owner, **change); self.run_receipt()
+        self.assertFalse((self.root / 'out').exists())
 
 
 feed_spec = importlib.util.spec_from_file_location('update_feed_for_publish_tests', Path(__file__).with_name('update_feed.py'))
