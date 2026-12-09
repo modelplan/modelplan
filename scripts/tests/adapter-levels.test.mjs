@@ -82,6 +82,27 @@ test("a claimed level has its evidence on disk", () => {
   }
 });
 
+// The L3 level is split into three declared capabilities (session, title, speed). Every tool states each
+// one; a capability that is not met says why, and a tool without speed reads "speed: not available (<reason>)".
+const CAPS = ["session", "title", "speed"];
+const capLine = (name, c) => (c.status === "met" ? name + ": available" : name + ": not available (" + c.reason + ")");
+
+test("every tool declares session, title and speed with evidence or a reason", () => {
+  for (const row of rows) {
+    assert.deepEqual(Object.keys(row.capabilities ?? {}).sort(), [...CAPS].sort(), row.tool + ": declare session, title and speed");
+    for (const name of CAPS) {
+      const c = row.capabilities[name];
+      assert.ok(STATUS.has(c.status), row.tool + " " + name + ": bad status");
+      for (const rel of c.evidence) assert.ok(exists(rel) && rel.endsWith("_test.go"), row.tool + " " + name + ": evidence must be an existing Go test: " + rel);
+      if (c.status === "met") assert.ok(c.evidence.length > 0, row.tool + " " + name + ": met needs a test");
+      else if (c.status !== "n/a") assert.ok(typeof c.reason === "string" && c.reason.length > 0, row.tool + " " + name + ": " + capLine(name, c));
+    }
+    // L3 met means the tool has sessions.
+    if (row.levels.L3.status === "met") assert.equal(row.capabilities.session.status, "met", row.tool + ": L3 met needs the session capability");
+  }
+  assert.equal(capLine("speed", rows.find((r) => r.tool === "opencode").capabilities.speed).startsWith("speed: not available ("), true);
+});
+
 test("current and proven follow from the level statuses", () => {
   for (const row of rows) {
     let current = 0;
