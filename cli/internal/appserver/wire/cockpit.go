@@ -84,7 +84,7 @@ type CockpitRecentSession struct {
 	LastObservedAt time.Time           `json:"lastObservedAt"`
 	// ProjectKind is where the session's work lives (D470); absent for a session recorded before kinds were kept.
 	ProjectKind CockpitProjectKind `json:"projectKind,omitempty" null:"forbidden"`
-	// Title is the tool's own generated or user-set title; for a Codex thread the tool's own title column (its first message) when it has no name. Only while project labels are on.
+	// Title is the tool's own generated or user-set title (a Codex thread with no name: its first message, one bounded line), only while project labels are on.
 	Title *string `json:"title,omitempty" null:"forbidden" schema:"minLength=1,maxLength=96"`
 	// TotalTokens is the session's total tokens over its recorded days (input, output, cache; D470), and CostUsd its
 	// ≈cost. Both are absent while unknown, never zero. ModelApprox marks a dated fallback model.
