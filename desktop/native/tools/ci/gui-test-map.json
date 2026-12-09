@@ -21,6 +21,7 @@
           "D535BoundaryDotTests",
           "D544APIAccountTests",
           "D65ZeroQuotaTests",
+          "D661BindingWindowTests",
           "DockAccessibilityFrameTests",
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",

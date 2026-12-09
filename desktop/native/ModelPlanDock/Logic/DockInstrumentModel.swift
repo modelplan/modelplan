@@ -64,6 +64,18 @@ public struct DockInstrumentInput: Sendable {
     public var balanceReadout: String?
     /// D507 / Pulse b22fcc3: windows at 0 % that may run over are full, not used up (ring at 100 % in the normal ink, never red).
     public var fullWindowIDs: Set<String> = []
+    /// D661a: what this subscription showed last, so the automatic choice holds. Nil = no hysteresis.
+    public var selectionMemory: DockWindowSelectionMemory?
+    /// Window tag language (D661a A1).
+    public var englishLabels = false
+    /// D661: only the widget dial follows the window that stops the user first. Menu, console and cockpit keep the least-remaining pick.
+    public var bindingWindowSelection = false
+    /// D661-3 (ruling 1646b): the one place an input opts in. Only the widget dial calls it; every other builder (menu title,
+    /// menu lines, readings console, community menu bar, settings) keeps the least-remaining pick and never touches the hold.
+    /// An input without a hold memory (not the engine's) stays on the default pick.
+    public func forWidgetDial() -> DockInstrumentInput {
+        var copy = self; copy.bindingWindowSelection = selectionMemory != nil; return copy
+    }
     public init(id: String, name: String, windows: [DockQuotaWindowInput]) {self.id=id;self.name=name;self.windows=windows}
     /// D40 / DOCK-3.5-01: a subscription that shares its name shows "name · alias" when the user
     /// gave it an alias, else the producer's "name · 2" (the first of the group stays plain).
@@ -116,6 +128,8 @@ public struct DockInstrumentReading: Equatable, Sendable {
     public var readoutDimmed = false
     /// Set for a plugin ring (DockPluginRingProjection): fixed ink, faint outer segment, no status colour.
     public var pluginRing: DockPluginRing? = nil
+    /// D661a A1: "5h" / "周" / "wk" drawn before the number, only when the subscription has two or more windows.
+    public var windowTag: String? = nil
     /// D667: a used-up ring's centre text, when the window comes back ("1天后" / "in 1d"), drawn in the neutral ink in place
     /// of a red "0%". Set by the view for its locale (DockRestoreText); nil everywhere else.
     public var restoreReadout: String? = nil
@@ -133,7 +147,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             remainingPercent: remainingPercent, readout: shown ?? readout, status: status, dataState: dataState,
             unavailableReason: unavailableReason, timeLeftFraction: timeLeftFraction,
             isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed,
-            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, restoreReadout: restoreReadout)
+            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag, restoreReadout: restoreReadout)
     }
     /// Gallery-only fixture: the prototype varies level independently of its fixed 75% arc.
     @_spi(DockResourceChecks) public func comparisonFixture(status: DockQuotaStatus) -> DockInstrumentReading {
@@ -142,7 +156,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             duplicateAccountTag:duplicateAccountTag,
             outer: fixtureOuter, inner: inner, selectedWindowID: selectedWindowID, selectedWindowLabel: selectedWindowLabel,
             selectedResetAt: selectedResetAt, remainingPercent: remainingPercent, readout: readout, status: status,
-            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, restoreReadout: restoreReadout)
+            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, restoreReadout: restoreReadout)
     }
 }
 
@@ -235,8 +249,22 @@ public enum DockInstrumentProjection {
         let shortest=sorted.first, rest=Array(sorted.dropFirst())
         let longer=rest.first { $0.period == .week } ?? rest.last
         let outer=longer ?? shortest, inner=longer == nil ? nil : shortest
-        let selected=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
-            ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
+        // D661: a pinned window never switches; otherwise the window that will stop the user first (CodexBar order, D661a hysteresis).
+        let candidates=general.compactMap{w -> DockBindingWindow.Candidate? in
+            guard let r=value(w) else{return nil}
+            var retained=false
+            if case .retained = w.validity {retained=true}
+            return .init(id:w.id,remaining:r,exhausted:r<=0 && !isFull(r,w),resetsAt:w.resetsAt,
+                         runOutAt:retained||input.dataState != .fresh ? nil:w.runOutAt)
+        }
+        // A pinned window never reaches the selection, so it never touches the hold either: the card evaluates every window
+        // with a pin (DockCardContent), and those single-window passes used to overwrite the held window.
+        let pinned=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
+        let automatic=pinned == nil && input.bindingWindowSelection
+            ? DockBindingWindow.select(candidates,now:now,memory:input.selectionMemory).flatMap{c in general.first{$0.id==c.id}} : nil
+        let selected=pinned
+            ?? automatic ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
+        let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
         let shown=remaining.map{input.showUsedPercent ? 100-$0:$0}
         let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? (input.dataState == .fresh ? input.balanceReadout : nil) ?? "--"
@@ -255,6 +283,6 @@ public enum DockInstrumentProjection {
             outer:arc(outer),inner:arc(inner),selectedWindowID:selected?.id,selectedWindowLabel:selected?.label,
             selectedResetAt:selected.flatMap { value($0) == nil ? nil : $0.resetsAt },
             remainingPercent:remaining,readout:text,status:selectedStatus,dataState:input.dataState,
-            unavailableReason:(remaining == nil || input.dataState == .stale) ? input.unavailableReason : nil,timeLeftFraction:time,isWorking:working,jetEligible:working && remaining != nil,clockShowsElapsed:input.showUsedPercent,readoutDimmed:dimmed(selected))
+            unavailableReason:(remaining == nil || input.dataState == .stale) ? input.unavailableReason : nil,timeLeftFraction:time,isWorking:working,jetEligible:working && remaining != nil,clockShowsElapsed:input.showUsedPercent,readoutDimmed:dimmed(selected),windowTag:windowTag)
     }
 }
