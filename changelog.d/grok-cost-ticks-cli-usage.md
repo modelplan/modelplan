@@ -1,1 +1,0 @@
-Grok Build history now records the cost the CLI wrote in each usage.json turn (costUsdTicks) instead of leaving it unpriced, and the quota package can read the official `grok usage --json` output as a reading.
