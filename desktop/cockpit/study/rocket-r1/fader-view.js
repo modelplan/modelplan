@@ -131,9 +131,11 @@ function cardLabel(name) {
   return clip(short === 'Model' && name !== 'Model' ? shortLabel(name) : short);
 }
 // The effort line: "High ★Med"; current = ★ → "★Med"; "XHigh ★High" does not fit → the current effort alone.
+// b10-owner-166: current = ★ and "not reported" are told apart by a tag ("当前 ★Med" / "未报告 ★Med"); the tag is dropped when it does not fit.
 export function effortLine(cur, rec) {
-  if (!cur) return {cur: '', rec};
-  if (cur === rec) return {cur: '', rec};
+  const tag = (kind, key) => { const text = t('fad.' + key); return {cur: '', rec, kind, tag: fits(`${text} ★${rec}`) ? text : ''}; };
+  if (!cur) return tag('unrep', 'cardUnrepTag');
+  if (cur === rec) return tag('now', 'cardNowTag');
   return fits(`${cur} ★${rec}`) ? {cur, rec} : {cur, rec: ''};
 }
 // G3-145: the large slot is 52 px wide, so a small cost has a short form: "<$0.01" under a cent, two decimals under a dollar
@@ -169,7 +171,7 @@ export function card(c, f = {}) {
     // the current effort is unreported), then ONE line: an arrow for the direction, the ability change in % with no symbol, then "$" and
     // the cost change in %. The changes are relative to the reference (trial / reference - 1), the big screen's delta. One arrow when
     // both move the same way, one arrow per value when they do not.
-    if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur});
+    if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur === c.rec && fits(t('fad.cardNow', {e: '★' + c.cur})) ? '★' + c.cur : c.cur});
     else if (c.top && !c.rec) lines.nowLine = t('fad.cardNow', {e: c.top});
     else if (c.rec) { lines.nowRec = c.rec; lines.nowLine = t('fad.cardVsRec') + ' ★' + c.rec; }
     const baseE = c.cur || c.rec || c.top, share = (e, fast) => f.e && e ? configShare({e: f.e, rec: f.rec}, f.tier, e, !!fast) : null;
@@ -205,12 +207,12 @@ export function card(c, f = {}) {
     lines.eff = {cur: c.top && !c.rec ? c.top : '', rec: c.rec, note: ''};
     return lines;
   }
-  lines.eff = !c.cur && f.live ? {cur: '', rec: '', note: t('fad.cardUnreported')} : {...(c.top && !c.rec && !c.cur ? {cur: c.top, rec: ''} : effortLine(c.cur, c.rec)), note: ''};
+  lines.eff = {...(c.top && !c.rec && !c.cur ? {cur: c.top, rec: ''} : effortLine(c.cur, c.rec)), note: ''};
   return lines;
 }
 /** Every visible text line of a card, for the 9-character rule (★ counts as one character). */
 export function cardText(k) {
-  const eff = !k.eff ? '' : k.eff.note || [k.eff.cur, k.eff.rec ? '★' + k.eff.rec : ''].filter(Boolean).join(' ');
+  const eff = !k.eff ? '' : k.eff.note || [k.eff.tag, k.eff.cur, k.eff.rec ? '★' + k.eff.rec : ''].filter(Boolean).join(' ');
   return [k.name, k.big, k.use ? k.use.join(' ') : '', k.tryLine, k.nowLine, ...(k.eff && k.eff.rb ? k.eff.rb.rows : [eff])].filter(Boolean);
 }
 
@@ -239,7 +241,7 @@ export function lcdView(c) {
   // A 9-character name ("Terra 6.1") is set 1 px smaller and tighter so it never clips on the 52 px card.
   const name = `<b class="st-name ${[...c.label].length > 8 ? 'long' : ''}">${esc(c.label)}</b>${c.pinned ? `<i class="st-pin" role="img" aria-label="${esc(t('fad.pinnedAria'))}"></i>` : ''}`;
   const eff = !k.eff ? '' : k.eff.rb ? '' : k.eff.note ? `<span class="cd-eff cd-note">${esc(k.eff.note)}</span>`
-    : `<span class="cd-eff${k.eff.cur ? '' : ' cd-follows'}">${k.eff.cur ? `<span class="cd-cur">${esc(k.eff.cur)}</span>` : ''}${k.eff.rec ? STAR_TEXT(k.eff.rec) : ''}</span>`;
+    : `<span class="cd-eff${k.eff.cur || k.eff.kind === 'now' ? '' : ' cd-follows'}">${k.eff.tag ? `<span class="cd-tag ${k.eff.kind}">${esc(k.eff.tag)}</span>` : ''}${k.eff.cur ? `<span class="cd-cur">${esc(k.eff.cur)}</span>` : ''}${k.eff.rec ? STAR_TEXT(k.eff.rec) : ''}</span>`;
   if (k.state === 'try') return strip + name + `<span class="cd-try">${esc(k.tryLine)}</span>` + `<span class="cd-foot">${k.nowRec ? `<span class="cd-now">${esc(t('fad.cardVsRec'))} ${STAR_TEXT(k.nowRec)}</span>` : k.nowLine ? `<span class="cd-now">${esc(k.nowLine)}</span>` : ''}${k.eff && k.eff.rb ? readoutView(k.eff.rb) : ''}</span>` + eff;
   const bar = k.bar == null ? '' : `<i class="cd-bar" aria-hidden="true" style="--s:${(k.bar * 100).toFixed(1)}%;--v:${esc(c.segments[0] || '')}"></i>`;
   const use = k.use ? `<span class="cd-use"><b class="cd-tok">${esc(k.use[0])}</b>${k.use[1] ? ` <span class="cd-pct">${esc(k.use[1])}</span>` : ''}</span>` : '';
@@ -281,7 +283,7 @@ export function indicatorView(c) {
 // The travel's fixed marks: a tick per level the model has, the ★ detent (round D1: this fader's own ★ level, a short
 // gold notch beside the cap's lane and a tiny gold ★, because the shared scale cannot show each model's ★), and white
 // dots for another effort with a notable share of the last 15 minutes (CKP-FAD-53).
-export const marksView = c => !c ? '' : `${c.ticks.map(k => `<i class="fd-tick" style="--k:${k}"></i>`).join('')}${c.unlisted || !c.rec ? '' : `<i class="fd-rec" data-l="${esc(c.rec)}" style="--k:${c.recK}">${STAR}</i>`}${c.dots.map(d => `<i class="fd-dot" data-l="${esc(d.e)}" style="--k:${d.k}"></i>`).join('')}`;
+export const marksView = c => !c ? '' : `${c.ticks.map(k => `<i class="fd-tick" style="--k:${k}"></i>`).join('')}${c.unlisted || !c.rec ? '' : `<i class="fd-rec" data-l="${esc(c.rec)}" style="--k:${c.recK}" title="${esc(t('fad.tipRec', {e: c.rec, m: c.name}))}">${STAR}</i>`}${c.dots.map(d => `<i class="fd-dot" data-l="${esc(d.e)}" style="--k:${d.k}"></i>`).join('')}`;
 // Round D1: the ⚡ lit push button above the travel is gone (the owner could not tell what it was); fast mode is tried
 // with the comparison view's own ⚡ key; its state shares the indicator above the LCD.
 // D405 (owner 2026-11-24): the effort names are printed in the two gaps between the three levers, shown twice, like the

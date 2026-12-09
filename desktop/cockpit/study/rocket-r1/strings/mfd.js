@@ -180,7 +180,7 @@ register('mfd', {
   erRef: ['lcd', '参考 ★{e}', 'Ref ★{e}'], // an unreported current is compared with ★
   erRefPlain: ['lcd', '参考 {e}', 'Ref {e}'], // D640: no ★, so the reference is the model's top effort, named with no star
   erUnreported: ['line', '档位未报告', 'Effort not reported'],
-  erUnreportedTry: ['text', '档位未报告 · 仅试算', 'Effort not reported · trial only'],
+  erUnreportedTry: ['text', '档位未报告 · 按推荐档位对比', 'Effort not reported · compared with ★'],
   erCost: ['lcd', '成本', 'Cost'],
   erAbility: ['lcd', '能力', 'Ability'],
   erOf: ['lcd', '占 {e}', 'of {e}'],
@@ -190,6 +190,10 @@ register('mfd', {
   // D640: no ★ recommendation; the base effort is named with no star and no best/value title.
   erReadTop: ['line', '{e}', '{e}'],
   erReadView: ['lcd', '查看 {e}', 'View {e}'],
+  erIsRec: ['lcd', '· 推荐', '· Rec'], // b10-owner-164: narrow form after the ★ effort in the readout row (glossary 推荐)
+  erTipRec: ['aria', '推荐档位 ★{e}：ModelPlan 按能力和成本给 {m} 推荐的档位', 'Recommended effort ★{e}: the effort ModelPlan recommends for {m} by ability and cost'],
+  erTipNow: ['aria', '当前档位 {e} · 最近会话在用', 'Current effort {e} · latest session'],
+  erTipTry: ['aria', '试算 {e}：只在本机比较能力和成本，不改工具设置。按 Esc 结束', 'Trial {e}: compared on this Mac only; tool settings unchanged. Press Esc to end'],
   erPerTask: ['lcd', '/任务', '/task'],
   erKeep: ['line', '试算 · 会话仍用 {e}', 'Trial · session on {e}'],
   erOn: ['line', '会话正在用 {e}', 'Session on {e}'],

@@ -6,6 +6,7 @@ register('fad', {
   sessionLive: ['aria', '{n} 个会话运行中', '{n} session running'],
   sessionLiveMany: ['aria', '{n} 个会话运行中', '{n} sessions running'],
   sessionUsed: ['aria', '这段时间用过', 'used in this range'],
+  tipRec: ['aria', '推荐档位 ★{e}：ModelPlan 按能力和成本给 {m} 推荐的档位', 'Recommended effort ★{e}: the effort ModelPlan recommends for {m} by ability and cost'],
   sessionNone: ['aria', '没有运行中的会话', 'no session running'],
   // Model card lines (V1-FINAL §7, CKP-FAD-50…52): each line is at most 9 characters in both languages.
   cardUnused: ['lcd', '未使用', 'Unused'],
@@ -18,6 +19,8 @@ register('fad', {
   cardNoRecord: ['lcd', '还没有用量', 'No usage'],
   cardUnreported: ['lcd', '档位未报告', 'Effort ?'],
   cardTry: ['lcd', '试 {e}', 'Try {e}'],
+  cardUnrepTag: ['lcd', '未报告', 'n/a'], // b10-owner-166: "未报告 ★Med" (current effort not reported; compared with ★)
+  cardNowTag: ['lcd', '当前', 'Now'], // "当前 ★Med" (the reported current effort is the ★ one)
   cardNow: ['lcd', '当前 {e}', 'Now {e}'],
   cardVsRec: ['lcd', '比', 'vs'], // owner choice 11-29: the reference line when the current effort is unreported, "比 ★Med"
   cardTrying: ['lcd', '试算中', 'Trying'],
