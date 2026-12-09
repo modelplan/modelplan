@@ -44,7 +44,10 @@ final class PortholeLiveTests: XCTestCase {
     guard case .scene(let s)? = PortholeWire.parse(Self.sceneJSON()) else { return XCTFail("scene refused") }
     XCTAssertEqual(s.seq, 3); XCTAssertEqual(s.rockets.count, 3); XCTAssertEqual(s.orbits.count, 2)
     XCTAssertEqual(s.rect, CGRect(x: 300, y: 24, width: 285, height: 201))
-    XCTAssertEqual(s.rockets[0].head.x, 1, accuracy: 1e-6)
+    // The fixture's neutral "#123456" (ADR 0007: no maker colour in tests), as 0...1 channels.
+    XCTAssertEqual(s.rockets[0].head.x, Float(0x12) / 255, accuracy: 1e-6)
+    XCTAssertEqual(s.rockets[0].head.y, Float(0x34) / 255, accuracy: 1e-6)
+    XCTAssertEqual(s.rockets[0].head.z, Float(0x56) / 255, accuracy: 1e-6)
     XCTAssertEqual(PortholeWire.parse(#"{"type":"stop"}"#), .stop)
     XCTAssertEqual(PortholeWire.parse(#"{"type":"loaded"}"#), .loaded)
     let plate = #","backplate":{"path":"runtime/porthole-stills/assets/projected/4ff2bad27654-background.png","frame":{"x":0,"y":0,"w":636,"h":244},"clip":{"x":0,"y":0,"w":636,"h":244},"dim":0.2}"#
