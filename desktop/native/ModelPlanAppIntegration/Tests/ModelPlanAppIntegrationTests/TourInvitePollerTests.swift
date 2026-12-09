@@ -24,7 +24,7 @@ private final class ManualClock: @unchecked Sendable {
 
     /// The D641 failure: the last event-driven refresh ran while the gate was still false, and the gate turned
     /// true afterwards. With no event, only the timer can show the invite.
-    func testInviteShowsWhenAGateInputTurnsTrueAfterTheLastRefresh() async {
+    func testD641InviteShowsWhenAGateInputTurnsTrueAfterTheLastRefresh() async {
         let clock = ManualClock(), poller = TourInvitePoller(sleep: { await clock.sleep($0) })
         var gateOpen = false, shown = false, evaluations = 0
         poller.start { evaluations += 1; if gateOpen { shown = true }; return shown }
