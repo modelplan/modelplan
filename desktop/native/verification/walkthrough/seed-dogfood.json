@@ -14,11 +14,11 @@
     ],
     "targets": {
       "en": {
-        "label:Codex · Shortcut key 1": "label~: · Shortcut key 1"
+        "label:Codex · Shortcut key ⌥1": "label~: · Shortcut key ⌥1"
       },
       "zh-Hans": {
-        "label:Codex · Shortcut key 1": "label~: · 快捷键 1",
-        "label:All · Shortcut key 0": "label:全部 · 快捷键 0",
+        "label:Codex · Shortcut key ⌥1": "label~: · 快捷键 ⌥1",
+        "label:All · Shortcut key ⌥0": "label:全部 · 快捷键 ⌥0",
         "label:Overview": "label:总览",
         "label:Plans": "label:订阅",
         "label:Models": "label:模型",
