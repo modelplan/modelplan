@@ -61,7 +61,7 @@ test('D638 the renamed user-visible names are the ones the cockpit tables use',(
  assert.match(z['host.helpTitle'],/档位推杆/);assert.match(e['host.helpTitle'],/Effort slider/);
  assert.equal(z['host.detachAria'],'独立窗口');assert.equal(e['host.detachAria'],'Float as window');
  assert.equal(z['host.attach'],'贴在菜单栏');assert.equal(e['host.attach'],'Attach to menu bar');
- assert.match(z['host.portBig'],/模型星图/);assert.match(e['host.portBig'],/Model Map/);
+ assert.match(z['host.portBig'],/模型舰队/);assert.match(e['host.portBig'],/Model Fleet/);
 });
 test('D516 glossary: calendar, plugins and engine name the weekly and 5h windows the same way (C1, C7)',()=>{
  const z=tables['zh-CN'];
