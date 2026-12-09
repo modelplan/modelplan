@@ -3,10 +3,10 @@
 // the main train decides where nine short macOS legs run. The answer is one string, passed to each leg's workflow as
 // `mac_route`:
 //   hosted     GitHub-hosted macOS (what every leg did before; the answer whenever there is any doubt)
-//   own        run on the owner's non-GUI Mac (modelplan-mac-nongui) because it is online and its backlog is short
-//   retry-own  start hosted, but a leg GitHub never started and the train requeues (run_attempt > 1, D648) goes to our Mac
-// The switch is the repository variable MODELPLAN_TRAIN_OWN_MAC: off (default, also unset or unknown), fallback (retry-own
-// only) or prefer (own when the expected wait is short, else retry-own). The runs-on expression of every leg repeats the
+//   own        run on the owner's non-GUI train Mac (label modelplan-mac-train, which D94 lending never adds) because it is online and its backlog is short
+//   (D490 ruling on #1635: no retry-own in this change; a never-started requeue moves to our Mac in a follow-up after #1628)
+// The switch is the repository variable MODELPLAN_TRAIN_OWN_MAC: off (default, also unset or unknown), fallback (reserved:
+// every leg stays hosted for now) or prefer (own when the expected wait is short, else hosted). The runs-on expression of every leg repeats the
 // switch, so setting it to off also stops reruns of a train that already routed (workflow-policy.mjs ownMacRunsOn).
 //
 //   node scripts/train/own-mac-route.mjs
@@ -18,6 +18,7 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const LABEL = "modelplan-mac-nongui";
+export const TRAIN_LABEL = "modelplan-mac-train";
 export const POOL_FRESH_SECONDS = 600;
 
 export const normalizeMode = (v) => { const m = String(v ?? "").trim().toLowerCase(); return m === "fallback" || m === "prefer" ? m : "off"; };
@@ -36,7 +37,7 @@ export function parsePoolState(value, now = Date.now()) {
 
 // Jobs of queued or running workflow runs that carry the non-GUI label, other than this train run's own.
 export function backlogCounts(jobs, ownRunId = "") {
-  const mine = (jobs ?? []).filter((j) => (j.labels ?? []).includes(LABEL) && String(j.run_id) !== String(ownRunId));
+  const mine = (jobs ?? []).filter((j) => ((j.labels ?? []).includes(LABEL) || (j.labels ?? []).includes(TRAIN_LABEL)) && String(j.run_id) !== String(ownRunId));
   return { queued: mine.filter((j) => j.status === "queued").length, running: mine.filter((j) => j.status === "in_progress").length };
 }
 
@@ -50,10 +51,11 @@ export function routeDecision({ mode, alive, lending = false, queued = 0, runnin
   if (lending) return done("hosted", { reason: "D94 GUI lending is active: the non-GUI label may sit on a GUI Mac" });
   if (error) return done("hosted", { reason: "could not read the own-Mac backlog: " + error });
   if (!alive) return done("hosted", { reason: "own Mac not online" });
-  if (m === "fallback") return done("retry-own", { reason: "fallback: hosted first, a requeued never-started leg goes to our Mac" });
+  // D490 ruling on #1635: no retry-own here. fallback is reserved for the follow-up that moves a never-started requeued leg (per-leg marker, after #1628); until then it keeps every leg hosted.
+  if (m === "fallback") return done("hosted", { reason: "fallback: reserved for never-started requeues (follow-up); legs stay hosted" });
   const waitMin = (reserveMin + queued * runMin + running * runMin / 2) / Math.max(1, capacity);
   if (waitMin <= maxWaitMin) return done("own", { waitMin, reason: "expected wait " + waitMin + " min <= " + maxWaitMin });
-  return done("retry-own", { waitMin, reason: "expected wait " + waitMin + " min > " + maxWaitMin + ": hosted first, our Mac only for a requeue" });
+  return done("hosted", { waitMin, reason: "expected wait " + waitMin + " min > " + maxWaitMin + ": hosted" });
 }
 
 export async function main(env) {

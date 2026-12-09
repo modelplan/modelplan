@@ -227,18 +227,21 @@ revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and c
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
 D655 step 1, own Macs first for nine short legs (off by default). The train's `route` job (`scripts/train/own-mac-route.mjs`) answers once per
-train: `hosted` (today's behaviour), `own` (the non-GUI Mac is online per `MAC_NONGUI_POOL_STATE` and its expected wait is at most
-`OWN_MAC_MAX_WAIT`, default 15 min) or `retry-own` (hosted first; a leg GitHub never started and `requeue` reruns goes to our Mac).
-The switch is the repository variable `MODELPLAN_TRAIN_OWN_MAC`: unset or `off` = hosted, `fallback` = retry-own only, `prefer` = own
-while the wait is short, else retry-own. The nine legs are `claude-code-macos`, `cockpit-spi-tests`, `contracts` (dock-host-port),
-`swift-decoder`, `fake-contract`, `pointer-helper`, `engine-drive`, `macos-skeleton` and `notices-macos`; their `runs-on` is one fixed
-expression (`ownMacRunsOn` in `scripts/workflow-policy.mjs`, pinned by test) that names our Mac only for a push or dispatch of main's
-protected `train.yml` with the switch on, so a pull request, a merge group, a schedule or any other caller gets the hosted label. Each such
-job starts with a guard step (main's train only, never a GUI Mac or the V1 host, HOME, TMPDIR and caches moved into a throwaway directory
-under `RUNNER_TEMP`) and ends with a cleanup step. Packaging and artifact-producing legs (macos-distribution, u10-candidate,
-u7-helper-producer, official-dock, u11-native) stay hosted. The runner group must admit the nine files at `refs/heads/main` before the
-switch is turned on; the owner runs that change (`owner-runner-group.sh`), not this repository. The route is hosted whenever D94 lending (`MAC_GUI_LEND`) is not `disabled`, and `retry-own` applies only to a rerun started by the train's own workflow token (`github-actions[bot]`, the D648 requeue), never to a person's re-run of a leg that ran. The guard repeats every one of these conditions on the runner and the cleanup runs only after it passed. Rollback: set the switch to `off`
-(it is repeated in every leg's `runs-on`, so reruns also go hosted).
+train: `hosted` (today's behaviour) or `own` (the non-GUI train Mac is online per `MAC_NONGUI_POOL_STATE` and its expected wait is at most
+`OWN_MAC_MAX_WAIT`, default 15 min). The switch is the repository variable `MODELPLAN_TRAIN_OWN_MAC`: unset or `off` = hosted, `prefer` = own
+while the wait is short, else hosted; `fallback` is reserved for the follow-up that moves a leg GitHub never started (a D648 requeue) onto our
+Mac with a per-leg never-started marker after #1628 (D490 ruling on #1635: no retry-own in this change), so it keeps every leg hosted for now.
+The nine legs are `claude-code-macos`, `cockpit-spi-tests`, `contracts` (dock-host-port), `swift-decoder`, `fake-contract`, `pointer-helper`,
+`engine-drive`, `macos-skeleton` and `notices-macos`; their `runs-on` is one fixed expression (`ownMacRunsOn` in `scripts/workflow-policy.mjs`,
+pinned by test) that names our Mac only for a push or dispatch of main's protected `train.yml` with the switch on and `MAC_GUI_LEND` disabled, so
+a pull request, a merge group, a schedule or any other caller gets the hosted label. The label is the dedicated `modelplan-mac-train`, which
+only the non-GUI train Mac carries and D94 lending never adds to a GUI Mac (the owner adds it to that runner with the command in
+`owner-runner-group.sh`; until then no runner matches and nothing can reach a Mac). Each such job starts with a guard step (every admission
+condition again, never a GUI Mac or the V1 host in any letter case, HOME, TMPDIR and caches moved into a throwaway directory under
+`RUNNER_TEMP`; no `continue-on-error`) and ends with a cleanup step; every `always()`, `failure()` or `cancelled()` step of such a job waits
+for the guard marker. Packaging and artifact-producing legs (macos-distribution, u10-candidate, u7-helper-producer, official-dock,
+u11-native) stay hosted. The runner group must admit the nine files at `refs/heads/main` and the runner must carry the label before the switch
+is turned on; the owner runs those changes (`owner-runner-group.sh`), not this repository. Rollback: set the switch to `off`.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
