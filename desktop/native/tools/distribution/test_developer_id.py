@@ -727,8 +727,8 @@ class WorkflowShape(unittest.TestCase):
             if name not in ('sign', 'feed'):
                 self.assertNotIn('environment:', text)
         # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
-        # D665: plus the handoff key that opens the sealed owner test app; it signs nothing.
-        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS) | {'MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY'})
+        # Ruling 1393b: the D665 handoff key is not read while the sealed handoff is unwired.
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS))
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
         self.assertIn('needs: [build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
@@ -824,8 +824,7 @@ class WorkflowShape(unittest.TestCase):
         for job in ('build', 'sign'):
             for head, _, chunk in self.steps(job):
                 # The version check (#1393) reads OWNER_TEST only to skip the feed's notes; it runs no package command.
-                # The D665 seal/open steps run only for owner_test (step if) and are checked in the handoff tests.
-                if 'OWNER_TEST' in chunk and 'run: |' in chunk and 'Check the version' not in head and 'handoff.py' not in chunk:
+                if 'OWNER_TEST' in chunk and 'run: |' in chunk and 'Check the version' not in head:
                     bodies.append((head, chunk.split('run: |\n', 1)[1]))
         self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
         for owner, updater in (('true', 'true'), ('true', 'false'), ('false', 'true'), ('false', 'false')):
@@ -850,32 +849,36 @@ class WorkflowShape(unittest.TestCase):
                                      updater == 'true', (head, owner, updater, call))
                     self.assertNotIn('--update-feed-url  ', call)
 
-    def test_d665_the_owner_test_app_crosses_to_the_sign_job_only_sealed(self):
-        """SOL-1393-12 / D665: Actions artifacts are public to signed-in readers, so the unsigned owner test app goes from
-        the secret-free build job to the sign job only as handoff.py ciphertext; only the sign job holds the opening key."""
-        build, sign = self.steps('build'), self.steps('sign')
-        uploads = [s for s in build if 'actions/upload-artifact@' in s[0]]
-        self.assertEqual([(s[1], re.search(r'name: (\S+)', s[2]).group(1)) for s in uploads],
-                         [('${{ !inputs.owner_test }}', 'modelplan-macos-release-unsigned'),
-                          ('${{ inputs.owner_test }}', 'modelplan-macos-owner-test-sealed')])
-        self.assertRegex(uploads[1][2], r'\n {10}path: [^\n]*\.sealed\n')
-        seal = [s for s in build if 'handoff.py seal' in s[2]]
-        self.assertEqual(len(seal), 1)
-        self.assertEqual(seal[0][1], '${{ inputs.owner_test }}')
-        self.assertIn('${{ vars.MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY }}', seal[0][2])
-        self.assertLess(build.index(seal[0]), build.index(uploads[1]))
-        downloads = [s for s in sign if 'actions/download-artifact@' in s[0]]
-        self.assertEqual([s[1] for s in downloads], ['${{ !inputs.owner_test }}', '${{ inputs.owner_test }}'])
-        opener = [s for s in sign if 'handoff.py open' in s[2]]
-        self.assertEqual(len(opener), 1)
-        self.assertEqual(opener[0][1], '${{ inputs.owner_test }}')
-        self.assertIn('--sha256 "$EXPECTED"', opener[0][2])
-        self.assertEqual(self.workflow.count('secrets.MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY'), 1)
-        self.assertIn('secrets.MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY', opener[0][2])
-        keychain = next(i for i, s in enumerate(sign) if 'temporary keychain' in s[0] and 'Import' in s[0])
-        check = next(i for i, s in enumerate(sign) if "Check the unsigned archive" in s[0])
-        self.assertLess(sign.index(opener[0]), check)
-        self.assertLess(check, keychain)
+    def test_1393b_an_owner_test_run_uploads_nothing_and_stops_before_any_upload(self):
+        """Ruling 1393b (SOL-1393-12/-13): Actions artifacts are public to signed-in readers, and a sealer in the build job
+        shares a runner with dependency code. So an owner test run builds and checks the app, then fails in the build job
+        before any upload; every upload is release-only, sign and feed never start, and the sealed handoff is not wired."""
+        build = self.steps('build')
+        for job in ('build', 'sign', 'feed'):
+            job_off = '&& !inputs.owner_test }}' in re.search(r'^    if: (.*)$', self.jobs()[job], re.M).group(1)
+            for head, condition, _ in self.steps(job):
+                if 'actions/upload-artifact@' in head:
+                    self.assertTrue(job_off or condition == '${{ !inputs.owner_test }}', (job, head, condition))
+        self.assertTrue(re.search(r'^    if: (.*)$', self.jobs()['feed'], re.M).group(1).endswith('&& !inputs.owner_test }}'))
+        stop = [s for s in build if s[0].startswith('name: Stop an owner test run')]
+        self.assertEqual(len(stop), 1)
+        self.assertEqual(stop[0][1], '${{ inputs.owner_test }}')
+        self.assertTrue(stop[0][2].rstrip().endswith('exit 1'), stop[0][2])
+        self.assertNotIn('continue-on-error', stop[0][2])
+        first_upload = next(i for i, s in enumerate(build) if 'actions/upload-artifact@' in s[0])
+        archive = next(i for i, s in enumerate(build) if 'Archive the unsigned app' in s[0])
+        self.assertLess(archive, build.index(stop[0]))
+        self.assertLess(build.index(stop[0]), first_upload)
+        self.assertEqual(build[-1][0], 'uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4')
+        # The later jobs depend on build, so a failed owner test build starts neither.
+        jobs = self.jobs()
+        self.assertIn('\n    needs: build\n', '\n' + jobs['sign'] + '\n')
+        self.assertIn('needs: [build, sign]', jobs['feed'])
+        for job in ('sign', 'feed'):
+            self.assertNotRegex(jobs[job], r'\n    if: [^\n]*(?:always|failure|cancelled)\(\)', job)
+        code = '\n'.join(l for l in self.workflow.splitlines() if not l.lstrip().startswith('#'))
+        for gone in ('handoff.py', '.sealed', 'MACOS_OWNER_TEST_HANDOFF'):
+            self.assertNotIn(gone, code)
 
     def test_d665_no_dependency_install_or_app_build_beside_a_secret(self):
         """npm ci (and the lockfile's code), SwiftPM, pip and go run only in the build job, which has no secret,

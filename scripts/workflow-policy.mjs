@@ -705,7 +705,8 @@ export function reviewLabelProblems(text) {
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 export const RELEASE_ENVIRONMENTS = {
-  // D665: MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY opens the sealed owner test app the build job hands over (handoff.py).
+  // D665: MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY would open the sealed owner test app (handoff.py). Unused since ruling 1393b
+  // (owner test runs stop in the build job); kept allowed for the follow-up that seals in a job without dependency code.
   "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID", "MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY"] },
   // D531: the feed job signs the appcast entry with the Sparkle key only.
   "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
@@ -783,14 +784,18 @@ export function macosReleaseProblems(text, path = "") {
 // check the same shape as text):
 // (1) dependency installs and app builds (npm ci and the lockfile's code, SwiftPM, pip, go) run only in a job with no
 //     environment, no secret and no write permission;
-// (2) every Actions artifact (readable by any signed-in reader of this public repository) is either uploaded only when
-//     owner_test is off, or holds only sealed handoff files, so no owner test app, unsigned or signed, is one in the clear;
+// (2) every Actions artifact (readable by any signed-in reader of this public repository) is uploaded only when owner_test
+//     is off, sealed or not (ruling 1393b, SOL-1393-13: a sealer in a job that runs dependency code can be subverted), and
+//     every entry job (no needs) stops an owner test run with exit 1 before its first upload, so the run fails closed and
+//     no later job starts;
 // (3) the feed job never runs for owner_test and downloads only artifacts that exist only when owner_test is off, so an
 //     owner test receipt cannot reach it.
 const DEPENDENCY_RUN = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|exec|run|x|dlx)\b|\bnpx\b|\bpnpx\b|\bcorepack\b|package-neutral\.sh|\bswift\s+(?:build|test|run|package)\b|\bxcodebuild\s+(?!-version\b)\S|\bpip3?\s+install\b|-m\s+pip\b|\bgo\s+(?:run|build|get|install|generate|mod)\b|\bbrew\s+install\b|\bgem\s+install\b/;
 const DEPENDENCY_USES = /^(?:actions\/(?:setup-node|setup-go|cache)|pnpm\/action-setup|oven-sh\/setup-bun)@/;
 // A conjunction (no ||) that requires owner_test off.
 const OWNER_TEST_OFF = /^\$\{\{\s*(?:[^|]*&&\s*)?!\s*inputs\.owner_test(?![\w-])\s*(?:&&[^|]*)?\}\}$/;
+// Exactly owner_test on: the step that stops an owner test run.
+const OWNER_TEST_ON = /^\$\{\{\s*inputs\.owner_test\s*\}\}$/;
 const ownerTestOff = (cond) => typeof cond === "string" && !cond.includes("||") && OWNER_TEST_OFF.test(cond.trim());
 const stepList = (job) => (Array.isArray(job?.steps) ? job.steps.filter((s) => s && typeof s === "object") : []);
 function ownerTestHandoffProblems(doc, jobs) {
@@ -802,13 +807,16 @@ function ownerTestHandoffProblems(doc, jobs) {
     const installs = steps.filter((s) => (typeof s.uses === "string" && DEPENDENCY_USES.test(s.uses)) || (typeof s.run === "string" && DEPENDENCY_RUN.test(s.run)));
     if (installs.length && (job?.environment != null || secretUses(job).length || writes(job?.permissions) || (job?.permissions === undefined && writes(doc.permissions))))
       problems.push(`macos-release.yml: job ${id} installs or builds dependencies, so it may hold no environment, secret or write permission (D665)`);
-    for (const s of steps) {
-      if (typeof s.uses !== "string" || !/^actions\/upload-artifact@/.test(s.uses)) continue;
-      const paths = String(s.with?.path ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-      const sealed = paths.length > 0 && paths.every((p) => /\.sealed$/.test(p));
+    const uploads = steps.filter((s) => typeof s.uses === "string" && /^actions\/upload-artifact@/.test(s.uses));
+    for (const s of uploads) {
       const releaseOnly = ownerTestOff(s.if) || ownerTestOff(job?.if);
-      if (releaseOnly && !sealed && typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name);
-      if (!releaseOnly && !sealed) problems.push(`macos-release.yml: job ${id} uploads an artifact that an owner test run could fill with an app in the clear (D665)`);
+      if (releaseOnly && typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name);
+      if (!releaseOnly) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run; owner test runs upload nothing (ruling 1393b)`);
+    }
+    if (job?.needs == null && uploads.length) {
+      const stop = steps.findIndex((s) => OWNER_TEST_ON.test(String(s.if ?? "").trim()) && s["continue-on-error"] == null && typeof s.run === "string" && /(^|\n)\s*exit 1\s*$/.test(s.run.trim()));
+      if (stop < 0 || stop > steps.indexOf(uploads[0]))
+        problems.push(`macos-release.yml: job ${id} must stop an owner test run (exit 1) before its first upload (ruling 1393b)`);
     }
   }
   for (const [id, job] of Object.entries(jobs)) {

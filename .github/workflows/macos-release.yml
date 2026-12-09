@@ -22,13 +22,16 @@ name: macOS release signing
 # notarize it. Its archive ModelPlan-owner-test-arm64.zip goes only to a draft release visible to collaborators with
 # write access (never an Actions artifact, which public-repository readers can download); its receipt says
 # ownerTestBuild: true and updateCandidate: false, so no feed or update host ever takes it.
-# D665 (R1393-6b): owner_test combines with updater, so the owner tests the gear lamp on a signed build (D625): the owner
-# test app then carries Sparkle, the fixed feed URL and key and reads its channel's feed, but its receipt stays
-# updateCandidate: false and the feed job never runs for it, so it never enters a feed. The unsigned owner test app is
-# never an Actions artifact in the clear (SOL-1393-12, also closing #1594's handoff): the secret-free build job, which runs
-# npm ci and the app build, seals it to the public key in vars.MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY (handoff.py), and only
-# the sign job, inside macos-release, holds the private key and opens it. No dependency install or app build runs in a job
-# with a secret (scripts/workflow-policy.mjs, D665).
+# D665 (R1393-6b): owner_test combines with updater, so the owner test app carries Sparkle, the fixed feed URL and key
+# (gear lamp, D625), but its receipt stays updateCandidate: false and the feed job never runs for it. No dependency install
+# or app build runs in a job with a secret (scripts/workflow-policy.mjs, D665).
+# Scope cut (ruling 1393b, SOL-1393-12/-13): the unsigned app can reach the sign job only as an Actions artifact, which any
+# signed-in reader of this public repository can download, and the build job runs dependency code that could tamper with
+# any sealing done in the same job. So an owner_test run builds, packages and checks the owner test app, then fails in the
+# build job before any upload: no artifact (plaintext or sealed), and the sign and feed jobs never start. Owner test
+# builds keep using desktop.yml's test-package path. handoff.py and the MACOS_OWNER_TEST_HANDOFF_* plumbing stay in the
+# tree, unused, for the follow-up that seals the app in a separate job that never runs dependency code; the owner test
+# steps of the sign job below are kept for that follow-up and are unreachable until then.
 on:
   workflow_dispatch:
     inputs:
@@ -179,29 +182,19 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unsigned"
           ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/release-build/ModelPlan.app" "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip"
           echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - name: Stop an owner test run before any upload (ruling 1393b)
+        # Fail closed: every artifact of this public repository is readable by any signed-in reader, and there is no
+        # artifact-free way to hand the unsigned app to the sign job. The follow-up seals it in a job without dependency code.
+        if: ${{ inputs.owner_test }}
+        run: |
+          echo "::error::owner_test signing is off until the sealed handoff runs in a job without dependency code (ruling 1393b); the owner test app was built and checked, and nothing was uploaded. Use desktop.yml's owner test package meanwhile."
+          exit 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # Release package only: it is published once signed. The owner test app goes only sealed (below, D665).
+        # Release package only: it is published once signed. An owner test run stopped above (ruling 1393b).
         if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-release-unsigned
           path: ${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip
-          if-no-files-found: error
-          retention-days: 1
-      - name: Seal the owner test app for the signing job (D665)
-        # Anyone signed in can download this run's artifacts, so the unsigned owner test app crosses only as ciphertext
-        # that the macos-release environment's private key opens. This job holds the public key only.
-        if: ${{ inputs.owner_test }}
-        env:
-          MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY: ${{ vars.MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/sealed"
-          python3 desktop/native/tools/distribution/handoff.py seal --archive "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" --output "$RUNNER_TEMP/sealed/ModelPlan-owner-test-unsigned.sealed"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ inputs.owner_test }}
-        with:
-          name: modelplan-macos-owner-test-sealed
-          path: ${{ runner.temp }}/sealed/ModelPlan-owner-test-unsigned.sealed
           if-no-files-found: error
           retention-days: 1
 
@@ -248,21 +241,6 @@ jobs:
         with:
           name: modelplan-macos-release-unsigned
           path: ${{ runner.temp }}/unsigned
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: ${{ inputs.owner_test }}
-        with:
-          name: modelplan-macos-owner-test-sealed
-          path: ${{ runner.temp }}/sealed
-      - name: Open the sealed owner test app (D665)
-        # The handoff key opens owner test apps only; it signs nothing. Read before the Developer ID keychain exists.
-        if: ${{ inputs.owner_test }}
-        env:
-          MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY: ${{ secrets.MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY }}
-          EXPECTED: ${{ needs.build.outputs.archive_sha256 }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/unsigned"
-          python3 desktop/native/tools/distribution/handoff.py open --sealed "$RUNNER_TEMP/sealed/ModelPlan-owner-test-unsigned.sealed" --output "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" --sha256 "$EXPECTED"
       - name: Check the unsigned archive is the build job's
         env:
           EXPECTED: ${{ needs.build.outputs.archive_sha256 }}
@@ -312,6 +290,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Deliver the owner test package as a draft release (owner and collaborators only)
+        # Unreachable until the sealed-handoff follow-up (ruling 1393b): an owner test run stops in the build job.
         # macrevb-1594-2 / D617: a draft release is visible only to collaborators with write access, never to the public,
         # and creates no tag. No signing key is in this step's environment, and developer_id.py hands none to children.
         if: ${{ inputs.owner_test }}

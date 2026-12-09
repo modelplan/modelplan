@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Sealed build-to-sign handoff of the unsigned owner test app (D665, SOL-1393-12).
 
+Not used by any workflow since ruling 1393b: sealing inside the build job shares a runner with dependency code that could
+subvert it (SOL-1393-13), so owner test runs of macos-release.yml stop before any upload. Kept, with its tests, for the
+follow-up that seals in a separate job that never runs dependency code.
+
 The build job of macos-release.yml runs npm ci and the app build, so it holds no secret. Actions artifacts of this public
 repository can be downloaded by any signed-in reader, so the unsigned owner test app (cockpit open) never goes into one in
 the clear: the build job seals it to the public key in the repository variable MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY, and

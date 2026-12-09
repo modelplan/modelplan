@@ -72,6 +72,12 @@ to an Actions artifact, which any signed-in reader of this public repository can
 The receipt keeps `updateCandidate: false`, so no feed or update host takes the package.
 It is for the owner's own testing; do not publish the draft.
 
+Ruling 1393b: until the sealed-handoff follow-up, an `owner_test` run stops in the `build`
+job (exit 1) after packaging and checking the app and before any upload, so the `sign` and
+`feed` jobs never start and no owner test package is signed or delivered; owner test
+builds come from `desktop.yml`'s owner test package path. The draft-release delivery above
+and the D665 text below describe the design the follow-up restores.
+
 D665 (R1393-6b): with `updater` on as well, the owner test package carries Sparkle, the
 fixed feed URL and key, so the gear lamp works on a signed build (D625). It reads its
 channel's feed but is never in one: its receipt keeps `updateCandidate: false`, the
@@ -79,7 +85,7 @@ channel's feed but is never in one: its receipt keeps `updateCandidate: false`, 
 receipt with `ownerTestBuild` set. A newer release build in the feed lights the lamp, and
 installing it replaces the owner test app with the release app (cockpit closed).
 
-Sealed handoff (D665, SOL-1393-12): the `build` job runs `npm ci` and the app build, so
+Sealed handoff (D665, SOL-1393-12; not wired since ruling 1393b, kept for the follow-up): the `build` job runs `npm ci` and the app build, so
 it holds no secret; the `sign` job holds the signing keys, so it installs nothing.
 Actions artifacts of this public repository can be downloaded by any signed-in reader, so
 the unsigned owner test app never crosses between the two in the clear.
@@ -100,8 +106,11 @@ Owner setup, once (on a trusted Mac; the private key never goes into the reposit
     gh secret set MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY -R modelplan/modelplan --env macos-release < handoff.pem
     rm -P handoff.pem
 
-Until both are set, an `owner_test` run stops at the seal or open step; release runs do not
-need them.
+SOL-1393-13 showed why this is unwired for now: the seal step ran in the same job and runner
+as the dependency code, which could subvert it. The follow-up moves sealing to a job that
+never runs dependency code; until then `workflow-policy.mjs` refuses any upload from an
+owner test run, sealed or not, and requires the `build` job to stop such a run before its
+first upload. Release runs never needed the handoff keys.
 
 Step bodies use `if`/`else` instead of arrays: the hosted `/bin/bash` is 3.2, where an
 empty array under `set -u` aborts.

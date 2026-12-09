@@ -45,9 +45,12 @@ of the feeds it writes; the GitHub releases keep every build.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
-An `owner_test` run builds exactly the D617 owner test package: no updater, no feed URL, and the feed job does not run.
-An owner test package with the updater (the lamp on a signed build, D625) is follow-up R1393-6b (ruling 1393), together
-with a build-to-sign handoff that never exposes the unsigned owner test app as an Actions artifact.
+An `owner_test` run builds and checks the owner test package (cockpit open; with `updater` on it also carries Sparkle,
+the feed URL and key for the gear lamp, D665), then stops in the build job before any upload (ruling 1393b): it
+uploads no Actions artifact, plaintext or sealed, the sign and feed jobs never start, and it produces no signed or
+notarized package. The unsigned app could reach the sign job only as an Actions artifact, which any signed-in reader of
+this public repository can download. Until a follow-up seals it in a job that never runs dependency code, owner test
+builds come from `desktop.yml`'s owner test package path, and the lamp on a signed build (R1393-6b) stays unverified.
 
 The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
 Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.
