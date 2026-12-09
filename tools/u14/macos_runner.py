@@ -42,6 +42,23 @@ def diagnose(exc, *scrub):
     print(text[-3000:],file=sys.stderr,flush=True)
 
 
+def restore_pruned_resolved(repo):
+    """SwiftPM deletes a tracked Package.resolved when the manifest has no pins for it (the Sparkle pin only
+    exists when MODELPLAN_SPARKLE=1). Restore exactly those tracked, deleted Package.resolved files so the
+    source stays clean; any other change is left alone and still refuses the bundle. Returns restored paths."""
+    restored=[]
+    # candidate.git() strips the output, which would eat the leading space of the first status line.
+    status_output=subprocess.run(['git','-C',str(repo),'status','--porcelain','--untracked-files=all'],
+                                 check=True,capture_output=True,text=True).stdout
+    for line in status_output.splitlines():
+        status,path=line[:2],line[3:]
+        if status==' D' and Path(path).name=='Package.resolved':
+            subprocess.run(['git','-C',str(repo),'checkout','--',path],check=True,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            restored.append(path)
+    return restored
+
+
 def app_diagnostics(work, started):
     """Tail of the app's own stderr and any ModelPlan crash report written since the launch."""
     log=Path(work)/'app.stderr.log'
@@ -416,6 +433,7 @@ def run(destination,case='coexistence',scenarios='all'):
     checks.append({'id':'macos-harness','outcome':outcome,'evidence':[str(report),*[str(p) for p in logs]]})
     checks.append({'id':'macos-native-engine-binding','outcome':'unsupported','evidence':[str(report)]})
     spec=bundle_spec(work,baseline,selected,checks,app,version,report,results,capabilities,details.get('display'))
+    restore_pruned_resolved(REPO)
     bundle=generate_bundle(spec,baseline,work/'bundle')
     write_private(work/'summary.json',encoded({'schemaVersion':1,'infrastructure':outcome,
                   'scenarioOutcomes':{s['id']:s['outcome'] for s in bundle['scenarios'] if s['id'] in UI_IDS}}))

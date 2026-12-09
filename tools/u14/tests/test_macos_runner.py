@@ -253,3 +253,17 @@ class MacosHarnessTests(unittest.TestCase):
         self.assertIn('U14 failure: ValueError: source repository is dirty',text)
         self.assertNotIn(str(mac.REPO),text)
         self.assertIn('$SOURCE',text)
+
+    def test_swiftpm_pruned_package_resolved_is_restored_but_other_changes_are_not(self):
+        import subprocess
+        repo=self.root/'repo';repo.mkdir()
+        def g(*a):return subprocess.run(['git','-C',str(repo),*a],check=True,capture_output=True,text=True).stdout
+        g('init','-q');g('config','user.email','a@b');g('config','user.name','a')
+        (repo/'pkg').mkdir();(repo/'pkg/Package.resolved').write_text('{}');(repo/'other.txt').write_text('x')
+        g('add','.');g('commit','-q','-m','x')
+        (repo/'pkg/Package.resolved').unlink()
+        self.assertEqual(mac.restore_pruned_resolved(repo),['pkg/Package.resolved'])
+        self.assertEqual(g('status','--porcelain'),'')
+        (repo/'other.txt').unlink()
+        self.assertEqual(mac.restore_pruned_resolved(repo),[])
+        self.assertNotEqual(g('status','--porcelain'),'')
