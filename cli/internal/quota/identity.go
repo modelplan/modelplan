@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/profile"
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
@@ -311,62 +312,99 @@ const zcodeLoginBasis = "zcode-login:zai"
 // On ZCode's QR-code sign-in (D632) it is the sign-in's local reference while that
 // route is the one production selects and the sign-in is still the good reading's.
 func ZCodeSubscription(cache string, admission consent.Admission, now time.Time) string {
+	ref, _, _ := zcodeBinding(cache, admission, now)
+	return ref
+}
+
+// zcodeBinding is ZCodeSubscription with what identifies the binding: the generation the good
+// reading was filed under and the route's own files, whose modification time bounds when that
+// account can have become the current one (zcodeBindingSince).
+func zcodeBinding(cache string, admission consent.Admission, now time.Time) (ref, generation string, files []string) {
 	if IdentityOff() {
-		return ""
+		return "", "", nil
 	}
 	home, _ := os.UserHomeDir()
 	state, mode := admission.State(), admission.Mode()
-	g, ok := defaultZCodeGrant(home, state, mode, false)
+	// ZC-2: the same configured-source veto production applies (applyZCodeLogin, defaultZCodeGrant):
+	// a GLM source chosen in ModelPlan's own connections file takes the route from ZCode.
+	configured := home == "" || glmSourceConfigured(Paths{ConnectionsFile: profile.ConfigFile(home, "connections.json"), CodexBarFile: profile.ConfigFile(home, "codexbar.json")})
+	if configured {
+		return "", "", nil
+	}
+	g, ok := defaultZCodeGrant(home, state, mode, configured)
 	// The provider-file key route is selected unless its file was classified keyless (G3-158, the
 	// same rule as applyZCodeLogin); then the sign-in is. A selected key route never falls back.
 	if ok && !(ZCodeLoginPresent(home) && zcodeProviderCachedKeyless(cache, ZCodeProviderConfig(home))) {
 		if !g.StillValid() {
-			return ""
+			return "", "", nil
 		}
 		s := loadZaiConfigState(cache)
 		generation := readerGenerationID(g.Generation)
 		if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
 			!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
-			(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) {
-			return ""
+			(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) || !zcodeReadingCurrent(s.Good, now) {
+			return "", "", nil
 		}
-		return s.Good.SubscriptionRef
+		return s.Good.SubscriptionRef, generation, []string{ZCodeProviderConfig(home)}
 	}
-	return zcodeSignInSubscription(cache, home, admission, now)
+	ref, generation = zcodeSignInSubscription(cache, home, admission, now)
+	if ref == "" {
+		return "", "", nil
+	}
+	dir := ZCodeLoginDir(home)
+	for _, name := range zcodeStampFiles {
+		files = append(files, filepath.Join(dir, name))
+	}
+	return ref, generation, files
+}
+
+// zcodeReadingCurrent (ZC-4): a reading binds only while it still says something now: at least one
+// of its windows has not reset yet. A reading without windows (a Start Plan balance) is current
+// within zcodeKeep, as the row shows it.
+func zcodeReadingCurrent(e *codexbarEntry, now time.Time) bool {
+	if len(e.Windows) == 0 {
+		return true
+	}
+	for _, w := range e.Windows {
+		if w.ResetsAt == nil || now.Before(*w.ResetsAt) {
+			return true
+		}
+	}
+	return false
 }
 
 // zcodeSignInSubscription (D632; review PRIV-2, ACT-1): the sign-in's reference while production
 // would select the sign-in route (applyZCodeLogin), its scope and Keychain choice are allowed, the
 // sign-in files are present, and the account they name now (the projection's stamp for exactly the
 // current file metadata; nothing is opened here) is the account the good reading was filed under.
-func zcodeSignInSubscription(cache, home string, admission consent.Admission, now time.Time) string {
+func zcodeSignInSubscription(cache, home string, admission consent.Admission, now time.Time) (string, string) {
 	scope := consent.ScopeZaiAccountUsageSavedLogin
 	state, mode := admission.State(), admission.Mode()
 	if mode != consent.Automatic || nativeOff() || !state.AllowsScope(scope, mode) || admission.CleanupPending(scope) ||
 		state.ScopeKeychainStatus(scope, mode) != "allowed" || !ZCodeLoginPresent(home) {
-		return ""
+		return "", ""
 	}
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
 	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, cache))) {
-		return ""
+		return "", ""
 	}
 	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(cache, "zai")) {
-		return ""
+		return "", ""
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))
 	if stamp == "" || strings.HasPrefix(stamp, zcodeUnresolved) {
-		return ""
+		return "", ""
 	}
 	fence := state.Fence()
 	generation := readerGenerationID(fence.StoreEpoch + ":" + strconv.FormatUint(state.Revoked[scope], 10) + ":zcode-login:" + stamp)
 	s := loadZaiConfigState(cache)
 	if s.Good == nil || s.Good.SubscriptionRef == "" || s.GoodGeneration != generation || s.LoginGeneration != generation ||
 		!state.CaptureAllowed(s.Good.Admission, scope) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
-		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) ||
+		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) || !zcodeReadingCurrent(s.Good, now) ||
 		subscriptionBasisOf(cache, s.Good.SubscriptionRef) != zcodeLoginBasis {
-		return ""
+		return "", ""
 	}
-	return s.Good.SubscriptionRef
+	return s.Good.SubscriptionRef, generation
 }
 
 // subscriptionBasisOf names the identity basis a reference was made under, "" when it is not known.

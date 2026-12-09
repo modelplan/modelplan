@@ -48,13 +48,14 @@ type PerfLedger struct {
 	// Stores: how far each agent database was read (sqlite.go).
 	Stores map[string]DBCursor `json:"stores,omitempty"`
 
-	admission    consent.Admission
-	project      func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
-	codexNames   map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
-	titles       bool                                                   // while observing: project labels are on, so session titles are kept
-	subscription string                                                 // while observing: the harness account's reference
-	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
-	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+	admission         consent.Admission
+	project           func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
+	codexNames        map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
+	titles            bool                                                   // while observing: project labels are on, so session titles are kept
+	subscription      string                                                 // while observing: the harness account's reference
+	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
+	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
+	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -63,6 +64,9 @@ type PerfLedger struct {
 type Ingest struct {
 	Labels       bool
 	Subscription string
+	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
+	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
+	SubscriptionSince time.Time
 }
 
 // PerfSession is one harness session (a Claude Code transcript, a Codex thread), known only by a
@@ -214,7 +218,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}
-	l.project, l.subscription, l.titles = projectorInfo(cache, labels), in.Subscription, labels
+	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
@@ -387,7 +391,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if start.Before(s.FirstAt) {
 		s.FirstAt = start
 	}
-	if s.SubscriptionRef == "" {
+	if s.SubscriptionRef == "" && !t.at.Before(l.subscriptionSince) {
 		s.SubscriptionRef = l.subscription
 	}
 	// The project label guard uses the tool's actual thread name regardless of display settings.

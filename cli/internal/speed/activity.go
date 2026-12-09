@@ -35,6 +35,10 @@ type ActivityBinding struct {
 type SessionActivity struct {
 	TurnActivity
 	Source, SessionKey, SessionRef, SubscriptionRef string
+	// StartedAt (ZCode only): when the deciding turn started, its turn.started record or, when that
+	// is beyond the tail, its oldest record in the tail. A binding that began later than this
+	// (an account or endpoint switch) never takes the turn (b11-owner-4 ZC-1, ZC-5).
+	StartedAt time.Time
 }
 type activityCache struct {
 	modified time.Time
@@ -391,9 +395,9 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 		}
 	}
 	lines := bytes.Split(b, []byte{'\n'})
-	seen := map[string]bool{}
 	sessions := map[string]SessionActivity{}
 	recognized := false
+	var zrecs []zcodeTailRecord // newest first
 	for i := len(lines) - 1; i >= 0; i-- {
 		var l activityLine
 		if json.Unmarshal(lines[i], &l) != nil {
@@ -430,23 +434,13 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 		}
 		key := fileKey(log.Path)
 		if log.Source == "zcode" {
-			// Pulse@fd98328 AgentActivity.swift:497: a turn id is all a lifecycle record needs. A
-			// record without a session id still settles or opens its own turn (b11-owner-4).
-			if l.Turn == "" {
-				continue
+			// Pulse@fd98328 AgentActivity.swift:497: a turn id is all a lifecycle record needs; a
+			// session id is optional on any record of the turn (b11-owner-4, ZC-6). Decided below,
+			// once every record of the tail is known.
+			if l.Turn != "" {
+				zrecs = append(zrecs, zcodeTailRecord{turn: l.Turn, session: l.Session, phase: phase, at: at, started: l.Event == "turn.started"})
 			}
-			turn := l.Session + "\x00" + l.Turn
-			if seen[turn] {
-				continue
-			}
-			seen[turn] = true
-			// Match the existing DB ledger's session correlation, not the shared log file. A
-			// sessionless turn is its own unit; it binds through the ZCode account, not a session.
-			if l.Session != "" {
-				key = fileKey("zcode:" + l.Session)
-			} else {
-				key = fileKey("zcode-turn:" + l.Turn)
-			}
+			continue
 		}
 		v := SessionActivity{TurnActivity: turnActivity(phase, at), Source: log.Source, SessionKey: key}
 		if !now.Before(v.ExpiresAt) {
@@ -456,13 +450,9 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 		if !exists || old.Phase == "finished" && v.Phase != "finished" {
 			sessions[key] = v
 		}
-		if log.Source != "zcode" {
-			break
-		}
-		if len(seen) >= maxSessions {
-			break
-		}
+		break // one record decides a Claude Code or Codex log
 	}
+	zcodeVerdicts(zrecs, sessions, now)
 	// ZCode writes process heartbeats to this same log while idle. Only a
 	// timestamped turn lifecycle can make it active.
 	if !recognized && log.Source != "zcode" {
@@ -496,4 +486,54 @@ func ExistingActivityBindings(cache string, admission consent.Admission) []Activ
 			SessionRef: r.Ref, Verified: true, NotBefore: grantStart(admission, r.Source)})
 	}
 	return out
+}
+
+// zcodeTailRecord is one ZCode lifecycle record of the tail, in memory only.
+type zcodeTailRecord struct {
+	turn, session, phase string
+	at                   time.Time
+	started              bool
+}
+
+// zcodeVerdicts decides each ZCode turn from its newest record (records are newest first). A turn
+// is keyed by its turn id alone, so a start with a session id and a completion without one (or the
+// reverse) are the same turn (ZC-6); its session is any session id a record of it carries.
+func zcodeVerdicts(records []zcodeTailRecord, sessions map[string]SessionActivity, now time.Time) {
+	session := map[string]string{}
+	start := map[string]time.Time{}
+	started := map[string]bool{}
+	for _, r := range records {
+		if session[r.turn] == "" && r.session != "" {
+			session[r.turn] = r.session
+		}
+		if started[r.turn] {
+			continue
+		}
+		// Walking back in time, the oldest record so far, until the turn's own start is found.
+		start[r.turn], started[r.turn] = r.at, r.started
+	}
+	decided := map[string]bool{}
+	for _, r := range records {
+		if decided[r.turn] {
+			continue
+		}
+		if len(decided) >= maxSessions {
+			break
+		}
+		decided[r.turn] = true
+		// Match the existing DB ledger's session correlation, not the shared log file. A turn no
+		// record of which names a session is its own unit; it binds through the ZCode account.
+		key := fileKey("zcode-turn:" + r.turn)
+		if s := session[r.turn]; s != "" {
+			key = fileKey("zcode:" + s)
+		}
+		v := SessionActivity{TurnActivity: turnActivity(r.phase, r.at), Source: "zcode", SessionKey: key, StartedAt: start[r.turn]}
+		if !now.Before(v.ExpiresAt) {
+			v.Phase = "finished"
+		}
+		old, exists := sessions[key]
+		if !exists || old.Phase == "finished" && v.Phase != "finished" {
+			sessions[key] = v
+		}
+	}
 }

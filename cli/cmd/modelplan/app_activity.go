@@ -56,7 +56,10 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		// Its log is opened only after ZCode's local-history consent, a verified reading of the
 		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
 		// Z.ai or BigModel endpoint for ZCode's main model; every ZCode turn binds to that account.
-		zcode, zcodeRef = quota.ZCodeActivity(cache, a, now)
+		// Only a turn that started at or after zcodeSince is that account's (ZC-1 account switch,
+		// ZC-5 endpoint switch); an earlier one keeps only a per-session ledger binding, if any.
+		var zcodeSince time.Time
+		zcode, zcodeRef, zcodeSince = quota.ZCodeActivity(cache, a, now)
 		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
 		bindings := []speed.ActivityBinding{}
 		if len(logs) > 0 {
@@ -65,7 +68,7 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		values := observer.Observe(ctx, logs, bindings, now)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
-			if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
+			if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) && !v.StartedAt.Before(zcodeSince) {
 				v.SubscriptionRef = zcodeRef
 			}
 			if v.SubscriptionRef == "" {

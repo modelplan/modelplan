@@ -169,38 +169,38 @@
         "ours": [
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "33-46",
-            "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint"
+            "lines": "37-82",
+            "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint; work binds only from when this account became current (ZC-1)"
           },
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "66-125",
-            "covers": "endpoint of the main model from ~/.zcode/cli/config.json (ZCodeStorefront)"
+            "lines": "107-179",
+            "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
           },
           {
             "path": "cli/internal/quota/identity.go",
-            "lines": "313-340",
-            "covers": "provider-file account binding"
+            "lines": "322-362",
+            "covers": "provider-file account binding, configured-source veto (ZC-2), current window (ZC-4)"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "367-368",
+            "lines": "372",
             "covers": "ZCode tail"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "432-451",
-            "covers": "per-turn verdict keyed by turn id, session optional"
+            "lines": "501-539",
+            "covers": "per-turn verdict keyed by turn id alone, with the turn's start (ZC-6)"
           },
           {
             "path": "cli/cmd/modelplan/app_activity.go",
-            "lines": "59",
+            "lines": "62",
             "covers": "the observer opens ZCode's log only through the gate"
           },
           {
             "path": "cli/cmd/modelplan/main.go",
-            "lines": "1532",
-            "covers": "ZCode sessions bind to the same account (b11-owner-7)"
+            "lines": "1533",
+            "covers": "ZCode sessions bind to the same account, per request start (b11-owner-7, ZC-1)"
           }
         ],
         "replay": "TestB11Owner4ZCodeActivityEndToEnd/zcode.provider_file_key"
@@ -372,38 +372,38 @@
         "ours": [
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "33-46",
-            "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint"
+            "lines": "37-82",
+            "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint; work binds only from when this account became current (ZC-1)"
           },
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "66-125",
-            "covers": "endpoint of the main model from ~/.zcode/cli/config.json (ZCodeStorefront)"
+            "lines": "107-179",
+            "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
           },
           {
             "path": "cli/internal/quota/identity.go",
-            "lines": "342-370",
-            "covers": "sign-in account binding (D632): current account stamp, no file opened"
+            "lines": "380-409",
+            "covers": "sign-in account binding (D632): current account stamp, no file opened, current window"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "367-368",
+            "lines": "372",
             "covers": "ZCode tail"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "432-451",
-            "covers": "per-turn verdict keyed by turn id, session optional"
+            "lines": "501-539",
+            "covers": "per-turn verdict keyed by turn id alone, with the turn's start (ZC-6)"
           },
           {
             "path": "cli/cmd/modelplan/app_activity.go",
-            "lines": "59",
+            "lines": "62",
             "covers": "the observer opens ZCode's log only through the gate"
           },
           {
             "path": "cli/cmd/modelplan/main.go",
-            "lines": "1532",
-            "covers": "ZCode sessions bind to the same account (b11-owner-7)"
+            "lines": "1533",
+            "covers": "ZCode sessions bind to the same account, per request start (b11-owner-7, ZC-1)"
           }
         ],
         "replay": "TestB11Owner4ZCodeActivityEndToEnd/zcode.signin"

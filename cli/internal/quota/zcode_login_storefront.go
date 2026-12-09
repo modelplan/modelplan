@@ -22,33 +22,74 @@ import (
 // (provider-file key or QR-code sign-in) does not matter here; the account binding is
 // ZCodeSubscription's.
 
-// ZCodeActivity is the ZCode folder the activity observer may watch and the subscription every
-// ZCode turn binds to, or ("", "") when ZCode's log must stay closed. In order, so nothing of
+// ZCodeActivity is the ZCode folder the activity observer may watch, the subscription ZCode work
+// binds to, and since: only work that started at or after since is that subscription's (ZC-1, ZC-5).
+// since is the later of the moment this account became the route's current one and the moment
+// ZCode's main model was last switched to a GLM endpoint, each bounded from the files' modification
+// times (the change happened no later than the write that recorded it). ("", "", zero) when ZCode's
+// log must stay closed. In order, so nothing of
 // ZCode is opened for a tool or account the user has not consented to:
 //  1. the user allows ZCode's local history (zai.local_history, no cleanup pending);
 //  2. the ZCode route production selects, the provider-file key or the QR-code sign-in (D632),
 //     holds a verified, current reading of the account signed in now (ZCodeSubscription: ModelPlan's
 //     cache and file metadata only);
 //  3. ZCode's main model is configured against a Z.ai or BigModel endpoint (ZCodeStorefront).
-func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (root, ref string) {
+func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (root, ref string, since time.Time) {
 	scope := consent.ScopeZaiLocalHistory
 	if !admission.State().AllowsScope(scope, admission.Mode()) || admission.CleanupPending(scope) || admission.CleanupPending("zai") {
-		return "", ""
+		return "", "", time.Time{}
 	}
-	if ref = ZCodeSubscription(cache, admission, now); ref == "" {
-		return "", ""
+	ref, generation, files := zcodeBinding(cache, admission, now)
+	if ref == "" {
+		return "", "", time.Time{}
 	}
 	home, _ := os.UserHomeDir()
-	if ZCodeStorefront(home) == "" {
-		return "", ""
+	storefront, glmSince := zcodeStorefrontSince(home)
+	if storefront == "" {
+		return "", "", time.Time{}
 	}
-	return filepath.Join(home, ".zcode"), ref
+	since = zcodeBindingSince(cache, ref+"\x00"+generation, files)
+	if glmSince.After(since) {
+		since = glmSince
+	}
+	return filepath.Join(home, ".zcode"), ref, since
+}
+
+type zcodeBindingMemo struct {
+	key   string
+	since time.Time
+}
+
+var zcodeBindingSeen sync.Map // cache -> zcodeBindingMemo
+
+// zcodeBindingSince (ZC-1): when the account behind key (reference and reading generation) became
+// the route's current one, as far as this process can tell. While the same key stays current the
+// first answer is kept, so a token refresh rewriting the route's files moves nothing. A new key, or
+// the first look in this process, takes the latest modification time of the route's files: the
+// switch was written no later than that, so work started before it is never the new account's.
+func zcodeBindingSince(cache, key string, files []string) time.Time {
+	if m, ok := zcodeBindingSeen.Load(cache); ok && m.(zcodeBindingMemo).key == key {
+		return m.(zcodeBindingMemo).since
+	}
+	var since time.Time
+	for _, f := range files {
+		if fi, err := os.Lstat(f); err == nil && fi.ModTime().After(since) {
+			since = fi.ModTime()
+		}
+	}
+	zcodeBindingSeen.Store(cache, zcodeBindingMemo{key: key, since: since})
+	return since
 }
 
 // zcodeCLIConfigLimit bounds the one read of ~/.zcode/cli/config.json.
 const zcodeCLIConfigLimit = 1 << 20
 
-type zcodeStorefrontMemo struct{ meta, storefront string }
+type zcodeStorefrontMemo struct {
+	meta, storefront string
+	// since (ZC-5): when the main model was last seen switched to this storefront; kept across
+	// rewrites that leave it there.
+	since time.Time
+}
 
 var zcodeStorefrontSeen sync.Map // path -> zcodeStorefrontMemo
 
@@ -64,31 +105,44 @@ func ZCodeCLIConfig(home string) string { return filepath.Join(home, ".zcode", "
 // the file holds is never decoded or kept, and the buffer is cleared. An unchanged file
 // (size, modification time, mode) is not opened again.
 func ZCodeStorefront(home string) string {
+	storefront, _ := zcodeStorefrontSince(home)
+	return storefront
+}
+
+// zcodeStorefrontSince is ZCodeStorefront with the moment ZCode's main model was switched to that
+// storefront (ZC-5): the config file's modification time when this process first saw it there, or
+// saw it change to it; a rewrite that keeps the storefront keeps the moment.
+func zcodeStorefrontSince(home string) (string, time.Time) {
 	if home == "" {
-		return ""
+		return "", time.Time{}
 	}
 	path := ZCodeCLIConfig(home)
 	if !detect.LocalRoot(filepath.Dir(path)) {
-		return ""
+		return "", time.Time{}
 	}
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {
 		zcodeStorefrontSeen.Delete(path)
-		return ""
+		return "", time.Time{}
 	}
 	meta := strconv.FormatInt(fi.Size(), 10) + "." + strconv.FormatInt(fi.ModTime().UnixNano(), 10) + "." + strconv.FormatUint(uint64(fi.Mode()), 10)
-	if m, ok := zcodeStorefrontSeen.Load(path); ok && m.(zcodeStorefrontMemo).meta == meta {
-		return m.(zcodeStorefrontMemo).storefront
+	last, seen := zcodeStorefrontSeen.Load(path)
+	if seen && last.(zcodeStorefrontMemo).meta == meta {
+		return last.(zcodeStorefrontMemo).storefront, last.(zcodeStorefrontMemo).since
 	}
 	b, status := readBounded(path, zcodeCLIConfigLimit)
 	if status != "" {
 		// Mid-write or unreadable: not memoized, the next sample looks again.
-		return ""
+		return "", time.Time{}
 	}
 	storefront := zcodeStorefrontOf(b)
 	clear(b)
-	zcodeStorefrontSeen.Store(path, zcodeStorefrontMemo{meta: meta, storefront: storefront})
-	return storefront
+	since := fi.ModTime()
+	if seen && storefront != "" && last.(zcodeStorefrontMemo).storefront == storefront {
+		since = last.(zcodeStorefrontMemo).since
+	}
+	zcodeStorefrontSeen.Store(path, zcodeStorefrontMemo{meta: meta, storefront: storefront, since: since})
+	return storefront, since
 }
 
 func zcodeStorefrontOf(b []byte) string {

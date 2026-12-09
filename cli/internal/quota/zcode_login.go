@@ -64,9 +64,12 @@ type zcodeLogin struct {
 	// What names the account (zcodeAccountMaterial) and the still-sealed store it came from, so
 	// the read can record it for the projection (zcodeRememberSeal). In memory only.
 	material string
-	sel      zcodeSelected
-	format   string
-	store    map[string]any
+	// identified: a non-secret identity names the account (zcodeAccountMaterial); only then may the
+	// read's account stamp become a subscription reference (D632, ZC-3).
+	identified bool
+	sel        zcodeSelected
+	format     string
+	store      map[string]any
 }
 
 var zcodeProviderIDs = map[string]map[string]string{
@@ -517,7 +520,7 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	if len(login.credential) > 8192 || strings.ContainsAny(login.credential, "\r\n\x00") {
 		return zcodeLogin{}, "unsupported_login"
 	}
-	login.material = zcodeAccountMaterial(sel, format, store, open)
+	login.material, login.identified = zcodeAccountMaterial(sel, format, store, open)
 	login.sel, login.format, login.store = sel, format, store
 	return login, ""
 }

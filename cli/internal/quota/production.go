@@ -325,7 +325,12 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 					return "", "", false
 				}
 				same := stamp == loginStamp || (loginStamp == zcodeUnresolved+loginSeal && seal == loginSeal)
-				return readerGenerationID(prefix + stamp), stamp, same
+				account := stamp
+				if !login.identified {
+					// D632 / ZC-3: a stamp named only by the plaintext key mirror is never a reference basis.
+					account = ""
+				}
+				return readerGenerationID(prefix + stamp), account, same
 			}}}
 }
 

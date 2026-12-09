@@ -1528,8 +1528,9 @@ func observeAgents(st *store.Store, now time.Time) []appserver.ObserveResult {
 			// b11-owner-7 (D632): ZCode's database has no account. Its new sessions bind to the ZCode
 			// subscription under the same gate as its activity (consent, the verified account the
 			// selected route names now, a GLM endpoint), whichever route read it; else they stay unbound.
+			// ZC-1: a request started before this account became current stays unbound.
 			zin := in
-			_, zin.Subscription = quota.ZCodeActivity(st.Dir, consent.Capture(), now)
+			_, zin.Subscription, zin.SubscriptionSince = quota.ZCodeActivity(st.Dir, consent.Capture(), now)
 			return speed.ObserveZCode(st.Dir, home, zin, now)
 		}))
 	}

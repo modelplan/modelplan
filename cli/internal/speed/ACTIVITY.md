@@ -19,8 +19,14 @@ history; the ZCode route production selects, the provider-file key or the QR-cod
 (D632), holds a verified current reading of the account it names now (ModelPlan's cache and
 file metadata only); and the provider of ZCode's main model in `~/.zcode/cli/config.json`
 names a Z.ai or BigModel endpoint. Of that file only `model.main` and that provider's
-`options.baseURL` are decoded; an unchanged file is not read again. Every ZCode turn, and
-every new ZCode session in the performance ledger (b11-owner-7), binds to that account.
+`options.baseURL` are decoded; an unchanged file is not read again. A ZCode turn binds to that
+account only when it started at or after both the moment that account became the route's
+current one and the moment the main model was switched to the GLM endpoint, each bounded by the
+modification time of the file that recorded the switch (a turn whose start is beyond the tail
+uses its oldest record there); a new ZCode session in the performance ledger (b11-owner-7) binds
+only by a request started after that moment. A reading binds only while one of its windows has not
+reset, and never while ModelPlan's connections file selects another GLM source. Records pair on
+the turn id alone; a session id on any record of the turn names its session.
 All raw buffers are transient, never logged or placed in the verdict cache.
 The only content inspection is fixed Claude prefix comparisons: the interruption marker and the
 local slash-command markers (`<local-command-caveat>`, `<local-command-stdout>`,

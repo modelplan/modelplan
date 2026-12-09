@@ -4,6 +4,7 @@ package quota
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,30 +28,73 @@ import (
 // that account's row reports the turn as working; heartbeats alone, a finished turn, a non-GLM
 // endpoint or missing local-history consent never do, and then ZCode's log is not opened.
 
-// zcodeActivityRoutes sets up each ZCode route with a good reading taken at the returned time.
-var zcodeActivityRoutes = map[string]func(t *testing.T) (cache string, at time.Time){
-	"zcode.provider_file_key": func(t *testing.T) (string, time.Time) {
+// zcodeRoute is one ZCode route set up with a good reading taken at at. read takes another good
+// reading at a given time (its window current then); switchAccount makes the route name another
+// account, its files written at the given time, as ZCode does when the user switches.
+type zcodeRoute struct {
+	cache         string
+	at            time.Time
+	read          func(at time.Time)
+	switchAccount func(at time.Time)
+}
+
+func zcodeActivityRoute(t *testing.T, route string) zcodeRoute {
+	t.Helper()
+	switch route {
+	case "zcode.provider_file_key":
 		isolateHome(t)
 		t.Setenv("Z_AI_API_KEY", "")
 		home, _ := os.UserHomeDir()
 		writeZCodeProviders(t, home, zcodeTemplateProvider)
 		b11LocalHistory(t, true) // the user allowed ZCode's local history before the reading
-		at := b11After()
-		newZCodeServer(t, b11QuotaBody(at), 200, "api.z.ai", "open.bigmodel.cn")
-		cache := t.TempDir()
-		if err := ExecuteScopeRefresh(context.Background(), ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture()), consent.ScopeZaiAccountUsageAPIKey, at); err != nil {
+		r := zcodeRoute{cache: t.TempDir(), at: b11After()}
+		r.read = func(at time.Time) {
+			t.Helper()
+			newZCodeServer(t, b11QuotaBody(at), 200, "api.z.ai", "open.bigmodel.cn")
+			lcElapse()
+			if err := ExecuteScopeRefresh(context.Background(), ProductionPathsWithAdmission(r.cache, "1.0.0", consent.Capture()), consent.ScopeZaiAccountUsageAPIKey, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.switchAccount = func(at time.Time) {
+			t.Helper()
+			writeZCodeProviders(t, home, strings.ReplaceAll(zcodeTemplateProvider, "zcode-key-canary", "zcode-key-canary-b"))
+			b11Touch(t, at, ZCodeProviderConfig(home))
+		}
+		r.read(r.at)
+		return r
+	case "zcode.signin":
+		cache, home, dir, read := d632SignIn(t, "")
+		b11LocalHistory(t, true)
+		r := zcodeRoute{cache: cache, at: b11After()}
+		r.read = func(at time.Time) {
+			t.Helper()
+			newZCodeServer(t, b11QuotaBody(at), 200, "api.z.ai")
+			read(at)
+		}
+		r.switchAccount = func(at time.Time) {
+			t.Helper()
+			review1284Edit(t, dir, "credentials.json", func(m map[string]any) {
+				profile, _ := json.Marshal(map[string]any{"user_id": "user-other-b11"})
+				m["oauth:zai:user_info"] = zcodeTestEncrypt(t, string(profile), zcodeTestSecret)
+				m["account-provider:coding-plan:account:zai-individual-coding-plan:account:user-other-b11:api-key"] = zcodeTestEncrypt(t, zcodeAccountCanary+"-b11", zcodeTestSecret)
+			})
+			b11Touch(t, at, filepath.Join(ZCodeLoginDir(home), "credentials.json"))
+		}
+		r.read(r.at)
+		return r
+	}
+	t.Fatalf("route %s", route)
+	return zcodeRoute{}
+}
+
+func b11Touch(t *testing.T, at time.Time, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		if err := os.Chtimes(p, at, at); err != nil {
 			t.Fatal(err)
 		}
-		return cache, at
-	},
-	"zcode.signin": func(t *testing.T) (string, time.Time) {
-		cache, _, _, read := d632SignIn(t, "")
-		b11LocalHistory(t, true)
-		at := b11After()
-		newZCodeServer(t, b11QuotaBody(at), 200, "api.z.ai")
-		read(at)
-		return cache, at
-	},
+	}
 }
 
 // b11After is a time after the consent decisions the setup recorded (their time is the real clock):
@@ -83,6 +127,14 @@ func zcodeHeartbeats(at time.Time) string {
 	return b.String()
 }
 
+// writeZCodeCLIConfigAt writes ZCode's CLI config as written at the given time (a switch of the
+// main model's provider happens then).
+func writeZCodeCLIConfigAt(t *testing.T, home, base string, at time.Time) {
+	t.Helper()
+	writeZCodeCLIConfig(t, home, base)
+	b11Touch(t, at, ZCodeCLIConfig(home))
+}
+
 func writeZCodeCLIConfig(t *testing.T, home, base string) {
 	t.Helper()
 	dir := filepath.Join(home, ".zcode", "cli")
@@ -100,12 +152,13 @@ func writeZCodeCLIConfig(t *testing.T, home, base string) {
 func zcodeActivityRow(t *testing.T, o *speed.ActivityObserver, cache string, now time.Time) (root, ref string, running bool) {
 	t.Helper()
 	a := consent.Capture()
-	root, ref = ZCodeActivity(cache, a, now)
+	root, ref, since := ZCodeActivity(cache, a, now)
 	in := []rows.ActivityInput{}
 	if root != "" {
 		scopeAt := a.State().Scopes[consent.ScopeZaiLocalHistory].At
 		for _, v := range o.Observe(context.Background(), speed.ActivityLogs("", "", root, now), nil, now) {
-			if v.Source != "zcode" || v.RecordAt.Before(scopeAt) {
+			// As app_activity.go: only a turn started since the binding began is the account's.
+			if v.Source != "zcode" || v.RecordAt.Before(scopeAt) || v.StartedAt.Before(since) {
 				continue
 			}
 			in = append(in, rows.ActivityInput{ToolID: "zai", SubscriptionRef: ref, SessionRef: v.SessionRef, BindingVerified: true,
@@ -126,7 +179,8 @@ func TestB11Owner4ZCodeActivityEndToEnd(t *testing.T) {
 	for _, route := range []string{"zcode.provider_file_key", "zcode.signin"} {
 		t.Run(route, func(t *testing.T) {
 			t.Cleanup(lcRestart)
-			cache, at := zcodeActivityRoutes[route](t)
+			r := zcodeActivityRoute(t, route)
+			cache, at := r.cache, r.at
 			home, _ := os.UserHomeDir()
 			writeZCodeCLIConfig(t, home, "https://api.z.ai/api/coding/paas/v4")
 			// The app-server's own projection runs before the observer (as every rows build does).
@@ -167,19 +221,32 @@ func TestB11Owner4ZCodeActivityEndToEnd(t *testing.T) {
 			step("idle past the model wait", 4*time.Minute, zcodeHeartbeats(s(4*time.Minute)), false)
 
 			// Another provider's endpoint: no ZCode turn is the GLM plan's, and the log stays closed.
-			writeZCodeCLIConfig(t, home, "https://api.example.test/v1")
-			body += zcodeLogLine("turn.started", "sess_1", "turn_3", s(4*time.Minute+5*time.Second))
-			_ = os.WriteFile(log, []byte(body), 0o600)
+			writeLog := func(lines string, now time.Time) {
+				t.Helper()
+				body += lines
+				_ = os.WriteFile(log, []byte(body), 0o600)
+				b11Touch(t, now, log)
+			}
+			writeZCodeCLIConfigAt(t, home, "https://api.example.test/v1", s(4*time.Minute+time.Second))
 			now := s(4*time.Minute + 6*time.Second)
-			_ = os.Chtimes(log, now, now)
+			writeLog(zcodeLogLine("turn.started", "sess_1", "turn_3", s(4*time.Minute+5*time.Second)), now)
 			if root, _, running := zcodeActivityRow(t, o, cache, now); root != "" || running {
 				t.Fatalf("a non-GLM endpoint still watches ZCode (root %q, running %v)", root, running)
 			}
-			// Local history withdrawn: nothing of ZCode is watched, whatever the endpoint.
-			writeZCodeCLIConfig(t, home, "https://open.bigmodel.cn/api/paas/v4")
-			if root, _, running := zcodeActivityRow(t, o, cache, now); root == "" || !running {
-				t.Fatalf("setup: BigModel endpoint not watched (root %q, running %v)", root, running)
+			// ZC-5: switching the main model back to GLM does not relabel the turn that started on the
+			// other provider; a turn started after the switch is the GLM plan's.
+			writeZCodeCLIConfigAt(t, home, "https://open.bigmodel.cn/api/paas/v4", s(4*time.Minute+10*time.Second))
+			now = s(4*time.Minute + 12*time.Second)
+			writeLog(zcodeLogLine("model.request.started", "sess_1", "turn_3", s(4*time.Minute+11*time.Second)), now)
+			if root, _, running := zcodeActivityRow(t, o, cache, now); root == "" || running {
+				t.Fatalf("switching back to GLM relabelled a non-GLM turn (root %q, running %v)", root, running)
 			}
+			now = s(4*time.Minute + 16*time.Second)
+			writeLog(zcodeLogLine("turn.started", "sess_1", "turn_4", s(4*time.Minute+15*time.Second)), now)
+			if root, _, running := zcodeActivityRow(t, o, cache, now); root == "" || !running {
+				t.Fatalf("a turn started on BigModel does not light (root %q, running %v)", root, running)
+			}
+			// Local history withdrawn: nothing of ZCode is watched, whatever the endpoint.
 			b11DenyLocalHistory(t)
 			if root, _, running := zcodeActivityRow(t, o, cache, now); root != "" || running {
 				t.Fatalf("withdrawn local history still watches ZCode (root %q, running %v)", root, running)
@@ -263,7 +330,8 @@ func TestB11Owner7ZCodeSessionsBindToTheSubscription(t *testing.T) {
 	for _, route := range []string{"zcode.provider_file_key", "zcode.signin"} {
 		t.Run(route, func(t *testing.T) {
 			t.Cleanup(lcRestart)
-			cache, at := zcodeActivityRoutes[route](t)
+			r := zcodeActivityRoute(t, route)
+			cache, at := r.cache, r.at
 			t.Setenv("MODELPLAN_HISTORY", "") // history recording on, as in the app
 			home, _ := os.UserHomeDir()
 			writeZCodeCLIConfig(t, home, "https://api.z.ai/api/coding/paas/v4")
@@ -301,8 +369,8 @@ func TestB11Owner7ZCodeSessionsBindToTheSubscription(t *testing.T) {
 				}
 			}
 			// What observeAgents (cmd/modelplan/main.go) does for ZCode.
-			_, ref := ZCodeActivity(cache, consent.Capture(), now)
-			if err := speed.ObserveZCode(cache, home, speed.Ingest{Labels: true, Subscription: ref}, now); err != nil {
+			_, ref, since := ZCodeActivity(cache, consent.Capture(), now)
+			if err := speed.ObserveZCode(cache, home, speed.Ingest{Labels: true, Subscription: ref, SubscriptionSince: since}, now); err != nil {
 				t.Fatal(err)
 			}
 			account, _ := d632Row(t, cache, now, nil)

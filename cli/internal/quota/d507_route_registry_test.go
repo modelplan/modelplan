@@ -401,12 +401,15 @@ func TestD507EveryRouteDeclaresItsActivity(t *testing.T) {
 		cited := false
 		for _, f := range a.Authority.Files {
 			m := registryLines.FindStringSubmatch(f.Lines)
+			if m == nil {
+				continue // reported by checkRegistryReference
+			}
 			from, to := atoiOr(m[1]), atoiOr(m[1])
 			if m[3] != "" {
 				to = atoiOr(m[3])
 			}
 			for line := from; line <= to; line++ {
-				cited = cited || signal.Reference == fmt.Sprintf("%s@%s %s:%d", a.Authority.App, a.Authority.Commit[:7], f.Path, line)
+				cited = cited || len(a.Authority.Commit) >= 7 && signal.Reference == fmt.Sprintf("%s@%s %s:%d", a.Authority.App, a.Authority.Commit[:7], f.Path, line)
 			}
 		}
 		if !cited {

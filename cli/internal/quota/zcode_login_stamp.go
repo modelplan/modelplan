@@ -233,14 +233,17 @@ func zcodeStampInputs(dir string, admit func() bool) (in zcodeStampInput, transi
 			return in, false, true
 		}
 		secret := zcodeCredentialSecret()
-		in.material = zcodeAccountMaterial(in.sel, in.format, store, func(v string) string { return zcodeDecrypt(v, secret) })
+		in.material, _ = zcodeAccountMaterial(in.sel, in.format, store, func(v string) string { return zcodeDecrypt(v, secret) })
 	}
 	return in, false, false
 }
 
 // zcodeAccountMaterial names the account the read would use, in memory only. It follows
-// readZCodeLogin's choice of credential, without its time checks.
-func zcodeAccountMaterial(sel zcodeSelected, format string, store map[string]any, open func(string) string) string {
+// readZCodeLogin's choice of credential, without its time checks. identified is true when a
+// non-secret identity names the account (the stored profile's identity or a Start Plan JWT's
+// subject), false when only the plaintext key mirror does: then the material may separate
+// generations but is never the basis of a subscription reference (D632, review ZC-3).
+func zcodeAccountMaterial(sel zcodeSelected, format string, store map[string]any, open func(string) string) (material string, identified bool) {
 	identity := ""
 	if store != nil {
 		identity = zcodeIdentity(store, open, sel.family)
@@ -259,7 +262,7 @@ func zcodeAccountMaterial(sel zcodeSelected, format string, store map[string]any
 		mirror = ""
 	}
 	return zcodeMaterial(map[string]any{"family": sel.family, "provider": sel.providerID, "kind": sel.kind,
-		"identity": identity, "subject": subject, "mirror": mirror})
+		"identity": identity, "subject": subject, "mirror": mirror}), identity != "" || subject != ""
 }
 
 func zcodeMaterial(v map[string]any) string {
