@@ -5,7 +5,7 @@
 import {orderModels,starAbility} from './model-order.js';
 import {cardUsage} from './model-card.js';
 import {speedTierFor,type FastTier} from './speed-tiers.js';
-type Fader = {id:string;name:string;short:string;rec:string;e:([string,number|null,number|null,number|null]|[string,number|null,number|null,number|null,number])[];accounts:string[];sessions:{ref:string;sub:string|null}[];recordedEffort?:string;recordedFast?:boolean|null;tier?:FastTier;unlisted?:true};
+type Fader = {id:string;name:string;short:string;rec:string;e:([string,number|null,number|null,number|null]|[string,number|null,number|null,number|null,number])[];accounts:string[];sessions:{ref:string;sub:string|null}[];recordedEffort?:string;recordedFast?:boolean|null;tier?:FastTier;unlisted?:true;/** D541/D637: the publication gives this model no ★ (or no effort rows at all); `rec` is empty and no ★ is drawn. */noRec?:true;/** D640: with no ★, the highest-ability effort that has a cost: the lever rests there, with no ★ drawn. */top?:string};
 const object=(value:unknown):Record<string,unknown>|null=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null;
 const text=(value:unknown):string|null=>typeof value==='string'&&value.length>0&&value.length<=200?value:null;
 const number=(value:unknown):number|null=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1e12?value:null;
@@ -19,6 +19,8 @@ const level=(value:unknown):string|null=>{
  * models, in use first; `more` adds the other published models the cockpit may show. This is only a safety bound at the
  * deck's own 100-fader read limit; the D123 cap of 12 is `FADER_SET_LIMIT`, which "show all models" lifts. */
 export const FADER_LIMIT=100;
+/** The ability of a model's highest published effort, for ordering a model without a ★ (never shown as ★). */
+const topAbility=(rows:Fader['e']):number|null=>rows.reduce<number|null>((best,r)=>r[1]!==null&&(best===null||r[1]>best)?r[1]:best,null);
 /** A subscription a fader can name: its member key, the developer whose models it runs, its identity colour and its
  * roster (b8-owner-15: the models the tool reports for the account, else its published plan list; plan-models.ts
  * memberModelList). null or absent: no roster is known, and only the developer match decides. */
@@ -99,7 +101,7 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
  for(const [value,rank] of candidates){
   if(faders.length>=FADER_LIMIT)break;
   const model=object(value),id=text(model?.id),name=text(model?.name),recommended=level(model?.recommended),developer=text(model?.developerId);
-  if(!model||!id||!name||!recommended||!Array.isArray(model.efforts)||taken.has(id))continue;
+  if(!model||!id||!name||!Array.isArray(model.efforts)||taken.has(id))continue;
   if(filterPlans&&!lastUsed.has(id)&&!historyExempt(id,developer)&&!carriedBy(subscriptions,id,developer))continue;
   const rows:Fader['e']=[],seen=new Set<string>();let recommendedStarred=false;
   for(const value of model.efforts.slice(0,32)){
@@ -108,10 +110,11 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
    seen.add(label);if(label===recommended&&effort?.star===true)recommendedStarred=true;rows.push(aa!==null&&aa>0?[label,ability,cost,number(effort?.time),aa]:[label,ability,cost,number(effort?.time)]); // aaScore (D292): a reference only, after time
   }
   rows.sort((a,b)=>['Low','Med','High','XHigh','Max'].indexOf(a[0])-['Low','Med','High','XHigh','Max'].indexOf(b[0]));
-  if(!recommendedStarred)continue;
   const sessions=(Array.isArray(live)?live:[]).flatMap(value=>{const session=object(value),ref=text(session?.sessionRef);return ref&&session?.model===id?[{ref,sub:text(session.subscriptionRef)}]:[];});
   taken.add(id);tierOf.set(id,rank);const tier=speedTierFor(root.speedTiers,id);
-  faders.push({id,name,short:name,rec:recommended,e:rows,accounts:subscriptions.filter(s=>carries(s,id,developer)).map(s=>s.key),sessions,...(lastEffort.has(id)?{recordedEffort:lastEffort.get(id)!.effort,recordedFast:lastEffort.get(id)!.fast}:{}),...(tier?{tier}:{})});
+  let top:string|undefined,topRow:Fader['e'][number]|undefined;
+  if(!(recommendedStarred&&recommended))for(const r of rows)if(r[1]!==null&&r[2]!==null&&(!topRow||r[1]>topRow[1]!||(r[1]===topRow[1]&&r[2]<topRow[2]!))){topRow=r;top=r[0];}
+  faders.push({id,name,short:name,rec:recommendedStarred&&recommended?recommended:'',e:rows,...(recommendedStarred&&recommended?{}:{noRec:true as const,...(top?{top}:{})}),accounts:subscriptions.filter(s=>carries(s,id,developer)).map(s=>s.key),sessions,...(lastEffort.has(id)?{recordedEffort:lastEffort.get(id)!.effort,recordedFast:lastEffort.get(id)!.fast}:{}),...(tier?{tier}:{})});
  }
  // C8 (owner 11-29): one order for the lever cards, the Models page and the HUD list: 7-day tokens (history ranking) descending,
  // ties by ability at the recommended effort (study/rocket-r1/model-order.js). A session no longer lifts a model to the front.
@@ -131,7 +134,7 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
   else if(faders.length+unlisted.length<FADER_LIMIT)unlisted.push({id,name:display,short:display,rec:'',e:[],accounts:account?[account]:[],sessions:[{ref,sub}],unlisted:true});
  }
  // A card for a model the publication does not list has no tokens or ability to rank by: it sits after the running models and before the rest.
- const ordered=orderModels(faders,f=>({live:running.has(f.id),tokens:tokens7(f),ability:starAbility(f.e,f.rec)})),firstIdle=ordered.findIndex(f=>!running.has(f.id));
+ const ordered=orderModels(faders,f=>({live:running.has(f.id),tokens:tokens7(f),ability:starAbility(f.e,f.rec)??topAbility(f.e)})),firstIdle=ordered.findIndex(f=>!running.has(f.id));
  return {accounts,faders:firstIdle<0?[...ordered,...unlisted]:[...ordered.slice(0,firstIdle),...unlisted,...ordered.slice(firstIdle)]};
 }
 

@@ -32,7 +32,7 @@ register('host', {
   projectNone: ['line', '没有项目', 'No project'],
   // D277 session strip (CKP-STRIP-16/17): a model the producer could not name, and the elapsed / tokens cells' spoken labels.
   unknownModel: ['line', '未知模型', 'Unknown model'],
-  unlistedModel: ['lcd', '未收录', 'Not listed'],
+  unlistedModel: ['lcd', '未收录', 'Unlisted'],
   noSessions: ['line', '现在没有运行中的会话', 'No sessions running now'],
   noSessionsHint: ['line', '开始会话后会出现在这里', 'Sessions show up here'], // E2: the empty strip says what fills it
   sessionElapsed: ['aria', '已运行 {d}', 'Elapsed {d}'],
@@ -147,8 +147,10 @@ register('host', {
   webCompare: ['line', '在网站上对比', 'Compare on the website'],
   webHow: ['line', '怎么算的', 'How it’s worked out'],
   // Owner D277 (CKP-ENG-27): the quiet line under the engine table.
-  hudRank: ['aria', '第 {n} 位 · ★{e}', 'No. {n} · ★{e}'],
-  hudBasis: ['aria', '按能力与价格排名', 'ranked by ability and price'],
+  // D637 (2026-12-08): no rank (a model with only an AA score has none, D622); the effort, its ability and cost, and the frontier basis.
+  hudFacts: ['aria', '★{e} · 能力 {a} · {c}/任务', '★{e} · ability {a} · {c}/task'],
+  hudFactsNoStar: ['aria', '{e}（无推荐档位） · 能力 {a} · {c}/任务', '{e} (no recommended effort) · ability {a} · {c}/task'],
+  hudBasis: ['aria', '按能力与成本的前沿', 'ability–cost frontier'],
   updatedNow: ['line', '刚刚更新', 'Updated just now'],
   updatedMin: ['line', '{n} 分钟前更新', 'Updated {n} min ago'],
   updatedHour: ['line', '{n} 小时前更新', 'Updated {n} h ago'],

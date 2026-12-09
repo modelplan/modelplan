@@ -165,7 +165,7 @@ func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache,
 func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	b, err := os.ReadFile(PerfPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return PerfLedger{SchemaVersion: LedgerSchema}, true
+		return PerfLedger{SchemaVersion: ledgerWriteSchema}, true
 	}
 	if err == nil {
 		idlework.Open()
@@ -178,12 +178,12 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	if json.Unmarshal(b, &l) != nil || (l.SchemaVersion != 1 && l.SchemaVersion != LedgerSchema) || l.Since.IsZero() {
 		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
 	}
-	if l.SchemaVersion == 1 {
-		// The one migration of a v1 ledger: the non-idempotent ZCode split runs here and only here. The next write
-		// stamps schema 2, which a v1-only build refuses to write, so it can never append unsplit rows to a split ledger.
-		l.splitZCodeV1()
-		l.SchemaVersion, l.zsplit = LedgerSchema, true // readers see it at once; the next write keeps it
-	}
+	// The ZCode split of saved /1 usage runs only for a schema 1 file (a schema 2 file is never split again). The
+	// next write keeps it and stamps ledgerWriteSchema: a schema 2 file goes back to 1 while the pinned engine reads
+	// only 1, and a schema 1 file moves to 2 once ledgerWriteSchema does.
+	split := l.SchemaVersion == 1 && l.splitZCodeV1()
+	l.zsplit = split || l.SchemaVersion != ledgerWriteSchema // readers see it at once; the next write keeps it
+	l.SchemaVersion = ledgerWriteSchema
 	return l, true
 }
 
@@ -633,10 +633,17 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 	}
 }
 
-// LedgerSchema is the schema of perf.json and daily-long.json. 1 was written before the ZCode cache split and the source-row
-// reconciliation, which are not idempotent: a build that only knows 1 refuses to read or write 2, so it cannot mix
-// unsplit rows into a ledger that already was migrated. A v1 file is migrated once, on load, and written as 2.
+// LedgerSchema is the newest schema of perf.json and daily-long.json this build reads (1 and 2). 1 was written before
+// the ZCode cache split and the source-row reconciliation, which are not idempotent: a build that only knows 1
+// refuses to read or write 2, so it cannot mix unsplit rows into a ledger that already was migrated.
 const LedgerSchema = 2
+
+// ledgerWriteSchema is the schema this build writes into perf.json and daily-long.json. It stays 1 while a supported
+// engine reads only 1: the app's bundled engine (desktop/native/consent-cli-pin.json, v0.5.82) shares the profile
+// with the standalone CLI, and a schema 2 file would stop it reading or updating that history (audit A02). It moves
+// to 2 in a later CLI release, once the app pin and the plugin pins (codex/cli-pin.json) all name an engine that
+// reads 2 (v0.5.83 or later) and that app has shipped. A var only so tests cover both settings.
+var ledgerWriteSchema = 1
 
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
 const projectRule = 2
