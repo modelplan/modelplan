@@ -167,10 +167,24 @@ import OSLog
         case .launchButton: return env.launchButtonFrame()
         case .menuBarIcon: return env.menuBarIconFrame()
         case .floatKey: return env.cockpitAttachmentKey()?.frame
-        case .portholeShutter: return env.cockpitTourFrames()["shutter"]
-        case .expandKey: return env.cockpitTourFrames()["expand"]
-        case .firstEffortSliderCap: return env.cockpitTourFrames()["cap"]
+        case .portholeShutter: return Self.onCockpit(env.cockpitTourFrames(), "shutter")
+        case .expandKey: return Self.onCockpit(env.cockpitTourFrames(), "expand")
+        case .firstEffortSliderCap: return Self.onCockpit(env.cockpitTourFrames(), "cap")
         }
+    }
+    /// A cockpit control's frame, or nil when it is not on the cockpit window (hidden, cropped or stale): a ring must never
+    /// point at the desktop.
+    static func onCockpit(_ frames: [String: CGRect], _ key: String) -> CGRect? {
+        guard let frame = frames[key], let window = frames["window"], window.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return nil }
+        return frame
+    }
+    /// Where a step's bubble hangs: the solid circle; else any circle that is on screen; else the middle of the cockpit
+    /// window (the controls the step names are hidden), with no ring.
+    static func bubbleTarget(circles: [TourPanelModel.Circle], cockpitWindow: CGRect?) -> (target: CGRect, circles: [TourPanelModel.Circle])? {
+        if let solid = circles.first(where: { !$0.dashed }) { return (solid.frame, circles) }
+        if let first = circles.first { return (first.frame, circles) }
+        guard let window = cockpitWindow else { return nil }
+        return (CGRect(x: window.midX, y: window.midY, width: 1, height: 1), [])
     }
     private func showStep(_ tour: TourProgress) {
         inviteVisible = false; invitePoller.cancel()
@@ -188,7 +202,8 @@ import OSLog
         let circles = bubble.circles.compactMap { circle in
             frame(for: circle.anchor).map { TourPanelModel.Circle(frame: $0, dashed: circle.dashed) }
         }
-        guard let solid = circles.first(where: { !$0.dashed }), let policy = env.windowPolicy() else { presenter.hide(); return }
+        let window = tour.step == .launchButton ? nil : env.cockpitTourFrames()["window"]
+        guard let placed = Self.bubbleTarget(circles: circles, cockpitWindow: window), let policy = env.windowPolicy() else { presenter.hide(); return }
         let primaryID: String
         switch tour.step {
         case .launchButton: primaryID = "tour.openIt"
@@ -199,7 +214,7 @@ import OSLog
                                    counter: "\(bubble.step.rawValue)/\(bubble.count)",
                                    primary: .init(id: primaryID, title: text(bubble.primary)),
                                    skip: .init(id: "tour.skip", title: text(bubble.skip)),
-                                   circles: circles, target: solid.frame)
+                                   circles: placed.circles, target: placed.target)
         presenter.show(model, reduceMotion: env.reduceMotion(), sharing: policy.0, collection: policy.1)
     }
     private func stop() {
