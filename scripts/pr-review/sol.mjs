@@ -382,22 +382,22 @@ export function parseAnswer(text, head, priorIds = []) {
   const body = String(text ?? "").replace(/\r/g, "").replace(/\s+$/, "");
   const ls = body.split("\n");
   const m = /^VERDICT: (merge|block)$/.exec(ls[ls.length - 1] ?? "");
-  if (!m) return { ok: false, why: "the answer has no final VERDICT line" };
+  if (!m) return { ok: false, code: "MISSING_VERDICT", why: "the answer has no final VERDICT line" };
   // A line that starts with a gate marker (a forged VERDICT, REVIEWER, REVIEW-TIER ...) is defused with a word joiner, so
   // the answer is posted as written but the gate and the coordinator never read it as a marker.
   const rest = ls.slice(0, -1).map((l) => (MARKER.test(l) ? `\u2060${l}` : l)).join("\n").replace(/\s+$/, "");
   const rm = /^Record: ([0-9a-f]{7,40})\b/m.exec(rest);
-  if (!rm) return { ok: false, why: "the answer has no top-level Record block (R19)" };
-  if (!head.startsWith(rm[1].toLowerCase())) return { ok: false, why: "the Record names another commit" };
+  if (!rm) return { ok: false, code: "MISSING_RECORD", why: "the answer has no top-level Record block (R19)" };
+  if (!head.startsWith(rm[1].toLowerCase())) return { ok: false, code: "WRONG_RECORD_COMMIT", why: "the Record names another commit" };
   const record = extractRecord(rest);
   // D484-5: a merge that replaces a block at the same head must give every blocker of that block an explicit disposition line in its Record: `<id> -> closed|fixed|withdrawn: <reason>` (one line per ID, any case, `->`, `=>` or the arrow character; a bare mention, `open` or no reason is rejected).
   if (m[1] === "merge") {
     const lines = String(record ?? "").split("\n");
     const missing = priorIds.filter((id) => !lines.some((l) => new RegExp(`^\\s*(?:[-*]\\s*)?\\**${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\**\\s*(?:->|=>|\u2192)\\s*(?:closed|fixed|withdrawn)\\s*:\\s*\\S.{2,}`, "i").test(l)));
-    if (missing.length) return { ok: false, why: `the Record gives no disposition for the replaced blocker ${missing.join(", ")}` };
+    if (missing.length) return { ok: false, code: "MISSING_DISPOSITION", why: `the Record gives no disposition for the replaced blocker ${missing.join(", ")}` };
   }
   const problems = validatorProblems(`${rest}\n\nVERDICT: ${m[1]} @ ${head} (ghsol)`);
-  if (problems.length) return { ok: false, why: `the answer would fail the verdict format: ${problems[0]}` };
+  if (problems.length) return { ok: false, code: /at least one blocker/.test(problems[0]) ? "BLOCK_WITHOUT_BLOCKER" : "VERDICT_FORMAT", why: `the answer would fail the verdict format: ${problems[0]}` };
   return { ok: true, verdict: m[1], body: rest, record };
 }
 
@@ -523,8 +523,20 @@ export function renderNoVerdictNote({ head, lane, why = "", runUrl = "" }) {
   if (body.split("\n").some((l) => MARKER.test(l))) throw new Error("no-verdict note has a gate marker");
   return body;
 }
-// The correction appended to the request for the one retry: what was wrong, and the format again.
-export const retryInput = (input, why) => `${input}\n\n--- Format correction ---\nYour previous answer was discarded: ${tidy(why)}. Answer the whole review again from the start. The last line must be exactly VERDICT: merge or VERDICT: block, a top-level Record block precedes it, and a block verdict names at least one BLOCKER with Trigger:, Consequence: and Acceptance test: lines. If nothing material blocks, answer merge.\n`;
+// The correction for the one retry. It is trusted text and goes through the provider's instruction channel
+// (providers.mjs, `instructions`), never into the evidence payload, which a reviewer rightly treats as untrusted
+// (sol-1298-4, SOL-1393-11). It is a FIXED template chosen from a closed list of failure codes (SOL-1638-1): nothing
+// the previous answer said, and nothing derived from it (blocker IDs, validator messages), ever reaches it.
+const FORMAT_RULE = "The last line must be exactly VERDICT: merge or VERDICT: block, a top-level Record block precedes it, and a block verdict names at least one BLOCKER with Trigger:, Consequence: and Acceptance test: lines. If nothing material blocks, answer merge.";
+export const RETRY_DEFECTS = {
+  MISSING_VERDICT: "it had no final line of the exact form VERDICT: merge or VERDICT: block",
+  MISSING_RECORD: "it had no top-level Record block",
+  WRONG_RECORD_COMMIT: "its Record block named a commit other than the head under review",
+  MISSING_DISPOSITION: "its Record gave no closed, fixed or withdrawn disposition line, with a reason, for each blocker of the earlier review it replaces",
+  BLOCK_WITHOUT_BLOCKER: "a block verdict did not name a BLOCKER with Trigger:, Consequence: and Acceptance test: lines",
+  VERDICT_FORMAT: "it did not follow the required verdict format",
+};
+export const retryInstructions = (code) => `Format correction (from the workflow, not from the PR). Your previous answer to this same request was discarded because ${RETRY_DEFECTS[code] ?? RETRY_DEFECTS.VERDICT_FORMAT}. Answer the whole review again from the start. ${FORMAT_RULE}`;
 
 // Every provider that could count here is out of quota (by default: tier 2 with the OpenAI quota out, since GLM decides
 // only the tiers in REVIEW_GLM_TIERS). The run posts this advisory note (no VERDICT) once per head, whichever lane
