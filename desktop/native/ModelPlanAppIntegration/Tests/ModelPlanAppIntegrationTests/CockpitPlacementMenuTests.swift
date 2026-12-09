@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
+import ModelPlanDock
 import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
@@ -37,11 +38,11 @@ import ModelPlanSettings
         await app.prepare(); app.allowDockPresentation()
         addTeardownBlock { @MainActor in app.composition.dock.close() }
         let (first, second) = (left, right)
-        app.displayList = { [("Built-in Display", first), ("Studio Display", second)] }
+        app.displayList = { [(name: "Built-in Display", frame: first), (name: "Studio Display", frame: second)] }
         app.windowCommandTargetProvider = { nil }
         return app
     }
-    private func title(_ item: DockMenuPresentationItem) -> String { item.title ?? "" }
+    private func titleList(_ items: [DockMenuPresentationItem]) -> [String] { items.map { (item: DockMenuPresentationItem) -> String in item.title ?? "" } }
 
     func testTheAppMenuBarHasTheStandardWindowMenu() async throws {
         _ = NSApplication.shared
@@ -52,14 +53,14 @@ import ModelPlanSettings
         app.menuNeedsUpdate(app.applicationWindowMenu)
         let titles = app.applicationWindowMenu.items.filter { !$0.isSeparatorItem }.map(\.title)
         XCTAssertEqual(titles, ["Minimize", "Zoom", "Fill", "Center", "Move to Built-in Display", "Move to Studio Display", "Bring All to Front"])
-        let byTitle = Dictionary(uniqueKeysWithValues: app.applicationWindowMenu.items.map { ($0.title, $0) })
+        let byTitle = Dictionary(uniqueKeysWithValues: app.applicationWindowMenu.items.filter { !$0.isSeparatorItem }.map { ($0.title, $0) })
         XCTAssertEqual(byTitle["Minimize"]?.action, #selector(NSWindow.performMiniaturize(_:)))
         XCTAssertEqual(byTitle["Zoom"]?.action, #selector(NSWindow.performZoom(_:)))
         XCTAssertEqual(byTitle["Bring All to Front"]?.action, #selector(NSApplication.arrangeInFront(_:)))
         XCTAssertEqual((byTitle["Move to Studio Display"]?.representedObject as? NSValue)?.rectValue, right)
         // One display: no Move to items, and the menu is rebuilt (not doubled) on every open.
         let only = left
-        app.displayList = { [("Built-in Display", only)] }
+        app.displayList = { [(name: "Built-in Display", frame: only)] }
         app.menuNeedsUpdate(app.applicationWindowMenu)
         XCTAssertEqual(app.applicationWindowMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Minimize", "Zoom", "Fill", "Center", "Bring All to Front"])
     }
@@ -80,9 +81,13 @@ import ModelPlanSettings
         let console = try XCTUnwrap(console)
         XCTAssertTrue(console.isShowing)
         app.windowCenter(nil)
-        XCTAssertEqual(console.centered.count, 1); XCTAssertNil(console.centered[0] ?? nil, "Center: where the cockpit is")
+        XCTAssertEqual(console.centered.count, 1)
+        let first: CGRect?? = console.centered.first
+        XCTAssertNotNil(first, "one request")
+        XCTAssertNil(first ?? nil, "Center: where the cockpit is")
         app.moveWindowCommandTarget(toDisplay: right)
-        XCTAssertEqual(console.centered.last ?? nil, right, "Move to display")
+        let last: CGRect? = console.centered.last ?? nil
+        XCTAssertEqual(last, Optional(right), "Move to display")
         let fill = app.applicationWindowMenu.items.first { $0.action == #selector(EngineDockMenuApplication.windowFill(_:)) }
         XCTAssertFalse(app.validateMenuItem(try XCTUnwrap(fill)), "Fill is for resizable windows, not the cockpit")
     }
@@ -92,7 +97,7 @@ import ModelPlanSettings
         let app = try await makeApp()
         // Closed: Bring Cockpit Back opens it; Center and Move to wait for an open cockpit.
         var items = app.cockpitPlacementMenuItems(english: true, available: true)
-        XCTAssertEqual(items.map(title), ["Bring Cockpit Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
+        XCTAssertEqual(titleList(items), ["Bring Cockpit Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
         XCTAssertNotNil(items[0].action); XCTAssertNil(items[1].action); XCTAssertNil(items[2].action)
         items[0].action?()
         let console = try XCTUnwrap(console)
@@ -103,9 +108,11 @@ import ModelPlanSettings
             XCTAssertTrue(items.allSatisfy { $0.action != nil }, "detached \(detached): every item is live")
             items[0].action?(); items[1].action?(); items[3].action?()
             XCTAssertEqual(console.broughtBack, 1, "detached \(detached)")
-            XCTAssertEqual(console.centered.count, 2); XCTAssertNil(console.centered[0] ?? nil); XCTAssertEqual(console.centered[1] ?? nil, right)
+            XCTAssertEqual(console.centered.count, 2)
+            let centeredNow: CGRect? = console.centered[0] ?? nil, movedTo: CGRect? = console.centered[1] ?? nil
+            XCTAssertNil(centeredNow); XCTAssertEqual(movedTo, Optional(right))
         }
-        XCTAssertEqual(app.cockpitPlacementMenuItems(english: false, available: true).map(title), ["找回驾驶舱", "居中", "移到 Built-in Display", "移到 Studio Display"])
+        XCTAssertEqual(titleList(app.cockpitPlacementMenuItems(english: false, available: true)), ["找回驾驶舱", "居中", "移到 Built-in Display", "移到 Studio Display"])
         XCTAssertTrue(app.cockpitPlacementMenuItems(english: true, available: false).allSatisfy { $0.action == nil }, "paused: nothing acts")
     }
 }
