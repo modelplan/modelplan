@@ -486,7 +486,7 @@ public enum EngineDeadlineFacts {
             let linkList = (preferred ?? cardShownEvent).map(resetEventLinks) ?? []
             var presentation = DockContentRow(input: input, reason: reasonText, nextStep: nextStepText,
                 originalObservedAt: date(account.observedAt), plan: planName,
-                sourceName: sourceName(account.route), resetTimes: resets, windowDescriptions: descriptions,
+                sourceName: Self.sourceName(account, tool: row.id, english: english), resetTimes: resets, windowDescriptions: descriptions,
                 additionalRows: reserve, resetCountExpiry: resetCount?.expiry, links: linkList,
                 windowObservations: observations, cardReadingState: cardState,
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
@@ -732,6 +732,15 @@ public enum EngineDeadlineFacts {
     }
     private func sourceName(_ route:RowsRoute) -> String {
         Self.sourceName(route, english: english)
+    }
+    /// The account's source label: the route's name, or the finer lane when the reading names one (D563; Token Monitor
+    /// connectionPresentation.js:sourceForReading lets `sourceDetail` win over `source`). Antigravity's CLI is named by its
+    /// program, "agy", as Pulse does (UsageRoute.swift: `antigravityCLI` -> "agy"), in both languages.
+    static func sourceName(_ account: RowsAccount, tool: String, english: Bool) -> String {
+        if account.sourceDetail == .cli {
+            return tool == "antigravity" ? "agy CLI" : (english ? "Tool CLI" : "工具命令行")
+        }
+        return sourceName(account.route, english: english)
     }
     static func sourceName(_ route: RowsRoute, english: Bool) -> String {
         switch route {

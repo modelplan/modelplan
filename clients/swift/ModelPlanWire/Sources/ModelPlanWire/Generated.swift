@@ -199,6 +199,7 @@ public struct RowsAccount: Codable, Sendable {
     public let `resetCards`: RowsResetCards?
     public let `refreshNotBefore`: WireTimestamp?
     public let `route`: RowsRoute
+    public let `sourceDetail`: RowsSourceDetail?
     public let `subscriptionRef`: String?
     public let `accountLocator`: String?
     public let `plan`: RowsPlan
@@ -215,6 +216,7 @@ public struct RowsAccount: Codable, Sendable {
         case `resetCards`
         case `refreshNotBefore`
         case `route`
+        case `sourceDetail`
         case `subscriptionRef`
         case `accountLocator`
         case `plan`
@@ -226,12 +228,13 @@ public struct RowsAccount: Codable, Sendable {
         case `lastFailure`
         case `windows`
     }
-    public init(`today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow]) throws {
+    public init(`today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `sourceDetail`: RowsSourceDetail? = nil, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow]) throws {
         self.`today` = `today`
         self.`activity` = `activity`
         self.`resetCards` = `resetCards`
         self.`refreshNotBefore` = `refreshNotBefore`
         self.`route` = `route`
+        self.`sourceDetail` = `sourceDetail`
         self.`subscriptionRef` = `subscriptionRef`
         self.`accountLocator` = `accountLocator`
         self.`plan` = `plan`
@@ -253,6 +256,8 @@ public struct RowsAccount: Codable, Sendable {
         self.`resetCards` = try c.decodeIfPresent(RowsResetCards.self, forKey: .`resetCards`)
         self.`refreshNotBefore` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`refreshNotBefore`)
         self.`route` = try c.decode(RowsRoute.self, forKey: .`route`)
+        if c.contains(.`sourceDetail`), try c.decodeNil(forKey: .`sourceDetail`) { throw WireDecodeError.invalidIdentity }
+        self.`sourceDetail` = try? c.decodeIfPresent(RowsSourceDetail.self, forKey: .`sourceDetail`)
         self.`subscriptionRef` = try c.decodeIfPresent(String.self, forKey: .`subscriptionRef`)
         self.`accountLocator` = try c.decodeIfPresent(String.self, forKey: .`accountLocator`)
         self.`plan` = try c.decode(RowsPlan.self, forKey: .`plan`)
@@ -273,6 +278,7 @@ public struct RowsAccount: Codable, Sendable {
         try c.encodeIfPresent(`resetCards`, forKey: .`resetCards`)
         try c.encodeIfPresent(`refreshNotBefore`, forKey: .`refreshNotBefore`)
         try c.encode(`route`, forKey: .`route`)
+        try c.encodeIfPresent(`sourceDetail`, forKey: .`sourceDetail`)
         try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
         try c.encode(`accountLocator`, forKey: .`accountLocator`)
         try c.encode(`plan`, forKey: .`plan`)
@@ -1698,6 +1704,25 @@ public struct RowsRowsSummary: Codable, Sendable {
     }
 }
 
+public enum RowsSourceDetail: Codable, Sendable, Equatable {
+    case `cli`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "cli": self = .`cli`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`cli`: return "cli"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public enum RowsState: Codable, Sendable, Equatable {
     case `off`
     case `needsAction`
