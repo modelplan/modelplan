@@ -20,7 +20,7 @@ register('host', {
   alertUnread: ['aria', '{n} 条未读提醒', '{n} unread alerts'],
   // D474 §7.1: the ALERT lamp's tooltip, under the worst quota sentence (long form).
   lampHint: ['aria', '点一下打开提醒列表（{n} 条提醒）', 'Click to open the notice list ({n} notices)'],
-  shortcutKey0: ['line', '快捷键 0', 'Shortcut key 0'],
+  shortcutKey0: ['line', '快捷键 ⌥0', 'Shortcut key ⌥0'],
   allScope: ['aria', '全部', 'All'],
   helpAria: ['aria', '驾驶舱说明', 'Cockpit help'],
   helpTitle: ['prose', '发动机 = 订阅 · 档位推杆 = 模型 · 喷口光 = 正在用', 'Engine = subscription · Effort slider = model · Glow = working now'],
@@ -40,7 +40,6 @@ register('host', {
   unknownModel: ['line', '未知模型', 'Unknown model'],
   unlistedModel: ['lcd', '未收录', 'Unlisted'],
   noSessions: ['line', '现在没有运行中的会话', 'No sessions running now'],
-  noSessionsHint: ['line', '开始会话后会出现在这里', 'Sessions show up here'], // E2: the empty strip says what fills it
   sessionElapsed: ['aria', '已运行 {d}', 'Elapsed {d}'],
   sessionTokens: ['aria', '{n} token', '{n} tokens'],
   workingNow: ['lcd', '正在用', 'working now'],
@@ -58,9 +57,9 @@ register('host', {
   range7d: ['silk', '7天', '7d'],
   range30d: ['silk', '30天', '30d'],
   pageN: ['aria', '第 {n} 页', 'Page {n}'],
-  shortcutKey: ['aria', '快捷键 {digit}', 'Shortcut key {digit}'],
+  shortcutKey: ['aria', '快捷键 ⌥{digit}', 'Shortcut key ⌥{digit}'], // D667: bare 1–5 open the big screen's views
   projectN: ['lcd', '项目 {n}', 'Project {n}'],
-  moreSessions: ['line', '另有 {n} 个会话 ▸', '{n} more sessions ▸'],
+  moreSessionsShort: ['line', '另 {n} 个 ›', '{n} more ›'], // D667: the strip's overflow line opens 去向 · sessions
   pageOverview: ['aria', '总览', 'Overview'],
   pageSubscription: ['aria', '订阅', 'Plans'],
   pageEffort: ['aria', '模型', 'Models'],
@@ -123,7 +122,7 @@ register('host', {
   helpNote4: ['prose', '设置：在独立窗口调整偏好或重新显示提示。', 'Settings: adjust preferences or show hints again in its window.'],
   helpNote5: ['prose', '独立窗口', 'Float as window'],
   helpNote6: ['prose', '关闭：结束本地试档并收起驾驶舱。', 'Close: end the local Try and close the Cockpit.'],
-  helpNote7: ['prose', '引擎快捷键：0 = 全部；1–6 = 当前显示的订阅。', 'Engine shortcuts: 0 = All; 1–6 = visible subscriptions.'],
+  helpNote7: ['prose', '快捷键：1–5 = 大屏视图；⌥0 = 全部；⌥1–⌥9 = 订阅；[ ] = 时间范围；V = 柱 / 点阵。', 'Shortcuts: 1–5 = big-screen views; ⌥0 = All; ⌥1–⌥9 = subscriptions; [ ] = time range; V = bars / grid.'],
   helpNote8: ['prose', '今天输出；今天平均生成速度为可测速输出 token 总量除以生成秒数总量，不是实时速度；用量按工具当前使用的订阅显示，较早的用量可能属于别的账号', 'Today’s output; today’s average generation speed is summed eligible output tokens divided by summed generation seconds, not live speed; usage is shown under each tool’s current subscription; earlier activity may belong to another account'],
   helpNote9: ['prose', '近 60 秒生成速度：合格请求至少 5 个样本；-- 表示不可用', 'Generation speed in the last 60 seconds; at least 5 eligible samples; -- means unavailable'],
   helpNote10: ['prose', '5小时：这一行只放 5小时额度，空白表示没有此额度。', '5h: only 5h quota appears here; a blank means none exists.'],
@@ -134,7 +133,8 @@ register('host', {
   helpNote15: ['prose', '会话记录：运行中的在前，按一行查看详情。', 'Session record: running sessions come first; press a row for details.'],
   helpNote16: ['prose', '喷口光：表示这个订阅正在用，不表示额度告警。', 'Glow: this subscription is working now; it does not mean an alert.'],
   helpNote17: ['prose', '灯 = 有会话运行中', 'Lamp = a session is running'],
-  idleHead: ['line', '现在没有运行中的会话 · 最近', 'Nothing running · recent'],
+  tapeQuiet: ['line', '没有运行中的会话', 'No sessions running'], // D667: the strip's one line with nothing running (D516 glossary: 运行中, not 在跑)
+  tapeRecent: ['line', '最近：', 'Last: '],
   alStale: ['alert', '{s} · 读数过期', '{s} · Stale'],
   alStaleAge: ['alert', '{s} · 读数过期 · {age} 前', '{s} · Stale · {age} ago'],
   alCardsOne: ['alert', '{s} · 额外重置有 {n} 次将在 48 小时内到期', '{s} · {n} reset expires within 48 hours'],

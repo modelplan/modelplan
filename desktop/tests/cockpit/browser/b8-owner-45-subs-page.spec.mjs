@@ -87,7 +87,7 @@ test('b8-owner-45 a banked reset expiring within 48 h is a notice (not amber), a
 test('b8-owner-45 usage: total, ≈cost slot, split bar and legend; Today says no statistics yet',async({page})=>{
  await open(page,fixture({week:50,five:90}));await shot(page,'s2-usage-en');
  await expect(page.locator('.stat-h')).toContainText('7d usage');await expect(page.locator('svg.u-bar rect').first()).toBeVisible();
- for(let i=0;i<2;i++)await page.locator('[data-opt="range"]').click({position:{x:2,y:2}});
+ await page.locator('[data-range-key="today"]').click();// D667: the strip's keys are the one range
  await expect(page.locator('.sp-stats')).toContainText('No usage statistics for today yet');await shot(page,'s7-today-en');
 });
 test('b8-owner-45 Chinese: labels and one reset phrase; the white mark; accent strip colour is the maker accent',async({page})=>{

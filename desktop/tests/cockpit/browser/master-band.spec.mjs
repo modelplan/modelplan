@@ -71,18 +71,18 @@ test('§7.3 / D612 digits scope by place in the whole order (any page); a digit 
  const asked=()=>page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='scopeSelect').map(m=>m.key));
  await page.keyboard.press('Alt+ArrowRight');
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
- await page.keyboard.press('6');
+ await page.keyboard.press('Alt+6');
  expect((await asked()).at(-1)).toBe(ref(5));// the key's corner number is its place in the whole order: 6 is the first column of page 2
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  expect((await asked()).at(-1)).toBe(ref(0));// and 1 reaches a subscription on the other page
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
  await page.keyboard.press('Alt+ArrowRight');
  const before=(await asked()).length;
- await page.keyboard.press('9');
+ await page.keyboard.press('Alt+9');
  expect((await asked()).length,'seven subscriptions: key 9 has no target').toBe(before);
  await page.keyboard.press('Alt+ArrowLeft');
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
- await page.keyboard.press('0');
+ await page.keyboard.press('Alt+0');
  expect((await asked()).at(-1)).toBe('all');
  void send;void receive;
 });

@@ -87,8 +87,8 @@ test('audit F 7 (CKP-FAD-17): an empty slot never keeps a trial\'s ghost cap',as
  // the trial renders asynchronously on a loaded runner: wait for the ghost cap before switching banks
  await expect(ghost).toBeVisible();
  await expect(ghost).toHaveJSProperty('hidden',false);
- await page.keyboard.press(']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
- await page.keyboard.press(']');
+ await page.keyboard.press('Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
+ await page.keyboard.press('Shift+BracketRight');
  await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
  await expect(page.locator('.fd-ch[data-slot="1"]')).toHaveClass(/\bempty\b/);
  await expect(ghost).toHaveJSProperty('hidden',true);

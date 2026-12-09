@@ -29,8 +29,8 @@ async function open(page,{display=true}={}){
  return {send,receive};
 }
 const header=page=>page.locator('[data-range-key][aria-checked="true"]');
-const pageKey=page=>page.locator('[data-opt="range"] b.on');
-const plans=async page=>{await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
+const pageKey=page=>page.locator('[data-range-key][aria-checked="true"] .rk-label');// D667: the strip's keys are the one range
+const plans=async page=>{await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
 
 test('G3-171 a range chosen in the header while another tab is open is the range the Subscriptions page draws',async({page})=>{
  await open(page);
@@ -65,7 +65,7 @@ test('G3-171 opening Subscriptions before the first reply shows a loading state,
  await expect(page.locator('.mfd-page .fr-guide')).toHaveCount(0);
  expect(await receive(send('display',{data:history()}))).toBe(true);
  await expect(page.locator('.mfd-page')).not.toHaveAttribute('aria-busy','true');
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  await expect(page.locator('.sp-stats')).toHaveAttribute('data-days','30');
  await expect(header(page)).toHaveAttribute('data-range-key','30d');
 });

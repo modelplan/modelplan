@@ -65,6 +65,8 @@ for(const [locale,updated,refresh] of [['en','Updated 3 min ago','Refresh'],['zh
   await expect(page.locator('.ck-eng .eng-upd,.ck-eng .eng-foot'),'no strip under the table').toHaveCount(0);
   // Quiet: no stale mark or badge anywhere on the table.
   await expect(page.locator('.ck-eng .grey, .ck-eng [data-state="stale"]')).toHaveCount(0);
+  // D667: the strip settles its height after the first reading and the overview redraws once; measure the settled page.
+  await expect.poll(async()=>!!(await line.boundingBox())).toBe(true);
   const [screen,box]=await Promise.all([page.locator('.mfd-screen').boundingBox(),line.boundingBox()]);
   expect(box.y+box.height,'inside the overview screen').toBeLessThanOrEqual(screen.y+screen.height+1);
   expect(box.y,'on its bottom line').toBeGreaterThan(screen.y+screen.height*0.6);
@@ -91,7 +93,7 @@ test('CKP-ENG-27 Refresh asks native for all, or for the selected subscription; 
  expect((await actions(page)).filter(a=>a.action!=='cautionAck'),'a scripted click asks for nothing (the lamp acknowledgement is the host\'s own report, not a request)').toEqual([]);
  await button.click();
  expect((await actions(page)).at(-1)).toEqual({action:'refreshMember',key:'all'});
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  await expect(page.locator('.pg-overview button.eng-upd-r')).toHaveAccessibleName(/again/);
  await page.locator('.pg-overview button.eng-upd-r').click();
  expect((await actions(page)).at(-1)).toEqual({action:'refreshMember',key:account.subscriptionRef});

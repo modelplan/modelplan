@@ -54,6 +54,6 @@ test('B13 the HUD and the Effort page use short names',async({page})=>{
  await page.locator('[data-mfd="page:tune"]').click();
  const names=await page.locator('.mfd-page .md-n').allTextContents();
  expect(names).toContain('Terra 6.1');expect(names.join(' ')).not.toContain('GPT-6.1 Terra');
- await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  expect((await page.locator('.mfd-page text').allTextContents()).join(' ')).not.toContain('GPT-6.1');
 });

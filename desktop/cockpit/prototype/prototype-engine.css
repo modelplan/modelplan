@@ -4,35 +4,35 @@
 
 .eng-krow{position:relative;min-width:0}
 .lb-basis{display:block;font-style:normal;font-size:10px;opacity:.7;letter-spacing:0}
-.ck-eng .ek{position:relative;height:26px;display:grid;place-items:center;border-radius:4px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised)}
+/* D667: the subscription keys are the board's column heads: flat keys in the strip keys' family, joined by 1 px seams; the
+   lit key is a shade darker with its brand line at full strength (no glow); no corner numbers. */
+.ck-eng .ek{position:relative;height:26px;display:grid;place-items:center;border-radius:var(--r-hw);background:var(--key-2);box-shadow:var(--key-edge)}
 .eng-keys{position:absolute;top:0;bottom:0;left:calc(var(--bz) + var(--eng-pl) + var(--eng-lab) + var(--eng-gap));right:calc(var(--bz) + var(--eng-pr));
   display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--eng-gap)}
 
 .eng-keys .ek{min-width:0}
 .ck-eng .ek .lamp{flex:none;width:16px;height:16px;object-fit:contain;opacity:.8}
 .ck-eng .ek .lamp[src*="-white"]{filter:var(--key-logo-filter)}
-.ck-eng .ek .bl{position:absolute;left:8px;right:8px;bottom:3px;height:2px;border-radius:1px;background:var(--v);opacity:.5;box-shadow:0 0 4px var(--v)}
+.ck-eng .ek .bl{position:absolute;left:8px;right:8px;bottom:3px;height:2px;border-radius:1px;background:var(--v);opacity:.5}
 
-.ck-eng .ek.on{transform:translateY(1px);background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed)}
+.ck-eng .ek.on{background:var(--key-p2);box-shadow:var(--key-edge-on)}
 .ck-eng .ek.on .lamp{opacity:1}
-.ck-eng .ek.on .bl{opacity:1;box-shadow:0 0 6px var(--v),0 0 12px var(--v)}
+.ck-eng .ek.on .bl{opacity:1}
 .ck-eng .ek.off .lamp{opacity:.42}/* b8-owner-12 (owner 11-30): an unselected key keeps its subscription colour readable (.62; was .22, near black on the dark key); the selected key still stands out at full strength with its glow. */
 .ck-eng .ek.off .bl{opacity:.62;box-shadow:none}
 .ck-eng .ek.arrive .lamp{opacity:1}
-.ck-eng .ek .ki{position:absolute;left:4px;top:3px;font:500 10px/1 var(--f-silk);color:var(--dim)}
+.ck-eng .ek .ki{display:none}
 .ck-eng .ek-all{position:absolute;left:0;top:0;width:calc(var(--bz) + var(--eng-pl) + var(--eng-lab))}
 .ck-eng .ek-all span{font:500 10px/1 var(--f-silk);color:var(--silk)}
 .ck-eng .ek-all .bl{--v:var(--lcd-ink);opacity:.22;box-shadow:none;pointer-events:none}
-.ck-eng .ek-all.on .bl{opacity:1;box-shadow:0 0 6px var(--lcd-ink),0 0 12px var(--lcd-ink)}
-.ck-eng .ek-all.on span{color:var(--silk-hi);text-shadow:0 0 6px color-mix(in srgb,var(--silk-hi) 40%,transparent)}
+.ck-eng .ek-all.on .bl{opacity:1}
+.ck-eng .ek-all.on span{color:var(--silk-hi)}
 
 
 
 .ck-eng .eng-keys .ek{display:flex;justify-content:center;align-items:center;gap:5px;padding:0 3px 3px;overflow:hidden}
 .ck-eng .ek-name{font:500 11px/14px var(--f-silk);color:var(--silk-hi);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ck-eng .ek .ki{font-size:8px;left:3px;top:2px}
 .eng-lcd{grid-row:2;position:relative;display:grid;grid-template-columns:var(--eng-lab) minmax(0,1fr);column-gap:var(--eng-gap);padding:4px var(--eng-pr) 4px var(--eng-pl);min-height:0;background:var(--lcd-glass);box-shadow:var(--bezel);overflow:hidden}
-.eng-lcd::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,var(--lcd-glare),color-mix(in srgb,var(--lcd-glare) 30%,transparent) 32%,transparent 33%)}
 .eng-labels{display:grid;grid-template-rows:var(--rows);align-items:center;min-height:0}
 .eng-labels .lb{font:10px/1 var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
 .eng-cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--eng-gap);min-width:0;min-height:0}

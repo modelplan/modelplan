@@ -49,7 +49,7 @@ test('D63 the Today view keeps only today’s sessions',async({page})=>{
  expect(await rows(page)).toEqual(['00000000000000a1']);
 });
 test('D63 a subscription scope keeps its own recorded sessions; unbound ones stay under All',async({page})=>{
- await open(page,fixture());await timeView(page,'7d');await page.keyboard.press('1');
+ await open(page,fixture());await timeView(page,'7d');await page.keyboard.press('Alt+1');
  expect(await rows(page)).toEqual(['00000000000000a1','00000000000000b2']);
 });
 test('D63 project names off hide the recorded sessions’ labels too',async({page})=>{

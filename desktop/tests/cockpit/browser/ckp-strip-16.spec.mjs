@@ -2,6 +2,8 @@
 // Owner decision D277 (2026-11-16): CKP-STRIP-09 / CKP-STRIP-16 / CKP-STRIP-17 on the built page through its normal
 // bridge, with synthetic data only. A strip line reads chip · tool · project · model + effort · elapsed · tokens · right
 // end; the right end is "● 58 t/s" with the cursor while running, "6m ago" when idle. The strip is "now".
+// D667 (owner 2026-12-09): only running sessions are rows (three at most, then "N more ›"); with nothing running one quiet
+// line names the last session seen ("No sessions running · Last: …").
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
@@ -28,8 +30,8 @@ function stripData(){
 }
 const cells=row=>row.evaluate(e=>[...e.children].map(c=>c.className.split(' ')[0]));
 
-test('CKP-STRIP-16 a line reads chip, tool, project, model and effort, elapsed, tokens, then the right end',async({page})=>{
- await open(page,stripData());const rows=page.locator('.ck-tape .t-observed');await expect(rows).toHaveCount(3);
+test('CKP-STRIP-16 / D667 a line reads chip, tool, project, model and effort, elapsed, tokens, then the right end',async({page})=>{
+ await open(page,stripData());const rows=page.locator('.ck-tape .t-observed');await expect(rows).toHaveCount(2);// D667: running rows only
  expect(await cells(rows.first())).toEqual(['chip','t-tool','t-proj','t-title','t-me','t-elapsed','t-tok','t-cost','t-live']);
  const first=rows.nth(0);
  await expect(first.locator('.t-tool')).toHaveText('Claude');await expect(first.locator('.t-proj')).toHaveText('modelplans.ai');
@@ -43,17 +45,20 @@ test('CKP-STRIP-16 a line reads chip, tool, project, model and effort, elapsed, 
  for(const row of await rows.all()){await expect(row.locator('.t-time,.t-dot')).toHaveCount(0);expect(await row.textContent()).not.toContain('--');}
 });
 
-test('CKP-STRIP-09 an idle line ends in its age only, with no speed and no cursor; it follows the clock',async({page})=>{
- const {send,receive}=await open(page,stripData()),idle=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]');
- await expect(idle.locator('.t-live')).toHaveText('6m ago');await expect(idle.locator('.t-live .t-cur')).toHaveCount(0);await expect(idle.locator('.t-elapsed')).toHaveText('25m');await expect(idle.locator('.t-tok')).toHaveText('96k');
+test('CKP-STRIP-09 / D667 with nothing running the quiet line names the last session and ends in its age only, no speed or cursor; it follows the clock',async({page})=>{
+ const data=stripData();data.details.sessions=[data.details.sessions[1]];
+ const {send,receive}=await open(page,data),idle=page.locator('.ck-tape .t-quiet .t-recent[data-session="0000000000000002"]');
+ await expect(page.locator('.ck-tape .t-observed')).toHaveCount(0);await expect(page.locator('.ck-tape .t-quiet .t-none')).toHaveText('No sessions running');
+ await expect(idle).toHaveText(/^Last: Codex\s+cli\s+Unknown model Med\s+6m ago$/);await expect(page.locator('.ck-tape .t-cur')).toHaveCount(0);await expect(idle).not.toContainText('t/s');
  const deadline=await page.evaluate(()=>window.__events.filter(e=>e.type==='nextDeadline').at(-1)?.deadlineUnixMs);expect(deadline).toBe(String(NOW+60000));
  expect(await receive(send('tick',{nowUnixMs:String(NOW+3*60000),reason:'deadline'}))).toBe(true);
- await expect(idle.locator('.t-live')).toHaveText('9m ago');await expect(page.locator('.ck-tape .t-observed').first().locator('.t-elapsed')).toHaveText('45m');
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(idle.locator('.t-live')).toHaveText('9m 前');
+ await expect(idle).toHaveText(/9m ago$/);
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(idle).toHaveText(/^最近：Codex\s+cli\s+未知模型 Med\s+9m 前$/);
 });
 
 test('CKP-STRIP-17 tools use display names and an unknown model reads as dim "Unknown model"',async({page})=>{
- const {send,receive}=await open(page,stripData()),idle=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]'),model=idle.locator('.t-model');
+ const data=stripData();data.details.sessions[1].state='running';// D667: rows are running sessions
+ const {send,receive}=await open(page,data),idle=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]'),model=idle.locator('.t-model');
  await expect(idle.locator('.t-tool')).toHaveText('Codex');await expect(model).toHaveText('Unknown model');await expect(model).toHaveClass(/\bt-unknown\b/);await expect(idle.locator('.t-eff')).toHaveText('Med');
  const [dim,named]=await Promise.all([model,page.locator('.ck-tape .t-observed').first().locator('.t-model')].map(l=>l.evaluate(e=>getComputedStyle(e).color+'|'+getComputedStyle(e).opacity)));
  expect(dim).not.toBe(named);
@@ -74,7 +79,7 @@ test('CKP-STRIP-16 the strip shows the session total (input, cache and output), 
 });
 
 test('G3-134 an unlisted but readable model shows its prettified name with a dim "Unlisted" badge',async({page})=>{
- const data=stripData();Object.assign(data.details.sessions[1],{model:'unknown',modelDisplay:'Sol 6.2'});
+ const data=stripData();Object.assign(data.details.sessions[1],{model:'unknown',modelDisplay:'Sol 6.2',state:'running'});// D667: rows are running sessions
  const {send,receive}=await open(page,data),line=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]');
  await expect(line.locator('.t-model')).toHaveText('Sol 6.2');await expect(line.locator('.t-model')).not.toHaveClass(/\bt-unknown\b/);await expect(line.locator('.t-badge')).toHaveText('Unlisted');await expect(line.locator('.t-eff')).toHaveText('Med');
  expect(await line.getAttribute('aria-label')).toContain('Sol 6.2 Unlisted Med');
@@ -84,16 +89,18 @@ test('G3-134 an unlisted but readable model shows its prettified name with a dim
  const other=page.locator('.ck-tape .t-observed[data-session="0000000000000001"]');await expect(other.locator('.t-badge')).toHaveCount(0);
 });
 
-test('CKP-STRIP-50 overflow reads "N more sessions", opens the where page; no session reads one grey line',async({page})=>{
+test('CKP-STRIP-50 / D667 past three running sessions "N more ›" opens the where page on its sessions; no session reads one grey line',async({page})=>{
  const data=stripData();const base=data.details.sessions[0];
- for(let i=4;i<=8;i++)data.details.sessions.push({...base,sessionRef:'000000000000000'+i,state:'idle',lastObservedAt:ago(i)});
- const {send,receive}=await open(page,data);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(4);
- const more=page.locator('.ck-tape .t-overflow');await expect(more).toHaveText('4 more sessions ▸');
+ for(let i=4;i<=8;i++)data.details.sessions.push({...base,sessionRef:'000000000000000'+i,state:'running',lastObservedAt:ago(0)});
+ const {send,receive}=await open(page,data);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(3);
+ const more=page.locator('.ck-tape .t-overflow');await expect(more).toHaveText('4 more ›');await expect(page.locator('.ck-tape .tl')).toHaveCount(4);
  await more.click();await expect(page.locator('.mfd-page.pg-where')).toBeVisible();
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(more).toHaveText('另有 4 个会话 ▸');
+ await expect(page.locator('.mfd-ok [data-opt="where"] b.on')).toHaveAttribute('data-choice','time');
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(more).toHaveText('另 4 个 ›');
  const none=stripData();none.details.sessions=[];
- expect(await receive(send('display',{data:none}))).toBe(true);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(0);await expect(page.locator('.ck-tape .t-none')).toHaveText('现在没有运行中的会话');
- expect(await receive(send('appearance',{...appearance,locale:'en'}))).toBe(true);await expect(page.locator('.ck-tape .t-none')).toHaveText('No sessions running now');
+ expect(await receive(send('display',{data:none}))).toBe(true);await expect(page.locator('.ck-tape .t-observed')).toHaveCount(0);await expect(page.locator('.ck-tape .t-none')).toHaveText('没有运行中的会话');
+ await expect(page.locator('.ck-tape .tl')).toHaveCount(1);await expect(page.locator('.ck-tape .t-recent')).toHaveCount(0);
+ expect(await receive(send('appearance',{...appearance,locale:'en'}))).toBe(true);await expect(page.locator('.ck-tape .t-none')).toHaveText('No sessions running');
 });
 
 test('CKP-STRIP-51 the strip never shows money; a line lights its model, a second click or empty space clears it',async({page})=>{
@@ -107,16 +114,16 @@ test('CKP-STRIP-51 the strip never shows money; a line lights its model, a secon
  await line.click();await expect(fader).toHaveClass(/\bsel\b/);
  await line.click();await expect(fader).not.toHaveClass(/\bsel\b/);
  await line.click();await expect(fader).toHaveClass(/\bsel\b/);
- await page.locator('.ck-tape .t-blank').first().click({force:true});await expect(fader).not.toHaveClass(/\bsel\b/);
+ await page.locator('.ck-tape').click({position:{x:2,y:1}});await expect(fader).not.toHaveClass(/\bsel\b/);// D667: no blank lines; the strip's own margin is empty space
 });
 
 test('macrev2-1024-3 the minute tick keeps the keyboard focus on the same listed session',async({page})=>{
  const {data:fixture}=visualFixture();const session=fixture.details.sessions[0];session.subscriptionRef=fixture.projection.rows[0].accounts[0].subscriptionRef;
- session.state='idle';session.lastObservedAt=ago(2);
- const {send,receive}=await open(page,fixture),line=page.locator(`.ck-tape .t-observed[data-session="${session.sessionRef}"]`);
+ for(const s of fixture.details.sessions)s.state='idle';session.lastObservedAt=ago(2);// D667: the last session is the quiet line's link
+ const {send,receive}=await open(page,fixture),line=page.locator(`.ck-tape [data-session="${session.sessionRef}"]`);
  await line.focus();await expect(line).toBeFocused();
  expect(await receive(send('tick',{nowUnixMs:String(NOW+60000),reason:'deadline'}))).toBe(true);
- await expect(page.locator(`.ck-tape .t-observed[data-session="${session.sessionRef}"]`)).toBeFocused();
+ await expect(page.locator(`.ck-tape [data-session="${session.sessionRef}"]`)).toBeFocused();
 });
 
 // D470 (macrevb-1303-8): the tool's own session title follows the project, and the session's ≈$ so far follows its
@@ -125,7 +132,7 @@ test('D470 a line carries the session title after the project and its ≈$ after
  const data=stripData();
  data.details.sessions[0].title='Fix the tape';data.details.sessions[0].projectLabel='sample-site';
  data.details.recentSessions=[{sessionRef:'0000000000000001',source:'claude-code',subscriptionRef:null,model:'unknown',effort:null,projectLabel:'sample-site',projectState:'named',lastObservedAt:ago(0),totalTokens:310000,costUsd:4.2}];
- await open(page,data);const first=page.locator('.ck-tape .t-observed').first(),second=page.locator('.ck-tape .t-observed[data-session="0000000000000002"]');
+ await open(page,data);const first=page.locator('.ck-tape .t-observed').first(),second=page.locator('.ck-tape .t-observed[data-session="0000000000000003"]');
  await expect(first.locator('.t-title')).toHaveText('Fix the tape');await expect(first.locator('.t-cost')).toHaveText('≈$4.2');
  await expect(first).toHaveAttribute('aria-label','Claude · sample-site · Fix the tape · Opus 5.5 High · Elapsed 42m · 310k tokens · ≈$4.2 · Running · Session speed 61 t/s');
  await expect(second.locator('.t-title')).toHaveText('');await expect(second.locator('.t-cost')).toHaveText('');

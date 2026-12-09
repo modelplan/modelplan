@@ -5,10 +5,12 @@ import {visualFixture} from '../visual-fixture.mjs';
 
 // G3-39 / CKP-SHELL-08, -10: the native window is root + 34 px. These tops are read from the opus-r7 study
 // (D444: the one layout), relative to the root; the tape must hold every record line at its own height.
+// D667: the strip is as tall as its lines (the fixture runs two sessions: two lines, 46 px); the console row above it takes the
+// 48 px it frees, so the deck top and the body height do not move.
 const profiles=[
- {tier:'tall',canvas:951,root:905,canopy:244,head:253,eng:288,deck:523,tape:789,tapeH:94,lines:5},
+ {tier:'tall',canvas:951,root:905,canopy:244,head:253,eng:288,deck:523,tape:837,tapeH:46,lines:2},
 ];
-for(const p of profiles)test(`G3-39 ${p.tier} page registers to the native window and the study`,async({page})=>{
+for(const p of profiles)test(`G3-39 / D667 ${p.tier} page registers to the native window and the study`,async({page})=>{
  await page.setViewportSize({width:636,height:p.canvas});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);

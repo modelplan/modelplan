@@ -60,7 +60,7 @@ test('D38 the engine cell and the Subscription page name the run-out',async({pag
  await open(page,fixture().data);
  // D474: line 2 of the cell carries the estimate (wide "est. out in 40m", narrow "out 40m").
  await expect(page.locator('.qcell .ql2').filter({hasText:/^(est\. out in |out )40m$/}).first()).toBeVisible();
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  await page.getByRole('button',{name:'Plans',exact:true}).click();
  await expect(page.locator('.sp-w em.warn').first()).toHaveText('est. out in 40m');// D667: amber
 });

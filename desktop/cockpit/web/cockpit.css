@@ -13,7 +13,7 @@
 .ck-head{grid-row:2;grid-column:1;z-index:3}.ck-portrow{grid-row:1;grid-column:1;min-height:0}.ck-eng{grid-row:3;grid-column:1;overflow:auto;min-width:0;min-height:0}.ck-deck{grid-row:4;grid-column:1;min-height:0}.ck-tape{grid-row:5;grid-column:1;min-height:0;overflow:auto}.ck-brand{margin-right:auto}.ck-head .key{min-width:54px}.wordmark{white-space:nowrap;min-width:0}
 .ck-portrow::after{display:none}.ck-port{height:100%;background:var(--port-bg);min-height:0}.ck-field{display:none!important}.hud:not(.wide){position:absolute;left:28px;right:28px;top:auto;bottom:18px;max-width:none;width:auto;min-height:0;display:block;padding:8px 12px;background:var(--lcd-glass);box-shadow:var(--well);border-radius:5px}.u11-summary{font:11px var(--f-silk);color:var(--lcd-ink)}
 .activity{display:block;width:6px;height:6px;border-radius:50%;background:var(--gold-lcd);opacity:.35}
-.ck-deck{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:10px}.dk-fad{display:flex;flex-direction:column;min-width:0;min-height:0}.u11-fader{position:relative;width:10px;border-radius:5px;background:linear-gradient(90deg,var(--slot-1),var(--slot-2));box-shadow:var(--well);opacity:.5}.u11-fader i{position:absolute;left:-10px;right:-10px;bottom:25%;height:18px;border-radius:3px;background:linear-gradient(var(--key-1),var(--key-2));box-shadow:var(--raised)}.fd-bank{padding:8px;text-align:center}.dk-mfd{overflow:auto;padding:14px;background:var(--lcd-bg);box-shadow:var(--well);border-radius:5px;min-height:0}.dk-mfd h2{font-size:10px;color:var(--lcd-muted);margin:0 0 10px}.u11-subscription{display:grid;gap:6px;border-top:1px solid var(--slot-line);padding:9px 0;color:var(--lcd-ink);font:10px var(--f-silk)}.u11-empty,.ec-empty{font:11px var(--f-silk);color:var(--lcd-muted);padding:10px}.ck-tape{display:block;padding:3px 12px;background:var(--lcd-bg);box-shadow:var(--well)}.u11-observed{font:10px 'Share Tech Mono',monospace;color:var(--lcd-ink)}
+.ck-deck{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:10px}.dk-fad{display:flex;flex-direction:column;min-width:0;min-height:0}.u11-fader{position:relative;width:10px;border-radius:5px;background:linear-gradient(90deg,var(--slot-1),var(--slot-2));box-shadow:var(--well);opacity:.5}.u11-fader i{position:absolute;left:-10px;right:-10px;bottom:25%;height:18px;border-radius:3px;background:linear-gradient(var(--key-1),var(--key-2));box-shadow:var(--raised)}.fd-bank{padding:8px;text-align:center}.dk-mfd{overflow:auto;padding:14px;background:var(--lcd-bg);box-shadow:var(--well);border-radius:5px;min-height:0}.dk-mfd h2{font-size:10px;color:var(--lcd-muted);margin:0 0 10px}.u11-subscription{display:grid;gap:6px;border-top:1px solid var(--slot-line);padding:9px 0;color:var(--lcd-ink);font:10px var(--f-silk)}.u11-empty,.ec-empty{font:11px var(--f-silk);color:var(--lcd-muted);padding:10px}.ck-tape{display:block;padding:3px 12px;background:var(--lcd-glass);box-shadow:none}.u11-observed{font:10px 'Share Tech Mono',monospace;color:var(--lcd-ink)}
 
 /* The static table replaces the prototype's two direct grid children. */
 
@@ -29,10 +29,14 @@
 /* D485 (owner 2026-11-28): the card bay is as tall as the big screen's top half. The lamp row is the tab row (same top, same --row-h);
    the cards start at the big screen's surface top (one --key-gap under the tabs); the divider under the cards (the lever tier's
    top edge) sits at half the big screen's height, with the cards ending 4 px above it. The lever tier and console bottom (D455) are unchanged. */
-#cockpit .dk-fad{--fd-led-gap:var(--key-gap,4px);
- --fd-tier-top:calc(var(--row-h,18px) + var(--key-gap,4px) + (var(--fd-H) - 2 * var(--row-h,18px) - 2 * var(--key-gap,4px)) / 2);
+/* D667: the height the session strip frees (--console-x) goes to the card bay; the lever tier keeps its D485 size and stays on
+   the bank keys, so the fader deck itself never changes. --fd-H is the console height without that extra. */
+#cockpit .dk-fad{--fd-led-gap:var(--key-gap,4px);--fd-x:var(--console-x,0px);--fd-H:calc(var(--console-h,217px) - var(--fd-x));
+ --fd-tier-top:calc(var(--fd-x) + var(--row-h,18px) + var(--key-gap,4px) + (var(--fd-H) - 2 * var(--row-h,18px) - 2 * var(--key-gap,4px)) / 2);
+ --fd-bot-paged:calc(var(--fd-x) + min(calc(var(--fd-H) * .928),calc(var(--fd-H) - var(--row-h,18px) - 1px)));
  --fd-lcd:calc(var(--fd-tier-top) - var(--row-h,18px) - var(--key-gap,4px) - 4px)}
-#cockpit .dk-mfd{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:var(--row-h,18px) minmax(0,1fr) var(--row-h,18px);row-gap:var(--key-gap,4px);height:var(--console-h,217px);padding:0;background:none;box-shadow:none;overflow:hidden}
+#cockpit .dk-fad:not(.paged){--fd-tier-bot:calc(var(--fd-x) + var(--fd-H))}/* D433: one bank runs the tier to the column bottom */
+#cockpit .dk-mfd{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:var(--row-h,18px) minmax(0,1fr);row-gap:var(--key-gap,4px);height:var(--console-h,217px);padding:0;background:none;box-shadow:none;overflow:hidden}
 .u11-engine-table{display:grid;grid-template-rows:26px minmax(0,1fr);grid-auto-rows:var(--row-h,18px);row-gap:var(--key-gap,4px);height:100%;width:100%;min-width:0}
 .s6-page[hidden]{display:none!important}
 #cockpit .s6-brand-mark::before,#cockpit .s6-brand-mark::after{content:none}
@@ -90,6 +94,12 @@ html[data-reduce-motion="true"] #cockpit .mfd-alerts li.al-mark.al-flash{animati
 /* CKP-STRIP-50: the overflow line is a button to the where page; with no session one grey line says so. */
 .ck-tape button.t-overflow{display:block;background:none;border:0;margin:0;cursor:pointer;font:inherit;text-align:left}
 .ck-tape .t-none,.ck-tape .t-head,.ck-tape .t-hint{display:block;padding-left:10px;color:var(--lcd-muted)}
+/* D667: nothing running is one quiet line, "没有会话在跑 · 最近：…"; the last session is a link like a row. */
+.ck-tape .t-quiet{display:flex;align-items:center;min-width:0;white-space:nowrap;color:var(--lcd-muted)}
+.ck-tape .t-quiet .t-none{flex:none;padding-left:10px}
+.ck-tape .t-quiet .t-sep{flex:none;font-style:normal;white-space:pre}
+.ck-tape .t-recent{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.ck-tape .t-recent:hover{color:var(--lcd-ink)}.ck-tape .t-recent[aria-disabled="true"]{cursor:default}
 .ck-tape .t-observed[data-state="idle"]{color:var(--lcd-muted)}/* D467: idle rows are ink-3 */
 /* CKP-STRIP-17: a model the producer could not name is dim text, not a name. */
 .ck-tape .t-model.t-unknown{color:var(--lcd-muted);opacity:.7}
@@ -266,7 +276,7 @@ html[data-reduce-motion="true"] #cockpit.ck[data-shutter-motion] .ck-portrow{ani
 :root[data-theme="night"] #cockpit[data-shell="closed"] .ck-shell .hull-crown{display:block;left:0;width:620px;top:14px;height:17px;-webkit-mask-image:none;mask-image:none;clip-path:none;background:var(--hull-cap,none) center/620px 17px no-repeat;filter:saturate(.12) brightness(.78)}
 :root[data-theme="night"] #cockpit .ck-deck::before{left:0;right:0;clip-path:inset(0)}
 /* D434, left end (owner 2026-12-01, b8-owner-41): the trim above leaves the ledge ending in a sharp wedge on the left, while the right end turns down into the big screen's frame corner. The fader column gets the mirrored frame edge (4 px outside the deck, 2 px bezel inside, same radius, colour and edge as .ck-deck::after in prototype-faders.css). */
-#cockpit .ck-deck .dk-fad .fd-scale::after{content:"";position:absolute;z-index:-1;left:-6px;width:6px;top:-3px;height:calc(100% + 5px);border-radius:5px 0 0 5px;pointer-events:none;background:var(--mfd-frame,#1f2328);box-shadow:inset 0 0 0 1px var(--mfd-frame-edge,#ffffff0d),inset 0 1px 0 var(--mfd-frame-hi,#ffffff14)}
+#cockpit .ck-deck .dk-fad .fd-scale::after{content:"";position:absolute;z-index:-1;left:-6px;width:6px;top:-3px;height:calc(100% + 5px);border-radius:var(--r-hw) 0 0 var(--r-hw);pointer-events:none;background:var(--mfd-frame,#1f2328);box-shadow:inset 0 0 0 1px var(--mfd-frame-edge,#ffffff0d),inset 0 1px 0 var(--mfd-frame-hi,#ffffff14)}
 
 /* Owner D76: the Reserve hint floats over the page in the MFD tip style. */
 .mfd-tip.eng-hint{position:fixed;z-index:40}
@@ -365,6 +375,9 @@ html[data-reduce-motion="true"] .ck-base :is(.bz,.bz-empty)::before,html[data-re
 .mfd-page .eng-upd-t{overflow:hidden;text-overflow:ellipsis}
 .mfd-page .eng-upd-r{font:inherit;color:var(--silk);background:none;border:0;padding:0 2px;cursor:pointer;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px}
 .mfd-page .eng-upd-r:disabled{opacity:.5;cursor:default}
+/* D667: the refresh link shows with the display bar (pointer on the big screen, or the keyboard inside it); a failing read keeps its 重试 in view. */
+.dk-mfd:not(:hover) .mfd-page .eng-upd:not([data-failing="true"]) :is(.eng-upd-sep,.eng-upd-r){opacity:0}
+#cockpit[data-kbd-nav] .dk-mfd:focus-within .mfd-page .eng-upd :is(.eng-upd-sep,.eng-upd-r){opacity:1}
 .mfd-page .eng-upd[data-failing="true"] .eng-upd-r{color:inherit}.mfd-page .eng-upd-r:hover{color:var(--silk-hi)}.mfd-page .eng-upd-r:focus-visible{outline:2px solid var(--gold-lcd,var(--gold-lcd));outline-offset:2px}
 /* CKP-FAD-17: the thin blue trial line belongs to the official throttle art; the community flat fader keeps its ghost cap only. */
 .dk-fad .fd-tline{display:none}
@@ -603,21 +616,22 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 /* D387 / D413: while a screen is open the Overview slot is the switch "‹ Overview │ icon + short name": the same grid
    cell as every page key (never wider), in the pressed key body; only the right half is lit. No animation (D397). */
 .mfd-pk .pk[hidden],.mfd-pk .pk-seg[hidden]{display:none}
-.mfd-pk .pk-seg{grid-column:1;grid-row:1;position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:var(--row-h,18px);padding:0 3px;border-radius:4px 0 0 4px;background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed);overflow:hidden}
+.mfd-pk .pk-seg{grid-column:1;grid-row:1;position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:var(--row-h,18px);padding:0 3px;border-radius:0;background:var(--key-p2);box-shadow:inset 0 1px 2px #00000099;overflow:hidden}
 .pk-seg .h{-webkit-appearance:none;appearance:none;position:relative;display:flex;align-items:center;gap:3px;flex:none;height:14px;margin:0;padding:0 2px;border:0;border-radius:3px;background:none;font:500 10px/1 var(--f-silk);letter-spacing:.04em;white-space:nowrap;cursor:pointer}
 .pk-seg .back{color:var(--silk)}
 .pk-seg .cur{color:var(--silk-hi);cursor:default}
 .pk-seg .sep{flex:none;width:1px;height:9px;margin:0 3px;background:var(--silk-dim);opacity:.55}
-.pk-seg .led{position:absolute;left:50%;bottom:-1px;width:14px;margin-left:-7px;height:2px;border-radius:1px;background:var(--key-led-on);box-shadow:var(--key-led-glow)}
+.pk-seg .led{position:absolute;left:50%;bottom:-1px;width:14px;margin-left:-7px;height:2px;border-radius:1px;background:var(--key-led-on)}
 .pk-seg .ch,.pk-seg .ic{flex:none;display:block;width:auto;height:auto}
 .pk-seg .ic{width:10px;height:10px}
 .pk-seg .back:hover{color:var(--silk-hi);background:#ffffff0f}
 .pk-seg .back:active{transform:translateY(1px);background:#0000004d;color:var(--silk-hi)}
 .pk-seg .h:focus-visible{outline:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--silk-hi) 55%,transparent)}
 /* D413: the blank side keycaps of a screen's bottom row: flat, unlit, no hover. */
-.mfd-ok .ok.dead{background:linear-gradient(180deg,#232427,#1d1e20);box-shadow:inset 0 1px 0 #ffffff0d,0 0 0 1px #0b0c0e;opacity:.8;pointer-events:none}
+/* D667: blank caps are not drawn; a bar with no option is not shown at all. */
+.mfd-ok .ok.off{display:none}.mfd-ok[hidden]{display:none}
 /* D413: a screen without a title row: its draw area is the whole well. */
-.mfd-screen .pl-screen[data-plugin="resources"]{padding:0;gap:0}
+.mfd-screen .pl-screen[data-plugin="resources"]{padding:0 0 28px;gap:0}/* ghglm-1656-3: the bottom line stays free for the hover bar */
 /* The Calendar and Resources keys are pressed while their screen is open, and press like every key. */
 .ck-eng .eng-keys .pl-key:active{transform:translateY(1px);box-shadow:var(--pressed)}
 .cal-wk .wk-adr.chip{height:13px;overflow:hidden}
