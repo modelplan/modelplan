@@ -78,7 +78,7 @@ test('WP-10 the porthole switch has the same frame open and closed, a click togg
  expect([a.open.opacity,a.closed.opacity]).toEqual([1,0]);
  expect(await receive(send('shell',{...shell,profile:'closed'}))).toBe(true);
  await expect(page.locator('[data-shutter]')).toHaveAttribute('aria-pressed','true');
- await expect.poll(async()=>{await page.screenshot({clip:{x:0,y:0,width:8,height:8}});await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));return (await frame()).closed.opacity;},{timeout:10000}).toBe(1);
+ await expect.poll(async()=>{await page.screenshot({clip:{x:0,y:0,width:8,height:8}});await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));return [(await frame()).closed.opacity,await page.evaluate(()=>document.querySelector('#cockpit').dataset.shell)];},{timeout:10000}).toEqual([1,'closed']); // the shell attribute (and the 0.5 pt key-row shift) lands after the close motion, later than aria-pressed and the opacity
  const b=await frame();
  expect([b.open.opacity,b.closed.opacity]).toEqual([0,1]);
  // the frame is identical in both states: same box, same layer geometry, same size of art

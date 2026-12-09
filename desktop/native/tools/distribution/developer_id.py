@@ -228,14 +228,21 @@ def is_macho(path):
         return stream.read(4) in MACHO
 
 
-def check_app(app):
+def check_app(app, owner_test=False):
+    """The official ai.modelplan.app package of the kind the dispatch asked for: the release package (no owner test
+    marker, D39/D-E) or, with owner_test (D617), the owner test package (marker and cockpit entry both set)."""
     info_path = app / 'Contents/Info.plist'
     if app.is_symlink() or not app.is_dir() or info_path.is_symlink() or not info_path.is_file():
         raise StageError('Release app bundle is missing or linked')
     info = plistlib.loads(info_path.read_bytes())
     if (info.get('CFBundleIdentifier') != APP_ID or info.get('ModelPlanEdition') != 'official'
-            or 'ModelPlanOwnerTestBuild' in info or info.get('CFBundleExecutable') != 'ModelPlan'):
-        raise StageError('Only the official ai.modelplan.app release package is signed (no owner test build)')
+            or info.get('CFBundleExecutable') != 'ModelPlan'):
+        raise StageError('Only the official ai.modelplan.app package is signed')
+    if owner_test:
+        if info.get('ModelPlanOwnerTestBuild') is not True or info.get('ModelPlanCockpitEntryEnabled') is not True:
+            raise StageError('The owner test signing path takes only the owner test package (D617)')
+    elif 'ModelPlanOwnerTestBuild' in info:
+        raise StageError('Only the release package is signed here; an owner test build needs the owner test input (D617)')
     return info
 
 
@@ -326,7 +333,7 @@ def require_architectures(app, main, helper_sha, run, update=None):
         raise StageError(f'bundle architecture check: {error}') from None
 
 
-def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None):
+def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False):
     authorize(env)
     team = validated(env, ('MACOS_TEAM_ID',))['MACOS_TEAM_ID']
     state = Path(root) / STATE
@@ -338,7 +345,7 @@ def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None):
         raise StageError('Keychain identity belongs to another team')
     keychain = state / 'signing.keychain-db'
     app = Path(app).resolve(strict=True)
-    info = check_app(app)
+    info = check_app(app, owner_test)
     main = app / 'Contents/MacOS' / info['CFBundleExecutable']
     helper = app / HELPER
     approved = approved_sha(pin_file)
@@ -379,7 +386,7 @@ def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None):
     check_entitlements(app, run)
     require_architectures(app, main, signed_helper, run, update)
     require_pair(app, repinned, signed_helper)
-    record = {'teamID': team, 'cliSHA256': cli_sha, 'updateFeedURL': update[0] if update else None,
+    record = {'teamID': team, 'cliSHA256': cli_sha, 'updateFeedURL': update[0] if update else None, 'ownerTestBuild': bool(owner_test),
               'credentialHelper': {'approvedSHA256': approved, 'signedSHA256': signed_helper,
                                    'unsignedContentSHA256': approved_code, 'identifier': HELPER_ID}}
     (state / 'signing-record.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
@@ -421,7 +428,7 @@ def verify_signed(app, record, team, run):
     check_signature(helper, team, run, identifier=HELPER_ID)
 
 
-def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None):
+def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False):
     authorize(env)
     values = validated(env, NOTARY + ('MACOS_TEAM_ID',))
     team = values['MACOS_TEAM_ID']
@@ -435,8 +442,10 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
     feed = update[0] if update else None
     if record.get('updateFeedURL') != feed:
         raise StageError('Signing record was made for another update configuration')
+    if record.get('ownerTestBuild') is not bool(owner_test):
+        raise StageError('Signing record was made for the other package kind (release or owner test)')
     app = Path(app).resolve(strict=True)
-    info = check_app(app)
+    info = check_app(app, owner_test)
     verify_signed(app, record, team, run)
     require_architectures(app, app / 'Contents/MacOS' / info['CFBundleExecutable'], record['credentialHelper']['signedSHA256'], run, update)
     output = Path(output)
@@ -475,7 +484,8 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
     if 'source=Notarized Developer ID' not in (gate.stdout + gate.stderr).splitlines():
         raise StageError('Gatekeeper did not accept the app as Notarized Developer ID')
     output.mkdir(parents=True)
-    archive = output / 'ModelPlan-arm64.zip'
+    # D617: the owner test package has its own name so it can never be mistaken for, or fed as, a release archive.
+    archive = output / ('ModelPlan-owner-test-arm64.zip' if owner_test else 'ModelPlan-arm64.zip')
     run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])
     build = {
         'edition': 'official', 'bundleIdentifier': APP_ID,
@@ -483,7 +493,10 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
         'sourceCommit': env.get('GITHUB_SHA'), 'sourceRef': env.get('GITHUB_REF'), 'workflowRun': env.get('GITHUB_RUN_ID'),
         'signing': 'Developer ID Application', 'teamID': team, 'hardenedRuntime': True, 'secureTimestamp': True,
         'notarized': True, 'notaryRequestID': request, 'stapled': True, 'gatekeeper': 'accepted: Notarized Developer ID',
-        'minimumMacOS': '15.0', 'architectures': ['arm64'], 'intel': 'unsupported', 'updateCandidate': update is not None, 'updateFeedURL': feed,
+        # R1393-6 / D625: an owner test package may carry the updater (to show the gear lamp) but is never an update
+        # candidate, so the feed job, which takes only updateCandidate receipts, never puts it in a feed.
+        'minimumMacOS': '15.0', 'architectures': ['arm64'], 'intel': 'unsupported',
+        'updateCandidate': update is not None and not owner_test, 'updateFeedURL': feed, 'ownerTestBuild': bool(owner_test),
         'archive': archive.name, 'archiveSHA256': sha256(archive),
         'cliSHA256': record['cliSHA256'], 'credentialHelper': record['credentialHelper'],
     }
@@ -498,6 +511,7 @@ def main(argv=None):
     parser.add_argument('--app', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--update-feed-url', help='D531: the SUFeedURL of an updater build (key: update/sparkle-public-key.txt)')
+    parser.add_argument('--owner-test', action='store_true', help='D617: sign the owner test package (cockpit open), never published')
     args = parser.parse_args(argv)
     update = update_configuration(args.update_feed_url)
     env = dict(os.environ)
@@ -512,12 +526,12 @@ def main(argv=None):
     elif args.stage == 'sign':
         if not args.app:
             parser.error('--app is required')
-        record = sign_app(args.app, env, root, run, update=update)
+        record = sign_app(args.app, env, root, run, update=update, owner_test=args.owner_test)
         print(json.dumps({'signed': True, 'credentialHelper': record['credentialHelper'], 'cliSHA256': record['cliSHA256']}, indent=2))
     else:
         if not args.app or not args.output:
             parser.error('--app and --output are required')
-        build = notarize_app(args.app, args.output, env, root, run, update=update)
+        build = notarize_app(args.app, args.output, env, root, run, update=update, owner_test=args.owner_test)
         print(json.dumps({k: build[k] for k in ('notarized', 'stapled', 'gatekeeper', 'notaryRequestID', 'archiveSHA256')}, indent=2))
 
 
