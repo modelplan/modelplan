@@ -424,3 +424,102 @@ func TestB11ZC1bMixedAccountSessionStaysUnbound(t *testing.T) {
 		t.Fatalf("a mixed session is rebound to %q after the return to A", got)
 	}
 }
+
+// #1641 review round 3 (ghsol; coordinator ruling 1641c). Invariant: a ZCode session whose usage
+// was read while no account was verified (the gate closed: empty subscription) is filed under no
+// account from then on, whatever is read later; a new session wholly on A still binds to A.
+func TestB11ZC1bClosedGateIngestUnbindsTheSessionForGood(t *testing.T) {
+	for _, route := range b11Routes {
+		t.Run(route, func(t *testing.T) {
+			t.Cleanup(lcRestart)
+			r := zcodeActivityRoute(t, route)
+			t.Setenv("MODELPLAN_HISTORY", "")
+			home, _ := os.UserHomeDir()
+			writeZCodeCLIConfig(t, home, "https://api.z.ai/api/coding/paas/v4")
+			_ = ProductionPathsWithAdmission(r.cache, "1.0.0", consent.Capture())
+			s := func(d time.Duration) time.Time { return r.at.Add(d) }
+			o := speed.NewActivityObserver()
+			db := b11ZCodeDB(t, home)
+			b11Observe(t, r.cache, home, r.at) // the ledger starts
+			_, refA, _ := zcodeActivityRow(t, o, r.cache, s(5*time.Second))
+			if refA == "" {
+				t.Fatal("setup: A is not verified")
+			}
+
+			// A's request binds the session to A.
+			b11TokenRequest(t, db, "a1", "zShared", s(10*time.Second), 101)
+			b11Observe(t, r.cache, home, s(40*time.Second))
+			if got := b11RefsByOutput(t, r.cache)[101]; got != refA {
+				t.Fatalf("setup: A's session is filed under %q, want A %q", got, refA)
+			}
+			aFile := b11RouteFile(route, home)
+			aBytes, err := os.ReadFile(aFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Switch to B with no verified B reading; B resumes the same session and the DB observer
+			// reads B's completed request while the gate is closed.
+			r.switchAccount(s(60 * time.Second))
+			_ = ProductionPathsWithAdmission(r.cache, "1.0.0", consent.Capture())
+			if _, ref, _ := ZCodeActivity(r.cache, consent.Capture(), s(70*time.Second)); ref != "" {
+				t.Fatalf("setup: an unverified B opens the gate (ref %q)", ref)
+			}
+			b11TokenRequest(t, db, "b1", "zShared", s(75*time.Second), 1000)
+			b11Observe(t, r.cache, home, s(90*time.Second))
+			refs := b11RefsByOutput(t, r.cache)
+			if got, ok := refs[1101]; !ok || got != "" {
+				t.Fatalf("after B's request is read with the gate closed, the mixed session is filed under %q (present %v), want no account: %v", got, ok, refs)
+			}
+			for _, b := range speed.ExistingActivityBindings(r.cache, consent.Capture()) {
+				if b.Source == "zcode" && b.SubscriptionRef == refA {
+					t.Fatalf("the mixed session's activity binding still names A: %+v", b)
+				}
+			}
+
+			// Back to A (same account, reference and generation); A resumes the same session.
+			if err := os.WriteFile(aFile, aBytes, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b11Touch(t, s(110*time.Second), aFile)
+			if route == "zcode.provider_file_key" {
+				r.read(s(112 * time.Second))
+			}
+			_ = ProductionPathsWithAdmission(r.cache, "1.0.0", consent.Capture())
+			if _, ref, _ := ZCodeActivity(r.cache, consent.Capture(), s(115*time.Second)); ref != refA {
+				t.Fatalf("setup: back on A the gate binds %q, want A %q", ref, refA)
+			}
+			b11TokenRequest(t, db, "a2", "zShared", s(120*time.Second), 10000)
+			b11TokenRequest(t, db, "a3", "zAOnly", s(125*time.Second), 50000)
+			b11Observe(t, r.cache, home, s(160*time.Second))
+			refs = b11RefsByOutput(t, r.cache)
+			if got, ok := refs[11101]; !ok || got != "" {
+				t.Fatalf("a later A request rebinds the mixed session to %q (present %v), want no account: %v", got, ok, refs)
+			}
+			if got := refs[50000]; got != refA {
+				t.Fatalf("a new A-only session is filed under %q, want A %q: %v", got, refA, refs)
+			}
+			for _, b := range speed.ExistingActivityBindings(r.cache, consent.Capture()) {
+				if b.Source == "zcode" && b.SubscriptionRef == refA && b.Key == b11SessionKey(t, r.cache, 11101) {
+					t.Fatalf("the mixed session's activity binding names A after the return: %+v", b)
+				}
+			}
+		})
+	}
+}
+
+// b11SessionKey: the ledger key of the ZCode session with the given total output tokens.
+func b11SessionKey(t *testing.T, cache string, output int64) string {
+	t.Helper()
+	l, _ := speed.LoadPerf(cache)
+	for _, s := range l.Sessions {
+		var n int64
+		for _, d := range s.Days {
+			n += d.ObservedOutputTokens
+		}
+		if s.Source == "zcode" && n == output {
+			return s.Key
+		}
+	}
+	return ""
+}
