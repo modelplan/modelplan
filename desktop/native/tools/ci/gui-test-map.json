@@ -20,6 +20,7 @@
           "D504PlentyHintTests",
           "D535BoundaryDotTests",
           "D65ZeroQuotaTests",
+          "D661BindingWindowTests",
           "DockAccessibilityFrameTests",
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",
