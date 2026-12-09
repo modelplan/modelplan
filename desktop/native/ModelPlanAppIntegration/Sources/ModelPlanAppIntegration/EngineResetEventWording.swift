@@ -49,6 +49,11 @@ public struct EngineResetEventWording: Sendable {
         return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 reset, now in Reserve" : at + " 发放，你多了 1 次重置，已在储备里"
     }
 
+    /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.
+    public func bankedUnverifiedDetail() -> String {
+        english ? "Confirmed publicly · this Mac has not read the new count yet" : "官方已确认 · 本机尚未读到新增次数"
+    }
+
     /// b8-owner-73: the card's second line, said once. An announcement counts down to its deadline; a confirmation says what
     /// this Mac's own reading shows, because the public message alone does not prove the account changed (a banked reset says
     /// where it went, see `bankedConfirmedDetail`).
@@ -79,20 +84,15 @@ public struct EngineResetEventWording: Sendable {
                 if event.isResetCredit { return bankedConfirmedDetail(event, now: now) }
                 return english ? "This Mac now reads the new weekly period" : "本机已读到新的每周周期"
             case .notSeen:
-                if event.isResetCredit { return english ? "This Mac has not read the new count yet" : "本机尚未读到新增次数" }
+                if event.isResetCredit { return bankedUnverifiedDetail() }
                 return english ? "This Mac's weekly limit has not shown a reset yet" : "本机每周额度尚未见重置"
             }
         }
         guard let through = event.scheduledThrough else { return "" }
-        if through > now {
-            let left = countdown(through.timeIntervalSince(now))
-            return english ? left + " to the deadline" : "距截止 " + left
-        }
-        // Past the time and still unconfirmed: the countdown is gone; a point deadline says it was reached.
-        if event.scheduledFrom == through, event.schedulePrecision != "date" {
-            return english ? "Deadline reached at " + clock(through) : clock(through) + " 已到截止时间"
-        }
-        return ""
+        // The elapsed deadline, without a countdown: the card now awaits the confirmation.
+        if through <= now { return english ? "Deadline " + pastTime(through, now: now).replacingOccurrences(of: "Today ", with: "today ") + " passed" : pastTime(through, now: now) + " 已到截止时间" }
+        let left = countdown(through.timeIntervalSince(now))
+        return english ? left + " to the deadline" : "距截止 " + left
     }
 
     /// "19h06", "42m", "2d03h": how far a moment is, in the cockpit's own form.
