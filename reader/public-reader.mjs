@@ -750,7 +750,10 @@ var clientDigestSchema = z3.object({
       // client-v1.6: listed but not yet evaluated; no efforts, recommendation or lineup place.
       evaluation: z3.literal("pending").optional(),
       // client-v1.6: public API list price per 1M tokens (priceUnit).
-      price: modelPriceSchema.optional()
+      price: modelPriceSchema.optional(),
+      // client-v1.6, additive: the same price from each maker endpoint that lists the model (GLM: zai is the
+      // international USD list, zhipuai is BigModel). `price` stays the default; this never replaces it.
+      pricesByProvider: z3.record(z3.string().regex(/^[a-z0-9-]{1,40}$/), modelPriceSchema).optional()
     }).strict()
   ),
   lineups: z3.array(
@@ -822,10 +825,12 @@ var clientDigestSchema = z3.object({
   const aaScored = d.models.some((m) => m.efforts.some((e) => e.aaScore !== void 0));
   if (d.aaIndexVersion !== void 0 !== aaScored || aaScored && minor < 5)
     fail("invalid_client_aa_score");
-  if (minor < 6 && (d.priceUnit !== void 0 || d.usageTrend !== void 0 || d.models.some((m) => m.small !== void 0 || m.price !== void 0 || m.evaluation !== void 0) || (d.speedTiers ?? []).some((t) => t.apiPriceMultiplier !== void 0)))
+  if (minor < 6 && (d.priceUnit !== void 0 || d.usageTrend !== void 0 || d.models.some((m) => m.small !== void 0 || m.price !== void 0 || m.evaluation !== void 0 || m.pricesByProvider !== void 0) || (d.speedTiers ?? []).some((t) => t.apiPriceMultiplier !== void 0)))
     fail("invalid_client_v16_projection");
   if (d.priceUnit !== void 0 !== d.models.some((m) => m.price !== void 0))
     fail("invalid_client_price_unit");
+  if (d.models.some((m) => m.pricesByProvider !== void 0 && (m.price === void 0 || Object.keys(m.pricesByProvider).length === 0)))
+    fail("invalid_client_prices_by_provider");
   const efforts = d.models.flatMap((m) => m.efforts);
   if (minor < 7 ? efforts.some((e) => e.abilityBasis === "abilityIndex" || e.abilityWithinModel !== void 0) : efforts.some((e) => e.abilityBasis === "abilityWithinModel" || e.abilityWithinModel === void 0))
     fail("invalid_client_v17_projection");

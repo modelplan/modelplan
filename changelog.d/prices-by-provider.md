@@ -1,0 +1,1 @@
+The publication reader accepts an optional `models[].pricesByProvider` (client-v1.6): the same model's list price per maker endpoint, such as Z.ai and BigModel for GLM, beside the unchanged default `price`.
