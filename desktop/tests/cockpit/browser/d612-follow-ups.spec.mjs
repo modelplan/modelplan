@@ -122,3 +122,35 @@ test('D612 exact multiples of the page size: the last page is full and every sub
  expect(await page.locator('.eng-keys .ek[data-sub] .ki').allTextContents()).toEqual(['7','8','9','10','11','12']);
  await page.keyboard.press('1');await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
 });
+
+// D653 item 1: a subscription on a page that is not shown keeps updating; turning the page shows the current reading at once.
+test('D653 readings for a subscription on the page that is not shown keep arriving: the key, the ALERT list and the cell are current without turning the page',async({page})=>{
+ const {data,account,sync}=fixture(9);const {send,receive}=await open(page,data);
+ const cell=()=>page.locator('.ec[data-col="'+ref(9)+'"]'),next=page.locator('.eng-pk-next');
+ await expect(next).not.toHaveClass(/\balert\b/);
+ // 1. A new reading drops subscription 9 (page 2) to 8% while page 1 stays shown.
+ for(const w of account(8).windows)w.remainingPercent=8;sync();
+ expect(await receive(send('display',{data}))).toBe(true);
+ expect(await dataPage(page),'the update does not turn the page').toBe('0');
+ await expect(next).toHaveClass(/\balert\b/);
+ await expect(next).toHaveAccessibleDescription('第 7 到 9 个，共 9 个, 9 号 订阅9 有提醒');
+ await page.locator('[data-caution]').click();
+ await expect(page.locator('.al-row[data-al-member="'+ref(9)+'"]').first()).toContainText('在第 2 页');
+ await page.locator('[data-caution]').click();
+ expect(await dataPage(page)).toBe('0');
+ // 2. It recovers to 60% while page 1 is still shown: the alert goes and the page is still 1.
+ for(const w of account(8).windows)w.remainingPercent=60;sync();
+ expect(await receive(send('display',{data}))).toBe(true);
+ expect(await dataPage(page)).toBe('0');
+ await expect(next).not.toHaveClass(/\balert\b/);
+ // 3. A last reading of 8% arrives, then the page is turned: the cell shows 8 at once (no second display, no wait).
+ for(const w of account(8).windows)w.remainingPercent=8;sync();
+ expect(await receive(send('display',{data}))).toBe(true);
+ await next.click();
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
+ await expect(cell()).toHaveClass(/tint-red/);
+ expect((await cell().innerText()).replace(/\s+/g,' ')).toMatch(/^8 % /);
+ // The subscription of page 1 was not touched.
+ await page.locator('.eng-pk-prev').click();
+ await expect(page.locator('.ec[data-col="'+ref(1)+'"]')).toContainText('75');
+});

@@ -119,6 +119,15 @@ extension EngineResetEvent {
     public static let restartSkew: TimeInterval = 60
     /// Windows of this length or shorter never prove a reset (the cockpit's `span<=18000`).
     public static let restartMinimumWindow: Int64 = 18000
+    /// Reset lifecycle (design-audit-1202; the cockpit's NEWS_PENDING_RETIRE_MS and NEWS_UNDATED_RETIRE_MS): a dated
+    /// announcement is kept 24 h past the end of its window (awaiting confirmation), an undated one 48 h after publication.
+    public static let pendingRetention: TimeInterval = 24 * 3600
+    public static let undatedRetention: TimeInterval = 48 * 3600
+    public func pendingRetired(at now: Date) -> Bool {
+        guard status == "announced" else { return false }
+        if let through = scheduledThrough { return now >= through.addingTimeInterval(Self.pendingRetention) }
+        return now >= publishedAt.addingTimeInterval(Self.undatedRetention)
+    }
     public func restartedReading(in account: RowsAccount, at now: Date) -> Bool {
         guard !isResetCredit, account.valueState == .current else { return false }
         let confirmed = confirmedAt ?? publishedAt

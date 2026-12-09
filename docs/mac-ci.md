@@ -260,8 +260,11 @@ with `perf=true` (`gh workflow run desktop.yml -R modelplan/modelplan --ref <bra
 every other job, and a PR or the merge queue never runs it. It builds the official cockpit and the synthetic-test CLI, runs
 `CommunityCockpitEntryTests/testWP17CockpitMeasurement` (skipped unless `MODELPLAN_PERF_OUT` is set) and turns the app's own
 timing lines into `perf-summary.json` and `perf-summary.md` with `desktop/native/tools/perf/perf_report.py` (median, p90 and n
-per section, printed against the budgets in the step summary, uploaded as the `wp17-perf-<sha>` artifact). It reports only
-and fails only when fewer than 10 samples (60 idle seconds) were taken. A run on the GUI Mac needs a new `trusted-mac.yml`
+per section, printed against the budgets in the step summary, uploaded as the `wp17-perf-<sha>` artifact). Since D653 it enforces
+the budgets (CKP-SHELL-19/53/54, values unchanged): an over-budget median or p90 (visible 200 ms, animation 400 ms) or idle CPU mean (10%)
+prints one `PERF OVER BUDGET` line per metric and fails the step, as does fewer than 10 samples (60 idle seconds); `--report-only` keeps
+the old report-only behaviour for a local run. The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
+are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
 ## Nightly GUI run (D169, D193)
