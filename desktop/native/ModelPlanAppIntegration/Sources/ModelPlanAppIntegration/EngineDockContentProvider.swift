@@ -880,7 +880,7 @@ public enum EngineDeadlineFacts {
         // D42: most catalogue rows carry no vendor key; their tool ID names the mark.
         input.vendorResourceKey = row.vendorKey.flatMap { $0.isEmpty ? nil : $0 } ?? row.id
         input.duplicateAccountTag=member.duplicateTag
-        // D661a: the window tag follows the interface language. The widget alone opts into the binding-window choice (project).
+        // D661a: the window tag follows the interface language. Only the widget dial opts into the binding-window choice, through forWidgetDial() (ruling 1646b).
         input.englishLabels=english
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
