@@ -35,15 +35,20 @@ import (
 //     cache and file metadata only);
 //  3. ZCode's main model is configured against a Z.ai or BigModel endpoint (ZCodeStorefront).
 func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (root, ref string, since time.Time) {
+	home, _ := os.UserHomeDir()
 	scope := consent.ScopeZaiLocalHistory
 	if !admission.State().AllowsScope(scope, admission.Mode()) || admission.CleanupPending(scope) || admission.CleanupPending("zai") {
+		zcodeForgetCutoffs(cache, home)
 		return "", "", time.Time{}
 	}
 	ref, generation, files := zcodeBinding(cache, admission, now)
 	if ref == "" {
+		// ZC-1, ZC-5: while the gate is closed nothing is watched, so a sign-in change (A -> B -> A)
+		// or an endpoint change (GLM -> other -> GLM) can pass unseen. Neither memo survives it: on
+		// reopening, both cutoffs are re-derived from the files as they are written now.
+		zcodeForgetCutoffs(cache, home)
 		return "", "", time.Time{}
 	}
-	home, _ := os.UserHomeDir()
 	storefront, glmSince := zcodeStorefrontSince(home)
 	if storefront == "" {
 		return "", "", time.Time{}
@@ -61,6 +66,17 @@ type zcodeBindingMemo struct {
 }
 
 var zcodeBindingSeen sync.Map // cache -> zcodeBindingMemo
+
+// zcodeForgetCutoffs drops the account and endpoint memos while the gate is closed (ZC-1, ZC-5): a
+// reading that does not verify the account signed in now is a sign-in change as far as the cutoff
+// is concerned, and returning to the same account or storefront takes the time of the files' new
+// writes, never the cutoff from before.
+func zcodeForgetCutoffs(cache, home string) {
+	zcodeBindingSeen.Delete(cache)
+	if home != "" {
+		zcodeStorefrontSeen.Delete(ZCodeCLIConfig(home))
+	}
+}
 
 // zcodeBindingSince (ZC-1): when the account behind key (reference and reading generation) became
 // the route's current one, as far as this process can tell. While the same key stays current the

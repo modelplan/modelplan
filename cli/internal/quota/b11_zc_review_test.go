@@ -241,3 +241,186 @@ func TestB11ZC4ExpiredReadingUnlocksNothing(t *testing.T) {
 		})
 	}
 }
+
+// #1641 review round 2 (ghsol; coordinator ruling 1641b). Invariants:
+//   ZC-1:  after A -> unverified B -> A, B's work (an active turn, an unread request) never binds to A;
+//          A's new work does.
+//   ZC-1b: a ZCode session with requests on both sides of an account cutoff, or under two
+//          references, is shown under no account; a session wholly on B's side binds to B.
+
+// b11RouteFile is the file the route's account lives in (what switchAccount rewrites).
+func b11RouteFile(route, home string) string {
+	if route == "zcode.signin" {
+		return filepath.Join(ZCodeLoginDir(home), "credentials.json")
+	}
+	return ZCodeProviderConfig(home)
+}
+
+func TestB11ZC1ReturnToANeverTakesBsWork(t *testing.T) {
+	for _, route := range b11Routes {
+		t.Run(route, func(t *testing.T) {
+			t.Cleanup(lcRestart)
+			r := zcodeActivityRoute(t, route)
+			t.Setenv("MODELPLAN_HISTORY", "")
+			home, _ := os.UserHomeDir()
+			writeZCodeCLIConfig(t, home, "https://api.z.ai/api/coding/paas/v4")
+			_ = ProductionPathsWithAdmission(r.cache, "1.0.0", consent.Capture())
+			s := func(d time.Duration) time.Time { return r.at.Add(d) }
+			log := filepath.Join(home, ".zcode", "cli", "log", "2026-12-09.jsonl")
+			_ = os.MkdirAll(filepath.Dir(log), 0o700)
+			body := ""
+			o := speed.NewActivityObserver()
+			write := func(lines string, now time.Time) {
+				body += lines
+				_ = os.WriteFile(log, []byte(body), 0o600)
+				b11Touch(t, now, log)
+			}
+			db := b11ZCodeDB(t, home)
+			b11Observe(t, r.cache, home, r.at) // the ledger starts
+
+			// A works and is verified: the binding memo holds A's cutoff.
+			write(zcodeLogLine("turn.started", "sA", "turnA", s(10*time.Second)), s(11*time.Second))
+			_, refA, running := zcodeActivityRow(t, o, r.cache, s(12*time.Second))
+			if refA == "" || !running {
+				t.Fatalf("setup: A's turn does not run on A (ref %q, running %v)", refA, running)
+			}
+			write(zcodeLogLine("turn.completed", "sA", "turnA", s(20*time.Second)), s(20*time.Second))
+			aFile := b11RouteFile(route, home)
+			aBytes, err := os.ReadFile(aFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// The user switches to B; ModelPlan has no verified B reading, so the gate is closed.
+			r.switchAccount(s(60 * time.Second))
+			_ = ProductionPathsWithAdmission(r.cache, "1.0.0", consent.Capture())
+			if root, ref, _ := zcodeActivityRow(t, o, r.cache, s(62*time.Second)); root != "" || ref != "" {
+				t.Fatalf("setup: an unverified B opens the gate (root %q, ref %q)", root, ref)
+			}
+			// B works: a turn still running at the return, and a request the DB observer has not read.
+			write(zcodeLogLine("turn.started", "sB", "turnB", s(70*time.Second)), s(70*time.Second))
+			b11Request(t, db, "b1", "zB", s(75*time.Second))
+
+			// The user signs in to A again: the same account, reference and reading generation.
+			if err := os.WriteFile(aFile, aBytes, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b11Touch(t, s(110*time.Second), aFile)
+			if route == "zcode.provider_file_key" {
+				r.read(s(112 * time.Second)) // the key route keeps no reading across a key change
+			}
+			_ = ProductionPathsWithAdmission(r.cache, "1.0.0", consent.Capture())
+			_, ref, running := zcodeActivityRow(t, o, r.cache, s(115*time.Second))
+			if ref != refA {
+				t.Fatalf("setup: back on A the row binds %q, want A %q", ref, refA)
+			}
+			if running {
+				t.Fatal("B's turn, started while B was signed in, runs on A's row after the return")
+			}
+			b11Observe(t, r.cache, home, s(120*time.Second))
+			for _, got := range b11SessionRefs(t, r.cache) {
+				if got == refA {
+					t.Fatal("B's request, made while B was signed in, is filed under A in Destinations")
+				}
+			}
+			// A's new work binds to A.
+			write(zcodeLogLine("turn.started", "sA2", "turnA2", s(130*time.Second)), s(131*time.Second))
+			if _, _, running := zcodeActivityRow(t, o, r.cache, s(132*time.Second)); !running {
+				t.Fatal("A's new turn does not run on A")
+			}
+			b11Request(t, db, "a2", "zA2", s(140*time.Second))
+			b11Observe(t, r.cache, home, s(200*time.Second))
+			found := false
+			for _, got := range b11SessionRefs(t, r.cache) {
+				found = found || got == refA
+			}
+			if !found {
+				t.Fatalf("A's new request is not filed under A: %v", b11SessionRefs(t, r.cache))
+			}
+		})
+	}
+}
+
+// b11TokenRequest is one ZCode request with its own turn and output token count, so a test can tell
+// opaque sessions apart by their totals.
+func b11TokenRequest(t *testing.T, db *sql.DB, id, session string, start time.Time, output int) {
+	t.Helper()
+	_, _ = db.Exec(`INSERT OR IGNORE INTO session VALUES (?, ?, '', 't', ?)`, session, "/work/"+session, "prj-"+session)
+	if _, err := db.Exec(`INSERT INTO model_usage (id, session_id, turn_id, model_id, started_at, completed_at, input_tokens, output_tokens, cache_read_input_tokens)
+		VALUES (?, ?, ?, 'glm-5.4', ?, ?, 9000, ?, 7000)`, id, session, "turn-"+id, start.UnixMilli(), start.Add(5*time.Second).UnixMilli(), output); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	b11Touch(t, start.Add(5*time.Second), speed.ZCodeDB(home))
+}
+
+// b11RefsByOutput: each ZCode session's subscription, by the session's total output tokens.
+func b11RefsByOutput(t *testing.T, cache string) map[int64]string {
+	t.Helper()
+	l, _ := speed.LoadPerf(cache)
+	out := map[int64]string{}
+	for _, s := range l.Sessions {
+		if s.Source != "zcode" {
+			continue
+		}
+		var n int64
+		for _, d := range s.Days {
+			n += d.ObservedOutputTokens
+		}
+		out[n] = s.SubscriptionRef
+	}
+	return out
+}
+
+func TestB11ZC1bMixedAccountSessionStaysUnbound(t *testing.T) {
+	t.Cleanup(lcRestart)
+	r := zcodeActivityRoute(t, "zcode.provider_file_key") // consent and a ZCode home; the references below are explicit
+	t.Setenv("MODELPLAN_HISTORY", "")
+	home, _ := os.UserHomeDir()
+	db := b11ZCodeDB(t, home)
+	s := func(d time.Duration) time.Time { return r.at.Add(d) }
+	observe := func(ref string, since, now time.Time) {
+		t.Helper()
+		if err := speed.ObserveZCode(r.cache, home, speed.Ingest{Subscription: ref, SubscriptionSince: since}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const refA, refB = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	observe("", time.Time{}, r.at) // the ledger starts
+	cutA, cutB := r.at, s(3*time.Minute)
+
+	// Initially bound: an A request on A's side of its cutoff.
+	b11TokenRequest(t, db, "x1", "zMixBound", s(time.Minute), 101)
+	observe(refA, cutA, s(2*time.Minute))
+	if got := b11RefsByOutput(t, r.cache)[101]; got != refA {
+		t.Fatalf("setup: A's session is filed under %q, want A", got)
+	}
+	// Initially unbound: an A request read only after the switch to B, before B's cutoff.
+	b11TokenRequest(t, db, "y1", "zMixUnbound", s(2*time.Minute+30*time.Second), 1001)
+	observe(refB, cutB, s(4*time.Minute))
+	if got := b11RefsByOutput(t, r.cache)[1001]; got != "" {
+		t.Fatalf("setup: a request before B's cutoff is filed under %q", got)
+	}
+
+	// The user switched to B at cutB and resumes both sessions; a new session runs on B only.
+	b11TokenRequest(t, db, "x2", "zMixBound", s(5*time.Minute), 202)
+	b11TokenRequest(t, db, "y2", "zMixUnbound", s(5*time.Minute+10*time.Second), 2002)
+	b11TokenRequest(t, db, "z1", "zBOnly", s(5*time.Minute+20*time.Second), 5000)
+	observe(refB, cutB, s(7*time.Minute))
+	refs := b11RefsByOutput(t, r.cache)
+	if got, ok := refs[303]; !ok || got != "" {
+		t.Fatalf("a session bound to A that resumed on B is filed under %q (present %v), want no account: %v", got, ok, refs)
+	}
+	if got, ok := refs[3003]; !ok || got != "" {
+		t.Fatalf("a session with A's request before B's cutoff is filed under %q (present %v), want no account: %v", got, ok, refs)
+	}
+	if got := refs[5000]; got != refB {
+		t.Fatalf("a session wholly on B is filed under %q, want B: %v", got, refs)
+	}
+	// Returning to A does not rebind either mixed session.
+	b11TokenRequest(t, db, "x3", "zMixBound", s(9*time.Minute), 10000)
+	observe(refA, s(8*time.Minute), s(10*time.Minute))
+	if got := b11RefsByOutput(t, r.cache)[10303]; got != "" {
+		t.Fatalf("a mixed session is rebound to %q after the return to A", got)
+	}
+}

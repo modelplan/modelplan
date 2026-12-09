@@ -57,7 +57,7 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
 		// Z.ai or BigModel endpoint for ZCode's main model; every ZCode turn binds to that account.
 		// Only a turn that started at or after zcodeSince is that account's (ZC-1 account switch,
-		// ZC-5 endpoint switch); an earlier one keeps only a per-session ledger binding, if any.
+		// ZC-5 endpoint switch); an earlier one binds to nothing, not even through the ledger.
 		var zcodeSince time.Time
 		zcode, zcodeRef, zcodeSince = quota.ZCodeActivity(cache, a, now)
 		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
@@ -68,7 +68,11 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		values := observer.Observe(ctx, logs, bindings, now)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
-			if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) && !v.StartedAt.Before(zcodeSince) {
+			if v.Source == "zcode" && v.StartedAt.Before(zcodeSince) {
+				// ZC-5: a turn started before the current sign-in or endpoint cutoff may be another
+				// account's or another provider's; a per-session ledger reference does not carry it.
+				v.SubscriptionRef = ""
+			} else if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
 				v.SubscriptionRef = zcodeRef
 			}
 			if v.SubscriptionRef == "" {

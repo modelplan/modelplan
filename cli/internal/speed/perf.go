@@ -98,6 +98,31 @@ type PerfSession struct {
 	Days            []SessionDay `json:"days"`
 }
 
+// bindZCodeSession (b11-owner-7, ZC-1b): ZCode's database has no account, so a session takes the
+// subscription current while it is read, and only when every request of it is on that account's
+// side of the cutoff (subscriptionSince). A session with requests on both sides of a cutoff, or
+// under two references, stays unbound and is shown under no account: its totals cannot be split.
+// A request read while no account is verified (no subscription) changes nothing.
+func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) {
+	if l.subscription == "" {
+		return
+	}
+	earliest := s.FirstAt // to the minute: an earlier request in the cutoff's own minute counts as before it
+	if first {
+		earliest = at
+	}
+	switch {
+	case at.Before(l.subscriptionSince):
+		s.SubscriptionRef = "" // before the cutoff the account is unknown: a bound session now spans it
+	case s.SubscriptionRef == "":
+		if !earliest.Before(l.subscriptionSince) {
+			s.SubscriptionRef = l.subscription
+		}
+	case s.SubscriptionRef != l.subscription:
+		s.SubscriptionRef = "" // a second account's request: neither account owns the session
+	}
+}
+
 // SessionDay: what one configuration of a session produced on one local day.
 type SessionDay struct {
 	Day                  string `json:"day"`
@@ -377,6 +402,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		}
 	}
 	start := t.at.UTC().Truncate(time.Minute)
+	first := s == nil // this request is the session's first: its own start is exact, FirstAt is to the minute
 	if s == nil {
 		ref := newRef()
 		for _, r := range l.Live {
@@ -391,7 +417,9 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if start.Before(s.FirstAt) {
 		s.FirstAt = start
 	}
-	if s.SubscriptionRef == "" && !t.at.Before(l.subscriptionSince) {
+	if source == "zcode" {
+		l.bindZCodeSession(s, t.at, first)
+	} else if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
 	// The project label guard uses the tool's actual thread name regardless of display settings.
