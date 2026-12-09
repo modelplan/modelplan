@@ -2,6 +2,7 @@
 // D507 amendment (owner 2026-12-04, row D563): route selector pins. Run: node --test scripts/tests/route-selectors.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { checkOffline, comparePin, extract, findSymbol, formatReport, loadReferenceMap, loadRegistry, pins, upstreamReport } from "../route-selectors.mjs";
 
 const swift = `struct A: ProviderFetchStrategy {
@@ -142,4 +143,15 @@ test("upstream comparison: unchanged, changed, moved and missing, and the report
   const text = formatReport(moved);
   assert.match(text, /CHANGED/);
   assert.match(text, /- p: narrower \[D1\] privacy/);
+});
+
+test("D653 item 4: the weekly selector check runs --upstream and lands its findings in a routine issue", () => {
+  const wf = readFileSync(new URL("../../.github/workflows/route-selectors-weekly.yml", import.meta.url), "utf8");
+  assert.match(wf, /schedule:\s*\n\s*- cron:/);
+  assert.match(wf, /workflow_dispatch:/);
+  assert.match(wf, /node scripts\/route-selectors\.mjs --upstream/);
+  assert.match(wf, /issues: write/);
+  assert.match(wf, /gh issue create[^\n]*--label routine/);
+  assert.match(wf, /gh issue comment/);
+  assert.match(wf, /gh issue close/);
 });

@@ -1,0 +1,59 @@
+name: route-selectors-weekly
+# D507 amendment + D653 item 4: weekly upstream compare of every pinned source-selection function. The result always lands in
+# ONE open GitHub issue labelled "routine" (opened when missing, commented on every run, closed by a clean run), never only in a log.
+# Exit codes of `route-selectors.mjs --upstream`: 0 all unchanged, 10 a selector changed (work), 11 comparison incomplete (retry).
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Compare the pinned selectors with upstream
+        id: cmp
+        run: |
+          set +e
+          node scripts/route-selectors.mjs --upstream > "$RUNNER_TEMP/report.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/report.txt"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Write the result to the routine issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.cmp.outputs.code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          title="D507 weekly selector check: reference source-selection drift"
+          gh label create routine --description "Scheduled routine findings (D653)" --color 0e8a16 >/dev/null 2>&1 || true
+          num=$(gh issue list --label routine --state open --search "$title in:title" --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          {
+            echo "Weekly run: $RUN_URL (exit $CODE; 0 unchanged, 10 a selector changed, 11 comparison incomplete)"
+            echo
+            echo '```'
+            head -c 60000 "$RUNNER_TEMP/report.txt"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          if [ "$CODE" = 0 ]; then
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --body-file "$RUNNER_TEMP/body.md"
+              gh issue close "$num" --comment "All pinned selectors unchanged in this weekly run."
+            fi
+            exit 0
+          fi
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$title" --label routine --label priority:P2 --body-file "$RUNNER_TEMP/body.md"
+          fi
+          [ "$CODE" = 11 ] || [ "$CODE" = 10 ] || exit 1

@@ -1986,6 +1986,54 @@
           "decision": "D542"
         }
       ]
+    },
+    {
+      "provider": "deepseek",
+      "order": [
+        "deepseek.api_key"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/deepseek.go",
+        "symbol": "fetchDeepSeek",
+        "covers": "the key in DEEPSEEK_API_KEY only: one GET /user/balance on api.deepseek.com; no other source is tried after any failure"
+      },
+      "guards": [
+        "TestFetchDeepSeekSendsBearerKeyToBalanceRoute",
+        "TestDeepSeekNativeCacheProjectsABalanceAccountWithoutWindows"
+      ],
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+        "licence": "Apache-2.0",
+        "functions": [
+          {
+            "path": "Sources/Pulse/Providers/DeepSeekUsageService.swift",
+            "symbol": "fetch",
+            "lines": "49-78",
+            "bodyHash": "sha256:6bdb8299ad83f5213d05ca0f1c162a9d2fbd510edb4d907c57ba68c3f8e00cc6"
+          }
+        ]
+      },
+      "alsoCovered": [],
+      "deviations": [
+        {
+          "behaviour": "no web-console sign-in route: Pulse falls back to the console when no key is entered or the key route fails",
+          "reason": "key-only native balance reader; console sign-in is not ported",
+          "decision": "D543"
+        }
+      ]
     }
   ]
 }
