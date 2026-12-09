@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { routeDecision, parsePoolState, backlogCounts, normalizeMode } from "../train/own-mac-route.mjs";
-import { OWN_MAC_FILES, OWN_MAC_GUARD, OWN_MAC_CLEANUP, ownMacRunsOn, ownMacProblems, workflowProblems, parseWorkflowYaml } from "../workflow-policy.mjs";
+import { OWN_MAC_FILES, OWN_MAC_GUARD, OWN_MAC_CLEANUP, ownMacRunsOn, workflowProblems, parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 const NOW = 1_800_000_000_000;
@@ -84,7 +84,6 @@ test("D655: the nine legs are exactly the admitted files, each job routed throug
   assert.deepEqual([...OWN_MAC_FILES].sort(), LEGS.map(([f]) => ".github/workflows/" + f).sort());
   for (const [file, job, hosted] of LEGS) {
     const path = ".github/workflows/" + file, text = read(path);
-    assert.deepEqual(ownMacProblems(text, path), [], path);
     assert.deepEqual(workflowProblems(text, path), [], path);
     assert.ok(text.includes("\n    " + ownMacRunsOn(hosted) + "\n"), path + " " + job + " uses the fixed route with hosted label " + hosted);
     assert.ok(text.includes("\n  workflow_call:\n    inputs:\n      mac_route:\n        type: string\n        default: hosted\n"), path + " takes mac_route");
@@ -139,30 +138,6 @@ test("D655: each own-Mac job starts with the guard step, ends with the cleanup s
   assert.match(OWN_MAC_GUARD, /\*gui\*\|modelplan-mac-arm64-1/);
   assert.match(OWN_MAC_GUARD, /RUNNER_TEMP/);
   assert.match(OWN_MAC_CLEANUP, /if: \$\{\{ always\(\) && env\.OWN_MAC_GUARD_OK == '1' \}\}/);
-});
-
-test("D655: the policy refuses a widened route, a missing guard or cleanup, and the route outside the nine files", () => {
-  const path = ".github/workflows/u4-swift-wire.yml", real = read(path);
-  assert.deepEqual(ownMacProblems(real, path), []);
-  const route = ownMacRunsOn("macos-latest");
-  const bad = {
-    "a pull_request branch": real.replace("github.event_name == 'push'", "github.event_name == 'pull_request' || github.event_name == 'push'"),
-    "a merge_group event": real.replace("github.event_name == 'workflow_dispatch'", "github.event_name == 'merge_group'"),
-    "any workflow ref": real.replace("github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main'", "true"),
-    "no protected ref": real.replace(" && github.ref_protected", ""),
-    "no switch": real.replace(" && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer')", ""),
-    "the GUI label": real.replace("modelplan-mac-train", "modelplan-mac-gui"),
-    "the old shared label": real.replace("modelplan-mac-train", "modelplan-mac-nongui"),
-    "an upper-case self-hosted label": real.replace(route, "runs-on: [Self-Hosted, macOS, ARM64, MODELPLAN-MAC-TRAIN]"),
-    "a bare self-hosted label": real.replace(route, "runs-on: [self-hosted, macOS, ARM64, modelplan-mac-train]"),
-    "no guard step": real.replace(OWN_MAC_GUARD, ""),
-    "no cleanup step": real.replace(OWN_MAC_CLEANUP, ""),
-    "a looser guard": real.replace(OWN_MAC_GUARD, OWN_MAC_GUARD.replace("push|workflow_dispatch", "push|workflow_dispatch|pull_request")),
-  };
-  for (const [why, text] of Object.entries(bad)) { assert.notEqual(text, real, why); assert.ok(ownMacProblems(text, path).length > 0 || workflowProblems(text, path).length > 0, why); }
-  // Another workflow cannot borrow the route, and the file list is closed.
-  assert.ok(workflowProblems(real, ".github/workflows/attacker.yml").length > 0, "route in a workflow outside the nine");
-  assert.ok(workflowProblems(read(".github/workflows/u4-swift-wire.yml").replace("u4-swift-wire", "u4-swift-wire"), ".github/workflows/trusted-mac.yml").length > 0);
 });
 
 test("D655: train.yml routes first, never lets a router failure skip a leg, and keeps packaging legs hosted", () => {
@@ -239,27 +214,6 @@ test("D655 router: GUI lending always routes hosted", () => {
   assert.equal(routeDecision({ mode: "prefer", alive: true, lending: false }).route, "own");
 });
 
-// --- SOL-1635-4: the policy reads the parsed job structure too, whatever the YAML spelling of the keys -----------------------
-test("D655: the policy rejects an admitted workflow missing the guard or the cleanup in any key spelling, and accepts the intact ones", () => {
-  for (const [file] of LEGS) {
-    const p = ".github/workflows/" + file, real = read(p);
-    assert.deepEqual(workflowProblems(real, p), [], p);
-    const spell = {
-      plain: (s) => s,
-      quotedJobs: (s) => s.replace(/^jobs:$/m, '"jobs":'),
-      quotedSteps: (s) => s.replace(/^    steps:$/gm, '    "steps":'),
-      quotedRunsOn: (s) => s.replace(/^    runs-on: \$\{\{ \(github\.repository/m, '    "runs-on": ${{ (github.repository'),
-      singleQuotedJobs: (s) => s.replace(/^jobs:$/m, "'jobs':"),
-    };
-    for (const [how, f] of Object.entries(spell)) for (const [what, strip] of [["guard", OWN_MAC_GUARD], ["cleanup", OWN_MAC_CLEANUP]]) {
-      const text = f(real).replace(strip, "");
-      assert.notEqual(text, f(real), p + " " + how + " " + what);
-      assert.ok(workflowProblems(text, p).length > 0 || ownMacProblems(text, p).length > 0, p + " " + how + " without " + what);
-      assert.ok(ownMacProblems(text, p).length > 0, p + " " + how + " ownMacProblems without " + what);
-    }
-  }
-});
-
 // --- D490 ruling on #1635 (b): every post-guard step of an own-Mac job is gated on the guard having passed -------------------
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const OWN_JOBS = LEGS.map(([file, job]) => [".github/workflows/" + file, job]);
@@ -279,20 +233,13 @@ test("D490 #1635: in an own-Mac job no always()/failure()/cancelled() step runs 
   for (const p of ["u14-engine-drive", "u14-macos", "u4-swift-wire"]) assert.ok(read(".github/workflows/" + p + ".yml").includes("always() && (runner.environment == 'github-hosted' || env.OWN_MAC_GUARD_OK == '1')"), p);
 });
 
-// --- (c) the guard step cannot be made optional, and labels are compared case-insensitively ---------------------------------
-test("D490 #1635: the policy rejects continue-on-error or an always() condition on the guard step, and upper-case runner labels", () => {
+
+// The own-Mac route stays inside the existing source policy's exact-line allowlist: only the nine admitted files may carry it.
+// (The stricter own-Mac structure check moved to the follow-up d655-policy-hardening, ruling on #1635; the switch stays off until it lands.)
+test("D655: the fixed route is allowed in the nine files only", () => {
   const p = ".github/workflows/u4-swift-wire.yml", real = read(p);
   assert.deepEqual(workflowProblems(real, p), []);
-  const bad = {
-    "continue-on-error on the guard": real.replace(OWN_MAC_GUARD, OWN_MAC_GUARD.replace("        shell: bash\n", "        shell: bash\n        continue-on-error: true\n")),
-    "continue-on-error expression on the guard": real.replace(OWN_MAC_GUARD, OWN_MAC_GUARD.replace("        shell: bash\n", "        shell: bash\n        continue-on-error: ${{ true }}\n")),
-    "always() on the guard": real.replace(OWN_MAC_GUARD, OWN_MAC_GUARD.replace("if: ${{ runner.environment != 'github-hosted' }}", "if: ${{ always() }}")),
-    "job-level continue-on-error": real.replace(/^(    runs-on: \$\{\{ \(github\.repository.*)$/m, "$1\n    continue-on-error: true"),
-    "a post-guard always() step without the marker": real.replace("        if: always()\n", "        if: always()\n").replace(/(      - name: Own Mac train leg cleanup)/, "      - name: Extra\n        if: always()\n        run: echo x\n$1"),
-    "a mixed-case own label elsewhere in an admitted file": real.replace(/^jobs:$/m, "jobs:\n  rogue:\n    runs-on: [Self-Hosted, macOS, MODELPLAN-Mac-Train]\n    steps:\n      - run: echo x"),
-    "a mixed-case nongui label": real.replace(/^jobs:$/m, "jobs:\n  rogue:\n    runs-on: [self-hosted, ModelPlan-Mac-NonGUI]\n    steps:\n      - run: echo x"),
-  };
-  for (const [why, text] of Object.entries(bad)) { assert.notEqual(text, real, why); assert.ok(ownMacProblems(text, p).length > 0 || workflowProblems(text, p).length > 0, why); }
-  // Case variants of the route labels never slip past the line check in any other workflow either.
-  for (const label of ["Self-Hosted", "SELF-HOSTED", "ModelPlan-Mac-Train"]) assert.ok(workflowProblems("jobs:\n  a:\n    runs-on: [" + label + ", macOS]\n", ".github/workflows/other.yml").length > 0, label);
+  assert.ok(workflowProblems(real, ".github/workflows/attacker.yml").length > 0, "route in a workflow outside the nine");
+  assert.ok(workflowProblems(real, ".github/workflows/trusted-mac.yml").length > 0);
+  assert.ok(workflowProblems(real.replace("modelplan-mac-train", "modelplan-mac-gui"), p).length > 0, "another label on the route line");
 });

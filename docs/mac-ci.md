@@ -241,7 +241,7 @@ condition again, never a GUI Mac or the V1 host in any letter case, HOME, TMPDIR
 `RUNNER_TEMP`; no `continue-on-error`) and ends with a cleanup step; every `always()`, `failure()` or `cancelled()` step of such a job waits
 for the guard marker. Packaging and artifact-producing legs (macos-distribution, u10-candidate, u7-helper-producer, official-dock,
 u11-native) stay hosted. The runner group must admit the nine files at `refs/heads/main` and the runner must carry the label before the switch
-is turned on; the owner runs those changes (`owner-runner-group.sh`), not this repository. Rollback: set the switch to `off`.
+is turned on; the owner runs those changes (`owner-runner-group.sh`), not this repository. The source-policy check of the guard, cleanup and step gating (`ownMacProblems`) is the follow-up `d655-policy-hardening` (ruling on #1635): the switch may not be turned on before it lands. Rollback: set the switch to `off`.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
