@@ -2158,7 +2158,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let seen = CockpitScreenSelection.visibleFraction(window.frame, in: displays.map(\.visibleFrame))
       if seen < CockpitScreenSelection.mostlyOffScreenBelow { centerCockpit(onDisplay: CockpitScreenSelection.overlapping(window.frame, in: displays)?.frame) }
     }
-    window.makeKeyAndOrderFront(nil)
+    // ghglm-1636-1: the menu is used while another app is frontmost, so the app is activated first (and a minimised or
+    // other-Space window comes in), the one front path every open ends in; ordering the window front alone left it covered.
+    bringToFront(window)
+    lastVisibility = nil; visibilityChanged()
   }
   /// Context menu "Help…": shows the page's Option help map (Esc or a click dismisses it). The page shows
   /// it only while it is the key window, so a cockpit that is not key is made key first and the page is
