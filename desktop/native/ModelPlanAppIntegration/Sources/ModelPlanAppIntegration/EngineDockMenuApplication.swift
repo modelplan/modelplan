@@ -22,7 +22,7 @@ struct StatusNoticePresentation {
 }
 
 /// The rows-backed normal Dock/menu lifecycle. Legacy probe entry remains separate.
-@MainActor public final class EngineDockMenuApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@MainActor public final class EngineDockMenuApplication: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     public let composition: EngineDockMenuComposition
     private let scopeBinding: EngineScopeConsentBinding
     public var scopeConsentEntry: ScopeConsentEntry { scopeBinding.entry }
@@ -52,6 +52,101 @@ struct StatusNoticePresentation {
     /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
     private let applicationMinimizeItem = NSMenuItem(title: "Close cockpit", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
+    /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
+    private static let moveItemTag = 0x635
+    /// D635: the displays the Move to items list (name, frame); a seam for tests.
+    var displayList: @MainActor () -> [(name: String, frame: CGRect)] = { NSScreen.screens.map { ($0.localizedName, $0.frame) } }
+    private lazy var windowMinimizeItem = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "")
+    private lazy var windowZoomItem = NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    private lazy var windowFillItem: NSMenuItem = { let item = NSMenuItem(title: "Fill", action: #selector(windowFill(_:)), keyEquivalent: ""); item.target = self; return item }()
+    private lazy var windowCenterItem: NSMenuItem = { let item = NSMenuItem(title: "Center", action: #selector(windowCenter(_:)), keyEquivalent: ""); item.target = self; return item }()
+    private lazy var windowBringAllItem: NSMenuItem = { let item = NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""); item.target = NSApplication.shared; return item }()
+    private(set) lazy var applicationWindowMenu: NSMenu = {
+        let menu = NSMenu(title: "Window")
+        menu.delegate = self
+        for item in [windowMinimizeItem, windowZoomItem, windowFillItem, .separator(), windowCenterItem, .separator(), windowBringAllItem] { menu.addItem(item) }
+        refreshWindowMenu(menu)
+        return menu
+    }()
+    /// Titles in the app's language, and one Move to item per display when there are several (placed before Bring All to Front).
+    func refreshWindowMenu(_ menu: NSMenu) {
+        let english = (composition.latestSettings?.effective.language ?? .fallback) == .english
+        menu.title = CockpitPlacementText.windowMenu(english)
+        windowMinimizeItem.title = CockpitPlacementText.minimize(english)
+        windowZoomItem.title = CockpitPlacementText.zoom(english)
+        windowFillItem.title = CockpitPlacementText.fill(english)
+        windowCenterItem.title = CockpitPlacementText.center(english)
+        windowBringAllItem.title = CockpitPlacementText.bringAllToFront(english)
+        for item in menu.items where item.tag == Self.moveItemTag { menu.removeItem(item) }
+        let displays = displayList()
+        guard displays.count > 1 else { return }
+        var at = menu.index(of: windowCenterItem) + 1
+        for display in displays {
+            let item = NSMenuItem(title: CockpitPlacementText.moveTo(english, display.name), action: #selector(windowMoveToDisplay(_:)), keyEquivalent: "")
+            item.target = self; item.tag = Self.moveItemTag; item.representedObject = NSValue(rect: display.frame)
+            menu.insertItem(item, at: at); at += 1
+        }
+    }
+    public func menuNeedsUpdate(_ menu: NSMenu) { if menu === applicationWindowMenu { refreshWindowMenu(menu) } }
+    /// The window a Window menu command acts on, and whether that is the cockpit (an open cockpit with no other key window).
+    var windowCommandTargetProvider: @MainActor () -> NSWindow? = { NSApp.keyWindow ?? NSApp.mainWindow }
+    private var windowCommandTarget: NSWindow? { windowCommandTargetProvider() }
+    private var windowCommandActsOnCockpit: Bool {
+        guard let console, console.isShowing else { return false }
+        return windowCommandTarget == nil || console.ownsWindow(windowCommandTarget)
+    }
+    @objc func windowCenter(_ sender: Any?) {
+        if windowCommandActsOnCockpit { console?.centerCockpit(onDisplay: nil) } else { windowCommandTarget?.center() }
+    }
+    @objc func windowFill(_ sender: Any?) {
+        guard !windowCommandActsOnCockpit, let window = windowCommandTarget, window.styleMask.contains(.resizable),
+              let area = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        window.setFrame(area, display: true, animate: true)
+    }
+    @objc func windowMoveToDisplay(_ sender: NSMenuItem) {
+        guard let frame = (sender.representedObject as? NSValue)?.rectValue else { return }
+        moveWindowCommandTarget(toDisplay: frame)
+    }
+    /// Move to <display>: the cockpit (attached or detached) is centred there; any other window keeps its size and is centred there too.
+    func moveWindowCommandTarget(toDisplay frame: CGRect) {
+        if windowCommandActsOnCockpit { console?.centerCockpit(onDisplay: frame); return }
+        guard let window = windowCommandTarget, let screen = NSScreen.screens.first(where: { $0.frame == frame }) else { return }
+        let area = screen.visibleFrame
+        window.setFrameOrigin(CGPoint(x: (area.midX - window.frame.width / 2).rounded(), y: (area.midY - window.frame.height / 2).rounded()))
+    }
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(windowCenter(_:)), #selector(windowMoveToDisplay(_:)): return windowCommandActsOnCockpit || windowCommandTarget != nil
+        case #selector(windowFill(_:)): return !windowCommandActsOnCockpit && windowCommandTarget?.styleMask.contains(.resizable) == true
+        default: return true
+        }
+    }
+    /// D635: the menu bar icon menu's cockpit placement items, attached or detached. Center and Move to need an open cockpit
+    /// (like the Attach item); Bring Cockpit Back opens a closed one.
+    func cockpitPlacementMenuItems(english: Bool, available: Bool) -> [DockMenuPresentationItem] {
+        let live = available && cockpitEntryEnabled
+        let showing = live && console?.isShowing == true
+        var items: [DockMenuPresentationItem] = [
+            .init(title: CockpitPlacementText.bringBack(english), accessibilityID: "status.bringCockpitBack",
+                  action: live ? { [weak self] in self?.bringCockpitBack() } : nil),
+            .init(title: CockpitPlacementText.center(english), accessibilityID: "status.centerCockpit",
+                  action: showing ? { [weak self] in self?.console?.centerCockpit(onDisplay: nil) } : nil),
+        ]
+        let displays = displayList()
+        if displays.count > 1 {
+            for (index, display) in displays.enumerated() {
+                items.append(.init(title: CockpitPlacementText.moveTo(english, display.name), accessibilityID: "status.moveCockpit.\(index)",
+                                   action: showing ? { [weak self] in self?.console?.centerCockpit(onDisplay: display.frame) } : nil))
+            }
+        }
+        return items
+    }
+    /// 找回驾驶舱: an open cockpit comes to the front (a mostly off-screen detached one is pulled back); a closed one opens.
+    func bringCockpitBack() {
+        guard !terminating, !lifecyclePaused else { return }
+        if let console, console.isShowing { console.bringCockpitBack() } else { showConsole() }
+    }
     private(set) lazy var applicationMenu: NSMenu = {
         let root = NSMenu()
         let application = NSMenuItem(title: "ModelPlan", action: nil, keyEquivalent: "")
@@ -64,6 +159,9 @@ struct StatusNoticePresentation {
         submenu.addItem(applicationQuitItem)
         application.submenu = submenu
         root.addItem(application)
+        let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+        window.submenu = applicationWindowMenu
+        root.addItem(window)
         return root
     }()
     private var statusMenuComponent: DockStatusMenu?
@@ -1159,6 +1257,7 @@ struct StatusNoticePresentation {
         MainThreadHangWatchdog.shared.startIfEnabled()
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = applicationMenu
+        NSApp.windowsMenu = applicationWindowMenu // D635
         startCrashFeedbackCheck()
         if accessibilityObserver == nil {
             accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -1611,6 +1710,8 @@ struct StatusNoticePresentation {
                                    checked: !console.isDetached,
                                    action: { [weak self] in self?.toggleCockpitAttachment() }))
         }
+        // D635: find, centre or move the cockpit, attached or detached.
+        if cockpitEntryEnabled { menuItems += cockpitPlacementMenuItems(english: english, available: available) }
         menuItems += [
             .init(title: showTitle, accessibilityID: "status.showQuotaWidget", checked: widgetShown,
                   action: showAvailability == .ready ? { [weak self] in Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) } } : nil),

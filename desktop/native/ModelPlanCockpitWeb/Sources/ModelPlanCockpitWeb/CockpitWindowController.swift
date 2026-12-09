@@ -784,6 +784,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       if let web, web.superview == nil, let root = panel.contentView, let dragRegion {
         root.addSubview(web, positioned: .below, relativeTo: dragRegion)
       }
+      pullBackMostlyOffScreenOrigin()
       applyLayout()
       publishPluginState()
       installOutsideMonitors()
@@ -1934,6 +1935,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var arrangement: String {
     screens().map { NSStringFromRect($0.frame) }.sorted().joined(separator: ";")
   }
+  /// D635: a reopen pulls a mostly off-screen detached window back (centred on the display that holds most of it). A drag
+  /// may leave a window half out; only the next open corrects it.
+  func pullBackMostlyOffScreenOrigin() {
+    guard shellSession.detached, let origin = shellSession.origin(for: arrangement),
+          let fit = layout ?? placement()?.fit,
+          let pulled = CockpitScreenSelection.reopenOrigin(origin: origin, size: fit.frame.size, screens: screens(), handle: fit.scaledTitleDragFrame)
+    else { return }
+    shellSession.remember(pulled, arrangement: arrangement)
+  }
   /// Where a detached cockpit was: the origin remembered for this arrangement, else the laid-out window's own.
   private var detachedOrigin: CGPoint? {
     if let remembered = shellSession.origin(for: arrangement) { return remembered }
@@ -2118,6 +2128,38 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// Context menu "Reset position": a dragged-out cockpit goes back under the menu bar icon.
   public func resetPosition() { setAttached(true) }
+  /// D635 (Window menu and the menu bar icon menu): true for the cockpit's own panel, so a Window-menu command knows
+  /// whether the key window is the cockpit.
+  public static func owns(_ window: NSWindow?) -> Bool { window is CockpitPanel }
+  /// D635: centres the cockpit on `displayFrame`'s display (the display it is on when nil, else the first). Detached it
+  /// moves in place; attached it is detached to that spot. The frame never changes size and keeps its strip reachable.
+  public func centerCockpit(onDisplay displayFrame: CGRect? = nil) {
+    guard let window, shown || shellSession.detached, closeTask == nil else { return }
+    finishEntrance()
+    let displays = screens()
+    guard let display = displayFrame.flatMap({ frame in displays.first { $0.frame == frame } })
+            ?? CockpitScreenSelection.overlapping(window.frame, in: displays) ?? displays.first,
+          let handle = layout?.scaledTitleDragFrame ?? placement()?.fit.scaledTitleDragFrame else { return }
+    let frame = CockpitScreenSelection.centered(window.frame.size, in: display.visibleFrame, handle: handle)
+    if shellSession.detached {
+      window.setFrame(frame, display: true)
+      shellSession.remember(frame.origin, arrangement: arrangement)
+      syncPassThrough(); onShellChanged?()
+    } else {
+      keyDetach(window, to: frame)
+    }
+  }
+  /// D635 (找回驾驶舱 / Bring Cockpit Back): the cockpit comes to the front; a detached one that is mostly off-screen is
+  /// centred on the display that holds most of it, and one on no display at all on the first display.
+  public func bringCockpitBack() {
+    guard let window, shown || shellSession.detached, closeTask == nil else { return }
+    if shellSession.detached {
+      let displays = screens()
+      let seen = CockpitScreenSelection.visibleFraction(window.frame, in: displays.map(\.visibleFrame))
+      if seen < CockpitScreenSelection.mostlyOffScreenBelow { centerCockpit(onDisplay: CockpitScreenSelection.overlapping(window.frame, in: displays)?.frame) }
+    }
+    window.makeKeyAndOrderFront(nil)
+  }
   /// Context menu "Help…": shows the page's Option help map (Esc or a click dismisses it). The page shows
   /// it only while it is the key window, so a cockpit that is not key is made key first and the page is
   /// given a moment to learn it.
@@ -2165,11 +2207,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     finishEntrance()
     if !attached { keyDetach(window) } else { keyPutBack(window) }
   }
-  private func keyDetach(_ window: NSWindow) {
+  /// D635: `target` (Center, Move to display from the attached cockpit) detaches straight to that frame, without the flight.
+  private func keyDetach(_ window: NSWindow, to target: CGRect? = nil) {
     let home = window.frame
     let visible = attachedFit()?.usable ?? window.screen?.visibleFrame ?? home
     // D444: the detached cockpit keeps the attached layout; only its place changes.
     let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.flameOnlyInset ?? 0)
+    let landing = target ?? plan.frame
     #if MODELPLAN_TEST_ONLY_SPI
     verificationLanding?(plan)
     #endif
@@ -2180,12 +2224,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let wasActive = applicationIsActive, wasRegular = applicationIsRegular
     shellSession.detached = true
     onPresenceChanged?(true)
-    shellSession.remember(plan.frame.origin, arrangement: arrangement)
+    shellSession.remember(landing.origin, arrangement: arrangement)
     updateAppearance(appearance)
     presentDetached(wasActive: wasActive, wasRegular: wasRegular)
-    guard !appearance.reduceMotion else {
+    guard !appearance.reduceMotion || target != nil else {
       releaseClampNow()
-      window.setFrame(plan.frame, display: true)
+      window.setFrame(landing, display: true)
       rackExtension = 0; rackTarget = 0; refreshRack()
       syncPassThrough()
       onShellChanged?(); return
@@ -2199,10 +2243,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       self.retractRack()
       self.runMotion(CockpitLaunchRackTiming.keyDetachBurn, step: { [weak self] t in
         let e = CockpitDockingBoom.easeInOut(t)
-        self?.window?.setFrame(Self.lerp(start, plan.frame, e), display: true)
+        self?.window?.setFrame(Self.lerp(start, landing, e), display: true)
       }, done: { [weak self] in
         guard let self else { return }
-        self.window?.setFrame(plan.frame, display: true)
+        self.window?.setFrame(landing, display: true)
         self.ignite(false)
         self.onShellChanged?()
       })

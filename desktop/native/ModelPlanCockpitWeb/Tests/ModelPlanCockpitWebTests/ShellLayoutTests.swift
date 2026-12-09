@@ -516,8 +516,8 @@ final class ShellLayoutTests: XCTestCase {
     func testDetachedPositionClampsCompleteSilhouetteOnDisplayChange() throws {
         let value = try fit(680)
         let moved = value.clamping(origin: .init(x: -500, y: 9000), usable: .init(x: 100, y: 50, width: 1400, height: 800))
-        // D635: the left edge may go as far as the title strip's last 64 pt allow; the top edge stops at the visible frame's top.
-        XCTAssertEqual(moved.minX, 100 + 64 - value.scaledTitleDragFrame.maxX, accuracy: 1e-9)
+        // D635: the left edge may go as far as the title strip's last 40 pt allow; the top edge stops at the visible frame's top.
+        XCTAssertEqual(moved.minX, 100 + 40 - value.scaledTitleDragFrame.maxX, accuracy: 1e-9)
         XCTAssertEqual(moved.maxY, 850)
         XCTAssertEqual(moved.size, value.frame.size)
     }
