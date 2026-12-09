@@ -101,6 +101,21 @@ final class D661BindingWindowTests: XCTestCase {
         XCTAssertTrue(a.memory(for: "sub") === a.memory(for: "sub"))
         XCTAssertFalse(a.memory(for: "sub") === b.memory(for: "sub"))
     }
+    /// Ruling 1646b acceptance: the provider's input carries the hold but no opt-in. Weekly 55% with a run-out forecast and 5h 46%:
+    /// menu title, status line and console evaluate it to 46% and leave the hold alone; the widget dial reads the binding window.
+    func testD661_onlyTheWidgetDialOptsIn() throws {
+        let week = window("week", .week, 55, reset: 5 * day, duration: 7 * day, runOut: 2 * day)
+        let five = window("5h", .fiveHour, 46, reset: 22 * 60, duration: 5 * hour, runOut: 3.9 * hour)
+        var provided = input([week, five]); provided.bindingWindowSelection = false; provided.selectionMemory = DockWindowSelectionMemory()
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(provided, now: base).readout, "46%", "menu title / status line / console input")
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(provided, now: base).selectedWindowID, "5h")
+        // The non-widget pass left the hold empty: had it written 5h, the 9-point gap would keep 5h for the widget.
+        let dial = provided.forWidgetDial()
+        let r = try DockInstrumentProjection.evaluate(dial, now: base.addingTimeInterval(60))
+        XCTAssertEqual(r.readout, "55%"); XCTAssertEqual(r.selectedWindowID, "week")
+        var plain = provided; plain.selectionMemory = nil
+        XCTAssertFalse(plain.forWidgetDial().bindingWindowSelection, "an input without the engine's hold stays on the default pick")
+    }
     /// D661-3: only an input that opts in (the widget) uses the binding-window choice; the menu input keeps the least remaining.
     func testD661_theMenuInputKeepsTheLeastRemaining() throws {
         let week = window("week", .week, 55, reset: 5 * day, duration: 7 * day, runOut: 2 * day)

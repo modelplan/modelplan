@@ -330,9 +330,8 @@ public enum EngineDeadlineFacts {
         for member in members {
             let row=member.row
             var input = makeInput(member, now: context.now)
-            // D661 / D661a: the widget dial follows the window that stops the user first and holds it between refreshes;
-            // the menu readout (menuStatusLines) builds its own input and keeps the least-remaining pick.
-            input.bindingWindowSelection = true
+            // D661 / D661a: the hold memory rides on the input, but nothing opts in here (ruling 1646b). Only the widget
+            // dial does, through `forWidgetDial()`; menu, console and the rest keep the least-remaining pick.
             input.selectionMemory = windowMemories.memory(for: member.id)
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no

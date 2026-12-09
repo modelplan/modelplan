@@ -70,6 +70,12 @@ public struct DockInstrumentInput: Sendable {
     public var englishLabels = false
     /// D661: only the widget dial follows the window that stops the user first. Menu, console and cockpit keep the least-remaining pick.
     public var bindingWindowSelection = false
+    /// D661-3 (ruling 1646b): the one place an input opts in. Only the widget dial calls it; every other builder (menu title,
+    /// menu lines, readings console, community menu bar, settings) keeps the least-remaining pick and never touches the hold.
+    /// An input without a hold memory (not the engine's) stays on the default pick.
+    public func forWidgetDial() -> DockInstrumentInput {
+        var copy = self; copy.bindingWindowSelection = selectionMemory != nil; return copy
+    }
     public init(id: String, name: String, windows: [DockQuotaWindowInput]) {self.id=id;self.name=name;self.windows=windows}
     /// D40 / DOCK-3.5-01: a subscription that shares its name shows "name · alias" when the user
     /// gave it an alias, else the producer's "name · 2" (the first of the group stays plain).
