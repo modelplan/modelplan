@@ -67,7 +67,8 @@ def generate_bundle(spec, baseline, destination):
             raise ValueError('duplicate source repository')
         seen.add(source['repository'])
         if git(source['path'], 'status', '--porcelain', '--untracked-files=all'):
-            raise ValueError('source repository is dirty')
+            changed = git(source['path'], 'status', '--porcelain', '--untracked-files=all').splitlines()
+            raise ValueError('source repository is dirty: ' + '; '.join(changed[:20]))
         sources.append({'repository': source['repository'],
                         'sha': git(source['path'], 'rev-parse', '--verify', 'HEAD'), 'dirty': False})
     inputs = spec['artifacts']
