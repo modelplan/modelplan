@@ -13,13 +13,15 @@ const policy = JSON.parse(await read("source-policy.json"));
 verifyFontPack(root);
 verifyPortholePack(root);
 execFileSync(process.execPath, [resolve(root, "scripts/quota-colour.mjs"), "--check"]);
-const tracked = execFileSync(
-  "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\0")
-  .filter(Boolean);
+const gitList = (...args) =>
+  execFileSync("git", ["ls-files", ...args, "-z"], { cwd: root, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+// A tracked file missing from the working tree is not policed: SwiftPM prunes the committed Package.resolved when a build
+// has no remote package (Sparkle is compiled in only with MODELPLAN_SPARKLE=1, #1393), and the Mac legs run this gate
+// after their swift tests. A deleted file is still absent from this list, so a policy that requires it still fails.
+const deleted = new Set(gitList("--deleted"));
+const tracked = gitList("--cached", "--others", "--exclude-standard").filter((p) => !deleted.has(p));
 const reserved = policy.reservedVisuals;
 const inReserved = (p) => p.startsWith(reserved.prefix);
 for (const p of tracked) {
