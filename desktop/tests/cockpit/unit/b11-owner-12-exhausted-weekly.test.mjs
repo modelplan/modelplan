@@ -17,6 +17,6 @@ test('an exhausted weekly window with no 5h window stays in the 每周 row at 0%
  assert.equal(cells.first,null,'no 5h window: the 5小时 cell is blank');
  assert.equal(cells.second.remaining,0);
  assert.equal(cells.second.value,0);
- assert.equal(cells.second.level,'low');
+ assert.equal(cells.second.level,'grey','D667: a used-up window is grey, not red');
  assert.equal(cells.other,null,'nothing is filed under 其他');
 });

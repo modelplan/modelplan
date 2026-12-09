@@ -54,9 +54,10 @@ for(const [locale,cols,l1,est,lasts] of [
   await expect(page.locator('.eng-lcd')).toHaveClass(new RegExp(`cls-${cols<=3?'wide':'narrow'}`));
   const weekly=cell(page,0,'second');
   await expect(weekly.locator('.ql1')).toHaveText(l1);await expect(weekly.locator('.ql2')).toHaveText(est);
-  await expect(weekly.locator('.ql2')).toHaveClass(/\bcrit\b/);await expect(weekly).toHaveClass(/\blv-mid\b/);
+  // D667: the cell that runs out before its reset is the red one; its "预计 … 后用完" words are the amber warning.
+  await expect(weekly.locator('.ql2')).toHaveClass(/\bwarn\b/);await expect(weekly).toHaveClass(/\blv-low\b/);
   const [ink,muted]=await colour(weekly.locator('.ql1'),'var(--lcd-ink-2)');expect(ink,'the reset line is never coloured').toBe(muted);
-  const [red,low]=await colour(weekly.locator('.ql2'),'var(--st-crit-text)');expect(red,'D519: the run-out estimate is always red text (#ff5f5f)').toBe(low);
+  const [amber,mid]=await colour(weekly.locator('.ql2'),'var(--st-mid)');expect(amber,'D667: the run-out estimate is amber text').toBe(mid);
   const five=cell(page,0,'first');
   await expect(five.locator('.ql2')).toHaveCount(0);// D522: a window that lasts to its reset has an empty line 2
   expect(await page.locator('.ck-eng').innerText()).not.toMatch(/够用|lasts/);
@@ -66,7 +67,7 @@ for(const [locale,cols,l1,est,lasts] of [
   expect(await page.locator('.ck-eng').innerText()).not.toMatch(/…/);
  });
 
-for(const [locale,usedUp,fail,unread] of [['zh-CN','已用完','读数过期·2h','读不到'],['en','used up','Stale·2h','no reading']])
+for(const [locale,back,fail,unread] of [['zh-CN',/后恢复$/,'读数过期·2h','读不到'],['en',/^back /,'Stale·2h','no reading']])
  test(`used up, 失败·2h and the lapse rule (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(3);
   account(0).windows[0].remainingPercent=0;
@@ -74,7 +75,8 @@ for(const [locale,usedUp,fail,unread] of [['zh-CN','已用完','读数过期·2h
   Object.assign(account(2),{valueState:'retained',observedAt:iso(-400),lastFailure:{at:iso(-5),code:'network'}});account(2).windows[0].resetsAt=iso(-10);
   sync();await open(page,data,locale);
   await expect(cell(page,0,'first').locator('.qvalue')).toHaveText('0');
-  await expect(cell(page,0,'first').locator('.ql2.crit')).toHaveText(usedUp);
+  // D667: used up is grey and says when it comes back on line 1; no red line 2.
+  await expect(cell(page,0,'first').locator('.ql1')).toHaveText(back);await expect(cell(page,0,'first').locator('.ql2')).toHaveCount(0);await expect(cell(page,0,'first')).toHaveClass(/\blv-grey\b/);
   await expect(cell(page,1,'first').locator('.qvalue')).toHaveText('90');await expect(cell(page,1,'first').locator('.ql1')).toHaveText(fail);
   await expect(cell(page,2,'first').locator('.qvalue')).toHaveText('--');await expect(cell(page,2,'first').locator('.ql1')).toHaveText(unread);
   await expect(cell(page,2,'second').locator('.qvalue'),'only the lapsed window').toHaveText('53');

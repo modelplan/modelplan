@@ -38,7 +38,7 @@ const box=(page,sel)=>page.locator(sel).first().boundingBox();
 test('b8-owner-45 the owner case (weekly used up, credits): hero says used up once, reset said once per row, dots under every segment',async({page})=>{
  await open(page,fixture({week:0,credits:993,cards:[24*1440]}));await shot(page,'s1-used-up-en');
  const hero=page.locator('.sp-w.hero');await expect(hero.locator('.lbl')).toHaveText('Weekly');
- await expect(hero.locator('.v')).toHaveText('0%');await expect(hero.locator('.st em.crit')).toHaveText('used up');
+ await expect(hero.locator('.v')).toHaveText('0%');await expect(hero.locator('.st em.used')).toHaveText('used up');await expect(hero.locator('.st em.crit')).toHaveCount(0);// D667: used up is neutral
  await expect(hero.locator('.sg i')).toHaveCount(20);await expect(hero.locator('.td i')).toHaveCount(20);
  const row=page.locator('.sp-w:not(.hero)').first();await expect(row.locator('.sg i')).toHaveCount(10);await expect(row.locator('.td i')).toHaveCount(10);
  for(const el of await page.locator('.sp-w .rst').all())expect((await el.textContent()).match(/resets in/g)?.length).toBe(1);
@@ -73,16 +73,16 @@ test('b8-owner-45 D535 dots: one under each segment, lit = time left, the last l
  await row.hover();await expect(page.locator('.mfd-tip')).toContainText('Time elapsed');
  await expect(page.locator('.sp-now .tick,.sp-now .now-line')).toHaveCount(0);
 });
-test('b8-owner-45 a run-out on the weekly window is said once, in the hero, red',async({page})=>{
+test('b8-owner-45 a run-out on the weekly window is said once, in the hero, amber (D667)',async({page})=>{
  await open(page,fixture({week:38,five:71,weekIn:3*1440,fiveIn:108,forecast:{window:1,in:20*60+35}}));await shot(page,'s3-run-out-en');
- await expect(page.locator('.sp-w.hero .lbl')).toHaveText('Weekly');await expect(page.locator('.sp-w.hero .st em.crit')).toHaveText('est. out in 20h35');
- await expect(page.locator('.sp-now em.crit')).toHaveCount(1);
+ await expect(page.locator('.sp-w.hero .lbl')).toHaveText('Weekly');await expect(page.locator('.sp-w.hero .st em.warn')).toHaveText('est. out in 20h35');
+ await expect(page.locator('.sp-now em.warn')).toHaveCount(1);await expect(page.locator('.sp-now em.crit')).toHaveCount(0);
 });
 test('b8-owner-45 a banked reset expiring within 48 h is a notice (not amber), and the 5h window used up draws credits once',async({page})=>{
  await open(page,fixture({week:60,five:0,fiveIn:190,weekIn:5000,cards:[30*60],credits:993}));await shot(page,'s5-expiry-en');
  await expect(page.locator('.sp-rs .pill.rc.near')).toHaveCount(1);
  const c=await page.locator('.sp-rs .pill.rc em').evaluate(e=>getComputedStyle(e).color);expect(c).toBe('rgb(159, 210, 255)');
- await expect(page.locator('.sp-w.hero .st em.crit')).toHaveText('used up');
+ await expect(page.locator('.sp-w.hero .st em.used')).toHaveText('used up');// D667: neutral
 });
 test('b8-owner-45 usage: total, ≈cost slot, split bar and legend; Today says no statistics yet',async({page})=>{
  await open(page,fixture({week:50,five:90}));await shot(page,'s2-usage-en');
@@ -92,7 +92,7 @@ test('b8-owner-45 usage: total, ≈cost slot, split bar and legend; Today says n
 });
 test('b8-owner-45 Chinese: labels and one reset phrase; the white mark; accent strip colour is the maker accent',async({page})=>{
  await open(page,fixture({week:0,credits:993,cards:[24*1440]}),{locale:'zh-CN'});await shot(page,'s1-used-up-zh');
- await expect(page.locator('.sp-w.hero .st em.crit')).toHaveText('已用完');await expect(page.locator('.sp-w.hero .rst')).toContainText('后重置');
+ await expect(page.locator('.sp-w.hero .st em.used')).toHaveText('已用完');await expect(page.locator('.sp-w.hero .rst')).toContainText('后重置');
  await expect(page.locator('.sp-rs .lbl')).toHaveText('储备');await expect(page.locator('.sp-rs .pill.rc')).toContainText('额外重置');
  expect(await page.locator('.sp-h .acc').evaluate(e=>getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
 });

@@ -35,7 +35,7 @@ function fixture(n) {
 }
 const cell=(page,i,row='first')=>page.locator(`.eng-cols > .ec[data-col]`).nth(i).locator(`.qcell[data-row="${row}"]`);
 
-for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading','used up','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','已用完','仅额度','3h20后','3h20后 1h 前']])
+for(const [locale,unreadable,back,quotaOnly,reset,stale] of [['en','no reading','back 3h20','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','3h20后恢复','仅额度','3h20后','3h20后 1h 前']])
  test(`CKP-ENG-50 the six cell states on the page (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(6);
   // 0 normal · 1 loading · 2 unreadable · 3 stale · 4 used up · 5 no usage record
@@ -52,9 +52,11 @@ for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading
   await expect(cell(page,2).locator('.qvalue')).toHaveText('--');await expect(cell(page,2).locator('.qtxt.dim')).toHaveText(unreadable);
   await expect(cell(page,3).locator('.qtxt.ql1')).toHaveText(stale);// stale: drawn like current, plus its reading age (CKP-ENG-22)
   await expect(page.locator('.eng-cols > .ec[data-col]').nth(3)).not.toHaveClass(/\bgrey\b/);
-  await expect(cell(page,4).locator('.qvalue')).toHaveText('0');await expect(cell(page,4).locator('.qtxt.ql2.crit')).toHaveText(usedUp);await expect(cell(page,4).locator('.qtxt.ql1')).toHaveText(reset);
-  const [ink,low]=await cell(page,4).evaluate(e=>{const p=document.createElement('i');p.style.color='var(--st-low)';e.append(p);const r=[getComputedStyle(e.querySelector('.qnum')).color,getComputedStyle(p).color];p.remove();return r;});
-  expect(ink,'the used-up number is red').toBe(low);
+  // D667: used up is grey: 0 in the muted ink, "3h20后恢复" on line 1 in the neutral ink, no red line 2.
+  await expect(cell(page,4).locator('.qvalue')).toHaveText('0');await expect(cell(page,4).locator('.qtxt.ql2')).toHaveCount(0);await expect(cell(page,4).locator('.qtxt.ql1')).toHaveText(back);
+  await expect(cell(page,4)).toHaveClass(/\blv-grey\b/);
+  const [ink,muted]=await cell(page,4).evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-muted)';e.append(p);const r=[getComputedStyle(e.querySelector('.qnum')).color,getComputedStyle(p).color];p.remove();return r;});
+  expect(ink,'the used-up number is the muted ink, not red').toBe(muted);
   await expect(page.locator('.eng-cols > .ec[data-col]').nth(0).locator('.qrow-t .qq')).toHaveCount(0);
   // D474 §3.1: English holds five columns a page, so the sixth subscription is the first column of page 2.
   if(locale==='en')await page.locator('[data-bpage="1"]').click();
@@ -70,15 +72,15 @@ test('CKP-ENG-50 hovering a reading with an unknown reset shows it (macrevb-1020
  await expect(page.locator('.hc-card')).not.toContainText('reset time unknown',{timeout:2000});
 });
 
-test('CKP-ENG-54 an alert washes its column; a stale or unreadable one does not',async({page})=>{
+test('D667 (supersedes CKP-ENG-54) no column is washed, alert or not',async({page})=>{
  const {data,account,sync}=fixture(3);
  for(const i of [0,1,2])account(i).windows[0].remainingPercent=10;
  Object.assign(account(1),{valueState:'retained',observedAt:iso(-90)});
  Object.assign(account(2),{valueState:'none',observedAt:null,lastFailure:{at:iso(-1),code:'network'}});
  sync();await open(page,data);
  const cols=page.locator('.eng-cols > .ec[data-col]');
- await expect(cols.nth(0)).toHaveClass(/\btint-red\b/);
- await expect(cols.nth(1)).not.toHaveClass(/\btint-/);await expect(cols.nth(2)).not.toHaveClass(/\btint-/);
+ for(const i of [0,1,2])await expect(cols.nth(i)).not.toHaveClass(/\btint-/);
+ expect(await cols.nth(0).evaluate(e=>getComputedStyle(e).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
 });
 
 for(const [locale,text,retry,reason] of [['en','12 min ago','Retry','no new data'],['zh-CN','12 分钟前','重试','读不到新数据']])

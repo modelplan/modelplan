@@ -80,6 +80,9 @@ register('eng', {
   // (amber or red only when it runs out before the reset), else empty (D522). Narrow cells use the short forms.
   resetLine: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetNarrow: ['lcd', '{t}后', 'in {t}'],
+  // D667: a used-up window's line 1 says when it comes back, in the same neutral ink (no red, no 已用完 beside it).
+  restoreLine: ['lcd', '{t}后恢复', 'back in {t}'],
+  restoreNarrow: ['lcd', '{t}后恢复', 'back {t}'],
   estLine: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   estNarrow: ['lcd', RUN_OUT.narrow.zh, RUN_OUT.narrow.en],
   // D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast: line 2 in cockpit teal.

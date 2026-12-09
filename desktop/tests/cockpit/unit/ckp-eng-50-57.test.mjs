@@ -25,7 +25,7 @@ const col=(html,id)=>html.split(`data-col="${id}" data-state`)[1]?.split('<div c
 const lines=html=>[...html.matchAll(/<em class="qtxt ql(\d)([^"]*)" data-full="([^"]*)"/g)].map(m=>({cls:m[2].trim(),full:m[3]}));
 const values=html=>[...html.matchAll(/<span class="qvalue">([^<]*)<\/span>/g)].map(m=>m[1]);
 
-for(const [lang,unreadable,usedUp,quotaOnly,r90,r3000] of [['en','no reading','used up','Quota only','in 1h30','in 2d2h'],['zh-CN','读不到','已用完','仅额度','1h30后','2d2h后']])
+for(const [lang,unreadable,back90,quotaOnly,r90,r3000] of [['en','no reading','back 1h30','Quota only','in 1h30','in 2d2h'],['zh-CN','读不到','1h30后恢复','仅额度','1h30后','2d2h后']])
  test(`CKP-ENG-50 the six cell states (${lang})`,()=>{
   const html=view([
    account('ok',[win('5h',75,90),win('week',40,3000)]),
@@ -47,9 +47,10 @@ for(const [lang,unreadable,usedUp,quotaOnly,r90,r3000] of [['en','no reading','u
   const stale=col(html,'stale');
   assert.deepEqual(lines(stale).map(l=>l.full),[r90,r3000]);assert.ok(!html.includes('data-col="stale" data-state="stale" class'));
   assert.doesNotMatch(html,/class="ec grey[^"]*" data-col="stale"/);
-  // Used up: red 0%, line 1 keeps the reset, line 2 "used up" / "已用完" in red.
+  // D667 (supersedes the red used-up cell): used up is grey: 0 in the muted ink, an empty grey bar, line 1 says when it
+  // comes back ("back 1h30" / "1h30后恢复") in the neutral ink, no red line 2.
   const used=col(html,'used');
-  assert.equal(values(used)[0],'0');assert.deepEqual(lines(used).slice(0,2),[{cls:'',full:r90},{cls:'crit',full:usedUp}]);assert.match(used,/qcell lv-low/);
+  assert.equal(values(used)[0],'0');assert.deepEqual(lines(used).slice(0,2),[{cls:'',full:back90},{cls:'',full:r3000}]);assert.match(used,/qcell lv-grey/);assert.doesNotMatch(used,/lv-low|class="qtxt ql\d crit"/);
   // No usage record: the usage cell says "quota only".
   assert.match(col(html,'quota'),new RegExp(`<span class="qq">${quotaOnly}</span>`));
   assert.doesNotMatch(col(html,'ok'),/class="qq"/);
@@ -105,9 +106,11 @@ test('CKP-ENG-53 ≈cost format (§0): two significant figures under $100, whole
  assert.equal(approxCost(null),null);assert.equal(approxCost(Number.NaN),null);assert.equal(approxCost(0),null);
 });
 
-for(const [lang,text,narrow] of [['en','est. out in 40m','out 40m'],['zh-CN','预计 40m 后用完','40m用完']])test(`CKP-ENG-26 (D474 §3.2) the run-out wording on line 2 (${lang})`,()=>{
+for(const [lang,text,narrow] of [['en','est. out in 40m','out 40m'],['zh-CN','预计 40m 后用完','40m用完']])test(`CKP-ENG-26 (D474 §3.2) the run-out wording on line 2, amber since D667 (${lang})`,()=>{
  const html=view([account('a',[win('5h',60,null,{trend:-1,runOutMin:40}),win('week',80,null)],{forecast:{runOutMin:40}})],lang);
- assert.deepEqual(lines(html).find(l=>l.cls==='crit'),{cls:'crit',full:text});
+ assert.deepEqual(lines(html).find(l=>l.cls==='warn'),{cls:'warn',full:text});assert.ok(!lines(html).some(l=>l.cls==='crit'));
+ // D667: the cell that runs out before its reset is the one red cell (bar and number).
+ assert.match(html,/qcell lv-low/);
  assert.match(html,new RegExp(`data-short="${narrow}"`));
 });
 
@@ -115,11 +118,12 @@ test('§0 times never read "1h60"',()=>{
  assert.equal(dhm(119.7),'2h00');assert.equal(dhm(179.6),'3h00');assert.equal(dhm(1439.8),'1d0h');assert.equal(dhm(40),'40m');assert.equal(dhm(198),'3h18');
 });
 
-test('CKP-ENG-54 an alert washes its column; unreadable and stale readings never wash',()=>{
+test('D667 (supersedes CKP-ENG-54) no alert washes its column, even with tint asked for',()=>{
  const alerts=['a','s','e'].map(sub=>({level:'red',sub}));
- const html=view([account('a',[win('5h',10,90)]),account('s',[win('5h',10,90)],{state:'stale'}),account('e',[],{state:'error'})],'en',alerts);
- assert.match(html,/class="ec tint-red" data-col="a"/);
- assert.doesNotMatch(html,/tint-[a-z]+[^"]*" data-col="s"/);assert.doesNotMatch(html,/tint-[a-z]+[^"]*" data-col="e"/);
+ const html=view([account('a',[win('5h',10,90)]),account('s',[win('5h',10,90)],{state:'stale'}),account('e',[],{state:'error'})],'en',alerts,{tint:true});
+ assert.doesNotMatch(html,/tint-[a-z]+/);
+ // A low reading with no run-out forecast is calm (no red bar or number).
+ assert.match(col(html,'a'),/qcell lv-ok/);
 });
 
 test('CKP-ENG-56 at most one quiet add affordance, in the first empty bay',()=>{
@@ -220,7 +224,7 @@ for(const [range,zh,en] of [['today','今天','Today'],['7d','7天','7d'],['30d'
   }
  });
 
-// D507 step 3 / Pulse b22fcc3: a window that may run over is "full" at 100%, not used up (no red, no crit line).
+// D507 step 3 / Pulse b22fcc3: a window that may run over is "full" at 100%, not used up (no red, no crit line). D667: a spent one is grey.
 for(const [lang,full,usedUp] of [['en','Full · overage allowed','used up'],['zh-CN','已满 · 可超额','已用完']])
  test(`D507 full pace is not used up (${lang})`,()=>{
   const html=view([
@@ -230,5 +234,6 @@ for(const [lang,full,usedUp] of [['en','Full · overage allowed','used up'],['zh
   const over=col(html,'over'),spent=col(html,'spent');
   assert.ok(!lines(over).some(l=>l.full===full||l.full===usedUp),'line 2 stays empty for a full window');
   assert.doesNotMatch(over,/qcell lv-low/);assert.ok(!lines(over).some(l=>l.full===usedUp||l.cls==='crit'));
-  assert.ok(lines(spent).some(l=>l.full===usedUp&&l.cls==='crit'));
+  // D667: the spent window is grey and says when it comes back, never red.
+  assert.match(spent,/qcell lv-grey/);assert.ok(!lines(spent).some(l=>l.cls==='crit'));assert.ok(lines(spent).some(l=>l.full.includes(lang==='en'?'back':'后恢复')));
  });

@@ -14,6 +14,10 @@ import {bullet, sentenceHtml} from './alerts.js';
 // steps would date a bucket a day off (audit F 6). The series are indexed by local calendar day (prototype-history.ts).
 const daysBefore = (ms, back) => { const x = new Date(ms); return new Date(x.getFullYear(), x.getMonth(), x.getDate() - back, x.getHours(), x.getMinutes(), x.getSeconds(), x.getMilliseconds()).getTime(); };
 
+// D667 (owner 2026-12-09): the red and amber quota lines no longer stand at the top of the big screen; they belong to the
+// ALERT lamp, which opens the full list (the 提醒 page) while they are unread. The slot keeps only the list-only lines (reset
+// news, peaks, lower-effort advice, unreadable and kept readings, banked resets about to expire), and stays the same height.
+const lampLine = x => (x.level === 'red' || x.level === 'amber') && (x.topic === undefined || x.topic === 'quota');
 function alertItems(d) {
   let a = statusItems(d.alerts);
   // Three or more subscriptions that cannot be read merge into one grey line (V1-FINAL §8.1). A retained (stale) reading is
@@ -28,8 +32,9 @@ const alertRow = (x, more = '') => `<li class="al-${x.level}${x.settings ? ' al-
 // D536 R1: the overview's alert slot has a fixed height whatever the alert count, so the chart under it never moves: two lines
 // ("No alerts" when empty, the "+N ▸" button at the end of line 2); one line on a short cockpit (V1-FINAL §13).
 export function alertSlot(d, {short = false} = {}) {
-  const a = alertItems(d), lines = short ? 1 : 2, shown = a.slice(0, lines), rest = a.length - shown.length;
-  const body = a.length ? shown.map((x, i) => alertRow(x, rest > 0 && i === shown.length - 1 ? `<button class="ov-more" data-mfd="alerts">${t('mfd.moreAlerts', {n: rest})}</button>` : '')).join('') : `<li class="ov-none">${t('mfd.noAlerts')}</li>`;
+  const a = alertItems({...d, alerts: (d.alerts || []).filter(x => !lampLine(x))}), lines = short ? 1 : 2, shown = a.slice(0, lines), rest = a.length - shown.length;
+  // D667: an empty slot is blank (the lamp says whether anything is unread), never "No alerts" beside a lit lamp.
+  const body = a.length ? shown.map((x, i) => alertRow(x, rest > 0 && i === shown.length - 1 ? `<button class="ov-more" data-mfd="alerts">${t('mfd.moreAlerts', {n: rest})}</button>` : '')).join('') : `<li class="ov-none" aria-hidden="true"></li>`;
   return `<ul class="mfd-alerts ov-alerts${short ? ' short' : ''}" data-slot="alerts">${body}</ul>`;
 }
 

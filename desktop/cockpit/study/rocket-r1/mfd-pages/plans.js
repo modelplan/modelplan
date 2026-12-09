@@ -5,7 +5,7 @@
 // Pure view (spec 2.6).
 import {t,formatCredits} from '../i18n.js';
 import {esc, tok, dhm, hm, when, md, bar10, level, pctShown, pctCell, pctCaption, chip, tip, fill, relativeMoment, resetMoment, approxCost} from './fmt.js';
-import {levelOf, plentyHint} from '../engine-model.js';
+import {cellLevel, plentyHint} from '../engine-model.js';
 import {timeLeft} from '../window-time.js';
 import {accountOf, modelOf, rangeKey, rangeOf} from './scope.js';
 import {fillColour} from '../colour-mode.js';
@@ -13,7 +13,7 @@ import {fillColour} from '../colour-mode.js';
 const VIA = {native: 'mfd.viaNative', codexbar: 'mfd.viaCodexbar', manual: 'mfd.viaManual'};
 const tightest = a => [...a.windows].filter(w => w.remaining != null).sort((x, y) => x.remaining - y.remaining)[0] || a.windows[0];
 const forecastBeforeReset = w => w.trend < 0 && w.runOutMin != null && (w.resetIn == null || w.runOutMin < w.resetIn);
-const lvOf = (w, ui, fresh) => levelOf(w.remaining, ui.redAt, {fresh, runOutBefore: forecastBeforeReset(w), yellowAt: ui.yellowAt});
+const lvOf = (w, ui, fresh) => cellLevel(w.remaining, {fresh, runOutBefore: forecastBeforeReset(w)});// D667
 // round D2: the 10-segment bar's lit segments take fillColour() (status colours, or the subscription's identity colour
 // in brand mode); the percentage keeps its status colour, so the status still shows in brand mode.
 const qbar = (r, lv, colour, ui) => { const f = lv === 'none' ? null : fillColour(lv, colour), n = pctShown(r, ui); return f ? bar10(n, lv).replace(/<i class="on">/g, `<i class="on" style="background:${f}">`) : bar10(n, lv); };
@@ -52,11 +52,13 @@ function winInfo(a, w, extra, ui, runOutW) {
   const full = r === 0 && !grey && w.full === true;
   const drawing = r === 0 && !grey && !full && !!a.credits?.drawing, per = PER[w.period || w.kind] || w.kind;
   return {w, extra, r, per, grey, usedUp: r === 0 && !full, drawing, runOutBefore, est: runOutBefore ? est : null,
-    lv: full ? 'ok' : levelOf(r, ui.redAt, {runOutBefore, drawing, fresh: !grey, yellowAt: ui.yellowAt}),
+    // D667: the same restraint as the engine cell (cellLevel): red only for a run-out before the reset (or credits being
+    // drawn), a used-up window grey, a low reading with no forecast calm.
+    lv: full ? 'ok' : cellLevel(r, {runOutBefore, drawing, fresh: !grey}),
     plenty: !grey && plentyHint({period: per, remaining: r, resetIn: w.resetIn ?? null, runOutBefore})};
 }
 const lit = (r, n) => r == null || r <= 0 ? 0 : Math.max(1, Math.min(n, Math.round(r / (100 / n))));
-// n segments (hero 20, others 10); the empty track of a used-up window is tinted red, not grey (Fable: used up = dark-red track).
+// n segments (hero 20, others 10). D667: a used-up window's empty track is the plain grey track (the 'dead' red track is retired).
 function segs(i, n, ui) {
   const on = lit(pctShown(i.r, ui), n);
   return `<span class="sg n${n} lv-${i.lv}${i.usedUp ? ' dead' : ''}">${Array.from({length: n}, (_, k) => k < on ? '<i class="on"></i>' : '<i></i>').join('')}</span>`;
@@ -75,13 +77,13 @@ function rowTip(i, ui, f) {
 // One window row (16 px): label, 10 segments with their dots, %, one reset phrase (or the word that replaces it: used up, narrow run-out).
 function winRow(i, a, ui) {
   const w = i.w, f = i.grey ? null : timeLeft(w);
-  const rst = i.usedUp && !i.grey ? `<em class="crit">${t('mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="crit">${t('mfd.runOutNarrow', {t: dhm(i.est)})}</em>` : `<em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em>`;
+  const rst = i.usedUp && !i.grey ? `<em class="${i.drawing ? 'crit' : 'used'}">${t('mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="warn">${t('mfd.runOutNarrow', {t: dhm(i.est)})}</em>` : `<em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em>`;
   return `<div class="sp-w ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><span class="bd">${segs(i, 10, ui)}${timeDots(f, 10)}</span><b class="v lv-${i.lv}">${pctCell(i.r, ui)}</b>${rst}</div>`;
 }
 // The limiting window gets the hero row: the only row with words about state, so a run-out is said once on the page.
 function heroRow(i, a, ui) {
   const w = i.w, f = i.grey ? null : timeLeft(w);
-  const state = i.grey ? '' : i.usedUp ? `<em class="crit">${t(i.drawing ? 'mfd.subUsedDraw' : 'mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="crit">${t('mfd.runOut', {t: dhm(i.est)})}</em>` : i.plenty ? `<em class="good">${t('mfd.subPlenty')}</em>` : '';
+  const state = i.grey ? '' : i.usedUp ? `<em class="${i.drawing ? 'crit' : 'used'}">${t(i.drawing ? 'mfd.subUsedDraw' : 'mfd.subUsedUp')}</em>` : i.runOutBefore ? `<em class="warn">${t('mfd.runOut', {t: dhm(i.est)})}</em>` : i.plenty ? `<em class="good">${t('mfd.subPlenty')}</em>` : '';
   return `<div class="sp-w hero ${i.grey ? 'stale' : ''}" data-tip="${rowTip(i, ui, f)}"><span class="lbl">${esc(w.label)}</span><b class="v lv-${i.lv}">${i.r == null ? '--' : `${pctShown(i.r, ui)}<small>%</small>`}</b><span class="st">${state}</span><em class="rst">${w.resetIn != null ? t('mfd.subResetIn', {t: dhm(w.resetIn)}) : ''}</em><span class="bd">${segs(i, 20, ui)}${timeDots(f, 20)}</span></div>`;
 }
 const rankOf = i => i.r == null ? [3, 0] : i.usedUp ? [0, 0] : i.runOutBefore ? [1, i.r] : [2, i.r];

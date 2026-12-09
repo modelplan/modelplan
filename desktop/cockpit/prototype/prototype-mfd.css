@@ -398,7 +398,8 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .sg{display:flex;gap:1.5px;height:6px}.sg i{flex:1;height:6px;border-radius:1px;background:var(--lcd-ghost)}
 .sg.n20{gap:2px}
 .sg i.on{background:var(--st-ok)}.sg.lv-mid i.on{background:var(--st-mid)}.sg.lv-low i.on{background:var(--st-low)}
-.sg.dead i{background:color-mix(in srgb,var(--st-low) 22%,transparent)}
+/* D667: a used-up window keeps the plain track (no red); its words are neutral, a run-out estimate amber. */
+.sp-w em.warn{color:var(--st-mid)}
 .sp-w.stale .sg i.on{background:var(--lcd-muted)}
 .td{display:flex;gap:1.5px;height:4px;align-items:center}.td.n20{gap:2px}
 .td i{flex:1;display:flex;justify-content:center;align-items:center}
