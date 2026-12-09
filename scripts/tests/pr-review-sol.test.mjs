@@ -1710,12 +1710,13 @@ test("D663: at the Codex fallback every IMPORTANT head (sensitive, review:gpt, R
   assert.equal(adv.review, true);
   assert.equal(adv.since, null, "advisory GLM at the old head: full PR diff");
   assert.equal(adv.record, null);
-  // A verdict that did count (fallback marker on its own head) may still be a delta baseline; a Sol verdict always.
+  // Round-cap ruling: no GLM verdict is a baseline on a fallback-routed head, even one that counted at its own head.
   const fbOld = [comment(C.fallbackBody("quota", OLD)), ...fbH];
   const cnt = S.decideSol({ pr: pr(), files: sensitive, items: R.feed([rec(OLD, "ghglm"), ...fbOld]), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fbOld });
-  assert.equal(cnt.since, OLD, "a GLM verdict that counted is a baseline");
+  assert.equal(cnt.since, null, "no GLM verdict is a delta baseline on a fallback-routed head");
+  assert.equal(cnt.record, null);
   const sol = S.decideSol({ pr: pr(), files: sensitive, items: R.feed([rec(OLD, "ghsol"), ...fbH]), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fbH });
-  assert.equal(sol.since, OLD, "a Sol verdict is a baseline");
+  assert.equal(sol.since, OLD, "a Sol verdict is still a delta baseline");
   // D663-2: a head downgraded by the fallback keeps Sol first whatever REVIEW_PROVIDER_MODE says; GLM answers when Sol is unavailable.
   const dg = S.decideSol({ pr: pr(), files: sensitive, items: R.feed(fbH), lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, dispatched: true, comments: fbH });
   assert.equal(dg.gptFirst, true);

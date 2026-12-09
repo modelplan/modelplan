@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { GLM_MODEL } from "./providers.mjs";
 import { fallbackMarked } from "../merge-gates/codex.mjs";
@@ -166,10 +166,10 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // latest earlier GPT verdict.
   // Only an official review (a lane that counts on this tier: never a shadow lane, nor Terra on tier 2, nor (ghglm) outside
   // REVIEW_GLM_TIERS) may narrow the scope; the others stay in `earlier` as context, but the first counting review is full.
-  // D663-1: at a head downgraded by the fallback (codexDecided NORMAL), an earlier (ghglm) verdict counted only if the fallback
-  // marker was on ITS head; one posted while that head was IMPORTANT was advisory and never the baseline of a binding review.
+  // D663-1 (round-cap ruling on #1645): on a head routed by the Codex fallback (codexDecided NORMAL) only a Sol verdict may be a
+  // delta baseline; a GLM verdict never is (a stale advisory one from an IMPORTANT head could narrow the first binding review).
   const downgraded = !!codexDecided && cls === NORMAL;
-  const counted = (v) => v.lane !== `(${GLM_LANE})` || !downgraded || fallbackMarked(items, v.sha) || fallbackMarked(comments, v.sha);
+  const counted = (v) => !downgraded || SOL_LANES.includes(v.lane);
   const official = earlier.filter((v) => eligible.includes(v.lane) && counted(v));
   let record = null;
   for (let i = official.length - 1; i >= 0 && !record; i--) {
