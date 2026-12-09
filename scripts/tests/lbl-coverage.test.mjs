@@ -166,7 +166,10 @@ test("LBL-2.2-14 public reset wording, full and narrow", todo("LBL-2.2-14"), () 
 });
 
 const internalWords = ["source scope", "read here", "observation", "fixture", "envelope", "观测", "未报告单位", "读数可用", "在设置检查读取权限", "正在显示保留的旧读数在允许时刷新"];
-const internalHits = (list) => list.flatMap((p) => internalWords.filter((w) => p.en.toLowerCase().includes(w) || p.zh.includes(w)).map((w) => `${w} (${p.at})`));
+// Owner-approved product terms that contain an internal word: D544 (2026-12-03, confirm item 01-api-accounts-0) approved
+// "观测基准" (observed baseline) as the API ring's denominator name. Only that exact term is exempt; a bare "观测" still fails.
+const approvedTerms = ["观测基准"];
+const internalHits = (list) => list.flatMap((p) => { const zhText = approvedTerms.reduce((s, t) => s.split(t).join(""), p.zh); return internalWords.filter((w) => p.en.toLowerCase().includes(w) || zhText.includes(w)).map((w) => `${w} (${p.at})`); });
 test("LBL-2.2-15 avoid internal words in UI", todo("LBL-2.2-15"), () => {
   assert.deepEqual(internalHits(pairs), []);
 });

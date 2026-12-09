@@ -94,7 +94,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 		}
 		value.ResetCards = account.ResetCards
 		if account.Credits != nil {
-			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency}
+			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency, Peak: account.Credits.Peak, PeakSince: account.Credits.PeakSince}
 		}
 		for _, window := range account.Windows {
 			source := rows.WindowSourceOther

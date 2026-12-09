@@ -44,6 +44,13 @@
             }
           ]
         },
+        "kind": {
+          "enum": [
+            "subscription",
+            "api"
+          ],
+          "type": "string"
+        },
         "lastFailure": {
           "anyOf": [
             {
@@ -2857,6 +2864,14 @@
               "type": "null"
             }
           ]
+        },
+        "baseline": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "baselineSince": {
+          "format": "date-time",
+          "type": "string"
         },
         "currency": {
           "pattern": "^[A-Z]{3}$",

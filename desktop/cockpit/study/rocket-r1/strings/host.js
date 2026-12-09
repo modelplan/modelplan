@@ -10,6 +10,10 @@ register('host', {
   lastKnownReading: ['line', '读数过期', 'Stale'],
   readingTimeUnknown: ['line', '读数时间未知', 'Reading time unknown'],
   creditsLabel: ['silk', '点数', 'Credits'],
+  apiPlan: ['line', '按量付费', 'Pay as you go'],
+  apiBasis: ['line', '观测基准 {base} · 剩余 {percent}%', 'Baseline {base} · {percent}% left'],
+  apiBaselineSince: ['line', '本机自 {date} 起观测', 'Watched here since {date}'],
+
   alertActive: ['lcd', '有告警', 'Alert on'],
   alertInactive: ['line', '告警未激活', 'Alert inactive'],
   // D474 §7.1: the ALERT lamp's tooltip, under the worst quota sentence (long form).

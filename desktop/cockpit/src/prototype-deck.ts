@@ -18,7 +18,8 @@ import {INITIAL_RANGE,isCockpitRange,nextCockpitRange,type CockpitRange} from '.
 import {workingLampFadersForDeck} from './session-activity.js';
 import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from './session-binding.js';
 import {cautionItems} from './caution.js';
-import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow} from './prototype-data-adapter.js';
+import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from './prototype-data-adapter.js';
+import {apiPlanText,apiBasisText,apiBaselineSinceText} from './api-account-text.js';
 import {historyView,resetHistory,usageStats,scopedCardUsage} from './prototype-history.js';
 import {costView,windowTokens} from './prototype-cost.js';
 import {publishedFleet,listFleet} from './prototype-hud.js';
@@ -377,7 +378,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   // shows its vendor mark; the reading age is whole minutes, "just now" under one.
   // Marks the bundle ships under assets/brands (build.mjs); a vendor without one shows no mark.
   const subscriptionMarks:Readonly<Record<string,string>>={openai:'openai-white.svg',claude:'claude-rounded.svg',glm:'zhipu.svg',kimi:'kimi-white.svg'};
-  const product:Readonly<Record<string,string>>={openai:'ChatGPT',claude:'Claude'},planOf=(account:WireAccount)=>account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'';
+  const product:Readonly<Record<string,string>>={openai:'ChatGPT',claude:'Claude'},planOf=(account:WireAccount)=>isAPIAccount(account)?apiPlanText(locale):account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'';
   const titleOf=(row:WireRow,account:WireAccount)=>{const brand=row.vendorKey?product[row.vendorKey]:undefined,plan=planOf(account);return brand?[brand,plan].filter(Boolean).join(' '):locale==='en'?row.name.en:row.name.zh;};
   const ageOf=(account:WireAccount)=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;if(!Number.isFinite(at))return null;const m=Math.round(Math.max(0,now-at)/60000);return m<1?null:m;};
   const colours=memberColours(members);
@@ -497,7 +498,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   // chart; its Overview shows the balance and why there is no percentage instead of an empty "Quota only". Recorded
   // token history (macrev2-925-1) keeps its totals and chart: the balance then follows the totals instead of the empty state.
   if(selected===0&&selectedId){const entry=d.members[Number(selectedId.slice('member'.length))],balance=entry?balanceOnly(entry.account):null;
-   if(entry&&balance!==null){const block=node('div','ov-bal'),note=node('p','ov-bal-note',t(entry.row.id==='grok'?'mfd.balanceOnlyX':'mfd.balanceOnly'));block.append(node('span','lbl',t('mfd.balance')),node('b','',balance));
+   if(entry&&balance!==null){const block=node('div','ov-bal'),note=node('p','ov-bal-note',isAPIAccount(entry.account)?[apiBasisText(entry.account,locale),apiBaselineSinceText(entry.account,locale)].filter(Boolean).join(' · '):t(entry.row.id==='grok'?'mfd.balanceOnlyX':'mfd.balanceOnly'));block.append(node('span','lbl',t('mfd.balance')),node('b','',balance));
     const empty=page.querySelector('.mp-empty'),anchor=page.querySelector('.ov-top')??page.querySelector('.mfd-alerts')??page.querySelector('.mfd-back');
     if(empty)empty.replaceWith(block,note);else if(anchor)anchor.after(block,note);else page.prepend(block,note);}}
   // Study list IDs are positional; attach the originating member identity for focus restoration.
