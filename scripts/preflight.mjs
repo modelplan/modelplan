@@ -10,6 +10,8 @@ import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
+import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
 
 export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
@@ -19,6 +21,8 @@ export const WEBKIT_CAP = 8;
 const SKILL_PATHS = ["skills/model-plan/", "claude-code/skills/", "codex/skills/", "scripts/package-skill.mjs"];
 const GUI_MAP_PATHS = [/^desktop\/native\/.*\.swift$/, /^desktop\/native\/tools\/ci\/gui-test-map\.json$/, /^scripts\/merge-gates\//];
 const GENERIC_NAMES = new Set(["index.html", "main.ts", "package.json"]);
+// Inputs of scripts/third-party-notices.py; the same list repo-checks.yml scopes its notices step by.
+export const NOTICE_INPUTS = /^(desktop|cli|clients|LICENSES)\/|^go\.work(\.sum)?$|(^|\/)Package\.(swift|resolved)$|^\.github\/workflows\/(release|repo-checks)\.yml$|^scripts\/third-party-notices\.py$|^scripts\/tests\/test_third_party_notices\.py$/;
 const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
 
 // Which WebKit specs relate to the changed files, best first. Score 3: the spec itself changed. 2: it imports a changed
@@ -81,7 +85,7 @@ export function goPackageLines(output) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, webkitAvailable = true }) {
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, webkitAvailable = true }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -110,6 +114,11 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   }
   if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
+  }
+  if (changed.some((f) => NOTICE_INPUTS.test(f))) {
+    // pr-format (D664): the third-party notices check repo-checks runs; it reads Go module metadata, so it needs go.
+    if (goAvailable && pythonAvailable) checks.push({ name: "pr-format: third-party notices", kind: "run", cmd: "python3", args: ["scripts/third-party-notices.py"] });
+    else checks.push({ name: "pr-format: third-party notices", kind: "note", skipped: true, note: "files covered by third-party notices changed; scripts/third-party-notices.py needs go and python3 (not both on PATH), so CI will run it" });
   }
   if (changed.some((f) => SKILL_PATHS.some((p) => f.startsWith(p)))) {
     checks.push({ name: "skill copies", kind: "run", cmd: "node", args: ["scripts/package-skill.mjs", "--check"] });
@@ -210,11 +219,34 @@ export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
   });
 }
 
-// The PR body file to check: PR_BODY_FILE, else .pr-body.md in the worktree root (gitignored), else null.
-export function prBodyFile(root, env = process.env, exists = existsSync) {
+// The PR body draft to check: --pr-body <path>, else PR_BODY_FILE, else .pr-body.md in the worktree root (gitignored), else
+// PR_BODY.md in the git common dir (.git/PR_BODY.md), else null.
+export function prBodyFile(root, env = process.env, exists = existsSync, argv = [], common = null) {
+  const i = argv.indexOf("--pr-body");
+  if (i >= 0 && argv[i + 1]) return resolve(root, argv[i + 1]);
   if (env.PR_BODY_FILE) return resolve(root, env.PR_BODY_FILE);
-  const local = resolve(root, ".pr-body.md");
-  return exists(local) ? local : null;
+  for (const p of [resolve(root, ".pr-body.md"), ...(common ? [resolve(common, "PR_BODY.md")] : [])]) if (exists(p)) return p;
+  return null;
+}
+
+// pr-format (D664): the body rules that scripts/check-pr-body.mjs does not cover, from the gate's own code, plus what a body
+// must contain for this diff. Reference:/Ported from:/Deviations: (D239, D507) and Decisions: test titles (D493) are checked by
+// check-pr-body.mjs (bodyVerdict). paths: changed repo-relative paths. body: the draft text, or null when there is no draft.
+// Returns {fails: [string], needs: [string]}; needs is what the body must contain, printed when there is no draft.
+export function prFormatReport(body, paths) {
+  const fails = [];
+  const needs = [];
+  const groups = referenceGroups(paths);
+  if (groups.length) {
+    needs.push(`Reference: <app>@<sha> <path>  (areas: ${groups.map((g) => g.name).join(", ")}), or Reference: none (<reason of 20+ characters>)`);
+    if (portTouch(paths)) needs.push("Ported from: (one '- <app>@<sha> <their path>:<fn> -> <our path>:<fn>' line per behaviour) and Deviations: none, or one line per deviation with its reason");
+  }
+  if (visualPathsChanged(paths)) {
+    needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
+    if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
+  }
+  needs.push("Decisions: D<n> ... (if you cite decisions): each D<n> needs an added test whose title names it as a delimited token, or write 'D<n> (no-build)'");
+  return { fails, needs };
 }
 
 const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -294,9 +326,14 @@ async function main() {
   const port = String(await freePort());
   // One source of truth for PR-body rules: the gate's own code (scripts/check-pr-body.mjs). It reads the body file and the diff
   // against origin/main, so it runs in the worktree (clean, HEAD committed) rather than the snapshot.
-  const bodyFile = prBodyFile(root);
-  if (!bodyFile) console.log("NOTE  pr body: no PR_BODY_FILE and no .pr-body.md; write the PR body to .pr-body.md and re-run to check it with the gate's rules (node scripts/check-pr-body.mjs --body-file <f>)");
-  else {
+  const bodyFile = prBodyFile(root, process.env, existsSync, process.argv, common);
+  const format = prFormatReport(bodyFile ? readFileSync(bodyFile, "utf8") : null, changed);
+  if (!bodyFile) {
+    console.log("NOTE  pr-format: no PR body draft (--pr-body <file>, PR_BODY_FILE, .pr-body.md or .git/PR_BODY.md); not checked. For this diff the PR body must contain:");
+    for (const n of format.needs) console.log(`        - ${n}`);
+  } else {
+    for (const f of format.fails) { failed++; console.log(`FAIL  pr-format: ${f}`); }
+    if (!format.fails.length) { console.log("PASS  pr-format: Visual-change line"); ran.push("pr-format: Visual-change line"); }
     const args = ["scripts/check-pr-body.mjs", "--body-file", bodyFile, "--base", "origin/main"];
     const r = await runGrouped("node", args, { cwd: root, env: process.env });
     const label = `pr body: node ${args.join(" ")}`;
@@ -324,7 +361,7 @@ async function main() {
     );
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, webkitAvailable: webkitInstalled() });
+    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, webkitAvailable: webkitInstalled() });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {
