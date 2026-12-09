@@ -624,7 +624,10 @@
           "evidence": [],
           "reason": "no session records are read for this tool"
         }
-      }
+      },
+      "readerIds": [
+        "copilot-otel"
+      ]
     },
     {
       "tool": "cursor",
@@ -1052,6 +1055,60 @@
             "localusage/qwen_test.go",
             "tokenacct/tokenacct_test.go"
           ],
+          "proof": null
+        },
+        "L3": {
+          "status": "missing",
+          "evidence": [],
+          "proof": null
+        }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
+      }
+    },
+    {
+      "tool": "deepseek",
+      "v1Target": 1,
+      "postV1Target": 1,
+      "current": 1,
+      "proven": 1,
+      "lastUpstreamCheck": "2026-12-02",
+      "code": [
+        "quota/deepseek.go"
+      ],
+      "reference": {
+        "L1": {
+          "app": "Pulse",
+          "pin": "8f56b6fc",
+          "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift"
+        }
+      },
+      "levels": {
+        "L1": {
+          "status": "met",
+          "evidence": [
+            "quota/deepseek_test.go"
+          ],
+          "proof": null
+        },
+        "L2": {
+          "status": "missing",
+          "evidence": [],
           "proof": null
         },
         "L3": {

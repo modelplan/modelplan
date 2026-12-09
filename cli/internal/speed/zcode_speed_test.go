@@ -14,7 +14,7 @@ import (
 const zcodeTimedSchema = `CREATE TABLE model_usage (id TEXT PRIMARY KEY, session_id TEXT, model_id TEXT, status TEXT, started_at INTEGER,
 	first_token_at INTEGER, completed_at INTEGER, duration_ms INTEGER, time_to_first_token_ms INTEGER, input_tokens INTEGER, output_tokens INTEGER);`
 
-func TestReadZCodeReadsTimingColumns(t *testing.T) {
+func TestZCode_D540_ReadsTimingColumns(t *testing.T) {
 	db := sqliteDB(t, filepath.Join(t.TempDir(), "db.sqlite"), zcodeTimedSchema)
 	exec(t, db, `INSERT INTO model_usage VALUES ('a', 's', 'glm-5', 'completed', 1000, 3000, 13000, 12000, 2000, 10, 600)`)
 	rows, err := readZCode(db, 0, nil)
@@ -36,7 +36,7 @@ func zcodeLedgerRow(t *testing.T, r dbRow) PerfRow {
 	return l.Rows[0]
 }
 
-func TestZCodeGenerationSpeedIsDurationMinusFirstToken(t *testing.T) {
+func TestZCode_D540_GenerationSpeedIsDurationMinusFirstToken(t *testing.T) {
 	now := time.Now().UnixMilli()
 	row := zcodeLedgerRow(t, dbRow{key: "zcode:a", session: "s", model: "glm-5", start: now, end: now + 12000, out: 600, timed: true, durMs: 12000, ttftMs: 2000})
 	if row.EligibleRequests != 1 || row.GenMs != 10000 || row.EligibleOutputTokens != 600 {

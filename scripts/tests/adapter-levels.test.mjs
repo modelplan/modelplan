@@ -87,7 +87,7 @@ test("a claimed level has its evidence on disk", () => {
 const CAPS = ["session", "title", "speed"];
 const capLine = (name, c) => (c.status === "met" ? name + ": available" : name + ": not available (" + c.reason + ")");
 
-test("every tool declares session, title and speed with evidence or a reason", () => {
+test("D540 every tool declares session, title and speed with evidence or a reason", () => {
   for (const row of rows) {
     assert.deepEqual(Object.keys(row.capabilities ?? {}).sort(), [...CAPS].sort(), row.tool + ": declare session, title and speed");
     for (const name of CAPS) {
