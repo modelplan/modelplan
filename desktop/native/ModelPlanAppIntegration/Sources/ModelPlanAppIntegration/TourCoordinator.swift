@@ -2,6 +2,7 @@
 import AppKit
 import ModelPlanCockpitWeb
 import ModelPlanSettings
+import OSLog
 
 /// D641: drives the first-run tour. The state machine and the text live in ModelPlanSettings (TourSession,
 /// TourText); this owns the bubble, finds the real controls the circles point at, and feeds events in.
@@ -37,6 +38,9 @@ import ModelPlanSettings
     private let footer = TourPresenter()
     private var session = TourSession()
     private var poll: Task<Void, Never>?
+    private let invitePoller = TourInvitePoller()
+    private var lastInviteLog: String?
+    private static let logger = Logger(subsystem: "org.modelplan.community", category: "tour")
     private var cockpitWasShowing = false, fieldWasOpen = false
     private var isRefreshing = false, again = false, disposed = false
     private(set) var inviteVisible = false
@@ -81,7 +85,7 @@ import ModelPlanSettings
     func suspend() { stop(); hideReplayFooter() }
     func dispose() {
         guard !disposed else { return }
-        disposed = true; stop(); poll?.cancel(); poll = nil
+        disposed = true; stop(); poll?.cancel(); poll = nil; invitePoller.cancel()
         presenter.dispose(); footer.dispose()
     }
 
@@ -103,7 +107,7 @@ import ModelPlanSettings
         case .done, .skipped: stop()
         }
     }
-    /// The cockpit and the Model Map open and close by themselves; the reducer decides what that means.
+    /// The cockpit and the Model Fleet open and close by themselves; the reducer decides what that means.
     private func observeCockpit() {
         let showing = env.cockpitShowing()
         if showing != cockpitWasShowing {
@@ -123,14 +127,38 @@ import ModelPlanSettings
         gate.widgetFirstShown = env.widgetShown(); gate.helpMapVisible = env.helpMapVisible(); gate.dragging = env.dragging()
         // The hint arbiter's capture barrier does not apply: the invite is a window of this app, not a capture target.
         gate.captureReady = true
-        guard gate.inviteDue(env.host.hints.preferences), let target = env.widgetFrame(), let policy = env.windowPolicy() else {
-            hideInvite(); return
+        let widget = env.widgetFrame(), windowChoice = env.windowPolicy()
+        logInviteInputs(gate, frame: widget, policy: windowChoice)
+        guard gate.inviteDue(env.host.hints.preferences), let target = widget, let policy = windowChoice else {
+            hideInvite(); watchForInvite(gate); return
         }
         let model = TourPanelModel(title: text(TourText.inviteTitle), body: text(TourText.inviteBody), footnote: nil, counter: nil,
                                    primary: .init(id: "tour.start", title: text(TourText.startTour)),
                                    skip: .init(id: "tour.skipInvite", title: text(TourText.skipInvite)),
                                    circles: [], target: target)
         inviteVisible = presenter.show(model, reduceMotion: env.reduceMotion(), sharing: policy.0, collection: policy.1)
+        if inviteVisible { invitePoller.cancel() } else { watchForInvite(gate) }
+    }
+    /// Refresh is event-driven, so a gate input that turns true after the last event (first run done, the quota
+    /// spotlight ending, the widget surface published) would never show the invite. Look again until it is shown,
+    /// skipped or started; a build without a cockpit entry has no tour and does not poll.
+    private func watchForInvite(_ gate: TourGate) {
+        guard gate.cockpitEntryAvailable else { invitePoller.cancel(); return }
+        invitePoller.start { [weak self] in
+            guard let self, !self.disposed else { return true }
+            self.refresh()
+            return self.inviteVisible || self.env.host.hints.preferences.tour.phase != .notStarted
+        }
+    }
+    /// Debug log of every invite input, once per change and only after the widget was found, so a walk shows which is false.
+    private func logInviteInputs(_ gate: TourGate, frame: CGRect?, policy: (NSWindow.SharingType, NSWindow.CollectionBehavior)?) {
+        guard gate.widgetFirstShown else { return }
+        let line = "entry=\(gate.cockpitEntryAvailable) subscription=\(gate.hasSubscription) widgetShown=\(gate.widgetFirstShown) "
+            + "helpMap=\(gate.helpMapVisible) dragging=\(gate.dragging) phase=\(env.host.hints.preferences.tour.phase.rawValue) "
+            + "widgetFrame=\(frame != nil) windowPolicy=\(policy != nil)"
+        guard line != lastInviteLog else { return }
+        lastInviteLog = line
+        Self.logger.debug("invite inputs: \(line, privacy: .public)")
     }
     private func hideInvite() { if inviteVisible { presenter.hide(); inviteVisible = false } }
 
@@ -145,10 +173,10 @@ import ModelPlanSettings
         }
     }
     private func showStep(_ tour: TourProgress) {
-        inviteVisible = false
+        inviteVisible = false; invitePoller.cancel()
         guard env.cockpitEntryAvailable() else { presenter.hide(); return }
         if tour.step == .launchButton, env.cockpitShowing() { apply(.cockpitOpened); return }
-        // Steps 2 to 4 describe the open cockpit; a closed cockpit, or the open Model Map, pauses them.
+        // Steps 2 to 4 describe the open cockpit; a closed cockpit, or the open Model Fleet, pauses them.
         if tour.step != .launchButton, !env.cockpitShowing() { presenter.hide(); return }
         if fieldOpen { presenter.hide(); return }
         env.refreshCockpitFrames(); startPolling()
@@ -176,7 +204,7 @@ import ModelPlanSettings
     }
     private func stop() {
         presenter.hide(); inviteVisible = false
-        poll?.cancel(); poll = nil
+        poll?.cancel(); poll = nil; invitePoller.cancel()
     }
     /// The page's controls move with the cockpit and answer asynchronously, so a running tour looks again twice a second.
     private func startPolling() {
