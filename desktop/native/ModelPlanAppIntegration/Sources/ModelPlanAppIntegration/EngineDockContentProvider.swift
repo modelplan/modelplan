@@ -195,6 +195,29 @@ public enum EngineDeadlineFacts {
     /// out before the newest is chosen (macrev2-1289-2), so a still-live older event takes the slot.
     /// 12-03 design: what this Mac's own reading lets the confirmed card say. No value now: it cannot be read; a kept, stale or
     /// expired value: out of date; otherwise the reading either shows the change or does not yet.
+    /// 12-03 design: the reserve counts this Mac read, per member, while the member is on screen (a member that leaves the
+    /// display, as after a consent change or Forget, loses its readings on the next pass). A banked reset counts as arrived
+    /// only when a count read at or after the confirmation exceeds the latest count read before it (never from the
+    /// confirmation alone, never without a baseline). Independent of the direct-reset dot-retirement predicate.
+    private var reserveReadings: [String: [(count: Int, at: Date)]] = [:]
+    static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
+        guard let baseline = readings.last(where: { $0.at < confirmedAt }),
+              let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
+        return latest.count > baseline.count
+    }
+    private func noteReserveReadings(_ members: [EngineAccountMember]) {
+        let present = Set(members.map(\.id))
+        reserveReadings = reserveReadings.filter { present.contains($0.key) }
+        for member in members {
+            guard member.account.valueState == .current, let facts = member.account.resetCards, facts.state == .complete,
+                  !facts.truncated, let count = facts.count, let at = date(member.account.observedAt) else { continue }
+            var list = reserveReadings[member.id] ?? []
+            if let last = list.last, last.at >= at { continue }
+            list.append((count, at)); if list.count > 32 { list.removeFirst() }
+            reserveReadings[member.id] = list
+        }
+    }
+
     static func resetReading(account: RowsAccount, rowFresh: Bool, rose: Bool, now: Date) -> EngineResetEventWording.Reading {
         guard account.valueState == .current || account.valueState == .retained else { return .unreadable }
         let expired = EngineResetTimestampContract.date(account.freshUntil).map { now >= $0 } ?? false
@@ -239,6 +262,7 @@ public enum EngineDeadlineFacts {
         var inputs: [DockInstrumentInput] = []
         var reasons: [String: DockContentRow] = [:]
         let members=EngineAccountMemberCatalogue(rows:value.dockRows).members
+        noteReserveReadings(members)
         let passWindows = value.status == .ready ? verifiedWindowFacts(members, now: context.now) : []
         let passInstability=Dictionary(uniqueKeysWithValues:members.map { ($0.id,!$0.isStable) })
         let events:[EngineResetEvent]
@@ -338,7 +362,7 @@ public enum EngineDeadlineFacts {
                 let wording = EngineResetEventWording(english: english)
                 reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: wording.detail(event, reading: Self.resetReading(account: account, rowFresh: row.state == .fresh, rose: signal.reset?.readingRetiresDot == true, now: context.now), now: context.now),
+                    detail: wording.detail(event, reading: Self.resetReading(account: account, rowFresh: row.state == .fresh, rose: signal.reset?.readingRetiresDot == true || (event.isResetCredit && event.status == "confirmed" && Self.reserveRose(reserveReadings[member.id] ?? [], confirmedAt: event.confirmedAt ?? event.publishedAt)), now: context.now), now: context.now),
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? "● Confirmed" : "● 已确认") : (english ? "○ Announced" : "○ 已公告")))
             }

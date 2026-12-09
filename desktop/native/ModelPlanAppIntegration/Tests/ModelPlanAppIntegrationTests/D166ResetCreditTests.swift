@@ -155,6 +155,17 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(zh.detail(undated, reading: .notSeen, now: now), "", "an announcement claims nothing about this Mac")
     }
 
+    /// Codex P1 on #1597: a banked reset's arrival comes from reserve-count evidence (a count read at or after the confirmation
+    /// above the one read before it), not from the direct-reset dot-retirement predicate, which is always false for a credit.
+    func testReserveRose_D466_D537_BankedArrivalNeedsBaselineAndALargerLaterCount() {
+        let confirmed = at("2026-11-12T10:20:00Z"), before = confirmed.addingTimeInterval(-3_600), after = confirmed.addingTimeInterval(600)
+        XCTAssertTrue(EngineDockContentProvider.reserveRose([(1, before), (2, after)], confirmedAt: confirmed))
+        XCTAssertTrue(EngineDockContentProvider.reserveRose([(0, before), (1, after)], confirmedAt: confirmed), "an empty reserve is a baseline of 0")
+        XCTAssertFalse(EngineDockContentProvider.reserveRose([(2, before), (2, after)], confirmedAt: confirmed), "an unchanged count is not arrival")
+        XCTAssertFalse(EngineDockContentProvider.reserveRose([(2, after)], confirmedAt: confirmed), "no baseline: to be checked")
+        XCTAssertFalse(EngineDockContentProvider.reserveRose([(1, before)], confirmedAt: confirmed), "nothing read after the confirmation")
+    }
+
     /// The confirmed dot shows for three hours after the confirmation, inside a 24-hour hard cap.
     func testConfirmedDotLifetime() throws {
         let confirmed = at("2026-11-12T10:20:00Z")
