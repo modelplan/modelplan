@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT
+import XCTest
+import ModelPlanDock
+
+/// D661 / D661a: the widget number follows the window that stops the user first (CodexBar order, hysteresis, A1 tag).
+final class D661BindingWindowTests: XCTestCase {
+    private let base = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let hour: TimeInterval = 3600, day: TimeInterval = 86400
+
+    private func window(_ id: String, _ period: DockQuotaPeriod, _ remaining: Double, reset: TimeInterval,
+                        duration: TimeInterval, runOut: TimeInterval? = nil) -> DockQuotaWindowInput {
+        var w = DockQuotaWindowInput(id: id, period: period, label: id, remainingPercent: remaining,
+                                     resetsAt: base.addingTimeInterval(reset), durationSeconds: duration)
+        w.runOutAt = runOut.map { base.addingTimeInterval($0) }
+        return w
+    }
+    private func input(_ windows: [DockQuotaWindowInput]) -> DockInstrumentInput {
+        var i = DockInstrumentInput(id: "sub", name: "Synthetic", windows: windows); i.dataState = .fresh; return i
+    }
+
+    func testD661_weeklyForecastBeatsTheNearlyResetFiveHourWindow() throws {
+        let week = window("week", .week, 55, reset: 5 * day + 4 * hour, duration: 7 * day, runOut: 2 * day + 4 * hour)
+        let five = window("5h", .fiveHour, 46, reset: 22 * 60, duration: 5 * hour, runOut: 3.9 * hour)
+        let r = try DockInstrumentProjection.evaluate(input([week, five]), now: base)
+        XCTAssertEqual(r.selectedWindowID, "week"); XCTAssertEqual(r.readout, "55%")
+        XCTAssertEqual(r.outer?.windowID, "week", "D399: arcs stay weekly outer, 5h inner"); XCTAssertEqual(r.inner?.windowID, "5h")
+        XCTAssertEqual(r.windowTag, "周")
+    }
+    func testD661_aResetFiveHourWindowDoesNotTakeTheCentre() throws {
+        let week = window("week", .week, 55, reset: 5 * day + 4 * hour, duration: 7 * day, runOut: 2 * day + 4 * hour)
+        let r = try DockInstrumentProjection.evaluate(input([week, window("5h", .fiveHour, 100, reset: 5 * hour, duration: 5 * hour)]), now: base)
+        XCTAssertEqual(r.selectedWindowID, "week")
+    }
+    func testD661_aFiveHourWindowRunningOutFirstTakesTheCentre() throws {
+        let week = window("week", .week, 50, reset: 5 * day, duration: 7 * day, runOut: 2 * day + 4 * hour)
+        let r = try DockInstrumentProjection.evaluate(input([week, window("5h", .fiveHour, 8, reset: 2 * hour, duration: 5 * hour, runOut: 40 * 60)]), now: base)
+        XCTAssertEqual(r.selectedWindowID, "5h"); XCTAssertEqual(r.readout, "8%"); XCTAssertEqual(r.status, .critical)
+    }
+    func testD661a_holdsTenMinutesAndAPinNeverMoves() throws {
+        let memory = DockWindowSelectionMemory()
+        func pick(_ five: Double, at offset: TimeInterval, pinned: String? = nil) throws -> String? {
+            var i = input([window("week", .week, 40, reset: 5 * hour, duration: 604800), window("5h", .fiveHour, five, reset: 4 * hour, duration: 18000)])
+            i.selectionMemory = memory; i.selectedWindowID = pinned
+            return try DockInstrumentProjection.evaluate(i, now: base.addingTimeInterval(offset)).selectedWindowID
+        }
+        XCTAssertEqual(try pick(50, at: 0), "week")
+        XCTAssertEqual(try pick(31, at: 20 * 60), "week", "9 points lower does not switch")
+        XCTAssertEqual(try pick(30, at: 20 * 60), "5h", "10 points lower switches after the hold")
+        XCTAssertEqual(try pick(5, at: 21 * 60, pinned: "week"), "week", "a pinned window never switches")
+    }
+    func testD661a_tagOnlyWithTwoWindows() throws {
+        let week = window("week", .week, 20, reset: day, duration: 604800)
+        var i = input([week, window("5h", .fiveHour, 80, reset: hour, duration: 18000)]); i.englishLabels = true
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(i, now: base).windowTag, "wk")
+        i.windows = [week]
+        XCTAssertNil(try DockInstrumentProjection.evaluate(i, now: base).windowTag)
+    }
+}
