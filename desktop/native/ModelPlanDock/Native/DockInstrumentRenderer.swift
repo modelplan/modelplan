@@ -472,7 +472,21 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // macrevb-1096-5: the label stays in the normal readout ink; the number takes the tone.
                     let labelInk=skin.readoutPalette?[DockQuotaStatus.normal.rawValue] ?? "text"
                     try text(reading.readout,station.readout,skin.text,try ink(labelInk),numberColor:try ink(textColor))
-                } else { try text(reading.readout,station.readout,skin.text,try ink(textColor)) }
+                } else {
+                    try text(reading.readout,station.readout,skin.text,try ink(textColor))
+                    // D661a A1: a small light-white tag before the number; the number does not move.
+                    if let tag=reading.windowTag,reading.remainingPercent != nil,let numberAdvance=metrics.last?.advance {
+                        var recipe=skin.aliasText;recipe.size=max(6.5,skin.text.size*8.5/13);recipe.weight=0.23
+                        let font=CTFontCreateUIFontForLanguage(.system,recipe.size,recipe.language.map{$0 as CFString})!
+                        let line=CTLineCreateWithAttributedString(NSAttributedString(string:tag,attributes:[NSAttributedString.Key(kCTFontAttributeName as String):font]))
+                        let tagAdvance=CGFloat(CTLineGetTypographicBounds(line,nil,nil,nil))
+                        let others=[station.eventRect]+(station.aliasRect.map{[$0]} ?? [])
+                        if let rect=DockWindowTagGeometry.rect(readout:station.readout,numberAdvance:CGFloat(numberAdvance),tagAdvance:tagAdvance,tagHeight:ceil(recipe.size*1.2),gap:skin.text.size*0.2,avoiding:others) {
+                            c.setAlpha(opacity*0.62)
+                            try text(tag,rect,recipe,try ink(skin.readoutPalette?[DockQuotaStatus.normal.rawValue] ?? "text"))
+                        }
+                    }
+                }
             }
             if let alias=reading.alias,let rect=station.aliasRect {try text(alias,rect,skin.aliasText,try ink("alias"))}
             if let notice=notices[id] { try drawNotice(notice, station) }

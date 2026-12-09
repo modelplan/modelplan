@@ -324,6 +324,104 @@ do {
         input.windows=[month,day,five];result=try DockInstrumentProjection.evaluate(input,now:now)
         try expect(result.outer?.windowID=="month" && result.inner?.windowID=="5h","D399: when weekly is absent the outer ring uses the longest window and the inner ring the shortest")
     }
+    try test("D661 the number follows the window that stops the user first (CodexBar order)") {
+        func win(_ id:String,_ period:DockQuotaPeriod,_ label:String,_ remaining:Double,reset:TimeInterval?,duration:TimeInterval,runOut:TimeInterval? = nil) -> DockQuotaWindowInput {
+            var w=DockQuotaWindowInput(id:id,period:period,label:label,remainingPercent:remaining,resetsAt:reset.map{now.addingTimeInterval($0)},durationSeconds:duration)
+            w.runOutAt=runOut.map{now.addingTimeInterval($0)};return w
+        }
+        func input(_ windows:[DockQuotaWindowInput]) -> DockInstrumentInput {
+            var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:windows);i.dataState = .fresh;return i
+        }
+        let day:TimeInterval=86400,hour:TimeInterval=3600
+        // Worked example 1: weekly 55% (runs out in 2d4h, before its reset in 5d4h) against 5h 46% resetting in 22 minutes (runs out after that).
+        let week=win("week",.week,"Weekly",55,reset:5*day+4*hour,duration:7*day,runOut:2*day+4*hour)
+        let five=win("5h",.fiveHour,"5h",46,reset:22*60,duration:5*hour,runOut:3.9*hour)
+        var r=try DockInstrumentProjection.evaluate(input([week,five]),now:now)
+        try expect(r.selectedWindowID=="week" && r.readout=="55%" && r.status == .warning,"example 1: the weekly window, amber from the forecast")
+        try expect(abs((r.timeLeftFraction ?? 0)-(5*day+4*hour)/(7*day))<0.0001,"example 1: the outer time dots follow the weekly window")
+        try expect(r.outer?.windowID=="week" && r.inner?.windowID=="5h","D399: the arcs stay weekly outer, 5h inner")
+        // Example 2: the 5h window resets and is full again: the number stays on the weekly window.
+        r=try DockInstrumentProjection.evaluate(input([week,win("5h",.fiveHour,"5h",100,reset:5*hour,duration:5*hour)]),now:now)
+        try expect(r.selectedWindowID=="week" && r.readout=="55%","example 2: a reset 5h window does not take the centre")
+        // Example 3: 5h 8% runs out in 40 minutes, before its reset in 2 hours and before the weekly run-out.
+        r=try DockInstrumentProjection.evaluate(input([week,win("5h",.fiveHour,"5h",8,reset:2*hour,duration:5*hour,runOut:40*60)]),now:now)
+        try expect(r.selectedWindowID=="5h" && r.readout=="8%" && r.status == .critical,"example 3: the 5h window, red")
+        try expect(abs((r.timeLeftFraction ?? 0)-2*hour/(5*hour))<0.0001,"example 3: the time dots follow the 5h window")
+        // Order: used up beats a forecast; the earliest run-out beats a lower number; no forecast falls back to least remaining.
+        r=try DockInstrumentProjection.evaluate(input([week,win("5h",.fiveHour,"5h",0,reset:hour,duration:5*hour)]),now:now)
+        try expect(r.selectedWindowID=="5h","a used-up window comes first")
+        var full=input([week,win("5h",.fiveHour,"5h",0,reset:hour,duration:5*hour)]);full.fullWindowIDs=["5h"]
+        try expect(try DockInstrumentProjection.evaluate(full,now:now).selectedWindowID=="week","a window that may run over is full, not used up (D507)")
+        let early=win("5h",.fiveHour,"5h",70,reset:4*hour,duration:5*hour,runOut:hour)
+        try expect(try DockInstrumentProjection.evaluate(input([week,early]),now:now).selectedWindowID=="5h","the earliest forecast run-out wins over a lower number")
+        let plainWeek=win("week",.week,"Weekly",30,reset:5*day,duration:7*day),plainFive=win("5h",.fiveHour,"5h",60,reset:hour,duration:5*hour)
+        try expect(try DockInstrumentProjection.evaluate(input([plainFive,plainWeek]),now:now).selectedWindowID=="week","no forecast: the least remaining")
+        try expect(DockBindingWindow.rule([.init(id:"a",remaining:50,resetsAt:nil,runOutAt:nil)],now:now)?.id=="a","single candidate")
+    }
+    try test("D661a hysteresis: switch on a changed run-out state or 10 points, hold 10 minutes, reset leaves at once, pin never moves") {
+        let hour:TimeInterval=3600
+        func cand(_ id:String,_ remaining:Double,reset:TimeInterval = 5*hour,runOut:TimeInterval? = nil) -> DockBindingWindow.Candidate {
+            .init(id:id,remaining:remaining,resetsAt:now.addingTimeInterval(reset),runOutAt:runOut.map{now.addingTimeInterval($0)})
+        }
+        func pick(_ list:[DockBindingWindow.Candidate],at offset:TimeInterval,_ memory:DockWindowSelectionMemory) -> String? {
+            DockBindingWindow.select(list,now:now.addingTimeInterval(offset),memory:memory)?.id
+        }
+        // Both plain: a lower number alone must be 10 points lower and held for 10 minutes.
+        var m=DockWindowSelectionMemory()
+        try expect(pick([cand("week",40),cand("5h",50)],at:0,m)=="week","first choice is the rule's")
+        try expect(pick([cand("week",40),cand("5h",31)],at:20*60,m)=="week","9 points lower does not switch")
+        try expect(pick([cand("week",40),cand("5h",30)],at:20*60,m)=="5h","10 points lower switches after the hold")
+        // The hold: a state change inside 10 minutes waits for the 10th.
+        m=DockWindowSelectionMemory()
+        try expect(pick([cand("week",40),cand("5h",50)],at:0,m)=="week","start")
+        try expect(pick([cand("week",40),cand("5h",50,runOut:1800)],at:9*60,m)=="week","the run-out state changed but the hold is not over")
+        try expect(pick([cand("week",40),cand("5h",50,runOut:1800)],at:10*60,m)=="5h","the run-out state changed and the hold is over")
+        try expect(pick([cand("week",40),cand("5h",50,runOut:1800)],at:11*60,m)=="5h","stays")
+        // A reset (the window drops out of the candidates) leaves at once, inside the hold.
+        m=DockWindowSelectionMemory()
+        try expect(pick([cand("week",40),cand("5h",20)],at:0,m)=="5h","5h chosen")
+        try expect(pick([cand("week",40)],at:60,m)=="week","a window that reset leaves at once")
+        try expect(pick([cand("week",40),cand("5h",100)],at:120,m)=="week","and a refilled 5h window does not pull the number back")
+        // No memory: no hysteresis. A pinned window never reaches the selector.
+        try expect(DockBindingWindow.select([cand("week",40),cand("5h",50)],now:now,memory:nil)?.id=="week","no memory, plain rule")
+        let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:40,resetsAt:now.addingTimeInterval(5*hour),durationSeconds:604800)
+        let five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:10,resetsAt:now.addingTimeInterval(hour),durationSeconds:18000)
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh;i.selectedWindowID="week"
+        i.selectionMemory=DockWindowSelectionMemory()
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).selectedWindowID=="week","a pinned window never switches")
+        i.selectedWindowID=nil
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).selectedWindowID=="5h","unpinned follows the rule")
+        try expect(try DockInstrumentProjection.evaluate(i,now:now.addingTimeInterval(1)).selectedWindowID=="5h","and repeated evaluation is stable")
+    }
+    try test("D661a A1 tag: only with two or more windows, localized, clear of the dot and the alias line") {
+        let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:20,resetsAt:nil,durationSeconds:nil)
+        let five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:80,resetsAt:nil,durationSeconds:nil)
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="周","weekly in Chinese")
+        i.englishLabels=true
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="wk","weekly in English")
+        i.selectedWindowID="5h"
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="5h","5h in both languages")
+        i.windows=[week]
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag==nil,"a single window has no tag")
+        try expect(DockBindingWindow.tag(period:.day,english:false)=="日" && DockBindingWindow.tag(period:.month,english:true)=="mo" && DockBindingWindow.tag(period:.other,english:true)==nil,"other general windows")
+        // Geometry at the large size (u = 1): readout 56 x 16, alert dot at +22 (12 wide), alias line 56 x 12 at -12.
+        for (d,numberAdvance) in [(CGFloat(52),CGFloat(31.2)),(CGFloat(44),CGFloat(26.4))] {
+            let u=d/52
+            let readout=CGRect(x:-28*u,y:-8*u,width:56*u,height:16*u)
+            let dot=CGRect(x:16*u,y:-6*u,width:12*u,height:12*u),alias=CGRect(x:-28*u,y:-18*u,width:56*u,height:12*u)
+            let size=DockWindowTagGeometry.pointSize(diameter:d)
+            let rect=DockWindowTagGeometry.rect(readout:readout,numberAdvance:numberAdvance,tagAdvance:size*1.1,tagHeight:ceil(size*1.2),gap:2.6*u,avoiding:[dot,alias])
+            try expect(rect != nil,"the tag fits at d=\(d)")
+            if let rect {
+                try expect(rect.maxX<=readout.midX-numberAdvance/2,"the tag ends left of the number")
+                try expect(!rect.intersects(dot) && !rect.intersects(alias),"the tag never touches the dot or the alias line")
+                try expect(abs(rect.midY-readout.midY)<0.001,"the tag shares the number's centre line")
+            }
+        }
+        try expect(DockWindowTagGeometry.pointSize(diameter:52)==8.5 && DockWindowTagGeometry.pointSize(diameter:30)==6.5,"size 8.5 u with a 6.5 pt floor")
+        try expect(DockWindowTagGeometry.rect(readout:CGRect(x:0,y:0,width:56,height:16),numberAdvance:30,tagAdvance:8,tagHeight:10,gap:2,avoiding:[CGRect(x:0,y:0,width:20,height:16)])==nil,"a blocked tag is dropped, never overlapped")
+    }
     try test("D399 urgency shows on the inner ring by colour and brightness, not by position") {
         func reading(five:Double,week:Double) throws -> DockInstrumentReading {
             let a=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:five,resetsAt:nil,durationSeconds:nil)

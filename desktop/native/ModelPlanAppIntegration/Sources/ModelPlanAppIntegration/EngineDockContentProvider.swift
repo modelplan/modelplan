@@ -814,6 +814,9 @@ public enum EngineDeadlineFacts {
         // D42: most catalogue rows carry no vendor key; their tool ID names the mark.
         input.vendorResourceKey = row.vendorKey.flatMap { $0.isEmpty ? nil : $0 } ?? row.id
         input.duplicateAccountTag=member.duplicateTag
+        // D661a: the automatic window choice holds between refreshes; the tag follows the interface language.
+        input.selectionMemory=DockWindowSelectionMemory.shared(for: member.id)
+        input.englishLabels=english
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
         let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
