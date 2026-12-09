@@ -13,25 +13,43 @@ import XCTest
 final class PortholeLiveTests: XCTestCase {
   /// A synthetic porthole-fleet.bin in the baked format (runtime/porthole-3d/README.md): each vehicle a small pyramid from
   /// nozzle (-1.24) to tip (1.6). The real file is a reserved visual and stays out of the community build's tests.
-  static let fleetData: Data = {
-    func u32(_ v: Int) -> [UInt8] { withUnsafeBytes(of: UInt32(v).littleEndian, Array.init) }
-    func f32(_ v: Float) -> [UInt8] { withUnsafeBytes(of: v.bitPattern.littleEndian, Array.init) }
+  static let fleetData: Data = makeFleetData()
+  static func makeFleetData() -> Data {
+    func u32(_ v: Int) -> [UInt8] { withUnsafeBytes(of: UInt32(v).littleEndian) { Array($0) } }
+    func f32(_ v: Float) -> [UInt8] { withUnsafeBytes(of: v.bitPattern.littleEndian) { Array($0) } }
     let verts: [[Float]] = [[0, 1.6, 0], [-0.25, -1.24, -0.25], [0.25, -1.24, -0.25], [0, -1.24, 0.3]]
-    let indices = [0, 2, 1, 0, 3, 2, 0, 1, 3, 1, 2, 3]
+    let indices: [Int] = [0, 2, 1, 0, 3, 2, 0, 1, 3, 1, 2, 3]
     var vertexBytes: [UInt8] = []
-    for v in verts { for x in v + [0, 1, 0, 0.5, 0.5, v[1] > 1 ? 1 : 0] { vertexBytes += f32(x) } }
-    let indexBytes = indices.flatMap(u32)
-    let count = PortholeVehicle.allCases.count, headerEnd = 16 + count * 64
-    var out = Array("MPPF0001".utf8) + u32(count) + u32(0), body: [UInt8] = []
-    for (i, vehicle) in PortholeVehicle.allCases.enumerated() {
-      let vo = headerEnd + body.count; body += vertexBytes
-      let io = headerEnd + body.count; body += indexBytes
-      var name = Array(vehicle.rawValue.utf8); name += Array(repeating: 0, count: 16 - name.count)
-      out += name + u32(verts.count) + u32(indices.count) + u32(vo) + u32(io)
-      out += f32(1.6) + f32(-1.24) + f32(1.1) + f32(0.9) + f32(0.25) + f32(0.3 + Float(i) * 0.01) + Array(repeating: 0, count: 8)
+    for v in verts {
+      let head: Float = v[1] > 1 ? 1 : 0
+      let tail: [Float] = [0, 1, 0, 0.5, 0.5, head]
+      for x in v { vertexBytes.append(contentsOf: f32(x)) }
+      for x in tail { vertexBytes.append(contentsOf: f32(x)) }
     }
-    return Data(out + body)
-  }()
+    var indexBytes: [UInt8] = []
+    for i in indices { indexBytes.append(contentsOf: u32(i)) }
+    let count: Int = PortholeVehicle.allCases.count
+    let headerEnd: Int = 16 + count * 64
+    var out: [UInt8] = Array("MPPF0001".utf8)
+    out.append(contentsOf: u32(count)); out.append(contentsOf: u32(0))
+    var body: [UInt8] = []
+    for (i, vehicle) in PortholeVehicle.allCases.enumerated() {
+      let vo: Int = headerEnd + body.count
+      body.append(contentsOf: vertexBytes)
+      let io: Int = headerEnd + body.count
+      body.append(contentsOf: indexBytes)
+      var name: [UInt8] = Array(vehicle.rawValue.utf8)
+      name.append(contentsOf: [UInt8](repeating: 0, count: 16 - name.count))
+      out.append(contentsOf: name)
+      for n in [verts.count, indices.count, vo, io] { out.append(contentsOf: u32(n)) }
+      let reach: Float = 0.3 + Float(i) * 0.01
+      let floats: [Float] = [1.6, -1.24, 1.1, 0.9, 0.25, reach]
+      for f in floats { out.append(contentsOf: f32(f)) }
+      out.append(contentsOf: [UInt8](repeating: 0, count: 8))
+    }
+    out.append(contentsOf: body)
+    return Data(out)
+  }
 
   static func sceneJSON(rockets: Int = 3, extra: String = "", id: String = "model-") -> String {
     let rs = (0..<rockets).map { i in
@@ -121,7 +139,8 @@ final class PortholeLiveTests: XCTestCase {
     XCTAssertEqual(layout.anchors.map(\.id), ["model-0", "model-1", "model-2"])
     let bounds = CGRect(origin: .zero, size: s.rect.size).insetBy(dx: -2, dy: -2)
     for a in layout.anchors { XCTAssertTrue(bounds.contains(a.nose), "nose \(a.nose) inside the scene") }
-    let h = layout.anchors.map(\.box.height).reduce(0, +) / 3
+    let heights: [CGFloat] = layout.anchors.map { $0.box.height }
+    let h: CGFloat = heights.reduce(CGFloat(0), +) / CGFloat(heights.count)
     XCTAssertEqual(h, 40, accuracy: 8, "design 3.1: three rockets fly about 40 pt tall")
     XCTAssertEqual(layout.planets.count, 1)
     let json = try JSONSerialization.jsonObject(with: Data(layout.anchorsJSON(seq: 3).utf8)) as? [String: Any]
