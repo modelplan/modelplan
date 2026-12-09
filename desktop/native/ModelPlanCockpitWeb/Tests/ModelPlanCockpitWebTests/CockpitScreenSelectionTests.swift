@@ -477,9 +477,13 @@ import XCTest
     XCTAssertGreaterThanOrEqual(CockpitScreenSelection.visibleFraction(CGRect(origin: pulled, size: fit.frame.size), in: [a.visibleFrame, b.visibleFrame]), 0.5)
     // Center on the display it is on, then Move to B.
     window.setFrame(CGRect(origin: edge, size: window.frame.size), display: false)
+    // ghglm-1636-1: Bring Cockpit Back now orders the window front. With the synthetic displays AppKit then re-constrains the
+    // ordered frame against the runner's real screen (hosted runs show it pulled to y = -126 on both legs, with or without
+    // the activation stubbed), so the placement under test is the controller's remembered place, not the window's frame.
     page.bringCockpitBack()
     let size = window.frame.size
-    XCTAssertEqual(window.frame, CockpitScreenSelection.centered(size, in: a.visibleFrame, handle: handle), "Bring Cockpit Back centres a mostly off-screen window on its display")
+    let centred = CockpitScreenSelection.centered(size, in: a.visibleFrame, handle: handle)
+    XCTAssertEqual(session.origin(for: page.arrangement), centred.origin, "Bring Cockpit Back centres a mostly off-screen window on its display")
     page.centerCockpit(onDisplay: b.frame)
     XCTAssertEqual(window.frame, CockpitScreenSelection.centered(size, in: b.visibleFrame, handle: handle), "Move to B")
     XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place is remembered")
