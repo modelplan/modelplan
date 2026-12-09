@@ -828,7 +828,9 @@ export function workflowProblems(text, path = "") {
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
   for (const p of macosReleaseProblems(text, path)) problems.add(p);
-  if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
+  // D655: the own-Mac route and its guard read the switch to refuse lending; nothing else of an admitted workflow may.
+  const lendText = OWN_MAC_FILES.includes(path) ? text.split(OWN_MAC_GUARD).join("").split("\n").filter((l) => !OWN_MAC_ROUTES.has(l.trim())).join("\n") : text;
+  if (path !== ".github/workflows/trusted-mac.yml" && lendText.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
   if (path !== ".github/workflows/trusted-mac.yml") for (const route of runsOnBlocks(text)) {
@@ -866,25 +868,47 @@ export const OWN_MAC_FILES = Object.freeze([
   ".github/workflows/u7-credential-agent.yml", ".github/workflows/verification-pointer-helper.yml",
 ]);
 export const OWN_MAC_HOSTED_LABELS = Object.freeze(["macos-latest", "macos-15"]);
-export const ownMacExpression = (hosted) => "${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer') && (inputs.mac_route == 'own' || (inputs.mac_route == 'retry-own' && github.run_attempt > 1))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || '" + hosted + "' }}";
+export const ownMacExpression = (hosted) => "${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer') && vars.MAC_GUI_LEND == 'disabled' && (inputs.mac_route == 'own' || (inputs.mac_route == 'retry-own' && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]'))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || '" + hosted + "' }}";
 export const ownMacRunsOn = (hosted) => "runs-on: " + ownMacExpression(hosted);
 const OWN_MAC_ROUTES = new Set(OWN_MAC_HOSTED_LABELS.map(ownMacRunsOn));
 const OWN_MAC_EXPRESSIONS = new Set(OWN_MAC_HOSTED_LABELS.map(ownMacExpression));
 export const OWN_MAC_INPUT = "  workflow_call:\n    inputs:\n      mac_route:\n        type: string\n        default: hosted\n";
+// SOL-1635-1: the guard repeats every admission condition of the route on the runner, before checkout. SOL-1635-2: while D94
+// lending is anything but disabled the non-GUI label may sit on a GUI Mac, so the route is hosted then. SOL-1635-3: retry-own
+// moves a leg only when the train's own workflow token reruns it (the D648 requeue reruns legs GitHub never started); a person's
+// "Re-run failed jobs" of a leg that ran stays on the pool it ran on. The cleanup runs only after the guard passed.
 export const OWN_MAC_GUARD = `      - name: Own Mac train leg guard (D655)
         if: \${{ runner.environment != 'github-hosted' }}
         shell: bash
         timeout-minutes: 2
+        env:
+          REF_PROTECTED: \${{ github.ref_protected }}
+          OWN_SWITCH: \${{ vars.MODELPLAN_TRAIN_OWN_MAC }}
+          GUI_LEND: \${{ vars.MAC_GUI_LEND }}
+          MAC_ROUTE: \${{ inputs.mac_route }}
+          RUN_ATTEMPT: \${{ github.run_attempt }}
+          TRIGGERING_ACTOR: \${{ github.triggering_actor }}
         run: |
           set -euo pipefail
-          # Main's own train on the non-GUI Mac only; all scratch state moves into this job's throwaway directory.
-          [ "$GITHUB_REPOSITORY" = modelplan/modelplan ] && [ "$GITHUB_WORKFLOW_REF" = modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] && [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::an owner Mac runs main's train.yml only"; exit 1; }
-          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) echo "::error::event $GITHUB_EVENT_NAME may not use an owner Mac"; exit 1;; esac
-          case "$RUNNER_NAME" in *gui*|modelplan-mac-arm64-1) echo "::error::runner $RUNNER_NAME is not a train leg runner"; exit 1;; esac
+          # Every condition of the runs-on route, again, on the runner; all scratch state moves into this job's throwaway directory.
+          fail() { echo "::error::own-Mac guard: $1"; exit 1; }
+          [ "$GITHUB_REPOSITORY" = modelplan/modelplan ] || fail "repository"
+          [ "$GITHUB_WORKFLOW_REF" = modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] || fail "caller is not main's train.yml"
+          [ "$GITHUB_REF" = refs/heads/main ] && [ "$REF_PROTECTED" = true ] || fail "ref is not protected main"
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) fail "event $GITHUB_EVENT_NAME may not use an owner Mac";; esac
+          case "$OWN_SWITCH" in fallback|prefer) ;; *) fail "MODELPLAN_TRAIN_OWN_MAC is not on";; esac
+          [ "$GUI_LEND" = disabled ] || fail "GUI lending is not disabled"
+          case "$MAC_ROUTE" in
+            own) ;;
+            retry-own) [ "$RUN_ATTEMPT" -gt 1 ] && [ "$TRIGGERING_ACTOR" = "github-actions[bot]" ] || fail "retry-own is for the train's own requeue only";;
+            *) fail "route $MAC_ROUTE is not an own route";;
+          esac
+          case "$RUNNER_NAME" in *gui*|modelplan-mac-arm64-1) fail "runner $RUNNER_NAME is not a train leg runner";; esac
           scratch="$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB"
           rm -rf "$scratch"
           mkdir -p "$scratch/home" "$scratch/tmp" "$scratch/cache" "$scratch/go"
           {
+            echo "OWN_MAC_GUARD_OK=1"
             echo "HOME=$scratch/home"
             echo "CFFIXED_USER_HOME=$scratch/home"
             echo "TMPDIR=$scratch/tmp"
@@ -896,27 +920,46 @@ export const OWN_MAC_GUARD = `      - name: Own Mac train leg guard (D655)
           } >> "$GITHUB_ENV"
 `;
 export const OWN_MAC_CLEANUP = `      - name: Own Mac train leg cleanup (D655)
-        if: \${{ always() && runner.environment != 'github-hosted' }}
+        if: \${{ always() && env.OWN_MAC_GUARD_OK == '1' }}
         shell: bash
         timeout-minutes: 2
         run: rm -rf "$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB" "$GITHUB_WORKSPACE/.tmp" "$GITHUB_WORKSPACE/node_modules"
 `;
+const GUARD_RUN = OWN_MAC_GUARD.slice(OWN_MAC_GUARD.indexOf("        run: |\n") + "        run: |\n".length).replace(/^ {10}/gm, "");
+const CLEANUP_RUN = OWN_MAC_CLEANUP.split("        run: ")[1].trim();
 // Problems of the nine admitted workflows: every job that names our Mac uses exactly the fixed route (a hosted label of its
 // own), starts with the guard step, ends with the cleanup step, and the workflow declares the mac_route input.
 export function ownMacProblems(text, path) {
   const problems = [];
   if (!OWN_MAC_FILES.includes(path)) return problems;
-  const own = jobBlocks(text).filter((j) => j.lines.some((l) => /^\s*runs-on:/.test(l) && /modelplan-mac-nongui|self-hosted/.test(l)));
-  if (own.length && !text.includes(OWN_MAC_INPUT)) problems.push("a workflow with an own-Mac leg declares the mac_route workflow_call input (type string, default hosted)");
-  for (const job of own) {
-    const lines = job.lines;
-    const routes = lines.filter((l) => /^\s*runs-on:/.test(l)).map((l) => l.trim());
-    if (routes.length !== 1 || !OWN_MAC_ROUTES.has(routes[0])) problems.push("job " + job.name + ": the own-Mac route must be exactly the fixed expression (ownMacRunsOn in workflow-policy.mjs)");
-    const body = lines.join("\n") + "\n";
-    const steps = body.indexOf("\n    steps:\n");
-    if (steps < 0 || !body.slice(steps + "\n    steps:\n".length).startsWith(OWN_MAC_GUARD)) problems.push("job " + job.name + ": an own-Mac job starts with the Own Mac train leg guard step, verbatim");
-    const code = lines.slice(0, (() => { let k = lines.length; while (k > 0 && (lines[k - 1].trim() === "" || /^\s*#/.test(lines[k - 1]))) k--; return k; })()).join("\n") + "\n";
-    if (!code.endsWith(OWN_MAC_CLEANUP)) problems.push("job " + job.name + ": an own-Mac job ends with the Own Mac train leg cleanup step, verbatim");
+  // Spelling-independent count: every non-comment line naming our Mac is a route line, and each needs its guard and cleanup text.
+  const lines = text.split("\n").filter((l) => !/^\s*#/.test(l));
+  const named = lines.filter((l) => /modelplan-mac-nongui|self-hosted/.test(l) && !/^\s*(?:if|run|name):/.test(l));
+  const routes = named.filter((l) => OWN_MAC_ROUTES.has(l.trim()));
+  if (named.length !== routes.length) problems.push("a runner line names our Mac other than by the fixed own-Mac expression (ownMacRunsOn in workflow-policy.mjs)");
+  const count = (needle) => text.split(needle).length - 1;
+  if (count(OWN_MAC_GUARD) !== routes.length) problems.push("every own-Mac route needs its own verbatim Own Mac train leg guard step (" + count(OWN_MAC_GUARD) + " guards for " + routes.length + " routes)");
+  if (count(OWN_MAC_CLEANUP) !== routes.length) problems.push("every own-Mac route needs its own verbatim Own Mac train leg cleanup step (" + count(OWN_MAC_CLEANUP) + " cleanups for " + routes.length + " routes)");
+  if (routes.length && !text.includes(OWN_MAC_INPUT)) problems.push("a workflow with an own-Mac leg declares the mac_route workflow_call input (type string, default hosted)");
+  // Structure: the parsed jobs (any spelling of the keys) must have the guard first and the cleanup last in every own-Mac job.
+  const parsed = parseWorkflowYaml(text);
+  if (routes.length && !parsed.unavailable) {
+    if (parsed.error) problems.push("an own-Mac workflow must parse as YAML: " + parsed.error);
+    else {
+      const jobs = parsed.doc && typeof parsed.doc.jobs === "object" && parsed.doc.jobs ? parsed.doc.jobs : {};
+      const found = [];
+      for (const [name, job] of Object.entries(jobs)) {
+        const ro = job && typeof job === "object" ? job["runs-on"] : undefined;
+        if (typeof ro !== "string" || !/modelplan-mac-nongui/.test(ro)) continue;
+        found.push(name);
+        if (!OWN_MAC_EXPRESSIONS.has(ro)) problems.push("job " + name + ": the own-Mac route must be exactly the fixed expression");
+        const steps = Array.isArray(job.steps) ? job.steps : [];
+        const first = steps[0], last = steps[steps.length - 1];
+        if (!first || first.name !== "Own Mac train leg guard (D655)" || String(first.run ?? "").trimEnd() !== GUARD_RUN.trimEnd()) problems.push("job " + name + ": an own-Mac job starts with the Own Mac train leg guard step, verbatim");
+        if (!last || last.name !== "Own Mac train leg cleanup (D655)" || String(last.run ?? "").trim() !== CLEANUP_RUN) problems.push("job " + name + ": an own-Mac job ends with the Own Mac train leg cleanup step, verbatim");
+      }
+      if (found.length !== routes.length) problems.push("the parsed jobs name our Mac " + found.length + " times for " + routes.length + " route lines");
+    }
   }
   return problems;
 }

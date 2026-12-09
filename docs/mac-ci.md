@@ -237,7 +237,7 @@ protected `train.yml` with the switch on, so a pull request, a merge group, a sc
 job starts with a guard step (main's train only, never a GUI Mac or the V1 host, HOME, TMPDIR and caches moved into a throwaway directory
 under `RUNNER_TEMP`) and ends with a cleanup step. Packaging and artifact-producing legs (macos-distribution, u10-candidate,
 u7-helper-producer, official-dock, u11-native) stay hosted. The runner group must admit the nine files at `refs/heads/main` before the
-switch is turned on; the owner runs that change (`owner-runner-group.sh`), not this repository. Rollback: set the switch to `off`
+switch is turned on; the owner runs that change (`owner-runner-group.sh`), not this repository. The route is hosted whenever D94 lending (`MAC_GUI_LEND`) is not `disabled`, and `retry-own` applies only to a rerun started by the train's own workflow token (`github-actions[bot]`, the D648 requeue), never to a person's re-run of a leg that ran. The guard repeats every one of these conditions on the runner and the cleanup runs only after it passed. Rollback: set the switch to `off`
 (it is repeated in every leg's `runs-on`, so reruns also go hosted).
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last

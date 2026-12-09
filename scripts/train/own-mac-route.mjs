@@ -10,7 +10,7 @@
 // switch, so setting it to off also stops reruns of a train that already routed (workflow-policy.mjs ownMacRunsOn).
 //
 //   node scripts/train/own-mac-route.mjs
-//   env: MODE (the switch), POOL_STATE (vars.MAC_NONGUI_POOL_STATE, "<epoch seconds>:<online runners>"), MAX_WAIT_MIN (15),
+//   env: MODE (the switch), GUI_LEND (vars.MAC_GUI_LEND: anything but "disabled" routes hosted, D94), POOL_STATE (vars.MAC_NONGUI_POOL_STATE, "<epoch seconds>:<online runners>"), MAX_WAIT_MIN (15),
 //   RUN_MIN (10: median own run of one job), RESERVE_MIN (10: the train's own native-headless leg queues first), CAPACITY (1),
 //   GITHUB_TOKEN (actions: read), GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
 // Never fails the job: a read error routes hosted.
@@ -41,10 +41,11 @@ export function backlogCounts(jobs, ownRunId = "") {
 }
 
 // -> { route, own, alive, waitMin, reason }
-export function routeDecision({ mode, alive, queued = 0, running = 0, capacity = 1, runMin = 10, reserveMin = 10, maxWaitMin = 15, error = "" }) {
+export function routeDecision({ mode, alive, lending = false, queued = 0, running = 0, capacity = 1, runMin = 10, reserveMin = 10, maxWaitMin = 15, error = "" }) {
   const m = normalizeMode(mode);
   const done = (route, extra) => ({ route, own: route === "own", alive: !!alive, ...extra });
   if (m === "off") return done("hosted", { reason: "MODELPLAN_TRAIN_OWN_MAC is off" });
+  if (lending) return done("hosted", { reason: "D94 GUI lending is active: the non-GUI label may sit on a GUI Mac" });
   if (error) return done("hosted", { reason: "could not read the own-Mac backlog: " + error });
   if (!alive) return done("hosted", { reason: "own Mac not online" });
   if (m === "fallback") return done("retry-own", { reason: "fallback: hosted first, a requeued never-started leg goes to our Mac" });
@@ -59,7 +60,7 @@ export async function main(env) {
   const num = (v, d) => (Number.isFinite(Number(v)) && String(v ?? "").trim() !== "" && Number(v) >= 0 ? Number(v) : d);
   const opts = { mode, alive: pool.alive, capacity: num(env.CAPACITY, 1) || 1, runMin: num(env.RUN_MIN, 10), reserveMin: num(env.RESERVE_MIN, 10), maxWaitMin: num(env.MAX_WAIT_MIN, 15) };
   let backlog = { queued: 0, running: 0 }, error = "";
-  if (mode === "prefer" && pool.alive) {
+  if (mode === "prefer" && pool.alive && String(env.GUI_LEND ?? "").trim().toLowerCase() === "disabled") {
     try {
       const { readJobs } = await import("../ci-pool/select.mjs");
       const jobs = [];
@@ -67,7 +68,7 @@ export async function main(env) {
       backlog = backlogCounts(jobs, env.GITHUB_RUN_ID);
     } catch (e) { error = String(e?.message ?? e).slice(0, 160); }
   }
-  const r = routeDecision({ ...opts, ...backlog, error });
+  const r = routeDecision({ ...opts, ...backlog, error, lending: String(env.GUI_LEND ?? "").trim().toLowerCase() !== "disabled" });
   const line = "own-Mac route: " + r.route + " (" + r.reason + "; mode " + mode + ", " + pool.reason + (mode === "prefer" ? ", backlog " + backlog.queued + " queued, " + backlog.running + " running" : "") + ")";
   console.log(line);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "mac_route=" + r.route + "\nown=" + r.own + "\nalive=" + r.alive + "\n");

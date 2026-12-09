@@ -68,6 +68,7 @@ jobs:
         id: route
         env:
           MODE: ${{ vars.MODELPLAN_TRAIN_OWN_MAC }}
+          GUI_LEND: ${{ vars.MAC_GUI_LEND }}
           POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
           MAX_WAIT_MIN: ${{ vars.OWN_MAC_MAX_WAIT }}
           GITHUB_TOKEN: ${{ github.token }}

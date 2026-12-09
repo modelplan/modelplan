@@ -133,22 +133,40 @@ jobs:
   swift-decoder:
     needs: [queue-scope, mac-tail]
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
-    runs-on: ${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer') && (inputs.mac_route == 'own' || (inputs.mac_route == 'retry-own' && github.run_attempt > 1))) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || 'macos-latest' }}
+    runs-on: ${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (vars.MODELPLAN_TRAIN_OWN_MAC == 'fallback' || vars.MODELPLAN_TRAIN_OWN_MAC == 'prefer') && vars.MAC_GUI_LEND == 'disabled' && (inputs.mac_route == 'own' || (inputs.mac_route == 'retry-own' && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac-nongui"]') || 'macos-latest' }}
     steps:
       - name: Own Mac train leg guard (D655)
         if: ${{ runner.environment != 'github-hosted' }}
         shell: bash
         timeout-minutes: 2
+        env:
+          REF_PROTECTED: ${{ github.ref_protected }}
+          OWN_SWITCH: ${{ vars.MODELPLAN_TRAIN_OWN_MAC }}
+          GUI_LEND: ${{ vars.MAC_GUI_LEND }}
+          MAC_ROUTE: ${{ inputs.mac_route }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: |
           set -euo pipefail
-          # Main's own train on the non-GUI Mac only; all scratch state moves into this job's throwaway directory.
-          [ "$GITHUB_REPOSITORY" = modelplan/modelplan ] && [ "$GITHUB_WORKFLOW_REF" = modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] && [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::an owner Mac runs main's train.yml only"; exit 1; }
-          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) echo "::error::event $GITHUB_EVENT_NAME may not use an owner Mac"; exit 1;; esac
-          case "$RUNNER_NAME" in *gui*|modelplan-mac-arm64-1) echo "::error::runner $RUNNER_NAME is not a train leg runner"; exit 1;; esac
+          # Every condition of the runs-on route, again, on the runner; all scratch state moves into this job's throwaway directory.
+          fail() { echo "::error::own-Mac guard: $1"; exit 1; }
+          [ "$GITHUB_REPOSITORY" = modelplan/modelplan ] || fail "repository"
+          [ "$GITHUB_WORKFLOW_REF" = modelplan/modelplan/.github/workflows/train.yml@refs/heads/main ] || fail "caller is not main's train.yml"
+          [ "$GITHUB_REF" = refs/heads/main ] && [ "$REF_PROTECTED" = true ] || fail "ref is not protected main"
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) fail "event $GITHUB_EVENT_NAME may not use an owner Mac";; esac
+          case "$OWN_SWITCH" in fallback|prefer) ;; *) fail "MODELPLAN_TRAIN_OWN_MAC is not on";; esac
+          [ "$GUI_LEND" = disabled ] || fail "GUI lending is not disabled"
+          case "$MAC_ROUTE" in
+            own) ;;
+            retry-own) [ "$RUN_ATTEMPT" -gt 1 ] && [ "$TRIGGERING_ACTOR" = "github-actions[bot]" ] || fail "retry-own is for the train's own requeue only";;
+            *) fail "route $MAC_ROUTE is not an own route";;
+          esac
+          case "$RUNNER_NAME" in *gui*|modelplan-mac-arm64-1) fail "runner $RUNNER_NAME is not a train leg runner";; esac
           scratch="$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB"
           rm -rf "$scratch"
           mkdir -p "$scratch/home" "$scratch/tmp" "$scratch/cache" "$scratch/go"
           {
+            echo "OWN_MAC_GUARD_OK=1"
             echo "HOME=$scratch/home"
             echo "CFFIXED_USER_HOME=$scratch/home"
             echo "TMPDIR=$scratch/tmp"
@@ -184,7 +202,7 @@ jobs:
             schema/app-cli/captures/
           retention-days: 14
       - name: Own Mac train leg cleanup (D655)
-        if: ${{ always() && runner.environment != 'github-hosted' }}
+        if: ${{ always() && env.OWN_MAC_GUARD_OK == '1' }}
         shell: bash
         timeout-minutes: 2
         run: rm -rf "$RUNNER_TEMP/own-mac-$GITHUB_RUN_ID-$GITHUB_JOB" "$GITHUB_WORKSPACE/.tmp" "$GITHUB_WORKSPACE/node_modules"
