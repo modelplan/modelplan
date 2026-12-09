@@ -190,7 +190,7 @@ export function comparison(d, ui, args) {
   const keyCls = l => `${l === base && cur ? 'cur' : ''} ${l === trial && s.trying ? 'try' : ''}`.trim();
   const keys = `<div class="cmp-lad">${levels.map(l => { const c = colOf(m, tier, l, mode); return `<button type="button" class="lad ${keyCls(l)} ${l === m.rec ? 'rec' : ''}" data-mfd="try:${esc(l)}" data-hover="${esc(l)}" data-hv="${esc(l)}" ${l === m.rec ? ` title="${esc(t('mfd.erTipRec', {e: l, m: m.short}))}"` : ''} aria-label="${esc(t('mfd.erKeyAria', {e: l, a: abilityText(c.r[1]), c: costText(c.cost)}))}">${l === m.rec ? '★' : ''}${esc(l)}</button>`; }).join('')}</div>`;
   // footer: which effort the session is on (a trial never changes it), and the website links; a missing ability score is said here
-  const status = !hasAbility ? t('mfd.noAbility') : !cur ? t('mfd.erUnreportedTry') : s.trying ? t('mfd.erKeep', {e: base}) : t('mfd.erOn', {e: base});
+  const status = !hasAbility ? t('mfd.noAbility') : !cur ? (m.rec ? t('mfd.erUnreportedTry') : t('mfd.erUnreportedTryPlain', {e: base})) : s.trying ? t('mfd.erKeep', {e: base}) : t('mfd.erOn', {e: base});
   const href = modelUrl(m.publishedId ?? m.id), room = size.w - textW(status) * 1.2 - 14;
   const full = textW(words.compare + ' ↗') * 1.2 <= room, how = full && (textW(words.compare + ' ↗') + textW(words.how + ' ↗')) * 1.2 + 10 <= room;
   const links = `<span class="cmp-links">${full ? secondaryLink(href, words.compare) + (how ? secondaryLink(methodologyUrl('cost-basis'), words.how) : '')
