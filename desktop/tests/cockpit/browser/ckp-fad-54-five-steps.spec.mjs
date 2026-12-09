@@ -61,11 +61,11 @@ const solSession=(n,effort,rate,state='running',minutesAgo=1)=>({sessionRef:Stri
 const row=(page,level)=>page.locator(`.sc-l[data-level="${level}"]`).first().evaluate(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2;});
 const centre=l=>l.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};});
 
-test('CKP-FAD-50/55 cards: use large (tokens until ≈cost exists), share bar in the subscription colour, "212M 17%", effort line; one session lamp, no heading (D467)',async({page})=>{
+test('CKP-FAD-50/55 cards: use large (tokens until ≈cost exists), share bar in the subscription colour, "17%" only (unpriced, D667), effort line; one session lamp, no heading (D467)',async({page})=>{
  await open(page);
  const sol=card(page,'Sol 6.1');
  await expect(sol.locator('.fd-strip')).toHaveAttribute('data-card','normal');
- expect(await lines(sol)).toEqual(['Sol 6.1','212M','212M 17%','High Med']); // ★ is a drawn glyph
+ expect(await lines(sol)).toEqual(['Sol 6.1','212M','17%','High Med']); // ★ is a drawn glyph
  await expect(sol.locator('.cd-rec .g-star')).toHaveCount(1);
  await expect(sol.locator('.eb')).toHaveCount(0); // CKP-FAD-04 superseded: no ability bars
  const bar=await sol.locator('.cd-bar').evaluate(e=>({w:getComputedStyle(e,'::before').width,full:e.getBoundingClientRect().width,colour:getComputedStyle(e,'::before').backgroundColor}));
@@ -237,8 +237,8 @@ test('CKP-FAD-50 / LBL-2.2-51 the card follows the app range: 7d, 30d, Today',as
  data.history.models.recent30d={entities:1,totalObservedOutputTokens:2000e6,top:[{name:'sol',observedOutputTokens:999e6,observedRequests:9,share:.5}]};
  const receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw),sol=card(page,'Sol 6.1');
  expect(await receive(send('display',{data}))).toBe(true);
- expect((await lines(sol)).slice(1,3)).toEqual(['212M','212M 17%']);
- for(const [range,big,use] of [['30d','999M','999M 50%'],['7d','212M','212M 17%']]){
+ expect((await lines(sol)).slice(1,3)).toEqual(['212M','17%']);
+ for(const [range,big,use] of [['30d','999M','50%'],['7d','212M','17%']]){
   expect(await receive(send('shell',{...shell,range}))).toBe(true);
   await expect(sol.locator('.cd-big')).toHaveText(big);
   expect((await lines(sol)).slice(1,3)).toEqual([big,use]);

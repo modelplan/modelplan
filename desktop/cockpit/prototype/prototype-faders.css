@@ -76,7 +76,7 @@
 
 
 /* WP-08 (V1-FINAL §7, CKP-FAD-50…52): the model card. Inner width ~52 px; top to bottom: subscription-colour edge, name,
-   ≈cost large (tokens without a public price), share bar, "212M 17%", and the small effort line pinned to the bottom.
+   ≈cost large (tokens without a public price), share bar, "≈$64 17%" ("17%" without a price), and the small effort line pinned to the bottom.
    Every line ≤ 9 characters; text never below 10 px. */
 .dk-fad .fd-strip{grid-row:3;position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:stretch;
   padding:7px 2px 4px 3px;overflow:hidden;text-align:left;background:var(--lcd-glass);box-shadow:var(--bezel);font:10px/11px var(--f-lcd);color:var(--text)}

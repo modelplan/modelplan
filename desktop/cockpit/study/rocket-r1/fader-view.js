@@ -121,6 +121,11 @@ function channel(f, ui, colour) {
 // CKP-FAD-52 / §14: every card line is at most 9 characters in every language.
 export const CARD_LINE = 9;
 const fits = s => [...s].length <= CARD_LINE;
+// D667 (b11-owner-21): the effort line is drawn in the card's 52 px slot, where a Chinese character is two Latin cells wide
+// ("未报告 ★High" is 9 characters but 12 cells and clipped to "★Hig"). A tag or a star that does not fit is dropped, never cut.
+const WIDE = [[0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe6f], [0xff00, 0xff60], [0xffe0, 0xffe6]];
+const cellsOf = s => [...s].reduce((n, c) => n + (WIDE.some(([a, b]) => c.codePointAt(0) >= a && c.codePointAt(0) <= b) ? 2 : 1), 0);
+export const fitsCells = s => cellsOf(s) <= CARD_LINE;
 const USE_FIT = 7;
 // macrevb-1052-1: a visible line is never longer than the limit; the full text stays in the accessible name (stripAria).
 const clip = s => fits(s) ? s : [...s].slice(0, CARD_LINE - 1).join('') + '…';
@@ -133,10 +138,10 @@ function cardLabel(name) {
 // The effort line: "High ★Med"; current = ★ → "★Med"; "XHigh ★High" does not fit → the current effort alone.
 // b10-owner-166: current = ★ and "not reported" are told apart by a tag ("当前 ★Med" / "未报告 ★Med"); the tag is dropped when it does not fit.
 export function effortLine(cur, rec) {
-  const tag = (kind, key) => { const text = t('fad.' + key); return {cur: '', rec, kind, tag: fits(`${text} ★${rec}`) ? text : ''}; };
-  if (!cur) return tag('unrep', 'cardUnrepTag');
+  const tag = (kind, ...keys) => ({cur: '', rec, kind, tag: keys.map(k => t('fad.' + k)).find(text => fitsCells(`${text} ★${rec}`)) || ''});
+  if (!cur) return tag('unrep', 'cardUnrepTag', 'cardUnrepTagShort');
   if (cur === rec) return tag('now', 'cardNowTag');
-  return fits(`${cur} ★${rec}`) ? {cur, rec} : {cur, rec: ''};
+  return fitsCells(`${cur} ★${rec}`) ? {cur, rec} : {cur, rec: ''};
 }
 // G3-145: the large slot is 52 px wide, so a small cost has a short form: "<$0.01" under a cent, two decimals under a dollar
 // ("≈$0.004" and "≈$0.012" are seven characters and clipped). The accessible text keeps the full estimate (bigFull).
@@ -171,8 +176,10 @@ export function card(c, f = {}) {
     // the current effort is unreported), then ONE line: an arrow for the direction, the ability change in % with no symbol, then "$" and
     // the cost change in %. The changes are relative to the reference (trial / reference - 1), the big screen's delta. One arrow when
     // both move the same way, one arrow per value when they do not.
-    if (c.cur) lines.nowLine = t('fad.cardNow', {e: c.cur === c.rec && fits(t('fad.cardNow', {e: '★' + c.cur})) ? '★' + c.cur : c.cur});
-    else if (c.top && !c.rec) lines.nowLine = t('fad.cardNow', {e: c.top});
+    // ghglm-1653-2: measured in cells like the effort line; when the tag does not fit the ★ (or the name) stays whole, never cut.
+    const nowText = (e, starred) => { const now = x => t('fad.cardNow', {e: x}); return [starred && now('★' + e), starred && '★' + e, now(e), e].find(s => s && fitsCells(s)) || e; };
+    if (c.cur) lines.nowLine = nowText(c.cur, c.cur === c.rec);
+    else if (c.top && !c.rec) lines.nowLine = nowText(c.top, false);
     else if (c.rec) { lines.nowRec = c.rec; lines.nowLine = t('fad.cardVsRec') + ' ★' + c.rec; }
     const baseE = c.cur || c.rec || c.top, share = (e, fast) => f.e && e ? configShare({e: f.e, rec: f.rec}, f.tier, e, !!fast) : null;
     const from = share(baseE, c.currentFast), to = share(tr.effort, tr.fast ?? c.currentFast);
@@ -194,12 +201,15 @@ export function card(c, f = {}) {
     const tok = tokShort(use.tokens), cost = priced ? cardCost(use.cost) : '', pct = shareLabel(use.share);
     // D405: the first part is set larger than the share, so the share stays on the line only while both fit the 52 px slot
     // (seven characters together); otherwise the bar alone shows it, and the accessible name keeps it.
-    // Without a public price the small line keeps the tokens with the share, as before.
+    // Without a public price the small line carries the share only (D667; the large figure already is the tokens).
     const first = priced ? cost : tok;
     lines.bar = Math.max(0, Math.min(1, use.share)); lines.useFull = [priced ? approxCost(use.cost) : tok, pct];
     // b8-owner-78: the share is never dropped for the cost: a cost that is too long loses its "≈" first ("$185 45%"), then is clipped.
     const short = first.replace(/^≈/, '');
     lines.use = [...first].length + [...pct].length <= USE_FIT ? [first, pct] : [...short].length + [...pct].length <= USE_FIT ? [short, pct] : [clip(first)];
+    // D667 (b11-owner-21): without a public price the large figure already is the token count; the small line carries only the
+    // share, never the same "406M" twice (the tokens stay in lines.useFull and the accessible name).
+    if (!priced) { lines.use = [pct]; lines.useShareOnly = true; }
   } else if (f.live || f.recorded) {
     lines.state = 'norecord'; lines.big = t('fad.cardNoRecord'); lines.bigKind = 'note';
   } else {
@@ -218,7 +228,7 @@ export function cardText(k) {
 
 /* ---------- views ---------- */
 // V1-FINAL §7 / CKP-FAD-50…52 (WP-08): the card is about use. Subscription-colour top edge, model name, ≈cost large
-// (tokens when there is no public price), a share bar in the subscription colour, "212M 17%", and a small effort line
+// (tokens when there is no public price), a share bar in the subscription colour, "≈$64 17%" (just "17%" without a price), and a small effort line
 // "High ★Med". A trial swaps the middle for blue "试 XHigh / 当前 High". The five ability bars are gone (CKP-FAD-04).
 const STAR_TEXT = rec => `<span class="cd-rec">${STAR}${esc(rec)}</span>`;
 // The option B readout (owner choice 11-29): arrows are drawn (SVG), so their width is the same on every platform; % is a small sign.
@@ -244,7 +254,7 @@ export function lcdView(c) {
     : `<span class="cd-eff${k.eff.cur || k.eff.kind === 'now' ? '' : ' cd-follows'}">${k.eff.tag ? `<span class="cd-tag ${k.eff.kind}">${esc(k.eff.tag)}</span>` : ''}${k.eff.cur ? `<span class="cd-cur">${esc(k.eff.cur)}</span>` : ''}${k.eff.rec ? STAR_TEXT(k.eff.rec) : ''}</span>`;
   if (k.state === 'try') return strip + name + `<span class="cd-try">${esc(k.tryLine)}</span>` + `<span class="cd-foot">${k.nowRec ? `<span class="cd-now">${esc(t('fad.cardVsRec'))} ${STAR_TEXT(k.nowRec)}</span>` : k.nowLine ? `<span class="cd-now">${esc(k.nowLine)}</span>` : ''}${k.eff && k.eff.rb ? readoutView(k.eff.rb) : ''}</span>` + eff;
   const bar = k.bar == null ? '' : `<i class="cd-bar" aria-hidden="true" style="--s:${(k.bar * 100).toFixed(1)}%;--v:${esc(c.segments[0] || '')}"></i>`;
-  const use = k.use ? `<span class="cd-use"><b class="cd-tok">${esc(k.use[0])}</b>${k.use[1] ? ` <span class="cd-pct">${esc(k.use[1])}</span>` : ''}</span>` : '';
+  const use = k.use ? `<span class="cd-use"><b class="cd-tok${k.useShareOnly ? ' share' : ''}">${esc(k.use[0])}</b>${k.use[1] ? ` <span class="cd-pct">${esc(k.use[1])}</span>` : ''}</span>` : '';
   return strip + name + `<span class="cd-big ${k.bigKind}">${esc(k.big)}</span>` + bar + use + eff;
 }
 

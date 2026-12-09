@@ -20,6 +20,7 @@ register('fad', {
   cardUnreported: ['lcd', '档位未报告', 'Effort ?'],
   cardTry: ['lcd', '试 {e}', 'Try {e}'],
   cardUnrepTag: ['lcd', '未报告', 'n/a'], // b10-owner-166: "未报告 ★Med" (current effort not reported; compared with ★)
+  cardUnrepTagShort: ['lcd', '未报', 'n/a'], // D667: the tag when the full one does not fit beside a ★ ("未报 ★Med"); dropped when neither fits
   cardNowTag: ['lcd', '当前', 'Now'], // "当前 ★Med" (the reported current effort is the ★ one)
   cardNow: ['lcd', '当前 {e}', 'Now {e}'],
   cardVsRec: ['lcd', '比', 'vs'], // owner choice 11-29: the reference line when the current effort is unreported, "比 ★Med"
