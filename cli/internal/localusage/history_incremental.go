@@ -69,6 +69,7 @@ type historyStored struct {
 	Model         string    `json:"model,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
 	KimiCode      bool      `json:"kimiCode,omitempty"`
+	CostUSD       *float64  `json:"costUsd,omitempty"`
 	HistoryCounts
 }
 type historyCursor struct {
@@ -121,7 +122,8 @@ const kimiPairedReadVersion = 2
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
 // Version 3 also accepts the xAI routing prefix when projecting the raw model.
-const grokDecoderVersion = 3
+// Version 4 records costUsdTicks (Tokei 915e33b).
+const grokDecoderVersion = 4
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -308,6 +310,13 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 			by[key] = row
 		} else {
 			row.HistoryCounts.add(entry.HistoryCounts)
+		}
+		if entry.CostUSD != nil {
+			usd := *entry.CostUSD
+			if row.RecordedCostUSD != nil {
+				usd += *row.RecordedCostUSD
+			}
+			row.RecordedCostUSD = &usd
 		}
 		if c := entry.Copilot; c != nil {
 			if c.Calls != nil {
@@ -1023,7 +1032,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 			for _, row := range rows {
 				c := row.Counts.valid()
-				if !c.known() && row.Copilot == nil {
+				// A cost-only row (a Grok turn cost no model can claim) is kept: its recorded cost is the only copy.
+				if !c.known() && row.Copilot == nil && row.CostUSD == nil {
 					continue
 				}
 				at := row.At
@@ -1077,7 +1087,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						copilot.Snapshot = historyHash(a.Key, "history/copilot-snapshot/"+a.ProfileRef, fileKey+"/"+strconv.FormatInt(sequence, 10))
 					}
 				}
-				destination[id] = historyStored{Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, HistoryCounts: c}
+				destination[id] = historyStored{Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, CostUSD: row.CostUSD, HistoryCounts: c}
 			}
 			return true
 		}

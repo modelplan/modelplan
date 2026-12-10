@@ -84,7 +84,7 @@ public enum TourEvent: Equatable, Sendable {
 }
 public enum TourEffect: Equatable, Sendable { case openCockpit }
 
-/// Event reducer; the only transient state is the pause while the Model Map is open on step 3.
+/// Event reducer; the only transient state is the pause while the Model Fleet is open on step 3.
 public struct TourSession: Equatable, Sendable {
     public private(set) var paused = false
     public init() {}
@@ -174,8 +174,8 @@ public enum TourText {
             let tail = c.portholeClosedByDefault ? SettingsText(" The porthole shows the selected subscription in 3D.", "舷窗里是所选订阅的 3D 场景。") : nil
             return .init(step: step, count: n,
                 title: SettingsText("① Porthole shutter: fold or open the porthole", "① 舷窗开关：收起或展开舷窗"),
-                body: SettingsText("② Press ⤢ or click the porthole to open the Model Map; Esc closes it." + (tail?.english ?? ""),
-                                   "② 点 ⤢ 或点舷窗，打开模型星图；Esc 关闭。" + (tail?.chinese ?? "")),
+                body: SettingsText("② Press ⤢ or click the porthole to open the Model Fleet; Esc closes it." + (tail?.english ?? ""),
+                                   "② 点 ⤢ 或点舷窗，打开模型舰队；Esc 关闭。" + (tail?.chinese ?? "")),
                 footnote: nil, primary: next, secondary: nil,
                 circles: both ? [.init(anchor: .portholeShutter, dashed: false), .init(anchor: .expandKey, dashed: false)]
                               : [.init(anchor: .portholeShutter, dashed: false)])

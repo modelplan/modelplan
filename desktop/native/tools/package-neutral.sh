@@ -20,6 +20,39 @@ case "$edition" in
     neutral|official) ;;
     *) echo 'MODELPLAN_EDITION must be neutral (default) or official' >&2; exit 1 ;;
 esac
+# D531: the Sparkle updater is opt-in (MODELPLAN_SPARKLE=1, update release workflow only). Off, the package is
+# exactly the D5 build: no Sparkle, no feed, no key. On, it needs the approved feed URL and the committed EdDSA
+# public key; the private key never reaches packaging.
+updater=${MODELPLAN_SPARKLE:-0}
+update_plist=''
+case "$updater" in
+    0) ;;
+    1)
+        update_feed=${MODELPLAN_UPDATE_FEED_URL:?MODELPLAN_SPARKLE=1 needs MODELPLAN_UPDATE_FEED_URL}
+        if [[ ! "$update_feed" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]]; then echo 'Update feed must be a plain HTTPS URL' >&2; exit 1; fi
+        update_key_file="$native_root/update/sparkle-public-key.txt"
+        if [ ! -f "$update_key_file" ] || [ -L "$update_key_file" ]; then echo 'Missing committed Sparkle public key' >&2; exit 1; fi
+        update_key=$(tr -d '[:space:]' < "$update_key_file")
+        # #1393 P1-1: the channel a copy reads until its user picks one; a beta build keeps beta testers on the beta feed.
+        update_channel=${MODELPLAN_UPDATE_CHANNEL:?MODELPLAN_SPARKLE=1 needs MODELPLAN_UPDATE_CHANNEL (beta or stable)}
+        case "$update_channel" in beta|stable) ;; *) echo 'MODELPLAN_UPDATE_CHANNEL must be beta or stable' >&2; exit 1 ;; esac
+        if [[ ! "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then echo 'Sparkle public key must be a 32-byte base64 EdDSA key' >&2; exit 1; fi
+        # Offer, never install silently; no system profile. Scheduled checks need no Sparkle prompt: the
+        # General > "Check for updates automatically" toggle is the user's choice (Pulse/CodexBar pattern).
+        update_plist="<key>SUFeedURL</key><string>$update_feed</string>
+<key>SUPublicEDKey</key><string>$update_key</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>ModelPlanUpdateChannel</key><string>$update_channel</string>
+"
+        ;;
+    *) echo 'MODELPLAN_SPARKLE must be 0 (default) or 1' >&2; exit 1 ;;
+esac
+# A release build names its version; every other build keeps the fixed development identity.
+app_version=${MODELPLAN_APP_VERSION:-0.1.0}
+app_build=${MODELPLAN_APP_BUILD:-1}
+if [[ ! "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || [[ ! "$app_build" =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo 'MODELPLAN_APP_VERSION must be x.y.z (optionally -beta.N/-rc.N) and MODELPLAN_APP_BUILD a positive integer' >&2; exit 1
+fi
 # U7 consumes an independently approved prebuilt artifact; packaging never builds/signs it.
 credential_artifact=${MODELPLAN_CREDENTIAL_AGENT_ARTIFACT:?Pass the approved prebuilt universal helper directory}
 credential_sha=${MODELPLAN_CREDENTIAL_AGENT_SHA256:?Pass its independently approved SHA-256}
@@ -127,6 +160,17 @@ else
 fi
 # The SwiftPM product keeps its internal name; the bundled executable is the app's name.
 cp "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanCommunityApp" "$app/Contents/MacOS/ModelPlan"
+if [ "$updater" = 1 ]; then
+    # SwiftPM copies the binary framework next to the product; the app needs it in Contents/Frameworks.
+    sparkle_framework="$output_dir/build-arm64/arm64-apple-macosx/$configuration/Sparkle.framework"
+    if [ ! -d "$sparkle_framework" ] || [ -L "$sparkle_framework" ]; then echo 'Sparkle.framework missing from the updater build' >&2; exit 1; fi
+    mkdir -p "$app/Contents/Frameworks"
+    # Apple silicon only, like every other bundled executable (ditto thins universal slices).
+    ditto --arch arm64 "$sparkle_framework" "$app/Contents/Frameworks/Sparkle.framework"
+    # The XPC services exist for sandboxed apps; ModelPlan is not sandboxed, so they are removed (Sparkle docs).
+    rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
+    install_name_tool -add_rpath "@executable_path/../Frameworks" "$app/Contents/MacOS/ModelPlan"
+fi
 cp "$output_dir/cli-arm64/modelplan_darwin_arm64/modelplan" "$app/Contents/Helpers/modelplan"
 if [ "$cockpit_entry" = true ]; then
     # The App admits exactly the page it ships: Resources/Cockpit is the built edition and its pin is in the executable.
@@ -143,13 +187,13 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>ai.modelplan.app</string>
 <key>CFBundleExecutable</key><string>ModelPlan</string>
 $icon_plist<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$app_version</string>
+<key>CFBundleVersion</key><string>$app_build</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>ModelPlanCockpitEntryEnabled</key><$cockpit_entry/>
 <key>ModelPlanEdition</key><string>$edition</string>
-$owner_test_plist<key>NSHighResolutionCapable</key><true/>
+$owner_test_plist$update_plist<key>NSHighResolutionCapable</key><true/>
 <key>NSHumanReadableCopyright</key><string>$copyright_en</string>
 </dict></plist>
 PLIST
@@ -178,8 +222,17 @@ for executable in "$app/Contents/MacOS/ModelPlan" "$app/Contents/Helpers/modelpl
 done
 # The bundle is one app named ModelPlan and carries exactly its edition's artwork (no reserved art when neutral).
 python3 "$native_root/tools/distribution/check_release_names.py" --app "$app" --edition "$edition"
+update_check=()
+if [ "$updater" = 1 ]; then update_check=(--update-feed-url "$update_feed" --update-public-key-file "$update_key_file"); fi
 python3 "$native_root/tools/distribution/check_app_architectures.py" --app "$app" \
-    --main "$app/Contents/MacOS/ModelPlan" --approved-helper-sha256 "$credential_sha"
+    --main "$app/Contents/MacOS/ModelPlan" --approved-helper-sha256 "$credential_sha" ${update_check[@]+"${update_check[@]}"}
+if [ "$updater" = 1 ]; then
+    # Inside out: Sparkle's nested helper app and Autoupdate before the framework, the framework before the app.
+    sparkle_root="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
+    codesign --force --sign - --options runtime "$sparkle_root/Autoupdate"
+    codesign --force --sign - --options runtime "$sparkle_root/Updater.app"
+    codesign --force --sign - --options runtime "$app/Contents/Frameworks/Sparkle.framework"
+fi
 codesign --force --sign - --options runtime "$app/Contents/Helpers/modelplan"
 shasum -a 256 "$app/Contents/Helpers/modelplan" | awk '{print $1}' > "$app/Contents/Resources/modelplan.sha256"
 python3 "$native_root/tools/write-consent-bundle-identity.py" --mode "$identity_mode" --app "$app" --public-source "$public_source" \

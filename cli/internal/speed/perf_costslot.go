@@ -1,0 +1,104 @@
+package speed
+
+import (
+	"sort"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
+)
+
+// A04: a source read from a database records each request's time and tokens only as day sums, so a price that depends
+// on the request's time (DeepSeek's published off-peak hours, D543) could not be applied to OpenCode usage: the day
+// and hour rows were priced by Aggregate, which knows no time. The row now also keeps, for the requests whose input,
+// cache-read and cache-write tokens were all reported, their sums per half hour of the request's end (UTC, so the
+// slots line up with the published windows whatever the time zone). Costs prices each slot at its own time and the
+// rest of the row, from before slots or with unreported kinds, as before. Nothing but counts is kept.
+
+// slotSeconds is the length of one CostSlot.
+const slotSeconds = 30 * 60
+
+// CostSlot is the classified tokens of the requests of one row that ended in one half hour.
+type CostSlot struct {
+	At         int64 `json:"at"` // unix seconds of the slot's start
+	Input      int64 `json:"in"`
+	CacheRead  int64 `json:"cr"`
+	CacheWrite int64 `json:"cw"`
+	Output     int64 `json:"out"` // output including reasoning, as the row counts it
+}
+
+func (s CostSlot) buckets() tokenacct.Buckets {
+	b := tokenacct.Buckets{Input: s.Input, CacheRead: s.CacheRead, CacheWrite: s.CacheWrite, Output: s.Output}
+	b.Total = b.Sum()
+	return b
+}
+
+// slotted: whether a source's rows keep slots. OpenCode is the one database source with a model (DeepSeek) priced by time.
+func slotted(source string) bool { return source == "opencode" }
+
+func slotOf(q request) (CostSlot, bool) {
+	if !q.slot || q.end.IsZero() || q.InputTokens == nil || q.CacheReadTokens == nil || q.CacheWriteTokens == nil || *q.InputTokens < 0 || *q.CacheReadTokens < 0 || *q.CacheWriteTokens < 0 {
+		return CostSlot{}, false
+	}
+	at := q.end.Unix() / slotSeconds * slotSeconds
+	return CostSlot{At: at, Input: *q.InputTokens, CacheRead: *q.CacheReadTokens, CacheWrite: *q.CacheWriteTokens, Output: max(q.out, 0)}, true
+}
+
+func (r *PerfRow) addSlot(q request) {
+	s, ok := slotOf(q)
+	if !ok {
+		return
+	}
+	for i := range r.Slots {
+		x := &r.Slots[i]
+		if x.At == s.At {
+			x.Input, x.CacheRead, x.CacheWrite, x.Output = sat(x.Input, s.Input), sat(x.CacheRead, s.CacheRead), sat(x.CacheWrite, s.CacheWrite), sat(x.Output, s.Output)
+			return
+		}
+	}
+	r.Slots = append(r.Slots, s)
+	sort.Slice(r.Slots, func(i, j int) bool { return r.Slots[i].At < r.Slots[j].At })
+}
+
+// subSlot takes one request out of its slot (perf_uncount.go); a slot that cannot cover it is left as it is.
+func (r *PerfRow) subSlot(q request) {
+	s, ok := slotOf(q)
+	if !ok {
+		return
+	}
+	for i := range r.Slots {
+		x := &r.Slots[i]
+		if x.At != s.At || x.Input < s.Input || x.CacheRead < s.CacheRead || x.CacheWrite < s.CacheWrite || x.Output < s.Output {
+			continue
+		}
+		x.Input, x.CacheRead, x.CacheWrite, x.Output = x.Input-s.Input, x.CacheRead-s.CacheRead, x.CacheWrite-s.CacheWrite, x.Output-s.Output
+		if x.Input == 0 && x.CacheRead == 0 && x.CacheWrite == 0 && x.Output == 0 {
+			r.Slots = append(r.Slots[:i], r.Slots[i+1:]...)
+		}
+		return
+	}
+}
+
+// slotsSum: the buckets of all the row's slots.
+func slotsSum(slots []CostSlot) tokenacct.Buckets {
+	var b tokenacct.Buckets
+	for _, s := range slots {
+		b.Input, b.CacheRead, b.CacheWrite, b.Output = sat(b.Input, s.Input), sat(b.CacheRead, s.CacheRead), sat(b.CacheWrite, s.CacheWrite), sat(b.Output, s.Output)
+	}
+	b.Total = b.Sum()
+	return b
+}
+
+// without: b less what the slots hold; false when b holds less than the slots (a figure the ledger changed since), in which
+// case the slots are all of it and nothing is priced twice.
+func without(b, s tokenacct.Buckets) (tokenacct.Buckets, bool) {
+	out := b.Output + b.Reasoning
+	if b.Input < s.Input || b.CacheRead < s.CacheRead || b.CacheWrite < s.CacheWrite || out < s.Output {
+		return b, false
+	}
+	r := tokenacct.Buckets{Input: b.Input - s.Input, CacheRead: b.CacheRead - s.CacheRead, CacheWrite: b.CacheWrite - s.CacheWrite, Output: out - s.Output}
+	r.Total = r.Sum()
+	return r, true
+}
+
+// slotTime is the instant a slot is priced at: its start. The published windows are whole half hours.
+func slotTime(s CostSlot) time.Time { return time.Unix(s.At, 0).UTC() }

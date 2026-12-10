@@ -452,7 +452,7 @@ import CryptoKit
             let titleHeight=ceil(natural(title).height)
             if !row.pill.isEmpty{
                 // The state is a hollow or solid dot and a word at the right of the title, not a capsule (D466, one dot rule).
-                let pill=label(rowID+".pill",row.pill,font:readoutSmall,color:style.notice,alignment:.right);place(pill,in:rowView)
+                let pill=label(rowID+".pill",row.pill,font:readoutSmall,color:(row.pill.hasPrefix("●")||row.pill.hasPrefix("○")) ? style.notice : style.muted,alignment:.right);place(pill,in:rowView)
                 let w=ceil(natural(pill).width)+2;titleWidth-=w+5;kept.insert(ObjectIdentifier(pill))
                 pill.frame=CGRect(x:noticeTextWidth-w,y:0,width:w,height:titleHeight)
             }

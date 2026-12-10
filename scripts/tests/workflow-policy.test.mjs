@@ -347,7 +347,7 @@ test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it own
     assert.equal(good.status, 0); assert.match(good.out, new RegExp(`sha=${merge}`));
   }
   assert.match(resolver, /grep -qx "\$head"/, "the merge must contain the PR's current head");
-  for (const name of ["app", "shell", "native-partition", "cockpit-pins", "app-smoke"]) {
+  for (const name of ["native-partition", "cockpit-pins", "app-smoke"]) {
     const body = job(name);
     assert.match(body, /needs: \[queue-scope, pr-ref(?:, pr-scope)?(?:, gui-defer)?\]/, `${name} needs pr-ref`);
     assert.match(body, /if: \$\{\{ !cancelled\(\) && \(!inputs\.pr \|\| needs\.pr-ref\.result == 'success'\) && /, `${name} never falls back to the dispatched ref`);
@@ -432,7 +432,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.ok(queue.indexOf('echo "gui=true"') > 0 && queue.indexOf('echo "gui=true"') < queue.indexOf("rev-list --parents"));
   assert.match(queue, /gui: \$\{\{ steps\.scope\.outputs\.gui \}\}/);
   // The nightly runs only the GUI legs: every other job skips the schedule.
-  for (const name of ["app", "shell", "native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
+  for (const name of ["native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
   // Execute the selection step against stubs.
@@ -501,9 +501,9 @@ test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, m
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   assert.match(text, /^      sha:\n        description: .*\n        type: string\n        default: ""$/m, "workflow_dispatch input sha");
   // Only gui-scope and the GUI legs run: pr-ref resolves no merge, so every job that needs it skips; native-headless skips.
-  for (const name of ["app", "shell", "native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke"])
+  for (const name of ["native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke"])
     assert.match(job(name), /\(!inputs\.pr \|\| needs\.pr-ref\.result == 'success'\)/, name);
-  assert.match(job("native-headless"), /if: \$\{\{ !cancelled\(\) && !inputs\.mac_ci_probe && !inputs\.perf && !inputs\.sha && /);
+  assert.match(job("native-headless"), /if: \$\{\{ !cancelled\(\) && !startsWith\(github\.workflow_ref, 'modelplan\/modelplan\/\.github\/workflows\/train\.yml@'\) && !inputs\.mac_ci_probe && !inputs\.perf && !inputs\.sha && /);
   for (const name of ["native", "native-hosted", "native-owner-gui"])
     assert.match(job(name), /\n      gui_classes: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}\n/, name);
   const scope = job("gui-scope");
@@ -1464,6 +1464,69 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   assert.doesNotMatch(perf, /MAC_GUI_LEND/);
 });
 
+test("test-build-walkthrough notch job runs the Shell geometry tests from the root manifest (1298-2)", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const lines = text.replace(/\\\r?\n\s*/g, " ").split("\n").filter((l) => /\bswift test\b/.test(l));
+  assert.ok(lines.some((l) => /--package-path desktop\/native\s/.test(l) && /CockpitGeometryTests/.test(l)), "root-manifest CockpitGeometryTests step");
+  assert.deepEqual(lines.filter((l) => /--package-path desktop\/native\/ModelPlanCockpitShell\b/.test(l)), [], "the lane-local manifest collides with the root one");
+});
+
+// sol-1298-1: test-build-walkthrough.yml runs candidate code (its packager, Swift packages and tests, the walked app).
+// The workflow token is step env on the few steps that only call gh; a job or workflow env would hand it to every step.
+const TOKEN_REF = /github\.token|secrets\.|\bGH_TOKEN\b|\bGITHUB_TOKEN\b/;
+const RUNS_CODE = /\b(swift|swiftc|xcodebuild|python3?|node|npm|npx|bash|sh|zsh|make|ditto|open|osascript)\b|\$\{?APP\b|\bsubject\b|GITHUB_ENV|GITHUB_PATH/;
+function walkthroughTokenProblems(doc) {
+  const problems = [];
+  const holds = (env) => Object.entries(env ?? {}).some(([k, v]) => TOKEN_REF.test(k) || TOKEN_REF.test(String(v)));
+  if (holds(doc.env)) problems.push("workflow env holds a token");
+  const carriers = [];
+  for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+    if (holds(job.env)) problems.push(`job ${jobName}: job env holds a token`);
+    for (const step of job.steps ?? []) {
+      if (step.uses?.startsWith("actions/checkout@") && step.with?.["persist-credentials"] !== false) problems.push(`job ${jobName}: a checkout persists credentials`);
+      if (step.with && Object.entries(step.with).some(([k, v]) => k === "token" || TOKEN_REF.test(String(v)))) problems.push(`job ${jobName}: step "${step.name ?? step.uses}" is given a token`);
+      if (!holds(step.env)) continue;
+      carriers.push(`${jobName}/${step.name}`);
+      const run = String(step.run ?? "").replace(/\\\r?\n\s*/g, " ").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+      if (step.uses || step["working-directory"] || !step.run || RUNS_CODE.test(run)) problems.push(`job ${jobName}: step "${step.name}" holds a token and runs more than gh`);
+    }
+  }
+  return { problems, carriers };
+}
+
+test("test-build-walkthrough: the workflow token never reaches a step that runs candidate code (sol-1298-1)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
+  const ok = walkthroughTokenProblems(parse(text));
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit and its packaged test app", "walkthrough/Fetch the artifact"]);
+  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "the token is named only by those two steps");
+  for (const [why, bad] of [
+    ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
+    ["a job env token in the walk job", text.replace("    continue-on-error:", "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n    continue-on-error:")],
+    ["a workflow env token", text.replace("\njobs:\n", "\nenv:\n  GH_TOKEN: ${{ github.token }}\njobs:\n")],
+    ["the token on the swift test step", text.replace("          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n        run: |\n          swift test", "          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          swift test")],
+    ["the token on the walk", text.replace("          LANGUAGE: ${{ matrix.language }}\n", "          LANGUAGE: ${{ matrix.language }}\n          GH_TOKEN: ${{ github.token }}\n")],
+    ["the token on the packager", text.replace("          MODELPLAN_EDITION: official\n", "          MODELPLAN_EDITION: official\n          GH_TOKEN: ${{ github.token }}\n")],
+    ["a gh step that also unpacks", text.replace('-D "$RUNNER_TEMP/artifact"', '-D "$RUNNER_TEMP/artifact" && ditto -x -k a.zip b')],
+    ["persisted checkout credentials", text.replace("          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: false", "          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: true")],
+  ]) {
+    assert.notEqual(bad, text, `mutation applies: ${why}`);
+    assert.ok(walkthroughTokenProblems(parse(bad)).problems.length > 0, why);
+  }
+});
+
+test("test-build-walkthrough resolves its subject once to a full sha before any checkout (1298 follow-up)", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const resolve = text.split("\n  resolve:\n")[1].split("\n  walkthrough:\n")[0];
+  assert.match(resolve, /set -euo pipefail/);
+  assert.match(resolve, /\[\[ "\$sha" =~ \^\[0-9a-f\]\{40\}\$ \]\]/, "a non-empty full sha or the run stops");
+  assert.match(resolve, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "a scheduled run walks the commit it was triggered at");
+  assert.equal((text.match(/gh api "repos\/\$GITHUB_REPOSITORY\/commits\//g) ?? []).length, 1, "resolved once");
+  for (const job of ["walkthrough", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*(?:    name: .*\n)?    needs: resolve\n/, job);
+  assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+});
+
 test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing main-train group", () => {
   const jobs = "jobs:\n  a:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@8a22050adc0cbcc85e4159e54cbd50647245b6c0\n";
   const wf = (on, conc) => `name: t\n${on}\npermissions:\n  contents: read\n${conc}\n${jobs}`;
@@ -1499,16 +1562,35 @@ test("D594: only the sign job of macos-release.yml names the macos-release envir
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
   assert.deepEqual(workflowProblems(real, MACOS_RELEASE_PATH), []);
-  // macrevb-1550-2: every YAML spelling of the environment in another workflow is refused.
-  for (const env of Object.keys(RELEASE_ENVIRONMENTS)) {
-    for (const other of [
+  // macrevb-1550-2: every YAML spelling of the environment in another workflow is refused. R1393-1: GitHub matches
+  // environment names case-insensitively, so every capitalization is the same credential-bearing environment.
+  for (const name of Object.keys(RELEASE_ENVIRONMENTS)) {
+    const variants = [name, name.toUpperCase(), name[0].toUpperCase() + name.slice(1), name.replace(/-(\w)/, (_, c) => "-" + c.toUpperCase()), name.replace("macos", "MacOS")];
+    for (const env of variants) for (const other of [
       `on: pull_request\njobs:\n  steal:\n    runs-on: macos-latest\n    environment: ${env}\n`,
       `jobs:\n  steal:\n    environment:\n      name: "${env}"\n`,
       `jobs:\n  steal:\n    environment: {name: ${env}, url: "https://x"}\n`,
       `jobs:\n  steal:\n    environment: { "name" : '${env}' }\n`,
       `jobs:\n  steal: {runs-on: macos-latest, environment: ${env}}\n`,
     ]) assert.ok(workflowProblems(other, ".github/workflows/other.yml").includes("only macos-release.yml may use the release environments"), other);
+    // R1393-1: inside macos-release.yml a job other than the approved one may not request it in any capitalization either.
+    for (const env of variants) for (const form of [`    environment: ${env}\n`, `    environment:\n      name: ${env}\n`, `    environment: {name: "${env}"}\n`]) {
+      const b = real.replace("  build:\n", "  build:\n" + form);
+      assert.notEqual(b, real);
+      assert.ok(workflowProblems(b, MACOS_RELEASE_PATH).some((p) => /may not use environment|must be used by exactly|release environment jobs/.test(p)), form);
+    }
   }
+  // #1393 pre-review P1-3: a reusable workflow elsewhere can request the environment itself, so no other workflow may
+  // hand it inherited secrets or name a release secret; P2-6: compatibility spellings (U+017F for s) fold too.
+  const other = ".github/workflows/other.yml";
+  for (const caller of [
+    "jobs:\n  x:\n    uses: someone/repo/.github/workflows/w.yml@0123456789abcdef0123456789abcdef01234567\n    secrets: inherit\n",
+    "jobs:\n  x: {uses: someone/repo/.github/workflows/w.yml@main, secrets: inherit}\n",
+    "jobs:\n  x:\n    uses: ./.github/workflows/w.yml\n    \"secrets\": 'inherit'\n",
+    "jobs:\n  x:\n    uses: someone/repo/.github/workflows/w.yml@main\n    secrets:\n      K: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}\n",
+    "jobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n        env:\n          K: ${{ secrets.sparkle_ed25519_private_key }}\n",
+    "jobs:\n  x:\n    environment: macoſ-releaſe\n",
+  ]) assert.ok(workflowProblems(caller, other).some((p) => /release environments|release secret|secrets: inherit/.test(p)), caller);
   const bad = [
     real.replace("on:\n  workflow_dispatch:", "on:\n  workflow_dispatch:\n  pull_request:"),
     real.replace("  build:\n", "  build:\n    env:\n      LEAK: ${{ secrets.MACOS_TEAM_ID }}\n"),
@@ -1519,8 +1601,9 @@ test("D594: only the sign job of macos-release.yml names the macos-release envir
     real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.GITHUB_TOKEN_OTHER }}"),
   ];
   for (const b of bad) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
-  // The inline object form is accepted for the right job (it is the same request).
+  // The inline object form, or another capitalization, is accepted for the right job (it is the same request).
   assert.deepEqual(macosReleaseProblems(real.replace("    environment: macos-release\n", "    environment: {name: macos-release}\n"), MACOS_RELEASE_PATH), []);
+  assert.deepEqual(macosReleaseProblems(real.replace("    environment: macos-release\n", "    environment: MacOS-Release\n"), MACOS_RELEASE_PATH), []);
   for (const f of fs.readdirSync(".github/workflows").filter((n) => /\.ya?ml$/.test(n)))
     assert.deepEqual(macosReleaseProblems(fs.readFileSync(path.join(".github/workflows", f), "utf8"), ".github/workflows/" + f), [], f);
 });
@@ -1536,4 +1619,145 @@ test("D648: in train-ok.yml only red and requeue hold actions: write; requeue ho
     ["requeue in an environment", text.replace("  requeue:\n    needs: publish\n", "  requeue:\n    needs: publish\n    environment: merge-gates\n")],
   ];
   for (const [why, b] of bad) { assert.notEqual(b, text, why); assert.ok(trainOkProblems(b).length > 0, why); }
+});
+
+test("D531: only the feed job of macos-release.yml names the macos-update environment or the Sparkle key", () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  for (const b of [
+    real.replace("SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}", "SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}"),
+    real.replace("MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}", "MACOS_TEAM_ID: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}"),
+    real.replace("    environment: macos-update\n", ""),
+    real.replace("  build:\n", "  build:\n    environment: {name: macos-update}\n"),
+    real.replace("  build:\n", "  build:\n    environment: {name: MACOS-UPDATE}\n"),
+  ]) { assert.notEqual(b, real); assert.ok(macosReleaseProblems(b, MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML); }
+});
+
+// D655 step 0: the main train runs native-headless once. train.yml calls the pinned trusted-mac.yml native-headless leg
+// itself (train-native-headless, the train judge's evidence) and also calls desktop.yml, whose own native-headless job
+// calls the same task on the same commit; that second copy only queued behind the first on the one non-GUI Mac.
+// desktop.yml's native-headless must therefore refuse a run whose caller workflow is train.yml.
+const TRAIN_CALLER_REF = "modelplan/modelplan/.github/workflows/train.yml@";
+function jobBlock(text, id) {
+  const m = new RegExp("^  " + id + ":\\n((?:    .*\\n|\\s*\\n|  #.*\\n)*)", "m").exec(text);
+  return m ? m[1] : null;
+}
+export function trainNativeHeadlessRuns(trainText, desktopText) {
+  const direct = [...trainText.matchAll(/^  ([\w-]+):\n((?:    .*\n|\s*\n)*)/gm)].filter(([, , body]) => /\n?\s+uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@\w+/.test(body) && /\btask: native-headless\b/.test(body)).length;
+  const callsDesktop = /^\s+uses: \.\/\.github\/workflows\/desktop\.yml$/m.test(trainText);
+  const job = jobBlock(desktopText, "native-headless");
+  assert.ok(job, "desktop.yml has a native-headless job");
+  const ifLine = /^    if: (.*)$/m.exec(job)?.[1] ?? "";
+  const refusesTrain = ifLine.includes("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "')");
+  return direct + (callsDesktop && !refusesTrain ? 1 : 0);
+}
+
+test("D655 step 0: a main train runs native-headless once, not again through desktop.yml", () => {
+  const train = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
+  const desktop = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
+  assert.equal(trainNativeHeadlessRuns(train, desktop), 1);
+  // Dropping the exclusion brings the duplicate back, and so does a second direct leg.
+  assert.equal(trainNativeHeadlessRuns(train, desktop.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", "")), 2);
+  assert.equal(trainNativeHeadlessRuns(train + "\n  again:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff\n    with:\n      task: native-headless\n", desktop), 2);
+  // Every other desktop.yml caller (PR, push, merge group, dispatch) keeps its native-headless job: the exclusion names train.yml only.
+  assert.doesNotMatch(jobBlock(desktop, "native-headless"), /github\.event_name != 'push'/);
+});
+
+test("D617: owner-test signing runs only through the main-only macos-release sign job; the release path is unchanged", () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  assert.match(real, /\n      owner_test:\n/);
+  assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
+  // Every job is gated to main; no job without the environment reads a key, whichever package it builds.
+  for (const line of real.split("\n").filter((l) => /^    if: /.test(l))) {
+    assert.ok(line.includes("github.ref == 'refs/heads/main'"), line);
+    assert.ok(!/refs\/tags|startsWith\(github\.ref/.test(line), line);
+  }
+  const ownerJob = "\n  owner-sign:\n    runs-on: macos-latest\n    steps:\n      - name: sign\n        env:\n          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}\n        run: python3 desktop/native/tools/distribution/developer_id.py sign --owner-test\n";
+  assert.ok(macosReleaseProblems(real.trimEnd() + "\n" + ownerJob, MACOS_RELEASE_PATH).length > 0);
+  assert.ok(macosReleaseProblems(real.trimEnd() + "\n" + ownerJob.replace("    steps:", "    environment: macos-release\n    steps:"), MACOS_RELEASE_PATH).length > 0 || !HAVE_YAML);
+  assert.ok(workflowProblems("on: workflow_dispatch\njobs:\n  owner:\n    environment: macos-release\n    runs-on: macos-latest\n", ".github/workflows/owner-test-sign.yml").length > 0);
+});
+
+test("D665 + ruling 1393b: no dependency install beside a secret, no artifact at all from an owner test run, no owner test receipt in the feed", () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
+  // The owner test package carries the updater (gear lamp, D625) when updater is on; the feed job still never runs for it.
+  assert.match(real, /\n {10}MODELPLAN_SPARKLE: \$\{\{ inputs\.updater && '1' \|\| '0' \}\}\n/);
+  assert.match(real, /\n  feed:\n[^]*?\n    if: \$\{\{[^\n]*&& inputs\.updater && !inputs\.owner_test \}\}\n/);
+  // Ruling 1393b: an owner test run stops in the build job (exit 1) before its first upload; every upload is release-only,
+  // and the sealed handoff is not wired (handoff.py stays in the tree for the follow-up).
+  assert.match(real, /\n      - name: Stop an owner test run before any upload \(ruling 1393b\)\n(?: {8}#[^\n]*\n)*        if: \$\{\{ inputs\.owner_test \}\}\n        run: \|\n[^]*?\n {10}exit 1\n      - uses: actions\/upload-artifact@[^\n]*\n        # [^\n]*\n        if: \$\{\{ !inputs\.owner_test \}\}\n        with:\n          name: modelplan-macos-release-unsigned\n/);
+  // The feed job's upload is guarded by the job's own if (checked above: never for owner_test).
+  const uploads = real.split("\n  feed:\n")[0].split("\n").filter((l) => /^\s+- uses: actions\/upload-artifact@/.test(l));
+  const releaseOnlyUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ !inputs\.owner_test \}\}\n/g) ?? [];
+  assert.equal(uploads.length, releaseOnlyUploads.length, "every upload-artifact step is release-only");
+  assert.doesNotMatch(real.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /handoff\.py|\.sealed|MACOS_OWNER_TEST_HANDOFF/);
+  if (!HAVE_YAML) return;
+  const has = (b, re) => macosReleaseProblems(b, MACOS_RELEASE_PATH).some((p) => re.test(p));
+  const signStart = "    environment: macos-release\n    timeout-minutes: 75\n    steps:\n";
+  const feedStart = "    environment: macos-update\n    timeout-minutes: 30\n    steps:\n";
+  assert.ok(real.includes(signStart) && real.includes(feedStart));
+  // (1) npm ci / pnpm install / an app build in a job with a release secret, an environment or a write token is refused.
+  for (const step of [
+    "      - run: npm ci --prefix desktop/cockpit --ignore-scripts\n",
+    "      - run: pnpm install --frozen-lockfile\n",
+    "      - run: bash desktop/native/tools/package-neutral.sh a b --owner-test\n",
+    "      - run: swift build --package-path desktop/native\n",
+    "      - run: python3 -m pip install cryptography\n",
+    "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4\n",
+  ]) {
+    assert.ok(has(real.replace(signStart, signStart + step), /installs or builds dependencies/), step);
+    assert.ok(has(real.replace(feedStart, feedStart + step), /installs or builds dependencies/), step);
+  }
+  // The build job (it runs npm ci) may not gain a secret or a write token either.
+  const buildPerms = "    permissions:\n      contents: read\n      actions: read\n    runs-on: macos-latest\n    timeout-minutes: 30\n";
+  assert.ok(real.includes(buildPerms));
+  assert.ok(has(real.replace(buildPerms, buildPerms.replace("contents: read", "contents: write")), /installs or builds dependencies/));
+  assert.ok(has(real.replace(buildPerms, buildPerms.replace("    permissions:\n      contents: read\n      actions: read\n", "")).replace("permissions:\n  contents: read\n", "permissions: write-all\n"), /installs or builds dependencies/));
+  const pubKey = "      - name: Archive the unsigned app for the signing job\n";
+  assert.ok(real.includes(pubKey));
+  assert.ok(has(real.replace(pubKey, "      - name: Read a key\n        env:\n          K: ${{ secrets.MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY }}\n        run: true\n" + pubKey), /installs or builds dependencies/));
+  // (2) Ruling 1393b: any artifact an owner test run could upload is refused, sealed or not: the plaintext handoff without
+  // its release-only guard or behind a guard an || can bypass, the signed archive's upload unguarded, or the D665 sealed
+  // upload put back. The build job must also stop an owner test run before its first upload.
+  const plainGuard = "        if: ${{ !inputs.owner_test }}\n        with:\n          name: modelplan-macos-release-unsigned\n";
+  const signedGuard = "        if: ${{ !inputs.owner_test }}\n        with:\n          name: modelplan-macos-developer-id\n";
+  assert.ok(real.includes(plainGuard) && real.includes(signedGuard));
+  const stopStep = real.match(/\n      - name: Stop an owner test run before any upload \(ruling 1393b\)\n[^]*?\n {10}exit 1\n/)[0];
+  const sealedUpload = "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-sealed\n          path: ${{ runner.temp }}/sealed/ModelPlan-owner-test-unsigned.sealed\n          if-no-files-found: error\n          retention-days: 1\n";
+  const signHead = "\n  sign:\n";
+  const refuse = real.match(/\n      - name: Refuse an owner test run before any code runs \(ruling 1393c\)\n[^]*?\n {10}exit 1\n/)[0];
+  for (const b of [
+    real.replace(signHead, "\n" + sealedUpload + signHead),
+    real.replace(refuse, "\n"),
+    real.replace(refuse, refuse.replace("exit 1", "exit 0")),
+    real.replace(refuse, refuse.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test && inputs.updater }}")),
+    real.replace(refuse, refuse.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test || inputs.updater }}")),
+    real.replace(refuse, refuse.replace("        run: |", "        continue-on-error: true\n        run: |")),
+    real.replace(refuse, refuse.replace("owner-test runs are disabled", "owner-test runs are fine")),
+    // not first: moved behind the checkout, or behind the version step
+    real.replace(refuse, "\n").replace("\n      - name: Check the version, channel", refuse + "\n      - name: Check the version, channel"),
+    real.replace(refuse, "\n").replace(stopStep, "\n" + refuse.slice(1) + stopStep.slice(1)),
+  ]) { assert.notEqual(b, real); assert.ok(has(b, /owner test run|ruling 1393/), b.length); }
+  for (const b of [real.replace(refuse, "\n"), real.replace(refuse, refuse.replace("exit 1", "exit 0")), real.replace(refuse, "\n").replace("\n      - name: Check the version, channel", refuse + "\n      - name: Check the version, channel")]) assert.ok(has(b, /very first step/));
+  // Ruling 1393c: the refusal is the first step of the first job, before checkout, setup and any build step.
+  assert.match(real, /\njobs:\n\n?  build:\n[^]*?\n    steps:\n      - name: Refuse an owner test run before any code runs \(ruling 1393c\)\n(?: {8}#[^\n]*\n)*        if: \$\{\{ inputs\.owner_test \}\}\n        run: \|\n          echo "::error::owner-test runs are disabled until the dependency-free sealing follow-up"\n          exit 1\n      - uses: actions\/checkout@/);
+  for (const b of [
+    real.replace(plainGuard, plainGuard.replace("        if: ${{ !inputs.owner_test }}\n", "")),
+    real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_test || inputs.updater")),
+    real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "inputs.owner_test")),
+    real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_tests")),
+    real.replace(signedGuard, signedGuard.replace("        if: ${{ !inputs.owner_test }}\n", "")),
+  ]) { assert.notEqual(b, real); assert.ok(has(b, /during an owner test run/), b.length); }
+  // A guard written as a longer conjunction still counts as release-only.
+  assert.ok(!has(real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_test && inputs.updater")), /during an owner test run/));
+  // (3) An owner test receipt cannot reach the feed job: it must not run for owner_test, and it may download only
+  // artifacts that exist only when owner_test is off.
+  const feedIf = "&& inputs.updater && !inputs.owner_test }}\n";
+  assert.ok(real.includes(feedIf));
+  for (const b of [
+    real.replace(feedIf, "&& inputs.updater }}\n"),
+    real.replace(feedIf, "&& (inputs.updater || !inputs.owner_test) }}\n"),
+    real.replace("          name: modelplan-macos-developer-id\n          path: ${{ runner.temp }}/signed-artifact\n", "          name: modelplan-macos-owner-test-sealed\n          path: ${{ runner.temp }}/signed-artifact\n"),
+    real.replace(signedGuard, signedGuard.replace("        if: ${{ !inputs.owner_test }}\n", "        if: ${{ always() }}\n")),
+  ]) { assert.notEqual(b, real); assert.ok(has(b, /feed job|during an owner test run/), b.length); }
 });

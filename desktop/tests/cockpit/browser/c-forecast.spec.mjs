@@ -34,14 +34,14 @@ test('D38 a forecast run-out lights the amber lamp and the shared run-out senten
  await expect(page.getByText(`${row.name.en} ${w.label.en} 60% · est. out in 40m · resets in 5h00`)).toBeVisible();
 });
 
-// D519: in the alert list only the run-out segment is red text (#ff5f5f); the reset segment is neutral; the lamp stays amber.
-test('D519 the alert list paints the run-out segment #ff5f5f, the reset segment neutral, and the lamp stays amber',async({page})=>{
+// D519, re-graded by D667: in the alert list only the run-out segment has a colour, amber; the reset segment is neutral.
+test('D667 the alert list paints the run-out segment amber, the reset segment neutral, and the lamp stays amber',async({page})=>{
  const {data}=fixture();
  await open(page,data);
  await expect(lamp(page)).toHaveClass(/\bamber\b/);
  await lamp(page).click();
  const out=page.locator('.mfd-alerts .al-out').first(),reset=page.locator('.mfd-alerts .al-reset').first();
- await expect(out).toHaveText('est. out in 40m');await expect(out).toHaveCSS('color','rgb(255, 95, 95)');
+ await expect(out).toHaveText('est. out in 40m');await expect(out).toHaveCSS('color','rgb(234, 193, 123)');
  await expect(reset).toHaveText('resets in 5h00');
  const [muted,ink]=await reset.evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-muted)';e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;});
  expect(muted,'the reset segment stays neutral').toBe(ink);
@@ -60,9 +60,9 @@ test('D38 the engine cell and the Subscription page name the run-out',async({pag
  await open(page,fixture().data);
  // D474: line 2 of the cell carries the estimate (wide "est. out in 40m", narrow "out 40m").
  await expect(page.locator('.qcell .ql2').filter({hasText:/^(est\. out in |out )40m$/}).first()).toBeVisible();
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  await page.getByRole('button',{name:'Plans',exact:true}).click();
- await expect(page.locator('.sp-w em.crit').first()).toHaveText('est. out in 40m');
+ await expect(page.locator('.sp-w em.warn').first()).toHaveText('est. out in 40m');// D667: amber
 });
 
 for(const [name,forecast] of [['no run-out in the forecast',{runsOutAt:null,basis:'none',pace:'on_track'}],['a run-out already passed',{runsOutAt:iso(-1)}],['a run-out after the reset',{runsOutAt:iso(301)}]])
@@ -78,10 +78,10 @@ test('D38 an older engine without forecasts creates no amber',async({page})=>{
  await expect(lamp(page)).not.toHaveClass(/\bamber\b/);
 });
 
-test('D38 at or below the red line the window is red, not amber',async({page})=>{
+test('D667 at or below the red line the lamp is still the amber lamp; the cell that runs out is the red one',async({page})=>{
  const {data,w}=fixture();w.remainingPercent=20;
  await open(page,data);
- await expect(lamp(page)).toHaveClass(/\bred\b/);await expect(lamp(page)).not.toHaveClass(/\bamber\b/);
+ await expect(lamp(page)).toHaveClass(/\bamber\b/);await expect(lamp(page)).not.toHaveClass(/\bred\b/);await expect(page.locator('.qcell.lv-low')).toHaveCount(1);
 });
 
 test('D38 a retained reading never forecasts',async({page})=>{

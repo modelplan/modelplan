@@ -113,6 +113,11 @@ final class BundleScheme: NSObject, WKURLSchemeHandler {
   func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 }
 
+@MainActor private final class PortholeMessageProxy: NSObject, WKScriptMessageHandler {
+  weak var owner: CockpitWindowController?
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { owner?.receivePorthole(message) }
+}
+
 @MainActor private final class MessageProxy: NSObject, WKScriptMessageHandler {
   weak var owner: CockpitWindowController?
   func userContentController(
@@ -175,7 +180,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private let anchor: () -> CGRect?
   private let statusScreen: () -> CGRect?
   /// Build 14c (G3-79): the screen point an open came from (the widget's ignition click). Only a detached open uses it;
-  /// an attached cockpit always belongs to the menu bar icon's display (G3-128).
+  /// an attached cockpit goes to `statusScreen`, the app's target display (D627).
   private let openPoint: () -> CGPoint?
   /// The displays placement and drags use; tests replace it with a fixed arrangement.
   var screens: @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }
@@ -253,6 +258,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// The app's own right-click menu for the page. Nil shows nothing; WebKit's menu never appears.
   public var contextMenuProvider: (() -> NSMenu?)?
   private let proxy = MessageProxy()
+  /// D644: the live porthole under the page (official edition with Metal; nil until built and after discard).
+  private var porthole: PortholeLiveHost?
+  private let portholeProxy = PortholeMessageProxy()
   private var observers: [NSObjectProtocol] = []
   private var freshnessObservers: [(NotificationCenter, NSObjectProtocol)] = []
   /// Spec item 2: the app's one wake/unlock/clock/display source; nil keeps this page's own observers.
@@ -784,6 +792,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       if let web, web.superview == nil, let root = panel.contentView, let dragRegion {
         root.addSubview(web, positioned: .below, relativeTo: dragRegion)
       }
+      pullBackMostlyOffScreenOrigin()
       applyLayout()
       publishPluginState()
       installOutsideMonitors()
@@ -931,6 +940,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     config.setURLSchemeHandler(scheme, forURLScheme: "modelplan-cockpit")
     proxy.owner = self
     config.userContentController.add(proxy, name: "cockpit")
+    // D644: the porthole's own channel carries only public scene data (porthole-live.ts); it never reaches the bridge.
+    let bundle = self.bundle
+    let portholeHost = PortholeLiveHost(
+      fleet: { try? bundle.resource(path: "runtime/porthole-3d/porthole-fleet.bin") },
+      atlas: { try? bundle.resource(path: "assets/art/rockets/\($0.atlas)-256.webp") },
+      backplate: { try? bundle.resource(path: $0) })
+    porthole?.discard(); porthole = portholeHost
+    portholeProxy.owner = self
+    config.userContentController.add(portholeProxy, name: "porthole")
     #if MODELPLAN_TEST_ONLY_SPI
       configureVerification?(config)
     #endif
@@ -969,12 +987,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     panel.delegate = self
     // D510: Minimize / Command-M is the close control's gesture, never a miniaturize.
     panel.onHideRequest = { [weak self] in self?.requestClose() }
+    panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
     let root = NSView(frame: .zero)
     root.addSubview(view)
     let drag = CockpitTitleDrag(frame: .zero)
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
     root.addSubview(drag); dragRegion = drag
+    portholeHost.attach(web: view, root: root)
     panel.contentView = root
     self.window = panel
     web = view
@@ -1268,6 +1288,17 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if let reason = pending.tick, !ending { sendFreshnessTick(reason) }
     if pending.display, !ending { onReady?() }
   }
+  fileprivate func receivePorthole(_ message: WKScriptMessage) {
+    guard message.webView === web, message.frameInfo.isMainFrame,
+      message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
+      message.frameInfo.securityOrigin.host == "bundle", message.frameInfo.securityOrigin.port == 0,
+      message.frameInfo.request.url == pageURL, web?.url == pageURL, let raw = message.body as? String else { return }
+    porthole?.receive(raw)
+  }
+  #if MODELPLAN_TEST_ONLY_SPI
+  /// Design 5.2 test hooks: the porthole's policy and GPU state.
+  var verificationPorthole: PortholeLiveHost? { porthole }
+  #endif
   fileprivate func receive(_ message: WKScriptMessage) {
     guard message.webView === web, message.frameInfo.isMainFrame,
       message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
@@ -1308,6 +1339,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         }
         waiter?.resume()
       case .action(let intent):
+        // D644 / design 3.7: the porthole pauses while the Model Map is open; fieldClosed() resumes it.
+        if case .openField = intent { porthole?.setFieldOpen(true) } else if case .openFieldAt = intent { porthole?.setFieldOpen(true) }
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
@@ -1518,6 +1551,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // accrues nothing; shown again, it gets a fresh grace period and its bootstrap is monitored again. Everything
     // that delivers to the page stays behind the query-ticket guard below.
     let visible = value.visible && !value.occluded
+    porthole?.setVisible(visible && shown)
     // Withdraw the actual surface at once, even if WebKit has yet to
     // acknowledge the message that stops its page's motion.
     if shown { web?.isHidden = !visible || bridge.queryTicket == nil }
@@ -1819,6 +1853,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// the page's HUD, faders and porthole. Presentation only: a page that cannot show it keeps working.
   /// Owner 11-19 (#1062): tells the page the enlarged field closed, so a click bouncing off the close does not reopen it.
   public func fieldClosed() {
+    porthole?.setFieldOpen(false)
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.fieldClosed() else { return }
     send(raw, onRejected: { true })
   }
@@ -1933,14 +1968,24 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var arrangement: String {
     screens().map { NSStringFromRect($0.frame) }.sorted().joined(separator: ";")
   }
+  /// D635: a reopen pulls a mostly off-screen detached window back (centred on the display that holds most of it). A drag
+  /// may leave a window half out; only the next open corrects it.
+  func pullBackMostlyOffScreenOrigin() {
+    guard shellSession.detached, let origin = shellSession.origin(for: arrangement),
+          let fit = layout ?? placement()?.fit,
+          let pulled = CockpitScreenSelection.reopenOrigin(origin: origin, size: fit.frame.size, screens: screens(), handle: fit.scaledTitleDragFrame)
+    else { return }
+    shellSession.remember(pulled, arrangement: arrangement)
+  }
   /// Where a detached cockpit was: the origin remembered for this arrangement, else the laid-out window's own.
   private var detachedOrigin: CGPoint? {
     if let remembered = shellSession.origin(for: arrangement) { return remembered }
     guard let window, !window.frame.isEmpty else { return nil }
     return window.frame.origin
   }
-  /// The usable frame and icon rect the layout is fitted to. G3-128 (owner, build 15): attached (an open, the rack, the
-  /// catch zone and a put back) it is always the menu bar icon's display, whatever opened it. Build 14c (G3-79): a
+  /// The usable frame and icon rect the layout is fitted to. D627 (owner 12-08, supersedes G3-128): attached (an open,
+  /// the rack, the catch zone and a put back) it is the app's target display (`statusScreen`: the clicked icon's
+  /// display, else the widget's), under the icon there, else from that menu bar's right edge (D378). Build 14c (G3-79): a
   /// detached cockpit stays on the display its remembered origin is on while that is still a display; otherwise a
   /// detached open goes to the display the user clicked on (the widget's), and only without a click to the icon's
   /// display. The icon rect is the real icon only on its own display; elsewhere the cockpit opens at that display's
@@ -1956,22 +2001,24 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       // here, so before the first layout (a detached reopen with a remembered origin) that pair recursed until
       // the stack overflowed and the test process died with signal 11.
       if let layout {
-        remembered = CockpitScreenSelection.replayFrame(origin: origin, size: layout.frame.size, screens: displays, bottomOverhang: layout.hullBottomInset)
+        remembered = CockpitScreenSelection.replayFrame(origin: origin, size: layout.frame.size, screens: displays, bottomOverhang: layout.hullBottomInset, handle: layout.scaledTitleDragFrame)
           .flatMap { CockpitScreenSelection.overlapping($0, in: displays) }
       } else {
         remembered = coldReplayScreen(origin: origin, displays: displays, requested: requested)
       }
     }
-    // G3-128: attached, the status item's display; the click point (the widget's ignition, possibly on another display
-    // and kept from an earlier open) only places a detached open.
+    // D627: attached, the app's target display; the click point only places a detached open.
     let asked = shellSession.detached
       ? CockpitScreenSelection.openScreen(point: openPoint(), anchor: requested, screens: displays)
-      : CockpitScreenSelection.attachedScreen(anchor: requested, statusScreen: requested == nil ? statusScreen() : nil, screens: displays)
+      : CockpitScreenSelection.attachedScreen(target: statusScreen(), anchor: requested, screens: displays)
     guard let screen = remembered ?? asked else { return nil }
     // D378: no visible status item (the app's anchor is nil when it is hidden, not visible, occluded or off every
-    // screen): the menu bar's edge right of the notch. An icon on another display: that display's top right (G3-46).
+    // screen): the menu bar's edge right of the notch. An icon on another display: attached (D627), that display's
+    // menu bar edge with the launch tower; detached, its top right (G3-46).
     guard let requested else { return (screen.visibleFrame, CockpitShellLayout.menuBarEdgeAnchor(screen: screen)) }
-    let icon = screen.frame.intersects(requested) ? requested : CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame)
+    let elsewhere = shellSession.detached
+      ? CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame) : CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
+    let icon = screen.frame.intersects(requested) ? requested : elsewhere
     return (screen.visibleFrame, icon)
   }
   /// D500/D204 (macrev2-1349-1): before the first layout the window's size is not known, and it depends on the display it
@@ -1984,7 +2031,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         ?? CockpitShellLayout.menuBarEdgeAnchor(screen: display)
       guard let fit = CockpitShellLayout.fit(usable: display.visibleFrame, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size,
                                              screenWidth: display.frame.width, basis: sizeBasis()),
-            let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, bottomOverhang: fit.hullBottomInset),
+            let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame),
             let landed = CockpitScreenSelection.overlapping(replayed, in: displays), landed.frame == display.frame else { continue }
       return display
     }
@@ -2008,9 +2055,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   func rackIcon() -> CGRect? {
     guard let (_, usable, icon) = attachedFit(), icon.width > 0, icon.height > 0,
           [icon.minX, icon.minY, icon.width, icon.height].allSatisfy(\.isFinite) else { return nil }
-    if let requested = anchor() {
-      return icon == requested ? icon : nil
-    }
+    if let requested = anchor(), icon == requested { return icon }
     guard let screen = screens().first(where: { $0.visibleFrame == usable }),
           icon == CockpitShellLayout.menuBarEdgeAnchor(screen: screen) else { return nil }
     return icon
@@ -2030,7 +2075,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// The fit and the window frame an open or a relayout uses. Build 14c (G3-79): a detached cockpit's remembered
   /// origin is replayed only while it is still on some display; otherwise the cockpit takes its attached place on
-  /// the display `environment()` chose (attached: the icon's, G3-128; detached: the click's).
+  /// the display `environment()` chose (attached: the app's target, D627; detached: the click's).
   func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size, screenWidth: screenWidth(usable),
@@ -2039,7 +2084,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #if MODELPLAN_TEST_ONLY_SPI
     if verificationPlacement != nil { return (fit, fit.clamping(origin: detachedOrigin ?? fit.frame.origin, usable: usable)) }
     #endif
-    let replayed = detachedOrigin.flatMap { CockpitScreenSelection.replayFrame(origin: $0, size: fit.frame.size, screens: screens(), bottomOverhang: fit.hullBottomInset) }
+    let replayed = detachedOrigin.flatMap { CockpitScreenSelection.replayFrame(origin: $0, size: fit.frame.size, screens: screens(), bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame) }
     return (fit, replayed ?? fit.frame)
   }
   private func applyLayout(animated: Bool = false, shutter: Bool = false) {
@@ -2054,6 +2099,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     layout = fit
     shutterScale = shutter ? fit.scale : nil
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
+    (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
     appearance = .init(theme: CockpitDayPolicy.resolve(appearance.theme), locale: appearance.locale, profile: fit.profile,
       reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin)
     // G3-108: the web view keeps the open canvas on the window's bottom edge and the page keeps the body at one place on
@@ -2108,6 +2154,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     window.contentView?.setBoundsSize(shutterMoving || pending ? window.frame.size : frame.size)
     web?.frame = fit.webFrame
     web?.pageZoom = fit.scale
+    porthole?.layoutChanged()
     dragRegion?.frame = fit.scaledTitleDragFrame
     publishAppearance()
     if self.motion == nil { refreshRack() }
@@ -2115,6 +2162,41 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// Context menu "Reset position": a dragged-out cockpit goes back under the menu bar icon.
   public func resetPosition() { setAttached(true) }
+  /// D635 (Window menu and the menu bar icon menu): true for the cockpit's own panel, so a Window-menu command knows
+  /// whether the key window is the cockpit.
+  public static func owns(_ window: NSWindow?) -> Bool { window is CockpitPanel }
+  /// D635: centres the cockpit on `displayFrame`'s display (the display it is on when nil, else the first). Detached it
+  /// moves in place; attached it is detached to that spot. The frame never changes size and keeps its strip reachable.
+  public func centerCockpit(onDisplay displayFrame: CGRect? = nil) {
+    guard let window, shown || shellSession.detached, closeTask == nil else { return }
+    finishEntrance()
+    let displays = screens()
+    guard let display = displayFrame.flatMap({ frame in displays.first { $0.frame == frame } })
+            ?? CockpitScreenSelection.overlapping(window.frame, in: displays) ?? displays.first,
+          let handle = layout?.scaledTitleDragFrame ?? placement()?.fit.scaledTitleDragFrame else { return }
+    let frame = CockpitScreenSelection.centered(window.frame.size, in: display.visibleFrame, handle: handle)
+    if shellSession.detached {
+      window.setFrame(frame, display: true)
+      shellSession.remember(frame.origin, arrangement: arrangement)
+      syncPassThrough(); onShellChanged?()
+    } else {
+      keyDetach(window, to: frame)
+    }
+  }
+  /// D635 (找回驾驶舱 / Bring Cockpit Back): the cockpit comes to the front; a detached one that is mostly off-screen is
+  /// centred on the display that holds most of it, and one on no display at all on the first display.
+  public func bringCockpitBack() {
+    guard let window, shown || shellSession.detached, closeTask == nil else { return }
+    if shellSession.detached {
+      let displays = screens()
+      let seen = CockpitScreenSelection.visibleFraction(window.frame, in: displays.map(\.visibleFrame))
+      if seen < CockpitScreenSelection.mostlyOffScreenBelow { centerCockpit(onDisplay: CockpitScreenSelection.overlapping(window.frame, in: displays)?.frame) }
+    }
+    // ghglm-1636-1: the menu is used while another app is frontmost, so the app is activated first (and a minimised or
+    // other-Space window comes in), the one front path every open ends in; ordering the window front alone left it covered.
+    bringToFront(window)
+    lastVisibility = nil; visibilityChanged()
+  }
   /// Context menu "Help…": shows the page's Option help map (Esc or a click dismisses it). The page shows
   /// it only while it is the key window, so a cockpit that is not key is made key first and the page is
   /// given a moment to learn it.
@@ -2162,11 +2244,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     finishEntrance()
     if !attached { keyDetach(window) } else { keyPutBack(window) }
   }
-  private func keyDetach(_ window: NSWindow) {
+  /// D635: `target` (Center, Move to display from the attached cockpit) detaches straight to that frame, without the flight.
+  private func keyDetach(_ window: NSWindow, to target: CGRect? = nil) {
     let home = window.frame
     let visible = attachedFit()?.usable ?? window.screen?.visibleFrame ?? home
     // D444: the detached cockpit keeps the attached layout; only its place changes.
     let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.flameOnlyInset ?? 0)
+    let landing = target ?? plan.frame
     #if MODELPLAN_TEST_ONLY_SPI
     verificationLanding?(plan)
     #endif
@@ -2177,12 +2261,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let wasActive = applicationIsActive, wasRegular = applicationIsRegular
     shellSession.detached = true
     onPresenceChanged?(true)
-    shellSession.remember(plan.frame.origin, arrangement: arrangement)
+    shellSession.remember(landing.origin, arrangement: arrangement)
     updateAppearance(appearance)
     presentDetached(wasActive: wasActive, wasRegular: wasRegular)
-    guard !appearance.reduceMotion else {
+    guard !appearance.reduceMotion || target != nil else {
       releaseClampNow()
-      window.setFrame(plan.frame, display: true)
+      window.setFrame(landing, display: true)
       rackExtension = 0; rackTarget = 0; refreshRack()
       syncPassThrough()
       onShellChanged?(); return
@@ -2196,10 +2280,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       self.retractRack()
       self.runMotion(CockpitLaunchRackTiming.keyDetachBurn, step: { [weak self] t in
         let e = CockpitDockingBoom.easeInOut(t)
-        self?.window?.setFrame(Self.lerp(start, plan.frame, e), display: true)
+        self?.window?.setFrame(Self.lerp(start, landing, e), display: true)
       }, done: { [weak self] in
         guard let self else { return }
-        self.window?.setFrame(plan.frame, display: true)
+        self.window?.setFrame(landing, display: true)
         self.ignite(false)
         self.onShellChanged?()
       })
@@ -2337,12 +2421,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       }
       var frames: [String: CGRect] = [:]
       for (key, a) in raw where a.count == 4 && a.allSatisfy(\.isFinite) && a[2] > 0 && a[3] > 0 {
-        // Same page-to-screen path as the detach / put-back key: page units, bottom-origin, porthole band cropped.
+        // Page units, bottom-origin; the web view stands on the window's bottom edge, so windowRect is already the window's
+        // local rect. The detach key's lift by the cropped porthole band keeps that one key at the top edge; applying it to
+        // a measured element put every ring that band too low (b11-owner-1).
         let page = CGRect(x: a[0], y: layout.pageSize.height - a[1] - a[3], width: a[2], height: a[3])
-        let local = layout.windowRect(page: page).offsetBy(dx: 0, dy: -layout.portholeHeight)
+        let local = layout.windowRect(page: page)
         let frame = window.convertToScreen(content.convert(local, to: nil))
         if !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0 { frames[key] = frame }
       }
+      frames["window"] = window.frame   // the tour's fallback when a ring's own control is not on screen
       self.tourAnchorFrames = frames
     }
   }
@@ -2445,16 +2532,18 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// G3-159: the transparent reserve under the hull for the current layout (the placement's fit before the first layout).
   private var hullBottomInset: CGFloat { layout?.hullBottomInset ?? placement()?.fit.hullBottomInset ?? 0 }
+  /// D635: the title strip in window points; a drag holds only this on a display, the rest of the window may hang off the edges.
+  private var titleHandle: CGRect? { layout?.scaledTitleDragFrame ?? placement()?.fit.scaledTitleDragFrame }
   /// A drag's frame: on the display under the pointer (the test placement's usable frame under the SPI seam).
   func dragFrame(start: CGRect, from: CGPoint, to point: CGPoint) -> CGRect {
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationPlacement {
       return CockpitScreenSelection.dragFrame(start: start, from: from, to: point, screens: [], fallback: verificationPlacement.usable,
-                                                bottomOverhang: hullBottomInset)
+                                                bottomOverhang: hullBottomInset, handle: titleHandle)
     }
     #endif
     return CockpitScreenSelection.dragFrame(start: start, from: from, to: point, screens: screens(), fallback: environment()?.0,
-                                            bottomOverhang: hullBottomInset)
+                                            bottomOverhang: hullBottomInset, handle: titleHandle)
   }
   private func cancelDrag() {
     dragRegion?.resetDragState()
@@ -2925,6 +3014,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   public func discard() {
     guard !ending else { return }
+    porthole?.discard(); porthole = nil
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelSystemSignals?(); cancelSystemSignals = nil
@@ -3004,7 +3094,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// G3-159: the transparent reserve under the hull; AppKit's constraint judges the window without it, so the hull
   /// (not the flame margin) is what reaches the screen's bottom edge.
   var bottomOverhang: CGFloat = 0
+  /// D635: the title strip in window points. While it is reachable on some display the panel keeps its frame as it is, so
+  /// a detached cockpit can hang partly off an edge like a normal window; otherwise the constraint below applies.
+  var reachHandle: CGRect?
+  /// D635: true only while the cockpit is detached; the attached cockpit keeps the constraint it always had.
+  var reachApplies: () -> Bool = { false }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+    if reachApplies(), let reachHandle, CockpitScreenSelection.reachable(frameRect, handle: reachHandle, in: NSScreen.screens.map(\.visibleFrame)) { return frameRect }
     var judged = frameRect
     if pendingTopDrop > 0, frameRect.height > pendingTopDrop { judged.size.height -= pendingTopDrop }
     let drop = max(0, bottomOverhang)

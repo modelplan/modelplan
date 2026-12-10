@@ -13,7 +13,8 @@ import (
 // client-v1.6 adds public API list prices (USD per 1M tokens), a daily usage-rank trend, small
 // and pending-evaluation model rows, and a fast-tier API price multiplier. This file validates
 // those fields with the same rules and codes as reader/public-reader.mjs; keep the two in
-// lockstep. Readers only validate: a model's longContext rates apply per request when that
+// lockstep. The one exception is models[].pricesByProvider, which the CLI ignores like any unknown
+// model field (no consumer reads it yet). Readers only validate: a model's longContext rates apply per request when that
 // request's input tokens exceed aboveInputTokens, and choosing them belongs to the cost code.
 
 const (

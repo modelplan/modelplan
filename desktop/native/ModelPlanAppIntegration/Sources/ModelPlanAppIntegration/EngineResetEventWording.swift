@@ -22,8 +22,8 @@ public struct EngineResetEventWording: Sendable {
             return english ? "Confirmation received " + time(at, now: now) : time(at, now: now) + " 收到确认"
         }
         guard let from = event.scheduledFrom, let through = event.scheduledThrough else {
-            return event.isResetCredit ? (english ? "Banked resets announced" : "已公告额外重置")
-                                       : (english ? "Public reset announced" : "已公告公开重置")
+            // 12-03 design: no schedule at all says "time to be set"; the line's label already names the kind.
+            return english ? "Time to be set" : "时间待定"
         }
         if now >= through { return english ? "Awaiting confirmation" : "等待确认" }
         switch event.schedulePrecision ?? "" {
@@ -49,16 +49,48 @@ public struct EngineResetEventWording: Sendable {
         return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 reset, now in Reserve" : at + " 发放，你多了 1 次重置，已在储备里"
     }
 
+    /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.
+    public func bankedUnverifiedDetail() -> String {
+        english ? "Confirmed publicly · this Mac has not read the new count yet" : "官方已确认 · 本机尚未读到新增次数"
+    }
+
     /// b8-owner-73: the card's second line, said once. An announcement counts down to its deadline; a confirmation says what
     /// this Mac's own reading shows, because the public message alone does not prove the account changed (a banked reset says
     /// where it went, see `bankedConfirmedDetail`).
     public func detail(_ event: EngineResetEvent, rose: Bool, now: Date) -> String {
+        if event.status == "confirmed", event.isResetCredit { return bankedConfirmedDetail(event, now: now) }
+        return detail(event, reading: rose ? .observed : .notSeen, now: now)
+    }
+
+    /// What this Mac's own reading says about a confirmed message (12-03 design, LIFECYCLE.md). A second Mac or an app opened
+    /// after the confirmation lands on the current state from the published event, the clock and this reading alone.
+    public enum Reading: Sendable, Equatable {
+        /// The reading is current and shows no change yet.
+        case notSeen
+        /// The reading is current and shows the change (a new weekly period, a larger reserve count).
+        case observed
+        /// The reading is out of date, so a change cannot be told either way.
+        case stale
+        /// The account cannot be read now.
+        case unreadable
+    }
+
+    public func detail(_ event: EngineResetEvent, reading: Reading, now: Date) -> String {
         if event.status == "confirmed" {
-            if event.isResetCredit { return bankedConfirmedDetail(event, now: now) }
-            if rose { return english ? "This Mac now reads the new weekly period" : "本机已读到新的每周周期" }
-            return english ? "This Mac's weekly limit has not shown a reset yet" : "本机每周额度尚未见重置"
+            switch reading {
+            case .unreadable: return english ? "This Mac cannot read the account; the change is to be checked" : "本机读不到，账户变化待核对"
+            case .stale: return english ? "This Mac's reading is out of date; the change is to be checked" : "本机读数过期，变化待核对"
+            case .observed:
+                if event.isResetCredit { return bankedConfirmedDetail(event, now: now) }
+                return english ? "This Mac now reads the new weekly period" : "本机已读到新的每周周期"
+            case .notSeen:
+                if event.isResetCredit { return bankedUnverifiedDetail() }
+                return english ? "This Mac's weekly limit has not shown a reset yet" : "本机每周额度尚未见重置"
+            }
         }
-        guard let through = event.scheduledThrough, through > now else { return "" }
+        guard let through = event.scheduledThrough else { return "" }
+        // The elapsed deadline, without a countdown: the card now awaits the confirmation.
+        if through <= now { return english ? "Deadline " + pastTime(through, now: now).replacingOccurrences(of: "Today ", with: "today ") + " passed" : pastTime(through, now: now) + " 已到截止时间" }
         let left = countdown(through.timeIntervalSince(now))
         return english ? left + " to the deadline" : "距截止 " + left
     }

@@ -38,7 +38,7 @@ const snap=page=>page.evaluate(()=>{
  };});
 const hud=page=>page.locator('.hud .hp').first();
 const tab=page=>page.locator('[data-mfd="page:tune"]');
-const choice=(page,v)=>page.locator(`.mfd-ok [data-opt="models"] [data-choice="${v}"]`).click();
+const choice=(page,v)=>page.locator(`.mfd-page .md-seg [data-mfd="mview:${v}"]`/* D667: the page's own 列表 | 图 (the bar no longer repeats it) */).click();
 test('D400 a HUD click selects the model and keeps the list/chart choice the user last used',async({page})=>{
  await open(page);
  await hud(page).click();let s=await snap(page);
@@ -71,7 +71,7 @@ test('D400 both entries give the same page state and the same return behaviour',
 const key=(page,id)=>page.locator(`.eng-keys .pl-key[data-plugin="${id}"]`);
 test('D401 selecting a plugin deselects the subscription: only the plugin key is lit',async({page})=>{
  await open(page);
- await page.keyboard.press('1');let s=await snap(page);expect(s.subs.length).toBe(1);const sub=s.subs[0];
+ await page.keyboard.press('Alt+1');let s=await snap(page);expect(s.subs.length).toBe(1);const sub=s.subs[0];
  for(const id of ['resources']){
   await key(page,id).click();s=await snap(page);
   expect(s.subs,`${id}: no subscription lit`).toEqual([]);expect(s.all,`${id}: All not lit`).toEqual([]);expect(s.plugins).toEqual([id]);expect(s.pageKeys).toEqual([]);
@@ -81,7 +81,7 @@ test('D401 selecting a plugin deselects the subscription: only the plugin key is
 });
 test('D401 the overview, the switch and the same key all restore the previous selection',async({page})=>{
  await open(page);
- await page.keyboard.press('1');const sub=(await snap(page)).subs[0];
+ await page.keyboard.press('Alt+1');const sub=(await snap(page)).subs[0];
  await key(page,'resources').click();await page.getByRole('tab',{name:'Overview'}).click();expect((await snap(page)).subs).toEqual([sub]);
  await key(page,'resources').click();await key(page,'resources').click();expect((await snap(page)).subs).toEqual([sub]);
  await key(page,'resources').click();const s=await snap(page);expect(s.plugins).toEqual(['resources']);expect(s.subs).toEqual([]);

@@ -365,6 +365,7 @@ var lcGaps = []struct{ tool, shape, why string }{
 	{"claude", "saved login in the macOS Keychain only", "needs the Keychain; Linux CI cannot run it"},
 	{"gemini", "token refresh scope (D232)", "no lifecycle fixture for the refresh-token exchange"},
 	{"kimi", "API key (KIMI_API_KEY)", "no lifecycle fixture"},
+	{"deepseek", "API key (DEEPSEEK_API_KEY), balance only", "the harness asserts quota windows; a prepaid balance has none"},
 	{"zai", "ZCode sign-in, BigModel (China) family", "no lifecycle fixture"},
 	{"zai", "manual key pasted in Settings", "no lifecycle fixture"},
 	{"antigravity", "hub descriptor (2.34), weekly-only quota summary", "fixture arrives with #1348"},

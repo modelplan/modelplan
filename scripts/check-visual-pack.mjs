@@ -48,6 +48,10 @@ function expectedFiles(porthole) {
   for (const sprite of fieldFlatSprites) for (const scale of [2, 3]) {
     files.set(`field-scene/rockets/flat/${sprite}@${scale}x.webp`, { kind: 'field-rocket-sprite', scale });
   }
+  // D644: the live 3D porthole's baked fleet geometry, its manifest and notice (official edition only).
+  files.set('porthole-3d/README.md', { kind: 'notice' });
+  files.set('porthole-3d/manifest.json', { kind: 'porthole-3d-manifest' });
+  files.set('porthole-3d/porthole-fleet.bin', { kind: 'porthole-3d-geometry' });
   if (porthole) for (const f of porthole.descriptors) {
     const meta = { kind: f.kind };
     for (const k of ['theme', 'scale']) if (Object.hasOwn(f, k)) meta[k] = f[k];
@@ -63,7 +67,7 @@ function walk(directory, relative = '') {
     const path = join(directory, item), stat = lstatSync(path);
     assert.ok(!stat.isSymbolicLink(), `symlink in runtime pack: ${name}`);
     if (stat.isDirectory()) {
-      assert.ok(['ignition-a5', 'canopy-c01', 'field-scene', 'field-scene/rockets', 'field-scene/rockets/flat', 'porthole-stills', 'porthole-stills/assets', 'porthole-stills/assets/projected'].includes(name), 'directory outside manifest');
+      assert.ok(['ignition-a5', 'canopy-c01', 'field-scene', 'field-scene/rockets', 'field-scene/rockets/flat', 'porthole-3d', 'porthole-stills', 'porthole-stills/assets', 'porthole-stills/assets/projected'].includes(name), 'directory outside manifest');
       files.push(...walk(path, name));
     }
     else {
@@ -106,7 +110,13 @@ export function verifyVisualPack(root = fileURLToPath(new URL('..', import.meta.
     assert.equal(bytes.length, entry.bytes, 'file size mismatch');
     assert.equal(sha256(bytes), entry.sha256, 'file hash mismatch');
     assert.ok(!privateText.test(bytes.toString('utf8')), 'private string in runtime file');
-    if (entry.size === null) {
+    if (entry.kind === 'porthole-3d-geometry') {
+      assert.equal(entry.size, null, 'geometry dimensions');
+      assert.equal(bytes.subarray(0, 8).toString('ascii'), 'MPPF0001', 'porthole-3d magic');
+      assert.equal(bytes.readUInt32LE(8), 8, 'porthole-3d vehicle count');
+      assert.ok(bytes.length <= 600 * 1024, 'porthole-3d geometry too large');
+      pngs[prefix + entry.file] = entry.sha256;
+    } else if (entry.size === null) {
       assert.equal(entry.size, null, 'notice dimensions');
       assert.ok(bytes.toString().includes('SPDX-License-Identifier') && bytes.toString().includes(license), 'notice licence');
       if (entry.kind === 'notice') assert.match(bytes.toString(), /ModelPlan.*trademark/i);

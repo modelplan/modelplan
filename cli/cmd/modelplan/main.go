@@ -82,6 +82,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        environment variable (zai: Z_AI_API_KEY, opencodego:
                                        OPENCODE_API_KEY; cursor: read-only editor sign-in; kimi: KIMI_CODE_API_KEY, --region china|international;
                                        minimax: MINIMAX_CODING_API_KEY, --region international|china;
+                                       deepseek: DEEPSEEK_API_KEY (API balance);
                                        kiro asks kiro-cli); the key is never
                                        stored. Providers without one stay on CodexBar
   modelplan codexbar [status|enable <provider…>|disable [provider…]|fetch|refresh]

@@ -49,7 +49,7 @@ const qscope = (steps = []) => job("queue-scope", "success", LINUX, "completed",
 // The scope outputs a workflow's TRAIN_LINUX entries are gated by, all decided true by default.
 const outsOf = (p) => Object.fromEntries(Q.TRAIN_LINUX.filter((e) => e.workflow === p && e.gate !== "always").map((e) => [e.gate.out, true]));
 
-// One queue commit: ci.yml (Linux checks + macOS claude-code-macos + mac-tail waiter), desktop.yml (Linux app/shell + GUI and
+// One queue commit: ci.yml (Linux checks + macOS claude-code-macos + mac-tail waiter), desktop.yml (Linux native-partition/cockpit-pins + GUI and
 // macOS legs + waiters), repo-checks (Linux + notices-macos), u11-native (macOS leg on the owner non-GUI Mac), every other
 // queue workflow green Linux. Overrides replace a job by name.
 function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {}) {
@@ -61,7 +61,7 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
   const linuxOf = (p) => Q.TRAIN_LINUX.filter((e) => e.workflow === p).map((e) => job(e.label, "success", LINUX, "completed", e.gate === "always" ? { steps: decided(outsOf(p)) } : {}));
   const runs = [
     qrun(CI, pick([job("queue-reuse", "success", LINUX, "completed", { steps: decided({ run: true }) }), job("checks"), job("cli"), job("codex"), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
-    qrun(DESKTOP, pick([qscope(desktopSteps), job("app"), job("shell"), job("native-partition"), job("cockpit-pins"), job("gui-scope"), job("gui-defer"),
+    qrun(DESKTOP, pick([qscope(desktopSteps), job("native-partition"), job("cockpit-pins"), job("gui-scope"), job("gui-defer"),
       job("gui-pool"), job("native (macos-latest) / native (macos-latest)", "success", OWNER_GUI),
       job("native-headless (macos-latest) / native-headless (macos-latest)", "success", HOSTED_MAC),
       job("cockpit-spi-tests", "success", { labels: ["macos-15"], runner_group_name: "GitHub Actions" }), job("app-smoke", "success", HOSTED_MAC)], "desktop.yml"), { sha, pr }),
@@ -114,7 +114,7 @@ test("a red macOS-only or GUI-only leg fails the group in legacy mode and passes
 });
 
 test("a red, cancelled, timed-out or unfinished Linux job never passes, in either mode", () => {
-  for (const [name, wf] of [["checks", "ci"], ["cli", "ci"], ["app", "desktop"], ["shell", "desktop"], ["queue-scope", "desktop"], ["queue-scope", "u11-native"]]) {
+  for (const [name, wf] of [["checks", "ci"], ["cli", "ci"], ["native-partition", "desktop"], ["cockpit-pins", "desktop"], ["queue-scope", "desktop"], ["queue-scope", "u11-native"]]) {
     for (const conclusion of ["failure", "cancelled", "timed_out", "action_required"]) {
       for (const r of both(commit({ over: { [name]: () => ({ status: "completed", conclusion }) } }))) assert.equal(r.state, R.FAILURE, `${wf} ${name} ${conclusion}: ${r.why}`);
     }
@@ -199,7 +199,7 @@ test("every earlier member is judged in train mode too: a member's red Linux job
   const mem = (over) => ({ ...commit({ sha: M1, pr: 6, over }), pr: 6, sha: M1 });
   assert.equal(group(head, { members: [mem({ "app-smoke": red })] }).state, R.SUCCESS);
   assert.equal(group(head, { members: [mem({ "app-smoke": red })], mode: "legacy" }).state, R.FAILURE);
-  const bad = group(head, { members: [mem({ shell: red })] });
+  const bad = group(head, { members: [mem({ "native-partition": red })] });
   assert.equal(bad.state, R.FAILURE);
   assert.match(bad.why, /group member #6/);
 });
@@ -225,10 +225,10 @@ test("replay #1376: Linux green, GUI defer failed, a macOS retry queued: legacy 
   // Admission: the same evidence with a pending or failed PR verdict fails.
   assert.equal(group(replay(), { prResult: { state: R.PENDING, why: "no verdict at head", hostedExempt: true } }).state, R.FAILURE);
   // A Linux job still unfinished keeps it pending, and past the running cap it times out.
-  const linuxRunning = commit({ over: { "claude-code-macos": () => ({ status: "queued", conclusion: null }), shell: () => ({ status: "in_progress", conclusion: null, started_at: at(-20) }) } });
+  const linuxRunning = commit({ over: { "claude-code-macos": () => ({ status: "queued", conclusion: null }), "native-partition": () => ({ status: "in_progress", conclusion: null, started_at: at(-20) }) } });
   assert.equal(group(linuxRunning).state, R.PENDING);
-  const linuxStuck = commit({ over: { "claude-code-macos": () => ({ status: "queued", conclusion: null }), shell: () => ({ status: "in_progress", conclusion: null, started_at: at(-200) }) } });
-  assert.match(group(linuxStuck).why, /timed out \(running cap: shell/);
+  const linuxStuck = commit({ over: { "claude-code-macos": () => ({ status: "queued", conclusion: null }), "native-partition": () => ({ status: "in_progress", conclusion: null, started_at: at(-200) }) } });
+  assert.match(group(linuxStuck).why, /timed out \(running cap: native-partition/);
 });
 
 test("train mode keeps the one automatic retry window (WP7) for a Linux failure, and ignores it for a macOS-only failure", () => {
@@ -268,8 +268,8 @@ test("macrevb-1541-1: a train verdict needs every expected Linux job listed, and
     ["ci checks skipped while cli and codex ran (completed run, red macOS leg)", { over: { "claude-code-macos": red, "ci.yml:checks": skip } }, R.FAILURE],
     ["u11-cockpit visual skipped under a recorded visual=false", { over: { "visual": skip, "u11-cockpit.yml:queue-scope": () => ({ steps: decided({ run: true, visual: false }) }) } }, R.SUCCESS],
     ["u11-cockpit visual skipped under a recorded visual=true", { over: { "visual": skip } }, R.FAILURE],
-    ["desktop shell missing beside a queued GUI leg", { drop: ["shell"], over: { "native (macos-latest) / native (macos-latest)": () => ({ status: "queued", conclusion: null }) } }, R.PENDING],
-    ["desktop app skipped while shell ran", { over: { app: skip, "app-smoke": () => ({ status: "queued", conclusion: null }) } }, R.FAILURE],
+    ["desktop native-partition missing beside a queued GUI leg", { drop: ["native-partition"], over: { "native (macos-latest) / native (macos-latest)": () => ({ status: "queued", conclusion: null }) } }, R.PENDING],
+    ["desktop cockpit-pins skipped while native-partition ran", { over: { "cockpit-pins": skip, "app-smoke": () => ({ status: "queued", conclusion: null }) } }, R.FAILURE],
     ["repo-checks checks missing beside notices-macos red", { drop: ["repo-checks.yml:checks"], over: { "notices-macos": red } }, R.PENDING],
   ];
   for (const [label, opts, want] of cases) {

@@ -1906,7 +1906,8 @@
       "desktop/official-visuals/cockpit/hull/assets/grey/title-edge-2x.png": "4cea6a305fd607bd0b4a878fff4a10a7f6a93d5b3551202a97aca5f76de1b8a5",
       "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open.png": "eb15ebdd5ff2699995f0b9884fcef4caf4cfd03b61a253b28e936de9eb18224e",
       "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open@2x.png": "4a0912f8fcb11578b8dda5664802c6df7ffb072ff46e26f908c830566aafb354",
-      "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open-grey@3x.png": "5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4"
+      "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open-grey@3x.png": "5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4",
+      "desktop/official-visuals/runtime/porthole-3d/porthole-fleet.bin": "310ecb5d9642c5d7480d9323cf55b2028ab8a7981db34201ba3399344fe0ddc1"
     },
     "historicalMit": {
       "desktop/official-visuals/HISTORICAL-MIT.txt": "6d98a3aa9160bbfd0ee9420a2cec649267ea4c3513436c32306b922666555abe",

@@ -67,7 +67,7 @@ test('Sol 6.1: High -> trial Med reads -34 % and -7 %, 36 % -> 23 % and 90 % -> 
  expect(geo.h).toBe(14);expect(geo.cur).toEqual([1,5]);expect(geo.trial).toEqual([8,5]);
  // the reading line: the trial, its ability index and its cost per task
  await expect(shown(screen)).toHaveCount(1);
- await expect(shown(screen).locator('.er-id')).toHaveText('Try Med');await expect(shown(screen).locator('.er-a')).toHaveText('39.8');await expect(shown(screen).locator('.er-p')).toHaveText('$0.248');
+ await expect(shown(screen).locator('.er-id')).toHaveText('Try ★Med · Rec');await expect(shown(screen).locator('.er-a')).toHaveText('39.8');await expect(shown(screen).locator('.er-p')).toHaveText('$0.248');
  await expect(screen.locator('.lad.try')).toHaveText('★Med');await expect(screen.locator('.lad.cur')).toHaveText('High');
  await expect(screen.locator('.cmp-status')).toHaveText('Trial · session on High');
  // ONE chart: ability on the left axis from zero, cost per task on the right axis from zero
@@ -95,15 +95,15 @@ test('Sol 6.1: hovering XHigh shows 46.0 and $0.630 while the trial stays Med; l
  await expect(shown(screen).locator('.er-id')).toHaveText('View High');await expect(shown(screen).locator('.er-a')).toHaveText('42.8');await expect(shown(screen).locator('.er-p')).toHaveText('$0.375');
  // looking at the selected effort itself is no temporary view: no dashed indicator, no outline on its key
  await screen.locator('.lad[data-hover="Med"]').hover();
- await expect(screen.locator('svg.cmp-chart .er-hv.hot')).toHaveCount(0);await expect(screen.locator('.lad.hot')).toHaveCount(0);await expect(shown(screen).locator('.er-id')).toHaveText('Try Med');
+ await expect(screen.locator('svg.cmp-chart .er-hv.hot')).toHaveCount(0);await expect(screen.locator('.lad.hot')).toHaveCount(0);await expect(shown(screen).locator('.er-id')).toHaveText('Try ★Med · Rec');
  // leaving the page restores the selected reading
  await page.mouse.move(2,2);
- await expect(shown(screen).locator('.er-id')).toHaveText('Try Med');await expect(shown(screen).locator('.er-a')).toHaveText('39.8');
+ await expect(shown(screen).locator('.er-id')).toHaveText('Try ★Med · Rec');await expect(shown(screen).locator('.er-a')).toHaveText('39.8');
  // keyboard focus on a key is a view, Esc puts the reading back and keeps the trial and the screen
  await screen.locator('.lad[data-hover="XHigh"]').focus();
  await expect(shown(screen).locator('.er-id')).toHaveText('View XHigh');await expect(shown(screen).locator('.er-a')).toHaveText('46.0');
  await page.keyboard.press('Escape');
- await expect(shown(screen).locator('.er-id')).toHaveText('Try Med');await expect(screen).toBeVisible();await expect(screen.locator('.lad.try')).toHaveText('★Med');
+ await expect(shown(screen).locator('.er-id')).toHaveText('Try ★Med · Rec');await expect(screen).toBeVisible();await expect(screen.locator('.lad.try')).toHaveText('★Med');
  // Enter on a focused key tries it (and the key keeps the keyboard focus through the redraw)
  await screen.locator('.lad[data-hover="XHigh"]').focus();await page.keyboard.press('Enter');
  await expect(screen.locator('.lad.try')).toHaveText('XHigh');await expect(screen.locator('.er-d')).toHaveText(['+68%','+7%']);

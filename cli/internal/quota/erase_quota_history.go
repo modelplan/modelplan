@@ -33,15 +33,25 @@ func forgetSavedLoginQuotaHistory(cache string) error {
 	} else if err != nil {
 		return err
 	}
-	for _, f := range []struct{ name, lock, last string }{
-		{"cycles.json", "cycles.lock", "lastAt"},
-		{"pace.json", "pace.lock", "lastObservedAt"},
-	} {
+	return filterQuotaHistoryLedgers(observed, savedLoginHistoryRow)
+}
+
+// quotaHistoryLedgers: the derived quota-history ledgers, their writers' lock files and the key of
+// a row's last reading.
+var quotaHistoryLedgers = []struct{ name, lock, last string }{
+	{"cycles.json", "cycles.lock", "lastAt"},
+	{"pace.json", "pace.lock", "lastObservedAt"},
+}
+
+// filterQuotaHistoryLedgers drops the rows drop selects from both ledgers and their provenance
+// sidecars, each under its writer's lock.
+func filterQuotaHistoryLedgers(observed string, drop func(row map[string]json.RawMessage, lastKey string, feeds []string, malformed bool) bool) error {
+	for _, f := range quotaHistoryLedgers {
 		unlock, err := lockHistoryLedger(filepath.Join(observed, f.lock))
 		if err != nil {
 			return err
 		}
-		err = filterSavedLoginHistory(filepath.Join(observed, f.name), f.last)
+		err = filterQuotaHistoryRows(filepath.Join(observed, f.name), f.last, drop)
 		unlock()
 		if err != nil {
 			return err
@@ -70,25 +80,19 @@ func lockHistoryLedger(path string) (func(), error) {
 	}
 }
 
-// readHistoryLedger reads a ledger for filterQuotaHistoryRows; a test replaces it to make a read
-// fail.
+// readHistoryLedger reads a ledger or its sidecar for filterQuotaHistoryRows; a test replaces it to
+// make a read fail.
 var readHistoryLedger = readBounded
 
-// filterSavedLoginHistory drops the saved-sign-in rows; the read, unreadable and malformed rules are
-// filterQuotaHistoryRows' (erase_claude_quota_history.go).
-func filterSavedLoginHistory(path, lastKey string) error {
-	return filterQuotaHistoryRows(path, func(row map[string]json.RawMessage) bool { return savedLoginHistoryRow(row, lastKey) })
-}
-
-// savedLoginHistoryRow: a Codex row a saved-sign-in reading fed, or one that may have been (written
-// before provenance was kept, last written once the saved-sign-in reader existed).
-func savedLoginHistoryRow(row map[string]json.RawMessage, lastKey string) bool {
+// savedLoginHistoryRow: a Codex row a saved-sign-in reading fed, or one that may have been (no
+// provenance recorded for its last reading, last written once the saved-sign-in reader existed).
+// feeds is the row's provenance as filterQuotaHistoryRows resolved it.
+func savedLoginHistoryRow(row map[string]json.RawMessage, lastKey string, feeds []string, malformed bool) bool {
 	var source string
 	if json.Unmarshal(row["source"], &source) != nil || source != "codex" {
 		return false
 	}
-	var feeds []string
-	if raw := row["feeds"]; raw != nil && string(raw) != "null" && json.Unmarshal(raw, &feeds) != nil {
+	if malformed {
 		return true
 	}
 	untracked := len(feeds) == 0

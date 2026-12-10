@@ -313,6 +313,43 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(result.value.result.data.projection.invalidRowCount, 0)
     }
 
+    /// D544: the Go producer's DeepSeek API account (cli/internal/swiftwire/captures.go apiAccountCapture) decodes with its
+    /// kind and baseline and no window; the reply an older client gets has neither key and decodes as a subscription. An
+    /// unknown future kind never invalidates the row.
+    func testD544APIAccountDecodesAndLegacyReplyIsUnchanged() throws {
+        let api = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-api-account.json"))
+        let row = try XCTUnwrap(api.value.result.data.projection.rows.first { $0.id == "deepseek" })
+        XCTAssertFalse(row.invalid)
+        let account = try XCTUnwrap(row.accounts.first)
+        XCTAssertEqual(account.kind, .api)
+        XCTAssertTrue(account.windows.isEmpty)
+        XCTAssertNil(account.resetCards)
+        XCTAssertEqual(account.credits?.balance, 36)
+        XCTAssertEqual(account.credits?.currency, "CNY")
+        XCTAssertEqual(account.credits?.baseline, 60)
+        XCTAssertNotNil(account.credits?.baselineSince)
+
+        let legacy = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-api-account-legacy.json"))
+        let old = try XCTUnwrap(legacy.value.result.data.projection.rows.first?.accounts.first)
+        XCTAssertNil(old.kind)
+        XCTAssertNil(old.credits?.baseline)
+        XCTAssertEqual(old.credits?.balance, 36)
+
+        var message = try object("rows-api-account.json")
+        var envelope = try XCTUnwrap(message["result"] as? [String: Any])
+        var snapshot = try XCTUnwrap(envelope["data"] as? [String: Any])
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var accounts = try XCTUnwrap(rows[0]["accounts"] as? [[String: Any]])
+        accounts[0]["kind"] = "future_kind"
+        rows[0]["accounts"] = accounts; projection["rows"] = rows; snapshot["projection"] = projection
+        envelope["data"] = snapshot; message["result"] = envelope
+        let future = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: encoded(message))
+        let futureRow = try XCTUnwrap(future.value.result.data.projection.rows.first)
+        XCTAssertFalse(futureRow.invalid)
+        XCTAssertEqual(futureRow.accounts.first?.kind, .unknown("future_kind"))
+    }
+
     func testSemanticRowFailureKeepsHealthyRowsAndExposesSafePlaceholder() throws {
         for mutation in ["denied", "unset", "cleanup", "unknown-consent", "unknown-kind", "bad-account-reference"] {
             var message = try object("retired-with-account.json")

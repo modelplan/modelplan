@@ -69,7 +69,8 @@ test('audit F 2 (CKP-MFD-19): the comparison measures against the session effort
  await expect(current).toHaveCount(0);
  await expect(chart.locator('.pc-cur-line')).toHaveCount(0);
  await expect(screen(page).locator('.er-now.ref')).toHaveCount(1);
- await expect(nums('current')).toHaveCount(0);
+ // b10-owner-166: the baseline stays as the gold ★ reference, no current column or line is drawn
+ await expect(nums('current')).toHaveCount(2);await expect(bars.locator('.ev-cur.ref')).toHaveCount(2);
 });
 
 test('audit F 5 (CKP-MFD-22): the comparison website link names the published model',async({page})=>{
@@ -86,8 +87,8 @@ test('audit F 7 (CKP-FAD-17): an empty slot never keeps a trial\'s ghost cap',as
  // the trial renders asynchronously on a loaded runner: wait for the ghost cap before switching banks
  await expect(ghost).toBeVisible();
  await expect(ghost).toHaveJSProperty('hidden',false);
- await page.keyboard.press(']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
- await page.keyboard.press(']');
+ await page.keyboard.press('Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
+ await page.keyboard.press('Shift+BracketRight');
  await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
  await expect(page.locator('.fd-ch[data-slot="1"]')).toHaveClass(/\bempty\b/);
  await expect(ghost).toHaveJSProperty('hidden',true);

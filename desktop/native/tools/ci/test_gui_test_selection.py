@@ -152,6 +152,23 @@ class SelectTests(unittest.TestCase):
         with self.assertRaises(partition.PartitionError):
             selection.package_graph(self.root)
 
+    def test_a_remote_dependency_pinned_in_the_committed_package_resolved_is_outside_the_graph(self):
+        """#1393: Sparkle is a remote package pinned in Package.resolved; a change to either file selects the full
+        suite (FULL_PATTERNS), so the pinned dependency adds nothing to the repository graph. Unpinned stays refused."""
+        manifest = self.root / "desktop/native/Lib/Package.swift"
+        manifest.write_text('let package = Package(dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6")])\n')
+        resolved = self.root / "desktop/native/Lib/Package.resolved"
+        resolved.write_text('{"pins": [{"identity": "sparkle", "kind": "remoteSourceControl", '
+                            '"location": "https://github.com/sparkle-project/Sparkle.git", "state": {"revision": "ac2def288cbff5cfc7df3ffef6abdf45b72bcb0a", "version": "2.9.6"}}], "version": 2}\n')
+        self.assertIn("desktop/native/Lib", selection.package_graph(self.root))
+        self.assertEqual(self.pick("desktop/native/Lib/Package.resolved"), "full")
+        resolved.write_text('{"pins": [{"identity": "other", "location": "https://github.com/other/Other", "state": {"revision": "x"}}], "version": 2}\n')
+        with self.assertRaises(partition.PartitionError):
+            selection.package_graph(self.root)
+        resolved.write_text('not json')
+        with self.assertRaises(partition.PartitionError):
+            selection.package_graph(self.root)
+
     def test_the_real_tree_has_a_resolvable_graph_and_suite(self):
         graph = selection.package_graph(selection.ROOT)
         self.assertIn("desktop/native", graph)

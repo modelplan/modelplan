@@ -49,7 +49,7 @@ for(const locale of ['zh-CN','en'])test(`G3-109 six columns: no raw key, no over
 for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN','US$12.34',/只报告余额/]])
  test(`G3-109 Overview for a balance-only subscription shows its balance (${locale})`,async({page})=>{
   await open(page,locale);
-  await page.keyboard.press('5');
+  await page.keyboard.press('Alt+5');
   const overview=page.locator('.mfd-page.pg-overview');
   await expect(overview.locator('.ov-bal b')).toHaveText(balance);
   await expect(overview.locator('.ov-bal-note')).toHaveText(note);
@@ -60,7 +60,7 @@ for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN'
 for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN','US$12.34',/只报告余额/]])
  test(`G3-109 Overview for a balance-only subscription with token history shows its balance and the history (${locale})`,async({page})=>{
   await open(page,locale,true);
-  await page.keyboard.press('5');
+  await page.keyboard.press('Alt+5');
   const overview=page.locator('.mfd-page.pg-overview');
   await expect(overview.locator('.ov-top')).toHaveAttribute('data-tip',/.+/);
   await expect(overview.locator('.ov-top .ov-total')).toHaveText('200');

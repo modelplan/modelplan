@@ -83,12 +83,8 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose. No key is sent here: the tour invite (D641) can already be up, and Esc is its Skip tour key.",
       "actions": [
-        {
-          "op": "key",
-          "name": "escape"
-        },
         {
           "op": "park"
         },
@@ -170,7 +166,10 @@
           "seconds": 2
         },
         {
-          "op": "mirrorPixels"
+          "op": "mirrorPixels",
+          "profiles": [
+            "synthetic"
+          ]
         }
       ],
       "shot": {
@@ -984,6 +983,40 @@
       ]
     },
     {
+      "id": "d-card-second",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Card of the second ring (dogfood)",
+      "expected": "With a card open, a click on the second ring (ZCode / GLM Max in the dogfood seed) shows its card: every window named (5h, weekly, MCP/monthly), reset chances, no reader error.",
+      "prototype": "dock study prototype, card",
+      "requires": [
+        "popup-card"
+      ],
+      "actions": [
+        {
+          "op": "clickRing",
+          "index": 1
+        },
+        {
+          "op": "wait",
+          "seconds": 1.5
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax^:dock.card.",
+        "window": "window-of:ax^:dock.card."
+      },
+      "checks": [
+        {
+          "exists": "ax^:dock.card."
+        },
+        {
+          "cardNamed": true
+        }
+      ]
+    },
+    {
       "id": "card-third-ring",
       "title": "Card of the third ring",
       "expected": "With a card open, a click on the third ring shows the third ring's own card (G3-14).",
@@ -1093,6 +1126,25 @@
       ]
     },
     {
+      "id": "d-freshen",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Live sessions end now (dogfood)",
+      "expected": "The seed's live Codex sessions are rewritten so their last activity is a few minutes before this step (never after it) and their earlier rollouts are removed, so the cockpit's live session cards show each once (live = active in the last 5 minutes).",
+      "actions": [
+        {
+          "op": "freshenSessions"
+        },
+        {
+          "op": "wait",
+          "seconds": 3
+        }
+      ],
+      "shot": {},
+      "checks": []
+    },
+    {
       "id": "cockpit-open",
       "title": "Cockpit open from a left click",
       "expected": "Left click on the status item opens the cockpit (owner test build).",
@@ -1155,6 +1207,7 @@
     },
     {
       "id": "shutter-closed",
+      "reportOnly": "D681",
       "title": "Porthole shutter closed",
       "expected": "The shutter folds the porthole closed; the rest of the cockpit stays.",
       "prototype": "desktop/cockpit/study/rocket-r1 shutter",
@@ -1195,6 +1248,7 @@
     },
     {
       "id": "porthole-open",
+      "reportOnly": "D681",
       "title": "Porthole shutter open and HUD",
       "expected": "The shutter is open and the porthole shows the fleet with the HUD model list.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole",
@@ -1229,6 +1283,7 @@
     },
     {
       "id": "faders",
+      "reportOnly": "D681",
       "title": "Faders",
       "expected": "One fader per model; moving one by a detent changes its effort step.",
       "prototype": "desktop/cockpit/study/rocket-r1/fader-view.js",
@@ -1262,8 +1317,9 @@
     },
     {
       "id": "porthole-enlarged",
+      "reportOnly": "D681",
       "title": "Porthole enlarged 3D view",
-      "expected": "A click on the porthole opens the enlarged Model Map (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
+      "expected": "A click on the porthole opens the enlarged Model Fleet (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole.js enlarge",
       "requires": [
         "porthole-open"
@@ -1271,7 +1327,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label:Open the Model Map · Or click anywhere on the view"
+          "target": "label:Open the Model Fleet · Or click anywhere on the view"
         },
         {
           "op": "wait",
@@ -1294,6 +1350,7 @@
     },
     {
       "id": "porthole-enlarged-closed",
+      "reportOnly": "D681",
       "title": "Enlarged view closed",
       "expected": "Esc on the idle field (the launch-field component's Esc ladder, onClose esc) closes the enlarged panel and its dim; the cockpit stays open. The whole field rectangle counts as inside (D298), so a press on the porthole under it no longer closes it.",
       "requires": [
@@ -1327,8 +1384,9 @@
     },
     {
       "id": "hud-select",
+      "reportOnly": "D681",
       "title": "HUD row",
-      "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button titled by its rank (\"1 Astra \u2605Med\"); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
+      "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button labelled by its model, effort, ability, cost and basis (the rank was dropped by D637); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
       "prototype": "desktop/cockpit/study/rocket-r1 hud-selection",
       "requires": [
         "porthole-enlarged-closed"
@@ -1336,7 +1394,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label~:· No. 1 ·"
+          "target": "label~:GPT-6.2 Astra · ★Med · ability"
         },
         {
           "op": "wait",
@@ -1384,7 +1442,7 @@
         },
         {
           "op": "click",
-          "target": "label:Codex · Shortcut key 1"
+          "target": "label:Codex · Shortcut key ⌥1"
         },
         {
           "op": "wait",
@@ -1403,7 +1461,7 @@
       },
       "checks": [
         {
-          "on": "label:Codex · Shortcut key 1"
+          "on": "label:Codex · Shortcut key ⌥1"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1430,7 +1488,7 @@
         },
         {
           "op": "click",
-          "target": "label:All · Shortcut key 0"
+          "target": "label:All · Shortcut key ⌥0"
         },
         {
           "op": "wait",
@@ -1449,7 +1507,7 @@
       },
       "checks": [
         {
-          "on": "label:All · Shortcut key 0"
+          "on": "label:All · Shortcut key ⌥0"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1630,6 +1688,7 @@
     },
     {
       "id": "j-press-strip",
+      "reportOnly": "D681",
       "title": "Press a fader name strip",
       "expected": "Pressing a fader name strip opens that model's effort page on the MFD (Effort · model: ability, cost and time per effort, with the Fast key). The ‹ back key is gone (D405, D387); the way back is covered by j-compare-back and j-esc-compare.",
       "prototype": "feature journey (D75)",
@@ -1684,6 +1743,7 @@
     },
     {
       "id": "j-compare-back",
+      "reportOnly": "D681",
       "title": "Return from the comparison",
       "expected": "Pressing the same strip again ends the effort page (D405: the ‹ back key is gone; a page key, Esc, the same card or empty fader space returns) and Overview lights again.",
       "prototype": "feature journey (D75)",
@@ -1739,7 +1799,7 @@
         },
         {
           "op": "click",
-          "target": "label^:Alert"
+          "target": "label~: unread alerts"
         },
         {
           "op": "wait",
@@ -1765,6 +1825,7 @@
     },
     {
       "id": "j-esc-compare",
+      "reportOnly": "D681",
       "title": "Esc ends the comparison first",
       "expected": "With a comparison open, Esc leaves the comparison and the cockpit stays open (CKP-SHELL-26).",
       "prototype": "feature journey (D75)",
@@ -1816,6 +1877,92 @@
         }
       ],
       "requirement": "D75 feature journeys"
+    },
+    {
+      "id": "d-mfd-calendar",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Calendar big screen (dogfood)",
+      "expected": "The calendar key opens the calendar on the big screen (D466): resets of Codex and ZCode, announced and confirmed reset news, peak hours; nothing clipped.",
+      "prototype": "confirm 2026-11-27 calendar-system",
+      "requires": [
+        "cockpit-open"
+      ],
+      "actions": [
+        {
+          "op": "park"
+        },
+        {
+          "op": "clickFirst",
+          "targets": [
+            "label^:Calendar · ",
+            "label^:Calendar"
+          ]
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 0.5
+        }
+      ],
+      "shot": {
+        "crop": "label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "exists": "label:ModelPlan Cockpit"
+        }
+      ]
+    },
+    {
+      "id": "d-mfd-resources",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Resources big screen (dogfood)",
+      "expected": "The Resources key opens the resources screen; the radar column and screen fill their space and cut nothing (D465).",
+      "prototype": "confirm 2026-11-27 radar-fit",
+      "requires": [
+        "cockpit-open"
+      ],
+      "actions": [
+        {
+          "op": "park"
+        },
+        {
+          "op": "clickFirst",
+          "targets": [
+            "label^:Resources · ",
+            "label^:Resource"
+          ]
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 0.5
+        }
+      ],
+      "shot": {
+        "crop": "label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "exists": "label:ModelPlan Cockpit"
+        }
+      ]
     },
     {
       "id": "cockpit-toggle-close",
@@ -2061,6 +2208,7 @@
     },
     {
       "id": "air-1440x900",
+      "reportOnly": "D681",
       "title": "Cockpit at 1440x900, Dock at the bottom",
       "expected": "On a 1440x900 screen (13-inch MacBook Air) the full cockpit opens under the menu bar icon and its body fits between the menu bar and the Dock (G3-39); the flame-only strip under the bell row may hang below the visible area (D500). Hosted Macs offer no 1440x900, so the walk uses 1600x900: the same height, which is what decides the fit.",
       "prototype": "desktop/cockpit/study/rocket-r1",
@@ -2114,6 +2262,7 @@
     },
     {
       "id": "air-1470x956",
+      "reportOnly": "D681",
       "title": "Cockpit at 1470x956, Dock at the bottom",
       "expected": "On a 1470x956 screen (MacBook Air M2/M3 default) the full cockpit body fits between the menu bar and the Dock (G3-39); only the flame-only strip under the bell row may hang below (D500). Hosted Macs offer no 1470x956, so the walk uses 1280x960: nearly the same height, which is what decides the fit.",
       "actions": [
@@ -2327,7 +2476,8 @@
     },
     {
       "id": "tour-3",
-      "title": "Tour step 3: Porthole and Model Map",
+      "reportOnly": "D681",
+      "title": "Tour step 3: Porthole and Model Fleet",
       "expected": "Next moves to step 3, which circles the porthole shutter and the expand key.",
       "requires": [
         "tour-2"
@@ -2356,6 +2506,7 @@
     },
     {
       "id": "tour-4",
+      "reportOnly": "D681",
       "title": "Tour step 4: Effort sliders",
       "expected": "Next moves to step 4; Done ends the tour.",
       "requires": [

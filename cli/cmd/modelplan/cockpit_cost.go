@@ -22,10 +22,12 @@ type publicationPricer struct {
 	pub  digest.Digest
 	ids  map[[2]string]string
 	asOf string
+	// windows are the publication's multiplier windows; DeepSeek's off-peak discount is read from them (D543).
+	windows []digest.MultiplierWindow
 }
 
-func newPublicationPricer(models []digest.Model, tiers []digest.SpeedTier) *publicationPricer {
-	return &publicationPricer{pub: digest.Digest{Models: models, Speed: tiers}, ids: map[[2]string]string{}}
+func newPublicationPricer(models []digest.Model, tiers []digest.SpeedTier, windows ...digest.MultiplierWindow) *publicationPricer {
+	return &publicationPricer{pub: digest.Digest{Models: models, Speed: tiers}, ids: map[[2]string]string{}, windows: windows}
 }
 
 func (p *publicationPricer) id(source, model string) string {
@@ -72,6 +74,47 @@ func (p *publicationPricer) Request(source, model, tier string, b tokenacct.Buck
 	return usd, ok
 }
 
+// RequestAt prices a DeepSeek request by its time: the published peak price, times the published off-peak
+// multiplier when the request falls inside an off-peak window. The price is the publication's own when it
+// carries one, else the dated fallback table (cost.DeepSeekFallbackPrice). Other models price as Request.
+func (p *publicationPricer) RequestAt(source, model, tier string, at time.Time, b tokenacct.Buckets) (float64, bool) {
+	id, price := p.price(source, model)
+	if price != nil {
+		if m := p.pub.Model(id); m == nil || m.DeveloperID != cost.DeepSeekDeveloper {
+			return p.Request(source, model, tier, b)
+		}
+		price = cost.WithDeepSeekCacheWrite(price)
+	} else if price = cost.DeepSeekFallbackPrice(model); price == nil {
+		return p.Request(source, model, tier, b)
+	}
+	multiplier := 1.0
+	if m, ok := cost.OffPeakMultiplier(p.windows, at); ok {
+		multiplier = m
+	}
+	if tier != "" {
+		m := p.pub.APIPriceMultiplier(id, source, tier)
+		if m == nil {
+			return 0, false
+		}
+		multiplier *= *m
+	}
+	usd, ok := cost.Request(price, b, multiplier)
+	if ok {
+		p.used(price)
+	}
+	return usd, ok
+}
+
+// TimeSensitive: a DeepSeek model, published or priced by the dated fallback table, whose price follows the off-peak hours.
+func (p *publicationPricer) TimeSensitive(source, model string) bool {
+	id, price := p.price(source, model)
+	if price != nil {
+		m := p.pub.Model(id)
+		return m != nil && m.DeveloperID == cost.DeepSeekDeveloper
+	}
+	return cost.DeepSeekFallbackPrice(model) != nil
+}
+
 func (p *publicationPricer) Aggregate(source, model string, b tokenacct.Buckets) (float64, bool, bool) {
 	_, price := p.price(source, model)
 	usd, ok, approximate := cost.Aggregate(price, b)
@@ -98,11 +141,11 @@ const (
 
 // cockpitCost is the negotiated history's ≈cost section, or nil when the publication carries
 // no prices. Only admitted sources count; days and hours are the ledgers' own local ones.
-func cockpitCost(perf speed.PerfView, allowed map[string]bool, models []digest.Model, tiers []digest.SpeedTier, now time.Time) *wire.CockpitCost {
+func cockpitCost(perf speed.PerfView, allowed map[string]bool, models []digest.Model, tiers []digest.SpeedTier, now time.Time, windows ...digest.MultiplierWindow) *wire.CockpitCost {
 	if !publishesPrices(models) {
 		return nil
 	}
-	pricer := newPublicationPricer(models, tiers)
+	pricer := newPublicationPricer(models, tiers, windows...)
 	rows := perf.Costs(pricer)
 	n := now.Local()
 	y, m, d := n.Date()

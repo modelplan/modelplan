@@ -96,6 +96,17 @@ func StaleAt(st store.State) (time.Time, bool) {
 	return last.Add(StaleAfter + time.Nanosecond), true
 }
 
+// WakeAt is the next instant an idle engine needs a view built for the fallback. It asks the
+// same question as the fetch (Needed, including a publication that failed to load or verify):
+// when the fallback is needed now, the feeds' own next request deadline (nextDue) decides;
+// otherwise the instant the publication ages into staleness (StaleAt).
+func WakeAt(d *digest.Digest, st store.State, loadErr error, now time.Time, nextDue func() (time.Time, bool)) (time.Time, bool) {
+	if Needed(d, st, loadErr, now) {
+		return nextDue()
+	}
+	return StaleAt(st)
+}
+
 func neverSynced(st store.State) bool {
 	return st.PublicationID == "" && st.ComponentHash == "" && st.CheckedAt.IsZero() && st.VerifiedAt.IsZero() &&
 		st.LastAttemptAt.IsZero() && st.LastError == "" && st.Failures == 0

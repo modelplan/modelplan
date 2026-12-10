@@ -40,8 +40,9 @@ private actor D65Engine: EngineClient {
     func hide() {}
 }
 
-/// D65 (owner 11-08, option B): a window at 0 % draws its ring track in dark red, tints the nozzle face
-/// light red and dims the vendor mark; the card adds "5-hour quota used up · resets in 3h 18m"
+/// D65 (owner 11-08, option B), re-graded by D667 (owner 2026-12-09): a window at 0 % draws its ring track dimmed
+/// (a faint neutral, no red), shades the nozzle face (no red tint) and dims the vendor mark, and its centre says when it
+/// comes back instead of a red 0 %; the card adds "5-hour quota used up · resets in 3h 18m"
 /// (5 小时额度已用完 · 3 小时 18 分后重置). Reference: handoffs/shared/zero-quota-options-1108.md and
 /// evidence/zero-quota-options @ 7de7acaa (the option B overlay this ports: track #9c3427 .95,
 /// face #df604c .20, mark #0b0f13 .45).
@@ -110,7 +111,7 @@ private actor D65Engine: EngineClient {
     }
 
     /// The nozzle as painted: the empty station against the 1 % station, same vendor, same weekly (outer) ring.
-    func testD65EmptyWindowDrawsRedTrackRedFaceAndDimmedMark() async throws {
+    func testD667EmptyWindowDrawsDimNeutralTrackShadedFaceDimmedMarkAndRestoreText() async throws {
         let (app, view) = try await launch()
         let skin = try XCTUnwrap(view.presentedSkinForChecks), image = try XCTUnwrap(view.presentedImageForChecks)
         let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
@@ -135,14 +136,18 @@ private actor D65Engine: EngineClient {
         }
         // Track: the inner (5-hour, D399) ring at 6 o'clock (no arc there at 0 % or 1 %; the weekly outer ring is 76 %).
         let track = { (s: DockStationRecipe) in rgb(CGPoint(x: s.centre.x, y: s.centre.y + s.inner.radius)) }
-        let redTrack = track(empty), plainTrack = track(one)
-        XCTAssertGreaterThan(redTrack[0] - redTrack[1], 60, "the empty ring's track is dark red: \(redTrack)")
+        let dimTrack = track(empty), plainTrack = track(one)
+        XCTAssertLessThan(abs(dimTrack[0] - dimTrack[1]), 12, "D667: the empty ring's track is a neutral, not red: \(dimTrack)")
         XCTAssertLessThan(abs(plainTrack[0] - plainTrack[1]), 25, "a 1 % ring keeps its neutral track: \(plainTrack)")
-        XCTAssertEqual(redTrack[0], 156 * 0.95 + plainTrack[0] * 0.05, accuracy: 18, "track ink #9c3427")
+        XCTAssertLessThanOrEqual(dimTrack.reduce(0, +), plainTrack.reduce(0, +) + 6, "D667: the empty ring's track is dimmed: \(dimTrack) vs \(plainTrack)")
         // Face: between the mark and the case, on the left (no notch there).
         let faceRect = { (s: DockStationRecipe) in CGRect(x: s.centre.x - s.caseInnerRadius * 0.8, y: s.centre.y - 1, width: 2, height: 2) }
-        let redFace = mean(faceRect(empty)), plainFace = mean(faceRect(one))
-        XCTAssertGreaterThan((redFace[0] - redFace[1]) - (plainFace[0] - plainFace[1]), 8, "the face is tinted red: \(redFace) vs \(plainFace)")
+        let dimFace = mean(faceRect(empty)), plainFace = mean(faceRect(one))
+        XCTAssertLessThan(abs((dimFace[0] - dimFace[1]) - (plainFace[0] - plainFace[1])), 8, "D667: the face is not tinted red: \(dimFace) vs \(plainFace)")
+        XCTAssertLessThan(dimFace.reduce(0, +), plainFace.reduce(0, +), "D667: the face is shaded (dimmed): \(dimFace) vs \(plainFace)")
+        // D667: the centre says when the 5-hour window comes back (198 min: "in 3h"), never a red 0 %.
+        XCTAssertEqual(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex empty"])]?.restoreReadout, "in 3h")
+        XCTAssertNil(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex one"])]?.restoreReadout, "a 1 % ring keeps its number")
         // Mark: the glyph box is darker than the same mark at 1 %.
         let markLight = { (v: [Double]) in v.reduce(0, +) / 3 }
         let dim = markLight(mean(empty.glyphRect)), lit = markLight(mean(one.glyphRect))

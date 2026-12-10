@@ -1,0 +1,1 @@
+The All overview now plots your token history when no prices are available, switching the update channel during a check no longer leaves the other channel's answer on screen, and a date-only reset notice stays on the calendar until the end of its day plus 24 hours.

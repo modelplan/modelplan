@@ -25,7 +25,7 @@ func CheckAdmission(scope string) error {
 	switch scope {
 	case consent.ScopeGeminiAccountUsageSavedLogin, consent.ScopeCursorAccountUsageSavedLogin,
 		consent.ScopeGeminiLocalHistory, consent.ScopeCursorLocalHistory,
-		consent.ScopeMiniMaxAccountUsageAPIKey, consent.ScopeClaudeAccountUsageSavedLogin,
+		consent.ScopeMiniMaxAccountUsageAPIKey, consent.ScopeDeepSeekAccountUsageAPIKey, consent.ScopeClaudeAccountUsageSavedLogin,
 		consent.ScopeKimiAccountUsageAPIKey, consent.ScopeKimiAccountUsageSavedLogin,
 		consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey,
 		consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, // D529: same single GET as the key scope

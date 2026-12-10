@@ -49,10 +49,11 @@ const rows=page=>page.locator('.pg-alerts .mfd-alerts.all > li');
 
 test('CKP-MFD-55 / ALR-50 / ALR-51 the list: title, order, two lines, the shared sentence',async({page})=>{
  await open(page,busy());
- await expect(lamp(page)).toHaveClass(/\bred\b/);
- await expect(page.locator('.ec.tint-red')).not.toHaveCount(0);await expect(page.locator('.ec.tint-amber')).not.toHaveCount(0);
- // ALR-50: the overview line is the same sentence as the list row.
- await expect(page.locator('.pg-overview .mfd-alerts li').first()).toContainText('Claude Code 5h 10% · resets in 1h00');
+ // D667: the lamp is amber with the unread count (never red), no column is washed, and the red and amber quota lines are
+ // not at the top of the overview any more; the lamp opens them.
+ await expect(lamp(page)).toHaveClass(/\bamber\b/);await expect(lamp(page)).not.toHaveClass(/\bred\b/);await expect(lamp(page).locator('.lamp-n')).toHaveText('3');
+ await expect(page.locator('.ec.tint-red,.ec.tint-amber')).toHaveCount(0);
+ await expect(page.locator('.pg-overview .mfd-alerts')).not.toContainText('Claude Code 5h 10%');
  await lamp(page).click();
  await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 3');// D474: the news and grey rows are not counted
  await expect(rows(page)).toHaveCount(5);
@@ -134,7 +135,7 @@ test('CKP-MFD-57 opening the list acknowledges: the lamp stops blinking and stay
  win(data,0).remainingPercent=55;expect(await receive(send('display',{data}))).toBe(true);
  await expect(lamp(page)).not.toHaveClass(/\bflash\b/);
  win(data,0).remainingPercent=20;expect(await receive(send('display',{data}))).toBe(true);
- await expect(lamp(page)).toHaveClass(/\bflash\b/);await expect(lamp(page)).toHaveClass(/\bred\b/);
+ await expect(lamp(page)).toHaveClass(/\bflash\b/);await expect(lamp(page)).toHaveClass(/\bamber\b/);// D667: never the red lamp
 });
 
 // macrev2 11-19 finding 1: the producer drops the Dock surface from a signed-out or unreadable tool row (cli/internal/rows
