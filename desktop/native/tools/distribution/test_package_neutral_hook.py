@@ -43,7 +43,7 @@ class PackageNeutralFixture:
         (visuals / 'LICENSE.md').write_text('Synthetic visuals license')
         (visuals / 'icons').mkdir()
         (visuals / 'icons/AppIcon.icns').write_bytes(b'icns synthetic')
-        te = self.repo / 'desktop/official-visuals/te'
+        te = visuals / 'te'
         te.mkdir()
         for pixels in (16, 32):
             (te / f'menubar-mark-v2-{pixels}.png').write_bytes(f'synthetic TE {pixels}'.encode())
