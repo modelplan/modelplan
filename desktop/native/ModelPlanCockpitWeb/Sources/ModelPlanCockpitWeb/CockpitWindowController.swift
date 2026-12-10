@@ -1006,7 +1006,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
     root.addSubview(drag); dragRegion = drag
-    portholeHost.attach(web: view, root: root)
+    porthole?.attach(web: view, root: root)
     panel.contentView = root
     self.window = panel
     web = view
