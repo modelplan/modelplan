@@ -2991,7 +2991,7 @@ test("WP4b codexReview: completion at the exact head, by the real app, with no o
 
 test("V3-4 switch: the qualified-resolver rule is armed only with the review loop (CODEX_LOOP_MODE on); unarmed is the legacy rule", async () => {
   for (const [v, want] of [[undefined, "any"], ["", "any"], ["off", "any"], ["shadow", "any"], ["On ", "qualified"], ["on", "qualified"], ["onn", "any"]]) assert.equal(C.resolverRule(v), want, String(v));
-  const p1 = cxFinding("P1"), author = { login: "guanbear", databaseId: 1 };
+  const p1 = cxFinding("P1"), author = { login: R.TRUSTED.login, databaseId: 1 };
   const review = (rule, threads, reviewComments = [p1]) => C.codexReview({ head: H, comments: [cxState(H)], reviewComments, threads, rule }).state;
   // Unarmed: exactly the rule before H1 (an author-resolved thread counts; unreadable threads are pending; an open P1 blocks).
   assert.equal(review("any", [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "pass");
@@ -3025,7 +3025,7 @@ test("V3-4 clearing path: the reviewer App's CODEX-CLEARED reply in the finding'
   assert.equal(review([p1], [reply(p1, APP)], [{ resolved: true, resolvedBy: null, firstCommentId: p1.id }]), "pass", "resolved by the App with a null resolvedBy");
   // Fail closed: the author's copy, look-alikes, the wrong id, the wrong thread, a body that only mentions it.
   for (const [why, r] of [
-    ["author", reply(p1, { login: "guanbear", id: R.TRUSTED?.id ?? 1, type: "User" })],
+    ["author", reply(p1, { login: R.TRUSTED.login, id: R.TRUSTED?.id ?? 1, type: "User" })],
     ["look-alike id", reply(p1, { ...APP, id: 1 })],
     ["look-alike type", reply(p1, { ...APP, type: "User" })],
     ["look-alike login", reply(p1, { ...APP, login: "modelplan-reviewer-x[bot]" })],
@@ -3050,7 +3050,7 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
   // H1 (WP4 canary 3): the author (or any other account) resolving a P0/P1 thread does not clear it.
   const byAuthor = (f, who) => ({ resolved: true, resolvedBy: who, firstCommentId: f.id });
   const bot = (login, databaseId, __typename) => ({ login, databaseId, ...(__typename ? { __typename } : {}) });
-  for (const who of [{ login: "guanbear", __typename: "User", databaseId: 1 }, { login: "someone-else" }, null, undefined, { login: "chatgpt-codex-connector-fake" },
+  for (const who of [{ login: R.TRUSTED.login, __typename: "User", databaseId: 1 }, { login: "someone-else" }, null, undefined, { login: "chatgpt-codex-connector-fake" },
     { login: "chatgpt-codex-connector" }, bot("chatgpt-codex-connector", 1), bot("modelplan-reviewer", 199175422),
     bot("modelplan-reviewer", undefined), bot("modelplan-reviewer[bot]", 1), { login: "modelplan-reviewer", databaseId: null }]) {
     assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [byAuthor(p1, who)] }).state, "block", "unqualified resolver: " + JSON.stringify(who));
@@ -3068,19 +3068,19 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
     const read = (g) => C.readCodex({ gh: gh(g), repo: "o/r", number: 7, comments: [cxState(H)], head: H });
     assert.equal((await read(async () => { throw new Error("boom"); })).state, "block", "a thread-query error does not fall through to pending");
     const node = (resolvedBy) => async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy, comments: { nodes: [{ databaseId: p1.id }] } }] } } } });
-    assert.equal((await read(node({ login: "guanbear", databaseId: 1 }))).state, "block");
+    assert.equal((await read(node({ login: R.TRUSTED.login, databaseId: 1 }))).state, "block");
     assert.equal((await read(node(null))).state, "block", "null resolvedBy");
     assert.equal((await read(node({ login: "modelplan-reviewer" }))).state, "block", "missing databaseId");
     assert.equal((await read(node({ login: "modelplan-reviewer", databaseId: 364608488 }))).state, "pass");
   }
   // macrevb-1545-2: an unreadable-severity finding resolved by an unqualified account blocks like a readable P1; a qualified resolution clears it.
   const noSev = cxFinding(null);
-  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [byAuthor(noSev, { login: "guanbear", __typename: "User", databaseId: 1 })] }).state, "block");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [byAuthor(noSev, { login: R.TRUSTED.login, __typename: "User", databaseId: 1 })] }).state, "block");
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [byAuthor(noSev, bot("modelplan-reviewer", 364608488))] }).state, "pass");
   {
     const ev = (finding, who) => { const cr = C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [finding], threads: [byAuthor(finding, who)] });
       return R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex: cr }).state; };
-    const author = { login: "guanbear", __typename: "User", databaseId: 1 };
+    const author = { login: R.TRUSTED.login, __typename: "User", databaseId: 1 };
     assert.equal(ev(cxFinding("P1"), author), R.FAILURE);
     assert.equal(ev(cxFinding(null), author), R.FAILURE, "unreadable severity, author-resolved, fallback GLM merge: still blocked");
     assert.equal(ev(cxFinding(null), bot("modelplan-reviewer", 364608488)), R.SUCCESS);
@@ -3098,7 +3098,7 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
     assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H })).state, "block", "readCodex end to end");
     assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [open(cxFinding("P2"))] }).state, "pass", "an open P2 still never blocks");
   }
-  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [byAuthor({ id: cxId }, { login: "guanbear" })] }).state, "pass", "P2 may be resolved by anyone");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [byAuthor({ id: cxId }, { login: R.TRUSTED.login })] }).state, "pass", "P2 may be resolved by anyone");
   assert.equal(review({ reviewComments: [cxFinding("P2")] }).state, "pass", "P2 never blocks");
   assert.equal(review({ reviewComments: [cxFinding("P3"), cxFinding("P2")] }).state, "pass");
   assert.equal(review({ reviewComments: [cxFinding(null)] }).state, "pending", "a finding without a readable severity");

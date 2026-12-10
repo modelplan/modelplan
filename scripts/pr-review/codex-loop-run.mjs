@@ -8,7 +8,7 @@
 //
 // Every write re-reads the PR head first and stops the pass when the head moved (no decision made for one commit is ever
 // applied to another). One worker per PR at a time (deps.lock; in Actions, the worker job's per-PR concurrency group).
-import { feed, isTrusted } from "../merge-gates/rules.mjs";
+import { feed, isTrusted, TRUSTED } from "../merge-gates/rules.mjs";
 import { prRoute } from "./sol.mjs";
 import { CLEARED_RE, clearedBody, requestBody } from "../merge-gates/codex.mjs";
 import { isReviewerApp } from "../merge-gates/rules.mjs";
@@ -152,7 +152,7 @@ const markedIssues = async (gh, mark, trustedLogin) => (await gh.all("/issues?st
   .filter((i) => !i.pull_request && isTrusted(i.user) && i.state !== "closed" && String(i.body ?? "").includes(mark)).sort((a, b) => a.number - b.number);
 // fresh(): the caller's head check, run right before the issue is created and right before a duplicate is closed; when the
 // head moved it returns null and writes nothing more.
-export async function fileFollowup({ gh, repo, n, f, trustedLogin = "guanbear", fresh = async () => true }) {
+export async function fileFollowup({ gh, repo, n, f, trustedLogin = TRUSTED.login, fresh = async () => true }) {
   const mark = followupMark(n, f.commentId);
   const old = (await markedIssues(gh, mark, trustedLogin))[0];
   if (old) return old.number;

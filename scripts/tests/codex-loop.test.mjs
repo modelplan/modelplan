@@ -8,11 +8,17 @@ import { readFileSync } from "node:fs";
 import * as L from "../pr-review/codex-loop.mjs";
 import { act, fileFollowup, loopOne, memoryLock, reviewerAppClient } from "../pr-review/codex-loop-run.mjs";
 import { clearedBody, codexReview, codexState } from "../merge-gates/codex.mjs";
+import { TRUSTED } from "../merge-gates/rules.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const replayText = readFileSync(root + "scripts/testdata/codex-loop/replay-1205.json", "utf8");
-const replay = JSON.parse(replayText);
-const ME = { login: "guanbear", id: 11829005, type: "User" };
+const ME = { login: TRUSTED.login, id: TRUSTED.id, type: "User" };
+// The committed fixture carries a synthetic maintainer; the tests run it as the pinned trusted account (same shape, same relationships).
+const SYNTH = { login: "maintainer-a", id: 1000001 };
+const replayRaw = JSON.parse(replayText);
+const replay = JSON.parse(replayText.replaceAll('"login":"' + SYNTH.login + '"', '"login":' + JSON.stringify(ME.login)).replaceAll('"id":' + SYNTH.id + ',', '"id":' + ME.id + ','));
+// macrevb-1540-4: real identities that must never appear in a committed fixture or test data.
+const REAL_IDENTITIES = Object.freeze({ logins: ["guanbear"], ids: [11829005] });
 const CODEX = { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot" };
 const APP = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
 const A = "a".repeat(40), F = "f".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
@@ -55,7 +61,7 @@ function world({ head = A, reviewed = A, findings = [["P1", "scripts/tool.mjs"]]
 const kinds = (d) => d.actions.map((a) => a.kind).join(",");
 
 // ---- Replay: the ten real reviews ----
-const users = { "chatgpt-codex-connector[bot]": CODEX, guanbear: ME };
+const users = { "chatgpt-codex-connector[bot]": CODEX, [ME.login]: ME };
 function atReview(n) {
   const x = replay.prs[n], r1 = x.reviews[0];
   const roots = x.reviewComments.filter((c) => !c.in_reply_to_id && c.pull_request_review_id === r1.id);
@@ -72,8 +78,10 @@ const withSlots = (s) => ({ ...s, slots: L.readSlots(s.comments) });
 // every finding body is the synthetic template, replies are bare follow-up records, summaries keep their two machine lines.
 test("replay fixture is synthetic: pinned identities only, no copied review prose", () => {
   const logins = new Set(); const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.login) logins.add(o.login); Object.values(o).forEach(walk); } };
-  walk(replay);
-  assert.deepEqual([...logins].sort(), ["chatgpt-codex-connector", "chatgpt-codex-connector[bot]", "guanbear"]);
+  walk(replayRaw);
+  assert.deepEqual([...logins].sort(), ["chatgpt-codex-connector", "chatgpt-codex-connector[bot]", SYNTH.login]);
+  for (const l of REAL_IDENTITIES.logins) assert.ok(!replayText.toLowerCase().includes(l), "fixture contains a real login");
+  for (const i of REAL_IDENTITIES.ids) assert.ok(!new RegExp("(?<!\\d)" + i + "(?!\\d)").test(replayText), "fixture contains a real user id");
   assert.equal(Object.keys(replay.prs).length, 10);
   for (const p of Object.values(replay.prs)) {
     for (const c of p.reviewComments) {
@@ -119,7 +127,7 @@ test("replay at review time: once the P2s are tracked, the advisory PRs are appr
 test("replay as of today: existing follow-up replies are reused (no duplicate issue), the P1s stay blocked, approval only at a Codex-reviewed head", () => {
   for (const n of Object.keys(replay.prs)) {
     const s = nowSnap(n), d = L.nextStep(withSlots(s));
-    const replied = new Set(s.reviewComments.filter((c) => c.in_reply_to_id && c.user.login === "guanbear").map((c) => c.in_reply_to_id));
+    const replied = new Set(s.reviewComments.filter((c) => c.in_reply_to_id && c.user.login === ME.login).map((c) => c.in_reply_to_id));
     for (const a of d.actions.filter((a) => a.kind === "followup")) assert.ok(!replied.has(Number(a.finding.split("-").at(-1))), "#" + n + " re-files " + a.finding);
     if (n === "1494" || n === "1508") assert.equal(d.state, "blocked", "#" + n + " P1 never resolved by a qualified reviewer");
   }
@@ -193,7 +201,7 @@ test("canary 3: a disputed finding stays blocking until the qualified reviewer r
   w.reply(p1, "CODEX-DISPUTE: the guard on line 3 already rejects this input; see scripts/tests/tool.test.mjs case 4");
   // Fault: the author account resolves its own disputed thread. The gate's Codex reading now passes (a gate hook is listed),
   // the loop must not.
-  w.resolve(p1, { login: "guanbear" });
+  w.resolve(p1, { login: ME.login });
   w.comments.push(summary(A, false));
   const gateAt = (rule) => codexReview({ comments: w.comments, reviewComments: w.reviewComments, threads: w.threads.map((x) => ({ resolved: x.resolved, resolvedBy: x.resolvedBy, firstCommentId: x.comments[0].databaseId })), head: A, rule }).state;
   const d = w.step();
@@ -295,7 +303,7 @@ test("look-alike accounts: a Codex impostor finding and an impostor fix link cou
   w.reviewComments.push({ id: ids++, user: { ...CODEX, id: 1 }, body: "**![P1 Badge](x)** fake", path: "a", in_reply_to_id: null, pull_request_review_id: 1, original_commit_id: A });
   assert.equal(w.step().state, "ready");
   const v = world();
-  v.reply(v.ids[0], "CODEX-FIX: " + F, { login: "guanbear", id: 2 });
+  v.reply(v.ids[0], "CODEX-FIX: " + F, { login: ME.login, id: 2 });
   assert.equal(L.collectFindings(v).findings[0].fix, null);
   v.resolve(v.ids[0], { login: "modelplan-reviewer-fake" });
   assert.equal(L.collectFindings(v).findings[0].qualifiedResolved, false);
@@ -626,7 +634,7 @@ test("V3-4 acceptance: author-resolved P1, forged bot evidence, a lost App post 
   // Author-resolved P1: the loop stays blocked and the armed gate blocks.
   {
     const w = world();
-    w.resolve(w.ids[0], { login: "guanbear", databaseId: ME.id });
+    w.resolve(w.ids[0], { login: ME.login, databaseId: ME.id });
     assert.equal(w.step().state, "blocked");
     assert.equal(armedGate(w), "block");
     w.reply(w.ids[0], clearedBody(w.ids[0], "self-cleared"));
@@ -763,7 +771,7 @@ test("macrevb-1540-1: an authenticated App clearance of the last scoped-out bloc
   other.w.reply(p2, clearedBody(other.p1, "wrong thread"), APP);
   assert.equal(armedGate(other.w), "block", "a clearance names the finding of its own thread only");
   const selfRes = scopeCutAtF();
-  selfRes.w.resolve(selfRes.p1, { login: "guanbear" });
+  selfRes.w.resolve(selfRes.p1, { login: ME.login });
   assert.equal(armedGate(selfRes.w), "block", "author-resolved P1 stays a blocker");
   // An unreadable thread read with an App record still cannot be told apart from a forged read of the replies: replies are REST, so the record stands.
   const ok = scopeCutAtF();
