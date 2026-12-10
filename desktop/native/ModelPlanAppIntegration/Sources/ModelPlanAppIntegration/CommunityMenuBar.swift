@@ -60,6 +60,19 @@ struct CommunityMenuBarProjector: CommunityMenuBarProviding {
         image?.size = NSSize(width: 16, height: 16)
         return image
     }
+    static func teTemplateImage(in directory: URL) -> NSImage? {
+        let logical = NSSize(width: 16, height: 16)
+        let image = NSImage(size: logical)
+        for pixels in [16, 32] {
+            let url = directory.appendingPathComponent("menubar-mark-v2-\(pixels).png")
+            guard let data = try? Data(contentsOf: url), let rep = NSBitmapImageRep(data: data),
+                  rep.pixelsWide == pixels, rep.pixelsHigh == pixels else { return nil }
+            rep.size = logical
+            image.addRepresentation(rep)
+        }
+        image.isTemplate = true
+        return image
+    }
     static func templateImage(appURL: URL? = nil) -> NSImage? {
         let root = packagedBundleURL(appURL: appURL) ?? Bundle.module.bundleURL
         // The packaged bundle is a flat SwiftPM directory with no Info.plist: read the files by path

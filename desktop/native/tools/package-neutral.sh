@@ -147,6 +147,10 @@ rm -- "$mark_path"
 icon_plist=''
 if [ "$edition" = official ]; then
     cp "$repo_root/desktop/official-visuals/icons/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+    mkdir -p "$app/Contents/Resources/TE"
+    for size in 16 32; do
+        cp "$repo_root/desktop/official-visuals/te/menubar-mark-v2-$size.png" "$app/Contents/Resources/TE/"
+    done
     icon_plist='<key>CFBundleIconFile</key><string>AppIcon</string>'$'\n'
 fi
 if [ "$edition" = official ]; then

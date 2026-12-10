@@ -86,6 +86,35 @@ import ModelPlanSettings
             to: resources.appendingPathComponent(CommunityMenuBarResources.bundleName))
         XCTAssertTrue(try XCTUnwrap(CommunityMenuBarResources.templateImage(appURL: app)).isTemplate)
     }
+    func testD676TEStatusTemplateHasSixteenPointNativeRepresentations() throws {
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: location) }
+        for pixels in [16, 32] {
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            rep.setColor(.black, atX: pixels / 2, y: pixels / 2)
+            let bytes = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try bytes.write(to: location.appendingPathComponent("menubar-mark-v2-\(pixels).png"))
+        }
+        let image = try XCTUnwrap(CommunityMenuBarResources.teTemplateImage(in: location))
+        XCTAssertTrue(image.isTemplate)
+        XCTAssertEqual(image.size, CGSize(width: 16, height: 16))
+        XCTAssertEqual(Set(image.representations.map(\.pixelsWide)), [16, 32])
+    }
+
+    func testD695TEContextMenuHasOnlyNativeCommands() {
+        let menu = DockStatusMenu(labels: [:], handlers: [:])
+        menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english, deck: {},
+            glance: nil, close: nil, settings: {}, about: {}))
+        let commands = menu.menu.items.filter { !$0.isSeparatorItem }
+        XCTAssertEqual(commands.map(\.title), ["Open Deck", "Open Glance", "Close", "Settings…", "About ModelPlan", "Quit ModelPlan"])
+        XCTAssertEqual(commands.map(\.keyEquivalent), ["", "\r", "w", ",", "", "q"])
+        XCTAssertFalse(commands[1].isEnabled)
+        XCTAssertFalse(commands[2].isEnabled)
+    }
+
     private var now: Date { try! WireInstant("2026-10-29T00:00:30Z").date }
     private func account(_ source: String, _ values: [Double]) -> [String: Any] {
         ["source": source, "observedAt": "2026-10-29T00:00:00Z", "windows": values.enumerated().map { index, value in
