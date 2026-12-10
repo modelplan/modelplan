@@ -72,7 +72,9 @@ test("train-ok.yml listens to the train and to every hosted-leg workflow, and ru
   assert.match(text, /concurrency:\n  group: train-ok\n  cancel-in-progress: false\n/);
   assert.match(text, /vars\.MAIN_TRAIN == 'on'/);
   assert.doesNotMatch(text, /pull_request|self-hosted/);
-  assert.deepEqual([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), ["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"]);
+  // The publish job holds only the gates App's two secrets; WP3's revert job is the only holder of the author token (trainOkProblems in workflow-policy.mjs).
+  assert.deepEqual([...text.split("\n  publish:\n")[1].split(/\n  [a-z-]+:\n/)[0].matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), ["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"]);
+  assert.deepEqual([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), ["GATES_APP_ID", "GATES_APP_PRIVATE_KEY", "TRAIN_REVERT_TOKEN"]);
 });
 
 test("runnerOk: owner legs need an owner Mac of the right pool; any accepts hosted", () => {
@@ -310,9 +312,27 @@ test("canary: a build needs a passing train at exactly its commit, green at or p
   assert.equal((await check({}, "main", "77")).ok, false, "a branch name is not a commit");
 });
 
+test("TG-05: a scheduled walkthrough of B cannot release A; A's own scheduled or manual green can", async () => {
+  const ra = run(A);
+  const sched = (s, over = {}) => ({ ...walkOf(s), event: "schedule", head_sha: s, ...over });
+  const base = { trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: A, runsById: { 77: walkOf(A), 78: sched(B), 79: sched(A), 80: sched(A, { head_sha: B }), 81: sched(A, { head_branch: "feature/x" }), 82: sched(A, { conclusion: "failure" }), 83: { ...sched(A), event: "pull_request" } } };
+  const check = (w) => buildCheck({ gh: fakeGitHub(base), git: lineGit([B, A, G0]), sha: A, walkthroughRun: w });
+  assert.equal((await check("79")).ok, true, "A's own scheduled green");
+  assert.equal((await check("77")).ok, true, "A's manual dispatch green");
+  assert.equal((await check("78")).ok, false, "only B's scheduled green");
+  assert.equal((await check("80")).ok, false, "a scheduled run titled A but triggered at another commit");
+  assert.equal((await check("81")).ok, false, "not on main");
+  assert.equal((await check("82")).ok, false, "red");
+  assert.equal((await check("83")).ok, false, "other events");
+});
+
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
-  assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \}\}"\n/);
+  assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
+  assert.match(text, /\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/, "daily schedule plus the manual fallback");
+  assert.match(text, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "the packaged object is the triggering commit");
+  assert.match(text, /timeout-minutes: 45\n/);
+  assert.match(text, /event_name == 'schedule' && github\.ref == 'refs\/heads\/main'/);
 });
 
 test("canary: a newer run or a rerun at the commit appearing at any read before the write withholds success, green and the build (macrevb/macrevc-1543-1)", async () => {

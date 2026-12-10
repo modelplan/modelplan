@@ -7,8 +7,54 @@ name: macOS release signing
 # (macos-distribution.yml) is unchanged. Ported from CodexBar's release.yml (validate/build, then sign with an ephemeral
 # keychain removed in an always() step) and Sparkle's code-signing notes (inside-out, never --deep). Actions are pinned by
 # commit SHA because the sign job's runner later holds the Developer ID key.
+#
+# D531/D594 updater path (input updater, on by default from build 11): the build job compiles Sparkle in with the fixed
+# feed below; after notarization the feed job, the only job bound to the separate macos-update environment (owner
+# approval again), signs the stapled archive with the Sparkle EdDSA key, writes the channel's feed (appcast-beta.xml for
+# beta; appcast.xml and appcast-beta.xml for stable, R1393-9) and leaves a draft GitHub release. Each feed holds this one
+# release only (CR-1796701374: no earlier entries are carried forward). Nothing is uploaded to the update host: the
+# owner runs update_publish.py check-upload --run-id, which compares the draft with this run's own artifact and with the
+# live feeds, before uploading the archive, then the feeds, by hand (desktop/native/update/README.md). The package's
+# default update channel (ModelPlanUpdateChannel) is the channel input, and the feed job publishes only on it. Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
+#
+# D617: with owner_test the build job packages the owner test flavour (--owner-test: cockpit open, unverified consent
+# identity, the same flavour as desktop.yml's owner test build) and the same sign job, environment and guards sign and
+# notarize it. Its archive ModelPlan-owner-test-arm64.zip goes only to a draft release visible to collaborators with
+# write access (never an Actions artifact, which public-repository readers can download); its receipt says
+# ownerTestBuild: true and updateCandidate: false, so no feed or update host ever takes it.
+# D665 (R1393-6b): owner_test combines with updater, so the owner test app carries Sparkle, the fixed feed URL and key
+# (gear lamp, D625), but its receipt stays updateCandidate: false and the feed job never runs for it. No dependency install
+# or app build runs in a job with a secret (scripts/workflow-policy.mjs, D665).
+# Scope cut (ruling 1393b, SOL-1393-12/-13): the unsigned app can reach the sign job only as an Actions artifact, which any
+# signed-in reader of this public repository can download, and the build job runs dependency code that could tamper with
+# any sealing done in the same job. So an owner_test run builds, packages and checks the owner test app, then fails in the
+# build job before any upload: no artifact (plaintext or sealed), and the sign and feed jobs never start. Owner test
+# builds keep using desktop.yml's test-package path. handoff.py and the MACOS_OWNER_TEST_HANDOFF_* plumbing stay in the
+# tree, unused, for the follow-up that seals the app in a separate job that never runs dependency code; the owner test
+# steps of the sign job below are kept for that follow-up and are unreachable until then.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Display version: x.y.z, or x.y.z-beta.N for the beta channel"
+        required: true
+      channel:
+        description: "Update channel for this build"
+        type: choice
+        options: [beta, stable]
+        default: beta
+      updater:
+        description: "Sparkle updater build: compile it in, then sign the archive into the feed"
+        type: boolean
+        default: true
+      owner_test:
+        description: "D617: sign and notarize the owner test package (cockpit open) for the owner only; never published"
+        type: boolean
+        default: false
+env:
+  # Fixed at build time inside every updater app; change only in a reviewed PR (Codex update-host request, 2026-12-07).
+  MODELPLAN_UPDATE_FEED_URL: https://updates.modelplan.ai/macos/appcast.xml
+  MODELPLAN_UPDATE_DOWNLOAD_BASE: https://updates.modelplan.ai/macos
 permissions:
   contents: read
 concurrency:
@@ -25,12 +71,47 @@ jobs:
     timeout-minutes: 30
     outputs:
       archive_sha256: ${{ steps.archive.outputs.sha256 }}
+      build_number: ${{ steps.version.outputs.build }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
+      - name: Refuse an owner test run before any code runs (ruling 1393c)
+        # First step of the first job: no checkout, npm ci or build code has run, so a compromised dependency has no
+        # trigger (SOL-1393-14). Fails closed; sign and feed need build, so they never start.
+        if: ${{ inputs.owner_test }}
+        run: |
+          echo "::error::owner-test runs are disabled until the dependency-free sealing follow-up"
+          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check the version, channel and release notes
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          UPDATER: ${{ inputs.updater }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || { echo "::error::version must be x.y.z or x.y.z-beta.N"; exit 1; }
+          case "$VERSION" in *-beta.*|*-rc.*) [ "$CHANNEL" = beta ] || { echo "::error::a pre-release version goes to the beta channel"; exit 1; } ;; esac
+          if [ "$UPDATER" = true ]; then
+            test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
+            # Release notes are for the feed; an owner test package never enters one (D625, D665).
+            if [ "$OWNER_TEST" != true ]; then
+              for lang in en zh; do
+                test -s "desktop/native/update/notes/$VERSION.$lang.md" || { echo "::error::missing desktop/native/update/notes/$VERSION.$lang.md"; exit 1; }
+              done
+            fi
+          fi
+          # Monotonic on main, so every published build number is higher than the last, so Sparkle offers each new build.
+          echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: ${{ inputs.owner_test }}
+        with:
+          node-version: "24"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -70,11 +151,34 @@ jobs:
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
-        run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
+          # D665: the owner test package carries the updater too (gear lamp), but never enters a feed.
+          MODELPLAN_SPARKLE: ${{ inputs.updater && '1' || '0' }}
+          MODELPLAN_UPDATE_CHANNEL: ${{ inputs.channel }}
+          MODELPLAN_APP_VERSION: ${{ inputs.version }}
+          MODELPLAN_APP_BUILD: ${{ steps.version.outputs.build }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          # No arrays: the hosted /bin/bash is 3.2, where an empty array under set -u aborts (macrevb-1594-1).
+          if [ "$OWNER_TEST" = true ]; then
+            bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build" --owner-test
+          else
+            bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
+          fi
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
       - name: Require the bundled helper to be the pinned CLI release
-        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
+        env:
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          # The owner test flavour carries the unverified consent identity (package-neutral.sh --owner-test, as in
+          # desktop.yml); the release package must carry the release identity.
+          if [ "$OWNER_TEST" = true ]; then
+            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json
+          else
+            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
+          fi
       - name: Reject known private SPI in the built release binary
         working-directory: cli
         run: go run ./internal/releaseguard/cmd --binary "$RUNNER_TEMP/release-build/ModelPlan.app/Contents/MacOS/ModelPlan"
@@ -85,7 +189,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unsigned"
           ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/release-build/ModelPlan.app" "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip"
           echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - name: Stop an owner test run before any upload (ruling 1393b)
+        # Fail closed: every artifact of this public repository is readable by any signed-in reader, and there is no
+        # artifact-free way to hand the unsigned app to the sign job. The follow-up seals it in a job without dependency code.
+        if: ${{ inputs.owner_test }}
+        run: |
+          echo "::error::owner_test signing is off until the sealed handoff runs in a job without dependency code (ruling 1393b); the owner test app was built and checked, and nothing was uploaded. Use desktop.yml's owner test package meanwhile."
+          exit 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # Release package only: it is published once signed. An owner test run stopped above (ruling 1393b).
+        if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-release-unsigned
           path: ${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip
@@ -96,7 +209,8 @@ jobs:
     needs: build
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
-      contents: read
+      # D617: only to create the owner test draft release; nothing is pushed or published.
+      contents: write
     runs-on: macos-latest
     environment: macos-release
     timeout-minutes: 75
@@ -130,6 +244,7 @@ jobs:
           subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
           PY
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-release-unsigned
           path: ${{ runner.temp }}/unsigned
@@ -152,20 +267,141 @@ jobs:
       - name: Sign nested code and the app with Developer ID
         env:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
-        run: python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app"
+          UPDATER: ${{ inputs.updater }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          # No arrays: the hosted /bin/bash is 3.2, where an empty array under set -u aborts (macrevb-1594-1, ghglm-1393-2).
+          owner=; [ "$OWNER_TEST" = true ] && owner=--owner-test
+          feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
+          python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
       - name: Notarize, staple and verify
         env:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact"
+          UPDATER: ${{ inputs.updater }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          owner=; [ "$OWNER_TEST" = true ] && owner=--owner-test
+          feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
+          python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # Release package only: Actions artifacts of this public repository are readable by any signed-in reader.
+        if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-developer-id
           path: ${{ runner.temp }}/signed-artifact/
           if-no-files-found: error
           retention-days: 14
+      - name: Deliver the owner test package as a draft release (owner and collaborators only)
+        # Unreachable until the sealed-handoff follow-up (ruling 1393b): an owner test run stops in the build job.
+        # macrevb-1594-2 / D617: a draft release is visible only to collaborators with write access, never to the public,
+        # and creates no tag. No signing key is in this step's environment, and developer_id.py hands none to children.
+        if: ${{ inputs.owner_test }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signed-artifact"
+          gh release create "owner-test-$GITHUB_RUN_ID" ModelPlan-owner-test-arm64.zip build-receipt.json SHA256SUMS \
+            -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "ModelPlan owner test build (signed, run $GITHUB_RUN_ID)" \
+            --notes "Owner test package (D617, D665): cockpit open, Developer ID signed and notarized; with the updater it reads its channel's feed but is never in one. Draft only; never publish."
       - name: Delete the temporary keychain
         if: always()
         run: python3 desktop/native/tools/distribution/developer_id.py cleanup
+
+  feed:
+    needs: [build, sign]
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.updater && !inputs.owner_test }}
+    # Never for an owner test package (D665; its receipt is not an update candidate either, and update_publish.py receipt
+    # takes only updateCandidate receipts).
+    # The only job that reads the Sparkle EdDSA key; its environment requires the owner's approval and allows main only.
+    # It receives the stapled archive, never a Developer ID secret, and uploads nothing to the update host.
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    environment: macos-update
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            desktop/native/tools/distribution
+            desktop/native/update
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: modelplan-macos-developer-id
+          path: ${{ runner.temp }}/signed-artifact
+      - name: Check the notarized archive and name it for the feed
+        id: archive
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ needs.build.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 desktop/native/tools/distribution/update_publish.py receipt --artifact "$RUNNER_TEMP/signed-artifact" \
+            --version "$VERSION" --build "$BUILD" --feed "$MODELPLAN_UPDATE_FEED_URL" --output "$RUNNER_TEMP/update-artifact" \
+            --github-output "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP/app"
+          ditto -x -k "$RUNNER_TEMP/update-artifact/$(cat "$RUNNER_TEMP/update-artifact/ARCHIVE")" "$RUNNER_TEMP/app"
+      - name: Fetch Sparkle's sign_update (pinned release and SHA-256)
+        env:
+          # Sparkle 2.9.6, the version Package.swift compiles in; the digest is the one GitHub records for the asset.
+          SPARKLE_TOOLS_URL: https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz
+          SPARKLE_TOOLS_SHA256: 52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192
+        run: python3 desktop/native/tools/distribution/release.py fetch-sparkle --output "$RUNNER_TEMP/sparkle-tools"
+      - name: Sign the archive with the Sparkle key and add it to the feed
+        env:
+          SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          ARCHIVE: ${{ steps.archive.outputs.name }}
+        run: |
+          set -euo pipefail
+          [ -n "$SPARKLE_ED25519_PRIVATE_KEY" ] || { echo "::error::SPARKLE_ED25519_PRIVATE_KEY is not set in the macos-update environment"; exit 1; }
+          python3 desktop/native/tools/distribution/update_feed.py sign \
+            --app "$RUNNER_TEMP/app/ModelPlan.app" --archive "$RUNNER_TEMP/update-artifact/$ARCHIVE" \
+            --archive-url "$MODELPLAN_UPDATE_DOWNLOAD_BASE/$ARCHIVE" --download-base "$MODELPLAN_UPDATE_DOWNLOAD_BASE" --tool "$RUNNER_TEMP/sparkle-tools/sign_update" \
+            --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" \
+            --notes-en "desktop/native/update/notes/$VERSION.en.md" --notes-zh "desktop/native/update/notes/$VERSION.zh.md" \
+            --output-dir "$RUNNER_TEMP/update-artifact"
+          rm -f "$RUNNER_TEMP/update-artifact/ARCHIVE"
+          (cd "$RUNNER_TEMP/update-artifact" && shasum -a 256 "$ARCHIVE" appcast*.xml > SHA256SUMS)
+          # R1393-5 / #1393 P1-2: the approval is this run. check-upload --run-id compares the draft with this run's
+          # modelplan-macos-update-signed artifact, which nobody can replace after the run; anyone with write access could
+          # replace the draft files, SHA256SUMS and the release body together.
+          {
+            echo "### Update files (check-upload --run-id $GITHUB_RUN_ID compares the draft with this run's artifact)"
+            echo '```'
+            cat "$RUNNER_TEMP/update-artifact/SHA256SUMS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: modelplan-macos-update-signed
+          path: ${{ runner.temp }}/update-artifact/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Leave a draft release (archive of every build, mirror for the previous version)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          ARCHIVE: ${{ steps.archive.outputs.name }}
+          BUILD: ${{ needs.build.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/update-artifact"
+          # ghglm-1393-7: the tag names the build, so dispatching the same version again from a later commit never collides.
+          gh release create "macos-v$VERSION-b$BUILD" "$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json -R "$GITHUB_REPOSITORY" \
+            --draft --target "$GITHUB_SHA" --title "ModelPlan $VERSION (build $BUILD) for macOS ($CHANNEL)" \
+            --notes-file "$GITHUB_WORKSPACE/desktop/native/update/notes/$VERSION.en.md"
+

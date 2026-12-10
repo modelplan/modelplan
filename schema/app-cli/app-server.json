@@ -44,6 +44,13 @@
             }
           ]
         },
+        "kind": {
+          "enum": [
+            "subscription",
+            "api"
+          ],
+          "type": "string"
+        },
         "lastFailure": {
           "anyOf": [
             {
@@ -100,6 +107,12 @@
             "browser_session",
             "manual",
             "unknown"
+          ],
+          "type": "string"
+        },
+        "sourceDetail": {
+          "enum": [
+            "cli"
           ],
           "type": "string"
         },
@@ -2852,6 +2865,14 @@
             }
           ]
         },
+        "baseline": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "baselineSince": {
+          "format": "date-time",
+          "type": "string"
+        },
         "currency": {
           "pattern": "^[A-Z]{3}$",
           "type": "string"
@@ -4172,7 +4193,8 @@
       "properties": {
         "kind": {
           "enum": [
-            "publication"
+            "publication",
+            "aihot-fallback"
           ],
           "type": "string"
         },
@@ -4629,6 +4651,7 @@
             "antigravity.runtime_usage",
             "zai.account_usage.api_key",
             "minimax.account_usage.api_key",
+            "deepseek.account_usage.api_key",
             "opencodego.account_usage.api_key",
             "zai.account_usage.saved_login"
           ],

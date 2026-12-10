@@ -9,12 +9,14 @@ on:
     branches: [main]
     paths: ["desktop/native/**"]
     # "edited" only counts when the base changed (the job's if): a PR stacked on another branch, or opened elsewhere, is
-    # retargeted to main after its head events, and none of the types above fires then. #1129 head 4ec0791 never had a
+    # retargeted to main after its head events, and none of the types above fires then. a PR head once never had a
     # trigger run for that reason: it was ready_for_review while based on another branch, then base_ref_changed to main.
     types: [opened, synchronize, reopened, ready_for_review, edited]
 permissions: {}
 concurrency:
-  group: mac-compile-trigger-${{ github.event.pull_request.number }}
+  # Events whose job is skipped (the if: below) get their own group: a PR body edit or a draft push must never cancel
+  # the in-flight run of a real head and then skip itself (#1393 @169c8955: no compile for 2.5 h).
+  group: mac-compile-trigger-${{ github.event.pull_request.number }}-${{ (github.event.pull_request.draft || (github.event.action == 'edited' && !github.event.changes.base)) && 'skipped' || 'run' }}
   cancel-in-progress: true
 jobs:
   trigger:

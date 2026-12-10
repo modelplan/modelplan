@@ -25,7 +25,8 @@ type Stamp struct {
 type View struct {
 	QuotaReport               quota.Report
 	PublicModels              []digest.Model
-	PublicSpeedTiers          []digest.SpeedTier // the same publication's speed tiers (API price multipliers, WP-06)
+	PublicMultipliers         []digest.MultiplierWindow // the same publication's multiplier windows (DeepSeek off-peak, D543)
+	PublicSpeedTiers          []digest.SpeedTier        // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
 	Projection                rows.Projection
 	ActivityObserved          bool // this view uses the engine activity observer for adapted tools
@@ -151,6 +152,11 @@ func ResetEventsEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityResetEventFallbackV1 opts into reset events reported by the AIhot API while the
+// publication is stale or failing (D559). Their source.kind is "aihot-fallback": a report that
+// ModelPlan has not confirmed. Without the capability such events are never sent.
+const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 
@@ -165,6 +171,16 @@ func ResetEventLinksEnabled(ctx context.Context) bool {
 const CapabilityCockpitDetailsV1 = "cockpitDetailsV1"
 
 const CapabilityAccountTodayV1 = "accountTodayV1"
+
+// CapabilityAPIAccountsV1 (D544) opts in to rows.Account.Kind "api" and rows.Credits.Baseline.
+const CapabilityAPIAccountsV1 = "apiAccountsV1"
+
+type apiAccountsContextKey struct{}
+
+func APIAccountsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
+	return enabled
+}
 
 type accountTodayContextKey struct{}
 

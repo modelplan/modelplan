@@ -57,6 +57,27 @@ def artifact(path, allow_tree=False):
     return {'state': 'available', 'kind': 'tree', 'sha256': digest(encoded(records))}
 
 
+def restore_pruned_resolved(repo):
+    """SwiftPM deletes a tracked Package.resolved when the manifest has no pins for it (the Sparkle pin only
+    exists when MODELPLAN_SPARKLE=1). Restore exactly those tracked, deleted Package.resolved files so the
+    source stays clean; any other change is left alone and still refuses the bundle. Returns restored paths."""
+    deleted = subprocess.run(['git', '-C', str(repo), 'ls-files', '--deleted', '-z'], check=True,
+                             capture_output=True, text=True).stdout.split('\0')
+    restored = [p for p in deleted if p and Path(p).name == 'Package.resolved']
+    for path in restored:
+        subprocess.run(['git', '-C', str(repo), 'checkout', '--', path], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return restored
+
+
+def dirty_paths(path, run_git=git):
+    """Porcelain lines that make a source checkout dirty, after restoring SwiftPM-pruned Package.resolved.
+    Every clean-source check (U10 packaging, U14 runs and manifests) goes through this one function;
+    run_git lets a caller keep its own git seam."""
+    restore_pruned_resolved(path)
+    return run_git(path, 'status', '--porcelain', '--untracked-files=all').splitlines()
+
+
 def generate_bundle(spec, baseline, destination):
     validate(spec, 'candidate-input.schema.json')
     validate(baseline, 'baseline.schema.json')
@@ -66,8 +87,9 @@ def generate_bundle(spec, baseline, destination):
         if source['repository'] in seen:
             raise ValueError('duplicate source repository')
         seen.add(source['repository'])
-        if git(source['path'], 'status', '--porcelain', '--untracked-files=all'):
-            raise ValueError('source repository is dirty')
+        changed = dirty_paths(source['path'])
+        if changed:
+            raise ValueError('source repository is dirty: ' + '; '.join(changed[:20]))
         sources.append({'repository': source['repository'],
                         'sha': git(source['path'], 'rev-parse', '--verify', 'HEAD'), 'dirty': False})
     inputs = spec['artifacts']

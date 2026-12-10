@@ -55,6 +55,8 @@ type replayCase struct {
 			Body     any    `json:"body"`
 		} `json:"upstream"`
 		Responses map[string]any `json:"responses"`
+		// Codex: the fake `codex app-server` the reader may start (codex.oauth / codex.app_server routes).
+		AppServer *replayAppServer `json:"appServer"`
 	} `json:"synthetic"`
 	Steps  []replayStep   `json:"steps"`
 	Expect []replayExpect `json:"expect"`
@@ -89,6 +91,10 @@ type replayObservation struct {
 	row       *rows.Row
 	requests  int
 	cache     string
+	// Codex: account/rateLimits/read calls the fake app-server answered so far, and the saved reading's route.
+	runtimeReads int
+	route        string
+	at           time.Time
 }
 
 var replayFailsUntil = regexp.MustCompile(`^modelplan/modelplan#[0-9]+$`)
@@ -146,6 +152,8 @@ func TestD507RouteReplays(t *testing.T) {
 				seen = replayZCode(t, c, clock)
 			case "antigravity.hub", "antigravity.language_server":
 				seen = replayAntigravity(t, c, clock)
+			case "codex.oauth", "codex.app_server":
+				seen = replayCodex(t, c, clock)
 			default:
 				t.Fatalf("no replay runner for route %q", c.Route)
 			}
@@ -389,6 +397,7 @@ func replayCheck(o replayObservation, e replayExpect) error {
 		Keys       []string `json:"keys"`
 		Includes   []string `json:"includes"`
 		Texts      []string `json:"texts"`
+		Route      string   `json:"route"`
 	}
 	if len(e.Want) > 0 {
 		dec := json.NewDecoder(strings.NewReader(string(e.Want)))
@@ -419,7 +428,25 @@ func replayCheck(o replayObservation, e replayExpect) error {
 		return fmt.Errorf("value state %s, want one of %v", account.ValueState, want.ValueState)
 	case "requests":
 		if want.Total == nil || o.requests != *want.Total {
-			return fmt.Errorf("%d upstream requests so far, want %v", o.requests, want.Total)
+			return fmt.Errorf("%d upstream requests so far, want %s", o.requests, replayIntOrNone(want.Total))
+		}
+	case "runtime_reads":
+		if want.Total == nil || o.runtimeReads != *want.Total {
+			return fmt.Errorf("the runtime was asked for rate limits %d times so far, want %s", o.runtimeReads, replayIntOrNone(want.Total))
+		}
+	case "route":
+		if o.route != want.Route {
+			return fmt.Errorf("the saved reading came by route %q, want %q (refresh error %v)", o.route, want.Route, o.actionErr)
+		}
+	case "observed_at_step":
+		// Every window on the displayed row was read at this step, not carried from an older source.
+		if len(windows) == 0 {
+			return fmt.Errorf("no windows on the row (source %s %s, refresh error %v)", o.source.Status, o.source.ErrorCode, o.actionErr)
+		}
+		for _, w := range windows {
+			if w.ObservedAt == nil || w.ObservedAt.Before(o.at.Add(-time.Minute)) {
+				return fmt.Errorf("window %s/%s observed at %v, before this step's read at %s", w.LimitKey, w.Role, w.ObservedAt, o.at.Format(time.RFC3339))
+			}
 		}
 	case "windows":
 		if want.Count != nil && len(windows) != *want.Count {
@@ -505,6 +532,13 @@ func replayCheck(o replayObservation, e replayExpect) error {
 		return fmt.Errorf("unknown check %q", e.Check)
 	}
 	return nil
+}
+
+func replayIntOrNone(n *int) string {
+	if n == nil {
+		return "a total"
+	}
+	return strconv.Itoa(*n)
 }
 
 func replayContains(list []string, s string) bool {

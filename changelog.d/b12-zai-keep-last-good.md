@@ -1,0 +1,1 @@
+The ZCode quota row no longer disappears after one bad round: an unreadable native snapshot or a skipped provider keeps the last good reading, and the app's refresh button is not held behind the failure back-off.

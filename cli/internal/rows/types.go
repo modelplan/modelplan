@@ -100,11 +100,14 @@ type ResetCardSource struct {
 }
 
 type Account struct {
+	// Kind is "api" for a pay-as-you-go API account (D544); absent for a subscription.
+	Kind             AccountKind       `json:"kind,omitempty" null:"forbidden"`
 	Today            *AccountToday     `json:"today,omitempty" null:"forbidden"`
 	Activity         []AccountActivity `json:"activity,omitempty" null:"coalesced"`
 	ResetCards       *ResetCards       `json:"resetCards,omitempty" null:"forbidden"`
 	RefreshNotBefore **time.Time       `json:"refreshNotBefore,omitempty" null:"coalesced"`
 	Route            Route             `json:"route"`
+	SourceDetail     SourceDetail      `json:"sourceDetail,omitempty" null:"forbidden"`
 	SubscriptionRef  *string           `json:"subscriptionRef" null:"coalesced"`
 	AccountLocator   *string           `json:"accountLocator" null:"coalesced"`
 	Plan             Plan              `json:"plan"`
@@ -148,6 +151,11 @@ type Credits struct {
 	Unit    string   `json:"unit"`
 	// Currency is the ISO 4217 code of a money balance, when the reader reports one.
 	Currency string `json:"currency,omitempty" null:"forbidden" schema:"pattern=^[A-Z]{3}$"`
+	// Baseline (D544, Pulse BalanceBasis.sinceTopUp): the highest balance this Mac has watched since the
+	// balance last rose, in the same currency; the ring's default denominator ("observed baseline").
+	// BaselineSince is when that peak was seen. Both absent when unknown or not positive; API accounts only.
+	Baseline      *float64   `json:"baseline,omitempty" null:"forbidden" schema:"minimum=0"`
+	BaselineSince *time.Time `json:"baselineSince,omitempty" null:"forbidden"`
 }
 
 type Failure struct {

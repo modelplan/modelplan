@@ -102,6 +102,9 @@ func TestCursorSchemasAndUnknowns(t *testing.T) {
 	if e.Status != "ok" || len(e.Windows) != 5 || *e.Windows[0].UsedUSD != 2.5 || *e.Windows[3].Requests.Used != 20 || *e.Windows[3].UsedPercent != 20 || *e.Windows[4].UsedUSD != 1.3 || e.Windows[4].UsedPercent != nil {
 		t.Fatalf("monthly: %+v", e)
 	}
+	if e.Windows[1].Limit != "Grok Build Models" {
+		t.Fatalf("auto pool label: %q", e.Windows[1].Limit)
+	}
 	weekly := []byte(`{"isMerged":true,"planInfo":{"planName":"premium","includedUsagePeriod":"INCLUDED_USAGE_PERIOD_WEEKLY","includedUsageResetsAt":"1793448000000"}}`)
 	e = parseCursor(summary, weekly, []byte(`{"planUsage":{"totalPercentUsed":"41"}}`), nil, cursorNow)
 	if len(e.Windows) != 2 || e.Windows[0].Kind != "weekly" || *e.Windows[0].UsedPercent != 41 || e.Windows[0].ResetsAt == nil {

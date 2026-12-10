@@ -377,13 +377,20 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		if r.Availability == "ok" && r.Freshness != "fresh" {
 			state = "stale"
 		}
+		undecided := id == "antigravity" && policy.Tools[id].Allowed && !policy.ScopeDecided(id, consent.Local)
 		if !admitted {
 			state = "unavailable:not_admitted"
 			if a.Denied {
 				state = "unavailable:denied"
+			} else if undecided {
+				// D628: the quota scope is granted, the history scope was never decided.
+				state = "unavailable:scope_not_decided"
 			}
 		}
 		grant := diagnosticConsent(policy, id, consent.Local)
+		if undecided {
+			grant = "none" // the tool record is the quota grant's, not a decision for this scope
+		}
 		if grant == "denied" {
 			state = "unavailable:denied"
 		}

@@ -2,7 +2,7 @@
 # Dependency wake (throughput D352 change 5a): when a pull request merges to main, tell the open pull requests whose body
 # says `Depends-on: #N` or `Blocked-by: #N` that they are unblocked (one comment, deduplicated by a hidden marker). Each run reconciles the
 # current state, so a run replaced in the concurrency queue loses nothing.
-# The coordinator starts the author from the same lines (stuck-scan.sh --unblocked on the local box).
+# Maintainer automation starts the author from the same lines.
 # No secrets beyond GITHUB_TOKEN. Pull request bodies are only parsed for numbers, never executed.
 name: dependency wake
 on:

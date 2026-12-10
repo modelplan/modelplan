@@ -259,7 +259,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     weak var presence: PulseDockPresence?
     /// The presence tracks windows weakly; the owner keeps the current page's adapter alive.
     private var presenceWindow: DetachedCockpitPresence?
-    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Widget Size, Help.
+    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
     func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
         let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
             actions: .init(settings: { [weak self] in self?.settings?() },
@@ -274,7 +274,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var pageFailure: ((CockpitWindowFailure) -> Void)?
     var anchor: (() -> CGRect?)?
     var statusScreen: (() -> CGRect?)?
-    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (G3-128: attached is always
+    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (D627: attached goes to
     /// the menu bar icon's display).
     var openPoint: (() -> CGPoint?)?
     /// D204 (G3-94): the widget ignition's frame on screen; its press is not an outside click.
@@ -565,7 +565,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private let schedule: CockpitArm
     init(owner:CockpitConsoleOwner,composition:EngineDockMenuComposition,
          isForeground: @escaping @MainActor () -> Bool = { NSApp.isActive },
-         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate() } },
+         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate(ignoringOtherApps: true) } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
          noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
          slowDeadline: Duration = SharedEngineCockpitConsole.defaultSlowDeadline,
@@ -700,8 +700,14 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.updateAppearance(owner.appearance)
     }
     var isDetached: Bool { owner.shell.detached }
+    var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
+    func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
+    func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
+    func ownsWindow(_ window: NSWindow?) -> Bool { CockpitWindowController.owns(window) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
+    var tourAnchorFrames: [String: CGRect] { wantsVisible ? owner.coordinator?.tourAnchorFrames ?? [:] : [:] }
+    func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
         // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.

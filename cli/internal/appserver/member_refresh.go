@@ -95,6 +95,9 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if scope == consent.ScopeCodexRuntimeUsage {
 		_, manualDue = quota.CodexManualNext(paths.Cache, now)
 	}
+	if plan.At.After(now) && s.zaiManualDue(scope, now) {
+		manualDue = true // b12-owner-1: ZCode / Z.ai, at most once per zaiManualEvery
+	}
 	if plan.At.After(now) && !manualDue {
 		at := plan.At
 		reason := wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))

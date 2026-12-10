@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// D667 (owner 2026-12-09): the lamp is lit (amber, with the unread count) only while cautions are unread; the first press
+// opens the list on the big screen, the second press reads them and the lamp goes dark until a new caution arrives.
 // G3-56 / CKP-STRIP-06: a new caution blinks three times (or until pressed), then stays lit; pressing acknowledges it. Only a red
 // escalation or a true recurrence (the condition cleared on a real reading and came back) blinks again. Changing
 // numbers, a refresh, a close/reopen, a pending read or an app restart never re-blink. Built page, synthetic data only.
@@ -23,7 +25,8 @@ async function open(page,data,acked){
  return {send,receive,lamp:page.locator('[data-caution]')};
 }
 const flash=/\bflash\b/;
-async function pressed(page,lamp){await page.getByRole('button',{name:'Plans',exact:true}).click();await lamp.click();await expect(page.locator('.pg-alerts .mfd-alerts.all.ack')).toBeVisible();await page.keyboard.press('Escape');await expect(lamp).not.toHaveClass(flash);}
+// D667: press = the list opens on the big screen (nothing read yet); press again = read, the lamp goes dark.
+async function pressed(page,lamp){await page.getByRole('button',{name:'Plans',exact:true}).click();await lamp.click();await expect(page.locator('.pg-alerts .mfd-alerts.all.ack')).toBeVisible();await expect(lamp).toHaveClass(/\blit\b/);await lamp.click();await expect(page.locator('.pg-alerts .mfd-alerts.all.ack')).toHaveCount(0);await expect(lamp).not.toHaveClass(flash);await expect(lamp).not.toHaveClass(/\blit\b/);}
 
 test('G3-56 a pressed 0% caution stays steady through refreshes with the same state',async({page})=>{
  const {data,windows}=zeroData(),{send,receive,lamp}=await open(page,(()=>{return data;})());
@@ -31,7 +34,7 @@ test('G3-56 a pressed 0% caution stays steady through refreshes with the same st
  await expect(lamp).toHaveClass(flash);await pressed(page,lamp);
  // A refresh that moves the reset time, or the number, is the same caution.
  windows[0].resetsAt=new Date(Date.parse(windows[0].resetsAt??'2026-11-04T17:00:00Z')+60000).toISOString().replace('.000Z','Z');
- for(const pct of [0,0,3,0]){windows[0].remainingPercent=pct;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(flash);await expect(lamp).toHaveClass(/\blit\b/);}
+ for(const pct of [0,0,3,0]){windows[0].remainingPercent=pct;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(flash);await expect(lamp).not.toHaveClass(/\blit\b/,'D667: read stays dark');}
 });
 
 test('G3-56 a pending read between two 0% readings is not a clear',async({page})=>{
@@ -39,7 +42,7 @@ test('G3-56 a pending read between two 0% readings is not a clear',async({page})
  windows[0].remainingPercent=0;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(flash);await pressed(page,lamp);
  account.valueState='retained';expect(await receive(send('display',{data}))).toBe(true);
  account.valueState='current';expect(await receive(send('display',{data}))).toBe(true);
- await expect(lamp).not.toHaveClass(flash);await expect(lamp).toHaveClass(/\blit\b/);
+ await expect(lamp).not.toHaveClass(flash);await expect(lamp).not.toHaveClass(/\blit\b/);// D667: read stays dark
 });
 
 test('G3-56 a pressed caution stays steady after the cockpit closes and reopens',async({page})=>{
@@ -59,7 +62,7 @@ test('G3-56 a pressed caution is reported to the host and stays steady after an 
  const reports=await posted(page);expect(reports).toHaveLength(1);expect(reports[0]).toHaveLength(1);
  const ids=reports[0];
  // Restart: a fresh page whose load carries what the host remembered.
- o=await open(page,data,ids);await expect(o.lamp).toHaveClass(/\blit\b/);await expect(o.lamp).not.toHaveClass(flash);
+ o=await open(page,data,ids);await expect(o.lamp).not.toHaveClass(/\blit\b/);await expect(o.lamp).not.toHaveClass(flash);// D667: read before the restart, dark after it
  expect(await posted(page)).toEqual([]);
  // Without the host's memory the same page blinks again, so the memory is what keeps it steady.
  o=await open(page,data);await expect(o.lamp).toHaveClass(flash);
@@ -88,9 +91,9 @@ test('G3-56 pressing the lamp flashes the newest acknowledged caution row once, 
  const marked=page.locator('.pg-alerts .mfd-alerts li.al-mark');await expect(marked).toHaveCount(1);
  await expect(marked).toHaveClass(/\bal-flash\b/);
  const animation=await marked.evaluate(e=>{const s=getComputedStyle(e);return {name:s.animationName,count:s.animationIterationCount};});
- expect(animation.name).toBe('cockpit-red-alert-row-flash');expect(animation.count).toBe('1');
+ expect(animation.name).toBe('cockpit-alert-row-flash');expect(animation.count).toBe('1');// D667: the marked row is a neutral highlight
  await expect(lamp).toHaveCSS('outline-style','none');
- await expect(marked.locator('.al-l1')).toHaveCSS('color','rgb(255, 95, 95)');
+ await expect(marked.locator('.al-l1')).toHaveCSS('color','rgb(233, 237, 240)');// D667: the list is read in the neutral ink
  // It is the row of the caution that arrived last (the second window), and a refresh does not replay the flash.
  await expect(marked).toContainText('10%');
  expect(await receive(send('display',{data}))).toBe(true);await expect(marked).toHaveCount(1);await expect(marked).not.toHaveClass(/\bal-flash\b/);
@@ -113,7 +116,7 @@ test('G3-56 a pressed amber caution that escalates to red blinks again',async({p
  w.remainingPercent=55;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(flash);
  // Crossing the red line is an escalation: a different severity, so it blinks.
  w.remainingPercent=20;expect(await receive(send('display',{data}))).toBe(true);
- await expect(lamp).toHaveClass(/\bred\b/);await expect(lamp).toHaveClass(flash);
+ await expect(lamp).toHaveClass(/\bamber\b/);await expect(lamp).not.toHaveClass(/\bred\b/);await expect(lamp).toHaveClass(flash);// D667: never the red lamp
 });
 
 // G3-106: the amber forecast comes and goes with the recent usage rate. An idle spell (no run-out for a while) while the
@@ -131,12 +134,12 @@ test('G3-106 a pressed amber caution stays steady through a paused forecast and 
  // Idle: no run-out for a while, the window still read. Then the forecast returns with another ETA and percent.
  set(59,reset,null);expect(await o.receive(o.send('display',{data}))).toBe(true);await expect(o.lamp).not.toHaveClass(/\blit\b/);
  set(57,reset+1,1440);expect(await o.receive(o.send('display',{data}))).toBe(true);
- await expect(o.lamp).toHaveClass(/\bamber\b/);await expect(o.lamp).not.toHaveClass(flash);
+ await expect(o.lamp).not.toHaveClass(/\blit\b/);await expect(o.lamp).not.toHaveClass(flash);// D667: read, so dark
  // Next entry: a new page from what the host kept, the forecast paused and back again.
  const ids=(await posted(page)).at(-1);expect(ids).toHaveLength(1);
  set(57,reset,null);o=await open(page,data,ids);
  set(56,reset,1200);expect(await o.receive(o.send('display',{data}))).toBe(true);
- await expect(o.lamp).toHaveClass(/\bamber\b/);await expect(o.lamp).not.toHaveClass(flash);
+ await expect(o.lamp).not.toHaveClass(/\blit\b/);await expect(o.lamp).not.toHaveClass(flash);// D667: read, so dark
  // The window's next cycle is a recurrence.
  set(100,reset+7*1440,null);expect(await o.receive(o.send('display',{data}))).toBe(true);
  set(50,reset+7*1440,3*1440);expect(await o.receive(o.send('display',{data}))).toBe(true);await expect(o.lamp).toHaveClass(flash);
@@ -166,7 +169,7 @@ test('G3-56 an epoch change forgets the acknowledged cautions, so the old store 
  expect(await receive(send('clear',{...next,viewRevision:'4'}))).toBe(true);
  expect(await receive(send('display',{...next,viewRevision:'4',data}))).toBe(true);
  // The same caution in the new store is new again, and pressing reports only what was pressed after the barrier.
- await expect(lamp).toHaveClass(flash);
+ await expect(lamp).toHaveClass(flash);await pressed(page,lamp);// D667: a blink alone reports nothing; the read does
  for(const w of windows)w.remainingPercent=75;expect(await receive(send('display',{...next,viewRevision:'4',data}))).toBe(true);
  await expect(lamp).not.toHaveClass(/\blit\b/);
  // Reports after the barrier: the new blink (one id), then the clear (empty). Nothing from the old store.
@@ -187,7 +190,7 @@ test('G3-56 a clear that only changes the session keeps the acknowledged caution
  const sid='11111111-1111-4111-8111-111111111111';
  expect(await receive(send('clear',{sessionId:sid,viewRevision:'4'}))).toBe(true);
  expect(await receive(send('display',{sessionId:sid,viewRevision:'4',data}))).toBe(true);
- await expect(lamp).toHaveClass(/\blit\b/);await expect(lamp).not.toHaveClass(flash);
+ await expect(lamp).not.toHaveClass(/\blit\b/);await expect(lamp).not.toHaveClass(flash);// D667: still read, so dark
 });
 
 // glm-766-4: ids are bounded in UTF-8 bytes, like the host.

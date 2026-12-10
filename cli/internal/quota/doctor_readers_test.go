@@ -86,7 +86,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 			}
 			before := diagnosticFiles(t, cache)
 			r := diagnosticRow(t, ReaderDiagnostics(paths(), at), id)
-			if r.State != "ok" || r.Last != "0s" || r.Windows == 0 {
+			if r.State != "ok" || r.Last != "0s" || (r.Windows == 0 && id != "deepseek") { // deepseek reports a balance and no windows
 				t.Fatal("missing cache result", r)
 			}
 			if !reflect.DeepEqual(before, diagnosticFiles(t, cache)) || hits() != called {
@@ -214,7 +214,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 								t.Fatal(row)
 							}
 						case "state":
-							if !regexp.MustCompile(`^(ok|stale|not_supported_yet|unavailable:(policy_pending|denied|consent_required|privacy_blocked|not_detected|rate_limited|login_expired|confirmation_needed|partial|not_read|reader_error|no_key|no_provider_file|update_required|catalogue_off|not_admitted|config_unavailable|cache_unavailable)(:(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|unsupported_client|option_rejected|other))?)$`).MatchString(value.(string)) {
+							if !regexp.MustCompile(`^(ok|stale|not_supported_yet|unavailable:(policy_pending|denied|consent_required|privacy_blocked|not_detected|rate_limited|login_expired|confirmation_needed|partial|not_read|reader_error|no_key|no_provider_file|update_required|catalogue_off|not_admitted|scope_not_decided|config_unavailable|cache_unavailable)(:(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|unsupported_client|option_rejected|other))?)$`).MatchString(value.(string)) {
 								t.Fatal("unreviewed state", row)
 							}
 						case "cause":

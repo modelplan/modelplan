@@ -1,1 +1,0 @@
-A Copilot quota at 100% that allows overage now reads as full in the desktop cockpit, not used up. The engine marks the window itself (`full`), so the reading needs no subscription binding, and both the engine table and the Subscription page use it.

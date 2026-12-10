@@ -155,6 +155,8 @@ register('mfd', {
   ovUnreadN: ['line', '{n} 个订阅读不到 · 去设置 ›', '{n} subscriptions not read · Open Settings ›'],
   ovChartAria: ['aria', '近 {d} 天每天的 ≈费用', 'Estimated cost per day, last {d} days'],
   ovHourAria: ['aria', '今天每小时的 ≈费用', 'Estimated cost per hour, today'],
+  ovChartAriaTok: ['aria', '近 {d} 天每天的 token 用量', 'Tokens per day, last {d} days'],
+  ovHourAriaTok: ['aria', '今天每小时的 token 用量', 'Tokens per hour, today'],
   // 模型: the recommendation chart (FrontierChart style)
   ability: ['silk', '能力', 'Ability'],
   cost: ['silk', '成本', 'Cost'],
@@ -178,15 +180,23 @@ register('mfd', {
   erNow: ['lcd', '当前 {e}', 'Now {e}'],
   erTry: ['lcd', '试算 {e}', 'Try {e}'],
   erRef: ['lcd', '参考 ★{e}', 'Ref ★{e}'], // an unreported current is compared with ★
+  erRefPlain: ['lcd', '参考 {e}', 'Ref {e}'], // D640: no ★, so the reference is the model's top effort, named with no star
   erUnreported: ['line', '档位未报告', 'Effort not reported'],
-  erUnreportedTry: ['text', '档位未报告 · 仅试算', 'Effort not reported · trial only'],
+  erUnreportedTry: ['text', '档位未报告 · 按推荐档位对比', 'Effort not reported · compared with ★'],
+  erUnreportedTryPlain: ['text', '档位未报告 · 按 {e} 对比', 'Effort not reported · compared with {e}'], // D640: no ★, the base is the top effort
   erCost: ['lcd', '成本', 'Cost'],
   erAbility: ['lcd', '能力', 'Ability'],
   erOf: ['lcd', '占 {e}', 'of {e}'],
   erReadTry: ['lcd', '试算 {e}', 'Try {e}'],
   erReadNow: ['lcd', '当前 {e}', 'Now {e}'],
   erReadRec: ['line', '推荐 ★{e}', 'Recommended ★{e}'],
+  // D640: no ★ recommendation; the base effort is named with no star and no best/value title.
+  erReadTop: ['line', '{e}', '{e}'],
   erReadView: ['lcd', '查看 {e}', 'View {e}'],
+  erIsRec: ['lcd', '· 推荐', '· Rec'], // b10-owner-164: narrow form after the ★ effort in the readout row (glossary 推荐)
+  erTipRec: ['aria', '推荐档位 ★{e}：ModelPlan 按能力和成本给 {m} 推荐的档位', 'Recommended effort ★{e}: the effort ModelPlan recommends for {m} by ability and cost'],
+  erTipNow: ['aria', '当前档位 {e} · 最近会话在用', 'Current effort {e} · latest session'],
+  erTipTry: ['aria', '试算 {e}：只在本机比较能力和成本，不改工具设置。按 Esc 结束', 'Trial {e}: compared on this Mac only; tool settings unchanged. Press Esc to end'],
   erPerTask: ['lcd', '/任务', '/task'],
   erKeep: ['line', '试算 · 会话仍用 {e}', 'Trial · session on {e}'],
   erOn: ['line', '会话正在用 {e}', 'Session on {e}'],
@@ -229,6 +239,10 @@ register('mfd', {
   mdTitleUsed: ['line', '{r} · 用到 {n} 个', {one: '{r} · {n} in use', other: '{r} · {n} in use'}],
   mdTipNow: ['aria', '现在 {e}', 'now {e}'],
   mdTipAbility: ['aria', '能力 {a}', 'ability {a}'],
+  // D541/D637 (2026-12-08): rows for a model without a ModelPlan score or without a ★ effort.
+  mdUnscored: ['lcd', '未评分', 'Not scored'],
+  mdTipUnscored: ['aria', '未评分 · 还没有 ModelPlan 能力分', 'Not scored · no ModelPlan score yet'],
+  mdTipNoStar: ['aria', '无推荐档位 · 按 {e} 显示', 'no recommended effort · shown at {e}'],
   mdTipCost: ['aria', '{c}/任务', '{c}/task'],
   mdTipUse: ['aria', '{r} {n} token', '{r} {n} tokens'],
   mdTipLog: ['aria', '成本条为对数刻度', 'cost bar is log scale'],
