@@ -14,7 +14,8 @@ import (
 const blackboxAbout = `The reader black box records, on this Mac only, one line per quota read of ZCode / Z.ai and Codex:
 route, trigger, HTTP status or skip reason, duration, window count, what happened to the last good
 reading and what the card showed. When a read looks wrong it also keeps the SHAPE of the answer: key
-names, value types, empty lists and reset-time offsets. Never a value, a key, a token, an email, an
+names, value types, empty lists and reset-time offsets. Daily health records types and whether a
+percentage exceeds the valid range. Never a value, a key, a token, an email, an
 account or plan id, or any text. Kept 7 days, at most 5 MB. Nothing leaves this Mac unless you run
 "modelplan diagnostics blackbox preview", read it, and export that preview with
 "modelplan diagnostics --share --blackbox <preview id>".
@@ -51,7 +52,8 @@ func blackboxCmd(args []string, stdout, stderr io.Writer) int {
 	case "status":
 		files, size := blackbox.Usage(st.Dir)
 		return printJSON(stdout, map[string]any{"on": blackbox.Enabled(st.Dir), "dayFiles": files, "bytes": size,
-			"records": len(blackbox.Records(st.Dir, now)), "keepDays": 7, "maxBytes": blackbox.MaxBytes})
+			"records": len(blackbox.Records(st.Dir, now)), "keepDays": 7, "maxBytes": blackbox.MaxBytes,
+			"dailyHealth": blackbox.DailyHealth(st.Dir, now)})
 	case "preview":
 		id, b, err := blackbox.Preview(st.Dir, now)
 		if errors.Is(err, blackbox.ErrFull) {

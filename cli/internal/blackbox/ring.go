@@ -241,6 +241,15 @@ func encodeLine(rec Record) ([]byte, error) {
 // appendRecord writes one line for session, after pruning the ring to make room. It writes nothing
 // when the session ended while the round ran.
 func appendRecord(cache, session string, rec Record, at time.Time) error {
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return errors.New("black box busy")
+	}
+	defer unlock()
+	if Session(cache) != session {
+		return nil
+	}
+	rec.Notice = noticeFor(cache, session, rec, at)
 	line, err := encodeLine(rec)
 	if err != nil {
 		return err
@@ -252,14 +261,6 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 		}
 	}
 	line = append(line, '\n')
-	unlock, ok := lockRing(cache)
-	if !ok {
-		return errors.New("black box busy")
-	}
-	defer unlock()
-	if Session(cache) != session {
-		return nil
-	}
 	prune(cache, at, len(line))
 	f, err := os.OpenFile(dayPath(cache, at), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -267,6 +268,9 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 	}
 	_, werr := f.Write(line)
 	cerr := f.Close()
+	if werr == nil && cerr == nil && rec.Notice != "" && Session(cache) == session {
+		rememberNotice(cache, session, rec, at)
+	}
 	return errors.Join(werr, cerr)
 }
 

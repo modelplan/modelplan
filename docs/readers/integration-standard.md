@@ -271,3 +271,9 @@ Update a card only when one of these happens:
 4. If a card is affected, propose the card update, with what changed and why.
 
 The coordinator reviews each card update. A reader lane changes the code. Because cards and the index persist, a new tool costs one card, and a changed reference costs one card update.
+
+For reference-watch, generate exact upstream path rows from the port map with
+`node scripts/reference-watch-paths.mjs`. To combine them with a watcher's repository pins, stable
+rules and supplemental documentation paths, pass its existing config as the argument. The combined
+config can be supplied to the watcher with `RW_CONF`; keep the generated config next to the original
+when its baseline and acknowledgement paths are relative.
