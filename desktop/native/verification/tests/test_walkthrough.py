@@ -295,7 +295,7 @@ class DogfoodSeed(unittest.TestCase):
         for english, chinese in self.SEED["walk"]["targets"]["zh-Hans"].items():
             kind_en, text_en = english.split(":", 1)
             kind_zh, text_zh = chinese.split(":", 1)
-            if "Shortcut key" in text_en or kind_en in ("value", "title") or kind_zh != kind_en:
+            if "Shortcut key" in text_en or "unread alerts" in text_en or kind_en in ("value", "title") or kind_zh != kind_en:
                 continue  # templates, native alerts and native menu titles: covered below
             with self.subTest(english=english):
                 self.assertIn(text_zh.rstrip(" ·"), zh_of.get(text_en.rstrip(" ·"), set()) | {z for e, zs in zh_of.items() if e.startswith(text_en.rstrip(" ·")) for z in zs})
@@ -307,6 +307,17 @@ class DogfoodSeed(unittest.TestCase):
             text = (ROOT / name.split("/", 1)[1]).read_text(encoding="utf-8")
             self.assertEqual(re.findall(r"Shortcut key (?!⌥)\d", text), [], name)
             self.assertEqual(re.findall(r"快捷键 (?!⌥)\d", text), [], name)
+
+    def test_alert_lamp_target_is_the_lit_lamp_label(self):
+        """Invariant: the ALERT lamp journey presses the lamp by the label the cockpit renders while alerts are unread (D667: "{n} unread alerts"; dark lamp: "Alert inactive")."""
+        host = (self.STRINGS / "host.js").read_text(encoding="utf-8")
+        zh, en = re.search(r"alertUnread: \['aria', '([^']*)', '([^']*)'\]", host).groups()
+        for language, template in (("en", en), ("zh-Hans", zh)):
+            step = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, language)}["j-alert-open"]
+            target = next(a["target"] for a in step["actions"] if a["op"] == "click")
+            lamp = {"label": template.replace("{n}", "3"), "frame": [0.0, 0.0, 30.0, 30.0]}
+            with self.subTest(language=language):
+                self.assertIs(w.resolve({"windows": [{"children": [lamp]}]}, target), lamp)
 
     def test_retarget_reaches_actions_and_checks(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
