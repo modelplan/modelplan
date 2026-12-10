@@ -182,6 +182,7 @@ import ModelPlanWire
                 result.hoverDelay = 0.3
                 return result
             }
+            controller.onActivate = { [weak host] id in _ = host?.activateTETile(id) }
             host.installInteraction(controller)
             controller.start()
             defer { host.subscriptionCockpitRequested = nil; controller.stop() }
@@ -207,6 +208,7 @@ import ModelPlanWire
             let env = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
             try Data((delivered.joined(separator: "\n") + "\n").utf8)
                 .write(to: env.appendingPathComponent("dock-instrument-checks/dock-visual/wp15/d703/\(finish)-tile-scope.txt"))
+            XCTAssertEqual(delivered, [scope, "all"], "Capture both production Deck routes")
         }
     }
 
