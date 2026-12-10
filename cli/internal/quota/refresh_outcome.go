@@ -38,7 +38,12 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 	if snap := loadNative(p.Cache); snap != nil && snap.ObservedAt.Equal(at) {
 		for _, entry := range snap.Providers {
 			if entry.Provider == definition.Tool {
-				if !entry.ObservedAt.Equal(at) {
+				attempted := entry.ObservedAt.Equal(at)
+				if definition.Tool == "zai" {
+					budget, err := readReaderAttempt(p.Cache, "zai")
+					attempted = err == nil && budget.AttemptAt != nil && budget.AttemptAt.Equal(at)
+				}
+				if !attempted {
 					return "not_attempted"
 				}
 				if entry.Status == "ok" {

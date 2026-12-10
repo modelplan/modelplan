@@ -16,9 +16,19 @@ import (
 type ScopeRefreshPlan struct {
 	Provider      string
 	At            time.Time
+	ManualAt      *time.Time
 	Admitted      bool
 	BudgetKnown   bool
 	PolicyPending bool
+}
+
+// Deadline returns the earliest planned dispatch for this trigger. The locked
+// reader rechecks it before a request.
+func (p ScopeRefreshPlan) Deadline(manual bool) time.Time {
+	if manual && p.ManualAt != nil {
+		return *p.ManualAt
+	}
+	return p.At
 }
 
 func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, error) {
@@ -55,12 +65,19 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	case consent.Runtime:
 		if definition.Tool == "codex" {
 			plan.Admitted = !CodexAccountOff() && p.Cache != ""
-			next, err := codexRefreshNext(p.Cache)
+			next, err := codexRefreshNextFor(p.Cache, false)
 			if err != nil {
 				plan.BudgetKnown = false
 				return plan, nil
 			}
 			plan.At = laterRefreshTime(now, next)
+			manual, err := codexRefreshNextFor(p.Cache, true)
+			if err != nil {
+				plan.BudgetKnown = false
+				return plan, nil
+			}
+			manual = laterRefreshTime(now, manual)
+			plan.ManualAt = &manual
 			return plan, nil
 		}
 	case consent.Credential, consent.ExplicitKey:
@@ -88,6 +105,23 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		}
 	}
 	if !plan.Admitted {
+		return plan, nil
+	}
+	if definition.Tool == "zai" {
+		var previous codexbarEntry
+		if capture := loadNative(p.Cache); capture != nil {
+			for _, entry := range capture.Providers {
+				if entry.Provider == "zai" {
+					previous = entry
+					break
+				}
+			}
+		}
+		auto, manual, err := zaiRefreshDeadlines(p, previous)
+		plan.BudgetKnown = err == nil
+		plan.At = laterRefreshTime(now, auto)
+		manual = laterRefreshTime(now, manual)
+		plan.ManualAt = &manual
 		return plan, nil
 	}
 	next := time.Time{}
@@ -137,14 +171,6 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		if !antigravityRetryDue(p) {
 			next = laterRefreshTime(next, loadAntigravityState(p.Cache).NextAt)
 		}
-	case "zai":
-		next = laterRefreshTime(next, loadZaiConfigState(p.Cache).NextAt)
-		// b8-owner-61 (macrevb-1413-1): a moved ZCode route generation (a reseal, a provider-file
-		// rewrite) is read at the one-minute floor, not behind the old deadlines; the dispatcher
-		// admits it the same way (refreshNativeSelected, zcodeGenerationRetryDue).
-		if at, ok := zcodeGenerationRetryAt(p); ok {
-			next = at
-		}
 	}
 	plan.At = laterRefreshTime(now, next)
 	if p.Cache == "" {
@@ -157,4 +183,27 @@ func laterRefreshTime(a, b time.Time) time.Time {
 		return b.UTC()
 	}
 	return a.UTC()
+}
+
+// zaiRefreshDeadlines joins the native and typed legacy clocks before applying
+// the shared dispatch policy. Typed state belongs only to the configured route.
+func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Time, err error) {
+	budget, err := readReaderAttempt(p.Cache, "zai")
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	local, err := legacyNativeNext(p.Cache, "zai", previous)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	last, code := previous.ObservedAt, previous.ErrorCode
+	if legacyConfigRoute(p, "zai") && !pastedGLMKeyRoute(p) {
+		state := loadZaiConfigState(p.Cache)
+		local = laterRefreshTime(local, state.NextAt)
+		last, code = state.AttemptAt, state.ErrorCode
+		if at, moved := zcodeGenerationRetryAt(p); moved {
+			local = at
+		}
+	}
+	return budget.deadline(local, last, code, false), budget.deadline(local, last, code, true), nil
 }

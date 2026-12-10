@@ -3,6 +3,7 @@ package appserver
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,11 +20,17 @@ import (
 
 func zaiPlannerFixture(t *testing.T, now time.Time, ran chan bool) (*RefreshScheduler, *memoryBackend, func(consent.Admission) quota.Paths) {
 	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
+	var attempted atomic.Bool
 	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now },
 		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
-			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(30 * time.Minute)}, nil
+			manual := now
+			if attempted.Load() {
+				manual = now.Add(30 * time.Second)
+			}
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(30 * time.Minute), ManualAt: &manual}, nil
 		},
 		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
+			attempted.Store(true)
 			ran <- quota.IsManualRefresh(ctx)
 			return nil
 		}})
@@ -87,5 +94,40 @@ func TestZaiMemberRefreshGoesThroughTheCooldown(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the member refresh did not run")
+	}
+}
+
+// A scheduler backoff later than the persisted plan cannot hold an explicit read.
+func TestD692ZaiMemberRefreshSkipsSchedulerBackoffWhenPlanIsDue(t *testing.T) {
+	now := time.Now().UTC()
+	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
+	ref := "0123456789abcdef"
+	backend.view.Projection.Rows = []rows.Row{{ID: "zai", State: rows.StateFresh, Accounts: []rows.Account{{Route: rows.RouteAPIKeyAPI, SubscriptionRef: &ref}}}}
+	ran := make(chan bool, 1)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{
+		Backend: backend, Paths: paths, Now: func() time.Time { return now },
+		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now, ManualAt: &now}, nil
+		},
+		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
+			ran <- quota.IsManualRefresh(ctx)
+			return nil
+		},
+	})
+	t.Cleanup(s.Close)
+	s.mu.Lock()
+	s.autoNext["zai"], s.autoReason["zai"] = now.Add(10*time.Minute), wire.MemberRefreshBackoff
+	s.mu.Unlock()
+	member := wire.RefreshMember{RowID: "zai", Route: rows.RouteAPIKeyAPI, SubscriptionRef: ref}
+	if result, _, err := s.RequestMember(context.Background(), member); err != nil || result.Outcome != wire.MemberRefreshStarted {
+		t.Fatalf("member refresh: %+v %v", result, err)
+	}
+	select {
+	case manual := <-ran:
+		if !manual {
+			t.Fatal("member refresh ran without the manual mark")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("member refresh never reached the reader")
 	}
 }

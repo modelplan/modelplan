@@ -76,30 +76,7 @@ type RefreshScheduler struct {
 	decisions      refreshDecisionRing
 	observeWake    chan struct{}
 	observations   observeRing
-	observeLogged  string    // the outcome codes observe-decisions.json holds
-	zaiManualAt    time.Time // the last time a user refresh of ZCode / Z.ai went through the cooldown (b12-owner-1)
-}
-
-// zaiManualEvery spaces the refreshes a user may push through the planner's cooldown for ZCode / Z.ai.
-const zaiManualEvery = 30 * time.Second
-
-func zaiRefreshScope(scope string) bool {
-	return scope == consent.ScopeZaiAccountUsageAPIKey || scope == consent.ScopeZaiAccountUsageSavedLogin
-}
-
-// zaiManualDue: a refresh the user asked for may go through the cooldown of a ZCode / Z.ai read, at most
-// once per zaiManualEvery; automatic rounds keep the schedule. A true answer books the slot.
-func (s *RefreshScheduler) zaiManualDue(scope string, now time.Time) bool {
-	if !zaiRefreshScope(scope) {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.zaiManualAt.IsZero() && now.Sub(s.zaiManualAt) < zaiManualEvery {
-		return false
-	}
-	s.zaiManualAt = now
-	return true
+	observeLogged  string // the outcome codes observe-decisions.json holds
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -264,11 +241,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 			case plan.PolicyPending || !plan.Admitted || !allowed[scope]:
 				disable(wire.RefreshReadOnly)
 			default:
-				// b12-owner-1: the user's own refresh of ZCode / Z.ai is not answered with the failure cooldown.
-				at := plan.At
-				if at.After(now) && !automatic && s.zaiManualDue(scope, now) {
-					at = now
-				}
+				at := plan.Deadline(!automatic)
 				if at.After(now) {
 					scheduled.At = at
 					disable(wire.RefreshCooldown)
@@ -531,19 +504,11 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending {
 		return
 	}
-	// A member refresh is one the user asked for: after a transient Codex failure it may read
-	// one minute later instead of waiting out the back-off (owner bad case 2026-11-28).
-	// The same holds for ZCode / Z.ai (b12-owner-1): a user's read goes through the back-off, once.
-	zaiManual := zaiRefreshScope(job.scope) && (job.member != nil || !job.automatic)
-	manual := job.member != nil || zaiManual
-	manualDue := zaiManual
-	if manual && job.scope == consent.ScopeCodexRuntimeUsage {
-		_, manualDue = quota.CodexManualNext(paths.Cache, s.now())
-	}
-	if plan.At.After(s.now()) && !manualDue {
-		job.at = plan.At
+	manual := job.member != nil || !job.automatic
+	if at := plan.Deadline(manual); at.After(s.now()) {
+		job.at = at
 		s.mu.Lock()
-		s.pending[job.key] = plan.At
+		s.pending[job.key] = at
 		s.scheduled[job.key] = job
 		s.signal()
 		s.mu.Unlock()

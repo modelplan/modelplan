@@ -78,6 +78,7 @@ const (
 var firstReadRetries = []time.Duration{20 * time.Second, time.Minute, 5 * time.Minute}
 
 type accountSnap struct {
+	loginCurrent  func() bool           // In-memory publication fence for a saved sign-in.
 	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
 	SchemaVersion int                   `json:"schemaVersion"`
 	ObservedAt    time.Time             `json:"observedAt"`
@@ -102,9 +103,8 @@ type accountSnap struct {
 	FirstFailures int `json:"firstFailures,omitempty"`
 	// ErrorCode: the fixed ReaderErrorCode vocabulary word for a failed read (never provider text).
 	ErrorCode string `json:"errorCode,omitempty"`
-	// Good: on a failed read, the last good reading if it is younger than accountKeep. The failure
-	// itself keeps the status, time and back-off; the retained windows keep the row (and its ring)
-	// alive as a stale reading instead of being thrown away.
+	// Good keeps the admitted windows whose own resets have not passed.
+	// The top-level snapshot keeps the latest attempt's status and time.
 	Good *accountSnap `json:"good,omitempty"`
 	// Failures: the last accountFailureRing failed reads, oldest first, kept across later good
 	// reads so a cause is not lost once a read succeeds again. Fixed codes and times only.
@@ -276,23 +276,44 @@ func nextFailures(previous *accountSnap, s *accountSnap, now time.Time) []accoun
 	return ring
 }
 
-// retainGood is the last good reading a new failure carries forward: the previous snapshot if it
-// was good, or the one the previous failure was already carrying, while younger than accountKeep.
-func retainGood(previous *accountSnap, now time.Time) *accountSnap {
-	if previous == nil {
-		return nil
+// codexGood is the snapshot that owns the last published windows.
+func codexGood(previous *accountSnap) *accountSnap {
+	if previous != nil && previous.Status != "ok" {
+		return previous.Good
 	}
-	good := previous
-	if previous.Status != "ok" {
-		good = previous.Good
+	return previous
+}
+
+func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAllowed bool) {
+	good := codexGood(previous)
+	prior := displayReading{}
+	if good != nil {
+		prior = displayReading{windows: good.Windows, lastGoodAt: good.ObservedAt}
 	}
-	if good == nil || good.Status != "ok" || good.ObservedAt.After(now) || now.Sub(good.ObservedAt) > accountKeep {
-		return nil
+	switched := good != nil && good.SubscriptionRef != "" && attempt.SubscriptionRef != "" && good.SubscriptionRef != attempt.SubscriptionRef
+	reading := decideDisplay(prior, displayAttempt{
+		ok: attempt.Status == "ok", code: attempt.ErrorCode, observedAt: attempt.ObservedAt, windows: attempt.Windows,
+	}, now, displayBoundary{accountChanged: switched || !oldAllowed})
+	if attempt.Status == "ok" && len(attempt.Windows) > 0 {
+		if len(reading.windows) == 0 {
+			// A shaped answer can describe cycles that have already ended.
+			// Preserve the successful attempt separately from display availability.
+			return
+		}
+		if reading.lastGoodAt.Equal(attempt.ObservedAt) {
+			attempt.Windows = reading.windows
+			return
+		}
 	}
-	kept := *good
-	kept.Good = nil
-	kept.Failures = nil
-	return &kept
+	if attempt.Status == "ok" {
+		attempt.Status, attempt.ErrorCode, attempt.Error = "error", "other", "no usage windows"
+	}
+	attempt.Windows = nil
+	if len(reading.windows) > 0 && good != nil {
+		kept := *good
+		kept.Windows, kept.Good, kept.Failures = reading.windows, nil, nil
+		attempt.Good = &kept
+	}
 }
 
 // failureCode is the public reason word of a failed snapshot.
@@ -331,9 +352,6 @@ func accountFailureWait(s *accountSnap) time.Duration {
 // normal timer (Sources/CodexBar/Settings/SettingsStore.swift:9-34, five minutes by default).
 var transientRetries = []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, accountRetryAfter}
 
-// manualRetryAfter: an explicit refresh may ask again this soon after a transient failure.
-const manualRetryAfter = time.Minute
-
 // transientFailure: the cause clears without the user (an outage, a lost pipe, a timeout). A
 // sign-in problem, a missing or outdated CLI keep the ordinary wait.
 func transientFailure(code string) bool {
@@ -358,8 +376,7 @@ func failureStreak(s *accountSnap) int {
 	return n
 }
 
-// manualRefreshKey marks a refresh the user asked for (the CLI's --refresh-account or the app's
-// member refresh), which may ask again manualRetryAfter after a transient failure.
+// manualRefreshKey marks an explicit CLI or app refresh.
 type manualRefreshKey struct{}
 
 // WithManualRefresh marks ctx as a refresh the user asked for.
@@ -373,28 +390,26 @@ func IsManualRefresh(ctx context.Context) bool {
 	return v
 }
 
-// CodexManualNext is when a refresh the user asks for may read again after a transient failure,
-// and whether that time has come by now. ok is false when the ordinary schedule applies.
-func CodexManualNext(cache string, now time.Time) (time.Time, bool) {
-	state, _ := consent.Current()
-	s := loadCurrentAccount(cache, state)
-	if s == nil || s.Status == "ok" || awaitingFirstRead(s) || !transientFailure(s.failureCode()) {
-		return time.Time{}, false
-	}
-	at := s.ObservedAt.Add(manualRetryAfter)
-	return at, !now.Before(at)
-}
-
-// codexRefreshNextFor is codexRefreshNext, shortened for a refresh the user asked for.
-func codexRefreshNextFor(cache string, now time.Time, manual bool) (time.Time, error) {
+// codexRefreshNextFor applies the shared spacing and upstream hold to Codex.
+func codexRefreshNextFor(cache string, manual bool) (time.Time, error) {
 	next, err := codexRefreshNext(cache)
-	if err != nil || !manual || !now.Before(next) {
+	if err != nil {
 		return next, err
 	}
-	if at, ok := CodexManualNext(cache, now); ok {
-		return at, nil
+	budget, err := readReaderAttempt(cache, "codex")
+	if err != nil {
+		return time.Time{}, err
 	}
-	return next, nil
+	var last time.Time
+	var code string
+	state, _ := consent.Current()
+	if snapshot := loadCurrentAccount(cache, state); snapshot != nil {
+		last = snapshot.ObservedAt
+		if snapshot.Status != "ok" {
+			code = snapshot.failureCode()
+		}
+	}
+	return budget.deadline(next, last, code, manual), nil
 }
 
 // codexRPCErrorCode names the class of a JSON-RPC error from Codex's app-server with a fixed
@@ -553,7 +568,7 @@ func AccountDue(cache string, now time.Time) bool {
 	if off() || cache == "" {
 		return false
 	}
-	next, err := codexRefreshNext(cache)
+	next, err := codexRefreshNextFor(cache, false)
 	return err == nil && !now.Before(next)
 }
 
@@ -617,7 +632,7 @@ func refreshAccountNow(ctx context.Context, cache string, resolve func(context.C
 		return ""
 	}
 	ctx = WithManualRefresh(ctx)
-	if next, err := codexRefreshNextFor(cache, now, true); err == nil && now.Before(next) {
+	if next, err := codexRefreshNextFor(cache, true); err == nil && now.Before(next) {
 		at := next.UTC()
 		r.Status, r.NextAt, r.Reason = "too_soon", &at, failure()
 		return r
@@ -663,9 +678,6 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	// A finished reading must survive a brief hold on the consent lock, and a timed-out read
 	// must still be recorded, so this bounded wait does not follow the read's context.
 	previous := (*accountSnap)(nil)
-	// shortcut: a refresh the user asked for reads before the back-off ends (one minute after a
-	// transient failure); its own result then sets the next automatic read.
-	shortcut := false
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
@@ -675,9 +687,14 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			scope = consent.ScopeCodexAccountUsageSavedLogin
 		}
 		s.Admission = state.CaptureStamp(scope)
+		old := codexGood(previous)
+		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
 		if s.Status != "ok" {
+			if s.Good != nil && s.UsageRead && s.Good.Route == s.Route {
+				s.Good.Usage, s.Good.UsageRead = s.Usage, true
+			}
 			if awaitingFirstRead(previous) {
 				s.FirstFailures = 1
 				if previous != nil {
@@ -685,19 +702,19 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 				}
 			}
 			wait = accountFailureWait(s)
-			s.Good = retainGood(previous, now)
 			// macrev2-1493-3: a failed read keeps the last model list and its times, so a list read
 			// within codexModelsKeep survives a failure that outlives the retained reading.
 			codexCarryModels(s, previous)
 		}
-		book := reserveReaderAttempt
-		if shortcut {
-			book = setReaderAttempt
-		}
-		if err := book(cache, "codex", now.Add(wait)); err != nil {
+		if err := finishReaderAttempt(ctx, cache, "codex", s.ErrorCode, now.Add(wait)); err != nil {
 			return err
 		}
-		return consent.PublishContext(context.Background(), state.Fence(), func() error { return save(cache, s) })
+		return consent.PublishContext(context.Background(), state.Fence(), func() error {
+			if s.loginCurrent != nil && !s.loginCurrent() {
+				return errCodexAccountChanged
+			}
+			return save(cache, s)
+		})
 	}
 	if off() {
 		return errors.New("disabled by MODELPLAN_CODEX_ACCOUNT")
@@ -708,28 +725,18 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
-	next, err := codexRefreshNext(cache)
-	if err != nil {
+	next, err := codexRefreshNextFor(cache, IsManualRefresh(ctx))
+	if err != nil || now.Before(next) {
 		return err
 	}
-	if now.Before(next) {
-		if _, due := CodexManualNext(cache, now); !IsManualRefresh(ctx) || !due {
-			return nil
-		}
-		shortcut = true
-	}
 	previous = loadCurrentAccount(cache, state)
-	if previous == nil && loadAccount(cache) != nil {
-		// The cache belongs to a consent store that was rebuilt: its schedule is no budget for this grant (G3-36).
-		// A first read after Forget (no snapshot) keeps the shared reservation.
-		_ = os.Remove(readerAttemptPath(cache, "codex"))
-	}
 	// A read killed before it records anything must not cost a first read the full interval.
 	reserve, timeout := AccountEvery, accountTimeout
 	if awaitingFirstRead(previous) {
 		reserve, timeout = firstReadRetries[0], accountFirstTimeout
 	}
-	if err := reserveReaderAttempt(cache, "codex", now.Add(reserve)); err != nil {
+	ctx, err = startReaderAttempt(ctx, cache, "codex", now, now.Add(reserve))
+	if err != nil {
 		return err
 	}
 	if !consent.CurrentFence(state.Fence()) {
@@ -778,7 +785,10 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		}
 	}
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
-		return errCodexLaunchRevoked // consent changed mid-read: nothing is recorded
+		return errCodexLaunchRevoked
+	}
+	if errors.Is(err, errCodexAccountChanged) {
+		return err
 	}
 	if err != nil {
 		// Runtime and process errors may contain credentials, paths or identities.
@@ -798,10 +808,21 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			status, reason, code = toolcli.RuntimeMissing, toolcli.RuntimeNextStep, "runtime_missing"
 			safeErr = toolcli.ErrRuntimeMissing
 		}
-		return errors.Join(safeErr, commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: status, Error: reason, ErrorCode: code}))
+		failed := &accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: status, Error: reason, ErrorCode: code, Route: route}
+		if resp != nil {
+			failed.loginCurrent = resp.loginCurrent
+			if resp.identity != "" {
+				failed.SubscriptionRef = lookupSubscription(cache, "codex-account", resp.identity)
+				if old := codexGood(previous); old != nil && old.SubscriptionRef != "" && old.SubscriptionRef != failed.SubscriptionRef {
+					previous = nil
+				}
+			}
+		}
+		return errors.Join(safeErr, commit(failed))
 	}
 	s := snapFrom(resp, now)
 	s.Route = route
+	s.loginCurrent = resp.loginCurrent
 	s.ReportedModels = resp.models
 	if route == "app-server" {
 		at := now.UTC()
@@ -879,6 +900,7 @@ type rlCredits struct {
 }
 
 type rlResponse struct {
+	loginCurrent         func() bool
 	RateLimits           *rlSnapshot            `json:"rateLimits"`
 	RateLimitsByLimitID  map[string]*rlSnapshot `json:"rateLimitsByLimitId"`
 	identity             string                 // from account/read; never cached
@@ -1270,13 +1292,16 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	if s != nil && s.Status == toolcli.RuntimeMissing && now.Sub(s.ObservedAt) <= accountKeep && !s.ObservedAt.After(now) {
 		r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: toolcli.RuntimeMissing, Reason: toolcli.RuntimeNextStep, ErrorCode: "runtime_missing"})
 	}
-	// A failed refresh keeps the last good windows while they are younger than accountKeep: the
-	// row stays, marked stale, with the failure named (a stale reading keeps its ring).
 	var failed *accountSnap
-	if s != nil && s.Status != "ok" && s.Good != nil && !s.ObservedAt.After(now.Add(5*time.Minute)) &&
-		!s.Good.ObservedAt.After(now) && now.Sub(s.Good.ObservedAt) <= accountKeep &&
-		codexCaptureAllowed(admission, s.Good) {
-		failed, s = s, s.Good
+	if s != nil && s.Status != "ok" && !s.ObservedAt.After(now.Add(5*time.Minute)) {
+		if s.Good != nil && !s.Good.ObservedAt.After(now) && codexCaptureAllowed(admission, s.Good) {
+			failed, s = s, s.Good
+		} else if s.UsageRead || s.Credits != nil {
+			failed = s
+			balance := *s
+			balance.Status = "ok"
+			s = &balance
+		}
 	}
 	// failureSource names the failed refresh; shown says whether the retained windows are the ones shown.
 	failureSource := func(shown bool) {
@@ -1298,9 +1323,24 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: "error", ErrorCode: s.failureCode(),
 			Reason: "last refresh failed at " + s.ObservedAt.UTC().Format(time.RFC3339)})
 	}
-	if s == nil || s.Status != "ok" || now.Sub(s.ObservedAt) > accountKeep || s.ObservedAt.After(now.Add(5*time.Minute)) {
+	if s == nil || s.Status != "ok" || s.ObservedAt.After(now.Add(5*time.Minute)) {
 		return
 	}
+	current := *s
+	current.Windows = decideDisplay(displayReading{windows: s.Windows, lastGoodAt: s.ObservedAt},
+		displayAttempt{}, now, displayBoundary{}).windows
+	if len(current.Windows) == 0 && (failed != nil && !failed.UsageRead && failed.Credits == nil ||
+		now.Sub(s.ObservedAt) > accountKeep && failed == nil) {
+		if failed != nil && now.Sub(failed.ObservedAt) <= accountKeep && failed.Status != toolcli.RuntimeMissing {
+			r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: "error", ErrorCode: failed.failureCode(),
+				Reason: "last refresh failed at " + failed.ObservedAt.UTC().Format(time.RFC3339)})
+		}
+		return
+	}
+	if failed != nil && failed.UsageRead {
+		current.Usage, current.UsageRead = failed.Usage, true
+	}
+	s = &current
 	// Owner decision (2026-11-06, G3-20 option B): while Codex's own live account reading is
 	// available it is the only Codex account. Session logs carry no account, so they are not a
 	// second source: no guessing which login wrote them, no joining, no second row. Only the
@@ -1413,7 +1453,13 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	if s.SubscriptionRef != "" && !IdentityOff() {
 		a.Subscription = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
 	}
-	if s.UsageRead && (a.Credits == nil || !s.ObservedAt.Before(a.Credits.ObservedAt)) {
+	balanceAt := s.ObservedAt
+	if s.Usage != nil {
+		balanceAt = s.Usage.ObservedAt
+	} else if failed != nil && failed.UsageRead {
+		balanceAt = failed.ObservedAt
+	}
+	if s.UsageRead && (a.Credits == nil || !balanceAt.Before(a.Credits.ObservedAt)) {
 		a.Credits = s.Usage // the newer say wins, "none" included
 	}
 	if c := s.Credits; c != nil {
@@ -1533,6 +1579,10 @@ type whamRateLimit struct {
 // RPC and the OAuth read's own answer (codex_oauth.go). A malformed 5h window, or no window at all,
 // gives no reading. Only plan, windows and credits are taken; e-mail and ids are not decoded.
 func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
+	return whamUsageSnapshot(body, now, false)
+}
+
+func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot {
 	var b struct {
 		PlanType  *string        `json:"plan_type"`
 		RateLimit *whamRateLimit `json:"rate_limit"`
@@ -1542,13 +1592,16 @@ func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 			Balance    json.RawMessage `json:"balance"`
 		} `json:"credits"`
 	}
-	if json.Unmarshal(body, &b) != nil || b.RateLimit == nil {
+	if json.Unmarshal(body, &b) != nil {
 		return nil
 	}
 	limit := "codex"
 	snap := whamSnapshot(b.RateLimit, limit, now)
 	if snap == nil {
-		return nil
+		if !balanceOnly || b.Credits == nil {
+			return nil
+		}
+		snap = &rlSnapshot{LimitID: &limit}
 	}
 	snap.PlanType = b.PlanType
 	if c := b.Credits; c != nil {

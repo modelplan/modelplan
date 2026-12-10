@@ -156,11 +156,16 @@ func TestAccountReadingMergesWithLogsAndAddsCredits(t *testing.T) {
 	if len(alone.Accounts) != 1 || alone.Sources[0].Status != "ok" || len(alone.Accounts[0].Windows) != 2 {
 		t.Fatalf("alone = %+v", alone)
 	}
-	// Too old: ignored.
+	// D692: the age alone cannot erase a still-current weekly window.
 	stale := Report{}
-	applyAccount(&stale, cache, acctNow.Add(7*time.Hour))
-	if len(stale.Accounts) != 0 {
-		t.Fatal("a reading older than 6h is ignored")
+	at := acctNow.Add(7 * time.Hour)
+	applyAccount(&stale, cache, at)
+	if len(stale.Accounts) != 1 || len(stale.Accounts[0].Windows) != 1 || stale.Accounts[0].Windows[0].Kind != "weekly" {
+		t.Fatalf("expected only the unexpired weekly reading: %+v", stale.Accounts)
+	}
+	Evaluate(&stale.Accounts[0], at)
+	if !stale.Accounts[0].Stale {
+		t.Fatal("the weekly reading appeared fresh")
 	}
 }
 

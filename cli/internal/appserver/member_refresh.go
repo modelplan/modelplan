@@ -90,16 +90,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if !plan.Admitted || plan.PolicyPending {
 		return refused, stamp, nil
 	}
-	// Owner bad case 2026-11-28: one minute after a transient Codex failure the user may ask again.
-	manualDue := false
-	if scope == consent.ScopeCodexRuntimeUsage {
-		_, manualDue = quota.CodexManualNext(paths.Cache, now)
-	}
-	if plan.At.After(now) && s.zaiManualDue(scope, now) {
-		manualDue = true // b12-owner-1: ZCode / Z.ai, at most once per zaiManualEvery
-	}
-	if plan.At.After(now) && !manualDue {
-		at := plan.At
+	if at := plan.Deadline(true); at.After(now) {
 		reason := wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
 		return deferredMember(reason, &at), stamp, nil
 	}
@@ -119,7 +110,8 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		}
 		return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 	}
-	if until := s.autoNext[key]; until.After(now) && !manualDue {
+	manualBackoff := plan.ManualAt != nil && (plan.ManualAt.Before(plan.At) || s.autoReason[key] == wire.MemberRefreshBackoff)
+	if until := s.autoNext[key]; until.After(now) && !manualBackoff {
 		at := until.UTC()
 		reason := s.autoReason[key]
 		if reason == "" {

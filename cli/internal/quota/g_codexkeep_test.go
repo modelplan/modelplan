@@ -69,33 +69,28 @@ func TestFailedRefreshKeepsTheLastGoodWindowsStale(t *testing.T) {
 	}
 }
 
-// Past accountKeep a failure has nothing to keep: no windows, an error.
-func TestFailedRefreshAfterAccountKeepKeepsNothing(t *testing.T) {
+func TestD692FailedCodexRefreshKeepsWeeklyPastAccountKeep(t *testing.T) {
 	isolateHome(t)
-	cache := t.TempDir()
-	goodAccount(t, cache, acctNow)
-	at := acctNow.Add(accountKeep + time.Minute)
-	if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), at); err == nil {
-		t.Fatal("a failing Codex reported success")
-	}
-	if s := loadAccount(cache); s.Status != "error" || s.Good != nil {
-		t.Fatalf("snapshot %+v", s)
-	}
-	r := Report{}
-	applyAccount(&r, cache, at)
-	if len(r.Accounts) != 0 {
-		t.Fatalf("accounts %+v", r.Accounts)
-	}
-	// A retained reading that ages past accountKeep after the failure also drops out.
-	cache = t.TempDir()
-	goodAccount(t, cache, acctNow)
-	if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), acctNow.Add(10*time.Minute)); err == nil {
-		t.Fatal("a failing Codex reported success")
-	}
-	r = Report{}
-	applyAccount(&r, cache, acctNow.Add(accountKeep+time.Minute))
-	if len(r.Accounts) != 0 {
-		t.Fatalf("accounts %+v", r.Accounts)
+	for _, elapsed := range []time.Duration{10 * time.Minute, accountKeep + time.Minute} {
+		cache := t.TempDir()
+		goodAccount(t, cache, acctNow)
+		if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), acctNow.Add(elapsed)); err == nil {
+			t.Fatal("a failing Codex reported success")
+		}
+		var report Report
+		applyAccount(&report, cache, acctNow.Add(accountKeep+time.Minute))
+		if len(report.Accounts) != 1 {
+			t.Fatalf("accounts %+v", report.Accounts)
+		}
+		a := report.Accounts[0]
+		if len(a.Windows) != 1 || a.Windows[0].Kind != "weekly" || !a.retained || !a.ObservedAt.Equal(acctNow) {
+			t.Fatalf("expected the still-current weekly window: %+v", a)
+		}
+		var afterReset Report
+		applyAccount(&afterReset, cache, *a.Windows[0].ResetsAt)
+		if len(afterReset.Accounts) != 0 {
+			t.Fatalf("after the weekly reset: %+v", afterReset.Accounts)
+		}
 	}
 }
 

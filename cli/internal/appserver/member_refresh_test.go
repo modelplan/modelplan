@@ -142,7 +142,7 @@ func TestMemberRefreshRejectsVariantWithoutCapabilityOrWithScopes(t *testing.T) 
 	}
 }
 
-func TestMemberRefreshPreservesPersistedBackoff(t *testing.T) {
+func TestD692MemberRefreshHonorsPersistedSpacingAfterFailure(t *testing.T) {
 	backend, paths, cache, member := memberFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	path := filepath.Join(cache, "observed", "codex-account.json")
@@ -154,11 +154,11 @@ func TestMemberRefreshPreservesPersistedBackoff(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now }, Run: func(context.Context, quota.Paths, string, time.Time) error { t.Error("backoff bypassed"); return nil }})
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now }, Run: func(context.Context, quota.Paths, string, time.Time) error { t.Error("spacing bypassed"); return nil }})
 	defer s.Close()
 	result, _, err := s.RequestMember(context.Background(), member)
-	if err != nil || result.Reason == nil || *result.Reason != wire.MemberRefreshBackoff || result.NotBefore == nil || !result.NotBefore.Equal(now.Add(30*time.Minute)) {
-		t.Fatalf("persisted backoff lost: %+v %v", result, err)
+	if err != nil || result.Reason == nil || *result.Reason != wire.MemberRefreshBackoff || result.NotBefore == nil || !result.NotBefore.Equal(now.Add(30*time.Second)) {
+		t.Fatalf("persisted spacing lost: %+v %v", result, err)
 	}
 }
 
