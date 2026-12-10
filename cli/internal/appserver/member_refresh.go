@@ -103,7 +103,8 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 			s.config.Changed()
 		}
 	}()
-	if until, busy := s.pending[key]; busy {
+	if until, busy := s.pending[key]; busy &&
+		!(plan.ManualAt != nil && s.deferredAutomatic(scope, key, now)) {
 		if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil

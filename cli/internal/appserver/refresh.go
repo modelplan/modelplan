@@ -121,6 +121,13 @@ func (s *RefreshScheduler) Close() {
 	s.observations.clear()
 }
 
+// deferredAutomatic reports a queued refresh that a member refresh can replace.
+// The caller holds s.mu.
+func (s *RefreshScheduler) deferredAutomatic(scope, key string, now time.Time) bool {
+	job, queued := s.scheduled[key]
+	return queued && job.scope == scope && job.automatic && job.at.After(now) && !s.credentialWait[key]
+}
+
 // PendingDeadline reports the scheduler's in-memory lower bound. A pending
 // operation without a future bound is unknown and must not be presented as due.
 func (s *RefreshScheduler) PendingDeadline(scope string) (time.Time, bool, bool) {
@@ -131,13 +138,19 @@ func (s *RefreshScheduler) PendingDeadline(scope string) (time.Time, bool, bool)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
+	sharedAdmission := scope == consent.ScopeCodexRuntimeUsage ||
+		scope == consent.ScopeZaiAccountUsageAPIKey || scope == consent.ScopeZaiAccountUsageSavedLogin
 	if until, pending := s.pending[definition.Tool]; pending {
+		if sharedAdmission && s.deferredAutomatic(scope, definition.Tool, now) {
+			return time.Time{}, false, false
+		}
 		if !until.After(now) {
 			return time.Time{}, true, false
 		}
 		return until.UTC(), true, true
 	}
-	if until := s.autoNext[definition.Tool]; until.After(now) {
+	if until := s.autoNext[definition.Tool]; until.After(now) &&
+		(!sharedAdmission || s.autoReason[definition.Tool] != wire.MemberRefreshBackoff) {
 		return until.UTC(), true, true
 	}
 	return time.Time{}, false, false

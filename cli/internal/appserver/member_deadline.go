@@ -38,7 +38,7 @@ func (b *SharedBackend) populateRefreshDeadlines(projection *rows.Projection, p 
 		if permitted && !admission.CleanupPending(definition.Tool) && !b.config.Offline && !b.config.ReadOnly {
 			plan, err := quota.PlanScopeRefresh(p, scope, alreadyDue)
 			if err == nil && plan.BudgetKnown && plan.Admitted && !plan.PolicyPending {
-				at := plan.At.UTC()
+				at := plan.Deadline(true).UTC()
 				candidate.at = &at
 				if b.RefreshDeadline != nil {
 					if bound, exists, known := b.RefreshDeadline(scope); exists {
