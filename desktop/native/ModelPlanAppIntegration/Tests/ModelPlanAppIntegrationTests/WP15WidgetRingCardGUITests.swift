@@ -184,17 +184,20 @@ import ModelPlanWire
             }
             host.installInteraction(controller)
             controller.start()
-            defer { controller.stop() }
+            defer { host.subscriptionCockpitRequested = nil; controller.stop() }
             var delivered: [String] = []
             host.subscriptionCockpitRequested = { id in
                 delivered.append(id)
                 host.ignitionCockpitState = .dockedOpen
             }
-            for frame in 0..<58 {
+            let topKey = view.superview?.subviews.compactMap { $0 as? NSButton }
+                .first { $0.accessibilityIdentifier() == "dock.ignition" }
+            for frame in 0..<76 {
                 if frame == 10 { hovered = scope }
                 if frame == 32 { hovered = nil }
                 if frame == 44 { _ = view.performPointerPress(atLocal: CGPoint(x: anchor.midX, y: anchor.midY)) }
                 if frame == 52 { host.ignitionCockpitState = .closed }
+                if frame == 61 { topKey?.performClick(nil) }
                 controller.refresh()
                 let card = host.card.isHidden ? nil : try? d703Card(host.card)
                 try write(try d703Composite(widget: d703Widget(view), card: card, at: anchor.minY),
