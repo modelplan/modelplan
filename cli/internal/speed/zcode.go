@@ -129,7 +129,12 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
-		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
+		fixed, proceed := l.reconcileFromDB(cache, path, reconSpec{source: "zcode", stamp: reconStampZCode, mode: reconInput, read: readZCode,
+			reqs: zcodeReconReqs, anchor: zcodeAnchor, from: ParserZCode, imported: true}, now)
+		if !proceed {
+			return migrated // a secondary ledger is not repaired yet: count nothing, try again next run
+		}
+		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated || fixed
 	})
 }
 

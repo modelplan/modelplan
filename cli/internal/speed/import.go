@@ -5,15 +5,18 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +65,9 @@ type Span struct {
 	// Retry: logs inside the span that could not be read. The span still counts as covered, but
 	// each of these files is read again, alone, on the next import (HIST-IMP-12).
 	Retry []RetryFile `json:"retry,omitempty"`
+	// DB: the database the span's rows were read from (a database source), the provenance a repair of
+	// them needs (perf_reconcile.go). nil: not known (an earlier build, or reads not proven to be one database).
+	DB *DBMark `json:"db,omitempty"`
 	// Archived: the Codex span also covers archived threads (archived_sessions). An older span
 	// without it is imported again from both folders, replacing its rows (glm-967-2).
 	Archived bool `json:"archived,omitempty"`
@@ -95,6 +101,41 @@ type importItem struct {
 	ranges []span
 }
 
+// DBMark names a database an import read without naming anything in it: the path's key, the last row the
+// import read and that row's anchor (the identity check the live cursor makes).
+//
+// Buckets: per imported (day, model) bucket, the sum of its requests' hashed ids (importIDSum, hex), so a
+// repair can prove the database still holds exactly those requests (macrev2-1591-1, round 3).
+type DBMark struct {
+	Key     string            `json:"key"`
+	RowID   int64             `json:"rowid"`
+	Anchor  string            `json:"anchor"`
+	Buckets map[string]string `json:"buckets,omitempty"`
+}
+
+// importIDSum: a request's contribution to its bucket's id sum. Sums of disjoint sets add, so a later run's
+// requests join the bucket's record; nothing in it names a request.
+func importIDSum(key string) uint64 {
+	h := sha256.Sum256([]byte("import-id:" + key))
+	return binary.BigEndian.Uint64(h[:8])
+}
+
+// addIDSums: a's bucket sums plus b's (nil when either is not a number).
+func addIDSums(a, b map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, m := range []map[string]string{a, b} {
+		for k, v := range m {
+			n, err := strconv.ParseUint(v, 16, 64)
+			if err != nil {
+				return nil
+			}
+			p, _ := strconv.ParseUint(out[k], 16, 64)
+			out[k] = strconv.FormatUint(p+n, 16)
+		}
+	}
+	return out
+}
+
 // ImportLedger is imported.json's content.
 type ImportLedger struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -115,7 +156,10 @@ type ImportLedger struct {
 	// import of it starts again under that grant (macrevd-967-4).
 	Cancelled map[string]*GrantMark `json:"cancelled,omitempty"`
 	Coverage  map[string]Span       `json:"coverage,omitempty"`
-	Rows      []PerfRow             `json:"rows"`
+	// Reconciled: the repairs of imported usage against the source rows that have finished (perf_reconcile.go). An older
+	// build that rewrites the file drops it, and the repair runs again.
+	Reconciled map[string]bool `json:"reconciled,omitempty"`
+	Rows       []PerfRow       `json:"rows"`
 }
 
 // ImportPath is the ledger file.
@@ -418,6 +462,11 @@ type importJob struct {
 	epoch     *GrantEpoch
 	live      func() consent.Admission
 	withdrawn bool
+	// mark: the database this run read (readDB); prevDB: the span's record when the run was planned, and
+	// prevSame: that record still names the database this run read, so the span's earlier rows are its too.
+	mark     *DBMark
+	prevDB   *DBMark
+	prevSame bool
 	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
 	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
 	unreadable bool
@@ -511,6 +560,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		}
 		j.ranges = missing(c, jfrom, cutoff)
 		j.pend = c.Retry
+		j.prevDB = c.DB
 		j.cache = cache
 		j.now = now
 		j.epoch, j.live, j.pause = currentEpoch(adm, j.source), live, o.Pause
@@ -846,6 +896,7 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 	}
 	tmp := &PerfLedger{}
 	var after int64
+	sums, counted := map[string]uint64{}, map[string]bool{}
 	for {
 		if err := admitted(); err != nil {
 			if errors.Is(err, errGrantWithdrawn) {
@@ -868,11 +919,27 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			end := time.UnixMilli(r.end)
 			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
 			tmp.addTurn(j.source, j.parser, turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}}, false)
+			if !counted[r.key] {
+				counted[r.key] = true
+				sums[day(at)+"|"+cfg.model] += importIDSum(r.key)
+			}
 			j.turns++
 		}
 		if len(rows) < dbBatch {
 			break
 		}
+	}
+	if after > 0 {
+		if at, err := anchorOf(db, zcodeAnchor, after); err == nil && at != "" {
+			j.mark = &DBMark{Key: fileKey(j.root.Dir), RowID: after, Anchor: at, Buckets: map[string]string{}}
+			for k, n := range sums {
+				j.mark.Buckets[k] = strconv.FormatUint(n, 16)
+			}
+		}
+	}
+	if p := j.prevDB; p != nil && p.Key == fileKey(j.root.Dir) && p.RowID > 0 {
+		at, err := anchorOf(db, zcodeAnchor, p.RowID)
+		j.prevSame = err == nil && at != "" && at == p.Anchor
 	}
 	for _, r := range tmp.Rows {
 		r.Origin = OriginImport
@@ -1061,6 +1128,27 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		}
 		led.Rows, c = kept, Span{}
 	}
+	// The span names its database only while every row of it was read from that one database: a new span,
+	// a run that merged nothing, or one whose earlier record names the database this run read (macrev2-1591-1).
+	dbMark := c.DB
+	if j.db {
+		switch {
+		case c.From.IsZero() && !hasRows(led.Rows, j.source):
+			dbMark = j.mark
+		case len(j.rows) == 0:
+			// nothing merged: the span's record stands
+		case c.DB != nil && j.prevDB != nil && sameMark(c.DB, j.prevDB) && j.prevSame && j.mark != nil:
+			// the earlier requests and this run's are of the one database: their id sums add up
+			merged := *j.mark
+			if merged.Buckets = addIDSums(c.DB.Buckets, j.mark.Buckets); merged.Buckets != nil {
+				dbMark = &merged
+			} else {
+				dbMark = nil
+			}
+		default:
+			dbMark = nil
+		}
+	}
 	for _, r := range j.rows {
 		r.GrantEpoch = epoch
 		led.merge(r)
@@ -1077,7 +1165,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 			c.Through = r.hi
 		}
 	}
-	c.Epoch = epoch
+	c.Epoch, c.DB = epoch, dbMark
 	c.AccountingVersion = 1
 	c.Archived = j.source == "codex"
 	c.Complete = true
@@ -1360,4 +1448,19 @@ func lockWait(cache, name string) (func(), bool) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, false
+}
+
+// sameMark: a and b name the same read of the same database.
+func sameMark(a, b *DBMark) bool {
+	return a.Key == b.Key && a.RowID == b.RowID && a.Anchor == b.Anchor && maps.Equal(a.Buckets, b.Buckets)
+}
+
+// hasRows: the ledger holds rows of source.
+func hasRows(rows []PerfRow, source string) bool {
+	for _, r := range rows {
+		if r.Source == source {
+			return true
+		}
+	}
+	return false
 }

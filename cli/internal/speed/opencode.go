@@ -25,7 +25,8 @@ import (
 //
 // opencode-db/2: the part of a reported total that the classified buckets leave unexplained is no longer
 // counted as generated output (#1433). Rows saved by the earlier definition keep their /1 stamp, so the two
-// definitions never merge into one row; they are not rewritten.
+// definitions never merge into one row; they are replaced from the database's own rows only where it still
+// vouches for them (perf_reconcile.go).
 const ParserOpenCode = "opencode-db/2"
 
 // parserOpenCodeV1 is the earlier definition's stamp.
@@ -132,7 +133,12 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "opencode", openCodeSessions)
-		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated
+		fixed, proceed := l.reconcileFromDB(cache, path, reconSpec{source: "opencode", stamp: reconStampOpenCode, mode: reconOutput, read: readOpenCode,
+			reqs: openCodeReconReqs, anchor: openCodeAnchor, from: parserOpenCodeV1, to: ParserOpenCode}, now)
+		if !proceed {
+			return migrated // a secondary ledger is not repaired yet: count nothing, try again next run
+		}
+		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated || fixed
 	})
 }
 
