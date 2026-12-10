@@ -1,0 +1,1 @@
+A date-only reset notice now stays on the calendar and Dock until the end of its day plus 24 hours, Grok history cached by the previous version is read again so each model keeps its tokens, and the AIhot fallback no longer waits on a feed whose tool you do not have.

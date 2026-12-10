@@ -242,6 +242,9 @@ func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scop
 
 // In-process time.Time values retain their monotonic component; persisted wall
 // gates cover restart and rollback. Never reset this gate on consent changes.
+// zaiManualFloor spaces the reads of a user-asked refresh of the ZCode sign-in route.
+const zaiManualFloor = 30 * time.Second
+
 var zaiConfigAttempts sync.Map
 
 func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
@@ -273,10 +276,17 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	if moved {
 		floor = zcodeGenerationRetryFloor
 	}
+	// b12-owner-1 (audit MP-02): a refresh the user asked for is not held by the failure back-off or the
+	// five-minute floor; it keeps only a short spacing so a double click cannot hammer the endpoint. The
+	// expired-login hold, consent and generation checks below and above stay in force.
+	manual := IsManualRefresh(ctx)
+	if manual && floor > zaiManualFloor {
+		floor = zaiManualFloor
+	}
 	if last, ok := zaiConfigAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < floor {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
-	if (!moved && now.Before(s.NextAt)) || now.Before(s.AttemptAt.Add(floor)) {
+	if (!moved && !manual && now.Before(s.NextAt)) || now.Before(s.AttemptAt.Add(floor)) {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	// A supplied generation permits an authentication hold until a proven tool
