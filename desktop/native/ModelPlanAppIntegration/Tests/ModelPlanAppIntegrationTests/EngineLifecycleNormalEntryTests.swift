@@ -1105,7 +1105,7 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(env.overflowIDs, Set(expected))
 
         func entries(_ root: NSView) -> [NSView] {
-            if root.accessibilityIdentifier()?.hasPrefix("dock.overflow.") == true { return [root] }
+            if root.accessibilityIdentifier().hasPrefix("dock.overflow.") { return [root] }
             return root.subviews.flatMap(entries)
         }
         let node = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
@@ -1120,14 +1120,14 @@ private actor LifecycleEngine: EngineClient {
         // The production pointer gate waits out the widget's arrival guard.
         try await wait { view.performPointerDown(atLocal: local, global: global) }
         view.performPointerUp(atLocal: local, global: global)
-        XCTAssertEqual(entries(tray).compactMap { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        XCTAssertEqual(entries(tray).map { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
         for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
         XCTAssertEqual(opened, expected)
 
         XCTAssertTrue(node.accessibilityPerformPress())
         XCTAssertTrue(entries(tray).isEmpty)
         XCTAssertTrue(node.accessibilityPerformPress())
-        XCTAssertEqual(entries(tray).compactMap { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        XCTAssertEqual(entries(tray).map { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
         for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
         XCTAssertEqual(opened, expected + expected)
     }
