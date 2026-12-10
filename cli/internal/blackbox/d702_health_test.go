@@ -4,6 +4,7 @@ package blackbox
 import (
 	"bytes"
 	"context"
+	"os"
 	"testing"
 	"time"
 )
@@ -85,5 +86,9 @@ func TestD702DailyHealthFromLocalRounds(t *testing.T) {
 	record(at.Add(7*time.Minute), "saved-login", `{"data":null}`, "unreadable", "", true, 0)
 	if DailyHealth(cache, clock).Routes["zai/saved-login"].Notice == nil {
 		t.Fatal("the previous session suppressed the new session's notice")
+	}
+	Maintain(cache, clock.Add(KeepFor+time.Minute))
+	if _, err := os.Stat(noticeDaysPath(cache)); !os.IsNotExist(err) {
+		t.Fatalf("old notice dates survived ring maintenance: %v", err)
 	}
 }

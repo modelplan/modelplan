@@ -125,6 +125,7 @@ func folderBytes(cache string, skip map[string]bool) int {
 // go while the folder plus need would pass MaxBytes. The caller holds the ring lock.
 func prune(cache string, at time.Time, need int) {
 	prunePreviews(cache, at)
+	pruneNoticeDays(cache, at)
 	cut := at.Add(-KeepFor)
 	files := dayFiles(cache)
 	kept := files[:0]

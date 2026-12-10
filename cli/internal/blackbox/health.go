@@ -200,10 +200,18 @@ type noticeLedger struct {
 	Days    map[string]string `json:"days"`
 }
 
-func noticeDays(cache, session string) map[string]string {
-	out := make(map[string]string)
+func readNoticeLedger(cache string) noticeLedger {
 	var stored noticeLedger
-	if b, err := os.ReadFile(noticeDaysPath(cache)); err == nil && json.Unmarshal(b, &stored) == nil && stored.Session == session {
+	if b, err := os.ReadFile(noticeDaysPath(cache)); err == nil {
+		_ = json.Unmarshal(b, &stored)
+	}
+	return stored
+}
+
+func noticeDays(cache, session string) map[string]string {
+	stored := readNoticeLedger(cache)
+	out := make(map[string]string)
+	if stored.Session == session {
 		for _, route := range healthRoutes {
 			if _, err := time.Parse(time.DateOnly, stored.Days[route]); err == nil {
 				out[route] = stored.Days[route]
@@ -213,13 +221,28 @@ func noticeDays(cache, session string) map[string]string {
 	return out
 }
 
-func rememberNotice(cache, session string, rec Record, at time.Time) {
-	days := noticeDays(cache, session)
-	for route, day := range days {
-		if day < at.Add(-KeepFor).Format(time.DateOnly) {
-			delete(days, route)
+func pruneNoticeDays(cache string, at time.Time) {
+	stored := readNoticeLedger(cache)
+	before := len(stored.Days)
+	cut := at.Add(-KeepFor).Format(time.DateOnly)
+	for route, day := range stored.Days {
+		if day <= cut {
+			delete(stored.Days, route)
 		}
 	}
+	if before == len(stored.Days) {
+		return
+	}
+	if len(stored.Days) == 0 {
+		_ = os.Remove(noticeDaysPath(cache))
+		return
+	}
+	b, _ := json.Marshal(stored)
+	_ = writeAtomic(noticeDaysPath(cache), b)
+}
+
+func rememberNotice(cache, session string, rec Record, at time.Time) {
+	days := noticeDays(cache, session)
 	days[healthRoute(rec)] = rec.At.In(at.Location()).Format(time.DateOnly)
 	b, _ := json.Marshal(noticeLedger{Session: session, Days: days})
 	prune(cache, at, len(b))
