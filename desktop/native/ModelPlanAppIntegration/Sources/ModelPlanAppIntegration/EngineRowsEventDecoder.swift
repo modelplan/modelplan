@@ -125,7 +125,11 @@ extension EngineResetEvent {
     public static let undatedRetention: TimeInterval = 48 * 3600
     public func pendingRetired(at now: Date) -> Bool {
         guard status == "announced" else { return false }
-        if let through = scheduledThrough { return now >= through.addingTimeInterval(Self.pendingRetention) }
+        // A10: a date-only window ends with that whole day (a date makes no midnight), as the cockpit's pendingBound.
+        if let through = scheduledThrough {
+            let end = schedulePrecision == "date" ? through.addingTimeInterval(24 * 3600) : through
+            return now >= end.addingTimeInterval(Self.pendingRetention)
+        }
         return now >= publishedAt.addingTimeInterval(Self.undatedRetention)
     }
     public func restartedReading(in account: RowsAccount, at now: Date) -> Bool {

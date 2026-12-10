@@ -46,6 +46,26 @@ final class AppUpdateTests: XCTestCase {
 
     /// D532 option B: the gear lamp lights for a found update, clears on "no update" (or a skipped version) and a
     /// channel change, and a failed check keeps whatever it showed.
+    /// A07: Stable check running, switch to Beta: the Stable answer is not shown for Beta and a Beta check is owed at the end.
+    func testChannelSwitchDuringACheckDropsTheOldAnswerAndOwesTheNewCheck() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.sessionBegan()
+        XCTAssertTrue(g.acceptsResult)
+        XCTAssertFalse(g.select(.beta, sessionInProgress: true), "no second session while one runs")
+        XCTAssertFalse(g.acceptsResult, "the Stable session's answer must not stand for Beta")
+        XCTAssertTrue(g.sessionEnded(), "the Beta check is owed when the session ends")
+        XCTAssertFalse(g.sessionEnded(), "owed once")
+        g.sessionBegan()
+        XCTAssertTrue(g.acceptsResult, "the Beta check's own answer counts")
+    }
+
+    func testChannelSwitchWhenIdleChecksAtOnce() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        XCTAssertTrue(g.select(.beta, sessionInProgress: false))
+        XCTAssertFalse(g.select(.beta, sessionInProgress: false), "an unchanged channel asks nothing")
+        XCTAssertFalse(g.sessionEnded())
+    }
+
     func testUpdateLampFollowsTheUpdater() {
         XCTAssertTrue(AppUpdateLamp.lit(after: .available, wasLit: false))
         XCTAssertFalse(AppUpdateLamp.lit(after: .current, wasLit: true))

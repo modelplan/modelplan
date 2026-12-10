@@ -91,6 +91,40 @@ public enum AppUpdateLamp {
     }
 }
 
+/// A07: which feed a finished check belongs to. A check reports the channel it was started for; switching channels while one
+/// runs must neither show that older answer for the new channel nor lose the new channel's check, which is owed once the
+/// running session ends. Pure so the rule is pinned without Sparkle.
+public struct AppUpdateChannelGuard: Equatable, Sendable {
+    public private(set) var selected: UpdateChannel
+    /// The channel the session in progress was started for; nil when none is known.
+    public private(set) var started: UpdateChannel?
+    public private(set) var checkOwed = false
+
+    public init(selected: UpdateChannel) { self.selected = selected }
+
+    /// The user picked a channel. True: ask the new feed now. False: unchanged, or a session is running and the check is owed.
+    public mutating func select(_ channel: UpdateChannel, sessionInProgress: Bool) -> Bool {
+        guard channel != selected else { return false }
+        selected = channel
+        if sessionInProgress { checkOwed = true; return false }
+        checkOwed = false
+        return true
+    }
+
+    /// A check began (Sparkle reads the feed for the channel selected at that moment).
+    public mutating func sessionBegan() { started = selected }
+
+    /// Whether the result of the session in progress answers the channel now selected.
+    public var acceptsResult: Bool { started == nil || started == selected }
+
+    /// The session ended. True when a check of the selected channel is owed.
+    public mutating func sessionEnded() -> Bool {
+        started = nil
+        defer { checkOwed = false }
+        return checkOwed
+    }
+}
+
 public enum AppUpdateServiceFactory {
     /// nil unless this build has the updater compiled in and the bundle carries a valid configuration.
     @MainActor public static func make(bundle: Bundle) -> (any AppUpdateServing)? {
@@ -113,6 +147,7 @@ public enum AppUpdateServiceFactory {
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
                                                                userDriverDelegate: relay)
     private var started = false
+    private var channels = AppUpdateChannelGuard(selected: .stable)
 
     init(feedURL: URL) { relay.owner = self; relay.configuredFeed = feedURL }
 
@@ -120,6 +155,7 @@ public enum AppUpdateServiceFactory {
         guard !started else { return apply(automaticChecks: automaticChecks, channel: channel) }
         started = true
         relay.channel = channel
+        channels = AppUpdateChannelGuard(selected: channel)
         let updater = controller.updater
         updater.sendsSystemProfile = false
         updater.automaticallyDownloadsUpdates = false
@@ -137,6 +173,21 @@ public enum AppUpdateServiceFactory {
             relay.channel = channel
             // A found beta must not stay on the row after switching back to stable: ask again quietly.
             onStateChange?(.notChecked, nil)
+            // A07: during a running session the new channel's check is owed and runs when that session ends.
+            if channels.select(channel, sessionInProgress: updater.sessionInProgress), updater.canCheckForUpdates {
+                updater.checkForUpdateInformation()
+            }
+        }
+    }
+
+    fileprivate func sessionBegan() { channels.sessionBegan() }
+
+    fileprivate func sessionEnded() {
+        guard channels.sessionEnded() else { return }
+        // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
+        Task { @MainActor [weak self] in
+            guard let self, self.started else { return }
+            let updater = self.controller.updater
             if updater.canCheckForUpdates, !updater.sessionInProgress { updater.checkForUpdateInformation() }
         }
     }
@@ -147,7 +198,8 @@ public enum AppUpdateServiceFactory {
     }
 
     fileprivate func observe(_ outcome: AppUpdateOutcome) {
-        guard let (state, version) = outcome.settingsState else { return }
+        // A07: an answer from the previous channel's feed is not this channel's.
+        guard channels.acceptsResult, let (state, version) = outcome.settingsState else { return }
         onStateChange?(state, version)
     }
 }
@@ -165,6 +217,7 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
 
     /// R1393-9: read by Sparkle at every check; nil keeps SUFeedURL (stable).
     nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
+        MainActor.assumeIsolated { owner?.sessionBegan() }
         guard let configuredFeed, channel == .beta else { return nil }
         return AppUpdateFeed.url(for: channel, configured: configuredFeed).absoluteString
     }
@@ -196,6 +249,11 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
             outcome = .dismissed
         }
         MainActor.assumeIsolated { owner?.observe(outcome) }
+    }
+
+    /// A07: every cycle ends here, found or not; a channel switched during it is then asked.
+    nonisolated func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        MainActor.assumeIsolated { owner?.sessionEnded() }
     }
 
     /// "Skip this version" in Sparkle's window: that version is no longer offered, so the row and the lamp clear.
