@@ -156,6 +156,7 @@ export function autoMergeProblems(text) {
 // in the one step that runs scripts/train/revert.mjs, in a job bound to the train-revert environment.
 export const TRAIN_OK_PATH = ".github/workflows/train-ok.yml";
 export const TRAIN_REVERT_RUN = "run: node scripts/train/revert.mjs";
+export const TRAIN_REQUEUE_RUN = "run: node scripts/train/requeue.mjs";
 export function trainOkProblems(text) {
   const problems = [];
   const keys = onKeys(text);
@@ -173,6 +174,37 @@ export function trainOkProblems(text) {
     problems.push("the revert token may be used only by the step that runs scripts/train/revert.mjs");
   else if (!holders[0].job.lines.includes("    environment: train-revert") || !holders[0].job.lines.some((l) => l.includes("vars.TRAIN_REVERT == 'on'")))
     problems.push("the revert job is bound to the train-revert environment and the TRAIN_REVERT switch");
+  // D648: the workflow token may rerun train jobs (actions: write) only in red (WP3, behind TRAIN_RED_INCIDENT) and requeue
+  // (never-acquired hosted legs, scripts/train/requeue.mjs); requeue holds no secret and no environment.
+  const writers = jobs.filter((j) => j.lines.some((l) => /^\s+actions: write\s*$/.test(l))).map((j) => j.name);
+  if (writers.some((n) => !["red", "requeue"].includes(n))) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write");
+  const requeue = jobs.find((j) => j.name === "requeue");
+  if (requeue) {
+    const body = requeue.lines.join("\n");
+    if (/secrets\.|^\s+environment:/m.test(body)) problems.push("the requeue job holds no secret and no environment");
+    if (requeue.lines.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REQUEUE_RUN) problems.push("the requeue job only runs scripts/train/requeue.mjs");
+  }
+  // SOL-1628-1: the same rules on the parsed document (inherited and shorthand permissions, the real job condition; a comment
+  // counts for nothing). Without PyYAML the text rules above and below still apply.
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) problems.push("train-ok.yml must parse: " + parsed.error);
+  else if (parsed.doc) {
+    for (const [name, job] of Object.entries(parsed.doc.jobs ?? {})) {
+      const perms = job?.permissions ?? parsed.doc.permissions;
+      // An unset permissions key at both levels is the repository default token, which may write Actions.
+      const actionsWrite = perms === undefined || perms === "write-all" || (perms && typeof perms === "object" && perms.actions === "write");
+      if (actionsWrite && !["red", "requeue"].includes(name)) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write (effective permissions of " + name + ")");
+    }
+    // SOL-1628-2: the two Actions-write jobs run exactly their one approved command: every run: step, count and text.
+    for (const [name, cmd] of [["red", "node scripts/train/red.mjs"], ["requeue", "node scripts/train/requeue.mjs"]]) {
+      const job = parsed.doc.jobs?.[name];
+      if (!job) continue;
+      const runs = (Array.isArray(job.steps) ? job.steps : []).filter((s) => s && typeof s === "object" && "run" in s).map((s) => String(s.run).trim());
+      if (runs.length !== 1 || runs[0] !== cmd) problems.push("the " + name + " job of train-ok.yml runs exactly one shell step: " + cmd);
+    }
+    const cond = parsed.doc.jobs?.requeue?.if;
+    if (parsed.doc.jobs?.requeue && !(typeof cond === "string" && (topConjuncts(cond) ?? []).includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
+  } else if (requeue && !requeue.lines.some((l) => !/^\s*#/.test(l) && l.includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
   return problems;
 }
 

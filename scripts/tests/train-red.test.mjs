@@ -416,7 +416,7 @@ test("train-ok.yml: the revert token is named once, in the revert step, behind t
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   assert.deepEqual(trainOkProblems(text), []);
   assert.ok(text.includes(TRAIN_REVERT_RUN));
-  assert.ok(text.includes("\n  red:\n    needs: publish\n"));
+  assert.ok(text.includes("\n  red:\n    needs: [publish, requeue]\n"), "D648: red runs after requeue, so its own rerun sees a requeued run as changed and defers");
   assert.ok(text.includes("\n  revert:\n    needs: red\n    if: " + ex("!cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'") + "\n"));
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: write\n      issues: write\n"), "red reruns and keeps the incident, nothing else");
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n"), "the revert job's own token only reads");

@@ -6,6 +6,8 @@
 # workflow_run and workflow_dispatch both run the default branch's copy of this file and of the script, so no pull request
 # can change what it accepts. A newer evaluation rereads everything, so a replaced pending one loses nothing.
 # Switch: vars.MAIN_TRAIN == 'on'. Rollback: set it off; green stays where it is (the last verified commit).
+# D648: requeue reruns, on the same train run, hosted legs GitHub never started ("not acquired": no runner, no step),
+# only when they are the train's only failures and no train waits or runs (scripts/train/requeue.mjs, vars.TRAIN_REQUEUE).
 # D587 WP3 (only with vars.TRAIN_RED_INCIDENT == 'on'; unset = no red or revert job runs): red reruns the first red train's failed legs once, keeps one train-red incident per red range and attributes a
 # reproduced product failure (scripts/train/red.mjs). revert opens one revert PR for a proved culprit only while
 # vars.TRAIN_REVERT == 'on' (environment train-revert, secret TRAIN_REVERT_TOKEN: an author token that can push a branch
@@ -70,8 +72,33 @@ jobs:
           path: ${{ runner.temp }}/train-evidence.json
           if-no-files-found: ignore
           retention-days: 90
-  red:
+  # D648: a train whose only failures are hosted jobs GitHub never started (no runner, no step, "not acquired")
+  # is requeued on the same run (rerun-failed-jobs: those jobs only, no minutes were used), at most to attempt 3, and only
+  # while no train is waiting or running (scripts/train/requeue.mjs). Rollback: vars.TRAIN_REQUEUE = off.
+  requeue:
     needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_REQUEUE != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Requeue never-acquired hosted legs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/requeue.mjs
+  red:
+    needs: [publish, requeue]
     # CR-1796709538: off unless TRAIN_RED_INCIDENT is on (unset: no rerun, no incident, no revert; today's behaviour).
     if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' }}
     runs-on: ubuntu-latest
