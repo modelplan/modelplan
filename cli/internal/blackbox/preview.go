@@ -62,9 +62,18 @@ func Preview(cache string, at time.Time) (string, []byte, error) {
 	if !Enabled(cache) {
 		return "", nil, errors.New("black box is off")
 	}
-	Maintain(cache, at)
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return "", nil, errors.New("black box busy")
+	}
+	defer unlock()
+	session := Session(cache)
+	if session == "" {
+		return "", nil, errors.New("black box is off")
+	}
+	maintainLocked(cache, session, at)
 	e := Export{Schema: exportSchema, GeneratedAt: at.UTC().Truncate(time.Second), Records: Records(cache, at)}
-	e.DailyHealth = exportedHealth(loadDailyHealth(cache, Session(cache)).Reports, e.Records)
+	e.DailyHealth = exportedHealth(loadDailyHealth(cache, session).Reports, e.Records)
 	var days []string
 	for _, day := range e.DailyHealth {
 		days = append(days, day.Day)
@@ -127,10 +136,19 @@ func prunePreviews(cache string, at time.Time) {
 // encoding still has the digest the preview recorded. An unknown, expired or changed preview, or a ring
 // line edited or dropped since, is refused, never replaced by other content.
 func Previewed(cache, id string, at time.Time) (json.RawMessage, error) {
-	if !previewIDShape.MatchString(id) {
+	if !previewIDShape.MatchString(id) || !Enabled(cache) {
 		return nil, errors.New("unknown preview")
 	}
-	Maintain(cache, at)
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return nil, errors.New("unknown preview")
+	}
+	defer unlock()
+	session := Session(cache)
+	if session == "" {
+		return nil, errors.New("unknown preview")
+	}
+	maintainLocked(cache, session, at)
 	path := previewPath(cache, id)
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {
@@ -161,7 +179,7 @@ func Previewed(cache, id string, at time.Time) (json.RawMessage, error) {
 	}
 	if len(pf.HealthDays) != 0 {
 		byDay := make(map[string]HealthReport)
-		for _, day := range loadDailyHealth(cache, Session(cache)).Reports {
+		for _, day := range loadDailyHealth(cache, session).Reports {
 			byDay[day.Day] = day
 		}
 		for _, date := range pf.HealthDays {

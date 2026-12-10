@@ -90,21 +90,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if !plan.Admitted || plan.PolicyPending {
 		return refused, stamp, nil
 	}
-	// Owner bad case 2026-11-28: one minute after a transient Codex failure the user may ask again.
-	manualDue := false
-	if scope == consent.ScopeCodexRuntimeUsage {
-		_, manualDue = quota.CodexManualNext(paths.Cache, now)
-	}
-	if s.zaiManualDue(scope, now) {
-		// b12-owner-1: ZCode / Z.ai, at most once per zaiManualEvery. This holds whether the planner is
-		// still cooling down or already due: the scheduler's failure back-off (autoNext) never holds the user.
-		manualDue = true
-	}
-	if plan.At.After(now) && !manualDue {
-		at := plan.At
-		if next, spaced := s.zaiManualNext(scope, now); spaced {
-			at = next // the user's last ZCode / Z.ai push is under zaiManualEvery old: wait that out, not the cooldown
-		}
+	if at := plan.Deadline(true); at.After(now) {
 		reason := wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
 		return deferredMember(reason, &at), stamp, nil
 	}
@@ -117,23 +103,19 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 			s.config.Changed()
 		}
 	}()
-	if until, busy := s.pending[key]; busy {
-		// An automatic job still waiting for its deadline gives way to the user's ZCode / Z.ai refresh.
-		if job, queued := s.scheduled[key]; queued && zaiRefreshScope(scope) && manualDue && job.member == nil && job.at.After(now) && !s.credentialWait[key] {
-			delete(s.scheduled, key)
-			delete(s.pending, key)
-		} else if until.After(now) {
+	if until, busy := s.pending[key]; busy &&
+		!(plan.ManualAt != nil && s.deferredAutomatic(scope, key, now)) {
+		if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil
 		} else {
 			return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 		}
 	}
-	if until := s.autoNext[key]; until.After(now) && !manualDue {
+	manualBackoff := plan.ManualAt != nil && (plan.ManualAt.Before(plan.At) || s.autoReason[key] == wire.MemberRefreshBackoff)
+	if until := s.autoNext[key]; until.After(now) && !manualBackoff {
 		at := until.UTC()
-		if zaiRefreshScope(scope) && !s.zaiManualAt.IsZero() && now.Sub(s.zaiManualAt) < zaiManualEvery {
-			at = s.zaiManualAt.Add(zaiManualEvery).UTC() // s.mu is held: a ZCode / Z.ai push inside the spacing waits the spacing, not the automatic back-off
-		}
+
 		reason := s.autoReason[key]
 		if reason == "" {
 			reason = wire.MemberRefreshBudget

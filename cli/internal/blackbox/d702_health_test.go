@@ -115,3 +115,25 @@ func TestD702DailyHealthUsesExistingPreviewAndExport(t *testing.T) {
 		t.Fatalf("turning black-box recording off retained the summary: %v", err)
 	}
 }
+
+func TestD702PreviewClosesDayBeforeNextRound(t *testing.T) {
+	fixedNow(t, t0)
+	cache := t.TempDir()
+	if err := Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	round(t, cache, "saved-login", zaiBody(zaiLimits), "", false, 1)
+
+	_, body, err := Preview(cache, t0.AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preview Export
+	if err := json.Unmarshal(body, &preview); err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.DailyHealth) != 1 || preview.DailyHealth[0].Day != t0.Format(time.DateOnly) ||
+		preview.DailyHealth[0].Routes["zai/saved-login"].Rounds != 1 {
+		t.Fatalf("the first preview after midnight omitted the completed report: %+v", preview.DailyHealth)
+	}
+}

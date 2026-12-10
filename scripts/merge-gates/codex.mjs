@@ -76,6 +76,9 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id);
   let open = findings;
   const unqualified = new Set();
+  // macrevb-1540-1: findings the reviewer App cleared (its authenticated CODEX-CLEARED reply, or its pinned resolver). Codex's summary flag
+  // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it; nothing else does.
+  let accounted = 0;
   if (findings.length && rule === "any") {
     if (!Array.isArray(threads)) return pending("Codex finding threads unreadable");
     const resolved = new Set(threads.filter((t) => t?.resolved === true).map((t) => t.firstCommentId));
@@ -91,11 +94,11 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
     const openThread = new Set(threads.filter((t) => t && t.resolved !== true).map((t) => t.firstCommentId));
     open = findings.filter((c) => {
       // The reviewer App's clearance reply in the finding's own thread clears it, whatever its severity or thread state.
-      if (appCleared(c.id, reviewComments)) return false;
+      if (appCleared(c.id, reviewComments)) { accounted++; return false; }
       if (!resolvedBy.has(c.id)) { if ((!threadsRead || openThread.has(c.id)) && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
       if (sev === "P2" || sev === "P3") return false;
-      if (isQualifiedResolver(resolvedBy.get(c.id))) return false;
+      if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login)) accounted++; return false; }
       if (sev === null) unqualified.add(c.id); // unreadable severity + unqualified resolver: as blocking as a P1 (cannot be waved through)
       return true;
     });
@@ -110,7 +113,7 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   if (st.sha !== head) return pending(st.sha ? `Codex reviewed ${st.sha.slice(0, 8)}, not the head` : "Codex review names no commit");
   if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
-  if (st.unresolved && !open.length) return pending("Codex reports unresolved findings that cannot be read");
+  if (st.unresolved && !open.length && !accounted) return pending("Codex reports unresolved findings that cannot be read");
   return { state: "pass", why: open.length ? `Codex reviewed the head; ${open.length} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
