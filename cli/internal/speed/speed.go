@@ -123,6 +123,7 @@ type request struct {
 	e2e       time.Duration // start to end with the first-token wait included; set only without gen
 	cfg       config        // Claude Code: the request's own; Codex: the turn's
 	end       time.Time     // when its last output was logged
+	slot      bool          // a database source whose price depends on the request's time: the row keeps it in a CostSlot
 }
 
 type turn struct {
