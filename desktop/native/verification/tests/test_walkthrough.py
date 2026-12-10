@@ -602,7 +602,7 @@ class Steps(unittest.TestCase):
         self.assertNotIn({"op": "click", "target": "subrole:AXCloseButton"}, step["actions"])
 
     def test_the_3d_field_label_is_the_one_the_cockpit_sets(self):
-        source = (ROOT.parents[2] / "cockpit/src/porthole-still.ts")
+        source = (ROOT.parents[2] / "cockpit/src/skins/rocket/porthole-still.ts")
         if not source.exists():
             self.skipTest("cockpit sources not in this checkout")
         strings = ROOT.parents[2] / "cockpit/study/rocket-r1/strings/host.js"
@@ -749,8 +749,8 @@ class Steps(unittest.TestCase):
 class RocketReportOnly(unittest.TestCase):
     """D681 (owner 2026-12-10; D674, D670): steps that only exercise the rocket cockpit keep walking and reporting but
     never make the walkthrough fail. A step is marked by "reportOnly" in steps.json."""
-    ROCKET = {"shutter-closed", "porthole-open", "faders", "porthole-enlarged", "porthole-enlarged-closed", "hud-select",
-              "j-press-strip", "j-compare-back", "j-esc-compare", "tour-3", "tour-4", "air-1440x900", "air-1470x956"}
+    ROCKET = json.loads((ROOT.parents[2] / "tests/cockpit/rocket-frozen.json").read_text(
+        encoding="utf-8"))["walkthroughSteps"]
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -759,10 +759,10 @@ class RocketReportOnly(unittest.TestCase):
 
     def test_the_rocket_only_steps_are_marked_and_nothing_else_is(self):
         steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-        self.assertEqual({s["id"] for s in steps if s.get("reportOnly")}, self.ROCKET)
+        self.assertEqual({s["id"] for s in steps if s.get("reportOnly")}, set(self.ROCKET))
         for step in steps:
             if step.get("reportOnly"):
-                self.assertEqual(step["reportOnly"], "D681", step["id"])
+                self.assertIn(step["reportOnly"], {"D681", "D700"}, step["id"])
 
     def test_a_failed_report_only_step_does_not_fail_the_walk_but_is_reported(self):
         steps = [{"id": "faders", "title": "t", "expected": "e", "reportOnly": "D681", "actions": [{"op": "click", "target": "ax:none"}]},

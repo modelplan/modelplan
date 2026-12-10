@@ -18,8 +18,8 @@ for(const scenario of walkScenarios())test(`walk fixture: ${scenario.name}`,asyn
   await expect(page.locator('.mfd-page')).not.toHaveAttribute('aria-busy','true');
  }
  if(scenario.name==='many')await expect(page.locator('.eng-pk-next')).toBeVisible();
- if(scenario.name==='empty')await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(0);
- if(scenario.name==='one')await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);
- if(scenario.name==='zcode-readable')await expect(page.locator('.eng-keys .ek[data-sub]',{hasText:'ZCode'})).toHaveCount(1);
- if(scenario.name==='zcode-unreadable')await expect(page.locator('.eng-keys .ek[data-sub]',{hasText:'ZCode'})).toHaveCount(0);
+ if(scenario.name==='empty')await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(0);
+ if(scenario.name==='one')await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(1);
+ if(scenario.name==='zcode-readable')await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]',{hasText:'ZCode'})).toHaveCount(1);
+ if(scenario.name==='zcode-unreadable')await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]',{hasText:'ZCode'})).toHaveCount(0);
 });

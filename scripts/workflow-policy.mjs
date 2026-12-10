@@ -156,6 +156,7 @@ export function autoMergeProblems(text) {
 // in the one step that runs scripts/train/revert.mjs, in a job bound to the train-revert environment.
 export const TRAIN_OK_PATH = ".github/workflows/train-ok.yml";
 export const TRAIN_REVERT_RUN = "run: node scripts/train/revert.mjs";
+export const TRAIN_REQUEUE_RUN = "run: node scripts/train/requeue.mjs";
 export function trainOkProblems(text) {
   const problems = [];
   const keys = onKeys(text);
@@ -173,6 +174,37 @@ export function trainOkProblems(text) {
     problems.push("the revert token may be used only by the step that runs scripts/train/revert.mjs");
   else if (!holders[0].job.lines.includes("    environment: train-revert") || !holders[0].job.lines.some((l) => l.includes("vars.TRAIN_REVERT == 'on'")))
     problems.push("the revert job is bound to the train-revert environment and the TRAIN_REVERT switch");
+  // D648: the workflow token may rerun train jobs (actions: write) only in red (WP3, behind TRAIN_RED_INCIDENT) and requeue
+  // (never-acquired hosted legs, scripts/train/requeue.mjs); requeue holds no secret and no environment.
+  const writers = jobs.filter((j) => j.lines.some((l) => /^\s+actions: write\s*$/.test(l))).map((j) => j.name);
+  if (writers.some((n) => !["red", "requeue"].includes(n))) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write");
+  const requeue = jobs.find((j) => j.name === "requeue");
+  if (requeue) {
+    const body = requeue.lines.join("\n");
+    if (/secrets\.|^\s+environment:/m.test(body)) problems.push("the requeue job holds no secret and no environment");
+    if (requeue.lines.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REQUEUE_RUN) problems.push("the requeue job only runs scripts/train/requeue.mjs");
+  }
+  // SOL-1628-1: the same rules on the parsed document (inherited and shorthand permissions, the real job condition; a comment
+  // counts for nothing). Without PyYAML the text rules above and below still apply.
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) problems.push("train-ok.yml must parse: " + parsed.error);
+  else if (parsed.doc) {
+    for (const [name, job] of Object.entries(parsed.doc.jobs ?? {})) {
+      const perms = job?.permissions ?? parsed.doc.permissions;
+      // An unset permissions key at both levels is the repository default token, which may write Actions.
+      const actionsWrite = perms === undefined || perms === "write-all" || (perms && typeof perms === "object" && perms.actions === "write");
+      if (actionsWrite && !["red", "requeue"].includes(name)) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write (effective permissions of " + name + ")");
+    }
+    // SOL-1628-2: the two Actions-write jobs run exactly their one approved command: every run: step, count and text.
+    for (const [name, cmd] of [["red", "node scripts/train/red.mjs"], ["requeue", "node scripts/train/requeue.mjs"]]) {
+      const job = parsed.doc.jobs?.[name];
+      if (!job) continue;
+      const runs = (Array.isArray(job.steps) ? job.steps : []).filter((s) => s && typeof s === "object" && "run" in s).map((s) => String(s.run).trim());
+      if (runs.length !== 1 || runs[0] !== cmd) problems.push("the " + name + " job of train-ok.yml runs exactly one shell step: " + cmd);
+    }
+    const cond = parsed.doc.jobs?.requeue?.if;
+    if (parsed.doc.jobs?.requeue && !(typeof cond === "string" && (topConjuncts(cond) ?? []).includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
+  } else if (requeue && !requeue.lines.some((l) => !/^\s*#/.test(l) && l.includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
   return problems;
 }
 
@@ -705,9 +737,9 @@ export function reviewLabelProblems(text) {
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 export const RELEASE_ENVIRONMENTS = {
-  // D665: MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY would open the sealed owner test app (handoff.py). Unused since ruling 1393b
-  // (owner test runs stop in the build job); kept allowed for the follow-up that seals in a job without dependency code.
-  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID", "MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY"] },
+  // D665: OWNER_TEST_RELEASE_TOKEN writes the owner test draft release to the private repository; only the delivery step
+  // of the sign job reads it (ownerTestHandoffProblems).
+  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID", "OWNER_TEST_RELEASE_TOKEN"] },
   // D531: the feed job signs the appcast entry with the Sparkle key only.
   "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
 };
@@ -780,46 +812,65 @@ export function macosReleaseProblems(text, path = "") {
   return problems;
 }
 
-// D665 (R1393-6b, SOL-1393-12), on the parsed macos-release.yml (repo-checks requires PyYAML; the Python WorkflowShape tests
-// check the same shape as text):
+// D665 (R1393-6b, SOL-1393-12, sealed-owner-test), on the parsed macos-release.yml (repo-checks requires PyYAML; the
+// Python WorkflowShape tests check the same shape as text):
 // (1) dependency installs and app builds (npm ci and the lockfile's code, SwiftPM, pip, go) run only in a job with no
 //     environment, no secret and no write permission;
-// (2) every Actions artifact (readable by any signed-in reader of this public repository) is uploaded only when owner_test
-//     is off, sealed or not (ruling 1393b, SOL-1393-13: a sealer in a job that runs dependency code can be subverted), and
-//     every entry job (no needs) stops an owner test run with exit 1 before its first upload, so the run fails closed and
-//     no later job starts;
-// (3) the feed job never runs for owner_test and downloads only artifacts that exist only when owner_test is off, so an
+// (2) every Actions artifact (readable by any signed-in reader of this public repository) is release-only (owner_test
+//     off), except the owner test PARTS: exactly `modelplan-macos-owner-test-parts`, uploaded only when owner_test is on, by
+//     a job with no environment and no secret, after an owner_test step of that job ran owner_test_parts.py check-parts
+//     (a closed app plus its page, never a runnable owner test app);
+// (3) the runnable owner test app is never packaged in this workflow (package-neutral.sh --owner-test); it is assembled
+//     (owner_test_parts.py assemble) only in the macos-release environment job, which runs no dependency code;
+// (4) OWNER_TEST_RELEASE_TOKEN is read only in the step env of one owner_test step of that job that creates a --draft
+//     release in "$OWNER_TEST_RELEASE_REPO", and that step reads no other secret;
+// (5) the feed job never runs for owner_test and downloads only artifacts that exist only when owner_test is off, so an
 //     owner test receipt cannot reach it.
 const DEPENDENCY_RUN = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|exec|run|x|dlx)\b|\bnpx\b|\bpnpx\b|\bcorepack\b|package-neutral\.sh|\bswift\s+(?:build|test|run|package)\b|\bxcodebuild\s+(?!-version\b)\S|\bpip3?\s+install\b|-m\s+pip\b|\bgo\s+(?:run|build|get|install|generate|mod)\b|\bbrew\s+install\b|\bgem\s+install\b/;
 const DEPENDENCY_USES = /^(?:actions\/(?:setup-node|setup-go|cache)|pnpm\/action-setup|oven-sh\/setup-bun)@/;
 // A conjunction (no ||) that requires owner_test off.
 const OWNER_TEST_OFF = /^\$\{\{\s*(?:[^|]*&&\s*)?!\s*inputs\.owner_test(?![\w-])\s*(?:&&[^|]*)?\}\}$/;
-// Exactly owner_test on: the step that stops an owner test run.
+// Exactly owner_test on.
 const OWNER_TEST_ON = /^\$\{\{\s*inputs\.owner_test\s*\}\}$/;
+const OWNER_TEST_PARTS = "modelplan-macos-owner-test-parts";
+const OWNER_TEST_TOKEN = "OWNER_TEST_RELEASE_TOKEN";
 const ownerTestOff = (cond) => typeof cond === "string" && !cond.includes("||") && OWNER_TEST_OFF.test(cond.trim());
+const ownerTestOn = (cond) => typeof cond === "string" && OWNER_TEST_ON.test(cond.trim());
 const stepList = (job) => (Array.isArray(job?.steps) ? job.steps.filter((s) => s && typeof s === "object") : []);
 function ownerTestHandoffProblems(doc, jobs) {
   const problems = [];
   const writes = (p) => (p === "write-all" ? true : p && typeof p === "object" ? Object.values(p).some((v) => v === "write") : false);
   const releaseOnlyArtifacts = new Set();
+  const tokenWord = new RegExp(`\\b${OWNER_TEST_TOKEN}\\b`, "i");
   for (const [id, job] of Object.entries(jobs)) {
     const steps = stepList(job);
+    const env = environmentName(job?.environment);
+    const releaseEnv = env !== null && env.normalize("NFKC").toLowerCase() === "macos-release";
     const installs = steps.filter((s) => (typeof s.uses === "string" && DEPENDENCY_USES.test(s.uses)) || (typeof s.run === "string" && DEPENDENCY_RUN.test(s.run)));
     if (installs.length && (job?.environment != null || secretUses(job).length || writes(job?.permissions) || (job?.permissions === undefined && writes(doc.permissions))))
       problems.push(`macos-release.yml: job ${id} installs or builds dependencies, so it may hold no environment, secret or write permission (D665)`);
-    const uploads = steps.filter((s) => typeof s.uses === "string" && /^actions\/upload-artifact@/.test(s.uses));
-    for (const s of uploads) {
+    steps.forEach((s, i) => {
+      const run = typeof s.run === "string" ? s.run : "";
+      if (/package-neutral\.sh/.test(run) && /--owner-test(?![\w-])/.test(run))
+        problems.push(`macos-release.yml: job ${id} packages the runnable owner test app; package only its parts (--owner-test-parts, D665)`);
+      if (/owner_test_parts\.py\s+assemble\b/.test(run) && !(releaseEnv && ownerTestOn(s.if)))
+        problems.push(`macos-release.yml: job ${id} assembles the owner test app outside the macos-release job's owner_test steps (D665)`);
+      if (typeof s.uses !== "string" || !/^actions\/upload-artifact@/.test(s.uses)) return;
       const releaseOnly = ownerTestOff(s.if) || ownerTestOff(job?.if);
-      if (releaseOnly && typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name);
-      if (!releaseOnly) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run; owner test runs upload nothing (ruling 1393b)`);
-    }
-    if (job?.needs == null) {
-      // Ruling 1393c: the very first step of every entry job, before any checkout or setup step, so no dependency code runs.
-      const s0 = steps[0];
-      const ok = s0 && s0.uses == null && OWNER_TEST_ON.test(String(s0.if ?? "").trim()) && s0["continue-on-error"] == null && typeof s0.run === "string"
-        && s0.run.includes("owner-test runs are disabled until the dependency-free sealing follow-up") && /(^|\n)\s*exit 1\s*$/.test(s0.run.trim());
-      if (!ok)
-        problems.push(`macos-release.yml: job ${id} must stop an owner test run (exit 1) as its very first step, before any checkout or setup step (ruling 1393c)`);
+      if (releaseOnly) { if (typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name); return; }
+      const checked = steps.slice(0, i).some((p) => ownerTestOn(p.if) && p["continue-on-error"] == null && typeof p.run === "string" && /owner_test_parts\.py\s+check-parts\b/.test(p.run));
+      const parts = s.with?.name === OWNER_TEST_PARTS && ownerTestOn(s.if) && job?.environment == null && !secretUses(job).length && checked;
+      if (!parts) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run other than the checked owner test parts (D665)`);
+    });
+    // (4) The private repository's token: one owner_test delivery step's env, nothing else in the job.
+    for (const use of secretUses(job)) {
+      if (!tokenWord.test(use.value)) continue;
+      const step = use.path[0] === "steps" && typeof use.path[1] === "number" ? job.steps[use.path[1]] : null;
+      const others = step ? secretUses(step).filter((u) => !tokenWord.test(u.value) || u.value.replace(new RegExp(tokenWord.source, "gi"), "").match(/\bsecrets\s*\.\s*\w/)) : [];
+      const run = typeof step?.run === "string" ? step.run : "";
+      const ok = releaseEnv && step && use.path.length === 4 && use.path[2] === "env" && ownerTestOn(step.if) && !others.length
+        && /\bgh\s+release\s+create\b/.test(run) && /\s--draft\b/.test(run) && /-R\s+"\$OWNER_TEST_RELEASE_REPO"/.test(run) && !/--draft=false/.test(run);
+      if (!ok) problems.push(`macos-release.yml: job ${id} may read ${OWNER_TEST_TOKEN} only in the env of the owner_test step that creates the private draft release (D665)`);
     }
   }
   for (const [id, job] of Object.entries(jobs)) {
@@ -829,6 +880,27 @@ function ownerTestHandoffProblems(doc, jobs) {
     for (const s of stepList(job)) {
       if (typeof s.uses !== "string" || !/^actions\/download-artifact@/.test(s.uses)) continue;
       if (!releaseOnlyArtifacts.has(s.with?.name)) problems.push(`macos-release.yml: the feed job ${id} may download only release-only artifacts (D665)`);
+    }
+  }
+  return problems;
+}
+
+// #1594 / D665: desktop.yml's owner test package (cockpit entry open, unsigned) is never an Actions artifact of this
+// public repository: every upload of a packaged native app there is guarded off for owner_test.
+export const DESKTOP_PATH = ".github/workflows/desktop.yml";
+export function desktopOwnerTestProblems(text) {
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error || !parsed.doc) return parsed.error ? [`desktop.yml must parse as YAML: ${parsed.error}`] : [];
+  const problems = [];
+  const jobs = parsed.doc.jobs && typeof parsed.doc.jobs === "object" ? parsed.doc.jobs : {};
+  for (const [id, job] of Object.entries(jobs)) {
+    const steps = stepList(job);
+    if (!steps.some((s) => typeof s.run === "string" && /package-neutral\.sh/.test(s.run) || Object.values(s.env ?? {}).some((v) => /--owner-test/.test(String(v))))) continue;
+    for (const s of steps) {
+      if (typeof s.uses !== "string" || !/^actions\/upload-artifact@/.test(s.uses)) continue;
+      const name = String(s.with?.name ?? ""), path = String(s.with?.path ?? "");
+      if (!/native-app|\.app\b|ModelPlan/i.test(name + " " + path)) continue;
+      if (!ownerTestOff(s.if) && !ownerTestOff(job?.if)) problems.push(`desktop.yml: job ${id} uploads the packaged app during an owner_test run (#1594, D665)`);
     }
   }
   return problems;
@@ -894,6 +966,7 @@ export function workflowProblems(text, path = "") {
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
+  if (path === DESKTOP_PATH) for (const p of desktopOwnerTestProblems(text)) problems.add(p);
   for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);

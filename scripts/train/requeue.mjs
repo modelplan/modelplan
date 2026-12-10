@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// D648 (2026-12-08): a train leg that GitHub never started is requeued on the same train run, not left to fail it.
+// On 2026-12-08 every cancelled leg of every started main train was a GitHub-hosted macOS job that never got a machine:
+// GitHub's job record has no runner and no step, and its check run carries the annotation "The job was not acquired by
+// Runner of type hosted even after multiple attempts" (hosted macOS arm64 capacity). No newer train cancelled a running
+// one: train.yml's concurrency (main-train, cancel-in-progress false) only replaces the one PENDING run, which has no jobs
+// (train.mjs judges it void). Such a train fails although nothing in it ran and failed, so no train-green commit appears
+// while GitHub's macOS capacity is short.
+//
+// train-ok.yml runs this after publish. It asks GitHub to rerun the failed jobs of the newest main train run only when:
+//   - it is the newest train run on main and no train run is queued, waiting or running (a newer commit's train would be
+//     better evidence, and a rerun queued in the one concurrency group could replace a waiting train);
+//   - it completed without success, below MAX_ATTEMPTS;
+//   - every job of its current attempt that did not succeed (or skip) is a never-acquired job: cancelled, no runner,
+//     no step, and its check run carries GitHub's not-acquired annotation. A product failure, a timeout, a job that ran,
+//     or a cancel by a person is never requeued (rerun-failed-jobs would rerun them too).
+// rerun-failed-jobs then reruns exactly those jobs (they used no runner minutes) at the same commit; GitHub carries the
+// passed jobs into the new attempt, train-ok wakes again when it completes and judges that attempt as usual.
+// The run is re-read just before the request: still the newest, same attempt, nothing waiting or running.
+// Switch: vars.TRAIN_REQUEUE == 'off' skips the job (rollback); unset = on.
+//   node scripts/train/requeue.mjs [--dry-run]   GITHUB_TOKEN (actions: write, checks: read), GITHUB_REPOSITORY
+import { client } from "../merge-gates/github.mjs";
+import { POLICY } from "./train.mjs";
+
+export const MAX_ATTEMPTS = 3;
+export const NOT_ACQUIRED = /^The job was not acquired by Runner of type hosted\b/;
+export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
+const OK = new Set(["success", "skipped", "neutral"]);
+const file = (p) => String(p ?? "").split("@")[0];
+
+// Main train runs (push or dispatch on main), newest first.
+export function trainRuns(runs, policy = POLICY) {
+  return (runs ?? []).filter((r) => file(r.path) === policy.workflow && r.head_branch === "main" && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
+}
+
+// A job GitHub never started: cancelled with no runner and no step.
+export const unstarted = (j) => j?.status === "completed" && j.conclusion === "cancelled" && !j.runner_name && !(j.steps ?? []).length;
+
+// runs: the train runs on main; jobs: the newest run's current-attempt jobs; notes: job id -> its check-run annotation
+// messages (read only for the unstarted jobs). -> {run, attempt, jobs: [names]} to requeue, or {run: null, why}.
+export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) {
+  const train = trainRuns(runs, policy);
+  const newest = train[0];
+  if (!newest) return { run: null, why: "no main train run" };
+  const busy = train.filter((r) => r.status !== "completed");
+  if (busy.length) return { run: null, why: "train " + busy.map((r) => r.id).join(", ") + " is " + busy.map((r) => r.status).join(", ") };
+  if (newest.conclusion === "success") return { run: null, why: "the newest train run " + newest.id + " passed" };
+  if (!(newest.run_attempt < MAX_ATTEMPTS)) return { run: null, why: "run " + newest.id + " is at attempt " + newest.run_attempt + " of " + MAX_ATTEMPTS };
+  const mine = (jobs ?? []).filter((j) => j.run_attempt === undefined || j.run_attempt === newest.run_attempt);
+  const bad = mine.filter((j) => !(j.status === "completed" && OK.has(j.conclusion)));
+  if (!bad.length) return { run: null, why: "run " + newest.id + " has no failed job (coalesced, or nothing to requeue)" };
+  const other = bad.filter((j) => !unstarted(j) || !(notes.get(j.id) ?? []).some((m) => NOT_ACQUIRED.test(String(m))));
+  if (other.length) return { run: null, why: "not only never-acquired jobs: " + other.slice(0, 3).map((j) => j.name + " " + (j.conclusion ?? j.status)).join(", ") };
+  return { run: newest.id, attempt: newest.run_attempt, sha: newest.head_sha, jobs: bad.map((j) => j.name) };
+}
+
+export async function runRequeue({ gh, dryRun = false, say = () => {}, policy = POLICY }) {
+  const read = async () => trainRuns(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100), policy);
+  const runs = await read();
+  const newest = runs[0];
+  let jobs = [];
+  if (newest && newest.status === "completed" && newest.conclusion !== "success" && newest.run_attempt < MAX_ATTEMPTS)
+    jobs = await gh.all("/actions/runs/" + newest.id + "/attempts/" + newest.run_attempt + "/jobs", "jobs", 1000);
+  const notes = new Map();
+  for (const j of jobs.filter(unstarted)) notes.set(j.id, ((await gh.get("/check-runs/" + j.id + "/annotations")) ?? []).map((a) => a?.message ?? ""));
+  const p = requeuePlan({ runs, jobs, notes, policy });
+  say({ requeue: p.run, attempt: p.attempt ?? null, jobs: p.jobs ?? [], why: p.why ?? null });
+  if (!p.run || dryRun) return p;
+  // The last read before the request: still the newest train run, at the judged attempt, and nothing waiting or running.
+  const fresh = await read();
+  const busy = fresh.filter((r) => r.status !== "completed");
+  if (fresh[0]?.id !== p.run || fresh[0].run_attempt !== p.attempt || busy.length) {
+    say({ deferred: p.run, why: "the train runs changed since they were read" });
+    return { ...p, run: null, why: "changed since read" };
+  }
+  await gh.post("/actions/runs/" + p.run + "/rerun-failed-jobs", {});
+  say({ requeued: p.run, attempt: p.attempt + 1 });
+  return p;
+}
+
+async function main() {
+  const env = process.env;
+  const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY || "modelplan/modelplan" });
+  await runRequeue({ gh, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
+}
+
+if (import.meta.url === "file://" + process.argv[1]) {
+  try { await main(); } catch (e) { console.error(String(e?.stack || e)); process.exitCode = 1; }
+}

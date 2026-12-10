@@ -16,7 +16,7 @@ async function load(page){
 }
 const visibility=(c,visible,gen={})=>c.receive(c.send('visibility',{...gen,visible,occluded:false,key:visible}));
 const gen=g=>({generation:String(g),viewRevision:String(g-38)});
-const line=page=>page.locator('.ck-eng .ec-empty');
+const line=page=>page.locator('[data-role=quota-panel] .ec-empty');
 // The grace is a CSS animation delay: pause it past the grace and read the rendered opacity there (frame speed never decides).
 const pastGrace=page=>line(page).first().evaluate(e=>{const a=e.getAnimations()[0];if(a){a.pause();a.currentTime=2000;}return Number(getComputedStyle(e).opacity);});
 

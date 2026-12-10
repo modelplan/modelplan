@@ -6,11 +6,11 @@
 // coloured sheet below the bell, 12-24 px by output rate); a stale or failed reading is grey; otherwise idle.
 // The official edition paints the bells with the released base-bell art; the community edition keeps a plain line. Columns are measured from the drawn engine table, so the row follows paging and the page zoom.
 // The host CSP blocks style attributes: every value goes through CSSOM, and wire text never becomes CSS.
-import type { WireCockpitData } from '../generated/wire.js';
-import { cockpitMembers } from './members.js';
-import { sessionMember } from './session-binding.js';
-import { UI_TOKEN } from './ui-tokens.js';
-import { accountWorkingUntil } from './session-activity.js';
+import type { WireCockpitData } from '../../../generated/wire.js';
+import { cockpitMembers } from '../../members.js';
+import { sessionMember } from '../../session-binding.js';
+import { UI_TOKEN } from '../../ui-tokens.js';
+import { accountWorkingUntil } from '../../session-activity.js';
 type Session=NonNullable<WireCockpitData['details']>['sessions'][number];
 type Member=ReturnType<typeof cockpitMembers>[number];
 

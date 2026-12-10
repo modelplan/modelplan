@@ -65,7 +65,7 @@ test('D323 a plugin with draw paints its own area over the column\'s cell rows; 
  await expect(column(page).locator('.pl-foot')).toHaveText('Framework');
  await expect(key(page).locator('.pl-dash')).toHaveCount(1);
  const g=await page.evaluate(()=>{
-  const col=document.querySelector('.pl-col[data-plugin="probe"]'),area=col.querySelector('.pl-draw'),foot=col.querySelector('.pl-foot'),sub=document.querySelector('.eng-cols .ec[data-col]');
+  const col=document.querySelector('.pl-col[data-plugin="probe"]'),area=col.querySelector('.pl-draw'),foot=col.querySelector('.pl-foot'),sub=document.querySelector('[data-role=subscription-column][data-col]');
   const r=e=>e.getBoundingClientRect(),cells=[...sub.querySelectorAll('.qcell')];
   return {area:r(area).toJSON(),col:r(col).toJSON(),foot:r(foot).toJSON(),firstCell:r(cells[0]).toJSON(),lastCell:r(cells[cells.length-1]).toJSON(),client:[area.clientWidth,area.clientHeight]};
  });
@@ -84,7 +84,7 @@ test('D323 a custom draw cannot paint outside its area',async({page})=>{
  await expect(column(page).locator('.probe-escape')).toHaveCount(2);
  const hits=await page.evaluate(()=>{
   const area=document.querySelector('.pl-col[data-plugin="probe"] .pl-draw'),a=area.getBoundingClientRect(),style=getComputedStyle(area);
-  const sub=document.querySelector('.eng-cols .ec[data-col] .qcell').getBoundingClientRect(),key=document.querySelector('.eng-keys .pl-key').getBoundingClientRect(),foot=document.querySelector('.pl-col[data-plugin="probe"] .pl-foot').getBoundingClientRect();
+  const sub=document.querySelector('[data-role=subscription-column][data-col] .qcell').getBoundingClientRect(),key=document.querySelector('.eng-keys .pl-key').getBoundingClientRect(),foot=document.querySelector('.pl-col[data-plugin="probe"] .pl-foot').getBoundingClientRect();
   const at=(x,y)=>{const e=document.elementFromPoint(x,y);return !!e?.closest('.pl-draw');};
   return {inside:at(a.left+a.width/2,a.top+a.height/2),sub:at(sub.left+sub.width/2,sub.top+sub.height/2),key:at(key.left+key.width/2,key.top+key.height/2),foot:at(foot.left+foot.width/2,foot.top+foot.height/2),
    corner:at(2,2),overflow:style.overflow,contain:style.contain};
@@ -97,7 +97,7 @@ test('D323 a custom draw cannot paint outside its area',async({page})=>{
  await expect(page.locator('.pl-screen .pl-screen-d .probe-escape')).toHaveCount(2);
  const screenHits=await page.evaluate(()=>{
   const at=e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!hit?.closest('.pl-screen-d');};
-  return {title:document.querySelector('.pl-screen .pl-screen-t')===null,pageKey:at(document.querySelector('.dk-mfd .mfd-pk .pk[data-mfd="page:sub"]')),body:at(document.querySelector('.pl-screen .pl-screen-d'))};
+  return {title:document.querySelector('.pl-screen .pl-screen-t')===null,pageKey:at(document.querySelector('[data-role=screen] .mfd-pk [data-role=page-key][data-mfd="page:sub"]')),body:at(document.querySelector('.pl-screen .pl-screen-d'))};
  });
  expect(screenHits).toEqual({title:true,pageKey:false,body:true});// D413: no title row at all
  // D387: there is no Close button; the key toggles the screen shut (this harness mounts a bare host without the deck's switch).
@@ -112,7 +112,7 @@ test('D323 a draw that throws falls back to the plugin\'s cells (and lines on th
  await expect(column(page).locator('.pl-cell .qvalue')).toHaveText('42');
  await expect(column(page).locator('.pl-foot')).toHaveText('Framework');
  // The rest of the cockpit is untouched.
- await expect(page.locator('.eng-cols .ec[data-col]')).toHaveCount(1);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(1);
  await key(page).click();
  await expect(page.locator('.pl-screen')).toHaveAttribute('data-draw','fallback');
  await expect(page.locator('.pl-screen .pl-screen-d')).toBeHidden();
@@ -184,9 +184,9 @@ test('D323 focus on a drawn control survives full engine repaints that replace t
  expect(await repaint()).toBe(true);
  await expect(inScreen).toBeFocused();
  // Focus somewhere else is never taken back by a later repaint.
- await page.locator('.eng-keys .ek[data-sub]').first().focus();
+ await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().focus();
  expect(await repaint()).toBe(true);
- await expect(page.locator('.eng-keys .ek[data-sub]').first()).toBeFocused();
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]').first()).toBeFocused();
 });
 
 test('D323 the size observer only watches draw areas that are on the page: repeated full repaints, removal and screen close',async({page})=>{

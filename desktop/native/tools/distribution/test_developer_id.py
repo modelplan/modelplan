@@ -727,8 +727,8 @@ class WorkflowShape(unittest.TestCase):
             if name not in ('sign', 'feed'):
                 self.assertNotIn('environment:', text)
         # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
-        # Ruling 1393b: the D665 handoff key is not read while the sealed handoff is unwired.
-        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS))
+        # D665: the sign job also holds the private owner test repository's token, read only by the delivery step.
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS) | {'OWNER_TEST_RELEASE_TOKEN'})
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
         self.assertIn('needs: [build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
@@ -775,7 +775,7 @@ class WorkflowShape(unittest.TestCase):
         jobs = self.jobs()
         # #1393 adds the feed job (D531); it never runs for an owner test package (R1393-6, D625).
         self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
-        self.assertIn('--owner-test', jobs['build'])
+        self.assertIn('--owner-test-parts', jobs['build'])
         self.assertIn('--owner-test', jobs['sign'])
         self.assertNotIn('owner-test', jobs['feed'])
         self.assertIn('&& inputs.updater && !inputs.owner_test }}', jobs['feed'])
@@ -792,23 +792,33 @@ class WorkflowShape(unittest.TestCase):
             out.append((head, condition.group(1) if condition else '', chunk))
         return out
 
-    def test_owner_test_package_is_delivered_only_as_a_draft_release(self):
-        """macrevb-1594-2: Actions artifacts of a public repository are readable by any signed-in reader; a draft
-        release is visible only to collaborators with write access. The owner test package never becomes an artifact."""
+    def test_owner_test_package_is_delivered_only_as_a_private_draft_release(self):
+        """macrevb-1594-2 + D665: Actions artifacts and releases of this public repository are readable beyond the owner;
+        the signed owner test package goes only to a draft release of the private repository OWNER_TEST_RELEASE_REPO."""
         steps = self.steps('sign')
         uploads = [s for s in steps if 'actions/upload-artifact@' in s[0]]
         self.assertEqual(len(uploads), 1)
         self.assertEqual(uploads[0][1], '${{ !inputs.owner_test }}')
-        deliver = [s for s in steps if 'draft release' in s[0]]
+        deliver = [s for s in steps if 'private draft release' in s[0]]
         self.assertEqual(len(deliver), 1)
-        self.assertEqual(deliver[0][1], '${{ inputs.owner_test }}')
-        self.assertIn('gh release create', deliver[0][2])
-        self.assertIn('--draft', deliver[0][2])
-        self.assertIn('ModelPlan-owner-test-arm64.zip', deliver[0][2])
-        self.assertNotIn('secrets.', deliver[0][2])
+        head, condition, body = deliver[0]
+        self.assertEqual(condition, '${{ inputs.owner_test }}')
+        self.assertIn('gh release create', body)
+        self.assertIn('--draft', body)
+        self.assertIn('-R "$OWNER_TEST_RELEASE_REPO"', body)
+        self.assertIn('ModelPlan-owner-test-arm64.zip', body)
+        self.assertIn('.private)" = true ]', body)
+        self.assertIn('!= "$GITHUB_REPOSITORY"', body)
+        self.assertEqual(re.findall(r'secrets\.([A-Z0-9_]+)', body), ['OWNER_TEST_RELEASE_TOKEN'])
+        self.assertIn('          GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n', body)
+        self.assertIn('          OWNER_TEST_RELEASE_REPO: ${{ vars.OWNER_TEST_RELEASE_REPO }}\n', body)
+        # The token is read by that one step only, and that step reads no other secret.
+        self.assertEqual(self.workflow.count('secrets.OWNER_TEST_RELEASE_TOKEN'), 1)
         self.assertLess(steps.index(deliver[0]), next(i for i, s in enumerate(steps) if 'Delete the temporary keychain' in s[0]))
-        self.assertIn('\n      contents: write\n', self.jobs()['sign'])
+        self.assertIn('\n      contents: read\n', self.jobs()['sign'])
+        self.assertNotIn('contents: write', self.jobs()['sign'])
         self.assertIn('\n      contents: read\n', self.jobs()['build'])
+        self.assertIn('OWNER_TEST_RELEASE_TOKEN', devid.TOKENS)
 
     def test_step_bodies_never_expand_a_possibly_empty_array(self):
         """macrevb-1594-1: the hosted runner's /bin/bash is 3.2, where an empty "${a[@]}" under set -u aborts."""
@@ -824,7 +834,7 @@ class WorkflowShape(unittest.TestCase):
         for job in ('build', 'sign'):
             for head, _, chunk in self.steps(job):
                 # The version check (#1393) reads OWNER_TEST only to skip the feed's notes; it runs no package command.
-                if 'OWNER_TEST' in chunk and 'run: |' in chunk and 'Check the version' not in head:
+                if 'OWNER_TEST: ' in chunk and 'run: |' in chunk and 'Check the version' not in head:
                     bodies.append((head, chunk.split('run: |\n', 1)[1]))
         self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
         for owner, updater in (('true', 'true'), ('true', 'false'), ('false', 'true'), ('false', 'false')):
@@ -844,56 +854,66 @@ class WorkflowShape(unittest.TestCase):
                     self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
                 else:
                     self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))
+                if 'package-neutral.sh' in call:
+                    # D665: the build job packages only the owner test parts; the sign job assembles the app.
+                    self.assertEqual(call.endswith(' --owner-test-parts'), owner == 'true', (head, owner, call))
                 if 'developer_id.py' in call:
                     self.assertEqual('--update-feed-url https://updates.modelplan.ai/macos/appcast.xml' in call,
                                      updater == 'true', (head, owner, updater, call))
                     self.assertNotIn('--update-feed-url  ', call)
 
-    def test_1393b_an_owner_test_run_uploads_nothing_and_stops_before_any_upload(self):
-        """Ruling 1393b (SOL-1393-12/-13): Actions artifacts are public to signed-in readers, and a sealer in the build job
-        shares a runner with dependency code. So an owner test run builds and checks the app, then fails in the build job
-        before any upload; every upload is release-only, sign and feed never start, and the sealed handoff is not wired."""
-        build = self.steps('build')
-        for job in ('build', 'sign', 'feed'):
-            job_off = '&& !inputs.owner_test }}' in re.search(r'^    if: (.*)$', self.jobs()[job], re.M).group(1)
-            for head, condition, _ in self.steps(job):
-                if 'actions/upload-artifact@' in head:
-                    self.assertTrue(job_off or condition == '${{ !inputs.owner_test }}', (job, head, condition))
-        self.assertTrue(re.search(r'^    if: (.*)$', self.jobs()['feed'], re.M).group(1).endswith('&& !inputs.owner_test }}'))
-        stop = [s for s in build if s[0].startswith('name: Stop an owner test run')]
-        self.assertEqual(len(stop), 1)
-        self.assertEqual(stop[0][1], '${{ inputs.owner_test }}')
-        self.assertTrue(stop[0][2].rstrip().endswith('exit 1'), stop[0][2])
-        self.assertNotIn('continue-on-error', stop[0][2])
-        first_upload = next(i for i, s in enumerate(build) if 'actions/upload-artifact@' in s[0])
-        archive = next(i for i, s in enumerate(build) if 'Archive the unsigned app' in s[0])
-        self.assertLess(archive, build.index(stop[0]))
-        self.assertLess(build.index(stop[0]), first_upload)
-        self.assertEqual(build[-1][0], 'uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4')
-        # The later jobs depend on build, so a failed owner test build starts neither.
+    def test_owner_test_run_uploads_only_the_checked_parts(self):
+        """D665 (sealed-owner-test, follow-up of rulings 1393b/1393c): Actions artifacts are public to signed-in readers, so
+        an owner test run uploads exactly one artifact, the build job's parts (closed app + page), and only after
+        owner_test_parts.py has checked them; sign and feed upload nothing for it, and no sealing key is wired."""
         jobs = self.jobs()
-        self.assertIn('\n    needs: build\n', '\n' + jobs['sign'] + '\n')
-        self.assertIn('needs: [build, sign]', jobs['feed'])
-        for job in ('sign', 'feed'):
-            self.assertNotRegex(jobs[job], r'\n    if: [^\n]*(?:always|failure|cancelled)\(\)', job)
+        for job in ('build', 'sign', 'feed'):
+            job_off = '&& !inputs.owner_test }}' in re.search(r'^    if: (.*)$', jobs[job], re.M).group(1)
+            for head, condition, chunk in self.steps(job):
+                if 'actions/upload-artifact@' not in head or job_off or condition == '${{ !inputs.owner_test }}':
+                    continue
+                self.assertEqual((job, condition), ('build', '${{ inputs.owner_test }}'), (job, head))
+                self.assertIn('          name: modelplan-macos-owner-test-parts\n', chunk)
+                self.assertIn('ModelPlan-owner-test-parts.zip', chunk)
+        build = self.steps('build')
+        parts_uploads = [i for i, s in enumerate(build) if 'name: modelplan-macos-owner-test-parts' in s[2] and 'upload-artifact@' in s[0]]
+        self.assertEqual(len(parts_uploads), 1)
+        parts = [i for i, s in enumerate(build) if s[0].startswith('name: Check and archive the owner test parts')]
+        self.assertEqual(len(parts), 1)
+        self.assertLess(parts[0], parts_uploads[0])
+        head, condition, body = build[parts[0]]
+        self.assertEqual(condition, '${{ inputs.owner_test }}')
+        self.assertNotIn('continue-on-error', body)
+        self.assertLess(body.index('owner_test_parts.py check-parts'), body.index('ditto -c -k'))
+        self.assertIn('owner_test_parts.py check-archive', body)
+        self.assertIn('set -euo pipefail', body)
+        self.assertTrue(re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1).endswith('&& !inputs.owner_test }}'))
         code = '\n'.join(l for l in self.workflow.splitlines() if not l.lstrip().startswith('#'))
         for gone in ('handoff.py', '.sealed', 'MACOS_OWNER_TEST_HANDOFF'):
             self.assertNotIn(gone, code)
 
-    def test_1393c_an_owner_test_run_is_refused_at_the_first_step_of_the_first_job(self):
-        """Ruling 1393c (SOL-1393-14): a compromised build dependency could print owner test files to the public log, so
-        owner_test is refused before checkout, setup or any build code runs; sign and feed need build and never start."""
-        build = self.steps('build')
-        head, condition, body = build[0]
-        self.assertTrue(head.startswith('name: Refuse an owner test run'), head)
+    def test_owner_test_app_is_assembled_only_in_the_sign_job(self):
+        """D665: the runnable owner test app (entry open) comes into being only in the protected sign job, from the parts
+        whose digest the build job reported; the build job never packages it."""
+        jobs = self.jobs()
+        self.assertNotRegex(jobs['build'], r'--owner-test(?![-\w])')
+        self.assertIn('--owner-test-parts', jobs['build'])
+        for job in ('build', 'feed'):
+            self.assertNotIn('owner_test_parts.py assemble', jobs[job])
+        sign = self.steps('sign')
+        assemble = [i for i, s in enumerate(sign) if 'owner_test_parts.py assemble' in s[2]]
+        self.assertEqual(len(assemble), 1)
+        head, condition, body = sign[assemble[0]]
         self.assertEqual(condition, '${{ inputs.owner_test }}')
-        self.assertNotIn('continue-on-error', body)
-        self.assertIn('owner-test runs are disabled until the dependency-free sealing follow-up', body)
-        self.assertTrue(body.rstrip().endswith('exit 1'), body)
-        for head, _, _ in build[1:]:
-            self.assertNotIn('Refuse an owner test run', head)
-        # Build is the first job in the file.
-        self.assertEqual(re.findall(r'^  (\w[\w-]*):$', self.workflow.split('\njobs:\n', 1)[1], re.M)[0], 'build')
+        self.assertIn('EXPECTED: ${{ needs.build.outputs.parts_sha256 }}', body)
+        self.assertLess(body.index('"$EXPECTED"'), body.index('check-archive'))
+        self.assertLess(body.index('check-archive'), body.index('ditto -x -k'))
+        self.assertNotIn('secrets.', body)
+        keychain = next(i for i, s in enumerate(sign) if 'Import the Developer ID identity' in s[0])
+        self.assertLess(assemble[0], keychain)
+        self.assertIn('parts_sha256: ${{ steps.parts.outputs.sha256 }}', jobs['build'])
+        download = [s for s in sign if 'download-artifact@' in s[0] and 'modelplan-macos-owner-test-parts' in s[2]]
+        self.assertEqual([s[1] for s in download], ['${{ inputs.owner_test }}'])
 
     def test_d665_no_dependency_install_or_app_build_beside_a_secret(self):
         """npm ci (and the lockfile's code), SwiftPM, pip and go run only in the build job, which has no secret,

@@ -24,7 +24,7 @@ function fixture(forecast={}) {
  data.details.forecasts=[{source:row.id,subscriptionRef:account.subscriptionRef,windowId:w.id,runsOutAt:iso(40),pace:'tight',basis:'recent-rate',observedAt:iso(-2),...forecast}];
  return {data,row,account,w};
 }
-const lamp=page=>page.locator('[data-caution]');
+const lamp=page=>page.locator('[data-role=alert-control]');
 
 test('D38 a forecast run-out lights the amber lamp and the shared run-out sentence (ALR-50)',async({page})=>{
  const {data,row,w}=fixture();

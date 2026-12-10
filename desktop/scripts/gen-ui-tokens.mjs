@@ -18,7 +18,9 @@ export const SWIFT_OUT=[
  'native/ModelPlanSettings/Sources/ModelPlanSettings/UIToken.swift',
  'native/Sources/ModelPlanPrimitives/UIToken.swift',
 ];
-const entries=Object.entries(TOKENS.colours);
+// Existing surfaces still consume the released rocket palette. TE tokens are data for the future skin.
+const colours={...TOKENS.skins.rocket.colours,...TOKENS.colours};
+const entries=Object.entries(colours);
 const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
 const f=n=>(n/255).toFixed(6).replace(/0+$/,'').replace(/\.$/,'.0');
 
@@ -33,7 +35,7 @@ export function css(){
 `;
 }
 // D516 hint levels: one token per level, resolved from the table's `hints` section (normal / notice / alert).
-const swiftOf=name=>{const t=TOKENS.colours[name];if(!t)throw new Error('unknown hint token '+name);return t.swift;};
+const swiftOf=name=>{const t=colours[name];if(!t)throw new Error('unknown hint token '+name);return t.swift;};
 function hintLines(){const h=TOKENS.hints;return [
  `    /// Hint level normal: value ink.\n    static var hintNormal: NSColor { ${swiftOf(h.normal.value)} }`,
  `    /// Hint level normal: label ink.\n    static var hintNormalLabel: NSColor { ${swiftOf(h.normal.label)} }`,

@@ -17,7 +17,7 @@ import threading
 import time
 import traceback
 
-from candidate import dirty_paths, generate_bundle, git, regular_bytes, restore_pruned_resolved
+from candidate import dirty_paths, generate_bundle, git, regular_bytes
 from contracts import ROOT, digest, encoded, load_json, new_directory, write_private
 from engine_process import EngineFailure, EngineProcess, EngineTimeout
 from shape_home import CASES, build_home

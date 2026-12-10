@@ -16,7 +16,8 @@ gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch
 
 The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml` run with
 `owner_test=true`. It checks that the run is `desktop.yml` at that commit and checks the inner zip against
-`BUILD.txt`. With no live artifact (they last three days), it packages the ref with `--owner-test` itself.
+`BUILD.txt`. With no live artifact it packages the ref with `--owner-test` itself; since #1594 / D665
+`desktop.yml` no longer uploads the owner test app, so new runs always package it here.
 The result is the artifact `walkthrough-<sha>`, kept seven days. The job fails when any step or check did
 not pass; the artifact uploads either way.
 

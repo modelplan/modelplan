@@ -343,6 +343,13 @@ func codexOAuthGet(ctx context.Context, client *http.Client, url string, in *cod
 	}
 	defer resp.Body.Close()
 	noteReaderRateLimit(ctx, resp)
+	label := "codex.usage"
+	if resetCredits {
+		label = "codex.reset_credits"
+	}
+	if resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return nil, codexHandOff{"unauthorized"}
@@ -356,8 +363,10 @@ func codexOAuthGet(ctx context.Context, client *http.Client, url string, in *cod
 		return nil, codeError(code, code)
 	}
 	if len(body) > nativeMaxBody {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
 		return nil, codeError("schema_changed", "schema_changed")
 	}
+	blackboxAnswer(ctx, label, resp.StatusCode, resp.Header.Get("Content-Type"), body) // D692: shape only
 	return body, nil
 }
 

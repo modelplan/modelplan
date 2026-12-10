@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
@@ -199,7 +200,6 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 	if cache == "" {
 		return nil, nil
 	}
-	unreadable := false
 	for attempt := 0; attempt < 2; attempt++ {
 		b, status := readBounded(nativePath(cache), 256<<10)
 		switch status {
@@ -210,7 +210,6 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 				return &s, nil
 			}
 		case "unreadable":
-			unreadable = true
 		default:
 			return nil, nil // missing, unsafe or too large: there is nothing to keep
 		}
@@ -224,8 +223,11 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 			return m.(nativeMemo).snap, nil
 		}
 	}
-	if unreadable {
-		return nil, fmt.Errorf("native snapshot unreadable: %w", consent.ErrReaderBusy)
+	if _, status := readBounded(nativePath(cache), 256<<10); status == "unreadable" {
+		// An existing snapshot that cannot be read right now (b12-owner-1, audit MP-08): a cold engine
+		// has no memory of it, and replacing it would erase every provider's last good reading. The
+		// round waits; a corrupt file (parsed badly) is the one case that is rewritten.
+		return nil, fmt.Errorf("native snapshot unreadable, refresh deferred: %w", consent.ErrReaderBusy)
 	}
 	return nil, nil
 }
@@ -343,6 +345,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		file := ZCodeProviderConfig(home)
 		if _, err := os.Lstat(file); err == nil && home != "" && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode) &&
 			zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) == zcodeProviderKeyed {
+			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
 			return fmt.Errorf("zai route moved to the provider key: %w", consent.ErrReaderBusy)
 		}
 	}
@@ -352,6 +355,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// The memory-only keyless classification moved the route to the saved login during
 			// this check (first read after each engine start). Nothing was read or sent: defer
 			// with a quick retry, whose fresh plan follows the new route (#1182 sampling).
+			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
 			return fmt.Errorf("zai route moved to the saved login: %w", consent.ErrReaderBusy)
 		}
 		return errors.New("reader scope does not match selected route")
@@ -389,10 +393,26 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
+		for _, x := range on {
+			if x.Provider == "zai" && blackbox.Enabled(p.Cache) {
+				blackboxSkip(ctx, p.Cache, "zai", zaiBlackboxRoute(p, x), "busy")
+			}
+		}
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
 	var refreshErr error
+	// D692: ZCode / Z.ai black-box rounds of this refresh. Each is written after the publication; one whose
+	// reading was not published while consent changed keeps only a consent skip, no answers (D692-3).
+	var pendingRounds []*blackbox.Round
+	defer func() {
+		for _, r := range pendingRounds {
+			if !r.Committed() && !consent.CurrentFence(state.Fence()) {
+				r.Discard("consent")
+			}
+			r.Finish()
+		}
+	}()
 	sort.Strings(managed)
 	for _, provider := range managed {
 		if err := refreshManaged(ctx, p, provider, now); err != nil {
@@ -417,10 +437,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	generations := manualKeyGenerations(p.Cache)
 	previous := map[string]codexbarEntry{}
-	old, err := loadNativeKept(p.Cache)
-	if err != nil {
+	old, keptErr := loadNativeKept(p.Cache)
+	if keptErr != nil {
 		unlockSnapshot()
-		return err
+		return keptErr
 	}
 	if old != nil {
 		for _, entry := range old.Providers {
@@ -465,6 +485,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
+		// D692: one black-box round per ZCode / Z.ai read (nil, and free, while the black box is off).
+		roundCtx, bb := ctx, (*blackbox.Round)(nil)
+		if x.Provider == "zai" {
+			if roundCtx, bb = blackbox.Begin(ctx, p.Cache, "zai", blackboxTrigger(ctx)); bb != nil {
+				bb.Route(zaiBlackboxRoute(p, x))
+			}
+		}
 		retry := x.Provider == "antigravity" && antigravityRetryDue(p)
 		due := retry || n.budgetDue(p.Cache, now) && legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now)
 		if x.Provider == "zai" {
@@ -489,20 +516,25 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				}
 				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
 			}
+			bb.Skip("not_due")
+			bb.Cache("unchanged", "")
+			pendingRounds = pend(pendingRounds, bb)
 			continue
 		}
 		reserve := 5 * time.Minute
 		if x.Provider == "antigravity" {
 			reserve = antigravityRecheck // the reader's own gates hold the other states for five minutes or more
 		}
-		attemptCtx := ctx
+		attemptCtx := roundCtx
 		var reserveErr error
 		if x.Provider == "zai" {
-			attemptCtx, reserveErr = startReaderAttempt(ctx, p.Cache, x.Provider, now, now.Add(reserve))
+			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
 		} else {
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
 		}
 		if reserveErr != nil {
+			bb.Skip("busy")
+			pendingRounds = pend(pendingRounds, bb)
 			if !diagnostic {
 				return reserveErr
 			}
@@ -591,10 +623,21 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 						return err
 					}
 				}
+				bb.Result(ReaderErrorCode(e.ErrorCode), e.ErrorCode == zaiNoLimitsCode, 0)
+				bb.Cache("dropped", "key_changed")
+				pendingRounds = pend(pendingRounds, bb)
 				continue
 			}
 		}
 		emptyLimits := e.Status != "ok" && e.ErrorCode == zaiNoLimitsCode
+		attemptOK, attemptWindows := e.Status == "ok", 0
+		if bb != nil && attemptOK {
+			for _, w := range e.Windows {
+				if w.ObservedAt.Equal(now) {
+					attemptWindows++
+				}
+			}
+		}
 		if e.Status == "ok" {
 			e.ErrorCode = ""
 		} else {
@@ -697,6 +740,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			refreshErr = finishErr
 		}
 		s.Providers = append(s.Providers, e)
+		if bb != nil {
+			if !bb.Asked() && e.ErrorCode != "network" && e.ErrorCode != "timeout" {
+				// The reader's own gate (its state file's back-off) answered from its cache: nothing was sent.
+				bb.Skip("reader_gate")
+			}
+			bb.Result(e.ErrorCode, emptyLimits || attemptOK && attemptWindows == 0, attemptWindows)
+			blackboxCache(bb, attemptOK && attemptWindows > 0, previous[x.Provider].Windows, e.Windows, now)
+			pendingRounds = pend(pendingRounds, bb) // card and line after the publication below
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 		return err
@@ -742,9 +794,22 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		rememberNative(p.Cache, s)
+		// D692-3: under the consent publication lock, after its fence check: these rounds' readings were
+		// kept under unchanged consent, so their answers may stay in the black box.
+		for _, r := range pendingRounds {
+			r.Commit()
+		}
 		return nil
 	}); err != nil {
 		return err
+	}
+	if len(pendingRounds) > 0 {
+		// D692-7: the card each round led to, from the production projection of what was just published.
+		card, windows := zaiProjectedCard(p, now)
+		for _, r := range pendingRounds {
+			r.Card(card, windows)
+			r.Finish()
+		}
 	}
 	return refreshErr
 }
@@ -787,6 +852,9 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 	}
 	defer resp.Body.Close()
 	noteReaderRateLimit(ctx, resp)
+	if resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	switch {
 	case resp.StatusCode == http.StatusForbidden && isEntitlementError(io.LimitReader(resp.Body, 16<<10)):
 		// The key is good and the account has no plan: a quiet state, not an error. Read from the
@@ -804,8 +872,11 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError(transportErrorCode(err), "response cut off")
 	}
 	if len(b) > nativeMaxBody {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
 		return codeError("schema_changed", "response too large")
 	}
+	// D692: the answer's shape, taken before parsing (never its bytes); kept only on an odd round.
+	blackboxAnswer(ctx, blackboxLabel(url), resp.StatusCode, resp.Header.Get("Content-Type"), b)
 	if json.Unmarshal(b, v) != nil {
 		return codeError("parse_error", "unreadable response")
 	}
@@ -1568,4 +1639,118 @@ func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
 		return nil
 	}
 	return &ref
+}
+
+// The reader black box (D692): which round each ZCode / Z.ai and Codex read belongs to, and what it did.
+// Rounds exist only while the owner has the black box on (blackbox.Enabled); otherwise every call here
+// is a no-op on a nil round.
+
+func init() { blackbox.SetCodes(append(append([]string{}, readerErrorCodes...), zaiNoLimitsCode)) }
+
+const zaiQuotaPath = "/api/monitor/usage/quota/limit"
+
+// blackboxLabel names the answers whose shape the black box may keep; any other request records its
+// status only.
+func blackboxLabel(url string) string {
+	if strings.HasSuffix(url, zaiQuotaPath) {
+		return "zai.quota_limit"
+	}
+	return ""
+}
+
+func blackboxTrigger(ctx context.Context) string {
+	fallback := blackbox.TriggerAuto
+	if IsManualRefresh(ctx) {
+		fallback = blackbox.TriggerManual
+	}
+	return blackbox.TriggerOf(ctx, fallback)
+}
+
+// blackboxAnswer records one HTTP answer on the round carried by ctx.
+func blackboxAnswer(ctx context.Context, label string, status int, contentType string, body []byte) {
+	r := blackbox.From(ctx)
+	if label == "" || body == nil {
+		r.Status(status)
+		return
+	}
+	r.Response(label, status, contentType, body)
+}
+
+// blackboxSkip writes a round in which nothing was asked.
+func blackboxSkip(ctx context.Context, cache, provider, route, reason string) {
+	_, r := blackbox.Begin(ctx, cache, provider, blackboxTrigger(ctx))
+	r.Route(route)
+	r.Skip(reason)
+	r.Finish()
+}
+
+// zaiBlackboxRoute: the route words of the ZCode / Z.ai rows.
+func zaiBlackboxRoute(p Paths, x Selection) string {
+	if zcodeLoginRoute(p, x.Provider) {
+		return "saved-login"
+	}
+	if _, has, err := loadManualKeyChecked(p.Cache, x.Provider); err == nil && has {
+		return "pasted-key"
+	}
+	if g, ok := p.ReaderAccessGrant(x.Provider); ok && g.ConfigSource != nil {
+		return "provider-file"
+	}
+	return "detected-key"
+}
+
+func pend(rounds []*blackbox.Round, r *blackbox.Round) []*blackbox.Round {
+	if r == nil {
+		return rounds
+	}
+	return append(rounds, r)
+}
+
+// zaiProjectedCard is what the ZCode / Z.ai card shows from the published snapshot: the same projection
+// (applyNative: expired windows pruned, retained readings marked) the app reads.
+func zaiProjectedCard(p Paths, now time.Time) (string, int) {
+	var r Report
+	applyNative(&r, p, now)
+	status := ""
+	for _, s := range r.Sources {
+		if s.Source == "native:zai" {
+			status = s.Status
+		}
+	}
+	for _, a := range r.Accounts {
+		if a.Source != "native:zai" || len(a.Windows) == 0 {
+			continue
+		}
+		published := decideDisplay(displayReading{}, displayAttempt{
+			ok: true, windows: a.Windows, observedAt: a.ObservedAt,
+		}, now, displayBoundary{})
+		if published.stale || a.retained || status != "ok" {
+			return "stale", len(published.windows)
+		}
+		return "fresh", len(published.windows)
+	}
+	if status == "empty" {
+		return "no_usage_windows", 0
+	}
+	return "unreadable", 0
+}
+
+// blackboxCache reports the change to the cached windows. The published card
+// can separately show a different source, such as Codex session logs.
+func blackboxCache(r *blackbox.Round, attemptOK bool, before, after []Window, now time.Time) {
+	current := decideDisplay(displayReading{windows: after}, displayAttempt{}, now, displayBoundary{})
+	switch {
+	case attemptOK && len(current.windows) > 0:
+		r.Cache("replaced", "fresh_read")
+	case len(current.windows) > 0:
+		r.Cache("kept_last_good", "failure_kept")
+	case len(before) > 0:
+		previous := decideDisplay(displayReading{windows: before}, displayAttempt{}, now, displayBoundary{})
+		if len(previous.windows) == 0 {
+			r.Cache("cleared", "reset")
+		} else {
+			r.Cache("cleared", "definite_failure")
+		}
+	default:
+		r.Cache("none", "no_previous")
+	}
 }
