@@ -11,6 +11,10 @@ configuration=release
 # Owner D39/D-E: only owner test builds open the cockpit entry; release packages keep it closed (preflight PF-08)
 # until the owner accepts the cockpit.
 cockpit_entry=false
+# D665: --owner-test-parts compiles the cockpit pin in but keeps the entry closed and the page beside the app
+# (owner_test_parts.py assembles the owner test app in the protected sign job; it is never an Actions artifact).
+cockpit_pins=false
+owner_test_parts=false
 owner_test_plist=''
 # D57/D321: one app, named ModelPlan. A build from source defaults to the neutral edition; only the
 # project's own release and test-build flows set MODELPLAN_EDITION=official to include the official
@@ -70,15 +74,18 @@ case "${3:-}" in
     '') ;;
     --unverified) identity_mode=unverified ;;
     --e2e-journey) identity_mode=unverified; configuration=debug ;;
-    --owner-test) identity_mode=unverified; cockpit_entry=true
+    --owner-test) identity_mode=unverified; cockpit_entry=true; cockpit_pins=true
         owner_test_plist='<key>ModelPlanOwnerTestBuild</key><true/>'$'\n' ;;
-    *) echo 'Optional third argument must be --unverified, --e2e-journey or --owner-test (CI only)' >&2; exit 1 ;;
+    --owner-test-parts) identity_mode=unverified; cockpit_pins=true; owner_test_parts=true ;;
+    *) echo 'Optional third argument must be --unverified, --e2e-journey, --owner-test or --owner-test-parts (CI only)' >&2; exit 1 ;;
 esac
 if [ "$#" -gt 3 ]; then echo 'Too many packaging arguments' >&2; exit 1; fi
 if [ -e "$output_dir" ]; then echo 'Output directory already exists; refusing overwrite' >&2; exit 1; fi
 public_source=$(git -C "$repo_root" rev-parse HEAD)
 if [ -n "$(git -C "$repo_root" status --porcelain)" ]; then echo "Source tree must be clean" >&2; exit 1; fi
-if [ "$cockpit_entry" = true ]; then
+cockpit_edition=community
+if [ "$edition" = official ]; then cockpit_edition=official; fi
+if [ "$cockpit_pins" = true ]; then
     # The canonical cockpit editions; their native admission pins are generated from these exact bytes
     # (never committed) into a gitignored Swift file that the App build below compiles in.
     npm ci --prefix "$repo_root/desktop/cockpit" --ignore-scripts
@@ -120,8 +127,6 @@ done
 app="$output_dir/ModelPlan.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 if [ "$cockpit_entry" = true ]; then
-    cockpit_edition=community
-    if [ "$edition" = official ]; then cockpit_edition=official; fi
     cp -R "$repo_root/desktop/cockpit/.tmp/$cockpit_edition" "$app/Contents/Resources/Cockpit"
     printf '{"edition": "%s", "stage": "owner-test"}\n' "$cockpit_edition" > "$app/Contents/Resources/build-edition.json"
 fi
@@ -242,4 +247,9 @@ codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict "$app"
 python3 "$credential_tools/check_embedded_agent.py" --pin "$credential_artifact/credential-agent.json" \
     --expected-sha256 "$credential_sha" --single "$app"
+if [ "$owner_test_parts" = true ]; then
+    # The page the executable is pinned to, beside the closed app (never inside it).
+    mkdir "$output_dir/Cockpit"
+    cp -R "$repo_root/desktop/cockpit/.tmp/$cockpit_edition" "$output_dir/Cockpit/$cockpit_edition"
+fi
 printf '%s\n' "$app"
