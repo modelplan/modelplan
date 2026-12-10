@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -594,6 +595,15 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	defer cancel()
 	if manual {
 		ctx = quota.WithManualRefresh(ctx)
+	}
+	// D692: who started this round, for the reader black box.
+	switch {
+	case job.member != nil:
+		ctx = blackbox.WithTrigger(ctx, blackbox.TriggerDesktop)
+	case !job.automatic:
+		ctx = blackbox.WithTrigger(ctx, blackbox.TriggerManual)
+	default:
+		ctx = blackbox.WithTrigger(ctx, blackbox.TriggerAuto)
 	}
 	started := s.now()
 	attempted = true

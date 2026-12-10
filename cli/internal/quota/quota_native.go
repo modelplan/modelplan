@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
@@ -331,6 +332,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		file := ZCodeProviderConfig(home)
 		if _, err := os.Lstat(file); err == nil && home != "" && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode) &&
 			zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) == zcodeProviderKeyed {
+			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
 			return fmt.Errorf("zai route moved to the provider key: %w", consent.ErrReaderBusy)
 		}
 	}
@@ -340,6 +342,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// The memory-only keyless classification moved the route to the saved login during
 			// this check (first read after each engine start). Nothing was read or sent: defer
 			// with a quick retry, whose fresh plan follows the new route (#1182 sampling).
+			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
 			return fmt.Errorf("zai route moved to the saved login: %w", consent.ErrReaderBusy)
 		}
 		return errors.New("reader scope does not match selected route")
@@ -377,6 +380,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
+		for _, x := range on {
+			if x.Provider == "zai" && blackbox.Enabled(p.Cache) {
+				blackboxSkip(ctx, p.Cache, "zai", zaiBlackboxRoute(p, x), "busy")
+			}
+		}
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
@@ -449,6 +457,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
+		// D692: one black-box round per ZCode / Z.ai read (nil, and free, while the black box is off).
+		roundCtx, bb := ctx, (*blackbox.Round)(nil)
+		if x.Provider == "zai" {
+			if roundCtx, bb = blackbox.Begin(ctx, p.Cache, "zai", blackboxTrigger(ctx)); bb != nil {
+				bb.Route(zaiBlackboxRoute(p, x))
+			}
+		}
 		// Antigravity "not running" is a quick re-check, and Settings Retry (a changed login generation) is
 		// due at once: neither waits behind the outer failure reservation (the reader keeps its own gates).
 		// A refresh the user asked for (the app's 重新读取) is not held behind the failure back-off (b12-owner-1).
@@ -463,8 +478,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 						return err
 					}
 				}
-				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
+				projected := projectLegacyNativeCache(ctx, p, x.Provider, old, now)
+				s.Providers = append(s.Providers, projected)
+				bb.Card(blackboxCard(projected.Status == "ok", len(projected.Windows)), len(projected.Windows))
 			}
+			bb.Skip("not_due")
+			bb.Cache("unchanged", "")
+			bb.Finish()
 			continue
 		}
 		reserve := 5 * time.Minute
@@ -472,6 +492,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			reserve = antigravityRecheck // the reader's own gates hold the other states for five minutes or more
 		}
 		if err := reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve)); err != nil {
+			bb.Skip("busy")
+			bb.Finish()
 			if !diagnostic {
 				return err
 			}
@@ -485,13 +507,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if err := n.reserveBudget(p.Cache, now); err != nil {
 			return err
 		}
-		readerCtx := productionReaderContext(ctx, p, x.Provider)
+		readerCtx := productionReaderContext(roundCtx, p, x.Provider)
 		// PRIV-05: the fence check above runs once per provider; a revocation can commit between it and
 		// the request. keyCtx binds the same fence to every outgoing key request (the read transport asks
 		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
 		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
 		fence := state.Fence()
-		keyCtx := readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(fence) })
+		keyCtx := readers.WithLiveAdmission(roundCtx, func() bool { return consent.CurrentFence(fence) })
 		loginRoute := zcodeLoginRoute(p, x.Provider)
 		var key string
 		var bal *Credits
@@ -556,10 +578,17 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
 			// provider's request-budget reservation stays, and the next due read uses the new key.
 			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
+				bb.Result(ReaderErrorCode(e.ErrorCode), e.ErrorCode == zaiNoLimitsCode, 0)
+				bb.Cache("dropped", "key_changed")
+				bb.Finish()
 				continue
 			}
 		}
 		emptyLimits := e.Status != "ok" && e.ErrorCode == zaiNoLimitsCode
+		attemptOK, attemptWindows := e.Status == "ok", 0
+		if attemptOK {
+			attemptWindows = len(e.Windows) // a failed attempt brought no windows of its own
+		}
 		if e.Status == "ok" {
 			e.ErrorCode = ""
 		} else {
@@ -652,6 +681,16 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			refreshErr = err
 		}
 		s.Providers = append(s.Providers, e)
+		if bb != nil {
+			if !bb.Asked() && e.ErrorCode != "network" && e.ErrorCode != "timeout" {
+				// The reader's own gate (its state file's back-off) answered from its cache: nothing was sent.
+				bb.Skip("reader_gate")
+			}
+			bb.Result(e.ErrorCode, emptyLimits || attemptOK && attemptWindows == 0, attemptWindows)
+			blackboxCache(bb, attemptOK, len(e.Windows), len(previous[x.Provider].Windows), e.ErrorCode)
+			bb.Card(blackboxCard(e.Status == "ok", len(e.Windows)), len(e.Windows))
+			bb.Finish()
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 		return err
@@ -741,6 +780,9 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError(transportErrorCode(err), "request failed")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	switch {
 	case resp.StatusCode == http.StatusForbidden && isEntitlementError(io.LimitReader(resp.Body, 16<<10)):
 		// The key is good and the account has no plan: a quiet state, not an error. Read from the
@@ -758,8 +800,11 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError(transportErrorCode(err), "response cut off")
 	}
 	if len(b) > nativeMaxBody {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
 		return codeError("schema_changed", "response too large")
 	}
+	// D692: the answer's shape, taken before parsing (never its bytes); kept only on an odd round.
+	blackboxAnswer(ctx, blackboxLabel(url), resp.StatusCode, resp.Header.Get("Content-Type"), b)
 	if json.Unmarshal(b, v) != nil {
 		return codeError("parse_error", "unreadable response")
 	}

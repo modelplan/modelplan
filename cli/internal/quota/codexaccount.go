@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -618,6 +619,7 @@ func refreshAccountNow(ctx context.Context, cache string, resolve func(context.C
 	}
 	ctx = WithManualRefresh(ctx)
 	if next, err := codexRefreshNextFor(cache, now, true); err == nil && now.Before(next) {
+		blackboxSkip(ctx, cache, "codex", "none", "too_soon")
 		at := next.UTC()
 		r.Status, r.NextAt, r.Reason = "too_soon", &at, failure()
 		return r
@@ -658,8 +660,12 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	defer admission()
 	state, mode := consent.Current()
 	if !state.Allows("codex", consent.Runtime, mode) {
+		blackboxSkip(ctx, cache, "codex", "none", "consent")
 		return errors.New("Codex reader not permitted")
 	}
+	// D692: one black-box round per Codex read (nil, and free, while the black box is off).
+	ctx, bb := blackbox.Begin(ctx, cache, "codex", blackboxTrigger(ctx))
+	defer bb.Finish()
 	// A finished reading must survive a brief hold on the consent lock, and a timed-out read
 	// must still be recorded, so this bounded wait does not follow the read's context.
 	previous := (*accountSnap)(nil)
@@ -697,6 +703,27 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		if err := book(cache, "codex", now.Add(wait)); err != nil {
 			return err
 		}
+		if bb != nil {
+			if s.Route != "" {
+				bb.Route(s.Route)
+			}
+			attemptWindows, before, shown := 0, 0, 0
+			if s.Status == "ok" {
+				attemptWindows, shown = len(s.Windows), len(s.Windows)
+			} else if s.Good != nil {
+				shown = len(s.Good.Windows)
+			}
+			if good := retainGood(previous, now); good != nil {
+				before = len(good.Windows) // the windows the card showed before this round
+			}
+			code := ""
+			if s.Status != "ok" {
+				code = ReaderErrorCode(s.ErrorCode)
+			}
+			bb.Result(code, s.Status == "ok" && attemptWindows == 0, attemptWindows)
+			blackboxCache(bb, s.Status == "ok", shown, before, code)
+			bb.Card(blackboxCard(s.Status == "ok", shown), shown)
+		}
 		return consent.PublishContext(context.Background(), state.Fence(), func() error { return save(cache, s) })
 	}
 	if off() {
@@ -705,6 +732,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 
 	unlock, ok := lock(cache, now)
 	if !ok {
+		bb.Skip("busy")
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
@@ -714,6 +742,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	}
 	if now.Before(next) {
 		if _, due := CodexManualNext(cache, now); !IsManualRefresh(ctx) || !due {
+			bb.Skip("not_due")
 			return nil
 		}
 		shortcut = true
@@ -757,6 +786,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	var handOff codexHandOff
 	if errors.As(err, &handOff) {
 		route = "app-server"
+		bb.Route(route)
 		if codex = resolve(ctx); codexLaunchRefused(ctx) != nil {
 			return errCodexLaunchRevoked
 		} else if codex == "" {
@@ -777,7 +807,9 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			}
 		}
 	}
+	bb.Route(route)
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
+		bb.Skip("consent")
 		return errCodexLaunchRevoked // consent changed mid-read: nothing is recorded
 	}
 	if err != nil {
@@ -1013,7 +1045,7 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 			return nil, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
-	} else if err := json.Unmarshal(raw, &r); err != nil {
+	} else if blackboxAnswer(ctx, "codex.rpc_rate_limits", 0, "application/json", raw); json.Unmarshal(raw, &r) != nil {
 		// An answer whose fields this reader cannot decode: the CLI speaks another protocol
 		// version (review macrevb-1316-2), so it is schema_changed and another CLI may be tried.
 		return nil, codexProtocolError{codeError("schema_changed", "schema_changed")}
