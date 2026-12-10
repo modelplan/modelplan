@@ -195,6 +195,13 @@ export function trainOkProblems(text) {
       const actionsWrite = perms === undefined || perms === "write-all" || (perms && typeof perms === "object" && perms.actions === "write");
       if (actionsWrite && !["red", "requeue"].includes(name)) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write (effective permissions of " + name + ")");
     }
+    // SOL-1628-2: the two Actions-write jobs run exactly their one approved command: every run: step, count and text.
+    for (const [name, cmd] of [["red", "node scripts/train/red.mjs"], ["requeue", "node scripts/train/requeue.mjs"]]) {
+      const job = parsed.doc.jobs?.[name];
+      if (!job) continue;
+      const runs = (Array.isArray(job.steps) ? job.steps : []).filter((s) => s && typeof s === "object" && "run" in s).map((s) => String(s.run).trim());
+      if (runs.length !== 1 || runs[0] !== cmd) problems.push("the " + name + " job of train-ok.yml runs exactly one shell step: " + cmd);
+    }
     const cond = parsed.doc.jobs?.requeue?.if;
     if (parsed.doc.jobs?.requeue && !(typeof cond === "string" && (topConjuncts(cond) ?? []).includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
   } else if (requeue && !requeue.lines.some((l) => !/^\s*#/.test(l) && l.includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
