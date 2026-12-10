@@ -6,6 +6,12 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.86 (2026-12-10)
+
+- The publication reader accepts an optional `models[].pricesByProvider` (client-v1.6): the same model's list price per maker endpoint, such as Z.ai and BigModel for GLM, beside the unchanged default `price`.
+
+- The test-build walkthrough now saves the first-run tour log (`tour.log`) with its artifacts, and the app logs every tour invite input once the invite has been due for more than 5 seconds, so a missing invite names the gate input that was false.
+
 ## CLI v0.5.85 (2026-12-10)
 
 - The usage ledgers (perf.json, daily-long.json) are written as schema 1 again, so the app's bundled engine (v0.5.82) keeps reading and updating a profile the standalone CLI also writes. This build still reads schema 2 and writes such a file back as 1 without splitting ZCode usage a second time. Schema 2 returns in a later release, once every app and plugin pin names an engine that reads it.

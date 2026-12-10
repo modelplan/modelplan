@@ -1,1 +1,0 @@
-The test-build walkthrough now saves the first-run tour log (`tour.log`) with its artifacts, and the app logs every tour invite input once the invite has been due for more than 5 seconds, so a missing invite names the gate input that was false.
