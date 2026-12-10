@@ -5,6 +5,7 @@ import type { DetectedTool } from '../../first-run-detection.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } from '../../range.js';
 import { teGeometry } from './geometry.js';
+import { teCopy, teDuration, tePageNames, teRangeNames } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
 const html = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -15,8 +16,6 @@ const brandMarks: Readonly<Record<string, string>> = {
   deepseek: 'deepseek.svg', antigravity: 'antigravity.png', gemini: 'gemini.svg', cursor: 'cursor.svg',
   copilot: 'copilot.svg', opencode: 'opencode.svg', minimax: 'minimax.svg', qwen: 'qwen.svg',
 };
-const ranges = { today: ['今天', 'Today'], '7d': ['7天', '7 days'], '30d': ['30天', '30 days'] } as const;
-const pageNames = [['额度', 'Quota'], ['用量', 'Usage'], ['去向', 'Where'], ['模型', 'Models']] as const;
 
 function paint(root: HTMLElement, actions: CockpitActions) {
   const abort = new AbortController();
@@ -26,16 +25,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let detected: readonly DetectedTool[] = [];
   let active = false, page = 0, scope = 'all', alerts = false, more = false;
   let modelID = '', preview: string | null = null, holdingDial = false;
-  const text = (zh: string, en: string) => appearance.locale === 'zh-CN' ? zh : en;
-  const local = (value: { en: string; zh: string }) => text(value.zh, value.en);
+  const text = (key: keyof typeof teCopy.en) => teCopy[appearance.locale][key];
+  const local = (value: { en: string; zh: string }) => value[appearance.locale === 'zh-CN' ? 'zh' : 'en'];
   const shortTime = (at: number) => new Date(at).toLocaleTimeString(appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
-  const since = (minutes: number) => {
-    const whole = Math.max(0, Math.ceil(minutes));
-    const days = Math.floor(whole / 1440), hours = Math.floor(whole / 60) % 24;
-    if (days) return text(`${days}天${hours ? hours + '时' : ''}`, `${days}d${hours ? ' ' + hours + 'h' : ''}`);
-    if (hours) return text(`${hours}时${whole % 60 ? whole % 60 + '分' : ''}`, `${hours}h${whole % 60 ? ' ' + whole % 60 + 'm' : ''}`);
-    return text(`${whole} 分钟`, `${whole}m`);
-  };
+  const since = (minutes: number) => teDuration(appearance.locale, Math.max(0, Math.ceil(minutes)));
   const button = (role: string, action: string, css = '') =>
     `<button type="button" data-grid data-role="${role}" data-act="${action}" class="te-key ${css}"></button>`;
 
@@ -53,7 +46,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     ${Array.from({length: PAGE_SIZE}, (_, index) => button('te-subscription', String(index), 'te-sub')).join('')}
     ${button('te-next', 'next')}${button('te-alert', 'alerts')}
     <div class="te-screen" data-grid data-role="te-screen"></div>
-    <div class="te-pages">${pageNames.map((_, index) => button('te-page-key', 'page' + index)).join('')}</div>
+    <div class="te-pages">${tePageNames.en.map((_, index) => button('te-page-key', 'page' + index)).join('')}</div>
     <div class="te-models">${Array.from({length: 4}, (_, index) => button('te-model-key', 'model' + index)).join('')}</div>
     <output class="te-dot" data-grid data-role="te-dot"></output>
     <svg class="te-dial-scale" width="112" height="112" aria-hidden="true">${dialLabels}</svg>
@@ -69,22 +62,22 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<i class="${index < Math.round(percent(value) * count / 100) ? 'lit' : ''}${needle === index ? ' needle' : ''}"></i>`).join('')}</span>`;
 
   function observe(row: QuotaRow, now: number): string {
-    if (!Number.isFinite(row.observed)) return row.failed ? text('读不到', "Can't read") : '';
+    if (!Number.isFinite(row.observed)) return row.failed ? text('cannotRead') : '';
     if (row.failed) {
       const earlier = new Date(now), observation = new Date(row.observed);
       const sameDay = earlier.toDateString() === observation.toDateString();
       const previous = new Date(now); previous.setDate(previous.getDate() - 1);
       const when = sameDay ? shortTime(row.observed) : previous.toDateString() === observation.toDateString() ?
-        text('昨天', 'yesterday') : observation.toLocaleDateString(appearance.locale);
-      return text('读不到 · ', 'Failed ') + when;
+        text('yesterday') : observation.toLocaleDateString(appearance.locale);
+      return text('failed') + when;
     }
-    return row.stale ? text('上次 ', 'Last ') + shortTime(row.observed) + ' · ' +
-      since((now - row.observed) / 60_000) + text('前', ' ago') : '';
+    return row.stale ? text('last') + shortTime(row.observed) + ' · ' +
+      since((now - row.observed) / 60_000) + text('ago') : '';
   }
 
   function value(window: QuotaWindow | undefined, primary: boolean, now: number, showLabel = false): string {
     if (!window || window.remaining === null) return '<span class="te-missing">—</span>';
-    const number = window.full ? text('满', 'Full') : window.remaining === 0 ? text('用完', 'Used') : Math.round(window.remaining) + '%';
+    const number = window.full ? text('full') : window.remaining === 0 ? text('used') : Math.round(window.remaining) + '%';
     const reset = Number.isFinite(window.reset) && window.reset > now ? since((window.reset - now) / 60_000) : '';
     const seconds = window.wire.durationSeconds;
     const needle = reset && seconds ? Math.round(percent((window.reset - now) / (seconds * 10)) / 100 * 11) : undefined;
@@ -92,14 +85,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       ${showLabel ? `<small>${html(local(window.wire.label))}</small>` : ''}
       <b${window.runOut ? ' class="te-warning"' : ''}>${html(number)}${window.runOut ? ' !' : ''}</b>
       ${bar(window.remaining, 12, needle)}
-      ${reset ? `<small>${html(text('恢复 ', 'Reset ') + reset)}</small>` : ''}</span>`;
+      ${reset ? `<small>${html(text('reset') + reset)}</small>` : ''}</span>`;
   }
 
   function timeline(windows: QuotaWindow[], now: number) {
     const span = range === 'today' ? 86_400_000 : range === '7d' ? 604_800_000 : 2_592_000_000;
     const visible = windows.filter(window => window.remaining !== null && (Number.isFinite(window.reset) || !!window.runOut)).slice(0, 4);
     if (!visible.length) return '';
-    return `<div class="te-time"><small>${text('可用带 · 橙线 = 现在', 'Availability · orange = now')}</small>${visible.map(window => {
+    return `<div class="te-time"><small>${text('availability')}</small>${visible.map(window => {
       const known = Number.isFinite(window.reset);
       const reset = known ? Math.min(12, Math.ceil((window.reset - now) / span * 12)) : 12;
       const forecast = window.runOut === null ? reset : Math.min(reset, Math.ceil((window.runOut - now) / span * 12));
@@ -114,32 +107,32 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!level || !current) return '';
     const ratio = (a: number | null, b: number | null) => a !== null && b !== null && b > 0 ? a / b : null;
     const measures = [
-      [text('能力', 'Ability'), ratio(level.ability, current.ability)],
-      [text('成本', 'Cost'), ratio(level.cost, current.cost)],
-      [text('速度', 'Speed'), ratio(current.time, level.time)],
+      [text('ability'), ratio(level.ability, current.ability)],
+      [text('cost'), ratio(level.cost, current.cost)],
+      [text('speed'), ratio(current.time, level.time)],
     ] as const;
     return `<h2>${html(key.model.name)} · ${html(level.label)}</h2><div class="te-comparison">${measures.map(([label, amount]) =>
       `<div>${label} ${amount === null ? '—' : amount.toFixed(2) + '×'}${amount === null ? '' : bar(amount * 50)}</div>`).join('')}</div>
-      <p>${text('只是比较，不改任何设置 · 相对当前档 ', 'Compare only, nothing changes · relative to ')}${html(current.label)}</p>`;
+      <p>${text('compare')}${html(current.label)}</p>`;
   }
 
   function conclusions(selected: QuotaRow | undefined, now: number) {
     const key = models.find(entry => entry.model.id === modelID);
     if (preview && key && !holdingDial) return compare(key);
-    if (selected?.consent) return `<h2>${text('读之前先问你', 'We ask before reading')}</h2>
-      <p>${text('只读额度相关的接口，本机保存窗口、余量和重置时间，不上传。', 'Read quota endpoints only. Windows, amounts and reset times stay on this Mac.')}</p>
-      <button type="button" data-act="consent">${text('在订阅设置中确认', 'Review in Subscriptions')}</button>
-      <button type="button" data-act="all">${text('以后再说', 'Not now')}</button>`;
+    if (selected?.consent) return `<h2>${text('consentTitle')}</h2>
+      <p>${text('consentScope')}</p>
+      <button type="button" data-act="consent">${text('consentReview')}</button>
+      <button type="button" data-act="all">${text('notNow')}</button>`;
     if (selected?.failed) {
       const code = selected.account?.lastFailure?.code ?? selected.row.reason.code;
       const action = ['keychain_denied', 'privacy_blocked', 'file_unreadable'].includes(code) ? 'permission' :
         ['schema_changed', 'parse_error', 'update_required'].includes(code) ? 'update' : 'retry';
-      const label = action === 'permission' ? text('没有读取权限', 'No permission to read') : action === 'update' ?
-        text('这家的接口变了', 'The vendor changed its format') : ['login_expired', 'not_signed_in', 'http_401'].includes(code) ?
-          text('登录过期', 'Signed out') : text('连不上服务', "Can't reach the service");
+      const label = action === 'permission' ? text('permissions') : action === 'update' ?
+        text('vendorFormat') : ['login_expired', 'not_signed_in', 'http_401'].includes(code) ?
+          text('signedOut') : text('network');
       return `<h2>${html(label)}</h2><p>${html(observe(selected, now))}</p>
-        <button type="button" data-act="${action}">${action === 'update' ? text('检查更新', 'Check for updates') :
-          action === 'permission' ? text('打开读取设置', 'Open reader settings') : text('现在重试', 'Retry now')}</button>`;
+        <button type="button" data-act="${action}">${action === 'update' ? text('checkUpdates') :
+          action === 'permission' ? text('readerSettings') : text('retry')}</button>`;
     }
     if (selected) return `<h2>${html(local(selected.row.name))}${selected.account?.plan.name ?
       ' · ' + html(local(selected.account.plan.name)) : ''}</h2><p>${html(observe(selected, now))}</p>${timeline(selected.windows, now)}`;
@@ -148,10 +141,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       (limiting(b.windows)?.runOut ?? Infinity) - (limiting(a.windows)?.runOut ?? Infinity));
     const urgent = available.flatMap(row => row.windows.filter(window => window.runOut).map(window => ({ row, window })))
       .sort((a, b) => a.window.runOut! - b.window.runOut!)[0];
-    return `<h2>${available.length ? text('能用：', 'Available: ') + available.map(row => html(local(row.row.name))).join(text('、', ', ')) :
-      text('现在没有能用的订阅', 'Nothing available right now')}</h2>${urgent ?
+    return `<h2>${available.length ? text('available') + available.map(row => html(local(row.row.name))).join(text('listSeparator')) :
+      text('noneAvailable')}</h2>${urgent ?
       `<p>! ${html(local(urgent.row.row.name))} · ${html(local(urgent.window.wire.label))} ·
-        ${text('约 ', 'Estimated ')}${since((urgent.window.runOut! - now) / 60_000)}${text('后用完', ' until used up')}</p>` : '<p></p>'}
+        ${text('estimated')}${since((urgent.window.runOut! - now) / 60_000)}${text('untilUsed')}</p>` : '<p></p>'}
       ${timeline(available.flatMap(row => limiting(row.windows) ?? []), now)}`;
   }
 
@@ -169,23 +162,23 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const key = models.find(entry => entry.model.id === modelID);
     const dial = get<HTMLButtonElement>('te-dial');
     dial.disabled = !key?.current || !key.model.efforts.some(effort => effort.effort === key.current);
-    dial.setAttribute('aria-label', text('档位预演', 'Effort preview'));
+    dial.setAttribute('aria-label', text('preview'));
     const currentLevel = key?.model.efforts.findIndex(effort => effort.effort === (preview ?? key.current)) ?? 0;
     dial.dataset.detent = String(Math.min(5, Math.max(0, currentLevel)));
     root.dataset.finish = appearance.theme === 'day' ? 'silver' : 'black';
     root.dataset.contrast = String(matchMedia('(prefers-contrast: more)').matches);
     document.documentElement.lang = appearance.locale;
-    get('te-close').textContent = text('收起', 'Close');
-    get('te-all').textContent = text('全部', 'All');
+    get('te-close').textContent = text('close');
+    get('te-all').textContent = text('all');
     get('te-all').setAttribute('aria-pressed', String(!selected));
     const pageKey = get<HTMLButtonElement>('te-next');
     pageKey.disabled = maxPage === 0;
-    pageKey.textContent = maxPage ? `${page + 1}/${maxPage + 1} ›` : text('翻页', 'Next');
-    get('te-alert').textContent = text('提醒', 'Alerts');
+    pageKey.textContent = maxPage ? `${page + 1}/${maxPage + 1} ›` : text('next');
+    get('te-alert').textContent = text('alerts');
     get('te-alert').setAttribute('aria-pressed', String(alerts));
     buttons('te-range-key').forEach((button, index) => {
       const value = COCKPIT_RANGES[index];
-      button.textContent = text(ranges[value][0], ranges[value][1]);
+      button.textContent = teRangeNames[appearance.locale][value];
       button.setAttribute('aria-pressed', String(value === range));
     });
     subKeys.forEach((button, index) => {
@@ -199,7 +192,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     });
     buttons('te-page-key').forEach((button, index) => {
       const glyph = ['▤', '▂▅█', '⑂', '⌁'][index];
-      button.innerHTML = `<span aria-hidden="true">${glyph}</span> ${text(pageNames[index][0], pageNames[index][1])}`;
+      button.innerHTML = `<span aria-hidden="true">${glyph}</span> ${tePageNames[appearance.locale][index]}`;
       button.disabled = index !== 0;
       button.setAttribute('aria-pressed', String(index === 0));
     });
@@ -207,31 +200,31 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const entry = models[index];
       button.disabled = index === 3 ? models.length <= 3 : !entry;
       button.setAttribute('aria-pressed', String(index === 3 ? more : !!entry && entry.model.id === modelID));
-      button.innerHTML = index === 3 ? text('更多', 'More') : entry ?
+      button.innerHTML = index === 3 ? text('more') : entry ?
         `<span class="te-model-window">${html(entry.model.name)}<br><b class="${entry.current === entry.model.recommended ? 'star' : ''}">${entry.current === entry.model.recommended ? '★ ' : ''}${html(entry.current ?? '—')}</b></span>` : '';
-      button.title = index === 3 ? text('更多型号', 'More models') : entry?.model.name ?? '';
+      button.title = index === 3 ? text('moreModels') : entry?.model.name ?? '';
     });
     const dot = get('te-dot');
     dot.textContent = key ? `${key.model.name}\n${preview ?? key.current ?? '—'}` : '—';
-    const heading = selected ? text('额度 · ', 'Quota · ') + local(selected.row.name) : text('额度 · 全部', 'Quota · All');
+    const heading = selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
     const rowsHTML = (selected ? [selected] : visible).map(row => {
       const limit = limiting(row.windows);
       const fields = selected ? row.windows.slice(0, 12) : slots(row.windows);
       return `<div role="row" class="te-reading${row.stale ? ' stale' : ''}">
         <strong>${html(local(row.row.name))}<small>${html(observe(row, now) || (row.account?.plan.name ? local(row.account.plan.name) : ''))}</small></strong>
-        ${row.consent ? `<span>${text('等你同意 · 按编号看要读什么', 'Waiting for consent · select the key to review')}</span>` :
+        ${row.consent ? `<span>${text('consentHint')}</span>` :
           fields.map(window => value(window, window === limit, now, !!selected)).join('')}</div>`;
     }).join('');
     const waiting = detected.filter(tool => tool.detected).map(tool => `<div role="row">${html(tool.name)} ·
-      ${text('找到登录 · 等你同意', 'Sign-in found · waiting for consent')}</div>`).join('');
-    const lower = alerts ? `<h2>${text('提醒', 'Alerts')}</h2><ul>${rows.filter(row => row.failed || row.stale || row.consent ||
+      ${text('signedIn')}</div>`).join('');
+    const lower = alerts ? `<h2>${text('alerts')}</h2><ul>${rows.filter(row => row.failed || row.stale || row.consent ||
       row.windows.some(window => window.runOut)).map(row => `<li>${html(local(row.row.name))} · ${html(row.consent ?
-      text('等你同意', 'Waiting for consent') : observe(row, now) || text('预计提前用完', 'Estimated to run out early'))}</li>`).join('')}</ul>` :
-      more ? `<h2>${text('更多型号', 'More models')}</h2>${models.slice(3).map((entry, index) =>
+      text('waiting') : observe(row, now) || text('runOut'))}</li>`).join('')}</ul>` :
+      more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` : conclusions(selected, now);
     screen.innerHTML = `<div class="te-top" role="table" aria-label="${html(heading)}">
-      <header>${html(heading)}${selected ? '' : `<small>${text('5时', '5 hours')}</small><small>${text('周', 'Week')}</small><small>${text('其他', 'Other')}</small>`}</header>
-      ${rowsHTML || waiting || `<p>${text('还没有读数', 'No readings yet')}</p>`}</div><div class="te-lower">${lower}</div>`;
+      <header>${html(heading)}${selected ? '' : `<small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small>`}</header>
+      ${rowsHTML || waiting || `<p>${text('noReadings')}</p>`}</div><div class="te-lower">${lower}</div>`;
   }
 
   function select(index: number) {
