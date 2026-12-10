@@ -1,0 +1,45 @@
+{
+  "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
+  "parser": "src/shared/providers/zai/limits.js",
+  "clock": "2026-11-21T12:00:00Z",
+  "cases": {
+    "contradictory-counters": [
+      {
+        "kind": "session",
+        "minutes": 300,
+        "usedRatio": 0.3,
+        "reset": "2026-11-21T15:00:00.000Z"
+      },
+      {
+        "kind": "weekly",
+        "minutes": 10080,
+        "usedRatio": 0.33333333333333326,
+        "reset": "2026-11-25T12:00:00.000Z"
+      }
+    ],
+    "counters-without-percentage": [
+      {
+        "kind": "session",
+        "minutes": 300,
+        "usedRatio": 0,
+        "reset": null
+      }
+    ],
+    "implausible-reset-and-monthly-marker": [
+      {
+        "kind": "session",
+        "minutes": 300,
+        "usedRatio": 1,
+        "reset": "2026-11-25T12:00:00.000Z"
+      },
+      {
+        "kind": "billing",
+        "minutes": null,
+        "usedRatio": 0.25,
+        "reset": null
+      }
+    ],
+    "empty-limits": [],
+    "null-limits": []
+  }
+}

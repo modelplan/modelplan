@@ -140,16 +140,21 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 		if l.Type != "TOKENS_LIMIT" && l.Type != "TIME_LIMIT" && l.Type != "CREDIT_LIMIT" {
 			continue // a kind this reader does not know
 		}
-		if l.Unit == nil || l.Number == nil || l.Percentage == nil {
+		if l.Unit == nil || l.Number == nil {
 			e.Error = "unsupported quota entry"
 			return e
 		}
-		used := float64(*l.Percentage)
+		// Token Monitor derives usage from the counters before considering the percentage.
+		var used *float64
+		if l.Percentage != nil {
+			percentage := float64(*l.Percentage)
+			used = &percentage
+		}
 		if l.Usage != nil && *l.Usage > 0 {
 			var spent *int64
 			switch {
 			case l.Remaining != nil:
-				x := *l.Usage - *l.Remaining
+				x := *l.Usage - max(0, min(*l.Usage, *l.Remaining))
 				if l.CurrentValue != nil && *l.CurrentValue > x {
 					x = *l.CurrentValue
 				}
@@ -158,15 +163,20 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 				spent = l.CurrentValue
 			}
 			if spent != nil {
-				used = math.Round(float64(max(0, min(*l.Usage, *spent)))/float64(*l.Usage)*1000) / 10
+				percentage := float64(max(0, min(*l.Usage, *spent))) / float64(*l.Usage) * 100
+				used = &percentage
 			}
 		}
-		used = math.Max(0, math.Min(100, used))
+		if used == nil {
+			e.Error = "unsupported quota entry"
+			return e
+		}
+		*used = max(0, min(100, *used))
 		minutes := 0
 		if m, ok := zaiUnit[*l.Unit]; ok && *l.Number > 0 {
 			minutes = *l.Number * m
 		}
-		w := Window{Kind: "unknown", UsedPercent: &used, ResetMode: "fixed", ObservedAt: now.UTC()}
+		w := Window{Kind: "unknown", UsedPercent: used, ResetMode: "fixed", ObservedAt: now.UTC()}
 		if l.Type == "TIME_LIMIT" {
 			w.Limit = "MCP"
 			if *l.Unit == 5 && *l.Number == 1 {
