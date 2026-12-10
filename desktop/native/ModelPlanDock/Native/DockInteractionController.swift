@@ -78,7 +78,8 @@ public struct DockInteractionPresentation:Equatable,Sendable {
             let hover = retiredHover == nil && gesture.preview == nil ? env.hoveredID : nil
             let previousCard = cards.visibility.subscriptionID
             try cards.step(catalogue:env.catalogue,hoveredID:hover,insideShared:env.insideShared,parentOwnsHide:env.parentOwnsHide,parentExpanded:env.parentExpanded,menuActuallyOpen:env.menuActuallyOpen,pressedOutside:env.pressedOutside,carrying:env.carrying,hoverDelay:env.hoverDelay,at:currentTime())
-            if previousCard != nil, cards.visibility.subscriptionID == nil, env.insideShared == false, let id = env.hoveredID {
+            if previousCard != nil, cards.visibility.subscriptionID == nil, env.insideShared == false,
+               let id = env.hoveredID, cards.pendingHoverID != id {
                 retiredHover = (id, env.hoverEventRevision)
             }
             if !env.parentExpanded{gesture.cancel();gestureRevision=nil;overflowOpen=false}

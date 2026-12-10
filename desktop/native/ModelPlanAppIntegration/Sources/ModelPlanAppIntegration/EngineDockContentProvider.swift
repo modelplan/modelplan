@@ -317,18 +317,6 @@ public enum EngineDeadlineFacts {
             keptBoundaries.append(kept.until)
             if let dims = DockStaleRule.dimsAt(observedAt: kept.observedAt, now: context.now) { keptBoundaries.append(dims) }
         }
-        if teWidgetEnabled {
-            let tenMinutes: TimeInterval = 600
-            keptBoundaries += (passWindows.map(\.issuedAt) + passRetained.map(\.observedAt))
-                .map { $0.addingTimeInterval(tenMinutes) }
-        }
-        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
-            switch passDeadline {
-            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
-            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
-            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
-            }
-        }
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
@@ -620,6 +608,19 @@ public enum EngineDeadlineFacts {
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
+        }
+        if teWidgetEnabled {
+            let readTimes = passWindows.compactMap { fact in
+                reasons[fact.memberID]?.cardObservedAt(selectedWindowID: fact.windowID)
+            } + passRetained.map(\.observedAt)
+            keptBoundaries += readTimes.map { $0.addingTimeInterval(600) }
+        }
+        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
+            switch passDeadline {
+            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
+            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
+            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
+            }
         }
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)

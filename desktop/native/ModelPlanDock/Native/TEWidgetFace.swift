@@ -10,6 +10,8 @@ import AppKit
     let peakIDs: Set<String>
     let failedIDs: Set<String>
     let consentIDs: Set<String>
+    let waitingIDs: Set<String>
+    let overflowIDs: Set<String>
     let now: Date
     var deckOpen: Bool
 
@@ -39,15 +41,34 @@ import AppKit
         }
     }
 
+    private enum ReadState: Equatable { case ready, consent, waiting, failed, stale }
+
+    private func state(_ row: DockInstrumentReading) -> ReadState {
+        let id = row.subscriptionID
+        if consentIDs.contains(id) { return .consent }
+        if waitingIDs.contains(id) || row.dataState == .loading { return .waiting }
+        if failedIDs.contains(id) || row.dataState == .unavailable { return .failed }
+        if row.readoutDimmed || row.dataState == .stale { return .stale }
+        return .ready
+    }
+
+    func stateDescription(_ row: DockInstrumentReading) -> String? {
+        switch state(row) {
+        case .ready: return nil
+        case .consent: return chinese ? "待同意" : "Waiting for consent"
+        case .waiting: return chinese ? "正在读取" : "Reading"
+        case .failed: return chinese ? "读不到" : "Could not read"
+        case .stale: return chinese ? "旧读数" : "Stale reading"
+        }
+    }
+
     private func draw(_ row: DockInstrumentReading, tile: CGRect) {
         let side = tile.width
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
         let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
-        let needsConsent = consentIDs.contains(row.subscriptionID)
-        let waiting = row.dataState == .loading || needsConsent
-        let failed = failedIDs.contains(row.subscriptionID) || row.dataState == .unavailable
+        let state = state(row)
         let used = DockRestoreText.isUsedUp(row)
-        let ink = row.readoutDimmed || failed || waiting ? muted : light
+        let ink = state == .ready ? light : muted
         let markBox = CGRect(x: tile.midX - markSide / 2, y: tile.minY + 3, width: markSide, height: markSide)
         if let mark = marks[row.subscriptionID] {
             mark.draw(in: markBox, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -63,8 +84,14 @@ import AppKit
               size: value.count > 4 ? type - 5 : type, ink: ink, weight: .semibold)
         let barY = tile.maxY - (side > 48 ? 15 : 7)
         if side > 48 {
-            let caption = needsConsent ? (chinese ? "待同意" : "Consent") : waiting ? "…" : failed ? "?" : row.readoutDimmed ?
-                (chinese ? "旧" : "Stale") : used ? (chinese ? "恢复" : "Reset") : row.windowTag ?? row.selectedWindowLabel ?? ""
+            let caption: String
+            switch state {
+            case .consent: caption = chinese ? "待同意" : "Consent"
+            case .waiting: caption = "…"
+            case .failed: caption = "?"
+            case .stale: caption = chinese ? "旧" : "Stale"
+            case .ready: caption = used ? (chinese ? "恢复" : "Reset") : row.windowTag ?? row.selectedWindowLabel ?? ""
+            }
             let reset = side > 56 && !used ? row.selectedResetAt.flatMap { DockRestoreText.text(until: $0, now: now, chinese: chinese) } : nil
             label([caption, reset].compactMap { $0 }.joined(separator: " "),
                   at: CGRect(x: tile.minX + 2, y: barY + 3, width: side - 4, height: 12),

@@ -1079,6 +1079,52 @@ private actor LifecycleEngine: EngineClient {
         }
     }
 
+    func testD678TEOverflowOpensTheTwoHiddenSubscriptionsFromPointerAndAccessibility() async throws {
+        let topology = Topology()
+        let (rows, _) = try aliasedRows(memberCount: 9)
+        let app = try await make(profile(), topology: topology, rows: rows) {
+            $0.dockEdge = .right
+            $0.autoHide = false
+            $0.size = .medium
+        }
+        let dock = app.composition.dock
+        dock.cockpitEntryEnabled = true
+        var opened: [String] = []
+        dock.subscriptionCockpitRequested = { opened.append($0) }
+        app.allowDockPresentation()
+        await app.composition.start()
+        let editor = app.settingsHost.application.editor
+        _ = try await editor.commit(SettingsB20Edit(key: .skin, value: "teSilver"))
+
+        let view = dock.dockView
+        let tray = try XCTUnwrap(dock.detachedOverflowForChecks)
+        let env = dock.interactionEnvironment()
+        let order = try env.preferences.orderedIDs(in: env.catalogue)
+        XCTAssertEqual(order.count, 9)
+        let expected = Array(order.suffix(2))
+        XCTAssertEqual(env.overflowIDs, Set(expected))
+
+        func entries(_ root: NSView) -> [NSView] {
+            if root.accessibilityIdentifier()?.hasPrefix("dock.overflow.") == true { return [root] }
+            return root.subviews.flatMap(entries)
+        }
+        let node = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            .first { $0.accessibilityIdentifier() == "dock.overflow" })
+        XCTAssertEqual(node.accessibilityValue() as? String, "2")
+        let lastTile = try XCTUnwrap(TEWidgetLayout(side: 56, count: 9).tiles.last)
+        XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: lastTile.midX, y: lastTile.midY)))
+        XCTAssertEqual(entries(tray).compactMap { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
+        XCTAssertEqual(opened, expected)
+
+        XCTAssertTrue(node.accessibilityPerformPress())
+        XCTAssertTrue(entries(tray).isEmpty)
+        XCTAssertTrue(node.accessibilityPerformPress())
+        XCTAssertEqual(entries(tray).compactMap { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
+        XCTAssertEqual(opened, expected + expected)
+    }
+
     func testD18OverflowRowsKeepAccessibleActionsAcrossReopening() async throws {
         let topology = Topology()
         let (rows, ids) = try aliasedRows(memberCount: 30)

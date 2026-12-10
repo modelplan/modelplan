@@ -31,6 +31,7 @@ public struct DockCardInteraction:Sendable {
     public static let leaveSample:TimeInterval=0.150
     public private(set) var visibility:DockCardVisibility = .hidden
     public private(set) var nextDeadline:TimeInterval?
+    public var pendingHoverID: String? { hoverAt == nil ? nil : hovered }
     private var hovered:String?,hoverAt:TimeInterval?,leaveAt:TimeInterval?,lastTime:TimeInterval?
     private var catalogue=Set<String>()
     public init(){}
@@ -61,7 +62,8 @@ public struct DockCardInteraction:Sendable {
         else{
             if leaveAt==nil{leaveAt=now+Self.leaveSample}
             if now >= leaveAt! {
-                visibility = .hidden; leaveAt = nil; hoverAt = nil; hovered = nil
+                visibility = .hidden; leaveAt = nil
+                if pendingHoverID == nil { hovered = nil }
             }
         }
         nextDeadline = [leaveAt, hoverAt].compactMap { $0 }.min()

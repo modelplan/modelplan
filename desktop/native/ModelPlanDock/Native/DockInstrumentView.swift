@@ -159,6 +159,7 @@ enum DockGripInk {
         }
     }
     public var interactionOverflowIDs: Set<String> {
+        if let teFace { return failed ? [] : teFace.overflowIDs }
         guard !community, !failed, skin?.stations.contains(where: { $0.overflowCount != nil }) == true else { return [] }
         return Set(orderedIDs).subtracting(skin?.stations.compactMap(\.subscriptionID) ?? [])
     }
@@ -456,13 +457,14 @@ enum DockGripInk {
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
     public func applyTEWidget(_ rows: [DockInstrumentReading], layout: TEWidgetLayout, dark: Bool,
                               locale: String, marks: [String: NSImage], topMark: NSImage?, peakIDs: Set<String>,
-                              failedIDs: Set<String>, consentIDs: Set<String>, now: Date,
+                              failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
                               deckOpen: Bool) throws {
-        let visible = Array(rows.prefix(layout.hidden > 0 ? 7 : 8))
-        try applyCommunity(visible, locale: locale)
+        let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
+        try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale)
         teFace = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                               marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
-                              consentIDs: consentIDs, now: now, deckOpen: deckOpen)
+                              consentIDs: consentIDs, waitingIDs: waitingIDs,
+                              overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now, deckOpen: deckOpen)
         frame.size = layout.body.size
         refreshNodes()
         needsDisplay = true
@@ -969,7 +971,8 @@ enum DockGripInk {
             let spoken=reading.pluginRing?.accessibilityReadout ?? reading.readout
             // The neutral edition has no separate spoken channel: with percentages hidden no number is exposed at all.
             let shownSpoken:String?=community && !communityShowsPercentages ? nil : spoken
-            append("subscription."+id,reading.alias ?? reading.name,shownSpoken,[reading.selectedWindowLabel,shownSpoken,stale].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
+            let status = teFace?.stateDescription(reading) ?? stale
+            append("subscription."+id,reading.alias ?? reading.name,shownSpoken,[reading.selectedWindowLabel,shownSpoken,status].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
             if !community,let notice=notices[id],let station=skin?.stations.first(where:{$0.subscriptionID==id}) {
                 let origin = layoutOrigin
                 let zh=locale.hasPrefix("zh"),label:String
@@ -996,7 +999,10 @@ enum DockGripInk {
             }
             nodes[key] = node; children.append(node); used.insert(key)
         }
-        if !community,let more=skin?.stations.first(where:{$0.overflowCount != nil}) {
+        if let teFace, teFace.layout.hidden > 0, let rect = teFace.layout.tiles.last {
+            let label = locale.hasPrefix("zh") ? "更多订阅" : "More subscriptions"
+            append("overflow", label, String(teFace.layout.hidden), label, rect, .overflow)
+        } else if !community,let more=skin?.stations.first(where:{$0.overflowCount != nil}) {
             let origin = layoutOrigin
             let label=locale.hasPrefix("zh") ? "更多订阅":"More subscriptions"
             append("overflow",label,String(more.overflowCount ?? 0),label,CGRect(x:more.centre.x-more.diameter/2-origin.x,y:more.centre.y-more.diameter/2-origin.y,width:more.diameter,height:more.diameter),.overflow)

@@ -81,6 +81,56 @@ import ModelPlanWire
         XCTAssertNotNil(view.presentedSkinForChecks)
     }
 
+    func testD678PendingAndFailedRowsHaveDifferentTECaptions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-state-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let rows = try HostPairedProjectionTests.rows(weekly: 75)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+        await app.prepare()
+        app.allowDockPresentation()
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.composition.start()
+        _ = try await app.settingsCoordinatorForChecks.editor.commit(SettingsB20Edit(key: .skin, value: "teSilver"))
+
+        let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+        let dock = app.composition.dock
+        let id = try XCTUnwrap(dock.dockView.presentedReadingsForChecks.keys.first)
+        func deliver(_ state: String, sequence: Int) async throws {
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [String: Any])
+            object["sequence"] = sequence
+            var projection = try XCTUnwrap(object["projection"] as? [String: Any])
+            var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            row["state"] = state
+            account["valueState"] = "none"
+            account["windows"] = []
+            row["accounts"] = [account]
+            projection["rows"] = [row]
+            object["projection"] = projection
+            let data = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+            let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                consentGeneration: 1, data: data), delivery: context)
+            await app.composition.store.consume(.rowsChanged(reply, invalidRowCount: 0))
+        }
+        func help() throws -> String {
+            let nodes = (dock.dockView.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
+            return try XCTUnwrap(node.accessibilityHelp())
+        }
+
+        try await deliver("pending", sequence: 8)
+        XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[id]?.cardReadingState, .loading)
+        XCTAssertTrue(try help().contains("Reading"))
+        try await deliver("failed", sequence: 9)
+        XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[id]?.cardReadingState, .error)
+        XCTAssertTrue(try help().contains("Could not read"))
+    }
+
     /// macrev2-1201-1 (G3-161): through the official normal entry, a newer rows delivery replaces the admitted content
     /// by clearing and reinstalling it in one driver step. The clear used to retire the face and redraw an empty Dock
     /// first, so even an unchanged delivery painted twice and re-laid the geometry. Invariant: identical displayed

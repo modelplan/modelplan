@@ -828,13 +828,14 @@ struct DockHelpInteraction: Equatable {
                 .region(at: pointer, policy: visibilityPolicy)
             switch region { case .inside, .wake: inside = true; case .outside: inside = false; default: inside = nil }
             var trackedFrame: CGRect?
-            if let id = hover, let anchor = view.interactionAnchor(id) {
+            let holdsCard = !usesTEWidget || cardID == nil || hover == cardID
+            if holdsCard, let id = hover, let anchor = view.interactionAnchor(id) {
                 trackedFrame = Self.interactionGlobal(anchor, view: view, frame: place.frame, expanded: expanded)
             }
             inside = Self.cardPointerEvidence(sampled: inside, pointer: pointer, trackedRow: trackedFrame)
             // A ring under the pointer holds (the card switches to it); a held press is never an outside press.
             // A carry closes the card instead (`carrying`, G3-114).
-            if hover != nil || edge.isBackgroundPressed || interactionController?.hasCapture == true { inside = true }
+            if (hover != nil && holdsCard) || edge.isBackgroundPressed || interactionController?.hasCapture == true { inside = true }
         }
         // T4: a press that the 150 ms sample would miss (pressed and released between two samples) is reported by
         // the mouse-down monitors for the sample it triggers.
@@ -1676,6 +1677,7 @@ struct DockHelpInteraction: Equatable {
             let failed = Set(next.presentationRows.values.filter {
                 $0.cardReadingState == .error || $0.cardReadingState == .errorLastGood
             }.map { $0.input.id })
+            let waiting = Set(next.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
             let dark = oriented.skin.rawValue == "teBlack" ||
@@ -1695,7 +1697,7 @@ struct DockHelpInteraction: Equatable {
             })
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: CockpitEntryGlyph.image, peakIDs: peakIDs,
-                                   failedIDs: failed, consentIDs: consent, now: now, deckOpen: ignitionCockpitState != .closed)
+                                   failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: now, deckOpen: ignitionCockpitState != .closed)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -1924,7 +1926,7 @@ struct DockHelpInteraction: Equatable {
     func activateTETile(_ id: String) -> Bool {
         guard usesTEWidget else { return false }
         guard cockpitEntryEnabled, permitted, !retired, !retiring,
-              interactionView.interactionAnchor(id) != nil,
+              interactionView.interactionAnchor(id) != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
               model?.inputs.contains(where: { $0.id == id }) == true else { return true }
         closeHeldCardEverywhere()
         if let enter = subscriptionCockpitRequested { enter(id) } else { openConsole() }
