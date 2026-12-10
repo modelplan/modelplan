@@ -114,7 +114,6 @@ type Record struct {
 	Card        string     `json:"card,omitempty"`
 	CardWindows int        `json:"cardWindows"`
 	Anomaly     string     `json:"anomaly,omitempty"`
-	Notice      string     `json:"notice,omitempty"`
 	Responses   []Response `json:"responses,omitempty"`
 }
 
@@ -407,9 +406,6 @@ func sanitize(rec Record) Record {
 	}
 	rec.Card = word(rec.Card, cards)
 	rec.Anomaly = word(rec.Anomaly, anomalies)
-	if rec.Notice != parseNotice && rec.Notice != staleNotice {
-		rec.Notice = ""
-	}
 	if len(rec.HTTP) > 8 {
 		rec.HTTP = rec.HTTP[:8]
 	}

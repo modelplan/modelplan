@@ -52,8 +52,7 @@ func blackboxCmd(args []string, stdout, stderr io.Writer) int {
 	case "status":
 		files, size := blackbox.Usage(st.Dir)
 		return printJSON(stdout, map[string]any{"on": blackbox.Enabled(st.Dir), "dayFiles": files, "bytes": size,
-			"records": len(blackbox.Records(st.Dir, now)), "keepDays": 7, "maxBytes": blackbox.MaxBytes,
-			"dailyHealth": blackbox.DailyHealth(st.Dir, now)})
+			"records": len(blackbox.Records(st.Dir, now)), "keepDays": 7, "maxBytes": blackbox.MaxBytes})
 	case "preview":
 		id, b, err := blackbox.Preview(st.Dir, now)
 		if errors.Is(err, blackbox.ErrFull) {

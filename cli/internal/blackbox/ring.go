@@ -125,7 +125,6 @@ func folderBytes(cache string, skip map[string]bool) int {
 // go while the folder plus need would pass MaxBytes. The caller holds the ring lock.
 func prune(cache string, at time.Time, need int) {
 	prunePreviews(cache, at)
-	pruneNoticeDays(cache, at)
 	cut := at.Add(-KeepFor)
 	files := dayFiles(cache)
 	kept := files[:0]
@@ -230,6 +229,7 @@ func Maintain(cache string, at time.Time) {
 	}
 	if unlock, ok := lockRing(cache); ok {
 		prune(cache, at, 0)
+		maintainDailyHealth(cache, Session(cache), at)
 		unlock()
 	}
 }
@@ -250,7 +250,6 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 	if Session(cache) != session {
 		return nil
 	}
-	rec.Notice = noticeFor(cache, session, rec, at)
 	line, err := encodeLine(rec)
 	if err != nil {
 		return err
@@ -269,8 +268,8 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 	}
 	_, werr := f.Write(line)
 	cerr := f.Close()
-	if werr == nil && cerr == nil && rec.Notice != "" && Session(cache) == session {
-		rememberNotice(cache, session, rec, at)
+	if werr == nil && cerr == nil {
+		maintainDailyHealth(cache, session, at)
 	}
 	return errors.Join(werr, cerr)
 }

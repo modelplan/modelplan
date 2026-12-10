@@ -3,8 +3,10 @@ package blackbox
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
 
@@ -96,23 +98,18 @@ func (h *healthSignals) observe(key string, v any) {
 	h.Types[key] |= kind
 }
 
-// DailyHealth summarizes recorded attempts for the local day of at. A route with
-// zero rounds has no coverage. The previous retained day can supply a baseline.
-func DailyHealth(cache string, at time.Time) HealthReport {
-	date := at.Format(time.DateOnly)
-	report := HealthReport{Day: date, Routes: make(map[string]RouteHealth)}
-	for _, route := range healthRoutes {
-		report.Routes[route] = RouteHealth{}
-	}
-	if !Enabled(cache) {
-		return report
-	}
+// summarizeHealth uses the same retained rounds as diagnostics. A previous day's
+// final observation can supply both the field baseline and the first failed round.
+func summarizeHealth(records []Record, at time.Time) []HealthReport {
 	type answerKey struct{ route, label string }
 	types := make(map[answerKey]map[string]uint8)
-	for _, r := range Records(cache, at) {
+	previous := make(map[string]Record)
+	reports := make(map[string]map[string]RouteHealth)
+	day := at.Format(time.DateOnly)
+	cut := at.Add(-KeepFor).Format(time.DateOnly)
+	for _, r := range records {
 		route := healthRoute(r)
-		stat, known := report.Routes[route]
-		if !known || !healthRound(r) || r.At.After(at) {
+		if !knownHealthRoute(route) || !healthRound(r) || r.At.After(at) {
 			continue
 		}
 		var typeDrift, valueDrift bool
@@ -131,9 +128,21 @@ func DailyHealth(cache string, at time.Time) HealthReport {
 			}
 			valueDrift = valueDrift || answer.OutOfRange
 		}
-		if r.At.In(at.Location()).Format(time.DateOnly) != date {
+		prior := previous[route]
+		previous[route] = r
+		date := r.At.In(at.Location()).Format(time.DateOnly)
+		if date <= cut || date >= day {
 			continue
 		}
+		states := reports[date]
+		if states == nil {
+			states = make(map[string]RouteHealth, len(healthRoutes))
+			for _, route := range healthRoutes {
+				states[route] = RouteHealth{}
+			}
+			reports[date] = states
+		}
+		stat := states[route]
 		stat.Rounds++
 		if r.Anomaly == "parse" {
 			stat.ParseFailures++
@@ -150,101 +159,141 @@ func DailyHealth(cache string, at time.Time) HealthReport {
 		if valueDrift {
 			stat.ValueRangeDrift++
 		}
-		if r.Notice != "" && stat.Notice == nil {
-			stat.Notice = &Notice{Reason: r.Notice, Sample: r.ID}
+		if stat.Notice == nil {
+			switch {
+			case r.Anomaly == "parse" && prior.Anomaly == "parse":
+				stat.Notice = &Notice{Reason: parseNotice, Sample: r.ID}
+			case staleOnly(r) && staleOnly(prior):
+				stat.Notice = &Notice{Reason: staleNotice, Sample: r.ID}
+			}
 		}
-		report.Routes[route] = stat
+		states[route] = stat
 	}
-	return report
+	var out []HealthReport
+	for date, states := range reports {
+		out = append(out, HealthReport{Day: date, Routes: states})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Day < out[j].Day })
+	return out
 }
 
-// noticeFor runs under the ring lock only for a qualifying round. The notice
-// is stored on its sample line, so retention and recording consent apply to both.
-func noticeFor(cache, session string, rec Record, at time.Time) string {
-	if !healthRound(rec) || (rec.Anomaly != "parse" && !staleOnly(rec)) {
-		return ""
-	}
-	route := healthRoute(rec)
-	today := rec.At.In(at.Location()).Format(time.DateOnly)
-	if noticeDays(cache, session)[route] == today {
-		return ""
-	}
-	var previous *Record
-	for _, r := range Records(cache, at) {
-		if healthRoute(r) != route || !healthRound(r) || r.At.After(rec.At) {
-			continue
+func knownHealthRoute(route string) bool {
+	for _, allowed := range healthRoutes {
+		if route == allowed {
+			return true
 		}
-		if r.Notice != "" && r.At.In(at.Location()).Format(time.DateOnly) == today {
-			return ""
-		}
-		previous = &r
 	}
-	if previous == nil {
-		return ""
-	}
-	if rec.Anomaly == "parse" && previous.Anomaly == "parse" {
-		return parseNotice
-	}
-	if staleOnly(rec) && staleOnly(*previous) {
-		return staleNotice
-	}
-	return ""
+	return false
 }
 
-// One date per known route survives ring trimming within that day. It contains
-// no sample ids or readings and is removed with the same opt-in session.
-func noticeDaysPath(cache string) string { return filepath.Join(Dir(cache), "notice-days.json") }
-
-type noticeLedger struct {
-	Session string            `json:"session"`
-	Days    map[string]string `json:"days"`
+// One diagnostic artifact is refreshed on the first maintenance or append of
+// each local day under the ring lock. Only completed days enter the export.
+type dailyHealthFile struct {
+	Session string         `json:"session"`
+	Through string         `json:"through"`
+	Reports []HealthReport `json:"reports,omitempty"`
 }
 
-func readNoticeLedger(cache string) noticeLedger {
-	var stored noticeLedger
-	if b, err := os.ReadFile(noticeDaysPath(cache)); err == nil {
-		_ = json.Unmarshal(b, &stored)
+func dailyHealthPath(cache string) string { return filepath.Join(Dir(cache), "daily-health.json") }
+
+func loadDailyHealth(cache, session string) dailyHealthFile {
+	f, err := os.Open(dailyHealthPath(cache))
+	if err != nil {
+		return dailyHealthFile{}
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxLine+1))
+	var stored dailyHealthFile
+	if err != nil || len(b) > maxLine || json.Unmarshal(b, &stored) != nil || stored.Session != session ||
+		!validHealthDate(stored.Through) || len(stored.Reports) > 7 {
+		return dailyHealthFile{}
+	}
+	through, _ := time.Parse(time.DateOnly, stored.Through)
+	first := through.Add(-KeepFor).Format(time.DateOnly)
+	for i, day := range stored.Reports {
+		if !validHealthDate(day.Day) || day.Day < first || day.Day >= stored.Through || i > 0 && stored.Reports[i-1].Day >= day.Day ||
+			len(day.Routes) != len(healthRoutes) {
+			return dailyHealthFile{}
+		}
+		for route, stat := range day.Routes {
+			if !knownHealthRoute(route) || !validHealthStats(stat) {
+				return dailyHealthFile{}
+			}
+		}
 	}
 	return stored
 }
 
-func noticeDays(cache, session string) map[string]string {
-	stored := readNoticeLedger(cache)
-	out := make(map[string]string)
-	if stored.Session == session {
-		for _, route := range healthRoutes {
-			if _, err := time.Parse(time.DateOnly, stored.Days[route]); err == nil {
-				out[route] = stored.Days[route]
+func validHealthDate(s string) bool {
+	date, err := time.Parse(time.DateOnly, s)
+	return err == nil && date.Format(time.DateOnly) == s
+}
+
+func validHealthStats(stat RouteHealth) bool {
+	if stat.Rounds < 0 || stat.Rounds > MaxBytes {
+		return false
+	}
+	for _, count := range []int{stat.ParseFailures, stat.StaleOnly, stat.FieldTypeDrift, stat.WindowCountDrift, stat.ValueRangeDrift} {
+		if count < 0 || count > stat.Rounds {
+			return false
+		}
+	}
+	n := stat.Notice
+	return n == nil || hexID.MatchString(n.Sample) && ((n.Reason == parseNotice && stat.ParseFailures > 0) ||
+		(n.Reason == staleNotice && stat.StaleOnly > 0))
+}
+
+func maintainDailyHealth(cache, session string, at time.Time) {
+	if session == "" || Session(cache) != session {
+		return
+	}
+	stored := loadDailyHealth(cache, session)
+	today := at.Format(time.DateOnly)
+	if stored.Through == today {
+		return
+	}
+	cut := at.Add(-KeepFor).Format(time.DateOnly)
+	byDate := make(map[string]HealthReport)
+	for _, day := range summarizeHealth(Records(cache, at), at) {
+		byDate[day.Day] = day
+	}
+	for _, day := range stored.Reports {
+		if day.Day > cut && day.Day < today {
+			byDate[day.Day] = day // previously closed totals survive ring trimming
+		}
+	}
+	stored = dailyHealthFile{Session: session, Through: today}
+	for _, day := range byDate {
+		stored.Reports = append(stored.Reports, day)
+	}
+	sort.Slice(stored.Reports, func(i, j int) bool { return stored.Reports[i].Day < stored.Reports[j].Day })
+	b, err := json.Marshal(stored)
+	if err != nil || Session(cache) != session {
+		return
+	}
+	path := dailyHealthPath(cache)
+	existing := map[string]bool{path: true}
+	if folderBytes(cache, existing)+len(b) > MaxBytes {
+		prune(cache, at, len(b))
+	}
+	if folderBytes(cache, existing)+len(b) <= MaxBytes {
+		_ = writeAtomic(path, b)
+	}
+}
+
+// exportedHealth uses only sample references that the export can resolve.
+func exportedHealth(reports []HealthReport, records []Record) []HealthReport {
+	samples := make(map[string]string, len(records))
+	for _, r := range records {
+		samples[r.ID] = healthRoute(r)
+	}
+	for _, day := range reports {
+		for route, stat := range day.Routes {
+			if stat.Notice != nil && samples[stat.Notice.Sample] != route {
+				stat.Notice = nil
+				day.Routes[route] = stat
 			}
 		}
 	}
-	return out
-}
-
-func pruneNoticeDays(cache string, at time.Time) {
-	stored := readNoticeLedger(cache)
-	before := len(stored.Days)
-	cut := at.Add(-KeepFor).Format(time.DateOnly)
-	for route, day := range stored.Days {
-		if day <= cut {
-			delete(stored.Days, route)
-		}
-	}
-	if before == len(stored.Days) {
-		return
-	}
-	if len(stored.Days) == 0 {
-		_ = os.Remove(noticeDaysPath(cache))
-		return
-	}
-	b, _ := json.Marshal(stored)
-	_ = writeAtomic(noticeDaysPath(cache), b)
-}
-
-func rememberNotice(cache, session string, rec Record, at time.Time) {
-	days := noticeDays(cache, session)
-	days[healthRoute(rec)] = rec.At.In(at.Location()).Format(time.DateOnly)
-	b, _ := json.Marshal(noticeLedger{Session: session, Days: days})
-	prune(cache, at, len(b))
-	_ = writeAtomic(noticeDaysPath(cache), b)
+	return reports
 }
