@@ -492,14 +492,14 @@ function expectFor(text, event, outputs = {}) {
   return JSON.parse(raw.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => String(ghExpr(e, ctx))));
 }
 
-test("WP3.1: every Linux queue workflow is a producer with an always-run result job over all its Linux jobs", () => {
+test("WP3.1: every Linux queue workflow is a producer with a result job that runs unless cancelled over all its Linux jobs", () => {
   assert.deepEqual(producers().sort(), requiredQueue("linux").sort());
   for (const f of producerFiles) {
     const text = wfText(f), spec = TABLE.producers[".github/workflows/" + f];
     const block = jobBlock(text, "result");
     assert.ok(block, f + ": result job");
-    assert.match(block, /^ {4}if: \$\{\{ always\(\) \}\}$/m, f + ": the result job always runs");
-    assert.match(block, /^ {6}- name: Every expected job ended as expected\n {8}if: \$\{\{ always\(\) \}\}$/m, f + ": its verdict step always runs");
+    assert.match(block, /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/m, f + ": the result job runs unless the run was cancelled (a superseded run must not leave a failed result)");
+    assert.match(block, /^ {6}- name: Every expected job ended as expected\n {8}if: \$\{\{ !cancelled\(\) \}\}$/m, f + ": its verdict step runs unless the run was cancelled");
     assert.match(block, /NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
     assert.match(block, /run: node scripts\/ci-ok\/final\.mjs/);
     const others = jobIds(text).filter((j) => j !== "result" && !spec.mac.includes(j));
@@ -868,4 +868,18 @@ test("Astra r1 finding 4: a reuse claim without a PR-head run is a failure, neve
   const v = judgeReuse("u11-cockpit.yml", { headSha: H, treeEqual: true, baseContained: true, prRun: null, prJobs: null }, spec, { now: NOW });
   assert.equal(v.state, FAILURE, v.why);
   assert.match(v.why, /no pull_request run/);
+});
+
+// A superseded run (cancel-in-progress) must not leave a failed "result" behind, and the readers judge the newest run per workflow / check name.
+test("a cancelled, superseded run before a green newest run never blocks; a genuinely failed or cancelled newest run still does", () => {
+  const P = R.ANCHOR_WORKFLOW;
+  const prRun = (id, conclusion) => ({ ...qrun(P, { conclusion }), id, workflow_id: P });
+  const scope = () => true;
+  const state = (runs) => R.ciState(runs, [], { required: [P], scope });
+  assert.equal(state([prRun(1, "cancelled"), prRun(2, "cancelled"), prRun(3, "success")]).state, R.SUCCESS);
+  assert.equal(state([prRun(3, "success"), prRun(1, "cancelled")]).state, R.SUCCESS, "order of the list does not matter");
+  assert.equal(state([prRun(1, "success"), prRun(2, "failure")]).state, R.FAILURE);
+  assert.equal(state([prRun(1, "success"), prRun(2, "cancelled")]).state, R.FAILURE, "a cancelled newest run is a real stop");
+  const run = (id, conclusion) => ({ ...prRun(id, conclusion), run_attempt: 2 });
+  assert.equal(judgeProducerRun(run(9, "cancelled"), [job("checks", "cancelled"), job(FINAL_JOB, "skipped")], TABLE.producers[P]).state, FAILURE, "a newest cancelled run with a skipped result is red in linux-ok");
 });
