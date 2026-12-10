@@ -45,3 +45,16 @@ lines older than 7 days, expired previews, and then the oldest lines while the w
 5 MB. Each `on` after an `off` starts a new session; a round begun in an earlier session is never
 written, and a round whose reading was not published because consent changed keeps only a consent skip.
 Codex limit ids are kept as keys only from an exact list (`codex`); any other key is a placeholder.
+
+## Daily health (D692, D702)
+
+The existing black-box recorder finalizes each completed local day on the next recorded round or
+diagnostics maintenance. It keeps one summary per route and day in `daily-health.json` in the
+black-box diagnostics folder. A route with zero rounds has no coverage. The summary counts observed
+field-type changes, changes in the number of valid windows, percentages outside 0–100, parse failures,
+and rounds whose card showed only stale values. Fields outside the allow-list stay masked.
+
+The first pair of consecutive parse failures or stale-only rounds adds one notice to the daily route
+summary, linked to the second round by its sample ID. Skips do not interrupt a streak. The existing
+`diagnostics blackbox preview` and approved `diagnostics --share --blackbox` flow carry the daily
+summary alongside its retained samples. Normal reader rounds supply all input.
