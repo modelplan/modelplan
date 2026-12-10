@@ -667,7 +667,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	// A round whose reading was not published while consent changed keeps only a consent skip (D692-3).
 	ctx, bb := blackbox.Begin(ctx, cache, "codex", blackboxTrigger(ctx))
 	defer func() {
-		if !bb.Committed() && !consent.CurrentFence(state.Fence()) {
+		if bb != nil && !bb.Committed() && !consent.CurrentFence(state.Fence()) {
 			bb.Discard("consent")
 		}
 		bb.Finish()
