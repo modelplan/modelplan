@@ -1032,7 +1032,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 			for _, row := range rows {
 				c := row.Counts.valid()
-				if !c.known() && row.Copilot == nil {
+				// A cost-only row (a Grok turn cost no model can claim) is kept: its recorded cost is the only copy.
+				if !c.known() && row.Copilot == nil && row.CostUSD == nil {
 					continue
 				}
 				at := row.At
