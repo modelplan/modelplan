@@ -21,10 +21,12 @@ const brandMarks: Readonly<Record<string, string>> = {
 function paint(root: HTMLElement, actions: CockpitActions) {
   const abort = new AbortController();
   let appearance: Appearance;
+  let showUsed = false;
   let range: CockpitRange = INITIAL_RANGE;
   let model: DeckModel | null = null;
   let detected: readonly DetectedTool[] = [];
   let active = false, page = 0, scope = 'all', alerts = false, more = false;
+  let hostScope = 'all', hostScopeRevision = 0;
   let modelID = '', preview: string | null = null, holdingDial = false;
   const text = (key: keyof typeof teCopy.en) => teCopy[appearance.locale][key];
   const local = (value: { en: string; zh: string }) => value[appearance.locale === 'zh-CN' ? 'zh' : 'en'];
@@ -78,14 +80,15 @@ function paint(root: HTMLElement, actions: CockpitActions) {
 
   function value(window: QuotaWindow | undefined, primary: boolean, now: number, showLabel = false): string {
     if (!window || window.remaining === null) return '<span class="te-missing">—</span>';
-    const number = window.full ? text('full') : window.remaining === 0 ? text('used') : Math.round(window.remaining) + '%';
+    const amount = showUsed ? 100 - window.remaining : window.remaining;
+    const number = window.full ? text('full') : !showUsed && amount === 0 ? text('used') : Math.round(amount) + '%';
     const reset = Number.isFinite(window.reset) && window.reset > now ? since((window.reset - now) / 60_000) : '';
     const seconds = window.wire.durationSeconds;
     const needle = reset && seconds ? Math.round(percent((window.reset - now) / (seconds * 10)) / 100 * 11) : undefined;
     return `<span class="te-value${primary ? ' te-limit' : ''}" data-role="quota-value">
       ${showLabel ? `<small>${html(local(window.wire.label))}</small>` : ''}
       <b${window.runOut ? ' class="te-warning"' : ''}>${html(number)}${window.runOut ? ' !' : ''}</b>
-      ${bar(window.remaining, 12, needle)}
+      ${bar(amount, 12, needle)}
       ${reset ? `<small>${html(text('reset') + reset)}</small>` : ''}</span>`;
   }
 
@@ -117,13 +120,13 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       <p>${text('compare')}${html(current.label)}</p>`;
   }
 
-  function conclusions(selected: QuotaRow | undefined, now: number) {
+  function conclusions(selected: QuotaRow | undefined, now: number, waitingForConsent: boolean) {
     const key = models.find(entry => entry.model.id === modelID);
     if (preview && key && !holdingDial) return compare(key);
-    if (selected?.consent) return `<h2>${text('consentTitle')}</h2>
+    if (selected?.consent || waitingForConsent) return `<h2>${text('consentTitle')}</h2>
       <p>${text('consentScope')}</p>
       <button type="button" data-act="consent">${text('consentReview')}</button>
-      <button type="button" data-act="all">${text('notNow')}</button>`;
+      ${selected ? `<button type="button" data-act="all">${text('notNow')}</button>` : ''}`;
     if (selected?.failed) {
       const code = selected.account?.lastFailure?.code ?? selected.row.reason.code;
       const action = ['keychain_denied', 'privacy_blocked', 'file_unreadable'].includes(code) ? 'permission' :
@@ -222,7 +225,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       row.windows.some(window => window.runOut)).map(row => `<li>${html(local(row.row.name))} · ${html(row.consent ?
       text('waiting') : observe(row, now) || text('runOut'))}</li>`).join('')}</ul>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
-      `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` : conclusions(selected, now);
+      `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
+      conclusions(selected, now, !rows.length && !!waiting);
     screen.innerHTML = `<div class="te-top" role="table" aria-label="${html(heading)}">
       <header>${html(heading)}${selected ? '' : `<small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small>`}</header>
       ${rowsHTML || waiting || `<p>${text('noReadings')}</p>`}</div><div class="te-lower">${lower}</div>`;
@@ -320,8 +324,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     dialMoved = false; event.stopPropagation();
   }, { signal: abort.signal });
 
-  const configure: CockpitView['configure'] = (value, _threshold, _used, _models, order = [], hidden = []) => {
-    appearance = value; setMemberOrder(order); setHiddenMembers(hidden); refresh();
+  const configure: CockpitView['configure'] = (value, _threshold, used, _models, order = [], hidden = []) => {
+    appearance = value; showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); refresh();
   };
   const view: Omit<CockpitView, 'render'> = {
     configure,
@@ -331,7 +335,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     shell(value: ShellState) {
       range = value.range ?? INITIAL_RANGE;
-      if (!scope.startsWith('consent:')) scope = value.scope;
+      const revision = value.scopeRevision ?? 0;
+      if (!scope.startsWith('consent:') || value.scope !== hostScope || revision !== hostScopeRevision) scope = value.scope;
+      hostScope = value.scope; hostScopeRevision = revision;
       refresh();
     },
     active(value) { active = value; root.inert = !value; },

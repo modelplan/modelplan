@@ -130,6 +130,9 @@ import ModelPlanResources
         owner.ignitionFrame = { [weak application] in application?.composition.dock.ignitionScreenFrame }
         owner.widgetFrame = { [weak application] in application?.composition.dock.widgetScreenFrame }
         if application.cockpitEntryEnabled {
+            if configuration.executableURL.standardizedFileURL == bundleURL.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL {
+                owner.onTESkinAvailability = { [weak application] in application?.setTESkinAvailable($0) }
+            }
             owner.prepare()
             // CKP-SHELL-20: a synthetic page from a test factory is made only by a click.
             #if MODELPLAN_TEST_ONLY_SPI
@@ -280,7 +283,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// D204 (G3-94): the widget ignition's frame on screen; its press is not an outside click.
     var ignitionFrame: (() -> CGRect?)?
     var widgetFrame: (() -> CGRect?)?
-    var verifiedBundle: VerifiedCockpitBundle?
+    var onTESkinAvailability: ((Bool) -> Void)?
+    var verifiedBundle: VerifiedCockpitBundle? {
+        didSet { onTESkinAvailability?(verifiedBundle?.edition == "official") }
+    }
     let shell = CockpitShellSession()
     var appearance=CockpitAppearance(theme:.night,locale:.en,profile:.full)
     init(bundle: URL,settingsStore: SettingsStore) { self.bundle=bundle;self.settingsStore=settingsStore }

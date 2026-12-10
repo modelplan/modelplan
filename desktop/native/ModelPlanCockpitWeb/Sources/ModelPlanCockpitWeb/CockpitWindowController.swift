@@ -200,6 +200,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var occlusionReported = false
   private var layout: CockpitShellLayout?
   private var scope = "all"
+  private var scopeRevision: Int?
   /// CKP-SHELL-50: the app's range; not private data, so a privacy clear keeps it.
   private var range: CockpitRange = .initial
   private var outsideMonitor: Any?, localMonitor: Any?, switchMonitor: Any?
@@ -262,6 +263,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var porthole: PortholeLiveHost?
   private let portholeProxy = PortholeMessageProxy()
   private var observers: [NSObjectProtocol] = []
+  private var systemAppearanceObservation: NSKeyValueObservation?
   private var freshnessObservers: [(NotificationCenter, NSObjectProtocol)] = []
   /// Spec item 2: the app's one wake/unlock/clock/display source; nil keeps this page's own observers.
   private let systemSignals: CockpitSystemSignalSource?
@@ -1052,6 +1054,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     observers.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.menuTracking(began: false) }
     })
+    if usesTE {
+      systemAppearanceObservation = NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+        Task { @MainActor in
+          guard let self, self.appearance.skin == .teSystem, self.displayTheme(self.appearance) != self.appearance.theme else { return }
+          self.updateAppearance(self.appearance)
+        }
+      }
+    }
     if let systemSignals {
       cancelSystemSignals = systemSignals { [weak self] signal in self?.systemSignal(signal) }
       applyLayout()
@@ -1877,6 +1887,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard key != scope, CockpitMemberScopes.isValidKey(key) else { return }
     scope=key; publishAppearance()
   }
+  public func selectScopeFromApp(_ key: String) {
+    guard usesTE else { updateScope(key); return }
+    guard CockpitMemberScopes.isValidKey(key) else { return }
+    scope = key
+    scopeRevision = (scopeRevision ?? 0) + 1
+    publishAppearance()
+  }
   /// CKP-SHELL-50: before the load this only sets what the load's shell carries, so the first render has it.
   public func updateRange(_ value: CockpitRange) {
     guard value != range else { return }
@@ -1932,7 +1949,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
     }
     #endif
-    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
+    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
+                              busy: engineBusy, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -3030,6 +3048,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelSystemSignals?(); cancelSystemSignals = nil
+    systemAppearanceObservation?.invalidate(); systemAppearanceObservation = nil
     ending = true
     warmPaintEnd?.cancel(); warmPaintEnd = nil; warmPainting = false
     freshnessDriver.retire(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil

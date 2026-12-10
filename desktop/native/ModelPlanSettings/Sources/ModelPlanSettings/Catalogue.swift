@@ -129,6 +129,8 @@ public struct SettingsDisplayChoice: Equatable, Sendable {
     public init(id: String, name: String) { self.id = id; self.name = name }
 }
 public struct SettingsPageContext: Sendable {
+    /// The host has admitted the official cockpit bundle for this app.
+    public var supportsTESkin = false
     /// True only for the shipping normal-entry v1 surface.
     public var v1NormalEntry = false
     /// SET-9-26: the service state, not the toggle, decides when a v1 fallback row appears.
@@ -357,6 +359,9 @@ public enum SettingsCatalogue {
                     let subtitle: SettingsText
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if key == .skin && !c.supportsTESkin {
+                        subtitle = .init("Choose Rocket graphite or grey. The change applies the next time you open the cockpit.",
+                                         "选择火箭石墨或灰色。下次打开驾驶舱时应用。")
                     } else if [.dockDisplay, .dockPosition, .dockEdge].contains(key) {
                         let current = SettingsDockPlacementText.current(c.dockPlacementObservation, displays: c.displays)
                         subtitle = .init(current.english + " " + d.subtitle.english, current.chinese + " " + d.subtitle.chinese)
@@ -416,7 +421,10 @@ public enum SettingsCatalogue {
         case .yellowBelow: return .choice(String(p.effectiveYellowBelow), options: p.yellowBelowChoices.map(String.init))
         case .sliverAlert: return .toggle(p.sliverAlert)
         case .showAllModels: return .toggle(p.showAllModels)
-        case .skin: return choices(p.skin)
+        case .skin:
+            let available = c.supportsTESkin ? SettingsSkin.allCases : [.graphite, .grey]
+            return .choice(available.contains(p.skin) ? p.skin.rawValue : SettingsSkin.graphite.rawValue,
+                           options: available.map(\.rawValue))
         case .showDock: return .toggle(p.showDock)
         case .autoHide: return .toggle(p.autoHide)
         case .reveal: return .choice(String(p.revealMilliseconds), options: [100,150,300].map(String.init))

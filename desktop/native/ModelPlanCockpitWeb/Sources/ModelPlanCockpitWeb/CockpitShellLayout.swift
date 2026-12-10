@@ -319,9 +319,9 @@ public struct CockpitShellLayout: Equatable, Sendable {
         rect.applying(.init(scaleX: scale, y: scale)).offsetBy(dx: 0, dy: canvasHeight - pageSize.height * scale)
     }
 
-    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false) -> CockpitShellState {
+    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil) -> CockpitShellState {
         .init(closed: shutterClosed, attached: attached, forcedClosed: forcedClosed,
-              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable)
+              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
     }
     /// G3-159 (owner, build 2) and b8-owner-44: the transparent reserve under the hull (the bell row and the flame), in window
     /// points. A drag, a replayed origin and the panel's own constraint let the window hang this far below the visible

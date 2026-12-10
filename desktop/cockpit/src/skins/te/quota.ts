@@ -58,7 +58,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
 
 export function slots(windows: QuotaWindow[]): (QuotaWindow | undefined)[] {
   const primary = (role: WireWindow['role'], duration: number) =>
-    windows.find(window => window.wire.role === role && window.wire.durationSeconds === duration && !window.wire.modelScope);
+    windows.find(window => window.wire.role === role && window.wire.durationSeconds === duration && planWide(window));
   const session = primary('session', 18_000), week = primary('weekly', 604_800);
   const other = windows.filter(window => window !== session && window !== week)
     .sort((a, b) => (a.remaining ?? Infinity) - (b.remaining ?? Infinity))[0];

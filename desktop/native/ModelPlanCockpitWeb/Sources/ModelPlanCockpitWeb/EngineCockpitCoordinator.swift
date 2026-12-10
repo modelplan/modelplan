@@ -38,6 +38,7 @@ import ModelPlanWire
   func requestClose()
   func updateAppearance(_ appearance: CockpitAppearance)
   func updateScope(_ key:String)
+  func selectScopeFromApp(_ key: String)
   /// CKP-SHELL-50: the app's range; before the page loads it only sets what the load carries (no repaint, no flicker).
   func updateRange(_ value: CockpitRange)
   /// WP-22 (macrevb-1062-3): the enlarged field's selection by public model id; nil clears it.
@@ -97,6 +98,7 @@ public extension CockpitPageSurface {
   func requestClose() { discard() }
   func updateAppearance(_ appearance: CockpitAppearance) {}
   func updateScope(_ key:String) {}
+  func selectScopeFromApp(_ key: String) { updateScope(key) }
   func updateRange(_ value: CockpitRange) {}
   func selectModel(_ id:String?) {}
   func fieldClosed() {}
@@ -209,7 +211,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func selectScope(_ key: String) {
     guard CockpitMemberScopes.isValidKey(key), !CockpitMemberScopes.isIndexedFallback(key), !hiddenMembers.contains(key),
       scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
-    selectedScope = key; page?.updateScope(key)
+    selectedScope = key; page?.selectScopeFromApp(key)
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.

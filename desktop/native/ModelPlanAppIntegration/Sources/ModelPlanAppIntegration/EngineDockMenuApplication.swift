@@ -560,6 +560,12 @@ struct StatusNoticePresentation {
         try await foundationStore.updateCore(value, expectedRevision: expectedRevision)
     }
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
+    func setTESkinAvailable(_ available: Bool) {
+        var context = settings.editor.context
+        guard context.supportsTESkin != available else { return }
+        context.supportsTESkin = available
+        settings.update(context: context)
+    }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
