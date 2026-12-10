@@ -94,6 +94,28 @@ for (const theme of ['day', 'night']) {
   });
 }
 
+test('D700: an exhausted model-scoped window leaves the subscription available', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const [codex] = data.projection.rows;
+  codex.accounts[0].lastFailure = null;
+  data.projection.rows = [codex];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Available: Codex' })).toBeVisible();
+});
+
+test('D700: a full window that allows overage leaves the subscription available', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const copilot = data.projection.rows[3];
+  copilot.id = 'copilot';
+  copilot.name.en = 'Copilot';
+  copilot.accounts[0].lastFailure = null;
+  data.projection.rows = [copilot];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Available: Copilot' })).toBeVisible();
+});
+
 test('D692: a consent state shows no quota and clear erases the previous delivery', async ({ page }) => {
   const { receive, send } = await open(page);
   const data = capture();
