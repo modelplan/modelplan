@@ -92,7 +92,7 @@ import ModelPlanSettings
         defer { try? FileManager.default.removeItem(at: location) }
         for pixels in [16, 32] {
             let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
-                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                 bytesPerRow: 0, bitsPerPixel: 0))
             rep.setColor(.black, atX: pixels / 2, y: pixels / 2)
             let bytes = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
