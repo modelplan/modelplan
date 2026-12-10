@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
-import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems } from "../workflow-policy.mjs";
+import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -1665,20 +1665,20 @@ test("D617: owner-test signing runs only through the main-only macos-release sig
   assert.ok(workflowProblems("on: workflow_dispatch\njobs:\n  owner:\n    environment: macos-release\n    runs-on: macos-latest\n", ".github/workflows/owner-test-sign.yml").length > 0);
 });
 
-test("D665 + ruling 1393b: no dependency install beside a secret, no artifact at all from an owner test run, no owner test receipt in the feed", () => {
+test("D665 (sealed-owner-test): no dependency install beside a secret, owner test runs upload only the checked parts, the app is assembled and delivered only in the sign job", () => {
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
   // The owner test package carries the updater (gear lamp, D625) when updater is on; the feed job still never runs for it.
   assert.match(real, /\n {10}MODELPLAN_SPARKLE: \$\{\{ inputs\.updater && '1' \|\| '0' \}\}\n/);
   assert.match(real, /\n  feed:\n[^]*?\n    if: \$\{\{[^\n]*&& inputs\.updater && !inputs\.owner_test \}\}\n/);
-  // Ruling 1393b: an owner test run stops in the build job (exit 1) before its first upload; every upload is release-only,
-  // and the sealed handoff is not wired (handoff.py stays in the tree for the follow-up).
-  assert.match(real, /\n      - name: Stop an owner test run before any upload \(ruling 1393b\)\n(?: {8}#[^\n]*\n)*        if: \$\{\{ inputs\.owner_test \}\}\n        run: \|\n[^]*?\n {10}exit 1\n      - uses: actions\/upload-artifact@[^\n]*\n        # [^\n]*\n        if: \$\{\{ !inputs\.owner_test \}\}\n        with:\n          name: modelplan-macos-release-unsigned\n/);
-  // The feed job's upload is guarded by the job's own if (checked above: never for owner_test).
-  const uploads = real.split("\n  feed:\n")[0].split("\n").filter((l) => /^\s+- uses: actions\/upload-artifact@/.test(l));
+  // Every upload is release-only except the one owner test parts upload, which follows the parts check in the build job.
+  const uploads = real.split("\n").filter((l) => /^\s+- uses: actions\/upload-artifact@/.test(l));
   const releaseOnlyUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ !inputs\.owner_test \}\}\n/g) ?? [];
-  assert.equal(uploads.length, releaseOnlyUploads.length, "every upload-artifact step is release-only");
-  assert.doesNotMatch(real.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /handoff\.py|\.sealed|MACOS_OWNER_TEST_HANDOFF/);
+  const partsUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ inputs\.owner_test \}\}\n {8}with:\n {10}name: modelplan-macos-owner-test-parts\n/g) ?? [];
+  assert.equal(partsUploads.length, 1);
+  // The feed job's upload is guarded by the job's own if (never for owner_test).
+  assert.equal(uploads.length, releaseOnlyUploads.length + partsUploads.length + 1);
+  assert.doesNotMatch(real.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /handoff\.py|\.sealed|MACOS_OWNER_TEST_HANDOFF|Refuse an owner test run|Stop an owner test run/);
   if (!HAVE_YAML) return;
   const has = (b, re) => macosReleaseProblems(b, MACOS_RELEASE_PATH).some((p) => re.test(p));
   const signStart = "    environment: macos-release\n    timeout-minutes: 75\n    steps:\n";
@@ -1688,7 +1688,7 @@ test("D665 + ruling 1393b: no dependency install beside a secret, no artifact at
   for (const step of [
     "      - run: npm ci --prefix desktop/cockpit --ignore-scripts\n",
     "      - run: pnpm install --frozen-lockfile\n",
-    "      - run: bash desktop/native/tools/package-neutral.sh a b --owner-test\n",
+    "      - run: bash desktop/native/tools/package-neutral.sh a b --owner-test-parts\n",
     "      - run: swift build --package-path desktop/native\n",
     "      - run: python3 -m pip install cryptography\n",
     "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4\n",
@@ -1703,33 +1703,27 @@ test("D665 + ruling 1393b: no dependency install beside a secret, no artifact at
   assert.ok(has(real.replace(buildPerms, buildPerms.replace("    permissions:\n      contents: read\n      actions: read\n", "")).replace("permissions:\n  contents: read\n", "permissions: write-all\n"), /installs or builds dependencies/));
   const pubKey = "      - name: Archive the unsigned app for the signing job\n";
   assert.ok(real.includes(pubKey));
-  assert.ok(has(real.replace(pubKey, "      - name: Read a key\n        env:\n          K: ${{ secrets.MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY }}\n        run: true\n" + pubKey), /installs or builds dependencies/));
-  // (2) Ruling 1393b: any artifact an owner test run could upload is refused, sealed or not: the plaintext handoff without
-  // its release-only guard or behind a guard an || can bypass, the signed archive's upload unguarded, or the D665 sealed
-  // upload put back. The build job must also stop an owner test run before its first upload.
+  assert.ok(has(real.replace(pubKey, "      - name: Read a key\n        env:\n          K: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n        run: true\n" + pubKey), /installs or builds dependencies/));
+  // (2) Owner test runs upload only the checked parts: any other artifact, a parts upload without its check (or with a
+  // check that may fail open), under another name or guard, or from the environment job is refused.
   const plainGuard = "        if: ${{ !inputs.owner_test }}\n        with:\n          name: modelplan-macos-release-unsigned\n";
   const signedGuard = "        if: ${{ !inputs.owner_test }}\n        with:\n          name: modelplan-macos-developer-id\n";
-  assert.ok(real.includes(plainGuard) && real.includes(signedGuard));
-  const stopStep = real.match(/\n      - name: Stop an owner test run before any upload \(ruling 1393b\)\n[^]*?\n {10}exit 1\n/)[0];
-  const sealedUpload = "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-sealed\n          path: ${{ runner.temp }}/sealed/ModelPlan-owner-test-unsigned.sealed\n          if-no-files-found: error\n          retention-days: 1\n";
-  const signHead = "\n  sign:\n";
-  const refuse = real.match(/\n      - name: Refuse an owner test run before any code runs \(ruling 1393c\)\n[^]*?\n {10}exit 1\n/)[0];
+  const partsGuard = "        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-parts\n";
+  assert.ok(real.includes(plainGuard) && real.includes(signedGuard) && real.includes(partsGuard));
+  const partsStep = real.match(/\n      - name: Check and archive the owner test parts[^\n]*\n[^]*?\n      - uses: /)[0];
+  const sealedUpload = "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-sealed\n          path: ${{ runner.temp }}/sealed/x.sealed\n";
+  const signedPartsUpload = "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        if: ${{ inputs.owner_test }}\n        with:\n          name: modelplan-macos-owner-test-parts\n          path: ${{ runner.temp }}/signed-artifact/\n";
+  const deleteKeychain = "      - name: Delete the temporary keychain\n";
   for (const b of [
-    real.replace(signHead, "\n" + sealedUpload + signHead),
-    real.replace(refuse, "\n"),
-    real.replace(refuse, refuse.replace("exit 1", "exit 0")),
-    real.replace(refuse, refuse.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test && inputs.updater }}")),
-    real.replace(refuse, refuse.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test || inputs.updater }}")),
-    real.replace(refuse, refuse.replace("        run: |", "        continue-on-error: true\n        run: |")),
-    real.replace(refuse, refuse.replace("owner-test runs are disabled", "owner-test runs are fine")),
-    // not first: moved behind the checkout, or behind the version step
-    real.replace(refuse, "\n").replace("\n      - name: Check the version, channel", refuse + "\n      - name: Check the version, channel"),
-    real.replace(refuse, "\n").replace(stopStep, "\n" + refuse.slice(1) + stopStep.slice(1)),
-  ]) { assert.notEqual(b, real); assert.ok(has(b, /owner test run|ruling 1393/), b.length); }
-  for (const b of [real.replace(refuse, "\n"), real.replace(refuse, refuse.replace("exit 1", "exit 0")), real.replace(refuse, "\n").replace("\n      - name: Check the version, channel", refuse + "\n      - name: Check the version, channel")]) assert.ok(has(b, /very first step/));
-  // Ruling 1393c: the refusal is the first step of the first job, before checkout, setup and any build step.
-  assert.match(real, /\njobs:\n\n?  build:\n[^]*?\n    steps:\n      - name: Refuse an owner test run before any code runs \(ruling 1393c\)\n(?: {8}#[^\n]*\n)*        if: \$\{\{ inputs\.owner_test \}\}\n        run: \|\n          echo "::error::owner-test runs are disabled until the dependency-free sealing follow-up"\n          exit 1\n      - uses: actions\/checkout@/);
-  for (const b of [
+    real.replace("\n  sign:\n", "\n" + sealedUpload + "\n  sign:\n"),
+    real.replace(deleteKeychain, signedPartsUpload + deleteKeychain),
+    real.replace(partsStep, "\n      - uses: "),
+    real.replace(partsStep, partsStep.replace("owner_test_parts.py check-parts", "owner_test_parts.py check-archive")),
+    real.replace(partsStep, partsStep.replace("        if: ${{ inputs.owner_test }}\n", "        if: ${{ inputs.owner_test }}\n        continue-on-error: true\n")),
+    real.replace(partsStep, partsStep.replace("        if: ${{ inputs.owner_test }}\n", "        if: ${{ inputs.owner_test || inputs.updater }}\n")),
+    real.replace(partsGuard, partsGuard.replace("modelplan-macos-owner-test-parts", "modelplan-macos-owner-test")),
+    real.replace(partsGuard, partsGuard.replace("if: ${{ inputs.owner_test }}", "if: ${{ always() }}")),
+    real.replace(partsGuard, partsGuard.replace("if: ${{ inputs.owner_test }}", "if: ${{ inputs.owner_test || inputs.updater }}")),
     real.replace(plainGuard, plainGuard.replace("        if: ${{ !inputs.owner_test }}\n", "")),
     real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_test || inputs.updater")),
     real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "inputs.owner_test")),
@@ -1738,14 +1732,46 @@ test("D665 + ruling 1393b: no dependency install beside a secret, no artifact at
   ]) { assert.notEqual(b, real); assert.ok(has(b, /during an owner test run/), b.length); }
   // A guard written as a longer conjunction still counts as release-only.
   assert.ok(!has(real.replace(plainGuard, plainGuard.replace("!inputs.owner_test", "!inputs.owner_test && inputs.updater")), /during an owner test run/));
-  // (3) An owner test receipt cannot reach the feed job: it must not run for owner_test, and it may download only
+  // (3) The runnable owner test app: never packaged here, assembled only in the sign job's owner_test step.
+  const partsBuild = 'package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build" --owner-test-parts\n';
+  assert.ok(real.includes(partsBuild));
+  assert.ok(has(real.replace(partsBuild, partsBuild.replace("--owner-test-parts", "--owner-test")), /packages the runnable owner test app/));
+  const assemble = real.match(/\n      - name: Assemble the owner test app[^\n]*\n[^]*?\n      - name: /)[0];
+  assert.ok(has(real.replace(assemble, assemble.replace("        if: ${{ inputs.owner_test }}\n", "")), /assembles the owner test app/));
+  assert.ok(has(real.replace(partsStep, partsStep.replace("owner_test_parts.py check-parts", "owner_test_parts.py assemble --output x && owner_test_parts.py check-parts")), /assembles the owner test app/));
+  // (4) The private repository's token: one owner_test step's env, a --draft release in OWNER_TEST_RELEASE_REPO, no other secret.
+  const deliver = real.match(/\n      - name: Deliver the owner test package to the private draft release[^\n]*\n[^]*?\n      - name: /)[0];
+  const tokenLine = "          GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n";
+  assert.ok(deliver.includes(tokenLine));
+  for (const b of [
+    real.replace(deliver, deliver.replace("        if: ${{ inputs.owner_test }}\n", "")),
+    real.replace(deliver, deliver.replace(" --draft", "")),
+    real.replace(deliver, deliver.replace('-R "$OWNER_TEST_RELEASE_REPO"', '-R "$GITHUB_REPOSITORY"')),
+    real.replace(deliver, deliver.replace(tokenLine, tokenLine + "          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}\n")),
+    real.replace(signStart, signStart + "      - name: early\n        if: ${{ inputs.owner_test }}\n        env:\n          T: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n        run: true\n"),
+  ]) { assert.notEqual(b, real); assert.ok(has(b, /OWNER_TEST_RELEASE_TOKEN only in the env/), b.length); }
+  // (5) An owner test receipt cannot reach the feed job: it must not run for owner_test, and it may download only
   // artifacts that exist only when owner_test is off.
   const feedIf = "&& inputs.updater && !inputs.owner_test }}\n";
   assert.ok(real.includes(feedIf));
   for (const b of [
     real.replace(feedIf, "&& inputs.updater }}\n"),
     real.replace(feedIf, "&& (inputs.updater || !inputs.owner_test) }}\n"),
-    real.replace("          name: modelplan-macos-developer-id\n          path: ${{ runner.temp }}/signed-artifact\n", "          name: modelplan-macos-owner-test-sealed\n          path: ${{ runner.temp }}/signed-artifact\n"),
+    real.replace("          name: modelplan-macos-developer-id\n          path: ${{ runner.temp }}/signed-artifact\n", "          name: modelplan-macos-owner-test-parts\n          path: ${{ runner.temp }}/signed-artifact\n"),
     real.replace(signedGuard, signedGuard.replace("        if: ${{ !inputs.owner_test }}\n", "        if: ${{ always() }}\n")),
   ]) { assert.notEqual(b, real); assert.ok(has(b, /feed job|during an owner test run/), b.length); }
+});
+
+test("#1594 / D665: desktop.yml never uploads its packaged app during an owner test run", () => {
+  const real = fs.readFileSync(DESKTOP_PATH, "utf8");
+  assert.deepEqual(desktopOwnerTestProblems(real), []);
+  assert.deepEqual(workflowProblems(real, DESKTOP_PATH).filter((p) => /#1594/.test(p)), []);
+  if (!HAVE_YAML) return;
+  const guard = "        if: ${{ always() && !inputs.owner_test }}\n        with:\n          name: native-app-unverified-";
+  assert.ok(real.includes(guard));
+  for (const b of [
+    real.replace(guard, guard.replace("${{ always() && !inputs.owner_test }}", "always()")),
+    real.replace(guard, guard.replace("!inputs.owner_test", "!inputs.owner_test || inputs.gui")),
+    real.replace(guard, guard.replace("native-app-unverified-", "native-app-${{ inputs.owner_test && 'test' || 'unverified' }}-").replace("${{ always() && !inputs.owner_test }}", "always()")),
+  ]) { assert.notEqual(b, real); assert.ok(desktopOwnerTestProblems(b).some((p) => /#1594/.test(p)), b.length); }
 });
