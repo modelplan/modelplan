@@ -135,8 +135,8 @@ func TestCodexFailureStateMatchesTheOtherReaders(t *testing.T) {
 	}
 }
 
-// With session logs present the log reading wins, so the failure source must not claim the
-// retained windows are shown, and the retained windows are not merged.
+// Complete, newer session logs can cover the retained reading. The runtime
+// failure source names the log fallback and the two snapshots stay independent.
 func TestFailedRefreshWithSessionLogsDoesNotClaimRetainedWindows(t *testing.T) {
 	isolateHome(t)
 	cache := t.TempDir()
@@ -146,9 +146,12 @@ func TestFailedRefreshWithSessionLogsDoesNotClaimRetainedWindows(t *testing.T) {
 		t.Fatal("a failing Codex reported success")
 	}
 	used := 5.0
-	r := Report{Accounts: []Account{{Source: "codex", ObservedAt: at, Windows: []Window{{Kind: "five_hour", UsedPercent: &used, ObservedAt: at}}}}}
+	r := Report{Accounts: []Account{{Source: "codex", ObservedAt: at, Windows: []Window{
+		{Kind: "five_hour", UsedPercent: &used, ObservedAt: at},
+		{Kind: "weekly", UsedPercent: &used, ObservedAt: at},
+	}}}}
 	applyAccount(&r, cache, at.Add(time.Minute))
-	if len(r.Accounts) != 1 || r.Accounts[0].Via != "" || len(r.Accounts[0].Windows) != 1 {
+	if len(r.Accounts) != 1 || r.Accounts[0].Via != "" || len(r.Accounts[0].Windows) != 2 {
 		t.Fatalf("accounts %+v", r.Accounts)
 	}
 	if len(r.Sources) != 1 || r.Sources[0].Status != "stale" || strings.Contains(r.Sources[0].Reason, "showing") || !strings.Contains(r.Sources[0].Reason, "session-log") {
