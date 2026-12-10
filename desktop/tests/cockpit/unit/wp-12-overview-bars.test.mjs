@@ -18,7 +18,8 @@ const A=acc('A','#6aa8ff'),B=acc('B','#ff9a6a');
 const days=tail=>{const v=Array(182).fill(null);tail.forEach((x,i)=>{v[182-tail.length+i]=x;});return v;};
 const dailyOf=(a,tail)=>({accountId:a.id,values:days(tail),imported:[],coverageStart:new Date(2026,10,1).getTime(),priced:days(tail).map(v=>v>0?1000:0),unpriced:days(tail).map(()=>0)});
 const listOf=(...pairs)=>pairs.map(([a,tail])=>({a,daily:dailyOf(a,tail)}));
-const ui={lang:'en',days:7,stack:true,scope:null,fill:{ov:{w:260,h:110}}};
+// D656: the shared view is one subscription's tab, which plots ≈$; `allUi` is 全部, which plots tokens.
+const ui={lang:'en',days:7,stack:true,scope:'A',fill:{ov:{w:260,h:110}}},allUi={...ui,scope:null};
 const bars=svg=>[...svg.matchAll(/<g class="ov-bucket(?: ov-last)?"[^>]*data-total="([^"]*)"[^>]*>(.*?)<\/g>/g)].map(m=>({total:Number(m[1]),paths:[...m[2].matchAll(/<path class="ov-bar[^"]*"[^>]*d="M([\d.]+),([\d.]+)V([\d.]+)/g)].map(p=>({y:Number(p[2])}))}));
 const heightOf=g=>g.match(/<path class="ov-bar[^"]*"[^>]*d="M[\d.]+,([\d.]+)V([\d.]+)/);
 
@@ -181,7 +182,7 @@ test('macrevc-1057-6 the period token total counts every token the cost counts, 
 test('macrevc-1057-7 a range with no priced usage shows no cost, only its tokens and the unpriced note',()=>{
  const wire=wireOf({daily:[bucket(20,'codex',5,100,0),bucket(0,'codex',0,0,900)]});
  const html=overview.render(viewData(wire),{...ui,days:7});
- assert.doesNotMatch(html,/≈\$0/);assert.doesNotMatch(html,/ov-per/);assert.doesNotMatch(html,/class="ov-chart"/);
+ assert.doesNotMatch(html,/≈\$0/);assert.doesNotMatch(html,/ov-per/);assert.doesNotMatch(html,/class="ov-chart"/,'a subscription tab plots ≈$: no price, no bars');
  assert.match(html,/100% of use has no public price/);
 });
 
@@ -210,8 +211,12 @@ test('macrevc-1057-6/7 all-unpriced usage keeps a cost object: the full token to
  assert.ok(c,'no bucket has priced tokens, yet the cost object stays');
  const html=overview.render({...viewData(wire),cost:c},{...ui,days:7});
  assert.match(html,/class="ov-total">10k</,'all tokens, not the output-only 1');
- assert.doesNotMatch(html,/≈\$/);assert.doesNotMatch(html,/ov-per|class="ov-chart"/);
+ assert.doesNotMatch(html,/≈\$/);assert.doesNotMatch(html,/ov-per|class="ov-chart"/,'a subscription tab plots ≈$: no price, no bars');
  assert.match(html,/100% of use has no public price/);
+ // D656: 全部 plots tokens, so unpriced use still has bars (6k, 4k), with no ≈$ anywhere.
+ const all=overview.render({...viewData(wire),cost:c},{...allUi,days:7});
+ assert.match(all,/class="ov-chart"[^>]*data-unit="tokens"/);assert.match(all,/class="ov-max"[^>]*>6k</);
+ assert.doesNotMatch(all,/≈\$|ov-per/);
 });
 
 test('macrevc-1057-8 a lower day with more layers never grows taller than the dashed line',()=>{
@@ -225,10 +230,14 @@ test('macrevc-1057-8 a lower day with more layers never grows taller than the da
  assert.ok(Math.min(...tops)>=line-0.1,`a bar top ${Math.min(...tops)} is above the line ${line}`);
 });
 
-test('D536 R1 the alert slot is one fixed block: two lines at most, "No alerts" when empty, "+N ▸" ends line 2',()=>{
- const n=k=>Array.from({length:k},(_,i)=>({level:'red',text:'Alert '+i}));
+test('D536 R1 the alert slot is one fixed block: two lines at most, blank when empty (D667), "+N ▸" ends line 2',()=>{
+ // D667: the slot holds the list-only lines (blue news, peaks, advice; grey reads); red and amber quota lines go to the lamp.
+ const n=k=>Array.from({length:k},(_,i)=>({level:'blue',topic:'news',text:'Notice '+i}));
  const lines=html=>(html.match(/<li/g)||[]).length;
- assert.match(alertSlot({alerts:[]}),/<li class="ov-none">No notices<\/li>/);
+ assert.match(alertSlot({alerts:[]}),/<li class="ov-none" aria-hidden="true"><\/li>/);
+ const quota=[{level:'red',text:'Codex Weekly used up'},{level:'amber',topic:'quota',text:'Claude 5h 35%'}];
+ assert.doesNotMatch(alertSlot({alerts:quota}),/Codex|Claude/,'D667: no red or amber quota line at the top of the big screen');
+ assert.match(alertSlot({alerts:[...quota,...n(1)]}),/Notice 0/);assert.match(alertSlot({alerts:[{level:'amber',topic:'reserve',text:'2 banked resets expire'}]}),/banked resets expire/,'the reserve line is list-only, it stays');
  for(const k of [0,1,2,5]){const html=alertSlot({alerts:n(k)});assert.match(html,/^<ul class="mfd-alerts ov-alerts" data-slot="alerts">/);assert.ok(lines(html)<=2,k+' alerts');}
  const five=alertSlot({alerts:n(5)});assert.match(five,/<button class="ov-more" data-mfd="alerts">\+3 ▸<\/button><\/li><\/ul>$/);
  assert.doesNotMatch(alertSlot({alerts:n(2)}),/ov-more/);
@@ -251,4 +260,41 @@ test('D536 seven bars for 7 days: a day with no session after the record start i
  const stubs=[...svg.matchAll(/class="ov-stub" x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/g)];
  assert.equal(stubs.length,6);
  stubs.forEach((m,k)=>{assert.equal(Number(m[2]),bw);assert.ok(Math.abs(Number(m[1])-((k+1)*pitch+(pitch-bw)/2))<1e-6);});
+});
+
+// ---- D656 (b11-owner-5): 全部 plots tokens per day, a subscription tab plots ≈$ ----
+const barsOf=(svg,id)=>[...svg.matchAll(new RegExp('data-sub="'+id+'" data-value="([\\d.]+)"','g'))].map(m=>Number(m[1]));
+const near={...dailyOf(B,[null,null,null,null,null,null,0]),values:days([null,null,null,null,null,null,.49]),priced:days([0,0,0,0,0,0,40e6]),unpriced:days([0,0,0,0,0,0,9e6])};
+const big={...dailyOf(A,[null,null,null,null,null,null,300]),priced:days([0,0,0,0,0,0,60e6]),unpriced:days([0,0,0,0,0,0,0])};
+const twoSubs=[{a:A,daily:big},{a:B,daily:near}];
+const twoData={now,accounts:[A,B],daily:[],alerts:[],cost:{daily:[big,near],hourly:[]}};
+test('D656 全部: a near-zero-$ subscription still has its token bar, the axis and the hover are tokens',()=>{
+ const svg=overviewBars(twoData,allUi,twoSubs);
+ assert.match(svg,/data-unit="tokens"/);assert.match(svg,/aria-label="Tokens per day, last 7 days"/);
+ assert.deepEqual(barsOf(svg,'B'),[49e6],'B is drawn at its 49M tokens, not at its $0.49');
+ assert.deepEqual(barsOf(svg,'A'),[60e6]);
+ assert.match(svg,/class="ov-max"[^>]*>109M</,'stacked: the dashed line carries the stack total in tokens');
+ const tip=svg.match(/data-total="109000000" data-tip="([^"]*)"/)[1];
+ assert.match(tip,/109M · ≈\$300/);assert.match(tip,/B 49\.0M · ≈\$0\.49/);assert.match(tip,/A 60\.0M · ≈\$300/);
+ // Split: the tallest single bar is on the line.
+ assert.match(overviewBars(twoData,{...allUi,stack:false},twoSubs),/class="ov-max"[^>]*>60\.0M</);
+});
+test('D656 a subscription tab still plots ≈$ from the same series',()=>{
+ const svg=overviewBars(twoData,{...ui,scope:'B'},[{a:B,daily:near}]);
+ assert.match(svg,/data-unit="usd"/);assert.match(svg,/aria-label="Estimated cost per day, last 7 days"/);
+ assert.deepEqual(barsOf(svg,'B'),[.49]);assert.match(svg,/class="ov-max"[^>]*>≈\$0\.49</);
+});
+test('D656 the page: 全部 draws the token bars and keeps ≈$ as the small figure and per day; a tab keeps ≈$',()=>{
+ const html=overview.render({...twoData,daily:[dailyOf(A,[1]),dailyOf(B,[1])]},allUi);
+ assert.match(html,/class="ov-chart"[^>]*data-unit="tokens"/);assert.match(html,/class="ov-usd"/);assert.match(html,/class="ov-per"/);
+ assert.match(overview.render({...twoData,daily:[dailyOf(A,[1]),dailyOf(B,[1])]},{...ui,scope:'B'}),/class="ov-chart"[^>]*data-unit="usd"/);
+});
+test('D656 Today under 全部: hourly bars are tokens too, read from the cost buckets',()=>{
+ const wire=wireOf({daily:[bucket(0,'codex',0.49,40e6,9e6)],hourly:[{at:new Date(2026,10,4,11).toISOString(),source:'codex',estimatedUsd:0.49,pricedTokens:40e6,unpricedTokens:9e6}]});
+ const c=overviewCost(wire,refs,now);
+ assert.equal(c.hourly[0].tokens.at(-2),49e6);assert.equal(c.hourly[0].tokens.at(-1),null);
+ const d={...viewData(wire),cost:c};
+ const svg=overviewBars(d,{...allUi,days:24},[{a:A,daily:c.daily[0]}]);
+ assert.match(svg,/data-unit="tokens"/);assert.deepEqual(barsOf(svg,'A'),[49e6]);
+ assert.match(overview.render(d,{...allUi,days:24}),/class="ov-chart"[^>]*data-unit="tokens"/);
 });

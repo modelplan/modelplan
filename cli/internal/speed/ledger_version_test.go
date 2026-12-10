@@ -46,6 +46,7 @@ func schemaOf(t *testing.T, path string) int {
 // reads nor writes the file), so it cannot append unsplit rows to the migrated ledger.
 func TestMigratedLedgersAreSchema2SoAnOlderCLIRefusesThem(t *testing.T) {
 	utc(t)
+	writeSchema(t, 2) // after the flip; until then the ledgers stay schema 1 (ledger_mixed_version_test.go)
 	cache, home := t.TempDir(), t.TempDir()
 	seedPerf(t, cache, t0.Add(-time.Minute)) // a v1 ledger
 	db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
@@ -65,6 +66,7 @@ func TestMigratedLedgersAreSchema2SoAnOlderCLIRefusesThem(t *testing.T) {
 // split again, whatever its rows are stamped (a stray /1 row cannot be split a second time).
 func TestZCodeSplitRunsOnlyForSchema1(t *testing.T) {
 	utc(t)
+	writeSchema(t, 2) // after the flip: the stray /1 row below sits in a schema 2 file
 	cache, home := t.TempDir(), t.TempDir()
 	seedPerf(t, cache, t0.Add(-time.Minute))
 	db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)

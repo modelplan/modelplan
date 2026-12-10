@@ -4,7 +4,7 @@ import ModelPlanDock
 import ModelPlanDockResources
 
 /// G3-45: the first-run tool list shows each vendor's mark, from the same checked third-party
-/// marks the Quota Widget uses (nominative use, see the vendor notice). Missing marks return nil
+/// marks the Quota Gauges uses (nominative use, see the vendor notice). Missing marks return nil
 /// and the page shows two letters instead. Marks that are a filled tile (Kiro, ZCode's Zhipu mark) read
 /// as a plain block when drawn in one colour, so they keep their own colours; the rest follow the label colour.
 @MainActor enum ScopeConsentMarks {

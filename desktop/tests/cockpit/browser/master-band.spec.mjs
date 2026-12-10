@@ -45,13 +45,13 @@ for(const [name,locale,pseudo,per,label] of [['zh',  'zh-CN',false,6,42],['en','
  test(`§3.1 ${name}: ${per} columns per page, label column ${label} pt, a pager, one nozzle per column, keys 1–${per}`,async({page})=>{
   await open(page,{data:many(7),locale,pseudo});
   await expect(cols(page)).toHaveCount(per);
-  await expect(page.locator('.eng-pgn')).toHaveText(`1/${Math.ceil(7/per)}`);
+  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
   expect(await page.locator('.eng-labels').evaluate(e=>Math.round(e.getBoundingClientRect().width))).toBe(label);
   expect(await page.locator('.eng-keys .ek[data-sub] .ki').allTextContents()).toEqual(Array.from({length:per},(_,i)=>String(i+1)));
   // Nozzles: one per column on the page, re-shot when the page changes.
   await expect(page.locator('.ck-base .bz')).toHaveCount(per);
   await page.locator('[data-bpage="1"]').click();
-  await expect(page.locator('.eng-pgn')).toHaveText(`2/${Math.ceil(7/per)}`);
+  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
   await expect(cols(page)).toHaveCount(7-per);
   await expect(page.locator('.ck-base .bz')).toHaveCount(7-per+(page.locator('.eng-cols .pl-col')?0:0));
  });
@@ -60,25 +60,29 @@ test('§3.1 a language switch keeps the scoped subscription on screen (its page 
  const {send,receive}=await open(page,{data:many(7),locale:'zh-CN'});
  expect(await receive(send('shell',{...shell,range:'today',scope:ref(5)}))).toBe(true);
  await expect(page.locator('.eng-keys .ek[aria-pressed="true"]')).toHaveCount(1);
- await expect(page.locator('.eng-pgn')).toHaveText('1/2');
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
  expect(await receive(send('appearance',{...appearance,locale:'en'}))).toBe(true);
- await expect(page.locator('.eng-pgn')).toHaveText('2/2');
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
  await expect(page.locator('.eng-keys .ek[aria-pressed="true"]')).toHaveCount(1);
 });
 
-test('§7.3 digits scope by position on the current page; a digit with no column does nothing; 0 = 全部; ⌥← / ⌥→ page the band',async({page})=>{
+test('§7.3 / D612 digits scope by place in the whole order (any page); a digit with no subscription does nothing; 0 = 全部; ⌥← / ⌥→ page the band',async({page})=>{
  const {send,receive}=await open(page,{data:many(7),locale:'en'});
  const asked=()=>page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='scopeSelect').map(m=>m.key));
  await page.keyboard.press('Alt+ArrowRight');
- await expect(page.locator('.eng-pgn')).toHaveText('2/2');
- await page.keyboard.press('1');
- expect((await asked()).at(-1)).toBe(ref(5));// position 1 of page 2 is the sixth subscription
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
+ await page.keyboard.press('Alt+6');
+ expect((await asked()).at(-1)).toBe(ref(5));// the key's corner number is its place in the whole order: 6 is the first column of page 2
+ await page.keyboard.press('Alt+1');
+ expect((await asked()).at(-1)).toBe(ref(0));// and 1 reaches a subscription on the other page
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
+ await page.keyboard.press('Alt+ArrowRight');
  const before=(await asked()).length;
- await page.keyboard.press('6');
- expect((await asked()).length,'en page 2 has two columns: key 6 has no target').toBe(before);
+ await page.keyboard.press('Alt+9');
+ expect((await asked()).length,'seven subscriptions: key 9 has no target').toBe(before);
  await page.keyboard.press('Alt+ArrowLeft');
- await expect(page.locator('.eng-pgn')).toHaveText('1/2');
- await page.keyboard.press('0');
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
+ await page.keyboard.press('Alt+0');
  expect((await asked()).at(-1)).toBe('all');
  void send;void receive;
 });

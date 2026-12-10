@@ -98,19 +98,19 @@ const gripChange = record({ "full-day-en": [box(50, 660, 20, 40, { grip: 300 })]
 const evalPr = ({ body = "", comments = [], annotations = gripChange } = {}) => R.evaluatePr({ pr: pr(body), items: R.feed(comments, []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }],
   runs, statuses: [], verifiedEdge: () => false, conf, visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
 
-test("evaluatePr: an undeclared change fails naming scene, box and area; declaring or accepting it lets the review gate decide", () => {
-  const r = evalPr();
-  assert.equal(r.state, R.FAILURE);
-  assert.match(r.why, /^visual change outside declared areas \(no Visual-change line\): full-day-en 50,660 20x40 \(300 px\) in grip/);
-  assert.deepEqual(r.visual, { declared: [], present: false, accepted: false });
-  for (const o of [{ body: "Visual-change: grip" }, { comments: [comment(`VISUAL-ACCEPT @ ${H}`)] }]) {
-    const ok = evalPr({ ...o, comments: [...(o.comments ?? []), comment(`VERDICT: merge @ ${H} (ghglm)`)] });
-    assert.equal(ok.state, R.SUCCESS, ok.why);
-  }
-  assert.equal(evalPr({ body: "Visual-change: band" }).state, R.FAILURE);
-  assert.equal(evalPr({ comments: [comment(`VISUAL-ACCEPT @ ${OLD}`)] }).state, R.FAILURE, "an accept for an older head");
-  assert.equal(evalPr({ annotations: undefined }).state, R.FAILURE, "unreadable report");
-  assert.notEqual(evalPr({ annotations: record() }).state, R.FAILURE, "no change needs no declaration");
+// D681: the declared-area judging (judgeVisual) still names scene, box and area, now as a report on an ordinary PR; only a
+// content/skin split PR (the skin-split label) blocks, on any changed pixel.
+test("evaluatePr: an undeclared change is reported naming scene, box and area; only a skin-split PR fails on it", () => {
+  const r = evalWith(pr(""));
+  assert.equal(r.state, R.SUCCESS, "ordinary PR: report-only (D681)");
+  assert.match(r.why, /visual report-only \(D681\): visual change outside declared areas \(no Visual-change line\): full-day-en 50,660 20x40 \(300 px\) in grip/);
+  assert.deepEqual(r.visual, { declared: [], present: false, accepted: false, strict: false });
+  const strict = (o = {}) => evalWith(splitPr(), { annotations: gripChange, ...o });
+  assert.equal(strict().state, R.FAILURE);
+  assert.equal(strict({ comments: [comment(`VISUAL-ACCEPT @ ${H}`)] }).state, R.FAILURE, "accept does not apply to a split");
+  assert.equal(evalWith({ ...splitPr(), body: "Visual-change: grip" }).state, R.FAILURE, "declaration does not apply to a split");
+  assert.equal(strict({ annotations: undefined }).state, R.FAILURE, "unreadable report");
+  assert.notEqual(strict({ annotations: record() }).state, R.FAILURE, "no change passes");
 });
 
 test("evaluateGroup: the group diff may change the union of its PRs' declared areas, or anything if one accepted", () => {
@@ -122,9 +122,11 @@ test("evaluateGroup: the group diff may change the union of its PRs' declared ar
   const group = (a, b) => R.evaluateGroup({ steps: [step(1, a, BASE), step(2, b, OLD)], queueRuns, groupSha: H, visual: { run: visualRun, job: { name: "visual", conclusion: "success" }, annotations: twoAreas } });
   const decl = (...declared) => ({ declared, present: true, accepted: false });
   assert.equal(group(decl("grip"), decl("band")).state, R.SUCCESS);
-  const one = group(decl("grip"), decl());
-  assert.equal(one.state, R.FAILURE);
-  assert.match(one.why, /^group visual change outside declared areas \(grip\): full-night-en 30,300 10x10 \(50 px\) in band/);
+  assert.equal(group(decl("grip"), decl()).state, R.SUCCESS, "D681: outside the union is only reported for ordinary PRs");
+  const one = group({ ...decl("grip"), strict: true }, decl());
+  assert.equal(one.state, R.FAILURE, "a skin-split PR in the group makes any pixel change fail");
+  assert.match(one.why, /^group visual change on a content\/skin split PR \(D681\): zero pixel change required; full-day-en 50,660 20x40 \(300 px\) in grip; full-night-en 30,300 10x10 \(50 px\) in band/);
+  assert.equal(group({ ...decl("grip"), strict: true }, { ...decl("band"), accepted: true }).state, R.FAILURE, "declarations and accepts do not cover a split");
   assert.equal(group(decl("grip"), { ...decl(), accepted: true }).state, R.SUCCESS);
   assert.equal(R.evaluateGroup({ steps: [step(1, decl())], queueRuns }).state, R.SUCCESS, "no visual data: no cockpit change in the group");
 });
@@ -158,19 +160,22 @@ test("reviewer case macrevb-1320-2: at PR level the earlier-base report is judge
   const mfd = record({ "full-night-en": [box(398, 598, 4, 4, { mfd: 16 })] }).slice(1);
   const earlier = [meta({ base: A }), ...mfd], earlierZero = [meta({ base: A }), ...record().slice(1)];
   const prRuns = [runOf(".github/workflows/ci.yml"), runOf(V.VISUAL_WORKFLOW, 2)];
-  const ev = (annotations, { comments = [], body = "" } = {}) => R.evaluatePr({ pr: pr(body), items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }],
+  const ev = (annotations, { comments = [], body = "" } = {}) => R.evaluatePr({ pr: splitPr({ body }), items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }],
     runs: prRuns, statuses: [], verifiedEdge: () => false, conf, visual: { run: prRuns[1], job, annotations, expectedBase: B } });
   const undeclared = ev(earlier);
   assert.equal(undeclared.state, R.FAILURE, "judged normally: the undeclared change fails");
   assert.match(undeclared.why, /full-night-en 398,598 4x4 \(16 px\) in mfd.*report base 11111111 ≠ current base 22222222; the merge queue re-checks against the exact base/);
-  assert.equal(ev(earlier, { body: "Visual-change: mfd" }).state, R.SUCCESS, "declaration applies");
-  assert.equal(ev(earlier, { comments: [comment(`VISUAL-ACCEPT @ ${H}`)] }).state, R.SUCCESS, "accept applies");
+  assert.equal(ev(earlier, { body: "Visual-change: mfd" }).state, R.FAILURE, "D681: a declaration does not cover a content/skin split");
+  assert.equal(ev(earlier, { comments: [comment(`VISUAL-ACCEPT @ ${H}`)] }).state, R.FAILURE, "D681: neither does an accept");
+  assert.equal(R.evaluatePr({ pr: pr(""), items: R.feed([comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs: prRuns, statuses: [], verifiedEdge: () => false, conf,
+    visual: { run: prRuns[1], job, annotations: earlier, expectedBase: B } }).state, R.SUCCESS, "an ordinary PR only reports it");
   assert.match(ev(earlierZero).why, /report base 11111111 ≠ current base 22222222/, "zero change passes at PR level, with the note");
   // the same earlier-base report in the merge group (base_sha B) fails: the binding check before main
   const qr = (path, id) => runOf(path, id, { head_branch: `gh-readonly-queue/main/pr-7-${B}`, event: "merge_group", pull_requests: [] });
   const queueRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 1)), vrun = queueRuns.find((r) => r.path === V.VISUAL_WORKFLOW);
-  const step = { pr: 7, mergeProof: { ok: true }, prResult: { state: R.SUCCESS, why: "ok", hostedExempt: true, visual: { declared: [], present: false, accepted: true } } };
+  const step = { pr: 7, mergeProof: { ok: true }, prResult: { state: R.SUCCESS, why: "ok", hostedExempt: true, visual: { declared: [], present: false, accepted: true, strict: true } } };
   const g = R.evaluateGroup({ steps: [step], queueRuns, groupSha: H, visual: { run: vrun, job, annotations: earlierZero } });
+  assert.equal(R.evaluateGroup({ steps: [{ ...step, prResult: { ...step.prResult, visual: { ...step.prResult.visual, strict: false } } }], queueRuns, groupSha: H, visual: { run: vrun, job, annotations: earlierZero } }).state, R.SUCCESS, "ordinary PR: report-only");
   assert.equal(g.state, R.FAILURE, "even zero change and an accept do not bind another base in the group");
   assert.match(g.why, /^group visual report is for another comparison \(report base 11111111 head aaaaaaaa; expected base 22222222 head aaaaaaaa\)/);
 });
@@ -211,20 +216,28 @@ function scopeScript() {
 }
 
 test("queue-scope: the visual path list is the gate's; the visual job runs on the group's own watched changes", () => {
+  // WP3.1: the visual job's own scope list (VISUAL_PATHS) mirrors the gate's; QUEUE_PATHS (the other checks) may add the shared
+  // scripts they import, so it must cover every visual path too.
+  const visualPaths = /VISUAL_PATHS: (.*)$/m.exec(workflow)[1];
+  assert.equal(visualPaths, V.VISUAL_PATHS, "VISUAL_PATHS mirrors u11-cockpit.yml's visual scope");
   const queuePaths = /QUEUE_PATHS: (.*)$/m.exec(workflow)[1];
-  assert.equal(queuePaths, V.VISUAL_PATHS, "VISUAL_PATHS mirrors u11-cockpit.yml QUEUE_PATHS");
+  for (const part of V.VISUAL_PATHS.slice(2, -1).split("|")) assert.ok(queuePaths.includes(part), part + " is in QUEUE_PATHS too");
   const visualJob = workflow.slice(workflow.indexOf("\n  visual:\n"));
-  assert.match(visualJob, /if: \$\{\{ !cancelled\(\) && \(github\.event_name != 'merge_group' \|\| needs\.queue-scope\.outputs\.visual == 'true'\) \}\}/);
+  assert.match(visualJob, /if: \$\{\{ !cancelled\(\) && needs\.queue-scope\.outputs\.visual == 'true' \}\}/);
   assert.doesNotMatch(visualJob.split("\n").slice(0, 6).join("\n"), /outputs\.run/, "the visual job never follows the tree-equal reuse");
 });
 
 test("queue-scope replay: tree-equal group whose head reverts a cockpit change main made since -> visual runs, checks reuse", () => {
   const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
   const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
+  // Astra r1 finding 4 on #1516: the scope step reuses only with a green pull_request result at the head; this stand-in for gh
+  // answers that it has one (queue-parity.test.mjs covers the cases without it).
+  const bin = mkdtempSync(join(tmpdir(), "gh-green-"));
+  writeFileSync(join(bin, "gh"), '#!/usr/bin/env bash\ncase "$*" in *"/jobs?"*) echo success ;; *) echo 5 ;; esac\n', { mode: 0o755 });
   const scope = (base) => {
     const out = join(dir, ".out");
     writeFileSync(out, "");
-    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, QUEUE_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, PATH: bin + ":" + process.env.PATH, GITHUB_REPOSITORY: "modelplan/modelplan", WORKFLOW_PATH: ".github/workflows/u11-cockpit.yml", BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
   };
   try {
@@ -239,7 +252,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
     g("commit", "-qam", "H: PR reverts the grip"); const H = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", H);
     assert.equal(g("rev-parse", "HEAD^{tree}"), g("rev-parse", `${H}^{tree}`), "tree-equal group");
-    assert.deepEqual(scope(B), { visual: "true", run: "false" }, "other checks reuse the head; the visual job runs against B");
+    assert.deepEqual(scope(B), { visual: "true", run: "false", reuse: "true" }, "other checks reuse the head (linux-ok verifies it); the visual job runs against B");
     // a group whose head changes no watched path against its base skips the visual job
     g("checkout", "-q", "--detach", B); writeFileSync(join(dir, "README.md"), "b\n"); g("commit", "-qam", "docs"); const D = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", D);
@@ -253,7 +266,7 @@ test("gate replay: a group that changes cockpit paths since its base needs a rep
   const queueRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 1)), vrun = queueRuns.find((r) => r.path === V.VISUAL_WORKFLOW);
   // the PR passed at PR level on its stale base A (zero change, base note)
   const prRuns = [runOf(".github/workflows/ci.yml"), runOf(V.VISUAL_WORKFLOW, 2)];
-  const prRes = R.evaluatePr({ pr: pr(""), items: R.feed([comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/web/cockpit.css" }],
+  const prRes = R.evaluatePr({ pr: splitPr(), items: R.feed([comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/web/cockpit.css" }],
     runs: prRuns, statuses: [], verifiedEdge: () => false, conf, visual: { run: prRuns[1], job, annotations: [meta({ base: A }), ...record().slice(1)], expectedBase: B } });
   assert.equal(prRes.state, R.SUCCESS, prRes.why);
   const step = { pr: 7, mergeProof: { ok: true }, prResult: prRes };
@@ -267,7 +280,7 @@ test("gate replay: a group that changes cockpit paths since its base needs a rep
   assert.equal(group({ run: vrun, job: { name: "visual", conclusion: "skipped" } }, false).state, R.SUCCESS, "no watched change since the base: nothing to compare");
   const pixels = [meta({ base: B }), ...record({ "full-day-en": [box(50, 660, 20, 40, { grip: 300 })] }).slice(1)];
   const ran = group({ run: vrun, job, annotations: pixels });
-  assert.equal(ran.state, R.FAILURE, "the job ran against B: the reverted grip shows and is undeclared");
+  assert.equal(ran.state, R.FAILURE, "the job ran against B: the reverted grip shows and a split allows no pixel change");
   assert.match(ran.why, /full-day-en 50,660 20x40 \(300 px\) in grip/);
   assert.equal(group({ run: vrun, job, annotations: [meta({ base: A }), ...pixels.slice(1)] }).state, R.FAILURE, "a report for A never binds the group");
   assert.ok(V.visualPathsChanged(["desktop/cockpit/web/cockpit.css"]) && !V.visualPathsChanged(["README.md"]) && V.visualPathsChanged(null));
@@ -301,7 +314,7 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
   const qr = (path, id, head_sha, base) => runOf(path, id, { head_sha, head_branch: `gh-readonly-queue/main/pr-${id}-${base}`, event: "merge_group", pull_requests: [] });
   const headRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 1, H, M)), memberRuns = R.QUEUE_WORKFLOWS.map((p, i) => qr(p, i + 101, M, BASE));
   const vrun = (rs) => rs.find((r) => r.path === V.VISUAL_WORKFLOW);
-  const decl = (...declared) => ({ declared, present: true, accepted: false });
+  const decl = (...declared) => ({ declared, present: true, accepted: false, strict: true });   // D681: split PRs, the only ones that block
   const step = (pr, visual, sha) => ({ pr, sha, prResult: { state: R.SUCCESS, why: "ok", hostedExempt: true, visual }, mergeProof: { ok: true } });
   const mfd = record({ "full-night-en": [box(398, 598, 4, 4, { mfd: 16 })] }).slice(1);
   const memberReport = (over = {}) => [meta({ base: BASE, subject: M, head: M, ...over }), ...mfd];
@@ -311,23 +324,24 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
     visual: { run: vrun(headRuns), job, annotations: headZero }, visualRequired: true, members });
   // The reviewer's replay: the earlier commit alone fails, the head alone passes.
   const alone = R.evaluateGroup({ steps: [step(1, decl(), M)], queueRuns: memberRuns, groupSha: M, visual: member().visual, visualRequired: true });
-  assert.equal(alone.state, R.FAILURE); assert.match(alone.why, /^group visual change outside declared areas/);
+  assert.equal(alone.state, R.FAILURE); assert.match(alone.why, /^group visual change on a content\/skin split PR \(D681\)/);
   assert.equal(group([]).state, R.SUCCESS, "head evidence only: the hole");
   const blocked = group([member()]);
   assert.equal(blocked.state, R.FAILURE, "the earlier entry's undeclared change blocks the head");
-  assert.match(blocked.why, /^group member #1 visual change outside declared areas \(none\): full-night-en 398,598 4x4 \(16 px\) in mfd/);
-  assert.equal(group([member()], decl("mfd")).state, R.SUCCESS, "the entry declared it: its green report lets the group pass");
+  assert.match(blocked.why, /^group member #1 visual change on a content\/skin split PR \(D681\): zero pixel change required; full-night-en 398,598 4x4 \(16 px\) in mfd/);
+  assert.equal(group([member()], decl("mfd")).state, R.FAILURE, "a split's own declaration does not cover its change");
   assert.equal(group([member()], decl(), { ...decl(), accepted: true }).state, R.FAILURE, "a later PR's accept does not cover an earlier entry's comparison");
-  assert.equal(group([member()], decl(), decl("mfd")).state, R.FAILURE, "a later PR's declaration does not cover it either");
+  const plain = { declared: [], present: true, accepted: false };
+  assert.equal(group([member()], plain, plain).state, R.SUCCESS, "D681: no split in the group, so the earlier entry's change is only reported");
   // The entry's report counts only for its own base and commit.
   for (const [why, over] of [["the head's base", { base: M }], ["another commit", { head: H }]]) {
     const r = group([member({ visual: { run: vrun(memberRuns), job, annotations: memberReport(over) } })], decl("mfd"));
     assert.equal(r.state, R.FAILURE, why); assert.match(r.why, /^group member #1 visual report is for another comparison/, why);
   }
   // A watched change since its base needs a report; none is a failure, not a pass.
-  const noRun = group([member({ visual: { run: null } })], decl("mfd"));
+  const noRun = group([member({ visual: { run: null } })], decl());
   assert.equal(noRun.state, R.FAILURE); assert.match(noRun.why, /^group member #1 changes cockpit paths since its base but has no U11 cockpit run/);
-  assert.equal(group([member({ visual: { run: null }, visualRequired: false })]).state, R.SUCCESS, "no watched change in the entry: nothing to compare");
+  assert.equal(group([member({ visual: { run: null }, visualRequired: false })], decl(), decl()).state, R.SUCCESS, "no watched change in the entry: nothing to compare");
   // The entry's visual failure outranks a head still running.
   assert.equal(R.evaluateGroup({ steps: [step(1, decl(), M), step(2, decl(), H)], queueRuns: headRuns.slice(1), groupSha: H, members: [member()] }).state, R.FAILURE);
 });
@@ -338,4 +352,70 @@ test("evaluate.mjs reads every earlier entry's own visual report and base (macre
   assert.match(src, /return \{ \.\.\.own, \.\.\.\(await readQueueVisual\(sha, own\.queueRuns\)\) \};/);
   assert.match(src, /visual, visualRequired \} = await queueEvidence\(groupSha, reads\)/);
   assert.match(src, /\.\.\.\(await queueEvidence\(s\.sha, reads\)\)/);
+});
+
+
+// ---- D681 (owner 2026-12-10, D674/D670): the rocket scenes report only; a content/skin split PR must show zero pixels ----
+const splitPr = (over = {}) => ({ ...pr(""), labels: [{ name: V.SPLIT_LABEL }], ...over });
+const evalWith = (prObj, { annotations = gripChange, comments = [] } = {}) => R.evaluatePr({ pr: prObj, items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []),
+  files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
+  visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
+
+test("D681 skinSplit: the label or a content/skin split title marks the PR, nothing else does", () => {
+  assert.equal(V.skinSplit({ labels: [{ name: "skin-split" }] }), true);
+  assert.equal(V.skinSplit({ labels: ["skin-split"] }), true);
+  assert.equal(V.skinSplit({ title: "Content/skin split: move the rocket views into skins/rocket", labels: [] }), true);
+  assert.equal(V.skinSplit({ title: "Skin-split step 5: WindowHost", labels: [] }), true);
+  assert.equal(V.skinSplit({ title: "Fix the skin color of the tape", labels: [{ name: "priority:P1" }] }), false);
+  assert.equal(V.skinSplit({}), false);
+  assert.equal(V.skinSplit(null), false);
+});
+
+test("D681 judgeVisual strict: any changed pixel fails, declaration and VISUAL-ACCEPT do not apply", () => {
+  const rec = V.parseVisualRecord(gripChange);
+  for (const o of [{}, { declared: ["grip"], present: true }, { accepted: true }, { declared: ["grip"], present: true, accepted: true }]) {
+    const r = V.judgeVisual(rec, { ...o, strict: true });
+    assert.equal(r.state, "failure", JSON.stringify(o));
+    assert.match(r.why, /^visual change on a content\/skin split PR \(D681\): zero pixel change required; full-day-en 50,660 20x40 \(300 px\) in grip/);
+  }
+  assert.equal(V.judgeVisual(V.parseVisualRecord(record()), { strict: true }).state, "success", "zero change passes");
+});
+
+test("D681 evaluatePr: a rocket scene change on an ordinary PR is reported, never blocks", () => {
+  const r = evalWith(pr(""));
+  assert.equal(r.state, R.SUCCESS, r.why);
+  assert.match(r.why, /visual report-only \(D681\): visual change outside declared areas/);
+  assert.equal(evalWith(pr(""), { annotations: undefined }).state, R.SUCCESS, "an unreadable report is reported too");
+  assert.equal(evalWith(pr(""), { annotations: record() }).state, R.SUCCESS);
+});
+
+test("D681 evaluatePr: a content/skin split PR needs zero pixel change; its Visual-change line and VISUAL-ACCEPT do not help", () => {
+  for (const prObj of [splitPr(), { ...pr(""), title: "Content/skin split: deck-model" }]) {
+    const r = evalWith(prObj);
+    assert.equal(r.state, R.FAILURE);
+    assert.match(r.why, /^visual change on a content\/skin split PR \(D681\): zero pixel change required; full-day-en 50,660 20x40 \(300 px\) in grip/);
+    assert.equal(evalWith({ ...prObj, body: "Visual-change: grip" }).state, R.FAILURE);
+    assert.equal(evalWith(prObj, { comments: [comment(`VISUAL-ACCEPT @ ${H}`)] }).state, R.FAILURE);
+    assert.equal(evalWith(prObj, { annotations: undefined }).state, R.FAILURE, "unreadable report: a split PR has no proof");
+    assert.notEqual(evalWith(prObj, { annotations: record() }).state, R.FAILURE, "the pure-refactor proof: zero change");
+    assert.equal(R.evaluatePr({ ...{ pr: prObj, items: R.feed([], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
+      visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations: gripChange, expectedBase: BASE } } }).visual.strict, true, "the merge group learns the PR is a split");
+  }
+});
+
+test("D681 evaluateGroup: report-only for ordinary PRs, zero pixels when one PR of the group is a split", () => {
+  const qrun = (path, id = 1) => runOf(path, id, { head_branch: `gh-readonly-queue/main/pr-7-${BASE}`, event: "merge_group", pull_requests: [] });
+  const queueRuns = R.QUEUE_WORKFLOWS.map((p, i) => qrun(p, i + 1));
+  const visualRun = queueRuns.find((r) => r.path === V.VISUAL_WORKFLOW);
+  const step = (n, visual) => ({ pr: n, prResult: { state: R.SUCCESS, why: "ok", hostedExempt: true, visual }, mergeProof: { ok: true } });
+  const decl = (over = {}) => ({ declared: [], present: false, accepted: false, ...over });
+  const group = (steps, annotations, extra = {}) => R.evaluateGroup({ steps, queueRuns, groupSha: H, visual: { run: visualRun, job: { name: "visual", conclusion: "success" }, annotations, ...extra } });
+  assert.equal(group([step(1, decl())], gripChange).state, R.SUCCESS, "ordinary: undeclared change is only reported");
+  assert.equal(group([step(1, decl())], [meta({ base: OLD }), ...gripChange.slice(1)]).state, R.SUCCESS, "ordinary: another base is only reported");
+  assert.equal(group([step(1, decl())], undefined).state, R.SUCCESS, "ordinary: an unreadable report is only reported");
+  const split = group([step(1, decl()), step(2, decl({ strict: true, declared: ["grip"], present: true, accepted: true }))], gripChange);
+  assert.equal(split.state, R.FAILURE);
+  assert.match(split.why, /^group visual change on a content\/skin split PR \(D681\)/);
+  assert.equal(group([step(1, decl({ strict: true }))], record()).state, R.SUCCESS, "split with zero change");
+  assert.equal(group([step(1, decl({ strict: true }))], [meta({ base: OLD }), ...record().slice(1)]).state, R.FAILURE, "split: a report for another comparison never binds");
 });

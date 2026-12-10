@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: c3bc17790f891cc5829dd4693cb51ca00c3a4e4920cec1fded570e78d2ff26b5
+// Schema SHA-256: 83e7d18105b2f005e16da3d2fa49dba7c4f7b613da62cc9a9195a99792fa6379
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -9,12 +9,14 @@ export type WireAccount = {
   readonly "beta": boolean;
   readonly "credits": WireCredits | null;
   readonly "freshUntil": string | null;
+  readonly "kind"?: "subscription" | "api";
   readonly "lastFailure": WireFailure | null;
   readonly "observedAt": string | null;
   readonly "plan": WirePlan;
   readonly "refreshNotBefore"?: string | null | null;
   readonly "resetCards"?: WireResetCards;
   readonly "route": "saved_login_api" | "runtime_rpc" | "local_log" | "api_key_api" | "local_sqlite" | "status_line" | "browser_session" | "manual" | "unknown";
+  readonly "sourceDetail"?: "cli";
   readonly "subscriptionRef": string | null;
   readonly "today"?: WireAccountToday;
   readonly "valueState": "current" | "retained" | "none";
@@ -465,6 +467,8 @@ export type WireCockpitUsageWindow = {
 
 export type WireCredits = {
   readonly "balance": number | null;
+  readonly "baseline"?: number;
+  readonly "baselineSince"?: string;
   readonly "currency"?: string;
   readonly "unit": string;
 };
@@ -522,7 +526,7 @@ export type WireProposedResetSchedule = {
 };
 
 export type WireProposedResetSource = {
-  readonly "kind": "publication";
+  readonly "kind": "publication" | "aihot-fallback";
   readonly "links"?: ReadonlyArray<WireProposedResetLink>;
   readonly "publicationId": string;
   readonly "url"?: string;
@@ -668,6 +672,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "kind": {
+        "enum": [
+          "subscription",
+          "api"
+        ],
+        "type": "string"
+      },
       "lastFailure": {
         "anyOf": [
           {
@@ -724,6 +735,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "browser_session",
           "manual",
           "unknown"
+        ],
+        "type": "string"
+      },
+      "sourceDetail": {
+        "enum": [
+          "cli"
         ],
         "type": "string"
       },
@@ -3070,6 +3087,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "baseline": {
+        "minimum": 0,
+        "type": "number"
+      },
+      "baselineSince": {
+        "format": "date-time",
+        "type": "string"
+      },
       "currency": {
         "pattern": "^[A-Z]{3}$",
         "type": "string"
@@ -3404,7 +3429,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "properties": {
       "kind": {
         "enum": [
-          "publication"
+          "publication",
+          "aihot-fallback"
         ],
         "type": "string"
       },

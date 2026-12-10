@@ -229,6 +229,9 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 		seenActivity[v.SessionRef] = true
 	}
+	if safeSourceDetail(a.SourceDetail) != a.SourceDetail {
+		return fail("account source detail")
+	}
 	if a.Route == "" || safeRoute(a.Route) != a.Route {
 		return fail("account route")
 	}

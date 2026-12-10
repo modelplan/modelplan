@@ -114,18 +114,40 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	expose := len(sourceEnabled) > 0 && sourceEnabled[0]
 	members := len(sourceEnabled) > 1 && sourceEnabled[1]
 	today := len(sourceEnabled) > 3 && sourceEnabled[3]
-	result := project(value, expose, members, today)
+	api := len(sourceEnabled) > 6 && sourceEnabled[6] // after the fallback flag (D544 follows resetEventFallbackV1)
+	result := project(value, expose, members, today, api)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
 	}
 	if enabled {
 		if events != nil {
-			projected := ProjectResetEventLinks(*events, len(sourceEnabled) > 2 && sourceEnabled[2])
+			// A negotiated client always gets an array: an empty list is [], never null
+			// (the schema and the Swift decoder reject null; macrev2-1484-2).
+			base := *events
+			if base == nil {
+				base = []rows.ResetEvent{}
+			}
+			projected := ProjectResetEventLinks(base, len(sourceEnabled) > 2 && sourceEnabled[2])
+			if !(len(sourceEnabled) > 5 && sourceEnabled[5]) {
+				projected = WithoutFallbackEvents(projected)
+			}
 			result.ResetEvents = &projected
 		}
 	}
 	return result
+}
+
+// WithoutFallbackEvents drops AIhot-reported events for a client that did not declare
+// resetEventFallbackV1; they are never sent as publication events.
+func WithoutFallbackEvents(events []rows.ResetEvent) []rows.ResetEvent {
+	out := make([]rows.ResetEvent, 0, len(events))
+	for _, e := range events {
+		if e.Source.Kind != "aihot-fallback" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // ProjectResetEventLinks removes the additive link field for older clients
@@ -141,11 +163,14 @@ func ProjectResetEventLinks(events []rows.ResetEvent, enabled bool) []rows.Reset
 	return out
 }
 
-func Project(value rows.Projection) RowsProjection { return project(value, false, false, false) }
+func Project(value rows.Projection) RowsProjection { return project(value, false, false, false, false) }
 
-func project(value rows.Projection, expose, members, today bool) RowsProjection {
+// project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
+// account loses its kind and baseline, so an older app (whose decoders refuse unknown keys) reads it as
+// the plain balance-only account it showed before.
+func project(value rows.Projection, expose, members, today, api bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today {
+	if expose && members && today && api {
 		return result
 	}
 	for i := range result.Rows {
@@ -157,6 +182,14 @@ func project(value rows.Projection, expose, members, today bool) RowsProjection 
 			account := &result.Rows[i].Accounts[j]
 			if !today {
 				account.Today = nil
+			}
+			if !api {
+				account.Kind = ""
+				if account.Credits != nil && (account.Credits.Baseline != nil || account.Credits.BaselineSince != nil) {
+					credits := *account.Credits
+					credits.Baseline, credits.BaselineSince = nil, nil
+					account.Credits = &credits
+				}
 			}
 			if !members {
 				account.RefreshNotBefore = nil

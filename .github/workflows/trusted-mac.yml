@@ -147,13 +147,12 @@ jobs:
         echo "GUI test selection: $scope" | tee -a "$GITHUB_STEP_SUMMARY"
     - name: App integration tests, GUI leg (window-server classes; the rest run in native-headless)
       shell: bash
-      # Measured 2026-12-04 over the last 386 desktop runs: native-owner-gui GUI leg 2.5 to 4.9 min (47 green), the full
-      # `native` GUI leg up to 14.5 min (39 green), native-hosted-gui never green (every real attempt hung 15 to 66 min).
-      # Budget = max(15, 3 x the longest green run): 15 min for the split legs, 45 min for the full `native` share. The
-      # run's own deadline below fires first (90 s earlier) so the log and artifact steps (`!cancelled()`) still run.
-      timeout-minutes: ${{ inputs.task == 'native' && 45 || 15 }}
+      # The owner GUI suite can spend 3 minutes building and 10 minutes running tests on a fresh Mac.
+      # Allow 30 minutes for that leg, 45 for full native, and 15 for hosted GUI. Keep a 90-second
+      # gap between the watchdog and the Actions cutoff so timeout evidence can still be uploaded.
+      timeout-minutes: ${{ inputs.task == 'native' && 45 || inputs.task == 'native-owner-gui' && 30 || 15 }}
       env:
-        GUI_STEP_BUDGET_S: ${{ inputs.task == 'native' && 2700 || 900 }}
+        GUI_STEP_BUDGET_S: ${{ inputs.task == 'native' && 2700 || inputs.task == 'native-owner-gui' && 1800 || 900 }}
       run: |
         if [ "$LEG" = hosted-gui ]; then
           # todo hosted-gui-hang: 0 of 386 hosted GUI legs ever passed (silent hang after DiagnosticsBundleTests), and the

@@ -142,7 +142,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	}
 	if view.ResetEvents != nil {
 		result.Sources = append(result.Sources, "reset-events")
-		result.ResetEvents = append(result.ResetEvents, wire.ProjectResetEventLinks(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx))...)
+		result.ResetEvents = append(result.ResetEvents, wire.WithoutFallbackEvents(wire.ProjectResetEventLinks(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx)))...)
 		sort.Slice(result.ResetEvents, func(i, j int) bool { return result.ResetEvents[i].ID < result.ResetEvents[j].ID })
 		if len(result.ResetEvents) > 64 {
 			result.ResetEvents = result.ResetEvents[:64]
@@ -286,7 +286,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
 		var pricer speed.Pricer
 		if publishesPrices(view.PublicModels) {
-			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers)
+			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 		}
 		enrichRecentSessions(result.RecentSessions, perf, pricer)
 	}

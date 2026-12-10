@@ -358,7 +358,39 @@ func Captures(root string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// D544: the same DeepSeek API account as a client that declared apiAccountsV1 reads it, and as an
+	// older app reads it (no kind, no baseline: the balance-only account it already showed).
+	if files["rows-api-account.json"], err = apiAccountCapture(true); err != nil {
+		return nil, err
+	}
+	if files["rows-api-account-legacy.json"], err = apiAccountCapture(false); err != nil {
+		return nil, err
+	}
 	return files, nil
+}
+
+// apiAccountCapture is a DeepSeek API account built and validated by the real projector (D544): a
+// CNY 36.00 balance watched up to 60.00 since its last top-up. The reader input also carries a stray
+// window, which the projector must drop: an API account never has a quota window or a reset.
+func apiAccountCapture(negotiated bool) ([]byte, error) {
+	now := time.Date(2026, 12, 3, 5, 20, 0, 0, time.UTC)
+	observed, fresh, since, resets := now.Add(-time.Minute), now.Add(time.Hour), time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC), now.Add(2*time.Hour)
+	balance, peak, remaining := 36.0, 60.0, 60.0
+	input := rows.Input{Now: now, ConsentGeneration: 7,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "deepseek", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "deepseek", State: rows.ConsentAllowed, Generation: 7}},
+		Profiles:  []rows.ProfileState{{ToolID: "deepseek", ProfileKey: "deepseek", LatestAttempt: rows.AttemptResultSucceeded, ObservedAt: &observed, WithinFreshness: true, FreshUntil: &fresh}},
+		Accounts: []rows.AccountInput{{ToolID: "deepseek", ProfileKey: "deepseek", Source: "native:deepseek", Route: rows.RouteAPIKeyAPI,
+			Credits: &rows.CreditsInput{Balance: &balance, Unit: "money", Currency: "CNY", Peak: &peak, PeakSince: &since},
+			Windows: []rows.WindowInput{{Kind: "monthly", RemainingPercent: &remaining, ObservedAt: &observed, ResetsAt: &resets}}}},
+	}
+	projection := rows.Build(input)
+	if err := rows.Validate(input, projection); err != nil {
+		return nil, err
+	}
+	message := wire.Success[wire.RowsSnapshot]{JSONRPC: wire.JSONRPC, ID: json.RawMessage(`44`), Result: wire.Envelope[wire.RowsSnapshot]{SessionID: "s-api", StoreEpoch: "e-api", ConsentGeneration: 7, Scopes: []string{"deepseek.account_usage.api_key"}, Data: wire.RowsSnapshot{Sequence: 1, Projection: wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, negotiated)}}}
+	b, err := json.MarshalIndent(message, "", "  ")
+	return append(b, '\n'), err
 }
 
 // retiredAccountCapture is built and validated by the real projector. Retirement

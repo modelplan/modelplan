@@ -29,7 +29,7 @@ test('CKP-FAD-50 D464 a used model: name, tokens large, share bar, "≈$64 17%",
 test('CKP-FAD-50/51 current = ★ shows only "★Med"; no public price puts tokens in the large slot and the bar by tokens',()=>{
  setLanguage('en');
  const follows=channel(fader({current:'Med',use:{tokens:480e6,share:.81,cost:310}}));
- assert.deepEqual(follows.card.eff,{cur:'',rec:'Med',note:''});
+ assert.deepEqual(follows.card.eff,{cur:'',rec:'Med',kind:'now',tag:'Now',note:''});
  const unpriced=channel(fader({use:{tokens:96e6,share:.02}}));
  assert.equal(unpriced.card.big,'96M');assert.equal(unpriced.card.bigKind,'tokens');assert.equal(unpriced.card.bar,.02);
 });
@@ -41,9 +41,9 @@ test('CKP-FAD-51 unused, no usage record, effort unreported',()=>{
  const norecord=channel(fader({recorded:true,live:false,current:null}));
  assert.equal(norecord.card.state,'norecord');assert.equal(norecord.card.big,'还没有用量');
  const unreported=channel(fader({current:null,use:{tokens:5e6,share:.4}}));
- assert.equal(unreported.card.eff.note,'档位未报告');
+ assert.deepEqual(cardText(unreported.card).slice(-1),['未报 ★Med']); // D667: the full tag is 11 cells in a 9-cell slot
  setLanguage('en');
- assert.equal(channel(fader({current:null,use:{tokens:5e6,share:.4}})).card.eff.note,'Effort ?');
+ assert.deepEqual(cardText(channel(fader({current:null,use:{tokens:5e6,share:.4}})).card).slice(-1),['n/a ★Med']);
 });
 
 test('CKP-FAD-52 a trial reads "试 XHigh / 当前 High" with no multiple; every card line is at most 9 characters',()=>{

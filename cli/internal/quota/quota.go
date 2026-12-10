@@ -57,6 +57,9 @@ func (w *Window) evalRequests(now time.Time) {
 
 type Window struct {
 	Origin string `json:"-"`
+	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
+	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
+	savedLogin bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -188,6 +191,24 @@ type Credits struct {
 	Unit       string    `json:"unit,omitempty"`     // money | credits; absent for legacy readings
 	ObservedAt time.Time `json:"observedAt"`
 	AgeMinutes *int      `json:"ageMinutes,omitempty"`
+	// DeepSeek (D543; the fields follow the reply that deepseek.go reads): the prepaid balance is money and nothing else.
+	// Granted and ToppedUp split Balance; Peak is the highest balance seen since it last rose (the ring's
+	// "since top-up" basis, never a guess), PeakSince when that was seen; Exhausted is the vendor's own
+	// is_available=false; Wallets lists every currency the account holds (Balance is the chosen one).
+	Granted   *float64   `json:"grantedBalance,omitempty"`
+	ToppedUp  *float64   `json:"toppedUpBalance,omitempty"`
+	Peak      *float64   `json:"peakBalance,omitempty"`
+	PeakSince *time.Time `json:"peakSince,omitempty"`
+	Exhausted bool       `json:"exhausted,omitempty"`
+	Wallets   []Wallet   `json:"wallets,omitempty"`
+}
+
+// Wallet is one currency's money in a multi-currency prepaid account.
+type Wallet struct {
+	Currency string   `json:"currency"`
+	Balance  float64  `json:"balance"`
+	Granted  *float64 `json:"grantedBalance,omitempty"`
+	ToppedUp *float64 `json:"toppedUpBalance,omitempty"`
 }
 
 // CreditsFresh: a balance read this recently is quoted without its age.
@@ -234,6 +255,8 @@ type Account struct {
 	Stale          bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
 	retained bool
+	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
+	sourceDetail string
 	Harness  *Harness `json:"harness,omitempty"`
 	Windows  []Window `json:"windows"`
 	Cards    []Card   `json:"cards,omitempty"`
@@ -629,6 +652,25 @@ const (
 // withHistory is w, which replaces older, keeping older's readings (and older itself) as samples.
 // Without a reset time, the later of the two inferred cycle starts holds: a merge never brings
 // back readings from before a drop either side has seen.
+// Provenance names the reading behind a window for the derived quota-history ledgers, which keep
+// it per cycle so a scoped Forget can find what that scope produced (AUD-01).
+func (w Window) Provenance() string {
+	switch {
+	case w.savedLogin:
+		return ProvenanceSavedLogin
+	case w.Origin == "runtime" || w.Origin == "local_history":
+		return w.Origin
+	}
+	return ProvenanceOther
+}
+
+const (
+	ProvenanceSavedLogin = "saved_login"
+	ProvenanceOther      = "other"
+	// ProvenanceUnknown marks a cycle that was begun before the ledgers tracked provenance.
+	ProvenanceUnknown = "unknown"
+)
+
 func withHistory(w, older Window) Window { return mergeHistory(w, older, true) }
 
 // mergeHistory is withHistory; spaced false keeps every reading of the cycle unthinned, for a

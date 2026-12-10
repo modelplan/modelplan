@@ -78,17 +78,17 @@ test('CKP-SHELL-50 G3-175 the number keys select: 0 is All, 1..n the nth subscri
  await open(page);
  const n=await page.locator('.eng-keys .ek[data-sub]').count();
  for(let i=1;i<=Math.min(n,4);i++){
-  await page.keyboard.press(String(i));
+  await page.keyboard.press('Alt+'+i);
   const s=await lit(page);expect(s.subs,`key ${i}`).toEqual([await sub(page,i-1).getAttribute('data-sub')]);expect(total(s)).toBe(1);
  }
  await plugin(page,'resources').click();
- await page.keyboard.press('2');
+ await page.keyboard.press('Alt+2');
  await expect(page.locator('.pl-screen')).toHaveCount(0);
  expect(await lit(page),'a number key closes the plugin screen and selects that subscription').toEqual({subs:[await sub(page,1).getAttribute('data-sub')],all:0,plugins:[]});
- await page.keyboard.press('0');expect(await lit(page)).toEqual({subs:[],all:1,plugins:[]});
+ await page.keyboard.press('Alt+0');expect(await lit(page)).toEqual({subs:[],all:1,plugins:[]});
  // A number key is a select, not a toggle: pressing the selected one again keeps it.
- await page.keyboard.press('1');const sent=(await actions(page,'scopeSelect')).length;
- await page.keyboard.press('1');expect((await lit(page)).subs).toHaveLength(1);
+ await page.keyboard.press('Alt+1');const sent=(await actions(page,'scopeSelect')).length;
+ await page.keyboard.press('Alt+1');expect((await lit(page)).subs).toHaveLength(1);
  expect((await actions(page,'scopeSelect')).slice(sent).every(k=>k!=='all')).toBe(true);
 });
 
@@ -96,7 +96,7 @@ test('CKP-SHELL-50 the number keys and T are ignored with a modifier, and while 
  await open(page);
  const sentBefore=async()=>(await actions(page,'scopeSelect')).length+(await actions(page,'rangeSelect')).length;
  const base=await sentBefore();
- for(const combo of ['Control+1','Meta+1','Alt+1','Shift+1','Control+t','Meta+t'])await page.keyboard.press(combo);
+ for(const combo of ['Control+1','Meta+1','Shift+1','Control+t','Meta+t','Control+Alt+1','Meta+Alt+1'])await page.keyboard.press(combo);// D667: ⌥ alone + a digit is the subscription shortcut
  expect(await sentBefore(),'modified keys select nothing').toBe(base);
  await page.evaluate(()=>{const i=document.createElement('input');i.id='typing';document.querySelector('#cockpit').append(i);i.focus();});
  await page.keyboard.type('12t0');

@@ -58,7 +58,7 @@ test('CKP-SHELL-36 the saved widget order is the cockpit order; unnamed members 
  expect(await receive(send('appearance',{...appearance,memberOrder:reversed}))).toBe(true);
  await expect.poll(()=>memberKeys(page)).toEqual(reversed);
  // The number keys follow the shown order, not the emitted one.
- await page.keyboard.press('1');await expect.poll(()=>lit(page)).toEqual([reversed[0]]);
+ await page.keyboard.press('Alt+1');await expect.poll(()=>lit(page)).toEqual([reversed[0]]);
  // Naming only the last emitted member moves it first; the others keep their emitted order after it.
  expect(await receive(send('appearance',{...appearance,memberOrder:[emitted[2],'ffffffffffffffff']}))).toBe(true);
  await expect.poll(()=>memberKeys(page)).toEqual([emitted[2],emitted[0],emitted[1]]);
@@ -73,7 +73,7 @@ test('CKP-SHELL-36 a member hidden in Settings loses its key and column, the num
  expect(await receive(send('appearance',{...appearance,hiddenMembers:[emitted[0]]}))).toBe(true);
  await expect.poll(()=>memberKeys(page)).toEqual([emitted[1],emitted[2]]);
  await expect(columns(page)).toHaveCount(2);
- await page.keyboard.press('1');await expect.poll(()=>lit(page)).toEqual([emitted[1]]);
+ await page.keyboard.press('Alt+1');await expect.poll(()=>lit(page)).toEqual([emitted[1]]);
  // Hiding the selected member returns the cockpit to All.
  expect(await receive(send('appearance',{...appearance,hiddenMembers:[emitted[0],emitted[1]]}))).toBe(true);
  await expect(page.locator('#cockpit')).toHaveAttribute('data-scope','all');

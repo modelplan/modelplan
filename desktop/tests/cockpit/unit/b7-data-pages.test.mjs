@@ -10,6 +10,7 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {overview,heatCells,alertList} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {usageBlock,creditsBlock} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
+import {overviewBuckets,assertAscending} from '../chart-order.mjs';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
@@ -34,6 +35,21 @@ test('b7-owner-5 the Overview totals row: tokens large, ≈$ small beside it',()
  assert.ok(total&&!total.includes('≈$')&&/\d/.test(total),`headline is tokens, got ${total}`);
  assert.match(html,/<span class="ov-usd">≈\$383</);
  assert.doesNotMatch(html,/class="ov-tok"/);
+});
+
+// A05: with admitted token history and no cost section (a publication without prices) the All tab still plots its tokens;
+// the bars are the recorded daily tokens, in order, and no ≈$ is invented in the hover.
+test('A05 the All overview plots admitted token history when the cost section is absent',()=>{
+ const tail=[3000,1000,0,0,0,0,2000];
+ const d={now,accounts:[A],alerts:[],daily:[dailyOf(tail)],cost:null};
+ const html=overview.render(d,{lang:'en',days:7,stack:true,scope:null,fill:{ov:{w:260,h:110}}});
+ assert.match(html,/<b class="ov-total">6k</,'the headline still counts the tokens');
+ assert.match(html,/class="ov-chart"[^>]*data-unit="tokens"/,'the token chart is drawn');
+ assert.doesNotMatch(html,/ov-noprice/);
+ const totals=[...html.matchAll(/data-total="([^"]*)"/g)].map(m=>Number(m[1]));
+ assert.deepEqual(totals,tail,'one bucket per day, in day order, holding the recorded tokens');
+ assertAscending(overviewBuckets(html).map(b=>b.x),'A05 day buckets run oldest to newest');
+ assert.doesNotMatch(html.slice(html.indexOf('<svg')),/≈\$/,'no price, no ≈$ in the hover');
 });
 
 // ---- b7-owner-5: day bands in the dot grid ------------------------------------------------------------------------

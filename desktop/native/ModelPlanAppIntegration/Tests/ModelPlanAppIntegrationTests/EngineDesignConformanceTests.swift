@@ -20,7 +20,7 @@ import ModelPlanEngineClient
         let entry=app(store);await entry.prepare()
         addTeardownBlock { @MainActor in entry.composition.dock.close() }
         await entry.setDockShown(false,commit:{ _ in throw WriteFailed() })
-        XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Widget. Check Settings and try again.")
+        XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Gauges. Check Settings and try again.")
         let kept=await store.snapshot()
         XCTAssertTrue(kept.preferences.showDock)
         await entry.setDockShown(false)

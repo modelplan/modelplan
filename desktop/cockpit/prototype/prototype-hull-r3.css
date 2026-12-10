@@ -21,8 +21,8 @@
 
 :root[data-theme="night"] .ck-shell::before{inset:0;clip-path:inset(12px 16px 22px);border-radius:0;box-shadow:none;background:radial-gradient(120% 60% at 18% 0,var(--metal-sheen),transparent 60%),linear-gradient(180deg,var(--metal-1),var(--metal-2) 45%,var(--metal-3))}
 :root[data-theme="night"] .ck-booster{display:none}
-:root[data-theme="night"] .ck{--hull-record-span:var(--tape-h);--hull-cap-height:var(--hull-crown-height);--hull-cone-top:calc(100% - var(--console-h) - var(--tape-h) - 35.5px - var(--hull-cone-h) / 2)}
-:root[data-theme="night"] .ck.shut{--hull-cap-height:12px;--hull-record-span:calc(var(--tape-h) + (100% - 120px - var(--eng-h) - var(--console-h) - var(--tape-h)) / 3);--hull-cone-top:calc(84.5px + var(--eng-h) - var(--hull-cone-h) / 2 + (100% - 120px - var(--eng-h) - var(--console-h) - var(--tape-h)) / 3)}
+:root[data-theme="night"] .ck{--hull-tape-full:calc(var(--tape-h) + var(--console-x,0px));--hull-record-span:var(--hull-tape-full);--hull-cap-height:var(--hull-crown-height);--hull-cone-top:calc(100% - var(--console-h) - var(--tape-h) - 35.5px - var(--hull-cone-h) / 2)}
+:root[data-theme="night"] .ck.shut{--hull-cap-height:12px;--hull-record-span:calc(var(--hull-tape-full) + (100% - 120px - var(--eng-h) - var(--console-h) - var(--tape-h)) / 3);--hull-cone-top:calc(84.5px + var(--eng-h) - var(--hull-cone-h) / 2 + (100% - 120px - var(--eng-h) - var(--console-h) - var(--tape-h)) / 3)}
 
 :root[data-theme="night"] .ck-shell :is(.hull-crown,.hull-upper,.hull-cone,.hull-lower,.hull-record){display:block;position:absolute;left:-8px;width:636px;background-repeat:no-repeat;background-position:center top}
 :root[data-theme="night"] .ck-shell .hull-crown{top:0;height:var(--hull-cap-height);background-image:var(--hull-crown);background-size:636px var(--hull-crown-height)}

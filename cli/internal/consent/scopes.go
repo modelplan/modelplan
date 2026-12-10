@@ -34,6 +34,7 @@ const (
 	// after its own opt-in, used in memory for the quota request only. Never inherited from the key scope.
 	ScopeOpenCodeGoAccountUsageOpenCodeStore = "opencodego.account_usage.opencode_store"
 	ScopeMiniMaxAccountUsageAPIKey           = "minimax.account_usage.api_key"
+	ScopeDeepSeekAccountUsageAPIKey          = "deepseek.account_usage.api_key"
 	ScopeAmpLocalHistory                     = "amp.local_history"
 	ScopeDroidLocalHistory                   = "droid.local_history"
 	ScopeQwenLocalHistory                    = "qwen.local_history"

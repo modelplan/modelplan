@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "SPDX-License-Identifier": "LicenseRef-ModelPlan-Visuals-1.0",
+  "copyright": "Copyright (c) 2026 ModelPlan. All rights reserved.",
+  "trademarkNotice": "ModelPlan and Model Plan are marks of ModelPlan. No trademark rights are granted.",
+  "format": "MPPF0001",
+  "files": [
+    {
+      "file": "README.md",
+      "sha256": "f2b8785416c412a43bb9bc4eaae5cdd952ae6174f5cf5936eb6299c3b5d414af",
+      "bytes": 2762
+    },
+    {
+      "file": "porthole-fleet.bin",
+      "sha256": "310ecb5d9642c5d7480d9323cf55b2028ab8a7981db34201ba3399344fe0ddc1",
+      "bytes": 584280
+    }
+  ],
+  "vehicles": [
+    "falcon9",
+    "falconHeavy",
+    "newGlenn",
+    "vulcan",
+    "cz2f",
+    "cz5",
+    "cz3b",
+    "heavy"
+  ],
+  "atlases": {
+    "falcon9": "falcon9-256.webp",
+    "falconHeavy": "falcon-heavy-256.webp",
+    "newGlenn": "new-glenn-256.webp",
+    "vulcan": "vulcan-256.webp",
+    "cz2f": "long-march-2f-256.webp",
+    "cz5": "long-march-5-256.webp",
+    "cz3b": "long-march-3b-256.webp",
+    "heavy": "starship-256.webp"
+  },
+  "atlasBase": "field-scene/rockets/"
+}
