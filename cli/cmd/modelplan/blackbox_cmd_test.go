@@ -25,7 +25,7 @@ func TestD692_DiagnosticsBlackboxPreviewThenExport(t *testing.T) {
 	if code != 0 || !json.Valid([]byte(out)) {
 		t.Fatalf("preview: %d %q %q", code, out, stderr)
 	}
-	id := regexp.MustCompile(`--blackbox ([0-9a-f]{8})`).FindStringSubmatch(stderr)
+	id := regexp.MustCompile(`--blackbox ([0-9a-f]{16})`).FindStringSubmatch(stderr)
 	if id == nil {
 		t.Fatalf("preview did not name its id: %q", stderr)
 	}
@@ -38,7 +38,7 @@ func TestD692_DiagnosticsBlackboxPreviewThenExport(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(share), &f) != nil || f.BlackBox.PreviewID != id[1] {
 		t.Fatalf("share with preview: %d %q", code, share)
 	}
-	if code, _, _ := consentRun([]string{"diagnostics", "--share", "--blackbox", "deadbeef"}, ""); code == 0 {
+	if code, _, _ := consentRun([]string{"diagnostics", "--share", "--blackbox", "deadbeefdeadbeef"}, ""); code == 0 {
 		t.Fatal("an unknown preview was exported")
 	}
 	if code, plain, _ := consentRun([]string{"diagnostics", "--share"}, ""); code != 0 || strings.Contains(plain, "blackBox") {
