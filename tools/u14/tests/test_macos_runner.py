@@ -267,3 +267,16 @@ class MacosHarnessTests(unittest.TestCase):
         (repo/'other.txt').unlink()
         self.assertEqual(mac.restore_pruned_resolved(repo),[])
         self.assertNotEqual(g('status','--porcelain'),'')
+
+    def test_shared_dirty_check_ignores_pruned_package_resolved_for_every_caller(self):
+        import subprocess, candidate
+        repo=self.root/'repo2';repo.mkdir()
+        def g(*a):return subprocess.run(['git','-C',str(repo),*a],check=True,capture_output=True,text=True).stdout
+        g('init','-q');g('config','user.email','a@b');g('config','user.name','a')
+        (repo/'a').mkdir();(repo/'a/Package.resolved').write_text('{}');(repo/'f').write_text('x')
+        g('add','.');g('commit','-q','-m','x')
+        (repo/'a/Package.resolved').unlink()
+        self.assertEqual(candidate.dirty_paths(repo),[])
+        self.assertTrue((repo/'a/Package.resolved').is_file())
+        (repo/'f').write_text('y');(repo/'new').write_text('z')
+        self.assertEqual(sorted(line.split()[-1] for line in candidate.dirty_paths(repo)),['f','new'])
