@@ -624,3 +624,27 @@ func TestOpenCodeV2ClaudeAgentWithoutPartTable(t *testing.T) {
 		t.Fatalf("legacy database without session_part: %+v", r)
 	}
 }
+
+// A11: the Claude link can arrive in a session_part written after the reader passed the message, without
+// touching the parent message's time_updated. Invariant: a claude-agent row whose usage also sits in the Claude
+// transcript is counted once, whenever its link is written.
+func TestOpenCodeV2LinkArrivesAfterCursorPassedMessage(t *testing.T) {
+	path, db, a, cache := openCodeFixture(t)
+	const s = "session-sensitive-canary"
+	openCodeInsert(t, db, "later", s, "assistant", openCodeAgentJSON("claude-agent", 200, `[]`), 1)
+	openCodeInsert(t, db, "plain", s, "assistant", openCodeAgentJSON("openai", 1000, `[]`), 3)
+	if r := RefreshOpenCodeV2(context.Background(), path, cache, a, testNow); r.Availability != "ok" || openCodeInput(r) != 1200 {
+		t.Fatalf("before the link: %+v", r)
+	}
+	if _, err := db.Exec(`INSERT INTO session_part(message_id,data) VALUES('later',?)`, `{"type":"text","native":{"sessionID":"claude-late"}}`); err != nil {
+		t.Fatal(err)
+	}
+	r := RefreshOpenCodeV2(context.Background(), path, cache, a, testNow.Add(5*time.Minute))
+	if r.Availability != "ok" || openCodeInput(r) != 1000 {
+		t.Fatalf("a link written after the cursor passed the message must leave it out: %+v", r)
+	}
+	// Idempotent, and a third refresh with nothing new keeps it out.
+	if r = RefreshOpenCodeV2(context.Background(), path, cache, a, testNow.Add(10*time.Minute)); openCodeInput(r) != 1000 {
+		t.Fatalf("third refresh: %+v", r)
+	}
+}

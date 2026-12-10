@@ -81,6 +81,9 @@ type dbRow struct {
 	// wait for the first token, firstAt: when the first token came (unix ms); 0 when unrecorded.
 	timed                  bool
 	durMs, ttftMs, firstAt int64
+	// linked: the request also sits in a Claude Code transcript (an OpenCode claude-agent row naming its session), which
+	// counts it: this source leaves it out, or takes it out when it was counted before its link was written.
+	linked bool
 }
 
 // openRO opens an existing database for reading only.
@@ -173,7 +176,7 @@ func hashID(s string) string {
 // row with the given rowid (its own id and start), so a replaced database is recognised.
 // postClear is the FROM … WHERE clause of the requests at or below a row number (first parameter)
 // that started at or after a time (second parameter, unix ms): see preClear and below.
-func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now time.Time, read func(db *sql.DB, after int64, pending []int64) ([]dbRow, error)) bool {
+func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now time.Time, read func(db *sql.DB, after int64, pending []int64) ([]dbRow, error), relink ...func(db *sql.DB, after int64) ([]dbRow, error)) bool {
 	if l.Stores == nil {
 		l.Stores = map[string]DBCursor{}
 	}
@@ -330,6 +333,11 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		if r.rowid > c.RowID {
 			c.RowID = r.rowid
 		}
+		if r.linked {
+			// The Claude transcript counts it. Counted before its link was read: take it out, once.
+			l.uncountLinked(&c, source, parser, r, since)
+			continue
+		}
 		if r.start <= 0 || r.start < cleared {
 			// No readable start, or from before the tool's history was cleared: only the row
 			// position moves on. No id hash, start or mark is kept, so the clear's erasure holds.
@@ -368,6 +376,14 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 			c.Mark = r.start
 		}
 		l.addDBRow(source, parser, r)
+	}
+	// A link can be written after the request was counted, without touching its row: the recent rows are asked again.
+	if len(relink) != 0 && relink[0] != nil && len(c.Seen) > 0 && c.RowID > 0 {
+		if late, err := relink[0](db, c.RowID); err == nil {
+			for _, r := range late {
+				l.uncountLinked(&c, source, parser, r, since)
+			}
+		}
 	}
 	for id, at := range c.Seen {
 		if at < c.Mark-look || len(c.Seen) > maxSeenRows {
@@ -436,6 +452,7 @@ func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 	at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, end)
+	q.slot = slotted(source)
 	t := turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}, cwd: r.cwd, np: r.np}
 	l.add(source, parser, t)
 	if r.session != "" {

@@ -105,6 +105,16 @@ func (p *publicationPricer) RequestAt(source, model, tier string, at time.Time, 
 	return usd, ok
 }
 
+// TimeSensitive: a DeepSeek model, published or priced by the dated fallback table, whose price follows the off-peak hours.
+func (p *publicationPricer) TimeSensitive(source, model string) bool {
+	id, price := p.price(source, model)
+	if price != nil {
+		m := p.pub.Model(id)
+		return m != nil && m.DeveloperID == cost.DeepSeekDeveloper
+	}
+	return cost.DeepSeekFallbackPrice(model) != nil
+}
+
 func (p *publicationPricer) Aggregate(source, model string, b tokenacct.Buckets) (float64, bool, bool) {
 	_, price := p.price(source, model)
 	usd, ok, approximate := cost.Aggregate(price, b)

@@ -55,6 +55,30 @@ func OpenCodeDB(home string) string {
 const openCodeCounted = `(type = 'assistant' OR (type = 'compaction' AND json_extract(data, '$.status') = 'completed'))`
 
 func readOpenCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+	return queryOpenCode(db, "(m.rowid > ?"+inRowIDs("m.rowid", pending)+")", after)
+}
+
+// openCodeLinkedExpr: 1 for a claude-agent row whose usage is in a Claude Code transcript (tokenacct.OpenCodeLinkedSQL);
+// 0 when the database cannot say (no id to join session_part by).
+func openCodeLinkedExpr(db *sql.DB) string {
+	if !hasColumns(db, "session_message", "id", "data") {
+		return "0"
+	}
+	return tokenacct.OpenCodeLinkedSQL(hasColumns(db, "session_part", "message_id", "data"))
+}
+
+// readOpenCodeLinked: the recently read linked rows (rowid in (after-dbBatch, after]), which may already be counted
+// from before their link was written.
+func readOpenCodeLinked(db *sql.DB, after int64) ([]dbRow, error) {
+	expr := openCodeLinkedExpr(db)
+	if expr == "0" {
+		return nil, nil
+	}
+	return queryOpenCode(db, "(m.rowid > ? AND m.rowid <= ? AND "+expr+" = 1)", max(after-dbBatch, 0), after)
+}
+
+// queryOpenCode reads the counted-kind rows of session_message that where selects; where takes its arguments from args.
+func queryOpenCode(db *sql.DB, where string, args ...any) ([]dbRow, error) {
 	dir, join, pid, pname, seq := "''", "", "''", "''", "NULL"
 	forks := map[string]int64{}
 	if hasColumns(db, "session_message", "seq") {
@@ -90,9 +114,10 @@ func readOpenCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
             ELSE COALESCE(json_extract(m.data, '$.time.completed'), 0) END AS INTEGER),
 		COALESCE(json_extract(m.data, '$.tokens'), ''),
 		` + dir + `, ` + pid + `, ` + pname + `,
-        json_extract(m.data, '$.tokens.input'), json_extract(m.data, '$.tokens.cache.read'), json_extract(m.data, '$.tokens.cache.write'), ` + seq + `
-        FROM session_message m` + join + ` WHERE m.type IN ('assistant', 'compaction') AND (m.rowid > ?` + inRowIDs("m.rowid", pending) + `) ORDER BY m.rowid LIMIT ` + itoa64(dbBatch)
-	rows, err := db.Query(q, after)
+        json_extract(m.data, '$.tokens.input'), json_extract(m.data, '$.tokens.cache.read'), json_extract(m.data, '$.tokens.cache.write'), ` + seq + `,
+		` + openCodeLinkedExpr(db) + `
+        FROM session_message m` + join + ` WHERE m.type IN ('assistant', 'compaction') AND ` + where + ` ORDER BY m.rowid LIMIT ` + itoa64(dbBatch)
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +127,8 @@ func readOpenCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		var r dbRow
 		var id, tokens string
 		var input, read, write, at sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &tokens, &r.cwd, &r.np.ID, &r.np.Name, &input, &read, &write, &at) != nil {
+		var linked int
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &tokens, &r.cwd, &r.np.ID, &r.np.Name, &input, &read, &write, &at, &linked) != nil {
 			continue
 		}
 		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
@@ -115,6 +141,7 @@ func readOpenCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		if cut, ok := forks[r.session]; ok && at.Valid && at.Int64 <= cut {
 			r.start = 0 // copied parent history: the row position moves on, nothing counts
 		}
+		r.linked = linked == 1 // its usage is in the Claude transcript: scanDB leaves it out
 		r.key = "opencode:" + id
 		if id == "" {
 			r.key = "opencode~" + itoa64(r.start) + "|" + r.model + "|" + tokens
@@ -131,30 +158,20 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		migrated := l.reattributeDB(path, "opencode", openCodeSessions)
-		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode) || migrated
+		migrated := l.reattributeDB(path, "opencode", func(db *sql.DB) ([]dbSession, error) { return openCodeSessions(db, l.titles) })
+		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode, readOpenCodeLinked) || migrated
 	})
 }
 
-// openCodeSessions: every session's folder and project, as readOpenCode joins them.
-func openCodeSessions(db *sql.DB) ([]dbSession, error) {
+// openCodeSessions: every session's folder and project, as readOpenCode joins them, and its title only while project
+// labels are on (D470): with them off the title column is not selected, so no title is ever read into memory.
+func openCodeSessions(db *sql.DB, titles bool) ([]dbSession, error) {
 	for _, t := range []string{"session_v2", "session"} {
 		if !hasColumns(db, t, "id", "directory") {
 			continue
 		}
-		join, pid, pname := "", "''", "''"
-		if hasColumns(db, t, "project_id") {
-			pid = "COALESCE(s.project_id, '')"
-			if hasColumns(db, "project", "id", "worktree") {
-				join = " LEFT JOIN project p ON p.id = s.project_id"
-				pname = "COALESCE(NULLIF(" + projectNameExpr(db) + ", ''), p.worktree, '')"
-			}
-		}
-		title := "''" // b11-owner-16: OpenCode keeps a generated or user-set title on the session
-		if hasColumns(db, t, "title") {
-			title = "COALESCE(s.title, '')"
-		}
-		rows, err := db.Query(`SELECT COALESCE(s.id, ''), COALESCE(s.directory, ''), ` + pid + `, ` + pname + `, ` + title + ` FROM ` + t + ` s` + join)
+		query := openCodeSessionsQuery(db, t, titles)
+		rows, err := db.Query(query)
 		if err != nil {
 			return nil, err
 		}
@@ -169,6 +186,23 @@ func openCodeSessions(db *sql.DB) ([]dbSession, error) {
 		return out, rows.Err()
 	}
 	return nil, nil
+}
+
+// openCodeSessionsQuery: the SELECT over session table t; the title column appears only when titles is set.
+func openCodeSessionsQuery(db *sql.DB, t string, titles bool) string {
+	join, pid, pname := "", "''", "''"
+	if hasColumns(db, t, "project_id") {
+		pid = "COALESCE(s.project_id, '')"
+		if hasColumns(db, "project", "id", "worktree") {
+			join = " LEFT JOIN project p ON p.id = s.project_id"
+			pname = "COALESCE(NULLIF(" + projectNameExpr(db) + ", ''), p.worktree, '')"
+		}
+	}
+	title := "''" // b11-owner-16: OpenCode keeps a generated or user-set title on the session
+	if titles && hasColumns(db, t, "title") {
+		title = "COALESCE(s.title, '')"
+	}
+	return "SELECT COALESCE(s.id, ''), COALESCE(s.directory, ''), " + pid + ", " + pname + ", " + title + " FROM " + t + " s" + join
 }
 
 // openCodeAnchor: a message's own id and creation time, which a replaced database does not repeat.

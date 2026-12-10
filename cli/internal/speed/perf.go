@@ -148,6 +148,10 @@ type PerfRow struct {
 	// Responses: on response-accounting rows only, each counted response in the row, so a
 	// price can be applied per request (cost.go). Never stored; rebuilt from the ledger.
 	Responses []Response `json:"-"`
+	// Slots: the requests of a database-read source (OpenCode) whose five token kinds were all known, summed per half hour
+	// of the request's end, so a price that depends on the time (DeepSeek's off-peak hours) can be applied without the
+	// requests themselves (costslot.go). A row from before they were kept has none: its tokens are priced by the day.
+	Slots []CostSlot `json:"slots,omitempty"`
 }
 
 // PerfPath is the ledger file.
@@ -505,6 +509,9 @@ func (l *PerfLedger) addTurn(source, parser string, t turn, hourly bool) {
 		r.TokenKinds.add(q.TokenKinds, r.ObservedRequests == 0)
 		r.ObservedRequests++
 		r.ObservedOutputTokens += q.out
+		if q.slot {
+			r.addSlot(q)
+		}
 		if hourly {
 			l.addHourly(source, q, t.at)
 		}
