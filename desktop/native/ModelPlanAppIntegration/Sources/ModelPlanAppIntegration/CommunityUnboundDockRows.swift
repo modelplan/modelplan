@@ -81,7 +81,7 @@ public struct DockContentRow: Sendable {
         let seconds = now.timeIntervalSince(observed)
         return seconds.isFinite && seconds >= 3600
     }
-    private func cardObservedAt(selectedWindowID: String?) -> Date? {
+    func cardObservedAt(selectedWindowID: String?) -> Date? {
         var observed = originalObservedAt
         if let window = selectedWindowID.flatMap({ id in input.windows.first { $0.id == id } }) {
             if case .retained(let at, _) = window.validity { observed = at }

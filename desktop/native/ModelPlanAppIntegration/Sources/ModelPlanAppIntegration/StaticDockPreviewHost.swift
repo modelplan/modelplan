@@ -98,7 +98,10 @@ public struct StaticDockGeometry {
     func installArt(_ value: T2IgnitionArt?, guardSide: CGFloat) {
         art = value
         wantsLayer = true
-        guard let root = layer, let value, guardSide > 0 else { return }
+        guard let root = layer, let value, guardSide > 0 else {
+            [trackLayer, capLayer, innerLayer, guardLayer].forEach { $0.removeFromSuperlayer() }
+            return
+        }
         if capLayer.superlayer == nil { [trackLayer, capLayer, innerLayer, guardLayer].forEach(root.addSublayer) }
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         let centre = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -241,7 +244,12 @@ struct DockHelpInteraction: Equatable {
     /// Master spec §7.4 (D473): what a press does now, said only by the tooltip and the accessibility label. The app sets
     /// it on every cockpit visibility change (open, close, detach, put back).
     public var ignitionCockpitState: IgnitionCockpitState = .closed {
-        didSet { if ignitionCockpitState != oldValue { applyIgnitionLabel() } }
+        didSet {
+            if ignitionCockpitState != oldValue {
+                applyIgnitionLabel()
+                for view in [dockView] + alternateViews { view.setTEWidgetDeckOpen(ignitionCockpitState != .closed) }
+            }
+        }
     }
     private func applyIgnitionLabel() {
         let text = ignitionCockpitState.text.value(preferences.language)
@@ -844,6 +852,7 @@ struct DockHelpInteraction: Equatable {
             active: active, reducedMotion: application?.effective.reduceMotion ?? true, edge: orientation, contents: contents)
         var result = value; result.pressedOutside = pressedOutside && !(cardHasKeyboardFocus || focusedID != nil)
         result.orderCatalogue = orderCatalogue
+        if usesTEWidget && focusedID == nil { result.hoverDelay = 0.3 }
         // G3-114 (Pulse `.onChange(of: placement.isDragging)` deselects): a carry, ring or body, closes the card.
         result.carrying = edge.isCarrying
         return result
@@ -870,7 +879,7 @@ struct DockHelpInteraction: Equatable {
         // R64 D-2: poses ease over 0.12 s unless Reduce Motion is on (then magnification is off too).
         for view in views { view.animatesPoses = application?.effective.reduceMotion == false }
         for view in views where view !== displayed { view.setNozzlePoses([:]) }
-        guard permitted, !retired, edge.presentation?.state == .expanded, !edge.isBackgroundPressed,
+        guard !usesTEWidget, permitted, !retired, edge.presentation?.state == .expanded, !edge.isBackgroundPressed,
               interactionController?.presentation?.reorder == nil, preferences.magnification != .none,
               application?.effective.reduceMotion == false, let id = interactionHoveredID,
               let hovered = displayed.interactionAnchor(id) else { displayed.setNozzlePoses([:]); return }
@@ -1653,10 +1662,53 @@ struct DockHelpInteraction: Equatable {
             view.appearanceDisplaySize = display?.usableFrame.size
             view.appearanceMenuBarExclusion = display.map { max(0, $0.frame.maxY - $0.usableFrame.maxY) } ?? 0
         }
+        func applyTE(_ view: DockInstrumentView, _ oriented: SettingsPreferences) throws -> StaticDockGeometry {
+            let side: CGFloat = oriented.size == .small ? 48 : oriented.size == .large ? 64 : 56
+            let horizontal = oriented.dockEdge == .top || oriented.dockEdge == .bottom
+            let samples = rows.filter { $0.pluginRing == nil }.map { row -> DockInstrumentReading in
+                var result = row
+                if let stamp = next.presentationRows[row.subscriptionID]?.cardObservedAt(selectedWindowID: row.selectedWindowID),
+                   now.timeIntervalSince(stamp) >= 600 {
+                    result.readoutDimmed = true
+                }
+                return result
+            }
+            let failed = Set(next.presentationRows.values.filter {
+                $0.cardReadingState == .error || $0.cardReadingState == .errorLastGood
+            }.map { $0.input.id })
+            let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
+            let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
+            let dark = oriented.skin.rawValue == "teBlack" ||
+                (oriented.skin.rawValue == "teSystem" && NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+            let peakIDs = Set(samples.compactMap { row -> String? in
+                guard next.presentationRows[row.subscriptionID]?.peaks.contains(where: { peak in
+                    !peak.tentative && peak.from <= now && (peak.to.map { now < $0 } ?? false)
+                }) == true else { return nil }
+                return row.subscriptionID
+            })
+            let marks = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, NSImage)? in
+                let keys = ["openai": "openai.svg", "claude": "claude.svg", "glm": "zai-white.svg", "kimi": "kimi.svg",
+                            "deepseek": "deepseek.svg", "antigravity": "antigravity.png", "gemini": "gemini.svg"]
+                guard let key = row.vendorResourceKey.flatMap({ keys[$0] }),
+                      let mark = Self.cardMark(key, zaiMarkEnabled: view.zaiMarkEnabled) else { return nil }
+                return (row.subscriptionID, mark)
+            })
+            try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
+                                   marks: marks, topMark: CockpitEntryGlyph.image, peakIDs: peakIDs,
+                                   failedIDs: failed, consentIDs: consent, now: now, deckOpen: ignitionCockpitState != .closed)
+            var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
+            let scales = sliverParameters.sizeScales
+            let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
+            try result.registerSliver(hullBounds: layout.body, expandedSize: layout.body.size,
+                                       edge: oriented.dockEdge, parameters: sliverParameters, scale: scale)
+            return result
+        }
         var appearanceFallback = false
         lastAppearanceError = nil
         do {
-            if let appearance {
+            if usesTEWidget {
+                geometry = try applyTE(dockView, passPreferences)
+            } else if let appearance {
                 #if DEBUG
                 officialFacesForChecks += 1
                 #endif
@@ -1682,7 +1734,7 @@ struct DockHelpInteraction: Equatable {
         guard passIsCurrent(generation) else { return }
         lastWorkingEffectError = workingInstallationError
         if let driver = workingDriver, let provider = workingFrameProvider,
-           permitted, preferences.showDock, !appearanceFallback,
+           permitted, preferences.showDock, !appearanceFallback, !usesTEWidget,
            (!createsNativePanels || (dockView.window?.isVisible == true && dockView.window?.occlusionState.contains(.visible) == true)) {
             do {
                 let profile = RenderProfile(dark: true, scale: backingScale, reduceMotion: application?.effective.reduceMotion ?? true)
@@ -1746,7 +1798,7 @@ struct DockHelpInteraction: Equatable {
                     #if DEBUG
                     officialFacesForChecks += 1
                     #endif
-                    var candidate = try appearance(view, rows, oriented)
+                    var candidate = usesTEWidget ? try applyTE(view, oriented) : try appearance(view, rows, oriented)
                     candidate.scaleRegistration(by: view.appliedGeometryScale)
                     guard passIsCurrent(generation) else { return }
                     bindEmptyStation(to: view)
@@ -1864,6 +1916,19 @@ struct DockHelpInteraction: Equatable {
         guard edge.acceptsPress(keyboardOrAccessibility: source == .accessibility) else { return false }
         // The gate samples current geometry and can synchronously switch the displayed edge.
         return !createsNativePanels || view.superview === container
+    }
+    var tePrimaryModel: ((String, Date) -> String?)?
+    private var usesTEWidget: Bool {
+        appearance != nil && ["teSystem", "teSilver", "teBlack"].contains(preferences.skin.rawValue)
+    }
+    func activateTETile(_ id: String) -> Bool {
+        guard usesTEWidget else { return false }
+        guard cockpitEntryEnabled, permitted, !retired, !retiring,
+              interactionView.interactionAnchor(id) != nil,
+              model?.inputs.contains(where: { $0.id == id }) == true else { return true }
+        closeHeldCardEverywhere()
+        if let enter = subscriptionCockpitRequested { enter(id) } else { openConsole() }
+        return true
     }
     private func nativeEdge(_ value: SettingsDockEdge) -> DockEdge {
         switch value { case .left: return .left; case .right: return .right; case .bottom: return .bottom; case .top: return .top }
@@ -2520,6 +2585,11 @@ struct DockHelpInteraction: Equatable {
     /// D204 (G3-94): the ignition toggles an attached cockpit and brings a detached one to the front (the app decides).
     @objc private func ignitionPressed() {
         guard cockpitEntryEnabled, permitted, !retired else { return }
+        if usesTEWidget {
+            closeHeldCardEverywhere()
+            if let enter = subscriptionCockpitRequested { enter("all") } else { openConsole() }
+            return
+        }
         guard let pressIgnition else { openConsole(); return }
         // b8-owner-20: the widget's display at the press: the ignition's own frame on screen, the pointer only without one.
         closeHeldCardEverywhere(); pressIgnition(ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation)
@@ -2604,6 +2674,35 @@ struct DockHelpInteraction: Equatable {
         // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
         // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
         // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
+        var leading: [DockCardRow] = []
+        let teAge = row.cardObservedAt(selectedWindowID: selected).map { now.timeIntervalSince($0) >= 600 } ?? false
+        if usesTEWidget, !loading, !unreadable {
+            let reading = try DockInstrumentProjection.evaluate(projected, now: now)
+            if kept || teAge {
+                let stale = english ? "Last reading" : "上次读数"
+                leading.append(.init(id: "te.conclusion", kind: .event, label: "", value: stale))
+            } else if let remaining = reading.remainingPercent {
+                let conclusion = remaining > 0 ? (english ? "Available" : "现在能用") : (english ? "Used up" : "额度用完")
+                leading.append(.init(id: "te.conclusion", kind: .event, label: "", value: conclusion))
+                if let reset = reading.selectedResetAt,
+                   reset > now,
+                   let selected = reading.selectedWindowID {
+                    let estimate = row.runOutTimes[selected].flatMap { $0 > now && $0 < reset ? $0 : nil }
+                    let horizon = 7.0 * 86_400
+                    let availableUntil = estimate ?? reset
+                    let count = remaining > 0 ? Int(ceil(min(1, availableUntil.timeIntervalSince(now) / horizon) * 12)) : 0
+                    let gapEnd = Int(ceil(min(1, reset.timeIntervalSince(now) / horizon) * 12))
+                    let band = (0..<12).map { $0 < count ? "■" : $0 < gapEnd ? "▧" : "·" }.joined()
+                    let title = english ? (estimate == nil ? "7-day availability" : "7-day availability estimate") :
+                        (estimate == nil ? "7 天可用带" : "7 天可用带 · 估算")
+                    additional.append(.init(id: "te.availability", kind: .statistic, label: title, value: band))
+                }
+                if let name = tePrimaryModel?(id, now) {
+                    additional.append(.init(id: "te.primaryModel", kind: .statistic,
+                                            label: english ? "Main model" : "主力型号", value: name))
+                }
+            }
+        }
         let readAgain = WidgetCardText.readAgain.value(language)
         var action = row.actionLabel
         if unreadable && action.isEmpty { action = readAgain } else if !unreadable && action == readAgain { action = "" }
@@ -2613,12 +2712,12 @@ struct DockHelpInteraction: Equatable {
                 stateLabel: "",
                 windowDetails: loading ? [:] : row.cardRowDetails(at: now, language: language),
                 windowSecondLines: loading ? [:] : row.cardRowSecondLines(at: now, language: language),
-                additionalRows: additional,
+                leadingRows: leading, additionalRows: additional,
                 links: currentCardSourceLinks(for: id, at: now),
                 enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: action,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
-        content.sourceAndAgeDimmed = !loading && row.cardAgeOverAnHour(at: now, selectedWindowID: selected)
+        content.sourceAndAgeDimmed = !loading && (usesTEWidget ? teAge : row.cardAgeOverAnHour(at: now, selectedWindowID: selected))
         guard loading else { return content }
         // DOCK-3.8-53 loading: the window names with dark placeholder blocks (empty bars), no numbers and no "--".
         let placeholders = content.rows.map { r -> DockCardRow in
@@ -2803,6 +2902,10 @@ struct DockHelpInteraction: Equatable {
         // D37 (11-06): the production card has no Settings/Close buttons (prototype card);
         // Settings is in the widget's right-click menu.
         style.showsActions = purpose != .production
+        if usesTEWidget {
+            style.width = 240; style.plateRadius = 9
+            style.quota = [.normal: .white, .warning: .white, .critical: .white, .unknown: .lightGray]
+        }
         do {
             try card.apply(content, style: style, brandImage: cardBrandImage(id), enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,
                            cockpitGlyph: CockpitEntryGlyph.image)
@@ -2841,9 +2944,19 @@ struct DockHelpInteraction: Equatable {
         let anchor = window.convertToScreen(view.convert(local, to: nil))
         let hull = view.registeredHullBounds.map { window.convertToScreen(view.convert($0, to: nil)) }
         let actualEdge = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
-        guard let frame = HostCardPlacement.place(ring: anchor, hull: hull, unit: preferences.size.nozzleDiameter / 52,
-                                                  size: card.frame.size, available: screen.visibleFrame, edge: actualEdge) else {
+        let placement: CGRect?
+        if usesTEWidget {
+            placement = try? DockCardPlacement.frame(anchor: anchor, size: card.frame.size, edge: actualEdge,
+                                                     usable: screen.visibleFrame, gap: 2)
+        } else {
+            placement = HostCardPlacement.place(ring: anchor, hull: hull, unit: preferences.size.nozzleDiameter / 52,
+                                                size: card.frame.size, available: screen.visibleFrame, edge: actualEdge)
+        }
+        guard var frame = placement else {
             dismissCard(); return
+        }
+        if usesTEWidget && !actualEdge.isHorizontal {
+            frame.origin.y = max(screen.visibleFrame.minY, min(anchor.maxY - frame.height, screen.visibleFrame.maxY - frame.height))
         }
         // The plate plus its pointer arrow toward the ring (prototype card.js place()).
         if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }

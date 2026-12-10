@@ -74,7 +74,7 @@ public struct DockCardContent:Equatable,Sendable {
 
 public enum DockCardProjection {
     /// Reuse the canonical Dock quota truth/readout rules. Other facts/copy come from the validated owner.
-    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=Double(QuotaColour.defaultRed),yellowBelow:Double=Double(QuotaColour.defaultYellow),at now:Date)throws->DockCardContent{
+    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],leadingRows:[DockCardRow]=[],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=Double(QuotaColour.defaultRed),yellowBelow:Double=Double(QuotaColour.defaultYellow),at now:Date)throws->DockCardContent{
         _=try DockInstrumentProjection.evaluate(input,now:now,redBelow:redBelow,yellowBelow:yellowBelow)
         if let ring=input.pluginRing{
             // A plugin card: its own rows, then its footer line; never quota windows.
@@ -82,7 +82,7 @@ public enum DockCardProjection {
             let result=DockCardContent(subscriptionID:input.id,revision:revision,name:input.name,plan:plan,sourceAndAge:ring.cardSource.isEmpty ? sourceAndAge:ring.cardSource,stateLabel:stateLabel,rows:ring.cardRows+footer,links:links,enterLabel:enterLabel,dismissLabel:dismissLabel,actionLabel:actionLabel,cockpitLabel:ring.cardAction.isEmpty ? cockpitLabel:ring.cardAction,cockpitTarget:cockpitTarget.isEmpty ? input.name:cockpitTarget)
             try result.validate();return result
         }
-        var rows=[DockCardRow]()
+        var rows = leadingRows
         for window in input.windows where window.showsCardRow{
             var scoped=input,cardWindow=window;cardWindow.isGeneral=true
             scoped.windows=[cardWindow];scoped.selectedWindowID=window.id

@@ -65,6 +65,49 @@ import ModelPlanWire
         if let image = rep.cgImage { try write(image, name) }
     }
 
+    func testD678CaptureRocketAndTESizesAt1x() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let ids = ["codex", "claude", "zai", "kimi", "gemini"]
+        let readings = try ids.enumerated().map { index, id in
+            let window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+                remainingPercent: Double(82 - 16 * index), resetsAt: now.addingTimeInterval(5 * 86_400), durationSeconds: 604_800)
+            var input = DockInstrumentInput(id: id, name: id.capitalized, windows: [window])
+            input.dataState = .fresh
+            return try DockInstrumentProjection.evaluate(input, now: now)
+        }
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        view.presentationBackingScale = 1
+        view.appearanceDisplaySize = CGSize(width: 1440, height: 1000)
+        let face = T2ProductionAppearance()
+        for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
+            var prefs = SettingsPreferences()
+            prefs.dockEdge = .right
+            prefs.size = size
+            _ = try face.apply(view, readings, prefs)
+            try write(try XCTUnwrap(view.presentedImageForChecks), "te-widget-before-rocket-\(side)-1x.png")
+            for dark in [false, true] {
+                let layout = TEWidgetLayout(side: CGFloat(side), count: readings.count)
+                try view.applyTEWidget(readings, layout: layout, dark: dark, locale: "en", marks: [:],
+                    topMark: CockpitEntryGlyph.image, peakIDs: ["zai"], failedIDs: [], consentIDs: [], now: now, deckOpen: true)
+                XCTAssertEqual(view.interactionTargets(edge: .right).map(\.id), ids)
+                let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
+                    height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.translateBy(x: 0, y: view.bounds.height)
+                context.scaleBy(x: 1, y: -1)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                view.draw(view.bounds)
+                NSGraphicsContext.restoreGraphicsState()
+                let finish = dark ? "black" : "silver"
+                try write(try XCTUnwrap(context.makeImage()), "te-widget-after-\(finish)-\(side)-1x.png")
+            }
+            view.retireOfficialPresentation()
+            XCTAssertTrue(view.interactionTargets(edge: .right).isEmpty)
+        }
+    }
+
     /// DOCK-3.2-50 / -51 on the painted Dock: a kept reading keeps its number (dim after an hour), an unreadable one keeps
     /// its ring with "--", a reset window is "--", and the tight one is red.
     func testPaintedRingsForTightKeptResetAndUnreadable() async throws {

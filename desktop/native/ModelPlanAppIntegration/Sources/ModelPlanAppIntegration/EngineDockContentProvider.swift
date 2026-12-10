@@ -187,6 +187,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
     public var newsClock = DockNewsClockStore()
@@ -315,6 +316,11 @@ public enum EngineDeadlineFacts {
         for kept in passRetained {
             keptBoundaries.append(kept.until)
             if let dims = DockStaleRule.dimsAt(observedAt: kept.observedAt, now: context.now) { keptBoundaries.append(dims) }
+        }
+        if teWidgetEnabled {
+            let tenMinutes: TimeInterval = 600
+            keptBoundaries += (passWindows.map(\.issuedAt) + passRetained.map(\.observedAt))
+                .map { $0.addingTimeInterval(tenMinutes) }
         }
         if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
             switch passDeadline {
