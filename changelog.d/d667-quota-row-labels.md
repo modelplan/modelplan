@@ -1,1 +1,0 @@
-The cockpit's third quota row is always headed Extra (each cell names its own window, so a single MCP column no longer renames the row), a model card without a public price no longer prints its token count a second time, and the effort line shortens or drops its tag instead of clipping the star.
