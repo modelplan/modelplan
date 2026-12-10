@@ -25,7 +25,7 @@ extension CommunityCockpitEntryTests {
         return repo
     }
 
-    static func ownerTestShapedApp(at root: URL, helper: URL, ownerTest: Bool, official: URL) throws -> URL {
+    static func ownerTestShapedApp(at root: URL, helper: URL, ownerTest: Bool, official: URL, edition: String = "official") throws -> URL {
         let app = root.appendingPathComponent("ModelPlan Community.app"), contents = app.appendingPathComponent("Contents")
         let fm = FileManager.default
         for dir in ["MacOS", "Helpers", "Resources"] {
@@ -37,7 +37,8 @@ extension CommunityCockpitEntryTests {
         let digest = SHA256.hash(data: try Data(contentsOf: bundled)).map { String(format: "%02x", $0) }.joined()
         try Data((digest + "\n").utf8).write(to: contents.appendingPathComponent("Resources/modelplan.sha256"))
         try fm.copyItem(at: official, to: contents.appendingPathComponent("Resources/Cockpit"))
-        try Data(#"{"edition": "official", "stage": "owner-test"}"#.utf8).write(to: contents.appendingPathComponent("Resources/build-edition.json"))
+        try JSONSerialization.data(withJSONObject: ["edition": edition, "stage": "owner-test"])
+            .write(to: contents.appendingPathComponent("Resources/build-edition.json"))
         var info: [String: Any] = ["CFBundleIdentifier": "org.modelplan.community.swift.scaffold", "CFBundleExecutable": "ModelPlanCommunity",
                                    "CFBundlePackageType": "APPL", "ModelPlanCockpitEntryEnabled": true,
                                    "ModelPlanPublicSource": String(repeating: "a", count: 40), "ModelPlanBundledHelperSHA256": digest]
@@ -78,6 +79,69 @@ extension CommunityCockpitEntryTests {
     }
 
     #if MODELPLAN_TEST_ONLY_SPI
+    @MainActor func testTEPickerAndCockpitAgreeInBothPackagedEditions() async throws {
+        guard !CommunityCockpitApplicationFactory.manifestPins.isEmpty else { throw XCTSkip("Build both cockpit editions and generate their pins") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let app = NSApplication.shared, initialAppearance = app.appearance
+        defer { app.appearance = initialAppearance }
+
+        for edition in ["community", "official"] {
+            let bundle = try Self.ownerTestShapedApp(at: root.appendingPathComponent(edition), helper: helper, ownerTest: true,
+                official: Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/\(edition)"), edition: edition)
+            let executable = bundle.appendingPathComponent("Contents/Helpers/modelplan")
+            let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings-\(edition)"))
+            let saved = try await store.update { $0.skin = .teSilver }
+            let host = CommunityCockpitApplicationFactory.make(configuration: .init(executableURL: executable, applicationVersion: "synthetic",
+                allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
+                edition: edition == "official" ? .official : .neutral)
+            let options = edition == "official" ? SettingsSkin.allCases.map(\.rawValue) : ["graphite", "grey"]
+            let choice = SettingsRowValue.choice(edition == "official" ? "teSilver" : "graphite", options: options)
+            let deadline = ContinuousClock.now + .seconds(10)
+            var row: SettingsRow?
+            repeat {
+                row = try SettingsCatalogue.rows(preferences: saved.preferences, context: host.currentSettingsContext, pane: .appearance)
+                    .first { $0.key == .skin }
+                if row?.value == choice { break }
+                try await Task.sleep(for: .milliseconds(30))
+            } while ContinuousClock.now < deadline
+            XCTAssertEqual(row?.value, choice, edition)
+
+            let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
+            let selections: [(SettingsSkin, NSAppearance.Name, String)] = edition == "official"
+                ? [(.teSilver, .darkAqua, "silver"), (.teBlack, .aqua, "black"), (.teSystem, .aqua, "silver")]
+                : [(.teSilver, .aqua, "rocket")]
+            for (skin, system, expected) in selections {
+                app.appearance = NSAppearance(named: system)
+                owner.adoptAppearance(try await store.update { $0.skin = skin }, applied: nil)
+                let page = try owner.makePage(context: .init(sessionID: UUID(), storeEpoch: "te-appearance", generation: 1), executable: executable)
+                page.open()
+                defer { page.discard() }
+                try await assertFinish(expected, page: page)
+                if skin == .teSystem {
+                    app.appearance = NSAppearance(named: .darkAqua)
+                    try await assertFinish("black", page: page)
+                }
+            }
+        }
+    }
+
+    @MainActor private func assertFinish(_ expected: String, page: CockpitWindowController) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        var actual: String?
+        repeat {
+            if let web = page.verificationWebView {
+                actual = (try? await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]')?.dataset.finish || (document.querySelector('#cockpit.ck') ? 'rocket' : '')")) as? String
+                if actual == expected { break }
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        } while ContinuousClock.now < deadline
+        XCTAssertEqual(actual, expected)
+    }
+
     /// The production page factory (`CockpitConsoleOwner.makePage`, which every menu and Dock route reaches through
     /// the coordinator) on the packaged shapes, then the real WKWebView page from the canonical official build.
     @MainActor func testOwnerTestPackageLoadsTheRealCockpitPageAndReleaseShapeRefusesIt() async throws {

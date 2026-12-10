@@ -38,7 +38,7 @@ function readings() {
   return data;
 }
 
-async function open(page, theme = 'day') {
+async function open(page, theme = 'day', load = {}) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -48,7 +48,7 @@ async function open(page, theme = 'day') {
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, theme }, shell })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, theme }, shell, ...load })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   return { receive, send };
 }
@@ -131,6 +131,80 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   await expect(page.getByText('Pending Test')).toHaveCount(0);
 });
 
+
+test('TE-02: model pools cannot occupy the plan-wide five-hour or weekly columns', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const [codex] = data.projection.rows;
+  data.projection.rows = [codex];
+  const account = codex.accounts[0];
+  account.lastFailure = null;
+  const [five, week] = account.windows;
+  const pools = [five, week].map(window => ({ ...window, id: window.id + '-model', poolKey: 'models', remainingPercent: 0 }));
+  account.windows = [...pools, { ...five, remainingPercent: 80 }, { ...week, remainingPercent: 60 }];
+  const row = page.getByRole('row').filter({ hasText: 'Codex' });
+  expect(await receive('display', { data })).toBe(true);
+  await expect(row.locator(':scope > span').nth(0)).toContainText('80%');
+  await expect(row.locator(':scope > span').nth(1)).toContainText('60%');
+  account.windows = pools;
+  expect(await receive('display', { data })).toBe(true);
+  for (const column of [0, 1]) await expect(row.locator(':scope > span').nth(column)).toHaveText('—');
+});
+
+test('TE-03: detection alone offers a keyboard handoff to Subscriptions without a read', async ({ page }, testInfo) => {
+  const { receive } = await open(page);
+  expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
+  await expect(page.getByRole('row')).toContainText('Codex · Sign-in found · waiting for consent');
+  await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
+  await page.locator('[data-role=te-deck]').screenshot({ path: testInfo.outputPath('te-detection-1x.png'), scale: 'css' });
+  const review = page.getByRole('button', { name: 'Review in Subscriptions' });
+  await expect(review).toBeVisible();
+  const before = await page.evaluate(() => window.sent.length);
+  await review.focus();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))
+    .toEqual(['openSettingsSubscriptions']);
+  await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
+});
+
+test('TE-04: an app-owned Quota Gauges selection supersedes a local consent selection', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const [codex] = data.projection.rows;
+  data.projection.rows = [codex, { ...codex, id: 'test-consent', vendorKey: null, consent: 'unset', state: 'needs_consent',
+    accounts: [], name: { en: 'Pending Test', zh: '待同意测试' } }];
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: /Pending Test/ }).click();
+  await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
+  expect(await receive('shell', { ...shell, refreshing: true })).toBe(true);
+  await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
+  expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Codex/);
+  await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: /Pending Test/ }).click();
+  await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
+  expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef, scopeRevision: 1 })).toBe(true);
+  await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('TE-05: saved percentage basis changes both the quota value and bar on load and live', async ({ page }) => {
+  const { receive } = await open(page, 'day', { showUsedPercent: true });
+  const data = readings();
+  const [codex] = data.projection.rows;
+  codex.accounts[0].windows[0].remainingPercent = 80;
+  data.projection.rows = [codex];
+  expect(await receive('display', { data })).toBe(true);
+  const fiveHours = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]').first();
+  const assertBasis = async (amount, segments) => {
+    await expect(fiveHours.locator('b')).toHaveText(amount + '%');
+    await expect(fiveHours.locator('.te-bar .lit')).toHaveCount(segments);
+  };
+  await assertBasis(20, 2);
+  expect(await receive('appearance', { ...appearance, theme: 'day', showUsedPercent: false })).toBe(true);
+  await assertBasis(80, 10);
+  expect(await receive('appearance', { ...appearance, theme: 'day', showUsedPercent: true })).toBe(true);
+  await assertBasis(20, 2);
+});
 
 test('D697: knob preview compares efforts without posting an intent', async ({ page }) => {
   const { receive } = await open(page);
