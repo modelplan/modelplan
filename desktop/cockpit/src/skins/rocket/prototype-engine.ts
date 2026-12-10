@@ -2,32 +2,32 @@
 // Adapter around the released study engine model/view. Every wire string is
 // escaped once before the prototype's trusted HTML renderer; its fmt wrapper
 // does not escape again. All non-text substitutions use closed vocabularies.
-import {ht} from './host-text.js';
-import {accountLabel,updatedCopy,accountState} from './account-line.js';
-import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
-import type {WireCockpitData,WireWindow,WireAccount} from '../generated/wire.js';
-import type {Appearance} from './bridge.js';
-import {INITIAL_RANGE,type CockpitRange} from './range.js';
-import {cockpitMembers,unavailableZCodeMember} from './members.js';
-import {memberColours} from './session-binding.js';
-import {bandUsage} from './prototype-cost.js';
-import {NEUTRAL} from './livery.js';
-import {cautionItems,cautionLevel,lights} from './caution.js';
-import {prototypeEngineSupplement,currentWindow,displayWindow,runOutMinutes,runOutFields,windowIsFull,forecastOf,moneyText,isAPIAccount} from './prototype-data-adapter.js';
-import {apiPlanText} from './api-account-text.js';
-import {engineModel,statusBySub,tightest,widthClass} from '../study/rocket-r1/engine-model.js';
-import {pluginHostOf,pluginWords} from './plugin-host.js';
-import {newsLive,newsMark} from './news-clock.js';
-import {shownEvent} from './reset-events.js';
-import {stateOf} from './reset-evidence.js';
-import {remindsAttention} from './reset-lifecycle.js';
-import {calendarModel,type CalModel} from './calendar-model.js';
-import {paintStrip,stripCard} from './calendar-page.js';
-import {mountHoverCards} from './hover-card.js';
-import {pageOfSubscription,type LayoutPage} from './plugin-layout.js';
-import {engineView,rowsTemplate,numInk,hiddenQualifier} from '../study/rocket-r1/engine-view.js';
-import {setLanguage,t} from '../study/rocket-r1/i18n.js';
-import {keyMonogram} from './key-monogram.js';
+import {ht} from '../../host-text.js';
+import {accountLabel,updatedCopy,accountState} from '../../account-line.js';
+import {effectiveRedBelow,effectiveYellowBelow} from '../../threshold.js';
+import type {WireCockpitData,WireWindow,WireAccount} from '../../../generated/wire.js';
+import type {Appearance} from '../../bridge.js';
+import {INITIAL_RANGE,type CockpitRange} from '../../range.js';
+import {cockpitMembers,unavailableZCodeMember} from '../../members.js';
+import {memberColours} from '../../session-binding.js';
+import {bandUsage} from '../../prototype-cost.js';
+import {NEUTRAL} from '../../livery.js';
+import {cautionItems,cautionLevel,lights} from '../../caution.js';
+import {prototypeEngineSupplement,currentWindow,displayWindow,runOutMinutes,runOutFields,windowIsFull,forecastOf,moneyText,isAPIAccount} from '../../prototype-data-adapter.js';
+import {apiPlanText} from '../../api-account-text.js';
+import {engineModel,statusBySub,tightest,widthClass} from '../../../study/rocket-r1/engine-model.js';
+import {pluginHostOf,pluginWords} from '../../plugin-host.js';
+import {newsLive,newsMark} from '../../news-clock.js';
+import {shownEvent} from '../../reset-events.js';
+import {stateOf} from '../../reset-evidence.js';
+import {remindsAttention} from '../../reset-lifecycle.js';
+import {calendarModel,type CalModel} from '../../calendar-model.js';
+import {paintStrip,stripCard} from '../../calendar-page.js';
+import {mountHoverCards} from '../../hover-card.js';
+import {pageOfSubscription,type LayoutPage} from '../../plugin-layout.js';
+import {engineView,rowsTemplate,numInk,hiddenQualifier} from '../../../study/rocket-r1/engine-view.js';
+import {setLanguage,t} from '../../../study/rocket-r1/i18n.js';
+import {keyMonogram} from '../../key-monogram.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 // Vendor marks are the bundled official-edition files under assets/brands/ (third-party marks, SOURCES.md).
 // b8-owner-1: a catalogue row without a vendor key (Antigravity) is named by its tool ID, as the widget's mark is.

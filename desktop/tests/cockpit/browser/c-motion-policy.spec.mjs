@@ -50,7 +50,7 @@ function disallowed(list){
 test('MOT-2.3-01 only the allowed cockpit motions are live, and they run while the cockpit is shown',async({page})=>{
  const fx=visualFixture(),account=fx.data.projection.rows[0].accounts[0];account.windows[0].remainingPercent=20;
  await open(page,fx.data);await renderVisualDeck(page,fx,'en');
- const lamp=page.locator('[data-caution]');await expect(lamp).toHaveClass(/\bflash\b/);
+ const lamp=page.locator('[data-role=alert-control]');await expect(lamp).toHaveClass(/\bflash\b/);
  const states=[];states.push(await motions(page));
  await page.keyboard.down('Alt');states.push(await motions(page));await page.keyboard.up('Alt');
  for(const name of ['Plans','Models','Breakdown']){await page.getByRole('button',{name,exact:true}).click();states.push(await motions(page));}
@@ -108,7 +108,7 @@ test('inactive cockpit schedules no animation frames or fast timers',async({page
  windows[1].remainingPercent=10;
  expect(await receive(send('display',{data}))).toBe(true);
  await page.getByRole('button',{name:'Plans',exact:true}).click();
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  const flash=await page.evaluate(message=>{
   const row=document.querySelector('.pg-alerts .mfd-alerts li.al-flash');
   const before=row&&getComputedStyle(row).animationName;

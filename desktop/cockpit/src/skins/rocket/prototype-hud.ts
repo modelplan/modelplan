@@ -2,12 +2,12 @@
 // The porthole HUD from public published data: a mini frontier above the first six chart models (D444: the one
 // layout; the 640 strip is retired). It reads no scores of its own and shows nothing personal except which
 // effort a running session last reported. Prototype: rocket-r1/porthole.js:49-76 for behaviour; the code is written here.
-import {hudAxisPath} from './hud-axis.js';
-import {ht} from './host-text.js';
-import type {WireCockpitData} from '../generated/wire.js';
-import {FIELD_LIMIT,type FieldModel} from './field-model.js';
-import {chartFleetOf,frontierFleetOf,fleetOf,type HudModel,type HudOptions} from './hud-fleet.js';
-import {shortLabel} from '../study/rocket-r1/short-label.js';
+import {hudAxisPath} from '../../hud-axis.js';
+import {ht} from '../../host-text.js';
+import type {WireCockpitData} from '../../../generated/wire.js';
+import {FIELD_LIMIT,type FieldModel} from '../../field-model.js';
+import {chartFleetOf,frontierFleetOf,fleetOf,type HudModel,type HudOptions} from '../../hud-fleet.js';
+import {shortLabel} from '../../../study/rocket-r1/short-label.js';
 
 export type {HudModel,HudOptions};
 /** $/task as the Models page: cents below $10, one decimal below $100. */

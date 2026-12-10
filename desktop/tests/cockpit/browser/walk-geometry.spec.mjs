@@ -16,7 +16,7 @@ test('scrollable model rows are clipped by their viewport while an overflowing f
  expect(await receive(send('load',{appearance:{...appearance,locale:'zh-CN'},shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- await page.locator('[data-range-key="30d"]').click();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  await page.locator('[data-mfd="page:tune"]').click();
  const list=page.locator('.mfd-page .md-list');
  await expect(page.locator('.mfd-page .md-row')).toHaveCount(10);

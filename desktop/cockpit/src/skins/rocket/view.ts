@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-import {ht} from './host-text.js';
+import {deckModel,type DeckModel} from '../../deck-model.js';
+import {ht} from '../../host-text.js';
 import {mountHeaderRange} from './header-range.js';
-import type { WireCockpitData } from '../generated/wire.js';
-import {websiteAction} from './website-link.js';
-import type { Appearance,CockpitView,LiveAppearance,ShellState,PageAction } from './bridge.js';
-import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
+import type { WireCockpitData } from '../../../generated/wire.js';
+import {websiteAction} from '../../website-link.js';
+import type { Appearance,CockpitView,LiveAppearance,ShellState,PageAction } from '../../bridge.js';
+import {effectiveRedBelow,effectiveYellowBelow} from '../../threshold.js';
 import { mountPrototypeHelp } from './prototype-help.js';
 import { prototypeFrame } from './prototype-frame.js';
 import { cockpitLayout } from './prototype-layout.js';
@@ -12,25 +13,25 @@ import { renderPrototypeEngine, forgetRestores } from './prototype-engine.js';
 import { mountPrototypeDeck } from './prototype-deck.js';
 import { paintHud,wireHud } from './prototype-hud.js';
 import { mountPrototypeTape, tapeLinesFor } from './prototype-tape.js';
-import { cockpitMembers,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from './members.js';
-import { thrustState } from './thrust.js';
+import { cockpitMembers,setMemberOrder,setHiddenMembers,setSeenSubscriptions,forgetSeenSubscriptions } from '../../members.js';
+import { thrustState } from '../../thrust.js';
 import { mountPrototypeBase } from './prototype-base.js';
-import { cautionItems,counted,lights,readWindows,type CautionItem } from './caution.js';
-import { createCautionMemory } from './caution-ack.js';
-import {currentWindow,withoutProjectNames} from './prototype-data-adapter.js';
-import {COCKPIT_RANGES,INITIAL_RANGE,nextCockpitRange,type CockpitRange} from './range.js';
-import {mountPluginHost,pluginHostOf,type PluginReports} from './plugin-host.js';
-import {newsClock,drawnNews,newsMark,renderedMarks} from './news-clock.js';
-import {forgetReserveReadings,noteReserveReadings} from './reset-evidence.js';
-import {mountHoverCards} from './hover-card.js';
-import {expireSessionActivity,nextSessionActivityDeadline,workingSignature} from './session-activity.js';
-import {connectTarget,engineEmptyLines,foundTools,type DetectedTool} from './first-run-guide.js';
+import { cautionItems,counted,lights,readWindows,type CautionItem } from '../../caution.js';
+import { createCautionMemory } from '../../caution-ack.js';
+import {currentWindow,withoutProjectNames} from '../../prototype-data-adapter.js';
+import {COCKPIT_RANGES,INITIAL_RANGE,nextCockpitRange,type CockpitRange} from '../../range.js';
+import {mountPluginHost,pluginHostOf,type PluginReports} from '../../plugin-host.js';
+import {newsClock,drawnNews,newsMark,renderedMarks} from '../../news-clock.js';
+import {forgetReserveReadings,noteReserveReadings} from '../../reset-evidence.js';
+import {mountHoverCards} from '../../hover-card.js';
+import {expireSessionActivity,nextSessionActivityDeadline,workingSignature} from '../../session-activity.js';
+import {connectTarget,engineEmptyLines,foundTools,type DetectedTool} from '../../first-run-guide.js';
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,className?:string):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
 /** B1: how long a page keeps its last local history across replies whose history read was unavailable. */
 export const HISTORY_HOLD_MS=10*60*1000;
-export function mountCockpit(root:HTMLElement,action:(kind:PageAction,tool?:string)=>void,reportAcked:(ids:string[])=>void=()=>{},reportPins:(ids:string[])=>void=()=>{},reportPlugins:PluginReports={state:()=>{},running:()=>{}}):CockpitView {
+export function mountCockpit(root:HTMLElement,action:(kind:PageAction,tool?:string)=>void,reportAcked:(ids:string[])=>void=()=>{},reportPins:(ids:string[])=>void=()=>{},reportPlugins:PluginReports={state:()=>{},running:()=>{}}):Omit<CockpitView,'render'> & {render(model:DeckModel):void} {
  let locale:Appearance['locale']='en',disposed=false,active=false,reduceMotion=false;
  let nativeShell:ShellState|null=null;
  // D459 (owner, 2026-11-26): the engine flames are the cockpit's own thrust, not subscription output (the bells'
@@ -370,15 +371,14 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
    for(const restore of modules)restore();
   };
  }
- function renderData(data:WireCockpitData,now:number){
+ function renderData(data:WireCockpitData,now:number){renderModel(deckModel(data,now));}
+ function renderModel({data,received,now}:DeckModel){
   // Owner badcase 11-21 (B1): within one page context (a consent or store change arrives as `clear` first and drops
   // lastData), a reply whose history the engine could not read this time ("unavailable" right after "local-history") is
   // a loading state, not "no usage record yet". The last local history stays for up to HISTORY_HOLD_MS; "recording-off"
   // and a newer local history always replace it.
-  const held=heldHistory&&data.history?.coverage==='unavailable'&&now-heldHistory.at>=0&&now-heldHistory.at<HISTORY_HOLD_MS?heldHistory:null;
-  const nextHeld=data.history?.coverage==='local-history'?{history:data.history,at:now}:held;
-  const received=data;
-  data=expireSessionActivity(data,now);
+  const held=heldHistory&&received.history?.coverage==='unavailable'&&now-heldHistory.at>=0&&now-heldHistory.at<HISTORY_HOLD_MS?heldHistory:null;
+  const nextHeld=received.history?.coverage==='local-history'?{history:received.history,at:now}:held;
   if(held)data={...data,history:held.history};
   const previous=lastData,previousAt=lastRenderedAt,restore=snapshot(),restoreDeck=deck.checkpoint();
   try{renderInto(data,now);workingSig=workingSignature(data,now);heldHistory=nextHeld;lastReceived=received;showingHeld=!!held;}
@@ -427,7 +427,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   // faders and the porthole. Selection only: the MFD page does not change and no tried effort arrives with it.
   fieldClosed(){root.dispatchEvent(new CustomEvent('field-closed'));},
   selectModel(id){hudSelected=id;markPorthole(id);deck.selectModel(id);if(lastData)preserveFocus(()=>paintHud(frame.hud,lastData!,locale,hudOptions()));},
-  render:renderData,
+  render:renderModel,
   nextDeadline(){if(!lastData)return null;const own=minDeadline(minDeadline(nextDeadline(lastData,lastRenderedAt),newsClock.nextChange(drawnNews(lastData,lastRenderedAt),lastRenderedAt)),holdEnds()),plugin=plugins.nextDeadline();return own===null?plugin:plugin===null?own:Math.min(own,plugin);},
   expire(now){expireHold(now);},
   tick(now){if(expireHold(now))return;refreshDeadlines(now);},

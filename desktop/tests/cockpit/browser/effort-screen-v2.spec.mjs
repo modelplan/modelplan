@@ -24,7 +24,7 @@ async function open(page,{locale='en',theme='night',height=890,edit=null}={}){
 }
 async function openSol(page){
  await page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first().locator('.fd-strip').click();
- const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
+ const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
  await expect(screen.locator('.mfd-title')).toContainText('Sol 6.1');
  return screen;
 }
@@ -107,7 +107,7 @@ test('Sol 6.1: hovering XHigh shows 46.0 and $0.630 while the trial stays Med; l
  // Enter on a focused key tries it (and the key keeps the keyboard focus through the redraw)
  await screen.locator('.lad[data-hover="XHigh"]').focus();await page.keyboard.press('Enter');
  await expect(screen.locator('.lad.try')).toHaveText('XHigh');await expect(screen.locator('.er-d')).toHaveText(['+68%','+7%']);
- await expect(page.locator('.mfd-page.pg-compare .lad[data-hover="XHigh"]')).toBeFocused();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare] .lad[data-hover="XHigh"]')).toBeFocused();
 });
 
 test('every text on the screen is at least 10 px and nothing is clipped, in both languages and themes',async({page})=>{

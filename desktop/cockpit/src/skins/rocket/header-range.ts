@@ -4,14 +4,14 @@
 // the halves of the gaps beside it (see strip header.css). The page only shows the range and reports a request; the
 // owner of the range is the app (WP-09), so the caller decides what a request does. With no usage source the keys look dim (data-nosource)
 // but still accept and remember a choice (R3 section 5).
-import {ht} from './host-text.js';
+import {ht} from '../../host-text.js';
 
 export type HeaderRange='today'|'7d'|'30d';
 export const headerRanges:readonly HeaderRange[]=['today','7d','30d'];
 const labelKey:Record<HeaderRange,string>={today:'host.rangeToday','7d':'host.range7d','30d':'host.range30d'};
 
 export function headerRangeMarkup():string {
-  return `<span class="ck-range" data-range role="radiogroup" aria-label="Time range">${headerRanges.map(k=>`<button type="button" class="rk" data-range-key="${k}" data-mat="part" role="radio" aria-checked="false" tabindex="-1"><i class="rk-cap" aria-hidden="true"></i><span class="rk-label"></span></button>`).join('')}</span>`;
+  return `<span class="ck-range" data-range role="radiogroup" aria-label="Time range">${headerRanges.map(k=>`<button type="button" class="rk" data-role="range-key" data-range-key="${k}" data-mat="part" role="radio" aria-checked="false" tabindex="-1"><i class="rk-cap" aria-hidden="true"></i><span class="rk-label"></span></button>`).join('')}</span>`;
 }
 
 export function mountHeaderRange(root:HTMLElement,request:(range:HeaderRange)=>void,initial:HeaderRange='7d') {

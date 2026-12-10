@@ -602,7 +602,7 @@ class Steps(unittest.TestCase):
         self.assertNotIn({"op": "click", "target": "subrole:AXCloseButton"}, step["actions"])
 
     def test_the_3d_field_label_is_the_one_the_cockpit_sets(self):
-        source = (ROOT.parents[2] / "cockpit/src/porthole-still.ts")
+        source = (ROOT.parents[2] / "cockpit/src/skins/rocket/porthole-still.ts")
         if not source.exists():
             self.skipTest("cockpit sources not in this checkout")
         strings = ROOT.parents[2] / "cockpit/study/rocket-r1/strings/host.js"
