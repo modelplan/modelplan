@@ -291,3 +291,132 @@ func TestA01ForgetToolScrubsSidecars(t *testing.T) {
 	a01Want(t, cache, "claude-code/ claude-code/max")
 	a01SidecarsClean(t, cache, "codex/pro", "codex/team", "codex/plus")
 }
+
+// legacyRead is v0.5.82 taking one reading of a row, with that build's own comparisons
+// (history.go and pace.go at v0.5.82): cycles.json takes it when the untruncated reading time is
+// after the row's second-truncated lastAt and the meter rose, then stores the truncated time;
+// pace.json truncates first and needs a later second. It reports which ledger it rewrote.
+func legacyRead(t *testing.T, cache, source, plan, kind string, windowMinutes int, resetsAt time.Time, used float64, observedAt time.Time) (cycles, pace bool) {
+	t.Helper()
+	var l struct {
+		SchemaVersion int           `json:"schemaVersion"`
+		Cycles        []legacyCycle `json:"cycles"`
+	}
+	var p struct {
+		SchemaVersion int               `json:"schemaVersion"`
+		Since         time.Time         `json:"since"`
+		Cycles        []legacyPaceCycle `json:"cycles"`
+	}
+	for path, doc := range map[string]any{history.Path(cache): &l, history.PacePath(cache): &p} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	near := func(a time.Time) bool { d := a.Sub(resetsAt); return d < 2*time.Minute && d > -2*time.Minute }
+	for i := range l.Cycles {
+		c := &l.Cycles[i]
+		if c.Source != source || c.Plan != plan || c.Limit != "" || c.Kind != kind || c.WindowMinutes != windowMinutes || !near(c.ResetsAt) {
+			continue
+		}
+		if !observedAt.After(c.LastAt) || used <= c.LastUsed {
+			break
+		}
+		c.Spent = append(c.Spent, legacyShare{Points: used - c.LastUsed})
+		c.LastAt, c.LastUsed, cycles = observedAt.UTC().Truncate(time.Second), used, true
+		break
+	}
+	at := observedAt.UTC().Truncate(time.Second)
+	for i := range p.Cycles {
+		c := &p.Cycles[i]
+		if c.Source != source || c.Plan != plan || c.Limit != "" || c.Kind != kind || c.WindowMinutes != windowMinutes || !near(c.ResetsAt) {
+			continue
+		}
+		gap := at.Sub(c.LastObservedAt)
+		if gap <= 0 || (used == c.LastUsed && gap < 2*time.Minute) {
+			break
+		}
+		if d := used - c.LastUsed; d > 0 {
+			c.Points += d
+			c.Spent = append(c.Spent, legacyShare{Points: d})
+		}
+		c.LastObservedAt, c.LastUsed, pace = at, used, true
+		c.Readings++
+		break
+	}
+	if cycles {
+		b, _ := json.MarshalIndent(l, "", " ")
+		if err := os.WriteFile(history.Path(cache), append(b, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pace {
+		b, _ := json.Marshal(p)
+		if err := os.WriteFile(history.PacePath(cache), append(b, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cycles, pace
+}
+
+// macrev2-1665-1: v0.5.82 adds a saved-sign-in reading to the runtime-only codex/team cycle half a
+// second after the new build's last reading. cycles.json takes it (the untruncated time is later)
+// and stores the same second-truncated lastAt the sidecar entry has, so only the meter tells the
+// entry is stale: the row is then untracked and the saved-sign-in Forget erases it. pace.json's
+// own comparison truncates first and refuses the reading, so its runtime-only row stays tracked
+// and is kept. Unrelated rows stay in both.
+func TestA01LegacyAdvanceWithinTheSameSecondIsUntracked(t *testing.T) {
+	cache := a01Record(t)
+	last := a01Now.Add(10 * time.Minute)
+	cycles, pace := legacyRead(t, cache, "codex", "team", "weekly", 10080, a01Now.Add(96*time.Hour), 25, last.Add(500*time.Millisecond))
+	if !cycles || pace {
+		t.Fatalf("legacy same-second reading: cycles.json rewritten %v (want true), pace.json %v (want false)", cycles, pace)
+	}
+	for _, x := range ledgerRowsAt(t, history.Path(cache)) {
+		if x.Source == "codex" && x.Plan == "team" && (!x.LastAt.Equal(last) || x.LastUsed != 25) {
+			t.Fatalf("codex/team after the legacy reading: lastAt %v lastUsed %v; want %v and 25 (same second, meter moved)", x.LastAt, x.LastUsed, last)
+		}
+	}
+
+	forgetSavedLogin(t, cache)
+
+	got := a01Rows(t, cache)
+	if want := "claude-code/ claude-code/max codex/plus"; got["cycles.json"] != want {
+		t.Fatalf("cycles.json rows = %q, want %q", got["cycles.json"], want)
+	}
+	if want := "claude-code/ claude-code/max codex/plus codex/team"; got["pace.json"] != want {
+		t.Fatalf("pace.json rows = %q, want %q", got["pace.json"], want)
+	}
+	b, err := os.ReadFile(quota.LedgerFeedsPath(history.Path(cache)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"plan":"team"`) || strings.Contains(string(b), `"plan":"pro"`) {
+		t.Fatalf("cycles-feeds.json still names an erased row: %s", b)
+	}
+}
+
+type a01MeterRow struct {
+	Source   string    `json:"source"`
+	Plan     string    `json:"plan"`
+	LastAt   time.Time `json:"lastAt"`
+	LastUsed float64   `json:"lastUsed"`
+}
+
+func ledgerRowsAt(t *testing.T, path string) []a01MeterRow {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Cycles []a01MeterRow `json:"cycles"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Cycles
+}

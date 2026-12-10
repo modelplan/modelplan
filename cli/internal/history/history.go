@@ -117,7 +117,7 @@ func observe(cache string, r quota.Report, now time.Time) error {
 	for i := range l.Cycles {
 		c := &l.Cycles[i]
 		if len(c.Feeds) == 0 { // stripped by an older build's rewrite (A01), or never kept
-			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt))
+			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0))
 		}
 	}
 	changed := false
@@ -136,7 +136,7 @@ func observe(cache string, r quota.Report, now time.Time) error {
 	l.prune(now)
 	var feeds []quota.LedgerFeed
 	for _, c := range l.Cycles {
-		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt), c.Feeds)
+		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
 	}
 	b, _ := json.MarshalIndent(l, "", " ")
 	return errors.Join(writeFeeds(Path(cache), sideOK, feeds), write(Path(cache), append(b, '\n')))
@@ -154,8 +154,8 @@ func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
 	return entries, status == "" || status == "missing"
 }
 
-func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time) quota.LedgerFeed {
-	return quota.LedgerFeed{Source: source, Plan: plan, Limit: limit, Kind: kind, WindowMinutes: windowMinutes, ResetsAt: resetsAt, Last: last}
+func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time, used float64, readings int) quota.LedgerFeed {
+	return quota.LedgerFeed{Source: source, Plan: plan, Limit: limit, Kind: kind, WindowMinutes: windowMinutes, ResetsAt: resetsAt, Last: last, Used: used, Readings: readings}
 }
 
 func appendFeed(entries []quota.LedgerFeed, key quota.LedgerFeed, feeds []string) []quota.LedgerFeed {
