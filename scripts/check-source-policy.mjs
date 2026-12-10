@@ -143,8 +143,8 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     assert.ok(code.includes('"desktop/official-visuals/runtime/field-scene/launch-field.js"'), "exact three.js attribution path");
     continue;
   }
-  assert.ok(["desktop/build.mjs", "desktop/cockpit/build.mjs"].includes(p), "community build must not read the reserved visuals: " + p);
-  const end = p === "desktop/cockpit/build.mjs" ? "} else {" : "} else if (external) {";
+  assert.ok(p === "desktop/cockpit/build.mjs", "community build must not read the reserved visuals: " + p);
+  const end = "} else {";
   const branch = code.slice(code.indexOf("if (official) {"), code.indexOf(end));
   assert.ok(
     code.indexOf("if (official) {") >= 0 && code.split("official-visuals").length === branch.split("official-visuals").length,
@@ -199,7 +199,7 @@ for (const p of tracked.filter(isWorkflowFile)) {
   assert.deepEqual(problems, [], "trusted-mac GUI guard (D94): " + problems.join(", "));
 }
 assert.ok(
-  !(await read("desktop/build.mjs"))
+  !(await read("desktop/cockpit/build.mjs"))
     .toString()
     .includes("kit('kit/tokens.css')"),
   "community build must not silently load official visual kit",

@@ -36,7 +36,7 @@ reserved licence. Its eight baseline records point to the exact owner-confirmed
 day/night idle/pressed cap exports at both scales. They are cap-image baselines,
 not whole-window or integrated-button screenshots.
 
-`node desktop/build.mjs --official` verifies and copies this pack into the built
+`node desktop/cockpit/build.mjs --official` verifies and copies this pack into the built
 app's `runtime/` directory. The default community build excludes this pack.
 Native Dock/cockpit consumers bind the manifest in their own integration work.
 

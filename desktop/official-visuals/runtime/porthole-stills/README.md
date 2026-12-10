@@ -28,6 +28,6 @@ record and every referenced layer are checked without executing a renderer. Mode
 identifiers label images and placement recipes; this pack contains no scoring or
 model-selection logic. Display consumers choose their own current data and labels.
 
-node desktop/build.mjs --official verifies and includes this pack at
+node desktop/cockpit/build.mjs --official verifies and includes this pack at
 runtime/porthole-stills/. The community edition uses its independent appearance.
 Run node scripts/check-porthole-pack.mjs and node scripts/check-visual-pack.mjs.
