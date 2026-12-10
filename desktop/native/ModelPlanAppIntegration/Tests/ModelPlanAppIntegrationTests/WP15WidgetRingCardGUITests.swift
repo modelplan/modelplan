@@ -22,12 +22,12 @@ import ModelPlanWire
 @MainActor final class WP15WidgetRingCardGUITests: XCTestCase {
     private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
-    private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .chinese) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
+    private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .chinese, skin: SettingsSkin = .graphite) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-gui-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await store.update { p in
-            p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = .medium; p.showPercentages = true; p.language = language
+            p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = .medium; p.showPercentages = true; p.language = language; p.skin = skin
             for _ in 0..<16 { p.onboarding.next() }
         }
         let snapshot = try WP15Rows.snapshot(members, base: base)
@@ -45,7 +45,7 @@ import ModelPlanWire
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == members.count, view.presentedImageForChecks != nil { break }
+            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == members.count, (skin != .graphite || view.presentedImageForChecks != nil) { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         return (app, view)
@@ -54,7 +54,9 @@ import ModelPlanWire
         let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
         let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/wp15", isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        if let writer = CGImageDestinationCreateWithURL(out.appendingPathComponent(name) as CFURL, "public.png" as CFString, 1, nil) {
+        let destination = out.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let writer = CGImageDestinationCreateWithURL(destination as CFURL, "public.png" as CFString, 1, nil) {
             CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
         }
     }
@@ -106,6 +108,143 @@ import ModelPlanWire
             view.retireOfficialPresentation()
             XCTAssertTrue(view.interactionTargets(edge: .right).isEmpty)
         }
+    }
+
+
+    /// D703 evidence-only harness. The PR renderer, pointer dispatcher and card controller are unchanged.
+    func testD703CaptureNativeWidgetDesignEvidence() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let idItems: [(String, String, Double, Double)] = [
+            ("codex", "Codex", 0, 0), ("zai", "ZCode", 56, 53), ("antigravity", "Antigravity", 0, 0),
+            ("claude", "Claude", 71, 62), ("kimi", "Kimi", 66, 0), ("gemini", "Gemini", 81, 90),
+            ("copilot", "Copilot", 75, 0), ("qwen", "Qwen", 64, 0), ("minimax", "MiniMax", 45, 0)
+        ]
+        let resource = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../desktop/third-party/dock-resources/Resources/Marks").standardizedFileURL
+        let markNames = ["codex": "openai.svg", "zai": "zai-white.svg", "antigravity": "antigravity.png",
+                         "claude": "claude.svg", "kimi": "kimi.svg", "gemini": "gemini.svg"]
+        let marks = markNames.compactMapValues { NSImage(contentsOf: resource.appendingPathComponent($0)) }
+        let panel = DockInstrumentView(frame: .zero)
+        defer { panel.dispose() }
+        panel.presentationBackingScale = 1
+        panel.appearanceDisplaySize = CGSize(width: 1440, height: 1000)
+
+        for (finish, dark, skin) in [("silver", false, SettingsSkin.teSilver), ("black", true, .teBlack)] {
+            for side in [48, 56, 64] {
+                for state in ["normal", "peaks", "stale", "cant-read", "consent", "many", "overflow"] {
+                    let readings = try idItems.prefix(state == "overflow" ? 9 : state == "many" ? 6 : 4).map { id, name, week, session in
+                        let weekRemaining = state == "normal" && id == "codex" ? 34 :
+                            state == "normal" && id == "zai" ? 78 :
+                            state == "normal" && id == "antigravity" ? 88 : week
+                        var windows = [DockQuotaWindowInput(id: "week", period: .week, label: "周",
+                            remainingPercent: weekRemaining, resetsAt: now.addingTimeInterval(5 * 86_400), durationSeconds: 604_800)]
+                        if session > 0 {
+                            windows.append(.init(id: "session", period: .fiveHour, label: "5时",
+                                remainingPercent: session, resetsAt: now.addingTimeInterval(2 * 3600), durationSeconds: 18_000))
+                        }
+                        var input = DockInstrumentInput(id: id, name: name, windows: windows)
+                        input.dataState = .fresh
+                        var reading = try DockInstrumentProjection.evaluate(input, now: now)
+                        reading.readoutDimmed = (state == "stale" && ["zai", "claude"].contains(id)) || (state == "cant-read" && id == "claude")
+                        return reading
+                    }
+                    try panel.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),
+                        dark: dark, locale: "zh", marks: marks, topMark: CockpitEntryGlyph.image,
+                        peakIDs: state == "peaks" ? ["zai"] : [], failedIDs: state == "cant-read" ? ["claude"] : [],
+                        consentIDs: state == "consent" ? ["codex", "claude"] : [], now: now, deckOpen: false)
+                    try write(try d703Widget(panel), "d703/\(finish)-\(side)-\(state).png")
+                }
+            }
+
+            let members: [WP15Rows.Member] = [.tight, .keptRecent, .keptOld, .unread]
+            let (app, view) = try await launch(members, skin: skin)
+            let host = app.composition.dock
+            host.cockpitEntryEnabled = true
+            for (member, name) in [(WP15Rows.Member.tight, "fresh"), (.keptRecent, "stale"), (.unread, "cant-read")] {
+                try presentSyntheticHostCard(host, id: member.ref)
+                let card = try d703Card(host.card)
+                try write(card, "d703/\(finish)-hover-\(name).png")
+                let anchor = try XCTUnwrap(view.interactionAnchor(member.ref))
+                try write(try d703Composite(widget: d703Widget(view), card: card, at: anchor.minY),
+                    "d703/\(finish)-hover-\(name)-paired.png")
+            }
+
+            let scope = WP15Rows.Member.tight.ref
+            let anchor = try XCTUnwrap(view.interactionAnchor(scope))
+            let content = try XCTUnwrap(host.cardContent(for: scope, at: base))
+            var hovered: String?
+            let start = ProcessInfo.processInfo.systemUptime
+            let clock = { ProcessInfo.processInfo.systemUptime - start }
+            let controller = DockInteractionController(clock: clock, scheduler: DockCommonModeScheduler(clock: clock)) {
+                var result = DockInteractionEnvironment(catalogue: [scope], preferences: .init(),
+                    targets: view.interactionTargets(edge: .right), hoveredID: hovered,
+                    insideShared: hovered != nil, parentExpanded: true, active: true, contents: [scope: content])
+                result.hoverDelay = 0.3
+                return result
+            }
+            host.installInteraction(controller)
+            controller.start()
+            defer { controller.stop() }
+            var delivered: [String] = []
+            host.subscriptionCockpitRequested = { id in
+                delivered.append(id)
+                host.ignitionCockpitState = .dockedOpen
+            }
+            for frame in 0..<58 {
+                if frame == 10 { hovered = scope }
+                if frame == 32 { hovered = nil }
+                if frame == 44 { _ = view.performPointerPress(atLocal: CGPoint(x: anchor.midX, y: anchor.midY)) }
+                if frame == 52 { host.ignitionCockpitState = .closed }
+                controller.refresh()
+                let card = host.card.isHidden ? nil : try? d703Card(host.card)
+                try write(try d703Composite(widget: d703Widget(view), card: card, at: anchor.minY),
+                    "d703/frames-\(finish)/\(String(format: "%04d", frame)).png")
+                try await Task.sleep(for: .milliseconds(33))
+            }
+            let env = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
+            try Data((delivered.joined(separator: "\n") + "\n").utf8)
+                .write(to: env.appendingPathComponent("dock-instrument-checks/dock-visual/wp15/d703/\(finish)-tile-scope.txt"))
+        }
+    }
+
+    private func d703Widget(_ view: DockInstrumentView) throws -> CGImage {
+        let context = try d703Context(width: Int(view.bounds.width), height: Int(view.bounds.height))
+        context.translateBy(x: 0, y: view.bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func d703Card(_ view: DockCardView) throws -> CGImage {
+        let bounds = view.bounds
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(bounds.width)),
+            pixelsHigh: Int(ceil(bounds.height)), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = bounds.size
+        view.cacheDisplay(in: bounds, to: bitmap)
+        return try XCTUnwrap(bitmap.cgImage)
+    }
+
+    private func d703Context(width: Int, height: Int) throws -> CGContext {
+        try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    }
+
+    private func d703Composite(widget: CGImage, card: CGImage?, at rowTop: CGFloat) throws -> CGImage {
+        let width = 320, height = 480
+        let context = try d703Context(width: width, height: height)
+        let x = width - widget.width - 6, top = 6
+        context.setFillColor(CGColor(gray: 0.19, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(widget, in: CGRect(x: x, y: height - top - widget.height, width: widget.width, height: widget.height))
+        if let card {
+            context.draw(card, in: CGRect(x: x - card.width - 2, y: height - top - Int(rowTop) - card.height,
+                                            width: card.width, height: card.height))
+        }
+        return try XCTUnwrap(context.makeImage())
     }
 
     /// DOCK-3.2-50 / -51 on the painted Dock: a kept reading keeps its number (dim after an hour), an unreadable one keeps
