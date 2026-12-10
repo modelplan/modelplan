@@ -152,8 +152,8 @@ jobs:
     name: webkit-shard / ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires all
-    # three, so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
+    # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires both,
+    # so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
     outputs:
       ev_callback_counts: ${{ steps.callback_counts.outputs.verified }}
       ev_click_walk: ${{ steps.click_walk.outputs.verified }}
