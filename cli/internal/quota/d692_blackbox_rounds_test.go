@@ -117,14 +117,18 @@ func zaiBlackboxRun(t *testing.T, on bool) (cache string, calls *atomic.Int32) {
 		t.Fatalf("empty round shape: %s", s)
 	}
 
-	// A manual reread one minute after the empty answer, on the provider-file route: the outer loop lets it
-	// through (b12-owner-1) but the reader's own state gate answers from its cache and nothing is sent.
-	// The black box names that gate; PR 2 (one admission for manual and automatic reads) removes it.
+	// A manual reread one minute after the empty answer, on the provider-file route, is sent (b12-owner-1,
+	// #1677). The black box records the request, the still-empty answer's shape and the kept last good card.
 	before := calls.Load()
 	read(t0.Add(NativeEvery+time.Minute), true)
 	manual := lastRecord(t, cache)
-	if manual.Trigger != "manual" || calls.Load() != before || manual.Skip != "reader_gate" || manual.Card != "stale" {
+	if manual.Trigger != "manual" || calls.Load() != before+1 || manual.Skip != "" || len(manual.HTTP) != 1 || manual.HTTP[0] != 200 ||
+		!manual.Empty || manual.Anomaly != "empty" || len(manual.Responses) != 1 || manual.Responses[0].Shape == nil ||
+		manual.Cache != "kept_last_good" || manual.Card != "stale" || manual.CardWindows != *good.Windows {
 		t.Fatalf("manual round: %+v (calls %d -> %d)", manual, before, calls.Load())
+	}
+	if s := string(manual.Responses[0].Shape); !strings.Contains(s, `"limits":[]`) {
+		t.Fatalf("manual round shape: %s", s)
 	}
 
 	// Inside the floor an automatic read is skipped, and says so.
