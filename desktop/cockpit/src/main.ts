@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { CockpitBridge,type BridgeSource } from './bridge.js';
 import { deckModel } from './deck-model.js';
+import { createTESkin } from './skins/te/index.js';
 import { createRocketSkin } from './skins/rocket/index.js';
 import { newsClock } from './news-clock.js';
 declare global {interface Window {modelPlanCockpit?:{receive(raw:string):boolean;clear(raw:string):boolean;state(pageId?:string):string;reject():string};webkit?:{messageHandlers?:{cockpit?:{postMessage(message:string):void}}}}}
@@ -9,7 +10,7 @@ const origin=url.protocol==='modelplan-cockpit:'&&url.hostname==='bundle'?'model
 const root=document.getElementById('cockpit');
 if(pageId&&origin&&root&&window.top===window) {
   let bridge:CockpitBridge;
-  const skin=createRocketSkin();
+  const skin=url.searchParams.get('skin')==='te'?createTESkin():createRocketSkin();
   const mounted=skin.mount(root,{
     action:(action,tool)=>bridge.action(action,tool),
     acknowledge:ids=>bridge.acknowledgeCautions(ids),

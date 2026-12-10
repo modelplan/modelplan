@@ -52,7 +52,10 @@ public struct CockpitAppearance: Equatable, Sendable {
   public enum Profile: String, Sendable { case full }
   /// D604 (owner 2026-12-07): the night colourway from Settings > Appearance. Graphite is the page's default, so the wire
   /// carries `skin` only for grey and an absent field means graphite (like `memberOrder`).
-  public enum Skin: String, Sendable { case graphite, grey }
+  public enum Skin: String, Sendable {
+    case graphite, grey, teSystem, teSilver, teBlack
+    public var usesTE: Bool { self == .teSystem || self == .teSilver || self == .teBlack }
+  }
   public let theme: Theme, locale: Locale, profile: Profile
   public let reduceMotion: Bool, reduceTransparency: Bool, shutterClosed: Bool, detached: Bool
   public let redBelow: Int

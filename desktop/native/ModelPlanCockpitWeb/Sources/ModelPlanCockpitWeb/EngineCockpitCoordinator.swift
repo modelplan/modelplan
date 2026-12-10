@@ -706,11 +706,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     onIntent?(intent)
   }
+  private var lastAppearance: CockpitAppearance?
   public func updateAppearance(_ appearance: CockpitAppearance) {
     hiddenMembers = Set(appearance.hiddenMembers)
     if hiddenMembers.contains(selectedScope) {
       selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all")
     }
+    if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
+    lastAppearance = appearance
     page?.updateAppearance(appearance)
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
