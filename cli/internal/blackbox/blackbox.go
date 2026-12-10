@@ -118,12 +118,15 @@ type Record struct {
 // Round collects one refresh round. Every method is safe on a nil *Round, which is what From returns
 // while the black box is off, so call sites need no checks.
 type Round struct {
-	mu      sync.Mutex
-	cache   string
-	started time.Time
-	rec     Record
-	shapes  []json.RawMessage
-	done    bool
+	mu        sync.Mutex
+	cache     string
+	session   string // the enable session that owns this round (D692-4)
+	started   time.Time
+	rec       Record
+	shapes    []json.RawMessage
+	parse     bool // the reader could not use the answer it recorded
+	committed bool // the reading was published under unchanged consent (D692-3)
+	done      bool
 }
 
 type roundKey struct{}
@@ -148,10 +151,14 @@ var now = time.Now
 // Begin starts a round for provider when the black box is on, else returns nil. The round rides on the
 // returned context, so the HTTP helper below the reader can add its responses.
 func Begin(ctx context.Context, cache, provider, trigger string) (context.Context, *Round) {
-	if cache == "" || !Enabled(cache) {
+	if cache == "" {
 		return ctx, nil
 	}
-	r := &Round{cache: cache, started: now()}
+	session := Session(cache)
+	if session == "" {
+		return ctx, nil
+	}
+	r := &Round{cache: cache, session: session, started: now()}
 	r.rec = Record{V: 1, ID: shortID(), At: r.started.UTC().Truncate(time.Second), Provider: provider, Trigger: trigger}
 	return context.WithValue(ctx, roundKey{}, r), r
 }
@@ -224,6 +231,56 @@ func (r *Round) Status(status int) {
 	r.mu.Unlock()
 }
 
+// ParseFailure marks the recorded answer as one the reader could not use (a runtime error that quoted
+// the usage body), so the line keeps its shape.
+func (r *Round) ParseFailure() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.parse = true
+	r.mu.Unlock()
+}
+
+// Commit marks the round's reading as published. The caller calls it inside the consent publication
+// (under the consent lock, after the fence check), so only a round whose reading was kept under unchanged
+// consent keeps its answers (D692-3).
+func (r *Round) Commit() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.committed = true
+	r.mu.Unlock()
+}
+
+// Committed reports Commit.
+func (r *Round) Committed() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.committed
+}
+
+// Discard drops everything the round learned from the provider (statuses, answers, shapes, result,
+// decisions) and keeps a skip line with reason. Used when consent changed before the reading was
+// published: such a round leaves no response metadata and no baseline.
+func (r *Round) Discard(reason string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done {
+		return
+	}
+	keep := r.rec
+	r.rec = Record{V: 1, ID: keep.ID, At: keep.At, Provider: keep.Provider, Route: keep.Route, Trigger: keep.Trigger, Skip: reason}
+	r.shapes, r.parse, r.committed = nil, false, false
+}
+
 // Asked reports whether any answer (an HTTP status or a runtime answer) was seen in this round.
 func (r *Round) Asked() bool {
 	if r == nil {
@@ -283,7 +340,11 @@ func (r *Round) Finish() {
 	rec.Responses = append([]Response(nil), r.rec.Responses...)
 	shapes := append([]json.RawMessage(nil), r.shapes...)
 	r.mu.Unlock()
-	rec.Anomaly = anomaly(r.cache, rec)
+	parse := r.parse
+	if Session(r.cache) != r.session {
+		return // turned off (and maybe on again) while the round ran: it belongs to a deleted session
+	}
+	rec.Anomaly = anomaly(r.cache, r.session, rec, parse)
 	if rec.Anomaly != "" {
 		for i := range rec.Responses {
 			if i < len(shapes) {
@@ -291,18 +352,18 @@ func (r *Round) Finish() {
 			}
 		}
 	}
-	_ = appendRecord(r.cache, sanitize(rec), now())
+	_ = appendRecord(r.cache, r.session, sanitize(rec), now())
 }
 
 // anomaly decides whether this line keeps the response shapes. The last good window count per provider
 // and route lives in last.json next to the ring; the first good read after the switch is turned on is
 // kept as a baseline shape for fixtures.
-func anomaly(cache string, rec Record) string {
+func anomaly(cache, session string, rec Record, parse bool) string {
 	if rec.Skip != "" || len(rec.Responses) == 0 {
 		return ""
 	}
 	switch {
-	case rec.Code == "parse_error" || rec.Code == "schema_changed":
+	case parse || rec.Code == "parse_error" || rec.Code == "schema_changed":
 		return "parse"
 	case rec.Empty || rec.Code == "" && rec.Windows != nil && *rec.Windows == 0:
 		return "empty"
@@ -312,7 +373,7 @@ func anomaly(cache string, rec Record) string {
 	}
 	key := rec.Provider + "/" + rec.Route
 	last, had := lastWindows(cache, key)
-	rememberWindows(cache, key, *rec.Windows)
+	rememberWindows(cache, session, key, *rec.Windows)
 	switch {
 	case !had:
 		return "baseline"
@@ -353,8 +414,13 @@ func sanitize(rec Record) Record {
 	out := rec.Responses[:0:0]
 	for _, resp := range rec.Responses {
 		resp.Label = word(resp.Label, labels)
-		if resp.Shape != nil && (!ShapeSafe(resp.Shape) || !ValidShape(resp.Label, resp.Shape)) {
-			resp.Shape = json.RawMessage(`{"$withheld":"guard"}`)
+		if resp.Shape != nil {
+			// Canonical re-encoding: a duplicate member or a non-canonical spelling never survives (D692-2).
+			if c, ok := canonicalShape(resp.Shape); ok && ShapeSafe(c) && ValidShape(resp.Label, c) {
+				resp.Shape = c
+			} else {
+				resp.Shape = json.RawMessage(`{"$withheld":"guard"}`)
+			}
 		}
 		out = append(out, resp)
 	}

@@ -389,6 +389,17 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	defer unlock()
 	var refreshErr error
+	// D692: ZCode / Z.ai black-box rounds of this refresh. Each is written after the publication; one whose
+	// reading was not published while consent changed keeps only a consent skip, no answers (D692-3).
+	var pendingRounds []*blackbox.Round
+	defer func() {
+		for _, r := range pendingRounds {
+			if !r.Committed() && !consent.CurrentFence(state.Fence()) {
+				r.Discard("consent")
+			}
+			r.Finish()
+		}
+	}()
 	sort.Strings(managed)
 	for _, provider := range managed {
 		if err := refreshManaged(ctx, p, provider, now); err != nil {
@@ -478,13 +489,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 						return err
 					}
 				}
-				projected := projectLegacyNativeCache(ctx, p, x.Provider, old, now)
-				s.Providers = append(s.Providers, projected)
-				bb.Card(blackboxCard(projected.Status == "ok", len(projected.Windows)), len(projected.Windows))
+				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
 			}
 			bb.Skip("not_due")
 			bb.Cache("unchanged", "")
-			bb.Finish()
+			pendingRounds = pend(pendingRounds, bb)
 			continue
 		}
 		reserve := 5 * time.Minute
@@ -493,7 +502,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		if err := reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve)); err != nil {
 			bb.Skip("busy")
-			bb.Finish()
+			pendingRounds = pend(pendingRounds, bb)
 			if !diagnostic {
 				return err
 			}
@@ -580,7 +589,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
 				bb.Result(ReaderErrorCode(e.ErrorCode), e.ErrorCode == zaiNoLimitsCode, 0)
 				bb.Cache("dropped", "key_changed")
-				bb.Finish()
+				pendingRounds = pend(pendingRounds, bb)
 				continue
 			}
 		}
@@ -688,8 +697,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			bb.Result(e.ErrorCode, emptyLimits || attemptOK && attemptWindows == 0, attemptWindows)
 			blackboxCache(bb, attemptOK, len(e.Windows), len(previous[x.Provider].Windows), e.ErrorCode)
-			bb.Card(blackboxCard(e.Status == "ok", len(e.Windows)), len(e.Windows))
-			bb.Finish()
+			pendingRounds = pend(pendingRounds, bb) // card and line after the publication below
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
@@ -736,9 +744,22 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		rememberNative(p.Cache, s)
+		// D692-3: under the consent publication lock, after its fence check: these rounds' readings were
+		// kept under unchanged consent, so their answers may stay in the black box.
+		for _, r := range pendingRounds {
+			r.Commit()
+		}
 		return nil
 	}); err != nil {
 		return err
+	}
+	if len(pendingRounds) > 0 {
+		// D692-7: the card each round led to, from the production projection of what was just published.
+		card, windows := zaiProjectedCard(p, now)
+		for _, r := range pendingRounds {
+			r.Card(card, windows)
+			r.Finish()
+		}
 	}
 	return refreshErr
 }
@@ -1609,6 +1630,39 @@ func zaiBlackboxRoute(p Paths, x Selection) string {
 		return "provider-file"
 	}
 	return "detected-key"
+}
+
+func pend(rounds []*blackbox.Round, r *blackbox.Round) []*blackbox.Round {
+	if r == nil {
+		return rounds
+	}
+	return append(rounds, r)
+}
+
+// zaiProjectedCard is what the ZCode / Z.ai card shows from the published snapshot: the same projection
+// (applyNative: expired windows pruned, retained readings marked) the app reads.
+func zaiProjectedCard(p Paths, now time.Time) (string, int) {
+	var r Report
+	applyNative(&r, p, now)
+	status := ""
+	for _, s := range r.Sources {
+		if s.Source == "native:zai" {
+			status = s.Status
+		}
+	}
+	for _, a := range r.Accounts {
+		if a.Source != "native:zai" || len(a.Windows) == 0 {
+			continue
+		}
+		if a.retained || status != "ok" {
+			return "stale", len(a.Windows)
+		}
+		return "fresh", len(a.Windows)
+	}
+	if status == "empty" {
+		return "no_usage_windows", 0
+	}
+	return "unreadable", 0
 }
 
 // blackboxCard is the card state a published entry leads to (connections.go quotaLevel: windows shown

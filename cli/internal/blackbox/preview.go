@@ -2,6 +2,8 @@
 package blackbox
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,7 +13,7 @@ import (
 	"time"
 )
 
-// Export is what leaves the Mac: the ring's lines, exactly as the preview showed them.
+// Export is what leaves the Mac: the ring's lines exactly as the preview showed them.
 type Export struct {
 	Schema      string    `json:"schema"`
 	GeneratedAt time.Time `json:"generatedAt"`
@@ -19,49 +21,96 @@ type Export struct {
 	Records     []Record  `json:"records"`
 }
 
+// previewFile is what a preview leaves on disk: no copy of the lines, only which lines and the digest of
+// their canonical encoding. The id is the start of that digest, so the id names one exact content (D692-2).
+type previewFile struct {
+	Schema      string    `json:"schema"`
+	PreviewID   string    `json:"previewId"`
+	GeneratedAt time.Time `json:"generatedAt"`
+	Digest      string    `json:"digest"`
+	RecordIDs   []string  `json:"recordIds"`
+}
+
 // PreviewKeep: a preview older than this is no longer exportable; preview again.
 const PreviewKeep = 24 * time.Hour
 
+const exportSchema = "modelplan-blackbox/1"
+
+var previewIDShape = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
 func previewPath(cache, id string) string { return filepath.Join(Dir(cache), "preview-"+id+".json") }
 
-// Preview freezes the ring as it is now into a preview the owner reads before anything is exported.
-// The export then carries exactly this file (Previewed), never a newer ring.
+// digestOf is the SHA-256 of the canonical encoding of e without its id.
+func digestOf(e Export) (string, error) {
+	e.PreviewID = ""
+	b, err := json.Marshal(e)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// Preview freezes the ring as it is now into a preview the owner reads before anything is exported. It
+// returns the id and the export exactly as it would be shared.
 func Preview(cache string, at time.Time) (string, []byte, error) {
 	if !Enabled(cache) {
 		return "", nil, errors.New("black box is off")
 	}
-	prunePreviews(cache, at)
-	id := shortID()
-	e := Export{Schema: "modelplan-blackbox/1", GeneratedAt: at.UTC().Truncate(time.Second), PreviewID: id, Records: Records(cache, at)}
-	b, err := json.MarshalIndent(e, "", "  ")
+	Maintain(cache, at)
+	e := Export{Schema: exportSchema, GeneratedAt: at.UTC().Truncate(time.Second), Records: Records(cache, at)}
+	digest, err := digestOf(e)
 	if err != nil {
 		return "", nil, err
 	}
-	b = append(b, '\n')
-	if err := writeAtomic(previewPath(cache, id), b); err != nil {
+	e.PreviewID = digest[:16]
+	ids := make([]string, len(e.Records))
+	for i, r := range e.Records {
+		ids[i] = r.ID
+	}
+	pf, _ := json.Marshal(previewFile{Schema: exportSchema, PreviewID: e.PreviewID, GeneratedAt: e.GeneratedAt, Digest: digest, RecordIDs: ids})
+	// One preview at a time: a new preview replaces the previous one.
+	removePreviews(cache, func(string) bool { return true })
+	if err := writeAtomic(previewPath(cache, e.PreviewID), pf); err != nil {
 		return "", nil, err
 	}
-	return id, b, nil
+	shown, err := json.MarshalIndent(e, "", "  ")
+	if err != nil {
+		return "", nil, err
+	}
+	return e.PreviewID, append(shown, '\n'), nil
 }
 
-func prunePreviews(cache string, at time.Time) {
+func removePreviews(cache string, drop func(path string) bool) {
 	entries, _ := os.ReadDir(Dir(cache))
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "preview-") {
-			continue
-		}
-		if fi, err := e.Info(); err == nil && at.Sub(fi.ModTime()) > PreviewKeep {
-			_ = os.Remove(filepath.Join(Dir(cache), e.Name()))
+		if strings.HasPrefix(e.Name(), "preview-") {
+			if p := filepath.Join(Dir(cache), e.Name()); drop(p) {
+				_ = os.Remove(p)
+			}
 		}
 	}
 }
 
-// Previewed returns the preview id for the diagnostics export, checked again line by line. An unknown,
-// expired or altered preview is refused, never replaced by the current ring.
+// prunePreviews removes previews past PreviewKeep (by their own time and by the file's).
+func prunePreviews(cache string, at time.Time) {
+	removePreviews(cache, func(p string) bool {
+		var pf previewFile
+		b, err := os.ReadFile(p)
+		fi, serr := os.Stat(p)
+		return err != nil || serr != nil || json.Unmarshal(b, &pf) != nil ||
+			at.Sub(pf.GeneratedAt) > PreviewKeep || at.Sub(fi.ModTime()) > PreviewKeep
+	})
+}
+
+// Previewed rebuilds the export of preview id from the ring and returns it only when its canonical
+// encoding still has the digest the preview recorded. An unknown, expired or changed preview, or a ring
+// line edited or dropped since, is refused, never replaced by other content.
 func Previewed(cache, id string, at time.Time) (json.RawMessage, error) {
-	if !hexID.MatchString(id) {
+	if !previewIDShape.MatchString(id) {
 		return nil, errors.New("unknown preview")
 	}
+	Maintain(cache, at)
 	path := previewPath(cache, id)
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {
@@ -71,16 +120,30 @@ func Previewed(cache, id string, at time.Time) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	var e Export
-	if json.Unmarshal(b, &e) != nil || e.Schema != "modelplan-blackbox/1" || e.PreviewID != id {
+	var pf previewFile
+	if json.Unmarshal(b, &pf) != nil || pf.Schema != exportSchema || pf.PreviewID != id || !strings.HasPrefix(pf.Digest, id) {
 		return nil, errors.New("preview unreadable")
 	}
-	if at.Sub(e.GeneratedAt) > PreviewKeep || e.GeneratedAt.After(at.Add(time.Hour)) {
+	if at.Sub(pf.GeneratedAt) > PreviewKeep || pf.GeneratedAt.After(at.Add(time.Hour)) {
 		return nil, errors.New("preview expired")
 	}
-	for i, r := range e.Records {
-		e.Records[i] = sanitize(r) // every word on its vocabulary, every shape valid for its label
+	byID := map[string]Record{}
+	for _, r := range Records(cache, at) {
+		byID[r.ID] = r
 	}
+	e := Export{Schema: exportSchema, GeneratedAt: pf.GeneratedAt, Records: []Record{}}
+	for _, rid := range pf.RecordIDs {
+		r, ok := byID[rid]
+		if !ok {
+			return nil, errors.New("preview no longer matches the black box; preview again")
+		}
+		e.Records = append(e.Records, r)
+	}
+	digest, err := digestOf(e)
+	if err != nil || digest != pf.Digest {
+		return nil, errors.New("preview no longer matches the black box; preview again")
+	}
+	e.PreviewID = id
 	return json.Marshal(e)
 }
 
@@ -93,9 +156,19 @@ var (
 	moreWord = regexp.MustCompile(`^\$more:[0-9]{1,6}$`)
 )
 
+// canonicalShape re-encodes a shape from its decoded value (sorted keys, one member per key).
+func canonicalShape(raw json.RawMessage) (json.RawMessage, bool) {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil, false
+	}
+	b, err := json.Marshal(v)
+	return b, err == nil
+}
+
 // ValidShape checks a shape structurally against the label's allow-list: every key is allow-listed,
-// a placeholder, a safe id or a marker; every string is a fixed word or an enum value of the label;
-// every number is a small integer. It is how a stored line is trusted again before export.
+// a placeholder, a listed limit id or a marker; every string is a fixed word or an enum value of the
+// label; every number is a small integer. It is how a stored line is trusted again before export.
 func ValidShape(label string, raw json.RawMessage) bool {
 	p, ok := profiles[label]
 	if !ok {
@@ -139,7 +212,7 @@ func (p profile) valid(v any, depth int) bool {
 	case map[string]any:
 		for k, child := range x {
 			ok := hasKey(p, k) || placeholderKey.MatchString(k) || markerKeys[k] ||
-				strings.HasPrefix(k, "#") && safeID.MatchString(k[1:])
+				strings.HasPrefix(k, "#") && limitIDs[k[1:]]
 			if !ok || !p.valid(child, depth+1) {
 				return false
 			}

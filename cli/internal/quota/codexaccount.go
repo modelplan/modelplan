@@ -664,8 +664,14 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		return errors.New("Codex reader not permitted")
 	}
 	// D692: one black-box round per Codex read (nil, and free, while the black box is off).
+	// A round whose reading was not published while consent changed keeps only a consent skip (D692-3).
 	ctx, bb := blackbox.Begin(ctx, cache, "codex", blackboxTrigger(ctx))
-	defer bb.Finish()
+	defer func() {
+		if !bb.Committed() && !consent.CurrentFence(state.Fence()) {
+			bb.Discard("consent")
+		}
+		bb.Finish()
+	}()
 	// A finished reading must survive a brief hold on the consent lock, and a timed-out read
 	// must still be recorded, so this bounded wait does not follow the read's context.
 	previous := (*accountSnap)(nil)
@@ -703,7 +709,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		if err := book(cache, "codex", now.Add(wait)); err != nil {
 			return err
 		}
-		if bb != nil {
+		record := func() {
 			if s.Route != "" {
 				bb.Route(s.Route)
 			}
@@ -723,8 +729,17 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			bb.Result(code, s.Status == "ok" && attemptWindows == 0, attemptWindows)
 			blackboxCache(bb, s.Status == "ok", shown, before, code)
 			bb.Card(blackboxCard(s.Status == "ok", shown), shown)
+			bb.Commit() // inside the publication, after its fence check (D692-3)
 		}
-		return consent.PublishContext(context.Background(), state.Fence(), func() error { return save(cache, s) })
+		return consent.PublishContext(context.Background(), state.Fence(), func() error {
+			if err := save(cache, s); err != nil {
+				return err
+			}
+			if bb != nil {
+				record()
+			}
+			return nil
+		})
 	}
 	if off() {
 		return errors.New("disabled by MODELPLAN_CODEX_ACCOUNT")
@@ -809,7 +824,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	}
 	bb.Route(route)
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
-		bb.Skip("consent")
+		bb.Discard("consent")
 		return errCodexLaunchRevoked // consent changed mid-read: nothing is recorded
 	}
 	if err != nil {
@@ -1040,6 +1055,13 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		// G3-158: Codex fails the read when its own client cannot decode the usage response (a
 		// plan or field it does not know yet), yet quotes the response body in the error.
 		snap := rateLimitsFromErrorBody(rpcMessage, time.Now())
+		if body := jsonObjectAfter(rpcMessage, "body="); body != "" {
+			// D692-6: the usage body Codex quoted in its decode error, as a shape (never the message).
+			blackboxAnswer(ctx, "codex.usage", 0, "application/json", []byte(body))
+			if snap == nil {
+				blackbox.From(ctx).ParseFailure()
+			}
+		}
 		rpcMessage = ""
 		if snap == nil {
 			return nil, err

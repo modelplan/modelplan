@@ -55,7 +55,10 @@ func blackboxCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "diagnostics: blackbox_off (run: modelplan diagnostics blackbox on)")
 			return exitErr
 		}
-		_, _ = stdout.Write(b)
+		if _, err := stdout.Write(b); err != nil {
+			fmt.Fprintln(stderr, "diagnostics: output_failed")
+			return exitErr
+		}
 		fmt.Fprintf(stderr, "This is everything the export will carry. To include it: modelplan diagnostics --share --blackbox %s (valid 24 hours)\n", id)
 	default:
 		fmt.Fprint(stderr, diagnosticsUsage)

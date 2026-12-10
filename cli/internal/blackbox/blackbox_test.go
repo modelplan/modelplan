@@ -249,9 +249,12 @@ func TestD692_RingStaysUnderFiveMegabytes(t *testing.T) {
 			lines++
 		}
 	}
+	for i := 0; i < 3; i++ {
+		_, _, _ = Preview(cache, now())
+	}
 	_, size := Usage(cache)
 	if size > MaxBytes {
-		t.Fatalf("ring is %d bytes, over %d", size, MaxBytes)
+		t.Fatalf("folder is %d bytes, over %d", size, MaxBytes)
 	}
 	if size < MaxBytes/2 {
 		t.Fatalf("ring is only %d bytes after %d lines: the test did not reach the limit", size, lines)
@@ -272,7 +275,8 @@ func TestD692_PreviewIsWhatIsExported(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertClean(t, "preview", shown)
-	// A line written after the preview is not exported with it.
+	// D692-2: an untouched preview exports the same content after new rounds arrive.
+	fixedNow(t, t0.Add(time.Minute))
 	round(t, cache, "saved-login", zaiBody(zaiLimits), "", false, 2)
 	got, err := Previewed(cache, id, t0.Add(time.Hour))
 	if err != nil {
@@ -281,8 +285,10 @@ func TestD692_PreviewIsWhatIsExported(t *testing.T) {
 	var a, b Export
 	_ = json.Unmarshal(shown, &a)
 	_ = json.Unmarshal(got, &b)
-	if len(a.Records) != 1 || len(b.Records) != 1 || a.Records[0].ID != b.Records[0].ID {
-		t.Fatalf("export differs from preview: %d vs %d records", len(a.Records), len(b.Records))
+	ca, _ := json.Marshal(a)
+	cb, _ := json.Marshal(b)
+	if string(ca) != string(cb) {
+		t.Fatalf("export differs from preview:\n%s\n%s", ca, cb)
 	}
 	if _, err := Previewed(cache, id, t0.Add(PreviewKeep+time.Minute)); err == nil {
 		t.Fatal("an expired preview was exported")
@@ -290,20 +296,135 @@ func TestD692_PreviewIsWhatIsExported(t *testing.T) {
 	if _, err := Previewed(cache, "../../x", t0); err == nil {
 		t.Fatal("a path was accepted as a preview id")
 	}
-	// A hand-edited preview cannot carry text out: the shape is withheld, the words become "other".
-	var e Export
-	_ = json.Unmarshal(shown, &e)
-	e.Records[0].Route = "person.synthetic@example.invalid"
-	e.Records[0].Responses[0].Shape = json.RawMessage(`{"limits":[{"type":"SYNTHETIC vendor prose"}]}`)
-	tampered, _ := json.Marshal(e)
-	_ = os.WriteFile(previewPath(cache, id), tampered, 0o600)
+}
+
+// D692-2: an edit after the preview (a valid window count, a duplicate member hiding a private value, or
+// a rewritten preview file) makes the export fail; it never exports unseen content.
+func TestD692_EditedPreviewOrRingIsRefused(t *testing.T) {
+	day := dayPath("", t0)
+	edits := map[string]func(cache string){
+		"valid window count": func(cache string) {
+			p := filepath.Join(Dir(cache), filepath.Base(day))
+			b, _ := os.ReadFile(p)
+			_ = os.WriteFile(p, []byte(strings.Replace(string(b), `"windows":0`, `"windows":7`, 1)), 0o600)
+		},
+		"duplicate shape member": func(cache string) {
+			p := filepath.Join(Dir(cache), filepath.Base(day))
+			b, _ := os.ReadFile(p)
+			_ = os.WriteFile(p, []byte(strings.Replace(string(b), `"limits":[]`, `"limits":"person.synthetic@example.invalid","limits":[]`, 1)), 0o600)
+		},
+		"preview file": func(cache string) {
+			matches, _ := filepath.Glob(filepath.Join(Dir(cache), "preview-*.json"))
+			b, _ := os.ReadFile(matches[0])
+			var pf previewFile
+			_ = json.Unmarshal(b, &pf)
+			pf.RecordIDs = append(pf.RecordIDs, pf.RecordIDs...)
+			nb, _ := json.Marshal(pf)
+			_ = os.WriteFile(matches[0], nb, 0o600)
+		},
+	}
+	for name, change := range edits {
+		t.Run(name, func(t *testing.T) {
+			fixedNow(t, t0)
+			cache := t.TempDir()
+			_ = Enable(cache)
+			round(t, cache, "saved-login", zaiBody("[]"), "no_limits", true, 0)
+			id, _, err := Preview(cache, t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(cache)
+			if out, err := Previewed(cache, id, t0); err == nil {
+				t.Fatalf("an edited preview was exported: %s", out)
+			}
+		})
+	}
+}
+
+// D692-1: only listed Codex limit ids stay as keys; a short private alias is a placeholder everywhere.
+func TestD692_PrivateLimitAliasNeverStored(t *testing.T) {
+	fixedNow(t, t0)
+	cache := t.TempDir()
+	_ = Enable(cache)
+	body := []byte(`{"rateLimitsByLimitId":{"codex":{"primary":null},"orgalias":{"primary":null},"teamx":{}}}`)
+	ctx, r := Begin(context.Background(), cache, "codex", TriggerAuto)
+	r.Route("app-server")
+	From(ctx).Response("codex.rpc_rate_limits", 0, "application/json", body)
+	r.Result("", false, 1) // first good read: a baseline line keeps the shape
+	r.Finish()
+	id, shown, err := Preview(cache, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	out, err := Previewed(cache, id, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertClean(t, "tampered export", out)
-	if !strings.Contains(string(out), `"$withheld"`) {
-		t.Fatalf("tampered shape was not withheld: %s", out)
+	for _, b := range [][]byte{readAll(t, Dir(cache)), shown, out} {
+		if !strings.Contains(string(b), `#codex`) || strings.Contains(string(b), "orgalias") || strings.Contains(string(b), "teamx") {
+			t.Fatalf("limit ids not exact: %s", b)
+		}
+	}
+	if ValidShape("codex.rpc_rate_limits", json.RawMessage(`{"rateLimitsByLimitId":{"#orgalias":{}}}`)) {
+		t.Fatal("an unlisted limit id passed validation")
+	}
+}
+
+// D692-4: a round that began before off and on is not written into the new session, nor seeds its baseline.
+func TestD692_OffOnDropsTheOldRound(t *testing.T) {
+	fixedNow(t, t0)
+	cache := t.TempDir()
+	_ = Enable(cache)
+	ctx, old := Begin(context.Background(), cache, "zai", TriggerAuto)
+	old.Route("saved-login")
+	From(ctx).Response("zai.quota_limit", 200, "application/json", zaiBody(zaiLimits))
+	old.Result("", false, 2)
+	_ = Disable(cache)
+	_ = Enable(cache)
+	old.Finish()
+	if n := len(Records(cache, t0)); n != 0 {
+		t.Fatalf("old round written into the new session: %d lines", n)
+	}
+	if _, had := lastWindows(cache, "zai/saved-login"); had {
+		t.Fatal("old round seeded the new baseline")
+	}
+	if first := round(t, cache, "saved-login", zaiBody(zaiLimits), "", false, 2); first.Anomaly != "baseline" {
+		t.Fatalf("first new-session read is not its baseline: %+v", first)
+	}
+}
+
+// D692-5: limits hold on disk: no stored line older than 7 days after an append, one preview at a time,
+// expired previews removed by maintenance, and the whole folder within MaxBytes.
+func TestD692_RetentionOnDisk(t *testing.T) {
+	cache := t.TempDir()
+	_ = Enable(cache)
+	old := t0.Add(-KeepFor - time.Hour) // same UTC day as the cut-off, one hour before it
+	fixedNow(t, old)
+	_, r := Begin(context.Background(), cache, "zai", TriggerAuto)
+	r.Skip("not_due")
+	r.Finish()
+	fixedNow(t, t0)
+	_, r = Begin(context.Background(), cache, "zai", TriggerAuto)
+	r.Skip("not_due")
+	r.Finish()
+	raw := readAll(t, Dir(cache))
+	if strings.Contains(string(raw), old.UTC().Format(time.RFC3339)) {
+		t.Fatal("a line older than 7 days is still on disk after an append")
+	}
+	for i := 0; i < 5; i++ {
+		if _, _, err := Preview(cache, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, _ := filepath.Glob(filepath.Join(Dir(cache), "preview-*.json")); len(m) != 1 {
+		t.Fatalf("%d previews kept, want 1", len(m))
+	}
+	Maintain(cache, t0.Add(PreviewKeep+time.Minute))
+	if m, _ := filepath.Glob(filepath.Join(Dir(cache), "preview-*.json")); len(m) != 0 {
+		t.Fatal("an expired preview survived maintenance")
+	}
+	if _, size := Usage(cache); size > MaxBytes {
+		t.Fatalf("folder %d bytes", size)
 	}
 }
 

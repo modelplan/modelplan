@@ -4,16 +4,20 @@ package blackbox
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 )
 
-// Ring limits (D692): seven days and five megabytes, whichever is reached first.
+// Ring limits (D692): seven days and five megabytes for the whole folder (lines, previews, state),
+// whichever is reached first, checked against what is on disk.
 const (
 	KeepFor  = 7 * 24 * time.Hour
 	MaxBytes = 5 << 20
@@ -29,18 +33,45 @@ func dayPath(cache string, t time.Time) string {
 	return filepath.Join(Dir(cache), "rounds-"+t.UTC().Format("20060102")+".jsonl")
 }
 
-// Enabled reports whether the owner turned the black box on.
-func Enabled(cache string) bool {
+var sessionShape = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// Session is the current enable session, "" while the black box is off. Each "on" after an "off" starts
+// a new session; a round belongs to the session it began in and is never written into another (D692-4).
+func Session(cache string) string {
 	fi, err := os.Lstat(switchPath(cache))
-	return err == nil && fi.Mode().IsRegular()
+	if err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	b, err := os.ReadFile(switchPath(cache))
+	if err != nil {
+		return ""
+	}
+	var s struct {
+		Session string `json:"session"`
+	}
+	if json.Unmarshal(b, &s) != nil || !sessionShape.MatchString(s.Session) {
+		return ""
+	}
+	return s.Session
 }
 
-// Enable turns recording on. Nothing is recorded before.
+// Enabled reports whether the owner turned the black box on.
+func Enabled(cache string) bool { return Session(cache) != "" }
+
+// Enable turns recording on. Nothing is recorded before. Turning it on while it is on keeps the session.
 func Enable(cache string) error {
+	if Enabled(cache) {
+		return nil
+	}
 	if err := os.MkdirAll(Dir(cache), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(switchPath(cache), []byte(now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	s, _ := json.Marshal(map[string]string{"session": hex.EncodeToString(b[:]), "since": now().UTC().Format(time.RFC3339)})
+	return writeAtomic(switchPath(cache), append(s, '\n'))
 }
 
 // Disable turns recording off and deletes everything it recorded, previews included.
@@ -73,9 +104,27 @@ func fileDay(path string) (time.Time, bool) {
 	return t, err == nil
 }
 
-// prune deletes day files wholly older than KeepFor, then the oldest files while the ring plus need
-// would pass MaxBytes. When today's file alone is too big, its oldest lines go.
+// folderBytes is everything in the folder that is not a day file (previews, state).
+func folderBytes(cache string, skip map[string]bool) int {
+	total := 0
+	entries, _ := os.ReadDir(Dir(cache))
+	for _, e := range entries {
+		p := filepath.Join(Dir(cache), e.Name())
+		if skip[p] {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
+			total += int(fi.Size())
+		}
+	}
+	return total
+}
+
+// prune enforces the limits on disk: expired previews go; day files wholly older than KeepFor go; lines
+// older than KeepFor are cut from the remaining files; then the oldest files (and at last the oldest lines)
+// go while the folder plus need would pass MaxBytes. The caller holds the ring lock.
 func prune(cache string, at time.Time, need int) {
+	prunePreviews(cache, at)
 	cut := at.Add(-KeepFor)
 	files := dayFiles(cache)
 	kept := files[:0]
@@ -84,14 +133,20 @@ func prune(cache string, at time.Time, need int) {
 			_ = os.Remove(f)
 			continue
 		}
+		if d, _ := fileDay(f); d.Before(cut) {
+			dropOlder(f, cut) // the day that straddles the cut-off
+		}
 		kept = append(kept, f)
 	}
-	total := 0
+	inRing := map[string]bool{}
+	for _, f := range kept {
+		inRing[f] = true
+	}
+	total := folderBytes(cache, nil)
 	sizes := map[string]int{}
 	for _, f := range kept {
 		if fi, err := os.Stat(f); err == nil {
 			sizes[f] = int(fi.Size())
-			total += int(fi.Size())
 		}
 	}
 	for len(kept) > 1 && total+need > MaxBytes {
@@ -100,7 +155,34 @@ func prune(cache string, at time.Time, need int) {
 		kept = kept[1:]
 	}
 	if len(kept) == 1 && total+need > MaxBytes {
-		trimFile(kept[0], (MaxBytes-need)*4/5) // trim to 80 % so the next lines append without a rewrite
+		other := folderBytes(cache, map[string]bool{kept[0]: true})
+		trimFile(kept[0], (MaxBytes-need-other)*4/5) // trim to 80 % so the next lines append without a rewrite
+	}
+}
+
+// dropOlder rewrites path without the lines recorded before cut.
+func dropOlder(path string, cut time.Time) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var out []byte
+	changed := false
+	for _, line := range bytes.SplitAfter(b, []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var r struct {
+			At time.Time `json:"at"`
+		}
+		if json.Unmarshal(line, &r) != nil || r.At.Before(cut) {
+			changed = true
+			continue
+		}
+		out = append(out, line...)
+	}
+	if changed {
+		_ = writeAtomic(path, out)
 	}
 }
 
@@ -140,29 +222,44 @@ func writeAtomic(path string, b []byte) error {
 	return os.Rename(name, path)
 }
 
-// appendRecord writes one line, after pruning the ring to make room. It writes nothing when the switch
-// was turned off while the round ran.
-func appendRecord(cache string, rec Record, at time.Time) error {
+// Maintain applies the limits now (status, preview and export call it; every append does too).
+func Maintain(cache string, at time.Time) {
 	if !Enabled(cache) {
-		return nil
+		return
 	}
-	line, err := json.Marshal(rec)
+	if unlock, ok := lockRing(cache); ok {
+		prune(cache, at, 0)
+		unlock()
+	}
+}
+
+// encodeLine is the one canonical spelling of a line; Records accepts only lines spelled exactly so.
+func encodeLine(rec Record) ([]byte, error) {
+	return json.Marshal(sanitize(rec))
+}
+
+// appendRecord writes one line for session, after pruning the ring to make room. It writes nothing
+// when the session ended while the round ran.
+func appendRecord(cache, session string, rec Record, at time.Time) error {
+	line, err := encodeLine(rec)
 	if err != nil {
 		return err
 	}
-	line = append(line, '\n')
-	if len(line) > maxLine {
+	if len(line)+1 > maxLine {
 		rec.Responses = stripShapes(rec.Responses)
-		if line, err = json.Marshal(rec); err != nil {
+		if line, err = encodeLine(rec); err != nil {
 			return err
 		}
-		line = append(line, '\n')
 	}
-	unlock, ok := lockRing(cache, at)
+	line = append(line, '\n')
+	unlock, ok := lockRing(cache)
 	if !ok {
 		return errors.New("black box busy")
 	}
 	defer unlock()
+	if Session(cache) != session {
+		return nil
+	}
 	prune(cache, at, len(line))
 	f, err := os.OpenFile(dayPath(cache, at), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -183,7 +280,7 @@ func stripShapes(in []Response) []Response {
 }
 
 // lockRing is a create-exclusive lock file, taken over after 30 s (a writer that died).
-func lockRing(cache string, at time.Time) (func(), bool) {
+func lockRing(cache string) (func(), bool) {
 	path := filepath.Join(Dir(cache), "ring.lock")
 	for i := 0; i < 50; i++ {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -194,6 +291,9 @@ func lockRing(cache string, at time.Time) (func(), bool) {
 		if fi, serr := os.Stat(path); serr == nil && time.Since(fi.ModTime()) > 30*time.Second {
 			os.Remove(path)
 			continue
+		}
+		if os.IsNotExist(err) {
+			return nil, false // the folder is gone: the black box was turned off
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -210,7 +310,15 @@ func lastWindows(cache, key string) (int, bool) {
 	return n, ok
 }
 
-func rememberWindows(cache, key string, n int) {
+func rememberWindows(cache, session, key string, n int) {
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return
+	}
+	defer unlock()
+	if Session(cache) != session {
+		return // never seed a new session's baseline from an old session's round
+	}
 	m := map[string]int{}
 	if b, err := os.ReadFile(lastPath(cache)); err == nil {
 		_ = json.Unmarshal(b, &m)
@@ -220,8 +328,9 @@ func rememberWindows(cache, key string, n int) {
 	_ = writeAtomic(lastPath(cache), b)
 }
 
-// Records returns the ring's lines from the last KeepFor, oldest first. Each line is decoded and
-// sanitized again, so a hand-edited file cannot carry free text out.
+// Records returns the ring's lines from the last KeepFor, oldest first. A line is accepted only when it
+// is spelled exactly as the writer spells it after sanitizing (encodeLine): an edited line, a duplicate
+// member or a word off its vocabulary drops the line instead of passing it on (D692-2).
 func Records(cache string, at time.Time) []Record {
 	cut := at.Add(-KeepFor)
 	out := []Record{}
@@ -237,6 +346,9 @@ func Records(cache string, at time.Time) []Record {
 			if json.Unmarshal(sc.Bytes(), &r) != nil || r.At.Before(cut) || r.At.After(at.Add(time.Hour)) {
 				continue
 			}
+			if canon, err := encodeLine(r); err != nil || !bytes.Equal(canon, sc.Bytes()) {
+				continue
+			}
 			out = append(out, sanitize(r))
 		}
 		file.Close()
@@ -245,13 +357,8 @@ func Records(cache string, at time.Time) []Record {
 	return out
 }
 
-// Usage is the ring's size on disk.
+// Usage is the ring's size on disk: day files and the whole folder.
 func Usage(cache string) (files int, bytes int64) {
-	for _, f := range dayFiles(cache) {
-		if fi, err := os.Stat(f); err == nil {
-			files++
-			bytes += fi.Size()
-		}
-	}
-	return files, bytes
+	files = len(dayFiles(cache))
+	return files, int64(folderBytes(cache, nil))
 }

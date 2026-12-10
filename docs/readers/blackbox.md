@@ -11,9 +11,12 @@ answers are recorded at the HTTP helpers `getJSONHeaders` and `codexOAuthGet` an
 
 1. `modelplan diagnostics blackbox on` (prints what is and is not recorded).
 2. Use the app as usual. `modelplan diagnostics blackbox status` shows the size.
-3. `modelplan diagnostics blackbox preview` prints the whole export and names a preview id (valid 24 h).
-4. `modelplan diagnostics --share --blackbox <preview id>` adds exactly that preview to the diagnostics
-   report. Nothing newer and nothing else is added.
+3. `modelplan diagnostics blackbox preview` prints the whole export and names a preview id (valid 24 h;
+   a new preview replaces the previous one). The id is the start of the SHA-256 of the export's canonical
+   encoding; the preview file stores only that digest and the line ids.
+4. `modelplan diagnostics --share --blackbox <preview id>` rebuilds the export from the ring and adds it
+   only when its digest still matches: nothing newer, nothing edited, nothing else. An edited line (a
+   changed number, a duplicate member) is not spelled canonically and is dropped, so the export fails.
 5. `modelplan diagnostics blackbox off` deletes everything it recorded.
 
 ## One line per round
@@ -37,4 +40,8 @@ check withhold any shape that would carry more.
 
 ## Limits
 
-`<cache>/observed/blackbox`, one file per UTC day, 7 days, 5 MB in total (oldest lines go first).
+`<cache>/observed/blackbox`, one file per UTC day. Every append (and status, preview, export) removes
+lines older than 7 days, expired previews, and then the oldest lines while the whole folder would pass
+5 MB. Each `on` after an `off` starts a new session; a round begun in an earlier session is never
+written, and a round whose reading was not published because consent changed keeps only a consent skip.
+Codex limit ids are kept as keys only from an exact list (`codex`); any other key is a placeholder.

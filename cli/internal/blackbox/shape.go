@@ -78,7 +78,9 @@ const (
 	maxKeys  = 64
 )
 
-var safeID = regexp.MustCompile(`^[a-z][a-z_]{0,23}$`)
+// limitIDs: the Codex limit ids kept as keys under rateLimitsByLimitId, an exact list (D692-1). Any
+// other key there, an alias or an account name, is a placeholder like every unknown key.
+var limitIDs = set("codex")
 var hexID = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 // Shape reduces one answer to its structure. It never returns a value from body other than a word of a
@@ -192,7 +194,7 @@ func (p profile) walk(v any, key string, depth int, at time.Time) any {
 			}
 			child := x[name]
 			switch {
-			case k == idMap && safeID.MatchString(name):
+			case k == idMap && limitIDs[name]:
 				out["#"+name] = p.walk(child, "", depth+1, at)
 			case hasKey(p, name):
 				out[name] = p.walk(child, name, depth+1, at)

@@ -186,3 +186,187 @@ func TestD692_BlackboxRecordsCodexSavedSignInRounds(t *testing.T) {
 	}
 	assertRingClean(t, cache, codexTokenCanary, "acct-canary-id")
 }
+
+// D692-3: consent withdrawn while an admitted saved-sign-in read waits for its reset-credit answer. The
+// reading is not published and the black box keeps at most a consent skip: no status, answer, shape or
+// baseline.
+func TestD692_CodexConsentWithdrawnMidReadLeavesNoAnswer(t *testing.T) {
+	home, srv, bin, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	var withdrawn atomic.Bool
+	srv.mu.Lock()
+	srv.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/rate-limit-reset-credits") {
+			withdrawn.Store(true)
+			s, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			request := consent.Grant{RequestID: "withdraw-mid-read", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+				ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexAccountUsageSavedLogin}}
+			hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error { return EraseScope(Paths{Cache: cache}, scope, forget) }}
+			if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	srv.mu.Unlock()
+	_ = RefreshCodexAccount(context.Background(), cache, bin, acctNow)
+	if !withdrawn.Load() {
+		t.Fatal("the read never reached the reset-credit request")
+	}
+	if s := loadAccount(cache); s != nil && s.Status == "ok" && s.Route == "oauth" {
+		t.Fatal("the reading was published after consent was withdrawn")
+	}
+	for _, r := range blackbox.Records(cache, time.Now()) {
+		if r.Skip != "consent" || len(r.HTTP) != 0 || len(r.Responses) != 0 || r.Windows != nil || r.Card != "" {
+			t.Fatalf("a withdrawn round kept provider data: %+v", r)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(blackbox.Dir(cache), "last.json")); err == nil && strings.Contains(string(b), "codex") {
+		t.Fatalf("a withdrawn round seeded the baseline: %s", b)
+	}
+}
+
+// D692-6: Codex fails the read with a decode error quoting a usage body this reader cannot use. The line
+// is a parse anomaly carrying the sanitized usage shape; neither the message nor the body's secrets are
+// stored or exported.
+func TestD692_CodexDecodeErrorBodyShapeIsKept(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"user_id":"user-SYNTHETIC-77","email":"person.synthetic@example.invalid","plan_type":"zhipu-global-max",
+"account_id":"acct_SYNTHETIC_451ce","rate_limit":{"primary_window":null,"secondary_window":null},"note":"SYNTHETIC vendor prose"}`
+	_ = RefreshCodexAccount(context.Background(), cache, rpcErrorCodex(t, g3158DecodeErrorMessage(body)), acctNow)
+	odd := lastRecord(t, cache)
+	if odd.Route != "app-server" || odd.Anomaly != "parse" || len(odd.Responses) == 0 || odd.Responses[0].Label != "codex.usage" || odd.Responses[0].Shape == nil {
+		t.Fatalf("decode-error round: %+v", odd)
+	}
+	if s := string(odd.Responses[0].Shape); !strings.Contains(s, `"primary_window":"null"`) {
+		t.Fatalf("shape: %s", s)
+	}
+	id, shown, err := blackbox.Preview(cache, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := blackbox.Previewed(cache, id, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range [][]byte{shown, out} {
+		for _, c := range append(blackboxCanaries, "Decode error", "prolite", "user-SYNTHETIC-77") {
+			if strings.Contains(string(b), c) {
+				t.Fatalf("export holds %q", c)
+			}
+		}
+	}
+	assertRingClean(t, cache, "Decode error", "user-SYNTHETIC-77")
+}
+
+// D692-7: a detected-key read fails transiently after the last good windows have reset. The refresh
+// keeps those windows (D506) but the projection prunes them, so the card shows none. The recorded card
+// must match the production projection (Read), apart from the cache decision.
+func TestD692_RecordedCardMatchesTheProjectionAfterReset(t *testing.T) {
+	isolateHome(t)
+	p := nativePaths(t)
+	t.Setenv("Z_AI_API_KEY", "test-key")
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "zai", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now().UTC().Truncate(time.Second)
+	var failing atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failing.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(b861Quota(t0)))
+	}))
+	t.Cleanup(server.Close)
+	useClient(t, server, "api.z.ai")
+	if err := blackbox.Enable(p.Cache); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshNative(context.Background(), p, t0); err != nil {
+		t.Fatal(err)
+	}
+	failing.Store(true)
+	at := t0.Add(5*time.Hour + 30*time.Minute) // past the five-hour reset
+	_ = RefreshNative(context.Background(), p, at)
+	rec := lastRecord(t, p.Cache)
+	if rec.Code != "http_5xx" || rec.Cache != "kept_last_good" {
+		t.Fatalf("not the transient-failure round: %+v", rec)
+	}
+	shown := 0
+	r := Read(p, at)
+	for _, a := range r.Accounts {
+		if a.Source == "native:zai" {
+			shown = len(a.Windows)
+		}
+	}
+	if rec.CardWindows != shown || (shown == 0) != (rec.Card == "unreadable" || rec.Card == "no_usage_windows") {
+		t.Fatalf("recorded card %s/%d, the projection shows %d windows", rec.Card, rec.CardWindows, shown)
+	}
+}
+
+// D692-3, ZCode side: consent for the key scope withdrawn while the quota answer is on its way. The
+// refresh is not published; the black box keeps no answer from it.
+func TestD692_ZCodeConsentWithdrawnMidReadLeavesNoAnswer(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("Z_AI_API_KEY", "")
+	t.Setenv("MODELPLAN_HISTORY", "off")
+	home, _ := os.UserHomeDir()
+	writeZCodeProviders(t, home, zcodeTemplateProvider)
+	t0 := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	cache := t.TempDir()
+	var withdraw, withdrawn atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if withdraw.Load() && !withdrawn.Load() {
+			withdrawn.Store(true)
+			s, err := consent.EnsureStore(consent.Path())
+			if err == nil {
+				request := consent.Grant{RequestID: "withdraw-zai-mid-read", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+					ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeZaiAccountUsageAPIKey}}
+				hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error { return EraseScope(Paths{Cache: cache}, scope, forget) }}
+				_, err = consent.ApplyGrant(consent.Path(), request, hooks)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+		_, _ = w.Write([]byte(zaiOddEmpty))
+	}))
+	t.Cleanup(server.Close)
+	useClient(t, server, "api.z.ai")
+	t.Cleanup(lcRestart)
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	withdraw.Store(true)
+	lcElapse()
+	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+	_ = ExecuteScopeRefresh(context.Background(), p, consent.ScopeZaiAccountUsageAPIKey, t0)
+	if !withdrawn.Load() {
+		t.Fatal("the read never reached the quota request")
+	}
+	for _, r := range blackbox.Records(cache, time.Now()) {
+		if r.Skip != "consent" || len(r.HTTP) != 0 || len(r.Responses) != 0 || r.Windows != nil {
+			t.Fatalf("a withdrawn round kept provider data: %+v", r)
+		}
+	}
+	assertNoBaseline(t, cache)
+}
+
+func assertNoBaseline(t *testing.T, cache string) {
+	t.Helper()
+	if b, err := os.ReadFile(filepath.Join(blackbox.Dir(cache), "last.json")); err == nil && len(b) > 2 {
+		t.Fatalf("a withdrawn round seeded the baseline: %s", b)
+	}
+}
