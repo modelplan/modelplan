@@ -306,12 +306,19 @@ func CodexLoginGeneration(home string) string {
 }
 
 func (s *accountSnap) loginChanged(generation string) bool {
-	// Old snapshots have no stamp. A current auth file cannot be bound to their
-	// windows, while runtime snapshots with no auth file retain their old behavior.
-	if s == nil || s.LoginGeneration == generation {
+	if s == nil {
 		return false
 	}
-	return s.LoginGeneration != "" || generation != codexLoginAbsent || codexSavedLoginSnap(codexGood(s))
+	previousGeneration := s.LoginGeneration
+	if previousGeneration == "" && s.Good != nil {
+		previousGeneration = s.Good.LoginGeneration
+	}
+	if previousGeneration == generation {
+		return false
+	}
+	// Old snapshots have no stamp. A current auth file cannot be bound to their
+	// windows, while runtime snapshots with no auth file retain their old behavior.
+	return previousGeneration != "" || generation != codexLoginAbsent || codexSavedLoginSnap(codexGood(s))
 }
 
 func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAllowed bool) {
