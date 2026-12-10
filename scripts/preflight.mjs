@@ -13,6 +13,7 @@ import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findRouteContracts } from "./merge-gates/route-contracts.mjs";
 import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
 
@@ -166,6 +167,11 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       }
       if (rest.length) checks.push({ name: "webkit", kind: "note", note: `CI will run ${rest.length} more related spec(s) not run here (cap ${WEBKIT_CAP}): ${rest.map((r) => basename(r)).join(", ")}` });
     }
+  }
+  if (findRouteContracts(changed).length) {
+    if (goAvailable) checks.push({ name: "reader route contracts", kind: "run", cmd: "node",
+      args: ["scripts/merge-gates/route-contracts.mjs", ...changed], timeoutMs: GO_STEP_TIMEOUT_MS });
+    else checks.push({ name: "reader route contracts", kind: "note", skipped: true, note: "Go is unavailable; hosted CI runs the affected reader route tests" });
   }
   const goFiles = changed.filter((f) => f.startsWith("cli/") && f.endsWith(".go"));
   const goModChanged = changed.some((f) => f === "cli/go.mod" || f === "cli/go.sum");

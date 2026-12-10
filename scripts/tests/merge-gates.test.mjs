@@ -1214,7 +1214,7 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
     "cli/internal/speed/summary.go", "cli/internal/consent/consent.go", "cli/internal/quota/claude_test.go",
     "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ReaderCauseTable.swift", "desktop/cockpit/src/reader-causes.ts"])
     assert.equal(R.referenceTouch([p]), true, p);
-  for (const p of ["cli/internal/quotafix/a.go", "cli/internal/rows/rows.go", "docs/readers/integration-standard.md",
+  for (const p of ["cli/internal/quotafix/a.go", "cli/internal/appserver/plugin.go", "docs/readers/integration-standard.md",
     "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift", "scripts/merge-gates/rules.mjs"])
     assert.equal(R.referenceTouch([p]), false, p);
 
@@ -1232,8 +1232,8 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
   assert.equal(renamed.state, R.FAILURE);
   assert.match(renamed.why, /no Reference: line/);
   // Out of scope: no line needed.
-  assert.equal(ok("Scenarios: none", [file("cli/internal/rows/rows.go")]).state, R.SUCCESS);
-  assert.doesNotMatch(ok("Scenarios: none", [file("cli/internal/rows/rows.go")]).why, /Reference/);
+  assert.equal(ok("Scenarios: none", [file("cli/internal/appserver/plugin.go")]).state, R.SUCCESS);
+  assert.doesNotMatch(ok("Scenarios: none", [file("cli/internal/appserver/plugin.go")]).why, /Reference/);
 
   const good = {
     "Reference: CodexBar@0827f30 Sources/CodexBarCore/Providers/Claude/ClaudeUsageFetcher.swift": [["CodexBar", "0827f30"]],
@@ -1444,7 +1444,7 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   // wrong app still fails
   assert.match(ok(`Reference: Stats@v2.11.0 a/b.swift\n${PORT}\nDeviations: none`).why, /reader PR must follow/);
   // out-of-scope paths are untouched, and the other groups stay advisory
-  assert.equal(evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("cli/internal/rows/rows.go")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS);
+  assert.equal(evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("cli/internal/appserver/plugin.go")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS);
   const widget = evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("desktop/native/ModelPlanDock/Native/DockCardView.swift")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   assert.equal(widget.state, R.SUCCESS);
   assert.match(widget.why, /info: .*widget PR: no Reference: line/);
