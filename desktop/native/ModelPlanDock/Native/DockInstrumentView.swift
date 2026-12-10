@@ -158,6 +158,10 @@ enum DockGripInk {
             return DockReorderTarget(id:id,along:Double(edge.isHorizontal ? rect.midX : rect.midY))
         }
     }
+    private var teOverflowRect: CGRect? {
+        guard let teFace, teFace.layout.hidden > 0 else { return nil }
+        return teFace.layout.tiles.last
+    }
     public var interactionOverflowIDs: Set<String> {
         if let teFace { return failed ? [] : teFace.overflowIDs }
         guard !community, !failed, skin?.stations.contains(where: { $0.overflowCount != nil }) == true else { return [] }
@@ -402,8 +406,9 @@ enum DockGripInk {
     public func registeredDragRegions(excluding controls: [CGRect]) -> DockBackgroundDragRegions? {
         if community {
             guard !failed, let body = registeredMoveOutlinePath else { return nil }
-            let rows = orderedIDs.compactMap { stationRect($0) }
-            return DockBackgroundDragRegions(body: body, excludedControls: controls + rows,
+            var excluded = controls + orderedIDs.compactMap { stationRect($0) }
+            if let teOverflowRect { excluded.append(teOverflowRect) }
+            return DockBackgroundDragRegions(body: body, excludedControls: excluded,
                 bodyHitTest: { [weak self] point in
                     guard let self, self.community else { return false }
                     return self.isPainted(atLocal: point)
@@ -999,7 +1004,7 @@ enum DockGripInk {
             }
             nodes[key] = node; children.append(node); used.insert(key)
         }
-        if let teFace, teFace.layout.hidden > 0, let rect = teFace.layout.tiles.last {
+        if let teFace, let rect = teOverflowRect {
             let label = locale.hasPrefix("zh") ? "更多订阅" : "More subscriptions"
             append("overflow", label, String(teFace.layout.hidden), label, rect, .overflow)
         } else if !community,let more=skin?.stations.first(where:{$0.overflowCount != nil}) {
@@ -1191,7 +1196,7 @@ enum DockGripInk {
         return super.menu(for:event)
     }
     private func pointerAction(atLocal p:NSPoint)->DockInstrumentAction?{
-        if let teFace, teFace.layout.hidden > 0, teFace.layout.tiles.last?.contains(p) == true { return .overflow }
+        if teOverflowRect?.contains(p) == true { return .overflow }
         if let skin,!community {
             let global=CGPoint(x:p.x+layoutOrigin.x,y:p.y+layoutOrigin.y)
             for s in skin.stations.reversed(){
