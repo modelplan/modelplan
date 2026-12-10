@@ -6,7 +6,7 @@ import XCTest
 /// Settings > Appearance.
 final class SettingsSkinTests: XCTestCase {
     func testGraphiteIsTheDefaultAndAMissingKeyMeansGraphite() throws {
-        XCTAssertEqual(SettingsSkin.allCases.map(\.rawValue), ["graphite", "grey"])
+        XCTAssertEqual(SettingsSkin.allCases.map(\.rawValue), ["graphite", "grey", "teSystem", "teSilver", "teBlack"])
         XCTAssertEqual(SettingsPreferences().skin, .graphite)
         let p = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
         XCTAssertEqual(p.skin, .graphite, "a file saved before the colourway existed keeps graphite")
@@ -37,6 +37,18 @@ final class SettingsSkinTests: XCTestCase {
         XCTAssertEqual(EffectiveSettings(p, environment: SettingsEnvironment()).skin, .graphite)
         p.skin = .grey
         XCTAssertEqual(EffectiveSettings(p, environment: SettingsEnvironment()).skin, .grey)
+    }
+
+    func testD700TEChoicesRoundTripAndAreLocalized() throws {
+        for skin in [SettingsSkin.teSystem, .teSilver, .teBlack] {
+            var prefs = SettingsPreferences()
+            try SettingsB20Edit(key: .skin, value: skin.rawValue).apply(to: &prefs)
+            let saved = try JSONDecoder().decode(SettingsPreferences.self, from: JSONEncoder().encode(prefs))
+            XCTAssertEqual(saved.skin, skin)
+            for language in [SettingsLanguage.english, .chinese] {
+                XCTAssertNotEqual(SettingsWords.option(skin.rawValue, key: .skin, language: language), skin.rawValue)
+            }
+        }
     }
 
     func testTheChoiceHasBothLabelsInBothLanguages() {

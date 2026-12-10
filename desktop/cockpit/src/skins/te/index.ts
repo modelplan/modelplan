@@ -6,13 +6,14 @@ import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } from '../../range.js';
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, tePageNames, teRangeNames } from '../../strings/te.js';
-import { limiting, modelKeys, PAGE_SIZE, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
+import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
 const html = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 const brandMarks: Readonly<Record<string, string>> = {
-  openai: 'openai-white.svg', claude: 'claude.svg', glm: 'zai-white.svg', kimi: 'kimi-white.svg',
+  codex: 'openai-white.svg', openai: 'openai-white.svg', claude: 'claude.svg',
+  zai: 'zai-white.svg', glm: 'zai-white.svg', kimi: 'kimi-white.svg',
   deepseek: 'deepseek.svg', antigravity: 'antigravity.png', gemini: 'gemini.svg', cursor: 'cursor.svg',
   copilot: 'copilot.svg', opencode: 'opencode.svg', minimax: 'minimax.svg', qwen: 'qwen.svg',
 };
@@ -136,16 +137,16 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     }
     if (selected) return `<h2>${html(local(selected.row.name))}${selected.account?.plan.name ?
       ' · ' + html(local(selected.account.plan.name)) : ''}</h2><p>${html(observe(selected, now))}</p>${timeline(selected.windows, now)}`;
-    const available = rows.filter(row => !row.stale && !row.consent && row.windows.some(window => (window.remaining ?? 0) > 0) &&
+    const available = rows.filter(row => !row.stale && !row.consent && row.windows.some(window => planWide(window) && (window.full || (window.remaining ?? 0) > 0)) &&
       (limiting(row.windows)?.remaining ?? 1) > 0).sort((a, b) =>
       (limiting(b.windows)?.runOut ?? Infinity) - (limiting(a.windows)?.runOut ?? Infinity));
-    const urgent = available.flatMap(row => row.windows.filter(window => window.runOut).map(window => ({ row, window })))
+    const urgent = available.flatMap(row => row.windows.filter(window => planWide(window) && window.runOut).map(window => ({ row, window })))
       .sort((a, b) => a.window.runOut! - b.window.runOut!)[0];
     return `<h2>${available.length ? text('available') + available.map(row => html(local(row.row.name))).join(text('listSeparator')) :
       text('noneAvailable')}</h2>${urgent ?
       `<p>! ${html(local(urgent.row.row.name))} · ${html(local(urgent.window.wire.label))} ·
         ${text('estimated')}${since((urgent.window.runOut! - now) / 60_000)}${text('untilUsed')}</p>` : '<p></p>'}
-      ${timeline(available.flatMap(row => limiting(row.windows) ?? []), now)}`;
+      ${timeline(available.flatMap(row => limiting(row.windows) ?? row.windows.find(window => planWide(window) && window.full) ?? []), now)}`;
   }
 
   function refresh() {

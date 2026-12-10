@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, capture, commands, pageId, sample, shell } from '../fixture.mjs';
+import { appearance, capture, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:00:00Z');
 
 function readings() {
-  const data = sample();
+  const data = sampleWithDetails();
+  const ref = data.subscriptions[0].subscriptionRef;
+  data.details.recentSessions = [{ sessionRef: '00000000000000a1', subscriptionRef: ref, source: 'codex', model: 'model-a',
+    effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T11:59:00Z', totalTokens: 1000 }];
   for (const [index, row] of data.projection.rows.entries()) {
     const stamp = '2026-11-04T11:55:00Z';
     row.expiresAt = null;
+    row.state = 'fresh';
     for (const account of row.accounts) {
       account.observedAt = stamp;
       account.freshUntil = '2026-11-04T13:00:00Z';
       account.valueState = 'current';
+      const seed = account.windows[0];
+      account.windows = [
+        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5时' } },
+        { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' } },
+      ];
       for (const window of account.windows) {
         window.current = true;
         window.validUntil = account.freshUntil;
@@ -21,6 +30,11 @@ function readings() {
       }
     }
   }
+  const codex = data.projection.rows[0].accounts[0];
+  codex.windows.push({ ...codex.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 0,
+    label: { en: 'Extra model', zh: '专项型号' } });
+  const gemini = data.projection.rows[3].accounts[0];
+  gemini.windows = [{ ...gemini.windows[0], full: true, remainingPercent: 0 }];
   return data;
 }
 
@@ -75,6 +89,7 @@ for (const theme of ['day', 'night']) {
       expect(labels[left][0] + labels[right][0]).toBeCloseTo(2 * cx, 0);
       expect(labels[left][1]).toBeCloseTo(labels[right][1], 0);
     }
+    await expect(deck).toContainText('Available: Codex, Claude Code, Cursor, Gemini CLI');
     await deck.screenshot({ path: testInfo.outputPath(`te-deck-${theme}-1x.png`), scale: 'css' });
   });
 }
@@ -92,4 +107,19 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   const raw = send('clear', { generation: '51', viewRevision: '5' });
   expect(await page.evaluate(value => window.modelPlanCockpit.clear(value), raw)).toBe(true);
   await expect(page.getByText('Pending Test')).toHaveCount(0);
+});
+
+
+test('D697: knob preview compares efforts without posting an intent', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const before = await page.evaluate(() => window.sent.length);
+  await dial.press('ArrowLeft');
+  await expect(page.getByText(/Compare only, nothing changes/)).toBeVisible();
+  await expect(page.getByText('Alpha · Low')).toBeVisible();
+  await dial.press('Escape');
+  await expect(page.getByText(/Compare only, nothing changes/)).toHaveCount(0);
+  expect(await page.evaluate(() => window.sent.length)).toBe(before);
 });

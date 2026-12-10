@@ -113,7 +113,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-model-window { display:block; text-align:left; padding:2px 3px; height:32px }
 .te-deck .te-model-window .star { color:var(--te-accent) }
 .te-deck .te-dot { position:absolute; top:420px; left:356px; width:76px; height:88px; padding:6px; white-space:pre-line }
-.te-deck .te-dial-scale { position:absolute; left:444px; top:416px; fill:currentColor; font-size:10px; pointer-events:none }
+.te-deck .te-dial-scale { position:absolute; left:444px; top:416px; overflow:visible; fill:currentColor; font-size:10px; pointer-events:none }
 .te-deck .te-dial-scale text { text-anchor:middle }
 .te-deck .te-dial { position:absolute; left:464px; top:436px; width:72px; height:72px; border:0; border-radius:50%;
   background:radial-gradient(circle at 50% 46%,var(--te-accent) 0 56%,var(--te-ring) 57%); box-shadow:inset 0 0 0 .75px rgba(255,255,255,.32); cursor:ns-resize; touch-action:none }
