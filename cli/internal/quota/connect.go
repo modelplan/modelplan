@@ -556,7 +556,8 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	names := []string{"native.json", "codexbar.json"}
 	if history || identity {
-		names = append(names, "cycles.json", "pace.json", "speed.json", "perf.json", "daily-long.json", "imported.json")
+		// A01: the quota-history ledgers' provenance sidecars name the tool's cycles too.
+		names = append(names, "cycles.json", "cycles-feeds.json", "pace.json", "pace-feeds.json", "speed.json", "perf.json", "daily-long.json", "imported.json")
 	}
 	for _, name := range names {
 		if zaiAccountScope(scope) && name == "native.json" {
@@ -717,7 +718,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 		}
 	}
 	keys := []string{"providers"}
-	if name == "cycles.json" || name == "pace.json" {
+	if name == "cycles.json" || name == "pace.json" || name == "cycles-feeds.json" || name == "pace-feeds.json" {
 		keys = []string{"cycles"}
 	}
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {

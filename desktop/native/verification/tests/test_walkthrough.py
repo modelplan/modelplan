@@ -746,6 +746,46 @@ class Steps(unittest.TestCase):
         self.assertEqual(walker(host, self.out, [step]).walk_steps()[0]["status"], "fail")
 
 
+class RocketReportOnly(unittest.TestCase):
+    """D681 (owner 2026-12-10; D674, D670): steps that only exercise the rocket cockpit keep walking and reporting but
+    never make the walkthrough fail. A step is marked by "reportOnly" in steps.json."""
+    ROCKET = {"shutter-closed", "porthole-open", "faders", "porthole-enlarged", "porthole-enlarged-closed", "hud-select",
+              "j-press-strip", "j-compare-back", "j-esc-compare", "tour-3", "tour-4", "air-1440x900", "air-1470x956"}
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.out = Path(directory.name)
+
+    def test_the_rocket_only_steps_are_marked_and_nothing_else_is(self):
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        self.assertEqual({s["id"] for s in steps if s.get("reportOnly")}, self.ROCKET)
+        for step in steps:
+            if step.get("reportOnly"):
+                self.assertEqual(step["reportOnly"], "D681", step["id"])
+
+    def test_a_failed_report_only_step_does_not_fail_the_walk_but_is_reported(self):
+        steps = [{"id": "faders", "title": "t", "expected": "e", "reportOnly": "D681", "actions": [{"op": "click", "target": "ax:none"}]},
+                 {"id": "plain", "title": "t", "expected": "e", "actions": [{"op": "click", "target": "ax:none"}]}]
+        records = walker(FakeHost({"windows": []}), self.out, steps).walk_steps()
+        self.assertEqual([r["status"] for r in records], ["fail", "fail"])
+        self.assertTrue(records[0]["reportOnly"])
+        self.assertNotIn("reportOnly", records[1])
+        manifest = {"steps": records, "checks": []}
+        self.assertEqual(w.failures(manifest), ["plain"])
+        self.assertEqual(w.report_only_failures(manifest), ["faders"])
+        self.assertIn("report-only", w.summary({"sourceSHA": "x", "steps": records, "checks": []}))
+
+    def test_a_step_blocked_only_by_report_only_steps_is_report_only_too(self):
+        steps = [{"id": "tour-4", "title": "t", "expected": "e", "reportOnly": "D681", "actions": [{"op": "click", "target": "ax:none"}]},
+                 {"id": "tour-done", "title": "t", "expected": "e", "requires": ["tour-4"]},
+                 {"id": "other", "title": "t", "expected": "e", "requires": ["missing"]}]
+        records = walker(FakeHost({"windows": []}), self.out, steps).walk_steps()
+        self.assertEqual([r["status"] for r in records], ["fail", "not-run", "not-run"])
+        self.assertEqual(w.failures({"steps": records, "checks": []}), ["other"])
+        self.assertEqual(w.report_only_failures({"steps": records, "checks": []}), ["tour-4", "tour-done"])
+
+
 class NewChecks(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

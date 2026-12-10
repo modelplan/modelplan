@@ -197,7 +197,7 @@ func CockpitDetailsEnabled(ctx context.Context) bool {
 }
 
 // CapabilityCockpitModelsV1 opts in to every published model's public data in the cockpit
-// details, for the launch field and the frontier. The three-model publication field is unchanged.
+// details, for the Model Map and the frontier. The three-model publication field is unchanged.
 const CapabilityCockpitModelsV1 = "cockpitModelsV1"
 
 type cockpitModelsContextKey struct{}

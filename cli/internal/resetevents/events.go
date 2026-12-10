@@ -60,6 +60,17 @@ const confirmedLifetime = 24 * time.Hour
 // client can show it awaiting confirmation; a confirmation replaces it sooner.
 const awaitingLifetime = 24 * time.Hour
 
+// pendingExpiry is when an unconfirmed announcement leaves the wire: awaitingLifetime past the end of its
+// window, and a date-only window ends with that whole day (a date makes no midnight), the one deadline the
+// cockpit's pendingBound and the widget card use (MP-04).
+func pendingExpiry(s *Schedule) time.Time {
+	end := s.Through
+	if s.Precision == "date" {
+		end = end.Add(24 * time.Hour)
+	}
+	return end.Add(awaitingLifetime)
+}
+
 // absentRetention is how long a memo entry outlives its record's absence
 // from the projected publication. An entry is never dropped while the
 // publication still carries the record, however old it is, so a remembered
@@ -377,7 +388,7 @@ func projectRoutes(d *digest.Digest, projection rows.Projection, now time.Time, 
 			if !r.Schedule.Through.After(r.PublishedAt) {
 				continue
 			}
-			expiry = r.Schedule.Through.Add(awaitingLifetime)
+			expiry = pendingExpiry(r.Schedule)
 		}
 		if !expiry.After(r.PublishedAt) {
 			continue

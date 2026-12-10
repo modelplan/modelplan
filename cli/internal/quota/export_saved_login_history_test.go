@@ -41,4 +41,7 @@ func FailQuotaHistoryReadsForTest(t *testing.T, fail func(path string) bool) {
 	t.Cleanup(func() { readHistoryLedger = prev })
 }
 
+// SavedLoginWindowForTest marks w as a saved-sign-in reading, as the Codex account reader does.
+func SavedLoginWindowForTest(w Window) Window { w.savedLogin = true; return w }
+
 func ApplyCodexAccountForTest(r *Report, cache string, now time.Time) { applyAccount(r, cache, now) }

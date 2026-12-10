@@ -1207,6 +1207,7 @@
     },
     {
       "id": "shutter-closed",
+      "reportOnly": "D681",
       "title": "Porthole shutter closed",
       "expected": "The shutter folds the porthole closed; the rest of the cockpit stays.",
       "prototype": "desktop/cockpit/study/rocket-r1 shutter",
@@ -1247,6 +1248,7 @@
     },
     {
       "id": "porthole-open",
+      "reportOnly": "D681",
       "title": "Porthole shutter open and HUD",
       "expected": "The shutter is open and the porthole shows the fleet with the HUD model list.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole",
@@ -1281,6 +1283,7 @@
     },
     {
       "id": "faders",
+      "reportOnly": "D681",
       "title": "Faders",
       "expected": "One fader per model; moving one by a detent changes its effort step.",
       "prototype": "desktop/cockpit/study/rocket-r1/fader-view.js",
@@ -1314,6 +1317,7 @@
     },
     {
       "id": "porthole-enlarged",
+      "reportOnly": "D681",
       "title": "Porthole enlarged 3D view",
       "expected": "A click on the porthole opens the enlarged Model Fleet (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole.js enlarge",
@@ -1346,6 +1350,7 @@
     },
     {
       "id": "porthole-enlarged-closed",
+      "reportOnly": "D681",
       "title": "Enlarged view closed",
       "expected": "Esc on the idle field (the launch-field component's Esc ladder, onClose esc) closes the enlarged panel and its dim; the cockpit stays open. The whole field rectangle counts as inside (D298), so a press on the porthole under it no longer closes it.",
       "requires": [
@@ -1379,6 +1384,7 @@
     },
     {
       "id": "hud-select",
+      "reportOnly": "D681",
       "title": "HUD row",
       "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button labelled by its model, effort, ability, cost and basis (the rank was dropped by D637); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
       "prototype": "desktop/cockpit/study/rocket-r1 hud-selection",
@@ -1682,6 +1688,7 @@
     },
     {
       "id": "j-press-strip",
+      "reportOnly": "D681",
       "title": "Press a fader name strip",
       "expected": "Pressing a fader name strip opens that model's effort page on the MFD (Effort · model: ability, cost and time per effort, with the Fast key). The ‹ back key is gone (D405, D387); the way back is covered by j-compare-back and j-esc-compare.",
       "prototype": "feature journey (D75)",
@@ -1736,6 +1743,7 @@
     },
     {
       "id": "j-compare-back",
+      "reportOnly": "D681",
       "title": "Return from the comparison",
       "expected": "Pressing the same strip again ends the effort page (D405: the ‹ back key is gone; a page key, Esc, the same card or empty fader space returns) and Overview lights again.",
       "prototype": "feature journey (D75)",
@@ -1817,6 +1825,7 @@
     },
     {
       "id": "j-esc-compare",
+      "reportOnly": "D681",
       "title": "Esc ends the comparison first",
       "expected": "With a comparison open, Esc leaves the comparison and the cockpit stays open (CKP-SHELL-26).",
       "prototype": "feature journey (D75)",
@@ -2199,6 +2208,7 @@
     },
     {
       "id": "air-1440x900",
+      "reportOnly": "D681",
       "title": "Cockpit at 1440x900, Dock at the bottom",
       "expected": "On a 1440x900 screen (13-inch MacBook Air) the full cockpit opens under the menu bar icon and its body fits between the menu bar and the Dock (G3-39); the flame-only strip under the bell row may hang below the visible area (D500). Hosted Macs offer no 1440x900, so the walk uses 1600x900: the same height, which is what decides the fit.",
       "prototype": "desktop/cockpit/study/rocket-r1",
@@ -2252,6 +2262,7 @@
     },
     {
       "id": "air-1470x956",
+      "reportOnly": "D681",
       "title": "Cockpit at 1470x956, Dock at the bottom",
       "expected": "On a 1470x956 screen (MacBook Air M2/M3 default) the full cockpit body fits between the menu bar and the Dock (G3-39); only the flame-only strip under the bell row may hang below (D500). Hosted Macs offer no 1470x956, so the walk uses 1280x960: nearly the same height, which is what decides the fit.",
       "actions": [
@@ -2465,6 +2476,7 @@
     },
     {
       "id": "tour-3",
+      "reportOnly": "D681",
       "title": "Tour step 3: Porthole and Model Fleet",
       "expected": "Next moves to step 3, which circles the porthole shutter and the expand key.",
       "requires": [
@@ -2494,6 +2506,7 @@
     },
     {
       "id": "tour-4",
+      "reportOnly": "D681",
       "title": "Tour step 4: Effort sliders",
       "expected": "Next moves to step 4; Done ends the tour.",
       "requires": [
