@@ -1,0 +1,1 @@
+The Dock and cockpit refresh of ZCode now fetches for both the pasted key and the saved sign-in instead of waiting out the failure back-off, and a quota snapshot that cannot be read at start-up is no longer overwritten.

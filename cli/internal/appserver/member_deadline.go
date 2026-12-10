@@ -39,12 +39,19 @@ func (b *SharedBackend) populateRefreshDeadlines(projection *rows.Projection, p 
 			plan, err := quota.PlanScopeRefresh(p, scope, alreadyDue)
 			if err == nil && plan.BudgetKnown && plan.Admitted && !plan.PolicyPending {
 				at := plan.At.UTC()
+				// b12-owner-1 (audit MP-01): the published deadline is when the desktop action may be sent. A
+				// ZCode / Z.ai refresh the user asks for goes through the planner's cooldown (the scheduler
+				// spaces it), so its own cooldown is not a reason for the Dock or cockpit to hold the click.
+				manualEligible := zaiRefreshScope(scope)
+				if manualEligible {
+					at = alreadyDue
+				}
 				candidate.at = &at
 				if b.RefreshDeadline != nil {
 					if bound, exists, known := b.RefreshDeadline(scope); exists {
 						if !known {
 							candidate.at = nil
-						} else if bound.After(at) {
+						} else if !manualEligible && bound.After(at) {
 							bound = bound.UTC()
 							candidate.at = &bound
 						}
