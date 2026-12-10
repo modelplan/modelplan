@@ -123,7 +123,16 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     continue;
   }
   if (p === "desktop/native/tools/package-neutral.sh") {
-    assert.equal(code.split("official-visuals").length, 3, "one native visual license reference and one app icon reference");
+    assert.equal(code.split("official-visuals").length, 4, "one native visual license, app icon and TE template reference");
+    const officialIconBlock = [
+      'if [ "$edition" = official ]; then',
+      '    cp "$repo_root/desktop/official-visuals/icons/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"',
+      '    mkdir -p "$app/Contents/Resources/TE"',
+      '    for size in 16 32; do',
+      '        cp "$repo_root/desktop/official-visuals/te/menubar-mark-v2-$size.png" "$app/Contents/Resources/TE/"',
+      '    done',
+    ].join("\n");
+    assert.ok(code.includes(officialIconBlock), "the two reserved TE template representations are copied in the official branch");
     assert.ok(code.includes('cp "$repo_root/desktop/official-visuals/icons/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"'), "exact native app icon copy");
     assert.ok(code.includes('cp "$repo_root/desktop/official-visuals/LICENSE.md" "$app/Contents/Resources/VISUAL-LICENSE.md"'), "exact native visual license copy");
     continue;

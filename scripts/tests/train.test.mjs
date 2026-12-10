@@ -6,6 +6,7 @@ import fs from "node:fs";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
   latestPerSha, publish, buildCheck, parseExternal } from "../train/train.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
+import { requeuePlan, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -449,4 +450,101 @@ test("e2e-journey is frozen and manual-only: the train does not call it, and a t
   const v = trainVerdict({ run: r, jobs: without, sha: A });
   assert.equal(v.state, "pass", "absent journey is not applicable, not missing");
   assert.ok(!v.legs.some((l) => String(l.key).startsWith("e2e-journey")));
+});
+
+// --- D648: never-acquired hosted legs are requeued on the same run (scripts/train/requeue.mjs) ------------------------
+const NA = "The job was not acquired by Runner of type hosted even after multiple attempts";
+// The 2026-12-08 shape (runs 48120031222, 48137615571): hosted macOS legs cancelled with no runner and no step.
+const neverAcquired = { conclusion: "cancelled", runner_name: "", runner_group_name: "", steps: [], started_at: "t" };
+function requeueFixture({ newer = [], over = {}, attempt = 1, notes = null } = {}) {
+  const r = run(A, { conclusion: "failure", run_attempt: attempt });
+  const legs = hostedLegs().slice(0, 5).map((l) => l.key);
+  const js = jobs(r, Object.fromEntries([...legs.map((k) => [k, neverAcquired]), ...Object.entries(over)]));
+  const m = notes ?? new Map(js.filter((j) => j.conclusion === "cancelled").map((j) => [j.id, [NA, "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."]]));
+  return { r, runs: [r, ...newer], js, notes: m, legs };
+}
+
+test("D648 requeue: a train whose only failures are never-acquired hosted jobs is requeued on the same run", () => {
+  const f = requeueFixture();
+  assert.equal(trainVerdict({ run: f.r, jobs: f.js, sha: A }).state, "fail", "control: the train fails as it did on 12-08");
+  const p = requeuePlan({ runs: f.runs, jobs: f.js, notes: f.notes });
+  assert.equal(p.run, f.r.id);
+  assert.equal(p.jobs.length, 5);
+  // A coalesced-away pending run (cancelled, no job) is never a requeue: it has nothing that failed.
+  const coalesced = run(B, { conclusion: "cancelled" });
+  assert.equal(requeuePlan({ runs: [coalesced], jobs: [], notes: new Map() }).run, null);
+});
+
+test("D648 requeue: never for a product failure, a job that ran, a cancel without GitHub's not-acquired note, or the cap", () => {
+  const leg = POLICY.legs[0].key;
+  assert.equal(requeuePlan(requeueFixture({ over: { [leg]: { conclusion: "failure" } } })).run, null, "a product failure is red, not requeued");
+  const ran = requeueFixture({ over: { [leg]: { conclusion: "cancelled", steps: [{ name: "Tests", conclusion: "cancelled" }] } } });
+  assert.equal(requeuePlan({ runs: ran.runs, jobs: ran.js, notes: ran.notes }).run, null, "a job that started and was cancelled");
+  const person = requeueFixture({ notes: new Map() });
+  assert.match(requeuePlan({ runs: person.runs, jobs: person.js, notes: person.notes }).why, /not only never-acquired/, "no annotation: a person or a workflow cancelled it");
+  const timedOut = requeueFixture({ over: { [leg]: { conclusion: "timed_out", runner_name: "" } } });
+  assert.equal(requeuePlan({ runs: timedOut.runs, jobs: timedOut.js, notes: timedOut.notes }).run, null);
+  const capped = requeueFixture({ attempt: MAX_ATTEMPTS });
+  assert.match(requeuePlan({ runs: capped.runs, jobs: capped.js, notes: capped.notes }).why, /attempt 3 of 3/);
+  const below = requeueFixture({ attempt: MAX_ATTEMPTS - 1 });
+  assert.equal(requeuePlan({ runs: below.runs, jobs: below.js, notes: below.notes }).run, below.r.id, "control: attempt 2 may still requeue");
+});
+
+test("D648 requeue: never while any train waits or runs, and never for a run a newer train superseded", () => {
+  for (const status of ["queued", "pending", "waiting", "in_progress", "requested"]) {
+    const f = requeueFixture();
+    const newer = run(B, { status, conclusion: null, id: f.r.id + 50 });
+    assert.equal(requeuePlan({ runs: [f.r, newer], jobs: f.js, notes: f.notes }).run, null, status);
+  }
+  const f = requeueFixture();
+  const done = run(B, { id: f.r.id + 60, conclusion: "failure" });
+  const p = requeuePlan({ runs: [f.r, done], jobs: f.js, notes: f.notes });
+  assert.notEqual(p.run, f.r.id, "the older run is never requeued once a newer train ran");
+  const other = run(A, { path: ".github/workflows/ci.yml", id: f.r.id + 70, status: "in_progress" });
+  assert.equal(requeuePlan({ runs: [f.r, other], jobs: f.js, notes: f.notes }).run, f.r.id, "another workflow's run is not a train");
+});
+
+test("D648 requeue: runRequeue posts rerun-failed-jobs once, after a last read; a train that started waiting meanwhile wins", async () => {
+  const fake = (f, second) => {
+    const posts = [];
+    let reads = 0;
+    return { posts, gh: {
+      all: async (p) => {
+        if (p.startsWith("/actions/workflows/train.yml/runs")) return reads++ === 0 ? f.runs : second ?? f.runs;
+        if (p === "/actions/runs/" + f.r.id + "/attempts/" + f.r.run_attempt + "/jobs") return f.js;
+        throw new Error("unexpected " + p);
+      },
+      get: async (p) => { const m = /^\/check-runs\/(\d+)\/annotations$/.exec(p); assert.ok(m, p); return (f.notes.get(Number(m[1])) ?? []).map((message) => ({ message })); },
+      post: async (p, b) => { posts.push([p, b]); return {}; },
+    } };
+  };
+  const f = requeueFixture();
+  const a = fake(f);
+  assert.equal((await runRequeue({ gh: a.gh })).run, f.r.id);
+  assert.deepEqual(a.posts, [["/actions/runs/" + f.r.id + "/rerun-failed-jobs", {}]]);
+  const b = fake(f, [run(B, { id: f.r.id + 80, status: "queued", conclusion: null }), f.r]);
+  assert.equal((await runRequeue({ gh: b.gh })).run, null);
+  assert.deepEqual(b.posts, [], "a push between the read and the request keeps its train");
+  const c = fake(f);
+  await runRequeue({ gh: c.gh, dryRun: true });
+  assert.deepEqual(c.posts, []);
+});
+
+test("D648 requeue: the rerun attempt carries the passed jobs, so train-ok judges it like any attempt", () => {
+  const f = requeueFixture();
+  const r2 = { ...f.r, run_attempt: 2 };
+  // GitHub lists the carried jobs in the new attempt with run_attempt 2 (12-07 run 47867843418 attempt 2).
+  const carried = jobs(r2);
+  assert.equal(trainVerdict({ run: r2, jobs: carried, sha: A }).state, "pass");
+  const again = jobs(r2, { [f.legs[0]]: neverAcquired });
+  assert.equal(trainVerdict({ run: r2, jobs: again, sha: A }).state, "fail", "not acquired again: still red, requeued once more below the cap");
+});
+
+test("D648: train-ok.yml requeues before red, behind its own switch, with the workflow token only", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
+  const job = text.split("\n  requeue:\n")[1].split(/\n  [a-z-]+:\n/)[0];
+  assert.match(job, /^    needs: publish\n    if: \$\{\{ !cancelled\(\) && needs\.publish\.result == 'success' && vars\.TRAIN_REQUEUE != 'off' \}\}\n/);
+  assert.match(job, /\n    permissions:\n      contents: read\n      actions: write\n      checks: read\n/);
+  assert.doesNotMatch(job, /secrets\.|environment:/);
+  assert.match(text, /\n  red:\n    needs: \[publish, requeue\]\n/, "red's own rerun reads the run after requeue acted");
 });
