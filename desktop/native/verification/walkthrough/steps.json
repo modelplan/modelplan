@@ -83,12 +83,8 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Widget expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Widget. Later steps still turn Auto-Collapse on and off and use Find Quota Widget on purpose.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose. No key is sent here: the tour invite (D641) can already be up, and Esc is its Skip tour key.",
       "actions": [
-        {
-          "op": "key",
-          "name": "escape"
-        },
         {
           "op": "park"
         },
@@ -106,6 +102,47 @@
           "absent": "ax:settings.sidebar"
         }
       ]
+    },
+    {
+      "id": "tour-invite-skipped",
+      "title": "Tour invite skipped",
+      "expected": "After the first widget the tour asks once; Skip ends it for good, so the hint steps that follow are not held back.",
+      "requires": [
+        "widget-found"
+      ],
+      "actions": [
+        {
+          "op": "await",
+          "target": "ax:tour.skipInvite",
+          "timeout": 20
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 0.5
+        },
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.skipInvite"
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "ax:tour.skipInvite"
+        }
+      ],
+      "requirement": "D641"
     },
     {
       "id": "widget-rest",
@@ -129,7 +166,10 @@
           "seconds": 2
         },
         {
-          "op": "mirrorPixels"
+          "op": "mirrorPixels",
+          "profiles": [
+            "synthetic"
+          ]
         }
       ],
       "shot": {
@@ -273,8 +313,8 @@
     },
     {
       "id": "widget-size-S",
-      "title": "Quota Widget size S",
-      "expected": "Settings > Quota Widget size S resizes the widget; the visual comparison reads its window shot against the prototype's S widget. Taken right after the drag-snap, while all five synthetic rings are still there and the widget is docked on the left edge like the prototype.",
+      "title": "Quota Gauges size S",
+      "expected": "Settings > Quota Gauges size S resizes the widget; the visual comparison reads its window shot against the prototype's S widget. Taken right after the drag-snap, while all five synthetic rings are still there and the widget is docked on the left edge like the prototype.",
       "requires": [
         "drag-snap"
       ],
@@ -357,8 +397,8 @@
     },
     {
       "id": "widget-size-L",
-      "title": "Quota Widget size L",
-      "expected": "Settings > Quota Widget size L resizes the widget; the visual comparison reads its window shot against the prototype's L widget.",
+      "title": "Quota Gauges size L",
+      "expected": "Settings > Quota Gauges size L resizes the widget; the visual comparison reads its window shot against the prototype's L widget.",
       "requires": [
         "drag-snap"
       ],
@@ -416,8 +456,8 @@
     },
     {
       "id": "widget-size-M",
-      "title": "Quota Widget size back to M",
-      "expected": "Settings > Quota Widget size M restores the default widget.",
+      "title": "Quota Gauges size back to M",
+      "expected": "Settings > Quota Gauges size M restores the default widget.",
       "requires": [
         "drag-snap"
       ],
@@ -483,7 +523,7 @@
     {
       "id": "status-menu-right",
       "title": "Status menu, right click",
-      "expected": "Right click shows the status menu with Show Quota Widget, Open Cockpit, Help, Settings and Quit.",
+      "expected": "Right click shows the status menu with Show Quota Gauges, Open Cockpit, Help, Settings and Quit.",
       "actions": [
         {
           "op": "click",
@@ -546,7 +586,7 @@
     {
       "id": "widget-shown-again",
       "title": "Widget shown again",
-      "expected": "Show Quota Widget brings the widget back at its snapped place.",
+      "expected": "Show Quota Gauges brings the widget back at its snapped place.",
       "requires": [
         "status-menu-right"
       ],
@@ -781,7 +821,7 @@
     {
       "id": "widget-out-again",
       "title": "Widget out again after the collapse steps",
-      "expected": "Recovery, not a feature check: when the collapse steps leave the widget folded (build 14: the widget menu can close before Auto-Collapse is pressed), Auto-Collapse is turned off in Settings and Find Quota Widget brings it out, so the card, cockpit and size steps still see the whole widget.",
+      "expected": "Recovery, not a feature check: when the collapse steps leave the widget folded (build 14: the widget menu can close before Auto-Collapse is pressed), Auto-Collapse is turned off in Settings and Find Quota Gauges brings it out, so the card, cockpit and size steps still see the whole widget.",
       "actions": [
         {
           "op": "key",
@@ -943,6 +983,40 @@
       ]
     },
     {
+      "id": "d-card-second",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Card of the second ring (dogfood)",
+      "expected": "With a card open, a click on the second ring (ZCode / GLM Max in the dogfood seed) shows its card: every window named (5h, weekly, MCP/monthly), reset chances, no reader error.",
+      "prototype": "dock study prototype, card",
+      "requires": [
+        "popup-card"
+      ],
+      "actions": [
+        {
+          "op": "clickRing",
+          "index": 1
+        },
+        {
+          "op": "wait",
+          "seconds": 1.5
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax^:dock.card.",
+        "window": "window-of:ax^:dock.card."
+      },
+      "checks": [
+        {
+          "exists": "ax^:dock.card."
+        },
+        {
+          "cardNamed": true
+        }
+      ]
+    },
+    {
       "id": "card-third-ring",
       "title": "Card of the third ring",
       "expected": "With a card open, a click on the third ring shows the third ring's own card (G3-14).",
@@ -1050,6 +1124,25 @@
           "absent": "ax^:dock.card."
         }
       ]
+    },
+    {
+      "id": "d-freshen",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Live sessions end now (dogfood)",
+      "expected": "The seed's live Codex sessions are rewritten so their last activity is a few minutes before this step (never after it) and their earlier rollouts are removed, so the cockpit's live session cards show each once (live = active in the last 5 minutes).",
+      "actions": [
+        {
+          "op": "freshenSessions"
+        },
+        {
+          "op": "wait",
+          "seconds": 3
+        }
+      ],
+      "shot": {},
+      "checks": []
     },
     {
       "id": "cockpit-open",
@@ -1222,7 +1315,7 @@
     {
       "id": "porthole-enlarged",
       "title": "Porthole enlarged 3D view",
-      "expected": "A click on the porthole opens the enlarged launch field (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
+      "expected": "A click on the porthole opens the enlarged Model Fleet (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
       "prototype": "desktop/cockpit/study/rocket-r1 porthole.js enlarge",
       "requires": [
         "porthole-open"
@@ -1230,7 +1323,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label:Open the 3D launch field · Or click anywhere on the field"
+          "target": "label:Open the Model Fleet · Or click anywhere on the view"
         },
         {
           "op": "wait",
@@ -1287,7 +1380,7 @@
     {
       "id": "hud-select",
       "title": "HUD row",
-      "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button titled by its rank (\"1 Astra \u2605Med\"); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
+      "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button labelled by its model, effort, ability, cost and basis (the rank was dropped by D637); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
       "prototype": "desktop/cockpit/study/rocket-r1 hud-selection",
       "requires": [
         "porthole-enlarged-closed"
@@ -1295,7 +1388,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label~:· No. 1 ·"
+          "target": "label~:GPT-6.2 Astra · ★Med · ability"
         },
         {
           "op": "wait",
@@ -1343,7 +1436,7 @@
         },
         {
           "op": "click",
-          "target": "label:Codex · Shortcut key 1"
+          "target": "label:Codex · Shortcut key ⌥1"
         },
         {
           "op": "wait",
@@ -1362,7 +1455,7 @@
       },
       "checks": [
         {
-          "on": "label:Codex · Shortcut key 1"
+          "on": "label:Codex · Shortcut key ⌥1"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1389,7 +1482,7 @@
         },
         {
           "op": "click",
-          "target": "label:All · Shortcut key 0"
+          "target": "label:All · Shortcut key ⌥0"
         },
         {
           "op": "wait",
@@ -1408,7 +1501,7 @@
       },
       "checks": [
         {
-          "on": "label:All · Shortcut key 0"
+          "on": "label:All · Shortcut key ⌥0"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1698,7 +1791,7 @@
         },
         {
           "op": "click",
-          "target": "label^:Alert"
+          "target": "label~: unread alerts"
         },
         {
           "op": "wait",
@@ -1775,6 +1868,92 @@
         }
       ],
       "requirement": "D75 feature journeys"
+    },
+    {
+      "id": "d-mfd-calendar",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Calendar big screen (dogfood)",
+      "expected": "The calendar key opens the calendar on the big screen (D466): resets of Codex and ZCode, announced and confirmed reset news, peak hours; nothing clipped.",
+      "prototype": "confirm 2026-11-27 calendar-system",
+      "requires": [
+        "cockpit-open"
+      ],
+      "actions": [
+        {
+          "op": "park"
+        },
+        {
+          "op": "clickFirst",
+          "targets": [
+            "label^:Calendar · ",
+            "label^:Calendar"
+          ]
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 0.5
+        }
+      ],
+      "shot": {
+        "crop": "label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "exists": "label:ModelPlan Cockpit"
+        }
+      ]
+    },
+    {
+      "id": "d-mfd-resources",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Resources big screen (dogfood)",
+      "expected": "The Resources key opens the resources screen; the radar column and screen fill their space and cut nothing (D465).",
+      "prototype": "confirm 2026-11-27 radar-fit",
+      "requires": [
+        "cockpit-open"
+      ],
+      "actions": [
+        {
+          "op": "park"
+        },
+        {
+          "op": "clickFirst",
+          "targets": [
+            "label^:Resources · ",
+            "label^:Resource"
+          ]
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 0.5
+        }
+      ],
+      "shot": {
+        "crop": "label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "exists": "label:ModelPlan Cockpit"
+        }
+      ]
     },
     {
       "id": "cockpit-toggle-close",
@@ -1873,14 +2052,14 @@
     {
       "id": "cockpit-detach",
       "title": "Cockpit detached",
-      "expected": "The detach key (strip slot 502) turns the cockpit into its own window where it is; the same slot now holds Put back and the menu bar icon is no longer pressed (D88, G3-54).",
+      "expected": "The detach key (strip slot 502) turns the cockpit into its own window where it is; the same slot now holds Attach to menu bar and the menu bar icon is no longer pressed (D88, G3-54).",
       "requires": [
         "cockpit-reopen"
       ],
       "actions": [
         {
           "op": "click",
-          "target": "label:Detach"
+          "target": "label:Float as window"
         },
         {
           "op": "wait",
@@ -1900,7 +2079,7 @@
       },
       "checks": [
         {
-          "exists": "label:Put back"
+          "exists": "label:Attach to menu bar"
         }
       ],
       "requirement": "G3-43"
@@ -1955,7 +2134,7 @@
       "actions": [
         {
           "op": "click",
-          "target": "label:Put back"
+          "target": "label:Attach to menu bar"
         },
         {
           "op": "wait",
@@ -1972,7 +2151,7 @@
       "shot": {},
       "checks": [
         {
-          "exists": "label:Detach"
+          "exists": "label:Float as window"
         }
       ]
     },
@@ -2195,6 +2374,186 @@
           "exists": "ax:settings.sidebar"
         }
       ]
+    },
+    {
+      "id": "tour-1",
+      "title": "Tour step 1: Launch button",
+      "expected": "Replay tour at the foot of the Help map starts step 1 and circles the Launch button.",
+      "requires": [
+        "settings-window"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "status-item",
+          "button": "right"
+        },
+        {
+          "op": "wait",
+          "seconds": 1.2
+        },
+        {
+          "op": "click",
+          "target": "ax:status.help"
+        },
+        {
+          "op": "wait",
+          "seconds": 2.5
+        },
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.replay"
+        },
+        {
+          "op": "await",
+          "target": "ax:tour.openIt",
+          "timeout": 15
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.openIt"
+        },
+        {
+          "exists": "ax:tour.skip"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-2",
+      "title": "Tour step 2: Attach to menu bar / Float as window",
+      "expected": "Open it for me opens the cockpit and moves to step 2.",
+      "requires": [
+        "tour-1"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.openIt"
+        },
+        {
+          "op": "await",
+          "target": "ax:tour.next",
+          "timeout": 25
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.next"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-3",
+      "title": "Tour step 3: Porthole and Model Fleet",
+      "expected": "Next moves to step 3, which circles the porthole shutter and the expand key.",
+      "requires": [
+        "tour-2"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.next"
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.next"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-4",
+      "title": "Tour step 4: Effort sliders",
+      "expected": "Next moves to step 4; Done ends the tour.",
+      "requires": [
+        "tour-3"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.next"
+        },
+        {
+          "op": "await",
+          "target": "ax:tour.done",
+          "timeout": 10
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "exists": "ax:tour.done"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-done",
+      "title": "Tour done",
+      "expected": "Done closes the bubble and the circles.",
+      "requires": [
+        "tour-4"
+      ],
+      "actions": [
+        {
+          "op": "press",
+          "by": "id",
+          "value": "tour.done"
+        },
+        {
+          "op": "wait",
+          "seconds": 1.5
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "ax:tour.done"
+        }
+      ],
+      "requirement": "D641"
     }
   ]
 }

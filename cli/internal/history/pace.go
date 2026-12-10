@@ -47,6 +47,8 @@ type PaceCycle struct {
 	Points    float64 `json:"points"`
 	GapPoints float64 `json:"gapPoints"`
 	Spent     []Share `json:"spent,omitempty"`
+	// Feeds: as Cycle.Feeds.
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 type PaceLedger struct {
@@ -110,6 +112,13 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 	if created {
 		l.Since = now.UTC().Truncate(time.Second)
 	}
+	side, sideOK := loadFeeds(PacePath(cache))
+	for i := range l.Cycles {
+		c := &l.Cycles[i]
+		if len(c.Feeds) == 0 { // as in observe (A01)
+			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings))
+		}
+	}
 	changed := false
 	for i := range r.Accounts {
 		a := &r.Accounts[i]
@@ -124,8 +133,12 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
+	var feeds []quota.LedgerFeed
+	for _, c := range l.Cycles {
+		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
+	}
 	b, _ := json.Marshal(l)
-	return write(PacePath(cache), append(b, '\n'))
+	return errors.Join(writeFeeds(PacePath(cache), sideOK, feeds), write(PacePath(cache), append(b, '\n')))
 }
 
 func lengthBasis(source, kind string) string {
@@ -147,13 +160,15 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	c := l.find(a, w)
 	if c == nil {
 		l.Cycles = append(l.Cycles, PaceCycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
-			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1})
+			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1,
+			Feeds: []string{w.Provenance()}})
 		return true
 	}
 	gap := at.Sub(c.LastObservedAt)
 	if gap <= 0 || (used == c.LastUsed && gap < paceThrottle) {
 		return false
 	}
+	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	if gap > GapLimit(w.Kind) {
 		c.GapCount++
 	}

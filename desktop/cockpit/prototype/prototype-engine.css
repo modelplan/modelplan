@@ -4,43 +4,42 @@
 
 .eng-krow{position:relative;min-width:0}
 .lb-basis{display:block;font-style:normal;font-size:10px;opacity:.7;letter-spacing:0}
-.ck-eng .ek{position:relative;height:26px;display:grid;place-items:center;border-radius:4px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised)}
+/* D667: the subscription keys are the board's column heads: flat keys in the strip keys' family, joined by 1 px seams; the
+   lit key is a shade darker with its brand line at full strength (no glow); no corner numbers. */
+.ck-eng .ek{position:relative;height:26px;display:grid;place-items:center;border-radius:var(--r-hw);background:var(--key-2);box-shadow:var(--key-edge)}
 .eng-keys{position:absolute;top:0;bottom:0;left:calc(var(--bz) + var(--eng-pl) + var(--eng-lab) + var(--eng-gap));right:calc(var(--bz) + var(--eng-pr));
   display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--eng-gap)}
 
 .eng-keys .ek{min-width:0}
 .ck-eng .ek .lamp{flex:none;width:16px;height:16px;object-fit:contain;opacity:.8}
 .ck-eng .ek .lamp[src*="-white"]{filter:var(--key-logo-filter)}
-.ck-eng .ek .bl{position:absolute;left:8px;right:8px;bottom:3px;height:2px;border-radius:1px;background:var(--v);opacity:.5;box-shadow:0 0 4px var(--v)}
+.ck-eng .ek .bl{position:absolute;left:8px;right:8px;bottom:3px;height:2px;border-radius:1px;background:var(--v);opacity:.5}
 
-.ck-eng .ek.on{transform:translateY(1px);background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed)}
+.ck-eng .ek.on{background:var(--key-p2);box-shadow:var(--key-edge-on)}
 .ck-eng .ek.on .lamp{opacity:1}
-.ck-eng .ek.on .bl{opacity:1;box-shadow:0 0 6px var(--v),0 0 12px var(--v)}
+.ck-eng .ek.on .bl{opacity:1}
 .ck-eng .ek.off .lamp{opacity:.42}/* b8-owner-12 (owner 11-30): an unselected key keeps its subscription colour readable (.62; was .22, near black on the dark key); the selected key still stands out at full strength with its glow. */
 .ck-eng .ek.off .bl{opacity:.62;box-shadow:none}
 .ck-eng .ek.arrive .lamp{opacity:1}
-.ck-eng .ek .ki{position:absolute;left:4px;top:3px;font:500 10px/1 var(--f-silk);color:var(--dim)}
+.ck-eng .ek .ki{display:none}
 .ck-eng .ek-all{position:absolute;left:0;top:0;width:calc(var(--bz) + var(--eng-pl) + var(--eng-lab))}
 .ck-eng .ek-all span{font:500 10px/1 var(--f-silk);color:var(--silk)}
 .ck-eng .ek-all .bl{--v:var(--lcd-ink);opacity:.22;box-shadow:none;pointer-events:none}
-.ck-eng .ek-all.on .bl{opacity:1;box-shadow:0 0 6px var(--lcd-ink),0 0 12px var(--lcd-ink)}
-.ck-eng .ek-all.on span{color:var(--silk-hi);text-shadow:0 0 6px color-mix(in srgb,var(--silk-hi) 40%,transparent)}
+.ck-eng .ek-all.on .bl{opacity:1}
+.ck-eng .ek-all.on span{color:var(--silk-hi)}
 
 
 
 .ck-eng .eng-keys .ek{display:flex;justify-content:center;align-items:center;gap:5px;padding:0 3px 3px;overflow:hidden}
 .ck-eng .ek-name{font:500 11px/14px var(--f-silk);color:var(--silk-hi);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ck-eng .ek .ki{font-size:8px;left:3px;top:2px}
 .eng-lcd{grid-row:2;position:relative;display:grid;grid-template-columns:var(--eng-lab) minmax(0,1fr);column-gap:var(--eng-gap);padding:4px var(--eng-pr) 4px var(--eng-pl);min-height:0;background:var(--lcd-glass);box-shadow:var(--bezel);overflow:hidden}
-.eng-lcd::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,var(--lcd-glare),color-mix(in srgb,var(--lcd-glare) 30%,transparent) 32%,transparent 33%)}
 .eng-labels{display:grid;grid-template-rows:var(--rows);align-items:center;min-height:0}
 .eng-labels .lb{font:10px/1 var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
 .eng-cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));column-gap:var(--eng-gap);min-width:0;min-height:0}
 .ck-eng .ec{position:relative;display:grid;grid-template-rows:var(--rows);min-width:0;min-height:0;color:var(--lcd-ink)}
 .ck-eng .ec+.ec::before{content:"";position:absolute;left:0px;top:0;bottom:0;width:1px;background:var(--lcd-rule)}
 .ck-eng .ec-empty{grid-column:1/-1;align-self:center;text-align:center;font:11px var(--f-lcd);color:var(--lcd-muted)}
-.ck-eng .ec.tint-amber{background:color-mix(in srgb,var(--st-mid) 9%,transparent)}
-.ck-eng .ec.tint-red{background:color-mix(in srgb,var(--st-low) 10%,transparent)}
+/* D667 (owner 2026-12-09): no whole-column red or amber wash; a column's state is said by its own cells only. */
 .ck-eng .ec.grey{background:none}
 .ck-eng .ec.dimmed{opacity:.5}
 .ck-eng .qcell{--qf:var(--st-ok);position:relative;min-width:0;min-height:0;display:grid;align-content:center;row-gap:4px;padding:0 4px;color:var(--lcd-ink)}
@@ -73,19 +72,53 @@
 .cls-narrow .qnum{font-size:16px;line-height:19px}
 .cls-narrow .qrow-t{font-size:11px}.cls-narrow .qaverage{font-size:10px}.cls-narrow .qrow-r{font-size:10px}
 
-/* D376: the pager under the 全部 key. The key keeps the top 16pt of the band; the pager takes the rest. */
-.ck-eng .eng-krow.paged .ek-all{height:16px}
-.eng-pg{position:absolute;left:0;top:17.5px;width:calc(var(--bz) + var(--eng-pl) + var(--eng-lab));height:13px;display:flex;align-items:center;gap:1.25px}
-.ck-eng .eng-pk{flex:none;width:10px;min-width:0;height:13px;padding:0;font-size:10px;line-height:1;color:var(--lcd-muted);border-radius:2px;position:relative;z-index:1}
-.ck-eng .eng-pk::after{content:"";position:absolute;left:-1px;right:-1px;top:-1px;bottom:-9px}
-.ck-eng .eng-pk.lv-amber{color:var(--st-mid)}.ck-eng .eng-pk.lv-red{color:var(--st-low)}
-.ck-eng .eng-pk[aria-disabled=true]{opacity:.35}
-.ck-eng .eng-pgn{flex:1 1 0;min-width:0;height:13px;display:grid;place-items:center;font:700 10px/1 var(--f-lcd);color:var(--lcd-ink);border-radius:2.5px}
-/* b7-sweep-2: the 2px bezel and two 12.75px arrows left 12px for "1/2", which is 17px wide in zh: clip. A 1px bezel and 10px arrows leave 20px. */
-.ck-eng .eng-pgn.bank-lcd{border-width:1px;padding:0;overflow:visible;white-space:nowrap}
-
-
-
+/* D612: the hull-edge page key. A 9 x 26 key on the hull face outside the table frame (the cockpit widens .ck-eng over its side
+   padding so the key is not clipped): the strip's own key material, silk-grey chevron and number, no glow, no colour but the red
+   number when a hidden subscription alerts. Hit area 16 x 34 around it. */
+.eng-pgn{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ck-eng .eng-pk{position:absolute;top:0;width:9px;height:26px;padding:0;border:0;border-radius:3px;display:block;cursor:pointer;color:var(--silk);
+  background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised);font:500 10px/1 var(--f-silk);z-index:2}
+.ck-eng .eng-pk-next{right:-14px}.ck-eng .eng-pk-prev{left:-14px}
+.ck-eng .eng-pk::after{content:"";position:absolute;top:-4px;bottom:-4px}
+.ck-eng .eng-pk-next::after{left:-5px;right:-2px}.ck-eng .eng-pk-prev::after{left:-2px;right:-5px}
+.ck-eng .eng-chev{position:absolute;left:2.75px;top:4.5px;width:3.5px;height:7px;overflow:visible;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:transform .12s}
+.ck-eng .eng-pk-n{position:absolute;left:0;right:0;top:13px;height:10px;text-align:center;font:500 10px/10px var(--f-silk);letter-spacing:0;white-space:nowrap;overflow:visible}
+.ck-eng .eng-pk-n.plus{letter-spacing:-1px}
+.ck-eng .eng-pk:hover,.ck-eng .eng-pk:focus-visible{color:var(--silk-hi)}
+.ck-eng .eng-pk-next:hover .eng-chev{transform:translateX(1px)}.ck-eng .eng-pk-prev:hover .eng-chev{transform:translateX(-1px)}
+.ck-eng .eng-pk:focus-visible{outline:0;box-shadow:var(--raised),inset 0 0 0 1px color-mix(in srgb,var(--lcd-ink) 40%,transparent)}
+.ck-eng .eng-pk:active{transform:translateY(1px);background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed);color:var(--silk-hi)}
+.ck-eng .eng-pk.alert .eng-pk-n{color:var(--st-low)}
+body.reduced .ck-eng .eng-chev{transition:none}body.reduced .ck-eng .eng-pk:hover .eng-chev{transform:none}
+/* D612: a page change fades the new page in with a short slide toward the key that was pressed (0.28 s); reduced motion is a 0.15 s fade. */
+@keyframes eng-page-in{from{opacity:0;transform:translateX(var(--pg-dx,0))}to{opacity:1;transform:none}}
+@keyframes eng-page-fade{from{opacity:0}to{opacity:1}}
+.eng-krow[data-turn] .eng-keys,.eng-krow[data-turn]~.eng-lcd .eng-cols{animation:eng-page-in .28s cubic-bezier(.2,.8,.2,1) 1}
+.eng-krow[data-turn=next]{--pg-dx:28px}.eng-krow[data-turn=prev]{--pg-dx:-28px}
+body.reduced .eng-krow[data-turn] .eng-keys,body.reduced .eng-krow[data-turn]~.eng-lcd .eng-cols{animation:eng-page-fade .15s linear 1}
+@media(prefers-reduced-motion:reduce){.eng-krow[data-turn] .eng-keys,.eng-krow[data-turn]~.eng-lcd .eng-cols{animation:eng-page-fade .15s linear 1}}
+/* D612: the one-time nudge (28 pt left and back) that tells a first overflow where the rest is; reduced motion lights the digit twice instead. */
+@keyframes eng-nudge{0%{transform:none}28%{transform:translateX(-28px)}60%{transform:translateX(-28px)}100%{transform:none}}
+@keyframes eng-nudge-lite{0%,100%{color:var(--silk)}25%,75%{color:var(--silk-hi)}50%{color:var(--silk)}}
+.eng-krow[data-nudge] .eng-keys{animation:eng-nudge .8s cubic-bezier(.2,.8,.2,1) 1.2s 1 backwards}
+.eng-krow[data-nudge] .eng-pk-next{animation:eng-nudge-lite .6s linear 1.2s 1 backwards}
+body.reduced .eng-krow[data-nudge] .eng-keys{animation:none}
+@media(prefers-reduced-motion:reduce){.eng-krow[data-nudge] .eng-keys{animation:none}}
+/* D612: the sideways swipe follows the finger. Keys and columns slide under their frames (the 全部 key and the row names stay); the strip
+   springs back when released short. Its release is the end of a 0.14 s animation that every wheel event restarts. */
+@keyframes eng-sw-idle{from,to{opacity:1}}
+.u11-engine-table.sw-idle{animation:eng-sw-idle .14s linear 1}
+.u11-engine-table[data-swiping] :is(.eng-keys,.eng-cols){overflow:clip;overflow-clip-margin:4px}
+.u11-engine-table[data-swiping] .eng-keys .ek,.u11-engine-table[data-swiping] .eng-cols>*{transform:translateX(var(--swipe,0px));transition:none;animation:none}
+.u11-engine-table[data-swipe-back] .eng-keys .ek,.u11-engine-table[data-swipe-back] .eng-cols>*{transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+body.reduced .u11-engine-table[data-swipe-back] .eng-keys .ek,body.reduced .u11-engine-table[data-swipe-back] .eng-cols>*{transition:none}
+@media(prefers-reduced-motion:reduce){.u11-engine-table[data-swipe-back] .eng-keys .ek,.u11-engine-table[data-swipe-back] .eng-cols>*{transition:none}}
+/* D612: the swipe menu and hover card for the hidden side (a popover in the cockpit, in the strip's key colours). */
+.eng-pgmenu{position:absolute;z-index:30;min-width:150px;max-width:210px;padding:4px;border-radius:5px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised),0 4px 14px rgba(0,0,0,.45);display:grid;gap:1px}
+.eng-pgmenu button{display:flex;gap:6px;align-items:baseline;width:100%;padding:3px 6px;border:0;border-radius:3px;background:none;color:var(--silk-hi);font:500 11px/14px var(--f-silk);text-align:left;cursor:pointer;white-space:nowrap}
+.eng-pgmenu button:hover,.eng-pgmenu button:focus-visible{background:color-mix(in srgb,var(--silk-hi) 14%,transparent);outline:0}
+.eng-pgmenu .k{flex:none;color:var(--silk)}.eng-pgmenu .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.eng-pgmenu .p{flex:none;font-family:var(--f-lcd);color:var(--lcd-ink)}
+.eng-pgmenu .al{color:var(--st-low)}
 
 .cls-narrow .qcell{padding-left:4px;padding-right:4px}.cls-narrow .qnum small{font-size:10px}
 .cls-narrow .qline{gap:2px}
@@ -96,4 +129,20 @@
 /* D519: red TEXT under 18 px (the run-out and used-up second lines) uses --st-crit-text (var(--st-crit-text), 4.5:1); bars and the lamp keep --st-low. */
 .ck-eng .qcell .qlines .ql2.crit{color:var(--st-crit-text)}
 /* D519: the narrow run-out line "{t}用完" is one CJK word longer than the old "{t}完"; it is fitted (10 px floor, tighter tracking) instead of clipped. */
-.cls-narrow .qlines .ql2.crit.crit{font-size:10px;letter-spacing:-.1em}
+.cls-narrow .qlines .ql2.crit.crit,.cls-narrow .qlines .ql2.warn.warn{font-size:10px;letter-spacing:-.1em}
+/* D667: the run-out estimate ("预计 … 后用完") is the amber warning; a used-up window is grey: its empty bar stays the ghost
+   track and its number takes the muted ink, with "x后恢复" on line 1 in the same neutral ink as any reset. */
+.ck-eng .qcell .qlines .ql2.warn{color:var(--st-mid)}
+.ck-eng .qcell.lv-grey .qnum{color:var(--lcd-muted)}
+.ck-eng .qcell.lv-grey .qbar i{background:var(--lcd-ghost);box-shadow:none}
+/* D667: the quota-restore moment. When a used-up window comes back, its light bar relights segment by segment (about
+   0.5 s, 50 ms apart); Reduce Motion (the app setting or the OS) shows the lit bar at once. */
+@keyframes q-relight{from{opacity:.12;box-shadow:none}to{opacity:1}}
+.ck-eng .qcell.relight .qbar i.on{animation:q-relight 120ms ease-out both}
+.ck-eng .qcell.relight .qbar i:nth-child(2){animation-delay:50ms}.ck-eng .qcell.relight .qbar i:nth-child(3){animation-delay:100ms}
+.ck-eng .qcell.relight .qbar i:nth-child(4){animation-delay:150ms}.ck-eng .qcell.relight .qbar i:nth-child(5){animation-delay:200ms}
+.ck-eng .qcell.relight .qbar i:nth-child(6){animation-delay:250ms}.ck-eng .qcell.relight .qbar i:nth-child(7){animation-delay:300ms}
+.ck-eng .qcell.relight .qbar i:nth-child(8){animation-delay:350ms}.ck-eng .qcell.relight .qbar i:nth-child(9){animation-delay:400ms}
+.ck-eng .qcell.relight .qbar i:nth-child(10){animation-delay:450ms}
+body.reduced .ck-eng .qcell.relight .qbar i{animation:none}
+@media (prefers-reduced-motion:reduce){.ck-eng .qcell.relight .qbar i{animation:none}}

@@ -13,13 +13,15 @@ const policy = JSON.parse(await read("source-policy.json"));
 verifyFontPack(root);
 verifyPortholePack(root);
 execFileSync(process.execPath, [resolve(root, "scripts/quota-colour.mjs"), "--check"]);
-const tracked = execFileSync(
-  "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\0")
-  .filter(Boolean);
+const gitList = (...args) =>
+  execFileSync("git", ["ls-files", ...args, "-z"], { cwd: root, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+// A tracked file missing from the working tree is not policed: SwiftPM prunes the committed Package.resolved when a build
+// has no remote package (Sparkle is compiled in only with MODELPLAN_SPARKLE=1, #1393), and the Mac legs run this gate
+// after their swift tests. A deleted file is still absent from this list, so a policy that requires it still fails.
+const deleted = new Set(gitList("--deleted"));
+const tracked = gitList("--cached", "--others", "--exclude-standard").filter((p) => !deleted.has(p));
 const reserved = policy.reservedVisuals;
 const inReserved = (p) => p.startsWith(reserved.prefix);
 for (const p of tracked) {
@@ -141,8 +143,8 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     assert.ok(code.includes('"desktop/official-visuals/runtime/field-scene/launch-field.js"'), "exact three.js attribution path");
     continue;
   }
-  assert.ok(["desktop/build.mjs", "desktop/cockpit/build.mjs"].includes(p), "community build must not read the reserved visuals: " + p);
-  const end = p === "desktop/cockpit/build.mjs" ? "} else {" : "} else if (external) {";
+  assert.ok(p === "desktop/cockpit/build.mjs", "community build must not read the reserved visuals: " + p);
+  const end = "} else {";
   const branch = code.slice(code.indexOf("if (official) {"), code.indexOf(end));
   assert.ok(
     code.indexOf("if (official) {") >= 0 && code.split("official-visuals").length === branch.split("official-visuals").length,
@@ -197,7 +199,7 @@ for (const p of tracked.filter(isWorkflowFile)) {
   assert.deepEqual(problems, [], "trusted-mac GUI guard (D94): " + problems.join(", "));
 }
 assert.ok(
-  !(await read("desktop/build.mjs"))
+  !(await read("desktop/cockpit/build.mjs"))
     .toString()
     .includes("kit('kit/tokens.css')"),
   "community build must not silently load official visual kit",

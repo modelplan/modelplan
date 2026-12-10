@@ -219,7 +219,7 @@ jobs:
 
   # Pull requests only (D254): the macOS jobs below run on a PR only when it changes something they build or
   # test. The workflow-level paths list stays broad (it also feeds the Linux jobs), so this narrows it for
-  # the scarce hosted Macs: docs, markdown, the Tauri app and other Linux-only desktop changes skip them.
+  # the scarce hosted Macs: docs, markdown and other Linux-only desktop changes skip them.
   # merge_group, push, schedule and workflow_dispatch never read this job and keep the full suite.
   pr-scope:
     if: ${{ github.event_name == 'pull_request' }}
@@ -249,62 +249,6 @@ jobs:
             echo "mac=false" >> "$GITHUB_OUTPUT"; echo "PR changes no path the macOS jobs test: macOS jobs skipped"
           fi
 
-  app:
-    needs: [queue-scope, pr-ref]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.pr && needs.pr-ref.outputs.sha || '' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci --ignore-scripts
-      - run: npm run typecheck
-      - run: npm test
-      # Both editions: the official one from desktop/official-visuals/ (reserved license), then the
-      # default community one, which must contain none of it.
-      - run: npm run build:official
-      - run: npm run build
-      - run: |
-          test ! -e app/dist/VISUAL-LICENSE.md
-          grep -q '"edition": "community"' app/dist/build-edition.json
-          cmp app/dist/app.css app/style.css
-  shell:
-    needs: [queue-scope, pr-ref]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
-    # The Rust shell on Linux (a supported Tauri target): format, unit tests, a debug build.
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.pr && needs.pr-ref.outputs.sha || '' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@1.90.0
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
-      - run: npm ci --ignore-scripts && npm run build
-      - working-directory: desktop/src-tauri
-        run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
   native-partition:
     needs: [queue-scope, pr-ref]
     if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
@@ -442,7 +386,7 @@ jobs:
       - name: Assert packaged production wiring (known baseline failures remain red)
         run: python3 desktop/native/tools/app-smoke/check-app-smoke.py "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" "$RUNNER_TEMP/app-smoke-report" --expect-unverified
       # Interim until the v1 candidate workflow lands: the on-device lanes need the native app this job
-      # packages, not the legacy Tauri DMG above. Unverified consent identity, cockpit off, ad-hoc signed.
+      # packages. Unverified consent identity, cockpit off, ad-hoc signed.
       - name: Zip the packaged native app for on-device checks
         if: always()
         env:
@@ -789,10 +733,14 @@ jobs:
   # non-head entry that gui-defer covered skips it, and modelplan-gates accepts that only when the verified covering
   # run's native-headless is green (rules.mjs coverGuiState). Anything else (gui-defer skipped, failed or own=true,
   # and every push or PR run) runs it as before: only gui-defer succeeded with own=false defers.
+  #
+  # D655 step 0: not in the main train. train.yml calls the same task itself (train-native-headless, the train judge's evidence)
+  # and also calls this workflow for its hosted legs; the second native-headless only queued behind the first on the one
+  # non-GUI Mac (about 30 % of its busy time). Every other caller (PR, push, merge group, dispatch) still runs it.
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer]
-    if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
+    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
     with:
       task: native-headless

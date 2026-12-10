@@ -328,3 +328,13 @@ account ownership, or `session-binding` when only an explicitly bound live
 session count is known. Unverified, stale, ambiguous, revoked or unrecorded
 data stay absent. Existing clients do not receive the field without the
 capability. These are local observed facts, not provider billing totals.
+
+`apiAccountsV1` (D544) permits `kind: "api"` on a rows account and
+`baseline`/`baselineSince` on its `credits`. An API account is prepaid
+pay-as-you-go money (DeepSeek): its `windows` are always empty and it has no
+`resetCards`, so no surface shows a quota window or a reset for it. A missing
+`kind` (or `"subscription"`) is a subscription. `baseline` is the highest balance this Mac has
+watched since the balance last rose, in the same currency (the ring's default
+"observed baseline" denominator); it is absent when unknown or not positive.
+Without the capability both fields are removed and the account reads as the
+balance-only account older apps already show.

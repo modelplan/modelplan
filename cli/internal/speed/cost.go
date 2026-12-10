@@ -42,6 +42,23 @@ type CostRow struct {
 	HourOnly bool
 }
 
+// TimedPricer is a Pricer whose price depends on when the request was made (DeepSeek's peak and
+// off-peak hours, D543). A Pricer without it prices every request alike.
+type TimedPricer interface {
+	RequestAt(source, model, tier string, at time.Time, b tokenacct.Buckets) (usd float64, ok bool)
+	// TimeSensitive: the price of this source's use of the model depends on the request's time. Only such use is priced
+	// from a row's time slots (CostSlot); the rest is priced by the day, so a long-context rate is never chosen from a
+	// slot's sum of requests.
+	TimeSensitive(source, model string) bool
+}
+
+func requestAt(p Pricer, source, model, tier string, at time.Time, b tokenacct.Buckets) (float64, bool) {
+	if t, ok := p.(TimedPricer); ok {
+		return t.RequestAt(source, model, tier, at, b)
+	}
+	return p.Request(source, model, tier, b)
+}
+
 // Costs prices the usage view over the last 30 local days. Response-accounting rows are
 // priced per response; other rows by their day totals. Usage without a price stays in
 // UnpricedTokens. Nothing is stored.
@@ -87,7 +104,9 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 		add(k, usd, classified, ok, approximate)
 		add(k, 0, total-classified, false, false)
 	}
-	perResponse := map[string]bool{} // sources whose hours come from their responses
+	type slotHour struct{ source, model, hour string }
+	slotHours := map[slotHour]tokenacct.Buckets{} // what the rows' time slots already priced, per hour (the hourly rows hold it too)
+	perResponse := map[string]bool{}              // sources whose hours come from their responses
 	for _, r := range v.Ledger.UsageRows {
 		perResponse[r.Source] = true
 	}
@@ -101,12 +120,32 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 				if q.At.After(v.Now) {
 					continue
 				}
-				usd, ok := p.Request(r.Source, r.Model, q.Tier, q.Buckets)
+				usd, ok := requestAt(p, r.Source, r.Model, q.Tier, q.At, q.Buckets)
 				add(key{r.Day, localHour(q.At), r.Source, r.Model, r.Origin, false}, usd, q.Buckets.Sum(), ok, false)
 			}
 			continue
 		}
 		b, known := rowBuckets(r)
+		if tp, ok := p.(TimedPricer); ok && len(r.Slots) != 0 && tp.TimeSensitive(r.Source, r.Model) {
+			// A04: the requests that kept their time are priced at it (DeepSeek's off-peak hours); the rest of the row as a day sum.
+			sum := slotsSum(r.Slots)
+			for _, s := range r.Slots {
+				at, sb := slotTime(s), s.buckets()
+				usd, ok := requestAt(p, r.Source, r.Model, "", at, sb)
+				add(key{r.Day, "", r.Source, r.Model, r.Origin, false}, usd, sb.Sum(), ok, false)
+				// The same use, by its hour, for the hourly view; the hourly rows below hold it again and give it up.
+				if hs := hourStart(at); hs.After(v.Now.Add(-costHours)) && !hs.After(v.Now) {
+					add(key{day(hs), localHour(at), r.Source, r.Model, "", true}, usd, sb.Sum(), ok, false)
+					h := slotHour{r.Source, r.Model, localHour(at)}
+					x := slotHours[h]
+					x.Input, x.CacheRead, x.CacheWrite, x.Output = sat(x.Input, sb.Input), sat(x.CacheRead, sb.CacheRead), sat(x.CacheWrite, sb.CacheWrite), sat(x.Output, sb.Output)
+					slotHours[h] = x
+				}
+			}
+			b, known, reported := leaveSlots(b, known, r.TotalTokens, sum)
+			addAggregate(key{r.Day, "", r.Source, r.Model, r.Origin, false}, b, reported, known)
+			continue
+		}
 		addAggregate(key{r.Day, "", r.Source, r.Model, r.Origin, false}, b, r.TotalTokens, known)
 	}
 	for _, h := range v.costHourly() {
@@ -116,7 +155,12 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 		}
 		row := PerfRow{TokenKinds: h.TokenKinds, ObservedOutputTokens: h.ObservedOutputTokens}
 		b, known := rowBuckets(&row)
-		addAggregate(key{day(at), h.Hour, h.Source, h.Model, "", true}, b, h.TotalTokens, known)
+		reported := h.TotalTokens
+		if sum, ok := slotHours[slotHour{h.Source, h.Model, h.Hour}]; ok {
+			sum.Total = sum.Sum()
+			b, known, reported = leaveSlots(b, known, reported, sum)
+		}
+		addAggregate(key{day(at), h.Hour, h.Source, h.Model, "", true}, b, reported, known)
 	}
 	out := make([]CostRow, 0, len(sums))
 	for _, r := range sums {
@@ -223,4 +267,29 @@ func codexTier(v string) string {
 		return v
 	}
 	return "unknown"
+}
+
+// leaveSlots is what a row (or hour) holds beyond the slots already priced: the buckets, whether they are known, and the
+// recorded total. Tokens whose kinds are not known are all unpriced, but the slots' own are not counted twice.
+func leaveSlots(b tokenacct.Buckets, known bool, reported *int64, sum tokenacct.Buckets) (tokenacct.Buckets, bool, *int64) {
+	if reported != nil {
+		x := max(*reported-sum.Sum(), 0)
+		reported = &x
+	}
+	if !known {
+		// Only the unpriced total matters: the known kinds less the slots, or the recorded total less them.
+		rest := tokenacct.Buckets{Output: max(b.Sum()-sum.Sum(), 0)}
+		return rest, false, reported
+	}
+	rest, ok := without(b, sum)
+	if !ok {
+		return tokenacct.Buckets{}, true, nil // the row holds less than its slots: they are all it has
+	}
+	return rest, true, reported
+}
+
+// hourStart is the local hour a time falls in, as the hourly rows name it.
+func hourStart(at time.Time) time.Time {
+	t, _ := time.Parse(time.RFC3339, localHour(at))
+	return t
 }

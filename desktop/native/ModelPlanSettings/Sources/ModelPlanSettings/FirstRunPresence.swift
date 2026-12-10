@@ -28,6 +28,8 @@ public enum FirstRunPresenceCatalogue {
         .init(id: "qwen", commands: ["qwen"], paths: [".qwen"]),
         .init(id: "opencodego", commands: ["opencode"], paths: [".config/opencode"]),
         .init(id: "kiro", commands: ["kiro-cli"], paths: []),
+        // D543: API only; the reader's signal is the DEEPSEEK_API_KEY variable, which a command or folder check cannot see.
+        .init(id: "deepseek", commands: [], paths: []),
         .init(id: "amp", commands: ["amp"], paths: [".local/share/amp"]),
         .init(id: "droid", commands: ["droid"], paths: [".factory"]),
         .init(id: "grok", commands: ["grok"], paths: [".grok"]),

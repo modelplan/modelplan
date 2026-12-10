@@ -23,6 +23,9 @@ import ModelPlanWire
   var onDisplayAbandoned: (() -> Void)? { get set }
   /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
+  /// D641: the first-run tour's cockpit targets on screen (shutter, expand, cap); `refreshTourAnchors()` updates them.
+  var tourAnchorFrames: [String: CGRect] { get }
+  func refreshTourAnchors()
   /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
   var cockpitFrame: CGRect? { get }
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
@@ -43,6 +46,10 @@ import ModelPlanWire
   func fieldClosed()
   /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
   func setAttached(_ attached: Bool)
+  /// D635: Center and Move to <display> (the display's frame; nil = where it is) from the Window menu and the menu bar menu.
+  func centerCockpit(onDisplay displayFrame: CGRect?)
+  /// D635: Bring Cockpit Back: to the front, pulled back onto a display when it is mostly off-screen.
+  func bringCockpitBack()
   /// G3-56: the acknowledged caution identities to restore; applied before the page loads.
   func setAckedCautions(_ ids:[String])
   /// D136: the favourite model ids to restore; applied before the page loads.
@@ -81,6 +88,8 @@ public extension CockpitPageSurface {
   var onRenderVerified: (() -> Void)? { get { nil } set {} }
   var onDisplayAbandoned: (() -> Void)? { get { nil } set {} }
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
+  var tourAnchorFrames: [String: CGRect] { [:] }
+  func refreshTourAnchors() {}
   var cockpitFrame: CGRect? { nil }
   var isInFront: Bool { true }
   var entersWithRack: Bool { false }
@@ -92,6 +101,8 @@ public extension CockpitPageSurface {
   func selectModel(_ id:String?) {}
   func fieldClosed() {}
   func setAttached(_ attached: Bool) {}
+  func centerCockpit(onDisplay displayFrame: CGRect?) {}
+  func bringCockpitBack() {}
   func setAckedCautions(_ ids:[String]) {}
   func setPinnedModels(_ ids:[String]) {}
   func setPlugins(_ json: Data) {}
@@ -390,6 +401,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onShellChanged: (() -> Void)?
   /// D88: the presented page's detach / put-back key, for the one-time hints.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? { presented ? page?.attachmentHintAnchor : nil }
+  /// D641: the presented page's tour targets.
+  public var tourAnchorFrames: [String: CGRect] { presented ? page?.tourAnchorFrames ?? [:] : [:] }
+  public func refreshTourAnchors() { if presented { page?.refreshTourAnchors() } }
   /// G3-80: the presented page's window frame.
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
@@ -705,6 +719,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func fieldClosed() { page?.fieldClosed() }
   /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
   public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
+  public func centerCockpit(onDisplay displayFrame: CGRect?) { guard presented else { return }; page?.centerCockpit(onDisplay: displayFrame) }
+  public func bringCockpitBack() { guard presented else { return }; page?.bringCockpitBack() }
   /// User close retains the page until its normal transition completes.
   /// Privacy/shutdown continue to use close() for immediate disposal.
   public func requestClose() {

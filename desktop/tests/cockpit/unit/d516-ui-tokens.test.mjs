@@ -58,15 +58,18 @@ test('--blue is one colour and the legacy palette no longer reaches the cockpit 
  assert.doesNotMatch(style,/--red:#|--blue:#|--gold:#/);
 });
 
-test('three hint levels, one token each; amber is never a hint colour',()=>{
+test('three hint levels, one token each; amber is a hint colour only for the run-out warning (D667 supersedes D516 there)',()=>{
  const css=read('cockpit/prototype/prototype-tokens.css');
  assert.match(css,/--hint-alert:var\(--st-crit-text\)/);assert.match(css,/--hint-notice:var\(--trial\)/);assert.match(css,/--hint-normal:var\(--ink-2\)/);
  const mfd=read('cockpit/prototype/prototype-mfd.css'),eng=read('cockpit/prototype/prototype-engine.css'),ck=read('cockpit/web/cockpit.css');
  assert.match(mfd,/\.al-red,\.al-amber\{color:var\(--hint-alert\)\}\.al-blue\{color:var\(--hint-notice\)\}/);
  assert.match(ck,/\.al-grey\{color:var\(--hint-normal-label\)\}/);
  assert.match(eng,/\.qtxt\.warn,\.ck-eng \.qtxt\.crit\{color:var\(--hint-alert\)\}/);
- assert.match(ck,/\.ql2\.warn,\.ck-eng \.qlines \.ql2\.crit\{color:var\(--hint-alert\)\}/);
- for(const sel of ['.ql2','.qtxt','.ag-run span','.w7-run span','.mo-m.runout','.cp-l.warn'])for(const line of (ck+eng).split('\n').filter(l=>l.includes(sel)))assert.doesNotMatch(line.split(sel)[1]??'',/^[^{]*\{[^}]*color:var\(--st-mid\)/,sel);
+ // D667 (owner 2026-12-09): "预计 … 后用完" is the amber warning, red text stays for credits being drawn (.ql2.crit).
+ assert.match(ck,/\.ck-eng \.qlines \.ql2\.warn\{color:var\(--st-mid\)\}\.ck-eng \.qlines \.ql2\.crit\{color:var\(--hint-alert\)\}/);
+ for(const sel of ['.ag-run span','.w7-run span','.mo-m.runout','.cp-l.warn'])assert.ok((ck+eng).split('\n').some(l=>l.includes(sel)&&/^[^{]*\{[^}]*color:var\(--st-mid\)/.test(l.split(sel)[1]??'')),'D667 run-out amber: '+sel);
+ // Amber stays off every other hint: plain .qtxt lines and the crit line never take it.
+ for(const sel of ['.qtxt.crit','.ql2.crit'])for(const line of (ck+eng).split('\n').filter(l=>l.includes(sel)))assert.doesNotMatch(line.split(sel)[1]??'',/^[^{]*\{[^}]*color:var\(--st-mid\)/,sel);
 });
 
 const swiftFiles=()=>walk('native',p=>p.endsWith('.swift')&&!/\/(Tests|ShellTests|InstrumentProof|WindowInputProof|LogicChecks|S1GalleryCore|\.build)\//.test(p)&&!p.endsWith('UIToken.swift'));

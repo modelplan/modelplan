@@ -62,6 +62,10 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 			if err := os.Remove(filepath.Join(p.Cache, "observed", "claude-code.json")); err != nil && !os.IsNotExist(err) {
 				return err
 			}
+			// PRIV-09: and what the status line fed the quota history (cycles, pace).
+			if err := forgetClaudeLocalQuotaHistory(p.Cache); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -80,7 +84,10 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := p.eraseGuard.Check(); err != nil {
 			return err
 		}
-		return forgetCodexSavedLoginReading(p.Cache)
+		if err := forgetCodexSavedLoginReading(p.Cache); err != nil {
+			return err
+		}
+		return forgetSavedLoginQuotaHistory(p.Cache) // AUD-01: and what it fed the quota history
 	}
 	if known && d.Requires != "" {
 		// An extension scope stores nothing: its refreshed token lives only in memory and is

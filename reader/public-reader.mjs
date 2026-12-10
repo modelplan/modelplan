@@ -707,6 +707,11 @@ var clientDigestSchema = z3.object({
       recommended: text3.nullable(),
       // ADR 0033; optional so digests published before it still validate.
       recommendationBasis: z3.enum(["balanced", "single-configuration", "assumed-highest"]).nullable().optional(),
+      // client-v1.7: the estimated score a single-configuration model is ranked at (absent otherwise).
+      // A published verdict: the reader never computes or re-ranks with it.
+      rankEstimate: z3.object({ ability: scalar.nonnegative(), basis: z3.enum(["same-model", "population"]) }).strict().optional(),
+      // client-v1.7: what a single-configuration ★ is called (fixed setting, thinking on, observed, top effort only). A label.
+      starSetting: z3.enum(["fixed", "thinking-on", "observed", "top-only"]).optional(),
       harnessIds: harnessIdsSchema,
       harnessEvidence: z3.object({
         checkedAt: text3,
@@ -750,7 +755,14 @@ var clientDigestSchema = z3.object({
       // client-v1.6: listed but not yet evaluated; no efforts, recommendation or lineup place.
       evaluation: z3.literal("pending").optional(),
       // client-v1.6: public API list price per 1M tokens (priceUnit).
-      price: modelPriceSchema.optional()
+      price: modelPriceSchema.optional(),
+      // client-v1.6, additive: the same price from each maker endpoint that lists the model (GLM: zai is the
+      // international USD list, zhipuai is BigModel). `price` stays the default; this never replaces it.
+      // zod drops an own "__proto__" key while parsing a record, so the provider-id check must see the raw keys.
+      pricesByProvider: z3.unknown().superRefine((raw, ctx) => {
+        if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
+          ctx.addIssue({ code: "custom", message: "invalid_client_prices_by_provider" });
+      }).pipe(z3.record(z3.string().regex(/^[a-z0-9-]{1,40}$/), modelPriceSchema)).optional()
     }).strict()
   ),
   lineups: z3.array(
@@ -822,10 +834,12 @@ var clientDigestSchema = z3.object({
   const aaScored = d.models.some((m) => m.efforts.some((e) => e.aaScore !== void 0));
   if (d.aaIndexVersion !== void 0 !== aaScored || aaScored && minor < 5)
     fail("invalid_client_aa_score");
-  if (minor < 6 && (d.priceUnit !== void 0 || d.usageTrend !== void 0 || d.models.some((m) => m.small !== void 0 || m.price !== void 0 || m.evaluation !== void 0) || (d.speedTiers ?? []).some((t) => t.apiPriceMultiplier !== void 0)))
+  if (minor < 6 && (d.priceUnit !== void 0 || d.usageTrend !== void 0 || d.models.some((m) => m.small !== void 0 || m.price !== void 0 || m.evaluation !== void 0 || m.pricesByProvider !== void 0) || (d.speedTiers ?? []).some((t) => t.apiPriceMultiplier !== void 0)))
     fail("invalid_client_v16_projection");
   if (d.priceUnit !== void 0 !== d.models.some((m) => m.price !== void 0))
     fail("invalid_client_price_unit");
+  if (d.models.some((m) => m.pricesByProvider !== void 0 && (m.price === void 0 || Object.keys(m.pricesByProvider).length === 0)))
+    fail("invalid_client_prices_by_provider");
   const efforts = d.models.flatMap((m) => m.efforts);
   if (minor < 7 ? efforts.some((e) => e.abilityBasis === "abilityIndex" || e.abilityWithinModel !== void 0) : efforts.some((e) => e.abilityBasis === "abilityWithinModel" || e.abilityWithinModel === void 0))
     fail("invalid_client_v17_projection");
@@ -841,6 +855,14 @@ var clientDigestSchema = z3.object({
       fail("invalid_client_pending_model");
   if (d.lineups.some((l) => pending.has(l.baseline) || l.frontier.some((id3) => pending.has(id3)) || l.members.some((r) => pending.has(r.id)) || l.steps.some((s) => pending.has(s.from) || pending.has(s.to))))
     fail("invalid_client_pending_model");
+  for (const m of d.models) {
+    if (m.starSetting !== void 0 && (minor < 7 || m.recommendationBasis !== "single-configuration" && m.recommendationBasis !== "assumed-highest"))
+      fail("invalid_client_star_setting");
+    if (m.rankEstimate === void 0) continue;
+    const star = m.efforts.find((e) => e.effort === m.recommended);
+    if (minor < 7 || m.evaluation !== void 0 || m.recommendationBasis !== "single-configuration" && m.recommendationBasis !== "assumed-highest" || typeof star?.ability !== "number" || m.rankEstimate.ability > star.ability)
+      fail("invalid_client_rank_estimate");
+  }
   const models = new Map(d.models.map((m) => [m.id, m]));
   for (const t of d.speedTiers ?? [])
     for (const m of t.models)

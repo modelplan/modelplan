@@ -27,6 +27,7 @@ prints one line: "full", "none" or a comma-separated class list, and the reasons
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -75,8 +76,29 @@ def package_graph(root: Path, start: str = GRAPH_ROOT) -> list[str]:
             if path:
                 todo.append((directory / path.group(1)).resolve())
             elif "url:" in call.group(1):
-                raise partition.PartitionError(f"{manifest}: remote package dependency; extend the selector")
+                # #1393: a remote package pinned in the committed Package.resolved next to its manifest (Sparkle) has
+                # no sources in this repository; a change to either file selects the full suite (FULL_PATTERNS).
+                url = re.search(r'url:\s*"([^"]+)"', call.group(1))
+                if not url or normalized_url(url.group(1)) not in resolved_locations(directory):
+                    raise partition.PartitionError(f"{manifest}: remote package dependency; extend the selector")
     return sorted(str(d.relative_to(root.resolve())) for d in seen)
+
+
+def normalized_url(url: str) -> str:
+    return url.rstrip("/").removesuffix(".git").lower()
+
+
+def resolved_locations(directory: Path) -> set[str]:
+    """Remote locations pinned (with a revision) in the Package.resolved beside a manifest; none without one."""
+    lock = directory / "Package.resolved"
+    if not lock.is_file():
+        return set()
+    try:
+        data = json.loads(lock.read_text())
+        pins = data["object"]["pins"] if data.get("version") == 1 else data["pins"]
+        return {normalized_url(pin.get("location") or pin["repositoryURL"]) for pin in pins if pin["state"].get("revision")}
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise partition.PartitionError(f"{lock}: unreadable Package.resolved ({type(error).__name__})") from None
 
 
 def in_graph(path: str, graph: list[str]) -> bool:

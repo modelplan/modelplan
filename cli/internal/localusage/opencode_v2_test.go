@@ -576,3 +576,75 @@ func TestOpenCodeV2ExplicitScopeAndCaptureRevocation(t *testing.T) {
 		t.Fatal("production Forget missed C15")
 	}
 }
+
+// Newer OpenCode keeps "content": [] and moves a claude-agent row's Claude Code session link to
+// session_part. Ported from ccusage d4550ab0 (loader/parts.rs, session_messages.rs, parser.rs).
+// Invariant: a claude-agent row whose usage also sits in the Claude transcript is counted once.
+func openCodeAgentJSON(provider string, input int, content string) string {
+	return fmt.Sprintf(`{"time":{"created":%d,"completed":%d},"model":{"id":"opus","providerID":%q},"tokens":{"input":%d},"content":%s}`,
+		testNow.Add(-2*time.Minute).UnixMilli(), testNow.Add(-time.Minute).UnixMilli(), provider, input, content)
+}
+func TestOpenCodeV2ClaudeAgentLinkCountedOnce(t *testing.T) {
+	path, db, a, cache := openCodeFixture(t)
+	const s = "session-sensitive-canary"
+	openCodeInsert(t, db, "inline", s, "assistant", openCodeAgentJSON("claude-agent", 100, `[{"type":"text","native":{"sessionID":"claude-a"}}]`), 1)
+	openCodeInsert(t, db, "parts", s, "assistant", openCodeAgentJSON("claude-agent", 200, `[]`), 2)
+	openCodeInsert(t, db, "blankfirst", s, "assistant", openCodeAgentJSON("claude-agent", 300, `[{"type":"text","native":{"sessionID":" "}},"not a part"]`), 3)
+	openCodeInsert(t, db, "unlinked", s, "assistant", openCodeAgentJSON("claude-agent", 400, `[]`), 4)
+	openCodeInsert(t, db, "plain", s, "assistant", openCodeAgentJSON("openai", 1000, `[]`), 5)
+	for _, q := range [][]string{
+		{"parts", "not json"},
+		{"parts", `{"type":"text","native":{"sessionID":" "}}`},
+		{"parts", `{"type":"tool","native":{"sessionID":"claude-b"}}`},
+		{"blankfirst", `{"type":"text","native":{"sessionID":"claude-c"}}`},
+		{"unlinked", `{"type":"text","text":"hi"}`},
+		{"plain", `{"type":"text","native":{"sessionID":"not-claude"}}`},
+	} {
+		if _, err := db.Exec(`INSERT INTO session_part(message_id,data) VALUES(?,?)`, q[0], q[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := RefreshOpenCodeV2(context.Background(), path, cache, a, testNow)
+	// Only the unlinked claude-agent row (400) and the other provider (1000) stay in OpenCode.
+	if r.Availability != "ok" || openCodeInput(r) != 1400 {
+		t.Fatalf("linked claude-agent rows must leave the OpenCode total: %+v", r)
+	}
+	assertOpenCodePrivate(t, cache, r)
+}
+func TestOpenCodeV2ClaudeAgentWithoutPartTable(t *testing.T) {
+	path, db, a, cache := openCodeFixture(t)
+	if _, err := db.Exec(`DROP TABLE session_part`); err != nil {
+		t.Fatal(err)
+	}
+	const s = "session-sensitive-canary"
+	openCodeInsert(t, db, "inline", s, "assistant", openCodeAgentJSON("claude-agent", 100, `[{"native":{"sessionID":"claude-a"}}]`), 1)
+	openCodeInsert(t, db, "empty", s, "assistant", openCodeAgentJSON("claude-agent", 200, `[]`), 2)
+	r := RefreshOpenCodeV2(context.Background(), path, cache, a, testNow)
+	if r.Availability != "ok" || openCodeInput(r) != 200 {
+		t.Fatalf("legacy database without session_part: %+v", r)
+	}
+}
+
+// A11: the Claude link can arrive in a session_part written after the reader passed the message, without
+// touching the parent message's time_updated. Invariant: a claude-agent row whose usage also sits in the Claude
+// transcript is counted once, whenever its link is written.
+func TestOpenCodeV2LinkArrivesAfterCursorPassedMessage(t *testing.T) {
+	path, db, a, cache := openCodeFixture(t)
+	const s = "session-sensitive-canary"
+	openCodeInsert(t, db, "later", s, "assistant", openCodeAgentJSON("claude-agent", 200, `[]`), 1)
+	openCodeInsert(t, db, "plain", s, "assistant", openCodeAgentJSON("openai", 1000, `[]`), 3)
+	if r := RefreshOpenCodeV2(context.Background(), path, cache, a, testNow); r.Availability != "ok" || openCodeInput(r) != 1200 {
+		t.Fatalf("before the link: %+v", r)
+	}
+	if _, err := db.Exec(`INSERT INTO session_part(message_id,data) VALUES('later',?)`, `{"type":"text","native":{"sessionID":"claude-late"}}`); err != nil {
+		t.Fatal(err)
+	}
+	r := RefreshOpenCodeV2(context.Background(), path, cache, a, testNow.Add(5*time.Minute))
+	if r.Availability != "ok" || openCodeInput(r) != 1000 {
+		t.Fatalf("a link written after the cursor passed the message must leave it out: %+v", r)
+	}
+	// Idempotent, and a third refresh with nothing new keeps it out.
+	if r = RefreshOpenCodeV2(context.Background(), path, cache, a, testNow.Add(10*time.Minute)); openCodeInput(r) != 1000 {
+		t.Fatalf("third refresh: %+v", r)
+	}
+}

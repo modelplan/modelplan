@@ -330,7 +330,7 @@ func parseCursor(summary, plan, usage, requests []byte, now time.Time) codexbarE
 				w.UsedPercent = &n
 			}
 			add(w)
-			for _, lane := range []struct{ key, name string }{{"autoPercentUsed", "Cursor Models"}, {"apiPercentUsed", "Other Models"}} {
+			for _, lane := range []struct{ key, name string }{{"autoPercentUsed", "Grok Build Models"}, {"apiPercentUsed", "Other Models"}} {
 				if n := percent(v, lane.key); n != nil {
 					w := billingWindow("monthly", lane.name)
 					w.UsedPercent = n

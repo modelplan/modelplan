@@ -38,7 +38,7 @@ func TestDoctorReadersCacheOnlyOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 15: the native readers, codex, claude:session, and the codex:history/claude:history import rows (G3-112).
-	if len(report.Readers) != 15+len(localusage.HistoryProviders()) || report.Message != "Paste this whole output back to the coordinator; it contains no personal data." {
+	if len(report.Readers) != 16+len(localusage.HistoryProviders()) || report.Message != "Paste this whole output back to the coordinator; it contains no personal data." {
 		t.Fatal(out.String())
 	}
 	jsonBytes := out.String()

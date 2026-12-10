@@ -25,6 +25,7 @@ func liveRefreshScopes(state consent.State, mode string) []string {
 		consent.ScopeZaiAccountUsageAPIKey,
 		consent.ScopeZaiAccountUsageSavedLogin,
 		consent.ScopeMiniMaxAccountUsageAPIKey,
+		consent.ScopeDeepSeekAccountUsageAPIKey,
 		consent.ScopeOpenCodeGoAccountUsageAPIKey,
 	}
 	var scopes []string

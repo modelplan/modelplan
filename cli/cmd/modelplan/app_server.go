@@ -130,7 +130,16 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 				return nil
 			}
 			d, state, err := publication.LoadShared(st)
-			return aihot.Records(aihotfallback.Needed(d, state, err, time.Now()), has)
+			return aihot.Records(aihotfallback.Needed(d, aihotfallback.OwnState(state, appPublicationBase()), err, time.Now()), has)
+		},
+		// A05: the staleness transition and each feed's retry deadline wake an idle engine.
+		ResetFallbackWake: func() (time.Time, bool) {
+			if options.Offline || options.ReadOnly {
+				return time.Time{}, false
+			}
+			// The same load and the same decision as ResetFallback (A03).
+			d, state, err := publication.LoadShared(st)
+			return aihotfallback.WakeAt(d, aihotfallback.OwnState(state, appPublicationBase()), err, time.Now(), aihot.NextDue)
 		},
 		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {

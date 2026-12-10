@@ -1,7 +1,7 @@
 {
   "schema": "modelplan-route-registry/1",
   "decision": "D507",
-  "note": "One entry per native reader route. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here.",
+  "note": "One entry per native reader route. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly.",
   "routes": [
     {
       "id": "zcode.provider_file_key",
@@ -406,6 +406,31 @@
       }
     },
     {
+      "id": "antigravity.agy_cli",
+      "reader": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "status": "unmigrated",
+      "upstream": [
+        "Token Monitor",
+        "Pulse",
+        "CodexBar"
+      ],
+      "note": "D563 (owner 2026-12-04), widened by D628 and D634 (2026-12-08): standalone agy on any refresh (attempt floor and backoff apply) when no language server produced figures; agy 1.1.11+ (usage --json from 1.5.22, print-mode /usage with the log at the null device before); Gemini.app's bundled agy found last; consent re-admitted before every launch; replay pending a real agy capture",
+      "summary": "agy usage --json (or legacy print-mode /usage) with self-update off and do-nothing open/xdg-open first on PATH; zero turns and no conversation id required",
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "src/shared/providers/antigravity/cliQuota.js",
+            "covers": "findAgy, runAgy, readAntigravityCliQuota (version gate, usage --json), parseCliUsage (SUCCESS, num_turns 0, no conversation id)"
+          }
+        ]
+      }
+    },
+    {
       "id": "antigravity.language_server",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
@@ -513,6 +538,108 @@
         "io": "poolForModel and collapsePools are pure and exported (_poolForModel, _collapsePools); callLs does network I/O and is ported",
         "note": "ccusage normalize_antigravity_model is pub(super) Rust inside the adapter crate: port the one function (MIT), as #1352 does"
       }
+    },
+    {
+      "id": "codex.oauth",
+      "reader": "codex",
+      "scope": "codex.runtime_usage",
+      "status": "pilot",
+      "summary": "Codex's saved ChatGPT sign-in (~/.codex/auth.json, read-only, never refreshed) sent to chatgpt.com wham/usage; the first route (b9-owner-105, #1493)",
+      "ours": [
+        {
+          "path": "cli/internal/quota/codexaccount.go",
+          "lines": "515-645",
+          "covers": "refreshCodexAccount: the source selection (on main: app-server only until #1493 lands)"
+        }
+      ],
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
+            "lines": "152-174",
+            "covers": "resolveStrategies: [PAT,] OAuth, CLI"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
+            "lines": "492-529",
+            "covers": "CodexOAuthFetchStrategy.shouldFallback: which OAuth failures move to the CLI"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Providers/CodexUsageService.swift",
+              "lines": "22-37",
+              "covers": "fetch(source:): HTTP first, app-server on 401/403 or missing credentials"
+            }
+          ]
+        }
+      ],
+      "openDeviations": [
+        {
+          "behaviour": "main still asks codex app-server only; the saved sign-in route lands with #1493",
+          "where": "cli/internal/quota/codexaccount.go:515",
+          "decide": "modelplan/modelplan#1493 (b9-owner-105); its replays carry failsUntil until then"
+        }
+      ],
+      "replay": {
+        "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/codex.oauth/' -count=1",
+        "cases": [
+          "testdata/replay/codex.oauth/b9-owner-105-alpha-rpc.json",
+          "testdata/replay/codex.oauth/oauth-outage-no-runtime.json",
+          "testdata/replay/codex.oauth/oauth-refused-uses-runtime.json"
+        ]
+      },
+      "reuse": {
+        "verdict": "port",
+        "runtime": "swift",
+        "io": "strategy selection is a Swift pipeline over app types; ported as Go (#1493), checked by the replays and route-selectors.mjs"
+      }
+    },
+    {
+      "id": "codex.app_server",
+      "reader": "codex",
+      "scope": "codex.runtime_usage",
+      "status": "unmigrated",
+      "upstream": [
+        "CodexBar",
+        "Pulse",
+        "Token Monitor"
+      ],
+      "note": "D507 amendment: the fallback for a sign-in the runtime can repair (codex app-server account/rateLimits/read); migrates with #1493",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
+            "covers": "CodexCLIUsageStrategy: app-server rate limits"
+          }
+        ]
+      }
+    },
+    {
+      "id": "codex.session_logs",
+      "reader": "codex",
+      "scope": "codex.local_history",
+      "status": "unmigrated",
+      "upstream": [
+        "Tokei",
+        "ccusage"
+      ],
+      "note": "D35: session-log windows are the local layer, shown only while the live reading is unavailable; Tokei does the same (behaviour only, no licence)"
     },
     {
       "id": "zai.env_key",
@@ -753,6 +880,32 @@
       }
     },
     {
+      "id": "deepseek.api_key",
+      "reader": "deepseek",
+      "scope": "deepseek.account_usage.api_key",
+      "status": "unmigrated",
+      "upstream": [
+        "Pulse"
+      ],
+      "note": "D543: key-only native balance reader, ported from Pulse; replay fixtures are Pulse-shaped",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/DeepSeekUsageService.swift",
+            "covers": "GET /user/balance request, reply parsing, purse choice"
+          },
+          {
+            "path": "Sources/Pulse/Providers/DeepSeekBalanceBasis.swift",
+            "covers": "since-top-up baseline"
+          }
+        ]
+      }
+    },
+    {
       "id": "opencodego.api_key",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
@@ -939,6 +1092,987 @@
         "io": "SQLite files read through modernc read-only; ccusage's Rust parser is ported, never run",
         "note": "fixtures are handwritten protobuf blobs shaped like ccusage's test_support.rs"
       }
+    }
+  ],
+  "selections": [
+    {
+      "provider": "codex",
+      "order": [
+        "codex.oauth",
+        "codex.app_server",
+        "codex.session_logs"
+      ],
+      "fallbackOn": [
+        "missing_credential",
+        "needs_refresh",
+        "unauthorized",
+        "forbidden"
+      ],
+      "stopOn": [
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/codexaccount.go",
+        "symbol": "refreshCodexAccount",
+        "covers": "saved sign-in first, app-server only for a sign-in it can repair, session logs as the local layer (order of #1493; main still asks app-server only until it lands, guarded by the codex.oauth replays)"
+      },
+      "guards": [
+        "TestD507RouteReplays",
+        "TestCodexProtocolFailureOfTheAppCLIFallsBackOnce",
+        "TestG3158RetainedRuntimeReadingBeatsOlderSessionLogs"
+      ],
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
+            "symbol": "resolveStrategies",
+            "lines": "152-174",
+            "bodyHash": "sha256:2fece8262b384c469cb7073d169ffd456ebc1e9fa523df43b4bad5650a345954"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
+            "symbol": "CodexOAuthFetchStrategy.shouldFallback",
+            "lines": "492-529",
+            "bodyHash": "sha256:3c87419173f0d1abc392d0a81200bfe5a7ff73a9ec2666e35282bb78d43282c3"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/CodexUsageService.swift",
+              "symbol": "fetch(source:",
+              "lines": "22-37",
+              "bodyHash": "sha256:ae378ca82642ad57e02875332739cdccade91eab6e79781bb55c7de1522c15ce"
+            }
+          ]
+        },
+        {
+          "app": "Token Monitor",
+          "repo": "Javis603/token-monitor",
+          "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "src/shared/providers/codex/limits.js",
+              "symbol": "readCodexUsageOrRpc",
+              "lines": "1213-1279",
+              "bodyHash": "sha256:504ea30adf7d1a71d4aebc8e2163b31851320daac122b61d65ad13e3400ddfb5"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "HTTP 403 hands over to the app-server like 401 (CodexBar maps 403 to serverError: no fallback)",
+          "reason": "Pulse and Token Monitor treat 401 and 403 alike; a refused sign-in is one the runtime can repair",
+          "decision": "D563 (D507 amendment; b9-owner-105 reference read)"
+        },
+        {
+          "behaviour": "no personal-access-token or web-dashboard strategy before OAuth",
+          "reason": "broad credential discovery and cookie imports are out of v1",
+          "decision": "D563"
+        },
+        {
+          "behaviour": "session-log windows stay as a last local layer (CodexBar has none; Tokei does the same)",
+          "reason": "logs are shown only while the live reading is unavailable",
+          "decision": "D35"
+        },
+        {
+          "behaviour": "transient 408/5xx do not fall back to the app-server (Token Monitor does)",
+          "reason": "CodexBar and Pulse avoid spawning app-server on transient errors; CodexBar is the authority",
+          "decision": "D563"
+        }
+      ]
+    },
+    {
+      "provider": "claude",
+      "order": [
+        "claude.saved_login"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "needs_refresh",
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/claudeaccount.go",
+        "symbol": "collectClaudeAccount",
+        "covers": "credentials file, then the Keychain item only when the file is missing and after the user allowed it; one OAuth route, no fallback"
+      },
+      "guards": [
+        "TestClaudeFailuresRetainReadingAndBackoff",
+        "TestClaudeKeychainLoginExpiringBetweenStagesSendsNoUsageRequest",
+        "TestClaudeAdmissionAndUnsupportedLoginsMakeNoRequests"
+      ],
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+        "licence": "Apache-2.0",
+        "functions": [
+          {
+            "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+            "symbol": "fetch(source:",
+            "lines": "43-114",
+            "bodyHash": "sha256:7b677b7d64c8a43ffdc1aafdaee45c98dbbe58912de57572000938a2099e7d35"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Claude/ClaudeProviderDescriptor.swift",
+              "symbol": "resolveStrategies",
+              "lines": "292-351",
+              "bodyHash": "sha256:a2958daecb9a9177d7e825b98295727bcf96ef6a9e20eef1e3de18347b5bee9c"
+            }
+          ]
+        },
+        {
+          "app": "Token Monitor",
+          "repo": "Javis603/token-monitor",
+          "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "src/shared/providers/claude/limits.js",
+              "symbol": "fetchClaudeLimits",
+              "lines": "1492-1572",
+              "bodyHash": "sha256:cc53c1b30c023a49d795a88f7ace6c1910c981e97fb336f84cfe8079c6c39d30"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "credentials file before the Keychain; the Keychain only after the first-run Allow (Pulse, Token Monitor and Tokei read the Keychain first)",
+          "reason": "no Keychain prompt without the user asking for it",
+          "decision": "D41"
+        },
+        {
+          "behaviour": "no Claude CLI /usage or web-cookie fallback after OAuth (CodexBar, Token Monitor, Pulse desktop session)",
+          "reason": "browser cookies are a separate opt-in class; cookie imports are out of v1",
+          "decision": "D563"
+        },
+        {
+          "behaviour": "an expired token is not refreshed or delegated to the CLI (CodexBar delegates, Token Monitor refreshes and writes back)",
+          "reason": "token write-back is out of v1; refreshed tokens never persist",
+          "decision": "D563"
+        }
+      ]
+    },
+    {
+      "provider": "zai",
+      "mapTool": "zcode",
+      "order": [
+        "zai.manual_key",
+        "zcode.provider_file_key",
+        "zai.env_key",
+        "zai.claude_code_settings_key",
+        "zcode.signin"
+      ],
+      "fallbackOn": [
+        "missing_credential"
+      ],
+      "stopOn": [
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/quota_native.go",
+        "symbol": "refreshNativeSelected",
+        "covers": "a key entered in Settings is the only key used; otherwise the detected key routes; the ZCode sign-in only when no key route serves GLM (docs/readers/zai.md Source order)"
+      },
+      "guards": [
+        "TestD507RouteReplays",
+        "TestG321ZCodeSelectedCodingPlanKeyOnly",
+        "TestManualKeyZaiRegionRouting",
+        "TestD87ZaiRelayAndMissingKeyCauses"
+      ],
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "src/shared/providers/zai/limits.js",
+            "symbol": "fetchZaiLimits",
+            "lines": "320-518",
+            "bodyHash": "sha256:bd70f48eb68980682b2e52b969969e689044fb7ff74b7172abfa44af777fa85d"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/ZaiUsageService.swift",
+              "symbol": "fetch",
+              "lines": "63-116",
+              "bodyHash": "sha256:284a8715aa311ffaaaf2b358c62d071d56762e111f702b792f9c823b05469341"
+            }
+          ]
+        },
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Zai/ZaiProviderDescriptor.swift",
+              "symbol": "resolveStrategies",
+              "lines": "136-188",
+              "bodyHash": "sha256:9c5ebdf1e4ed7f3b46c6c5ee6cde0e8f2a09f1151b6b6bc389fcfde361fedc7a"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "key routes first and the ZCode sign-in only when no key route serves GLM (Token Monitor runs both lanes and merges them)",
+          "reason": "one row per subscription; the entered key wins",
+          "decision": "D90"
+        },
+        {
+          "behaviour": "reads the key selected in ZCode provider_config.json and Claude Code settings.json (no reference reads them)",
+          "reason": "auto-detect first for key-only providers",
+          "decision": "D90"
+        },
+        {
+          "behaviour": "only Z_AI_API_KEY or the selected variable, not GLM_API_KEY/ZHIPU_API_KEY/BIGMODEL_API_KEY or key files",
+          "reason": "no broad credential discovery in v1",
+          "decision": "D563"
+        },
+        {
+          "behaviour": "the 3.19+ Keychain-bound sign-in only after the app's own Keychain choice",
+          "reason": "Keychain reads follow an explicit Allow",
+          "decision": "D380"
+        }
+      ]
+    },
+    {
+      "provider": "antigravity",
+      "order": [
+        "antigravity.hub",
+        "antigravity.language_server",
+        "antigravity.agy_cli",
+        "antigravity.local_history"
+      ],
+      "fallbackOn": [
+        "not_found",
+        "no_figures"
+      ],
+      "stopOn": [
+        "unauthorized",
+        "forbidden",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/antigravity_state.go",
+        "symbol": "collectAntigravity",
+        "covers": "the running app's hub descriptor (2.34) or its language server; the standalone agy CLI only when no language server produced figures (D563/D628/D634); no OAuth or offline store"
+      },
+      "guards": [
+        "TestD507RouteReplays",
+        "TestAntigravityNativeFailureGenerationAndLegacyRecovery",
+        "TestAgyReadingKeepsRuntimeRouteAndAddsSourceDetail",
+        "TestAgyIsNotLaunchedOffline"
+      ],
+      "authority": {
+        "app": "Token Monitor",
+        "repo": "Javis603/token-monitor",
+        "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "src/shared/providers/antigravity/limits.js",
+            "symbol": "fetchAntigravityLimits",
+            "lines": "162-297",
+            "bodyHash": "sha256:2e03f3d00e89cd5582b73beb27696552032f2209408ddb7a7189e33d1a980cbd"
+          },
+          {
+            "path": "src/shared/providers/antigravity/cliQuota.js",
+            "symbol": "readAntigravityCliQuota",
+            "lines": "70-88",
+            "bodyHash": "sha256:5809890ec8324efc3f1c30925cdb705d57771685b2018023e0742be0c5f0d5fe"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/AntigravityUsageService.swift",
+              "symbol": "fetch(source:",
+              "lines": "49-67",
+              "bodyHash": "sha256:f0a4e36b05d5e6be8b757383c27a4dfbe8ef5e6bf318c0ceb8ee90f3aba94e1c"
+            }
+          ]
+        },
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Antigravity/AntigravityProviderDescriptor.swift",
+              "symbol": "resolveStrategies",
+              "lines": "220-242",
+              "bodyHash": "sha256:cd281044b2527af2cf69ac6e08aa88d3bcdb4f4c853c20bb06791e47c5380e11"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "the agy CLI is asked after the language servers, not first (Token Monitor default order), and only when they produced no figures",
+          "reason": "the running app is the verified source; agy is the fallback (Pulse and CodexBar order)",
+          "decision": "D563"
+        },
+        {
+          "behaviour": "agy is never launched offline, below 1.1.11, or when the do-nothing open/xdg-open stubs cannot be written; consent is re-admitted before every launch",
+          "reason": "no browser or network side effects from a quota read",
+          "decision": "D628"
+        },
+        {
+          "behaviour": "no OAuth-file or offline-store strategy (CodexBar)",
+          "reason": "terms of service and broad credential discovery are out of v1",
+          "decision": "D563"
+        },
+        {
+          "behaviour": "stops on the first 401/403 instead of trying the next server (Pulse: 401 from one server means not me)",
+          "reason": "open; the candidate loop is not privacy-blocked and is tracked as a port (reader parity audit 12-04)",
+          "decision": "D507"
+        }
+      ]
+    },
+    {
+      "provider": "cursor",
+      "order": [
+        "cursor.saved_login"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/cursor.go",
+        "symbol": "collectCursorAccount",
+        "covers": "the Cursor app's saved sign-in (state.vscdb), one route, no fallback"
+      },
+      "guards": [
+        "TestCursorDoesNotForwardSavedLoginOnRedirect",
+        "TestCursorSameExpiredBindingRetainsCaptureAndFloor"
+      ],
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+        "licence": "Apache-2.0",
+        "functions": [
+          {
+            "path": "Sources/Pulse/Providers/CursorUsageService.swift",
+            "symbol": "fetch",
+            "lines": "30-94",
+            "bodyHash": "sha256:e7b9fe73a99f3fb472c2d026e1fb58f24fe6ca7ab50cecdcea7d2b16d4f8078b"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Cursor/CursorProviderDescriptor.swift",
+              "symbol": "resolveStrategies",
+              "lines": "107-107",
+              "bodyHash": "sha256:a4262b205a4377d9cc1e547725e16e52a81cbdb86c322c1ca861299671f9262c"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "no manual-cookie or browser-cookie strategy (CodexBar)",
+          "reason": "cookie imports are out of v1",
+          "decision": "D563"
+        }
+      ]
+    },
+    {
+      "provider": "copilot",
+      "order": [
+        "copilot.runtime"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "unauthorized",
+        "forbidden",
+        "unsupported",
+        "runtime_missing",
+        "runtime_error",
+        "timeout"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/copilot_state.go",
+        "symbol": "collectCopilot",
+        "covers": "the Copilot runtime over stdio (connect, auth.getStatus, account.getQuota); first terminal failure stops"
+      },
+      "guards": [
+        "TestCopilotProtocolFailuresAndLegacy",
+        "TestCopilotLegacyNativeRecoveryKeepsBackoff"
+      ],
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Copilot/CopilotProviderDescriptor.swift",
+            "symbol": "resolveStrategies",
+            "lines": "92-92",
+            "bodyHash": "sha256:73bcb4e09f36bb8e7efdf98471a80dda4c9d1519c3acb8ae96356f1d2205c3fe"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/CopilotUsageService.swift",
+              "symbol": "fetch",
+              "lines": "19-60",
+              "bodyHash": "sha256:19afbbdf3dd353919f2ffd4e15a8b2981cbb5542f7d5dc2fb8c4552673ef15e0"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "reads through the Copilot runtime, not GET api.github.com/copilot_internal/user with an own GitHub device login (all three references)",
+          "reason": "the device-login route is approved opt-in only and not built yet; no GitHub CLI token import",
+          "decision": "D563"
+        }
+      ]
+    },
+    {
+      "provider": "gemini",
+      "order": [
+        "gemini.saved_login"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "needs_refresh",
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/gemini.go",
+        "symbol": "collectGemini",
+        "covers": "the Gemini CLI saved login, loadCodeAssist then quota, at most two requests"
+      },
+      "guards": [
+        "TestGeminiUnsupportedLoginsMakeNoRequests",
+        "TestD232GeminiRefreshFailuresStopBeforeCodeAssist",
+        "TestGeminiNoProjectEnumerationOrUnknownTierFallback"
+      ],
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Gemini/GeminiProviderDescriptor.swift",
+            "symbol": "resolveStrategies",
+            "lines": "77-89",
+            "bodyHash": "sha256:7df43a457b2371c476eff8694af8d0824a7a2b96742df07f3ce047e13d814770"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/Profiled/GeminiUsageService.swift",
+              "symbol": "fetch",
+              "lines": "42-93",
+              "bodyHash": "sha256:7118dab9c7427c5457554079eb4bf37648c2b571ef3ca1c99cce760bdf98199b"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "no project discovery through cloudresourcemanager and no persisted token refresh (CodexBar)",
+          "reason": "refreshed tokens stay in memory; Gemini keeps its current level for v1",
+          "decision": "D232, D542"
+        }
+      ]
+    },
+    {
+      "provider": "kimi",
+      "order": [
+        "kimi.api_key",
+        "kimi.saved_login"
+      ],
+      "fallbackOn": [
+        "missing_credential"
+      ],
+      "stopOn": [
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/quota_native.go",
+        "symbol": "refreshNativeSelected",
+        "covers": "a configured key wins; otherwise the Kimi Code saved login (quota_native.go applyNative: managed readings unless a key selection exists)"
+      },
+      "guards": [
+        "TestKimiLegacyAndSavedLoginShareAttemptGate",
+        "TestKimiLoginFailuresRetainCaptureAndBackoff",
+        "TestKimiLoginUnsupportedModesMakeNoRequests"
+      ],
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
+            "symbol": "resolveStrategies",
+            "lines": "152-163",
+            "bodyHash": "sha256:8e1fde2a76a6470cde961c18700455fb48582c3d67973d750003055477dc0055"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
+            "symbol": "KimiCodeAPIFallbackPolicy.shouldFallback",
+            "lines": "299-312",
+            "bodyHash": "sha256:45fbe14c2af7c8c6551457b6b626b237f3cce4d3679e37838aa69cad91546bcd"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/KimiCodeUsageService.swift",
+              "symbol": "fetch",
+              "lines": "30-68",
+              "bodyHash": "sha256:ba0535b80b862178ff1dd6663649307d85451291f77ef25fb9642768092620ba"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "no fall-through to the next strategy on API, URL or decode errors (CodexBar KimiCodeAPIFallbackPolicy)",
+          "reason": "Kimi keeps its current level for v1",
+          "decision": "D542"
+        },
+        {
+          "behaviour": "no web-cookie or desktop-token strategy (CodexBar)",
+          "reason": "cookie imports are out of v1",
+          "decision": "D563"
+        }
+      ]
+    },
+    {
+      "provider": "minimax",
+      "order": [
+        "minimax.api_key"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/minimax.go",
+        "symbol": "fetchMiniMax",
+        "covers": "the selected plan key: current path, then the same-host legacy path only for the listed compatibility failures, never after 401/403"
+      },
+      "guards": [
+        "TestMiniMaxFallbackBoundaries",
+        "TestAuditEMiniMaxAuthRejectionIsHTTP401"
+      ],
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
+            "symbol": "resolveStrategies",
+            "lines": "129-152",
+            "bodyHash": "sha256:93accf56f7ef16998b09197e77e656de34e59b3ded874ebdf6b57af31d9b4bbd"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
+            "symbol": "MiniMaxAPIFetchStrategy.shouldFallback",
+            "lines": "182-192",
+            "bodyHash": "sha256:4441de68efc2d30bd44c343af6a28ea96e40688e548c493b9880f14e641de6b1"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/MiniMaxUsageService.swift",
+              "symbol": "fetch",
+              "lines": "31-35",
+              "bodyHash": "sha256:63931e22fe9fd981cff4ce345f1156a44c183a8d52bfe9d236e35219e725d60f"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "no web Coding Plan strategy and no fallback to it on invalid credentials or 404 (CodexBar)",
+          "reason": "cookie and local-storage imports are out of v1",
+          "decision": "D563"
+        },
+        {
+          "behaviour": "no legacy-endpoint retry after a 401 on the current path (CodexBar retryRejectedCredentials, Pulse)",
+          "reason": "MiniMax keeps its current level for v1",
+          "decision": "D542"
+        }
+      ]
+    },
+    {
+      "provider": "opencodego",
+      "mapTool": "opencode",
+      "order": [
+        "opencodego.api_key",
+        "opencodego.opencode_store"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/opencodego_store.go",
+        "symbol": "openCodeGoSource",
+        "covers": "the one source a read may send: the key entered in Settings, else the configured key variable (OPENCODE_API_KEY by default) under the key scope, else, with the separately granted store scope, the key OpenCode saved in its own store (D529); one GET (fetchOpenCodeGo)"
+      },
+      "guards": [
+        "TestOpenCodeGoSourceOrder",
+        "TestNativeOpenCodeGoWithoutKeySettlesAsNoKey",
+        "TestD529OpenCodeStoreKeyIsReadOnlyWithItsScopeAndLast",
+        "TestD529ConfiguredKeyEnvComesBeforeTheStoredKey",
+        "TestD529StoredKeySources",
+        "TestD507OpenCodeGoRegistryMatchesTheProductionSelection"
+      ],
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoProviderDescriptor.swift",
+            "symbol": "resolveStrategies",
+            "lines": "140-159",
+            "bodyHash": "sha256:d0a7aa52f24deb6dbbb27dcc5337123f5e4c10d06a85e438c2e83b46299727fe"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
+          "functions": [
+            {
+              "path": "Sources/Pulse/Providers/OpenCodeGoUsageService.swift",
+              "symbol": "fetch(source:",
+              "lines": "28-54",
+              "bodyHash": "sha256:a4ab3f20291ce3b8fab7646349953c947443d25f420a5affb8e07a54fe47fdff"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "with no store consent, does not read the key from OpenCode's own auth.json (Pulse, Token Monitor)",
+          "reason": "without the store scope OpenCode's key store is checked for existence only; with that scope granted separately the saved key is read, in memory, for the one request (D529)",
+          "decision": "D230"
+        },
+        {
+          "behaviour": "no local-usage-first or web-cookie strategy (CodexBar)",
+          "reason": "cookie imports are out of v1",
+          "decision": "D563"
+        }
+      ]
+    },
+    {
+      "provider": "kiro",
+      "order": [
+        "kiro.runtime"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "runtime_missing",
+        "runtime_error",
+        "unauthorized",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/kiro.go",
+        "symbol": "fetchKiro",
+        "covers": "kiro-cli acp: initialize then getUsage; no fallback"
+      },
+      "guards": [
+        "TestKiroUsageOverACP"
+      ],
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+        "licence": "Apache-2.0",
+        "functions": [
+          {
+            "path": "Sources/Pulse/Providers/KiroUsageService.swift",
+            "symbol": "fetch",
+            "lines": "13-46",
+            "bodyHash": "sha256:5701b1b05f507f3050a30afdd73565d856e0f0ddd085efd7609e7dcacd47c6eb"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Kiro/KiroProviderDescriptor.swift",
+              "symbol": "resolveStrategies",
+              "lines": "51-51",
+              "bodyHash": "sha256:89c1fc378f8d45bd027f4e587bf44e5bdb6709a92343650723abae5eec7abe03"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "no usage-limits HTTPS recovery with the CLI token store and no chat /usage text (CodexBar)",
+          "reason": "borrowing the CLI login and scraping are rejected (docs/readers/kiro.md)",
+          "decision": "D232"
+        }
+      ]
+    },
+    {
+      "provider": "grok",
+      "order": [
+        "grok.saved_login"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/grok.go",
+        "symbol": "collectGrok",
+        "covers": "the selected first-party saved session in ~/.grok/auth.json; one billing GET"
+      },
+      "guards": [
+        "TestGrokSameExpiredGenerationRetainsCaptureAndTiming",
+        "TestD232GrokTeamLoginSaysTeamUsageIsUnsupported"
+      ],
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+        "licence": "Apache-2.0",
+        "functions": [
+          {
+            "path": "Sources/Pulse/Providers/GrokUsageService.swift",
+            "symbol": "fetch()",
+            "lines": "36-45",
+            "bodyHash": "sha256:c55f71d494aea0a28155cbe962473d13a010e8f03d30368dd88d7067ce2f29ed"
+          }
+        ]
+      },
+      "alsoCovered": [
+        {
+          "app": "CodexBar",
+          "repo": "steipete/CodexBar",
+          "commit": "a26ca57b518667a659d69524c473af2735069612",
+          "licence": "MIT",
+          "functions": [
+            {
+              "path": "Sources/CodexBarCore/Providers/Grok/GrokProviderDescriptor.swift",
+              "symbol": "resolveStrategies",
+              "lines": "123-143",
+              "bodyHash": "sha256:f7f9011c40211abbaf8bb17509436180d065eb2dc1f100041b18e03ae387c6e0"
+            }
+          ]
+        }
+      ],
+      "deviations": [
+        {
+          "behaviour": "no CLI, OAuth or web fallback when the saved session fails (CodexBar)",
+          "reason": "browser/web fallbacks are excluded; Grok keeps its current level for v1",
+          "decision": "D542"
+        }
+      ]
+    },
+    {
+      "provider": "deepseek",
+      "order": [
+        "deepseek.api_key"
+      ],
+      "fallbackOn": [],
+      "stopOn": [
+        "missing_credential",
+        "unauthorized",
+        "forbidden",
+        "rate_limited",
+        "server_error",
+        "network",
+        "timeout",
+        "invalid_response"
+      ],
+      "ours": {
+        "path": "cli/internal/quota/deepseek.go",
+        "symbol": "fetchDeepSeek",
+        "covers": "the key in DEEPSEEK_API_KEY only: one GET /user/balance on api.deepseek.com; no other source is tried after any failure"
+      },
+      "guards": [
+        "TestFetchDeepSeekSendsBearerKeyToBalanceRoute",
+        "TestDeepSeekNativeCacheProjectsABalanceAccountWithoutWindows"
+      ],
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+        "licence": "Apache-2.0",
+        "functions": [
+          {
+            "path": "Sources/Pulse/Providers/DeepSeekUsageService.swift",
+            "symbol": "fetch",
+            "lines": "49-78",
+            "bodyHash": "sha256:6bdb8299ad83f5213d05ca0f1c162a9d2fbd510edb4d907c57ba68c3f8e00cc6"
+          }
+        ]
+      },
+      "alsoCovered": [],
+      "deviations": [
+        {
+          "behaviour": "no web-console sign-in route: Pulse falls back to the console when no key is entered or the key route fails",
+          "reason": "key-only native balance reader; console sign-in is not ported",
+          "decision": "D543"
+        }
+      ]
     }
   ]
 }
