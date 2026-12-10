@@ -1679,7 +1679,7 @@ struct DockHelpInteraction: Equatable {
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
             let dark = oriented.skin.rawValue == "teBlack" ||
-                (oriented.skin.rawValue == "teSystem" && NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+                (oriented.skin.rawValue == "teSystem" && view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
             let peakIDs = Set(samples.compactMap { row -> String? in
                 guard next.presentationRows[row.subscriptionID]?.peaks.contains(where: { peak in
                     !peak.tentative && peak.from <= now && (peak.to.map { now < $0 } ?? false)
