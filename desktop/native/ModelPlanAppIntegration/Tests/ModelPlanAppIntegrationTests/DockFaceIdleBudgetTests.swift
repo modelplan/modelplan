@@ -50,6 +50,37 @@ import ModelPlanWire
         XCTAssertEqual(face.materialRendersForChecks, 3, "a scale change needs a new bitmap")
     }
 
+    func testD700AppearanceEditsSelectTEInTheNormalWidgetHost() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-settings-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let rows = try HostPairedProjectionTests.rows(weekly: 75, secondWeekly: 12)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+        await app.prepare()
+        app.allowDockPresentation()
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.composition.start()
+
+        let view = app.composition.dock.dockView
+        let editor = app.settingsCoordinatorForChecks.editor
+        XCTAssertFalse(view.presentedReadingsForChecks.isEmpty)
+        XCTAssertNotNil(view.presentedSkinForChecks)
+        for name in ["teSilver", "teBlack", "teSystem"] {
+            let saved = try await editor.commit(SettingsB20Edit(key: .skin, value: name))
+            XCTAssertEqual(saved.preferences.skin.rawValue, name)
+            XCTAssertNil(view.presentedSkinForChecks)
+            let ids = Set(view.interactionTargets(edge: .right).map(\.id))
+            XCTAssertFalse(ids.isEmpty)
+            XCTAssertEqual(ids, Set(view.presentedReadingsForChecks.keys))
+        }
+        _ = try await editor.commit(SettingsB20Edit(key: .skin, value: "graphite"))
+        XCTAssertNotNil(view.presentedSkinForChecks)
+    }
+
     /// macrev2-1201-1 (G3-161): through the official normal entry, a newer rows delivery replaces the admitted content
     /// by clearing and reinstalling it in one driver step. The clear used to retire the face and redraw an empty Dock
     /// first, so even an unchanged delivery painted twice and re-laid the geometry. Invariant: identical displayed

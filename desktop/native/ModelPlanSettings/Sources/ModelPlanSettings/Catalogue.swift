@@ -256,7 +256,7 @@ public enum SettingsCatalogue {
         .init(.yellowBelow,"Warning threshold","变黄阈值","Yellow at or below this remaining quota, or when the forecast runs out before reset.","剩余额度不高于阈值，或预计在重置前用完时变黄。"),
         .init(.sliverAlert,"Sliver alert color","细条提示色","Allow the collapsed strip to indicate attention.","允许收起的细条提示需关注状态。"),
         .init(.showAllModels,"Show all models","显示全部模型","Off: the cockpit shows your own plans' models, up to 12. On: every published model.","关闭：驾驶舱只显示你自己订阅的模型，最多 12 个；开启：显示所有已发布的模型。"),
-        .init(.skin,"Cockpit colourway","驾驶舱配色","Deep graphite or the original side-frame grey. Changes the cockpit only; the Quota Gauges keeps its look.","深石墨或原侧框灰。只改变驾驶舱，额度仪表保持原样。"),
+        .init(.skin,"Cockpit skin","驾驶舱外观","Choose Rocket graphite/grey or TE following the system, silver or black. A new skin opens the next time you show the cockpit.","选择火箭石墨／灰，或机械面板的跟随系统、银／黑。下次打开驾驶舱时应用新皮肤。"),
         .init(.showDock,"Show Quota Gauges","显示额度仪表","Same as Show Quota Gauges in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度仪表」相同；关闭后可在那里重新打开。"),
         .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Gauges menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度仪表右键菜单里的「自动收起」相同。"),
         .init(.reveal,"Reveal dwell","展开停留时间","Wait before revealing the edge Quota Gauges.","在边缘停留后展开。"),
