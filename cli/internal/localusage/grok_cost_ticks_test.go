@@ -204,3 +204,26 @@ func TestGrokQuotedCostRefreshKeepsTokenRows(t *testing.T) {
 		t.Fatalf("rows = %+v, want one row recording $1", r.Rows)
 	}
 }
+
+// Review 1666-1: the cost-only row survives RefreshHistory, so the turn's recorded cost is not lost, and the models'
+// own tokens stay in their rows.
+func TestGrokConflictingCostSurvivesRefreshHistory(t *testing.T) {
+	a := historyTestAccess(t)
+	cache, root := t.TempDir(), t.TempDir()
+	fixtureFile(t, filepath.Join(root, "project/s1/summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(t, filepath.Join(root, "project/s1/usage.json"), `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"costUsdTicks":10000000000,"modelUsage":{"grok-a":{"totalTokens":10,"costUsdTicks":1},"grok-b":{"totalTokens":20,"costUsdTicks":2}}}]}`)
+	r := RefreshHistory(context.Background(), "grok", root, cache, a, testNow)
+	var cost float64
+	var tokens int64
+	for _, row := range r.Rows {
+		if row.RecordedCostUSD != nil {
+			cost += *row.RecordedCostUSD
+		}
+		if row.Total != nil {
+			tokens += *row.Total
+		}
+	}
+	if math.Abs(cost-1) > 1e-9 || tokens != 30 || len(r.Rows) != 3 {
+		t.Fatalf("rows = %+v, want 3 rows, $1 and 30 tokens", r.Rows)
+	}
+}

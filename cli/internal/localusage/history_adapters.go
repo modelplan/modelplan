@@ -54,6 +54,9 @@ func (c HistoryCounts) known() bool {
 	return c.Input != nil || c.Output != nil || c.CacheRead != nil || c.CacheWrite != nil || c.Reasoning != nil || c.Total != nil
 }
 func (c *HistoryCounts) add(x HistoryCounts) {
+	if !x.known() { // a cost-only entry carries no counts and must not blank the ones already summed
+		return
+	}
 	sum := func(a **int64, b *int64) {
 		if *a == nil || b == nil || **a > 1<<62-*b {
 			*a = nil
