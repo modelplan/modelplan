@@ -70,9 +70,11 @@ test('WP-12 CKP-MFD-59 a record longer than the range names the range',async({pa
  await expect(page.locator('.pg-overview .ov-top .lbl').first()).toHaveText('30d');
 });
 
-test('WP-12 CKP-MFD-60 no price data draws no bars, only the token total',async({page})=>{
+// A05 (audit 2026-12-10): admitted token history is plotted under All even with no cost section; only ≈$ is absent.
+test('WP-12 CKP-MFD-60 no price data draws the token bars and no ≈$',async({page})=>{
  await open(page,recorded(60));
- await expect(page.locator('.pg-overview svg.ov-chart')).toHaveCount(0);
+ await expect(page.locator('.pg-overview svg.ov-chart[data-unit="tokens"]')).toHaveCount(1);
+ await expect(page.locator('.pg-overview .ov-usd')).toHaveCount(0);
  await expect(page.locator('.pg-overview .ov-top .ov-total')).toHaveText('1k');
 });
 

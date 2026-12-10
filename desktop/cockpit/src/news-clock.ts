@@ -19,6 +19,7 @@
 // 24 h cap still bounds it.
 import type {WireCockpitData,WireResetEvent} from '../generated/wire.js';
 import {cockpitMembers} from './members.js';
+import {pendingBound} from './reset-lifecycle.js';
 
 export const NEWS_LOOK_MS=30*60_000;
 export const NEWS_PRESENT_MS=3*3_600_000;
@@ -154,10 +155,7 @@ export const NEWS_RESTART_SKEW_MS=60_000;
 /** An announcement the record no longer keeps: undated, 48 h after publication; dated, 24 h after its window ended. The card and
  *  the calendar both stop here (the earlier of this and the event's own expiry). */
 export function pendingRetired(e:Pick<WireResetEvent,'status'|'publishedAt'|'schedule'>,now:number):boolean {
- if(e.status!=='announced')return false;
- const through=ms(e.schedule?.through),published=ms(e.publishedAt);
- if(!e.schedule)return published!==null&&now>=published+NEWS_UNDATED_RETIRE_MS;
- return through!==null&&now>=through+NEWS_PENDING_RETIRE_MS;
+ return e.status==='announced'&&now>=pendingBound(e);
 }
 export function newsRetired(e:WireResetEvent,data:WireCockpitData,now:number):boolean {
  const published=ms(e.publishedAt);

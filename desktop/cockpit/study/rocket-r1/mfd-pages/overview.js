@@ -107,8 +107,9 @@ export function overviewBars(d,ui,list){
   const today=(a,i)=>instants?.[i]!=null&&instants[i]<startOfDay(d.now)?null:a;
  const hourRow=x=>d.cost?.hourly?.find(h=>h.accountId===x.a.id);
  // v: what is drawn (tokens under 全部, else ≈$); u: the ≈$ of the same bucket, for the hover.
- const usdOf=x=>hourly?(hourRow(x)?.values||Array(24).fill(null)).map(today):x.daily.values.slice(-n);
- const tokOf=x=>hourly?(hourRow(x)?.tokens||Array(24).fill(null)).map(today):x.daily.values.slice(-n).map((v,i,all)=>{const at=x.daily.values.length-all.length+i;return v==null?null:(x.daily.priced?.[at]??(v>0?1:0))+(x.daily.unpriced?.[at]??0);});
+ const usdOf=x=>hourly?(hourRow(x)?.values||Array(24).fill(null)).map(today):x.daily?x.daily.values.slice(-n):Array(n).fill(null);
+ // A05: with no cost section the bars plot the admitted token history itself (x.tokens, the daily token series); the hover then has no ≈$.
+ const tokOf=x=>x.tokens?x.tokens.values.slice(-n).map(v=>v==null?null:v):hourly?(hourRow(x)?.tokens||Array(24).fill(null)).map(today):x.daily.values.slice(-n).map((v,i,all)=>{const at=x.daily.values.length-all.length+i;return v==null?null:(x.daily.priced?.[at]??(v>0?1:0))+(x.daily.unpriced?.[at]??0);});
  const ser=list.map(x=>({a:x.a,fill:byId.get(x.a.id).fill,u:usdOf(x),v:byTokens?tokOf(x):usdOf(x)}));
  const total=Array.from({length:n},(_,i)=>ser.reduce((s,x)=>s+(x.v[i]||0),0));
  // D536 R3: top 12 (the max label), a 13 px axis band under the base; every slot is a day (or an hour) across the whole width.
@@ -258,8 +259,12 @@ export const overview = {
     const instants = d.cost?.hourly?.[0]?.instants, ids = new Set(costs.map(x => x.a.id));
     // D656: under 全部 the bars plot tokens, so priced use is not needed; a scope plots ≈$ and still needs a price.
     const byTokens = !ui.scope, key = byTokens ? 'tokens' : 'values';
-    const bars = (byTokens ? c?.tokens > 0 : c?.usd != null) && (ui.days !== 24 || (d.cost.hourly || []).some(h => ids.has(h.accountId) && (h[key] || []).some((v, i) => v != null && !(instants?.[i] < startOfDay(d.now)))));
-    const chart = (ui.chart === 'grid' ? `<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>` : bars ? `<div class="mfd-fill" data-fill="ov">${overviewBars(d, ui, costs)}</div>` : box(`<p class="ov-noprice">${t('mfd.ovNoPrice')}</p>`))
+    // A05: under 全部 without a recorded cost section the admitted token history is plotted on its own (the totals row's
+    // fallback); a day range only, as the Today chart needs hourly rows. A scope still plots ≈$ and needs a price.
+    const fromTokens = byTokens && !c?.recorded && ui.days !== 24 && list.some(x => x.daily.values.slice(-ui.days).some(v => v > 0));
+    const plot = fromTokens ? list.map(x => ({a: x.a, tokens: x.daily})) : costs;
+    const bars = fromTokens || (byTokens ? c?.tokens > 0 : c?.usd != null) && (ui.days !== 24 || (d.cost.hourly || []).some(h => ids.has(h.accountId) && (h[key] || []).some((v, i) => v != null && !(instants?.[i] < startOfDay(d.now)))));
+    const chart = (ui.chart === 'grid' ? `<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>` : bars ? `<div class="mfd-fill" data-fill="ov">${overviewBars(d, ui, plot)}</div>` : box(`<p class="ov-noprice">${t('mfd.ovNoPrice')}</p>`))
       + (share > 0 ? `<p class="ov-note">${t('mfd.ovUnpriced', {p: share < .01 ? '<1' : Math.round(share * 100)})}</p>` : '');
     return `${alerts}${row}${chart}`;
   },
