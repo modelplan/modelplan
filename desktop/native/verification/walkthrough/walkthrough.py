@@ -245,6 +245,13 @@ class Host:
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
+    def stream_log(self, command, log):
+        """Start a background log reader; a host without the tool (or a refusal) just has no log."""
+        try:
+            return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        except OSError:
+            return None
+
     @staticmethod
     def sleep(seconds):
         time.sleep(seconds)
@@ -1252,7 +1259,31 @@ def failures(manifest):
             + [c["check"] for c in manifest["checks"] if c["status"] == "fail"])
 
 
+# The first-run tour invite logs which gate input is false (D641); debug level is only kept while a stream reads it.
+TOUR_LOG_COMMAND = ["/usr/bin/log", "stream", "--style", "compact", "--level", "debug",
+                    "--predicate", 'subsystem == "org.modelplan.community" AND category == "tour"']
+
+
+def stop_stream(stream):
+    if stream is None:
+        return
+    stream.terminate()
+    try:
+        stream.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        stream.kill()
+
+
 def walk_app(host, walkthrough, exe, cli, env, out):
+    with (out / "tour.log").open("w", encoding="utf-8") as tour_log:
+        stream = host.stream_log(TOUR_LOG_COMMAND, tour_log)
+        try:
+            return walk_app_logged(host, walkthrough, exe, cli, env, out)
+        finally:
+            stop_stream(stream)
+
+
+def walk_app_logged(host, walkthrough, exe, cli, env, out):
     checks = []
     with (out / "app.log").open("w", encoding="utf-8") as log:
         # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first
