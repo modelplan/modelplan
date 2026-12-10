@@ -10,7 +10,7 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
+import { bindGroup, bindPr, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
@@ -1237,9 +1237,12 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
   // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
   const declared = parseVisualChange(pr.body);
-  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head) };
-  const vis = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  // D681: ordinary PRs only report; a content/skin split PR (extra.visual.strict) must show zero pixel change.
+  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head), strict: skinSplit(pr) };
+  const judged = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  const vis = extra.visual.strict ? judged : reportOnlyVisual(judged);
   if (vis?.note && vis.state !== FAILURE) notes.push(vis.note);
+  if (vis?.report) notes.push(vis.report);
   if (vis?.state === FAILURE) return res(FAILURE, say(vis.why), extra);
   if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
@@ -1671,7 +1674,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now, queueMac, macExempt });
     if (ci.state !== SUCCESS) return ci;
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
-    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    const upto = decls(at >= 0 ? at : i);
+    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
+    const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
     return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
   };
   const legs = [
@@ -1684,7 +1689,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
   // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
-  const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  // D681: report-only unless a PR of the group is a content/skin split (its decl.strict).
+  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }
