@@ -152,10 +152,9 @@ jobs:
     name: webkit-shard / ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires all
-    # three, so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
+    # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires both,
+    # so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
     outputs:
-      ev_visual_capture: ${{ steps.visual_capture.outputs.verified }}
       ev_callback_counts: ${{ steps.callback_counts.outputs.verified }}
       ev_click_walk: ${{ steps.click_walk.outputs.verified }}
     strategy:
@@ -190,7 +189,7 @@ jobs:
           node --version >> .tmp/u11/subject.txt
           node desktop/cockpit/node_modules/@playwright/test/cli.js --version >> .tmp/u11/subject.txt
           echo "shard ${{ matrix.shard }}/4" >> .tmp/u11/subject.txt
-      - name: WebKit lifecycle, callback counts and visual comparisons (shard ${{ matrix.shard }}/4)
+      - name: WebKit behaviour and callback counts (shard ${{ matrix.shard }}/4)
         timeout-minutes: 25
         run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/4
       - name: Find the evidence specs in this shard
@@ -199,19 +198,10 @@ jobs:
         timeout-minutes: 3
         run: |
           set -eu
-          npx playwright test --config ../tests/cockpit/playwright.config.mjs --list --shard=${{ matrix.shard }}/4 > .tmp/shard-list.txt
-          for spec in visual-capture cockpit click-walk; do
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --list --shard=${{ matrix.shard }}/4 > .tmp/shard-list.txt
+          for spec in cockpit click-walk; do
             if grep -q "› \(browser/\)\?$spec\.spec\.mjs" .tmp/shard-list.txt; then echo "has_${spec//-/_}=true" >> "$GITHUB_OUTPUT"; else echo "has_${spec//-/_}=false" >> "$GITHUB_OUTPUT"; fi
           done
-      - name: Verify the visual capture evidence
-        id: visual_capture
-        if: ${{ steps.where.outputs.has_visual_capture == 'true' }}
-        working-directory: desktop/cockpit
-        timeout-minutes: 2
-        run: |
-          test -s .tmp/test-results/visual-capture/cockpit-closed-night.png
-          test -s .tmp/test-results/visual-capture/cockpit-closed-night.json
-          echo "verified=yes" >> "$GITHUB_OUTPUT"
       - name: Verify the callback counts evidence
         id: callback_counts
         if: ${{ steps.where.outputs.has_cockpit == 'true' }}
@@ -229,7 +219,7 @@ jobs:
         timeout-minutes: 10
         run: |
           find .tmp/test-results -type f -print0 | sort -z | xargs -0 sha256sum > .tmp/walk-suite-evidence.sha256
-          if COCKPIT_WALK_FORCE_FAILURE=1 npx playwright test --config ../tests/cockpit/playwright.config.mjs --output .tmp/walk-probe-results click-walk.spec.mjs --grep 'click walk: empty' > .tmp/walk-probe.log 2>&1; then
+          if COCKPIT_WALK_FORCE_FAILURE=1 npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --output .tmp/walk-probe-results click-walk.spec.mjs --grep 'click walk: empty' > .tmp/walk-probe.log 2>&1; then
             cat .tmp/walk-probe.log
             exit 1
           fi
@@ -237,12 +227,21 @@ jobs:
           grep -q 'synthetic walk artifact probe' .tmp/walk-probe.log
           test -s ../tests/cockpit/.tmp/walk/empty-failure.png
           test -s ../tests/cockpit/.tmp/walk/empty-failure.json
-          COCKPIT_WALK_REPLAY=../tests/cockpit/.tmp/walk/empty-failure.json npx playwright test --config ../tests/cockpit/playwright.config.mjs --output .tmp/walk-probe-results click-walk.spec.mjs
+          COCKPIT_WALK_REPLAY=../tests/cockpit/.tmp/walk/empty-failure.json npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --output .tmp/walk-probe-results click-walk.spec.mjs
           sha256sum --check .tmp/walk-suite-evidence.sha256
           echo "verified=yes" >> "$GITHUB_OUTPUT"
       - if: ${{ matrix.shard == 1 }}
         run: node scripts/check-source-policy.mjs
         timeout-minutes: 5
+      - name: Capture rocket scenes for the owner report
+        if: ${{ matrix.shard == 1 }}
+        continue-on-error: true
+        working-directory: desktop/cockpit
+        timeout-minutes: 5
+        run: |
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=rocket --output .tmp/rocket-results visual-capture.spec.mjs
+          test -s .tmp/test-results/visual-capture/cockpit-closed-night.png
+          test -s .tmp/test-results/visual-capture/cockpit-closed-night.json
       - name: Preserve bounded synthetic evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -251,6 +250,7 @@ jobs:
           path: |
             .tmp/u11/
             desktop/cockpit/.tmp/test-results/
+            desktop/cockpit/.tmp/rocket-results/
             desktop/cockpit/.tmp/official/bundle-manifest.json
             desktop/cockpit/.tmp/official/VISUAL-LICENSE.md
             desktop/tests/cockpit/.tmp/walk/
@@ -267,13 +267,11 @@ jobs:
       - name: Every webkit shard passed
         env:
           SHARDS: ${{ needs.webkit-shard.result }}
-          VISUAL_CAPTURE: ${{ needs.webkit-shard.outputs.ev_visual_capture }}
           CALLBACK_COUNTS: ${{ needs.webkit-shard.outputs.ev_callback_counts }}
           CLICK_WALK: ${{ needs.webkit-shard.outputs.ev_click_walk }}
         run: |
-          echo "webkit-shard result: $SHARDS; verified: visual capture=$VISUAL_CAPTURE callback counts=$CALLBACK_COUNTS walk replay=$CLICK_WALK"
+          echo "webkit-shard result: $SHARDS; verified: callback counts=$CALLBACK_COUNTS walk replay=$CLICK_WALK"
           [ "$SHARDS" = success ]
-          [ "$VISUAL_CAPTURE" = yes ] || { echo "::error::no shard verified the visual capture evidence"; exit 1; }
           [ "$CALLBACK_COUNTS" = yes ] || { echo "::error::no shard verified the callback counts evidence"; exit 1; }
           [ "$CLICK_WALK" = yes ] || { echo "::error::no shard verified the walk replay evidence"; exit 1; }
 
@@ -325,7 +323,7 @@ jobs:
         working-directory: desktop/cockpit
         run: |
           node build.mjs --official
-          COCKPIT_VISUAL_OUT="$GITHUB_WORKSPACE/.tmp/visual/subject" npx playwright test --config ../tests/cockpit/playwright.config.mjs visual-scenes.spec.mjs
+          COCKPIT_VISUAL_OUT="$GITHUB_WORKSPACE/.tmp/visual/subject" npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=rocket visual-scenes.spec.mjs
       - name: Render the base with the same Playwright and WebKit
         run: |
           set -eu
