@@ -55,7 +55,7 @@ func TestResetKindsAndStates(t *testing.T) {
 		name string
 		r    record
 	}{
-		{"credit window over a day ago", record{ID: "x1", EventType: "reset_credit_issued", Status: "upstream-announced", PublishedAt: now.Add(-72 * time.Hour), Schedule: &Schedule{Precision: "date", From: now.Add(-64 * time.Hour), Through: now.Add(-24 * time.Hour)}}},
+		{"credit window over a day ago", record{ID: "x1", EventType: "reset_credit_issued", Status: "upstream-announced", PublishedAt: now.Add(-72 * time.Hour), Schedule: &Schedule{Precision: "date", From: now.Add(-112 * time.Hour), Through: now.Add(-48 * time.Hour)}}},
 		{"credit confirmed long ago without time", record{ID: "x2", EventType: "reset_credit_issued", Status: "upstream-confirmed", PublishedAt: now.Add(-10 * 24 * time.Hour)}},
 		{"credit confirmed after its window long ago", record{ID: "x3", EventType: "reset_credit_issued", Status: "upstream-confirmed", PublishedAt: now.Add(-60 * time.Hour), Schedule: &Schedule{Precision: "deadline", From: now.Add(-25 * time.Hour), Through: now.Add(-25 * time.Hour)}}},
 		{"direct confirmed with old time", record{ID: "x4", EventType: "direct_reset_reported_complete", Status: "upstream-confirmed", PublishedAt: now.Add(-30 * time.Hour), ConfirmedAt: ptr(now.Add(-25 * time.Hour))}},
@@ -107,7 +107,7 @@ func TestLiveShapedResetCredit(t *testing.T) {
 	e := events[0]
 	through := time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC)
 	if e.ID != "banked-2120410480204525936-1-1" || e.Kind != KindResetCredit || e.Status != "announced" ||
-		e.Schedule == nil || e.Schedule.Precision != "date" || !e.ExpiresAt.Equal(through.Add(24*time.Hour)) || e.ConfirmedAt != nil {
+		e.Schedule == nil || e.Schedule.Precision != "date" || !e.ExpiresAt.Equal(through.Add(48*time.Hour)) || e.ConfirmedAt != nil {
 		t.Fatalf("live forecast: %+v", e)
 	}
 	if len(e.Source.Links) != 2 {

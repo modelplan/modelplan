@@ -123,7 +123,9 @@ const kimiPairedReadVersion = 2
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
 // Version 3 also accepts the xAI routing prefix when projecting the raw model.
 // Version 4 records costUsdTicks (Tokei 915e33b).
-const grokDecoderVersion = 4
+// Version 5 keeps each model's tokens when the model costs conflict with the turn cost (A08), so caches
+// decoded by version 4 are read again once.
+const grokDecoderVersion = 5
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`

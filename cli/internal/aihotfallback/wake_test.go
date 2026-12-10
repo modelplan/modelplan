@@ -26,6 +26,30 @@ func TestStaleAtIsTheFirstInstantTheFallbackIsNeeded(t *testing.T) {
 	}
 }
 
+// MP-09: the wake follows the feeds Records asks about. A feed whose tool row is gone keeps its old (earliest)
+// deadline, which must not stall the retry of a feed that is still shown.
+func TestNextDueIgnoresAFeedWithoutAToolRow(t *testing.T) {
+	now := now0
+	f := New("modelplan-test")
+	f.Now = func() time.Time { return now }
+	codex, claude := Feeds[0], Feeds[2]
+	f.feeds[codex.Path] = &feedState{nextAt: now0.Add(15 * time.Minute)}
+	f.feeds[claude.Path] = &feedState{nextAt: now0.Add(40 * time.Minute)}
+	f.Records(true, func(row string) bool { return row == claude.Row })
+	at, ok := f.NextDue()
+	if !ok || !at.Equal(now0.Add(40*time.Minute)) {
+		t.Fatalf("NextDue = %v %v, want the claude deadline (the codex feed has no row)", at, ok)
+	}
+	f.Records(true, func(row string) bool { return row == codex.Row })
+	if at, ok := f.NextDue(); !ok || !at.Equal(now0.Add(15*time.Minute)) {
+		t.Fatalf("a feed shown again counts again: %v %v", at, ok)
+	}
+	f.Records(true, func(string) bool { return false })
+	if _, ok := f.NextDue(); ok {
+		t.Fatal("no feed is active, so nothing is due")
+	}
+}
+
 func TestNextDueFollowsTheFeedDeadlines(t *testing.T) {
 	now := now0
 	fs := newFeedServer(t, serveFeeds)
