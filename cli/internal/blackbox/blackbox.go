@@ -15,8 +15,8 @@
 // <cache>/observed/blackbox, at most 7 days and 5 MB (ring.go), and leave it only through the diagnostics
 // export after a preview the owner has seen (preview.go).
 //
-// Method ported from Pulse ResponseLog.swift and ConnectionDiagnostic.swift (qunqin24/Pulse@637e08d,
-// Apache-2.0): a per-check collector carried by the task (here the context), requests recorded at the one
+// Method followed (no code copied) from Pulse ResponseLog.swift and ConnectionDiagnostic.swift
+// (qunqin24/Pulse@637e08d): a per-check collector carried by the task (here the context), requests recorded at the one
 // HTTP helper every reader uses, and a fixed allow-list report instead of redacting a dump. Deviations: we
 // keep shapes, not redacted bodies, and we write them to disk under the owner's switch.
 package blackbox
