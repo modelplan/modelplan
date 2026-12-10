@@ -48,13 +48,14 @@ type PerfLedger struct {
 	// Stores: how far each agent database was read (sqlite.go).
 	Stores map[string]DBCursor `json:"stores,omitempty"`
 
-	admission    consent.Admission
-	project      func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
-	codexNames   map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
-	titles       bool                                                   // while observing: project labels are on, so session titles are kept
-	subscription string                                                 // while observing: the harness account's reference
-	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
-	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+	admission         consent.Admission
+	project           func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
+	codexNames        map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
+	titles            bool                                                   // while observing: project labels are on, so session titles are kept
+	subscription      string                                                 // while observing: the harness account's reference
+	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
+	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
+	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -63,6 +64,9 @@ type PerfLedger struct {
 type Ingest struct {
 	Labels       bool
 	Subscription string
+	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
+	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
+	SubscriptionSince time.Time
 }
 
 // PerfSession is one harness session (a Claude Code transcript, a Codex thread), known only by a
@@ -88,10 +92,54 @@ type PerfSession struct {
 	Title string `json:"title,omitempty"`
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
-	SubscriptionRef string       `json:"subscriptionRef,omitempty"`
-	FirstAt         time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
-	LastAt          time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
-	Days            []SessionDay `json:"days"`
+	SubscriptionRef string `json:"subscriptionRef,omitempty"`
+	// Unbound (ZCode, ZC-1b; ruling 1641c): the session's totals may mix accounts, so it is filed under
+	// no account for good; no later request binds it again.
+	Unbound bool         `json:"unbound,omitempty"`
+	FirstAt time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
+	LastAt  time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
+	Days    []SessionDay `json:"days"`
+}
+
+// bindZCodeSession (b11-owner-7, ZC-1b): ZCode's database has no account, so a session takes the
+// subscription current while it is read, and only when every request of it is on that account's
+// side of the cutoff (subscriptionSince). A session with requests on both sides of a cutoff, or
+// under two references, stays unbound and is shown under no account: its totals cannot be split.
+// A request read while no account is verified (no subscription) may be any account's, so it unbinds
+// its session (ruling 1641c). An unbound session, and its live record, never binds again.
+func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) {
+	if s.Unbound {
+		return
+	}
+	if l.subscription == "" {
+		l.unbindZCodeSession(s)
+		return
+	}
+	earliest := s.FirstAt // to the minute: an earlier request in the cutoff's own minute counts as before it
+	if first {
+		earliest = at
+	}
+	switch {
+	case at.Before(l.subscriptionSince):
+		l.unbindZCodeSession(s) // before the cutoff the account is unknown: a bound session now spans it
+	case s.SubscriptionRef == "":
+		if !earliest.Before(l.subscriptionSince) {
+			s.SubscriptionRef = l.subscription
+		}
+	case s.SubscriptionRef != l.subscription:
+		l.unbindZCodeSession(s) // a second account's request: neither account owns the session
+	}
+}
+
+// unbindZCodeSession files a session under no account for good, and its live record with it, so
+// neither its totals nor its activity reach an account.
+func (l *PerfLedger) unbindZCodeSession(s *PerfSession) {
+	s.SubscriptionRef, s.Unbound = "", true
+	for i := range l.Live {
+		if r := &l.Live[i]; r.Key == s.Key && r.Source == s.Source && sameEpoch(r.GrantEpoch, s.GrantEpoch) {
+			r.SubscriptionRef = ""
+		}
+	}
 }
 
 // SessionDay: what one configuration of a session produced on one local day.
@@ -223,7 +271,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}
-	l.project, l.subscription, l.titles = projectorInfo(cache, labels), in.Subscription, labels
+	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
@@ -408,6 +456,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		}
 	}
 	start := t.at.UTC().Truncate(time.Minute)
+	first := s == nil // this request is the session's first: its own start is exact, FirstAt is to the minute
 	if s == nil {
 		ref := newRef()
 		for _, r := range l.Live {
@@ -422,7 +471,9 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if start.Before(s.FirstAt) {
 		s.FirstAt = start
 	}
-	if s.SubscriptionRef == "" {
+	if source == "zcode" {
+		l.bindZCodeSession(s, t.at, first)
+	} else if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
 	// The project label guard uses the tool's actual thread name regardless of display settings.

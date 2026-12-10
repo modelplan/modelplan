@@ -1524,7 +1524,15 @@ func observeAgents(st *store.Store, now time.Time) []appserver.ObserveResult {
 	in := speed.Ingest{Labels: projectLabels()}
 	results := []appserver.ObserveResult{{Source: "zai", Outcome: appserver.ObserveSkippedConsent}, {Source: "opencodego", Outcome: appserver.ObserveSkippedConsent}}
 	if consent.Allowed("zai", consent.Local) {
-		results[0].Outcome = observeOutcome(consent.LocalWrite("zai", func() error { return speed.ObserveZCode(st.Dir, home, in, now) }))
+		results[0].Outcome = observeOutcome(consent.LocalWrite("zai", func() error {
+			// b11-owner-7 (D632): ZCode's database has no account. Its new sessions bind to the ZCode
+			// subscription under the same gate as its activity (consent, the verified account the
+			// selected route names now, a GLM endpoint), whichever route read it; else they stay unbound.
+			// ZC-1: a request started before this account became current stays unbound.
+			zin := in
+			_, zin.Subscription, zin.SubscriptionSince = quota.ZCodeActivity(st.Dir, consent.Capture(), now)
+			return speed.ObserveZCode(st.Dir, home, zin, now)
+		}))
 	}
 	if consent.Allowed("opencodego", consent.Local) {
 		results[1].Outcome = observeOutcome(consent.LocalWrite("opencodego", func() error { return speed.ObserveOpenCode(st.Dir, home, in, now) }))

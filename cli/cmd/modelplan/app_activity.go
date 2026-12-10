@@ -15,7 +15,9 @@ import (
 )
 
 // This observer lives in the existing app-server, not in the UI or an extra child. It runs every
-// two seconds, so it opens session logs and ModelPlan's own cache only, never a credential file.
+// two seconds, so it opens session logs and ModelPlan's own cache, never a credential file, and
+// for ZCode its CLI config.json, of which only the main model's endpoint is decoded
+// (quota.ZCodeStorefront).
 func appActivity(cache string) func(context.Context, consent.Admission, logindex.Ticket, time.Time) []rows.ActivityInput {
 	return appActivityClock(cache, time.Now, nil)
 }
@@ -50,13 +52,14 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		if allowed(consent.ScopeCodexLocalHistory, "codex") {
 			codex = quota.CodexHome()
 		}
-		// ZCode's ledger has no account. Its one configured key does, and that reading also proves
-		// ZCode points at Z.ai, so nothing needs to open ZCode's own settings here.
-		if allowed(consent.ScopeZaiLocalHistory, "zai") {
-			if zcodeRef = quota.ZCodeSubscription(cache, a, now); zcodeRef != "" {
-				zcode = filepath.Join(home, ".zcode")
-			}
-		}
+		// ZCode's ledger has no account (b11-owner-4; Pulse@fd98328 AgentActivity.swift:888-920).
+		// Its log is opened only after ZCode's local-history consent, a verified reading of the
+		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
+		// Z.ai or BigModel endpoint for ZCode's main model; every ZCode turn binds to that account.
+		// Only a turn that started at or after zcodeSince is that account's (ZC-1 account switch,
+		// ZC-5 endpoint switch); an earlier one binds to nothing, not even through the ledger.
+		var zcodeSince time.Time
+		zcode, zcodeRef, zcodeSince = quota.ZCodeActivity(cache, a, now)
 		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
 		bindings := []speed.ActivityBinding{}
 		if len(logs) > 0 {
@@ -65,7 +68,11 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		values := observer.Observe(ctx, logs, bindings, now)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
-			if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
+			if v.Source == "zcode" && v.StartedAt.Before(zcodeSince) {
+				// ZC-5: a turn started before the current sign-in or endpoint cutoff may be another
+				// account's or another provider's; a per-session ledger reference does not carry it.
+				v.SubscriptionRef = ""
+			} else if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
 				v.SubscriptionRef = zcodeRef
 			}
 			if v.SubscriptionRef == "" {

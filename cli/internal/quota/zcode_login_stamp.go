@@ -60,6 +60,20 @@ func zcodeLoginStamp(cache, dir string) string {
 // grant (or its Keychain choice) was withdrawn after the caller captured it. Nothing was opened.
 const zcodeStampWithdrawn = "withdrawn"
 
+// zcodeMemoStamp is the account stamp the projection last computed for exactly the sign-in files'
+// current metadata, or "" when it has not looked at them yet. It opens no sign-in file (D632
+// activity binding).
+func zcodeMemoStamp(cache, dir string) string {
+	m, ok := zcodeStampMemo.Load(cache + "\x00" + dir)
+	if !ok {
+		return ""
+	}
+	if last := m.(zcodeStampMemoEntry); last.meta == zcodeLoginMeta(dir) {
+		return last.stamp
+	}
+	return ""
+}
+
 // zcodeLoginStampSeal also returns the keyed seal: the stored values as they are, which a read in
 // flight checks to know that nothing it opened was replaced meanwhile.
 //
@@ -219,14 +233,17 @@ func zcodeStampInputs(dir string, admit func() bool) (in zcodeStampInput, transi
 			return in, false, true
 		}
 		secret := zcodeCredentialSecret()
-		in.material = zcodeAccountMaterial(in.sel, in.format, store, func(v string) string { return zcodeDecrypt(v, secret) })
+		in.material, _ = zcodeAccountMaterial(in.sel, in.format, store, func(v string) string { return zcodeDecrypt(v, secret) })
 	}
 	return in, false, false
 }
 
 // zcodeAccountMaterial names the account the read would use, in memory only. It follows
-// readZCodeLogin's choice of credential, without its time checks.
-func zcodeAccountMaterial(sel zcodeSelected, format string, store map[string]any, open func(string) string) string {
+// readZCodeLogin's choice of credential, without its time checks. identified is true when a
+// non-secret identity names the account (the stored profile's identity or a Start Plan JWT's
+// subject), false when only the plaintext key mirror does: then the material may separate
+// generations but is never the basis of a subscription reference (D632, review ZC-3).
+func zcodeAccountMaterial(sel zcodeSelected, format string, store map[string]any, open func(string) string) (material string, identified bool) {
 	identity := ""
 	if store != nil {
 		identity = zcodeIdentity(store, open, sel.family)
@@ -245,7 +262,7 @@ func zcodeAccountMaterial(sel zcodeSelected, format string, store map[string]any
 		mirror = ""
 	}
 	return zcodeMaterial(map[string]any{"family": sel.family, "provider": sel.providerID, "kind": sel.kind,
-		"identity": identity, "subject": subject, "mirror": mirror})
+		"identity": identity, "subject": subject, "mirror": mirror}), identity != "" || subject != ""
 }
 
 func zcodeMaterial(v map[string]any) string {

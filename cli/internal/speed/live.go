@@ -29,6 +29,11 @@ const LiveRateWindow = time.Minute
 const maxLive = 64
 const liveTail = 256 << 10
 
+// zcodeTail is the activity tail of ZCode's shared lifecycle log (Pulse@fd98328
+// AgentActivity.swift:141-144): heartbeats and memory samples flood it, so a verbose turn's
+// lifecycle records can sit far behind the newest 256 KiB (b11-owner-4).
+const zcodeTail = 2 << 20
+
 // LiveLog names a local log to inspect. Paths never leave the parser or its hashed cursor key.
 type LiveLog struct {
 	Path, Source string
@@ -467,12 +472,13 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 	}
 	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription}
 	recorded := false // the recorded session is the authority on its project, even when it has none
+	unbound := false  // ZC-1b: a session filed under no account for good keeps its live record unbound too
 	for _, s := range l.Sessions {
 		if s.Key == key && s.Source == source && sameEpoch(s.GrantEpoch, r.GrantEpoch) {
 			recorded = true
 			r.Ref = s.Ref
 			r.ProjectRef = s.ProjectRef
-			r.SubscriptionRef = s.SubscriptionRef
+			r.SubscriptionRef, unbound = s.SubscriptionRef, s.Unbound
 			if s.FirstAt.Before(r.StartedAt) {
 				r.StartedAt = s.FirstAt
 			}
@@ -492,7 +498,7 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			if r.ProjectRef == "" && !recorded {
 				r.ProjectRef = old.ProjectRef
 			}
-			if r.SubscriptionRef == "" {
+			if r.SubscriptionRef == "" && !unbound {
 				r.SubscriptionRef = old.SubscriptionRef
 			}
 			break

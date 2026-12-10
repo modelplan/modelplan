@@ -319,13 +319,18 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 			// The read reports the account it opened. Its result is filed under that account's
 			// generation, and only when that is the account this grant was built for (or, for a
 			// Keychain-bound store the projection could not open, exactly the sealed values it saw).
-			Resolved: func(login zcodeLogin) (string, bool) {
+			Resolved: func(login zcodeLogin) (string, string, bool) {
 				stamp, seal := zcodeRememberSeal(cache, dir, login.sel, login.format, login.store, login.material, admit)
 				if stamp == "" {
-					return "", false
+					return "", "", false
 				}
 				same := stamp == loginStamp || (loginStamp == zcodeUnresolved+loginSeal && seal == loginSeal)
-				return readerGenerationID(prefix + stamp), same
+				account := stamp
+				if !login.identified {
+					// D632 / ZC-3: a stamp named only by the plaintext key mirror is never a reference basis.
+					account = ""
+				}
+				return readerGenerationID(prefix + stamp), account, same
 			}}}
 }
 

@@ -295,6 +295,12 @@ func TestAppServerZCodeActivityReachesTheAccountRow(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// b11-owner-4 (Pulse AgentActivity.swift:904): ZCode's turns are the GLM plan's only while its main
+	// model's provider names a Z.ai or BigModel endpoint.
+	cliConfig := `{"model":{"main":"glm/glm-5.4"},"provider":{"glm":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}}}}`
+	if err := os.WriteFile(filepath.Join(home, ".zcode", "cli", "config.json"), []byte(cliConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	if err := os.WriteFile(log, []byte(fmt.Sprintf(`{"timestamp":%q,"event":"turn.started","sessionId":"synthetic","turnId":"a"}`+"\n", at)), 0o600); err != nil {
 		t.Fatal(err)
