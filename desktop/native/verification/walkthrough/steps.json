@@ -83,12 +83,8 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose. No key is sent here: the tour invite (D641) can already be up, and Esc is its Skip tour key.",
       "actions": [
-        {
-          "op": "key",
-          "name": "escape"
-        },
         {
           "op": "park"
         },

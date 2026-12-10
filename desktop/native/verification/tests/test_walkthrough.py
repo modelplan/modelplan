@@ -87,6 +87,21 @@ class TourLogTests(unittest.TestCase):
                 self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
 
 
+class TourInviteKeyTests(unittest.TestCase):
+    """D641: Esc is the invite's Skip tour key, so no step may press it between the first widget and the invite step."""
+    def test_d641_no_escape_key_between_first_run_done_and_the_invite_step(self):
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        ids = [s["id"] for s in steps]
+        window = steps[ids.index("first-run-done") + 1:ids.index("tour-invite-skipped")]
+        self.assertIn("widget-found", [s["id"] for s in window])
+        for step in window:
+            keys = [a for a in step["actions"] if a.get("op") == "key"]
+            self.assertEqual(keys, [], step["id"])
+        invite = steps[ids.index("tour-invite-skipped")]
+        self.assertIn({"absent": "ax:tour.skipInvite"}, invite["checks"])
+        self.assertTrue(any(a.get("op") == "await" and a.get("target") == "ax:tour.skipInvite" for a in invite["actions"]))
+
+
 class FakeHost:
     def __init__(self, tree=None, windows=(), stats=None):
         self.tree, self.windows, self.calls, self.clock = tree or {}, list(windows), [], 0.0
