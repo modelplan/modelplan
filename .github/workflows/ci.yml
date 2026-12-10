@@ -224,12 +224,12 @@ jobs:
       - name: Native and cockpit strings follow the label rules
         run: node --test scripts/tests/lbl-coverage.test.mjs
 
-  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It always runs and is
+  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It runs unless the run was cancelled (a superseded run reports skipped, never a failed result; linux-ok still fails a newest cancelled run) and is
   # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
   # needs every job of this workflow except the macOS legs (mac-tail, claude-code-macos), which linux-ok reads directly until WP3.2 gives them to mac-ok (scripts/ci-ok/checks.json producers).
   result:
     needs: [queue-reuse, cli, codex, checks]
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -238,7 +238,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci-ok
       - name: Every expected job ended as expected
-        if: ${{ always() }}
+        if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
