@@ -113,6 +113,13 @@ func observe(cache string, r quota.Report, now time.Time) error {
 	if l.Newer {
 		return nil // a newer build's ledger: not ours to overwrite
 	}
+	side, sideOK := loadFeeds(Path(cache))
+	for i := range l.Cycles {
+		c := &l.Cycles[i]
+		if len(c.Feeds) == 0 { // stripped by an older build's rewrite (A01), or never kept
+			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt))
+		}
+	}
 	changed := false
 	for i := range r.Accounts {
 		a := &r.Accounts[i]
@@ -127,8 +134,43 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
+	var feeds []quota.LedgerFeed
+	for _, c := range l.Cycles {
+		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt), c.Feeds)
+	}
 	b, _ := json.MarshalIndent(l, "", " ")
-	return write(Path(cache), append(b, '\n'))
+	return errors.Join(writeFeeds(Path(cache), sideOK, feeds), write(Path(cache), append(b, '\n')))
+}
+
+// The provenance sidecar (quota.LedgerFeedsPath) keeps each row's feeds where builds before
+// v0.5.83, which rewrite the ledger without them, cannot strip them (A01). It is written before the
+// ledger: an entry describes a row only while the row ends at that entry's reading, so a write cut
+// short in between leaves no entry that is wrong for its row.
+
+// loadFeeds reads a ledger's sidecar; ok is false when it is there but cannot be used, and it is
+// then neither trusted nor written over.
+func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
+	entries, status := quota.LoadLedgerFeeds(quota.LedgerFeedsPath(ledger))
+	return entries, status == "" || status == "missing"
+}
+
+func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time) quota.LedgerFeed {
+	return quota.LedgerFeed{Source: source, Plan: plan, Limit: limit, Kind: kind, WindowMinutes: windowMinutes, ResetsAt: resetsAt, Last: last}
+}
+
+func appendFeed(entries []quota.LedgerFeed, key quota.LedgerFeed, feeds []string) []quota.LedgerFeed {
+	if len(feeds) == 0 {
+		return entries
+	}
+	key.Feeds = append([]string(nil), feeds...)
+	return append(entries, key)
+}
+
+func writeFeeds(ledger string, ok bool, entries []quota.LedgerFeed) error {
+	if !ok {
+		return nil
+	}
+	return quota.WriteLedgerFeeds(quota.LedgerFeedsPath(ledger), entries)
 }
 
 func (l *Ledger) add(a *quota.Account, w quota.Window) bool {

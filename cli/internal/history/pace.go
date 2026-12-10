@@ -112,6 +112,13 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 	if created {
 		l.Since = now.UTC().Truncate(time.Second)
 	}
+	side, sideOK := loadFeeds(PacePath(cache))
+	for i := range l.Cycles {
+		c := &l.Cycles[i]
+		if len(c.Feeds) == 0 { // as in observe (A01)
+			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt))
+		}
+	}
 	changed := false
 	for i := range r.Accounts {
 		a := &r.Accounts[i]
@@ -126,8 +133,12 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
+	var feeds []quota.LedgerFeed
+	for _, c := range l.Cycles {
+		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt), c.Feeds)
+	}
 	b, _ := json.Marshal(l)
-	return write(PacePath(cache), append(b, '\n'))
+	return errors.Join(writeFeeds(PacePath(cache), sideOK, feeds), write(PacePath(cache), append(b, '\n')))
 }
 
 func lengthBasis(source, kind string) string {
