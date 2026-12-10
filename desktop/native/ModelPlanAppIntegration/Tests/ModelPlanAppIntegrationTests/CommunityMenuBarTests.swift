@@ -113,6 +113,16 @@ import ModelPlanSettings
         XCTAssertEqual(commands.map(\.keyEquivalent), ["", "\r", "w", ",", "", "q"])
         XCTAssertFalse(commands[1].isEnabled)
         XCTAssertFalse(commands[2].isEnabled)
+
+        var dispatches: [String] = []
+        menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english,
+            deck: { dispatches.append("deck") }, glance: { dispatches.append("glance") },
+            close: { dispatches.append("close") }, settings: { dispatches.append("settings") }, about: {}))
+        for index in [0, 1, 2, 4] {
+            XCTAssertTrue(menu.menu.items[index].isEnabled)
+            menu.menu.performActionForItem(at: index)
+        }
+        XCTAssertEqual(dispatches, ["deck", "glance", "close", "settings"])
     }
 
     private var now: Date { try! WireInstant("2026-10-29T00:00:30Z").date }
