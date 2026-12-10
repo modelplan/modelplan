@@ -54,15 +54,14 @@ public struct DockCardInteraction:Sendable {
         if !parentExpanded{visibility = .hidden}
         // A press outside the hold is an outside click: close now (G3-120).
         if pressedOutside,insideShared == false,!menuActuallyOpen,visibility != .hidden{
-            visibility = .hidden;leaveAt=nil;hovered=nil
+            visibility = .hidden;leaveAt=nil;hoverAt=nil;hovered=nil
         }
         // The first outside sample arms the leave sample; renewed inside evidence cancels it.
         if visibility == .hidden || insideShared != false || menuActuallyOpen{leaveAt=nil}
         else{
             if leaveAt==nil{leaveAt=now+Self.leaveSample}
             if now >= leaveAt! {
-                visibility = .hidden; leaveAt = nil
-                if hover == nil { hovered = nil }
+                visibility = .hidden; leaveAt = nil; hoverAt = nil; hovered = nil
             }
         }
         nextDeadline = [leaveAt, hoverAt].compactMap { $0 }.min()
