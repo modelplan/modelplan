@@ -60,6 +60,17 @@ func Enabled(cache string) bool { return Session(cache) != "" }
 
 // Enable turns recording on. Nothing is recorded before. Turning it on while it is on keeps the session.
 func Enable(cache string) error {
+	if cache == "" {
+		return errors.New("no cache")
+	}
+	if err := os.MkdirAll(filepath.Dir(Dir(cache)), 0o700); err != nil {
+		return err
+	}
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return errors.New("black box busy")
+	}
+	defer unlock()
 	if Enabled(cache) {
 		return nil
 	}
@@ -79,6 +90,16 @@ func Disable(cache string) error {
 	if cache == "" {
 		return errors.New("no cache")
 	}
+	if _, err := os.Stat(filepath.Dir(Dir(cache))); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return errors.New("black box busy")
+	}
+	defer unlock()
 	return os.RemoveAll(Dir(cache))
 }
 
@@ -228,8 +249,10 @@ func Maintain(cache string, at time.Time) {
 		return
 	}
 	if unlock, ok := lockRing(cache); ok {
-		prune(cache, at, 0)
-		unlock()
+		defer unlock()
+		if Enabled(cache) {
+			prune(cache, at, 0)
+		}
 	}
 }
 
@@ -279,9 +302,10 @@ func stripShapes(in []Response) []Response {
 	return out
 }
 
-// lockRing is a create-exclusive lock file, taken over after 30 s (a writer that died).
+// lockRing uses a create-exclusive file beside the ring. Disable can erase the
+// entire ring while keeping the lock until the toggle completes.
 func lockRing(cache string) (func(), bool) {
-	path := filepath.Join(Dir(cache), "ring.lock")
+	path := filepath.Join(filepath.Dir(Dir(cache)), "blackbox.lock")
 	for i := 0; i < 50; i++ {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
@@ -293,7 +317,7 @@ func lockRing(cache string) (func(), bool) {
 			continue
 		}
 		if os.IsNotExist(err) {
-			return nil, false // the folder is gone: the black box was turned off
+			return nil, false // the observed directory is unavailable
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

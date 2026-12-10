@@ -666,7 +666,7 @@ const stateFileStamp = 1
 
 // watchedStamps is the metadata of every file whose change makes a new snapshot: the consent
 // store, the reader state, the local file, the observed captures and the permitted Codex rollouts.
-func watchedStamps(paths quota.Paths, codexStamps []localFileStamp) []fileStamp {
+func watchedStamps(paths quota.Paths, codexStamps []localFileStamp, admission consent.Admission) []fileStamp {
 	files := []string{consent.Path(), filepath.Join(paths.Cache, "state.json"), paths.LocalFile, filepath.Join(paths.Cache, "observed"), filepath.Join(paths.Cache, "observed", "readers")}
 	current := make([]fileStamp, 0, len(files)+len(codexStamps))
 	for _, file := range files {
@@ -681,6 +681,9 @@ func watchedStamps(paths quota.Paths, codexStamps []localFileStamp) []fileStamp 
 		observed := stamp.fileStamp
 		observed.path = stamp.path
 		current = append(current, observed)
+	}
+	if paths.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
+		current = append(current, fileStamp{path: quota.CodexLoginGeneration(paths.CodexHome)})
 	}
 	return current
 }
@@ -702,7 +705,7 @@ func (b *SharedBackend) captureViewToken() viewToken {
 	t := viewToken{seq: b.changeSeq.Load(), at: time.Now()}
 	admission, ticket := b.capture()
 	t.stamp = stampOf(admission.Fence())
-	t.inputs = watchedStamps(b.watchPaths(admission, ticket), b.codexLocalStamps(admission, ticket))
+	t.inputs = watchedStamps(b.watchPaths(admission, ticket), b.codexLocalStamps(admission, ticket), admission)
 	t.detection = b.config.Detect()
 	return t
 }
@@ -849,7 +852,7 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 		w.codexStamps = b.codexLocalStamps(admission, ticket)
 		w.nextCodexCheck = now.Add(time.Second)
 	}
-	current := watchedStamps(paths, w.codexStamps)
+	current := watchedStamps(paths, w.codexStamps, admission)
 	deadline := b.todayDeadline.Load()
 	due := deadline != nil && !now.Before(*deadline) &&
 		b.todayDeadline.CompareAndSwap(deadline, nil)

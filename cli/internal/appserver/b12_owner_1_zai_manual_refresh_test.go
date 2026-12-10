@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,11 +23,17 @@ import (
 
 func zaiPlannerFixture(t *testing.T, now time.Time, ran chan bool) (*RefreshScheduler, *memoryBackend, func(consent.Admission) quota.Paths) {
 	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
+	var tried atomic.Bool
 	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now },
 		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
-			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(30 * time.Minute)}, nil
+			manual := now
+			if tried.Load() {
+				manual = now.Add(30 * time.Second)
+			}
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(30 * time.Minute), ManualAt: &manual}, nil
 		},
 		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
+			tried.Store(true)
 			ran <- quota.IsManualRefresh(ctx)
 			return nil
 		}})
@@ -106,7 +113,12 @@ func TestZaiMemberDeadlineDoesNotHoldTheDesktopAction(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	next := time.Now().UTC().Add(30 * time.Minute).Format(time.RFC3339)
+	failedAt := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	next := failedAt.Add(30 * time.Minute).Format(time.RFC3339)
+	native := filepath.Join(cache, "observed", "native.json")
+	if err := os.WriteFile(native, []byte(`{"schemaVersion":1,"providers":[{"provider":"zai","status":"error","errorCode":"http_5xx","observedAt":"`+failedAt.Format(time.RFC3339)+`"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"nextAttemptAt":"`+next+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +126,7 @@ func TestZaiMemberDeadlineDoesNotHoldTheDesktopAction(t *testing.T) {
 	backend := &SharedBackend{}
 	backend.populateRefreshDeadlines(&projection, paths(admission), admission, []string{consent.ScopeZaiAccountUsageAPIKey}, time.Now())
 	account := projection.Rows[0].Accounts[0]
-	if account.RefreshNotBefore == nil || *account.RefreshNotBefore == nil || !(**account.RefreshNotBefore).Equal(alreadyDue) {
+	if account.RefreshNotBefore == nil || *account.RefreshNotBefore == nil || !(**account.RefreshNotBefore).Equal(failedAt.Add(30*time.Second)) {
 		t.Fatalf("the published deadline holds the desktop action behind the cooldown: %+v", account.RefreshNotBefore)
 	}
 }
@@ -143,7 +155,7 @@ func TestZaiMemberRefreshPassesAQueuedAutomaticJobAndSpacesTheNextPush(t *testin
 	}
 	time.Sleep(300 * time.Millisecond)
 	result, _, err = s.RequestMember(context.Background(), member)
-	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || result.NotBefore.After(now.Add(zaiManualEvery)) {
+	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || result.NotBefore.After(now.Add(30*time.Second)) {
 		t.Fatalf("second push inside the spacing: %+v %v", result, err)
 	}
 }
@@ -155,15 +167,19 @@ func TestZaiMemberRefreshAfterAFailedAutomaticReadIsNotHeldByTheBackoff(t *testi
 	now := time.Now().UTC().Truncate(time.Second)
 	ran := make(chan bool, 4)
 	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
-	reads := 0
+	var reads atomic.Int32
 	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now },
 		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
-			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(-time.Minute)}, nil
+			manual := now
+			if reads.Load() > 1 {
+				manual = now.Add(30 * time.Second)
+			}
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(-time.Minute), ManualAt: &manual}, nil
 		},
 		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
-			reads++
+			n := reads.Add(1)
 			ran <- quota.IsManualRefresh(ctx)
-			if reads == 1 {
+			if n == 1 {
 				return errors.New("transport")
 			}
 			return nil
@@ -216,7 +232,7 @@ func TestZaiMemberRefreshAfterAFailedAutomaticReadIsNotHeldByTheBackoff(t *testi
 	// A second push inside the spacing waits the spacing, not the ten-minute back-off.
 	time.Sleep(300 * time.Millisecond)
 	result, _, err = s.RequestMember(context.Background(), member)
-	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || result.NotBefore.After(now.Add(zaiManualEvery)) {
+	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || result.NotBefore.After(now.Add(30*time.Second)) {
 		t.Fatalf("second push inside the spacing: %+v %v", result, err)
 	}
 }

@@ -30,7 +30,13 @@ type zaiConfigSourceKey struct{}
 // the same provider lock/gate as any other Z.ai source. No new provider alias.
 func RefreshConfiguredZai(ctx context.Context, cache string, source ZaiConfigSource, now time.Time) ZaiConfigResult {
 	ctx = context.WithValue(ctx, zaiConfigSourceKey{}, source)
-	collectZaiConfig(ctx, nil, cache, now)
+	if _, blocked := zaiConfigAdmission(ctx); blocked == "" && cache != "" {
+		unlock, ok := lockFile(filepath.Join(cache, "observed", "native.lock"), now, 2*nativeTimeout)
+		if ok {
+			defer unlock()
+			collectZaiConfig(ctx, nil, cache, now)
+		}
+	}
 	return ReadZaiConfigCache(ctx, cache, now)
 }
 
