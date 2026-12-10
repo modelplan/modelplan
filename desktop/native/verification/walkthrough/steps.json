@@ -1795,7 +1795,7 @@
         },
         {
           "op": "click",
-          "target": "label^:Alert"
+          "target": "label~: unread alerts"
         },
         {
           "op": "wait",
