@@ -18,7 +18,7 @@ const SYNTH = { login: "maintainer-a", id: 1000001 };
 const replayRaw = JSON.parse(replayText);
 const replay = JSON.parse(replayText.replaceAll('"login":"' + SYNTH.login + '"', '"login":' + JSON.stringify(ME.login)).replaceAll('"id":' + SYNTH.id + ',', '"id":' + ME.id + ','));
 // macrevb-1540-4: real identities that must never appear in a committed fixture or test data.
-const REAL_IDENTITIES = Object.freeze({ logins: ["guanbear"], ids: [11829005] });
+const REAL_IDENTITIES = Object.freeze({ logins: [TRUSTED.login], ids: [TRUSTED.id] });
 const CODEX = { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot" };
 const APP = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
 const A = "a".repeat(40), F = "f".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
