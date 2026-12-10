@@ -1616,6 +1616,10 @@ test("D648: in train-ok.yml only red and requeue hold actions: write; requeue ho
     ["requeue names a secret", text.replace("          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/train/requeue.mjs", "          GITHUB_TOKEN: ${{ secrets.TRAIN_REVERT_TOKEN }}\n        run: node scripts/train/requeue.mjs")],
     ["requeue runs something else", text.replace("run: node scripts/train/requeue.mjs", "run: node scripts/train/requeue.mjs --anything")],
     ["requeue without its switch", text.replace(" && vars.TRAIN_REQUEUE != 'off'", "")],
+    ["SOL-1628-1: publish gets write-all", text.replace("    environment: merge-gates\n    permissions:\n      contents: read\n      checks: write\n      actions: read\n", "    environment: merge-gates\n    permissions: write-all\n")],
+    ["SOL-1628-1: publish inherits workflow-level actions: write", text.replace("    permissions:\n      contents: read\n      checks: write\n      actions: read\n", "").replace("permissions:\n  contents: read\nconcurrency", "permissions:\n  contents: read\n  actions: write\nconcurrency")],
+    ["SOL-1628-1: revert inherits workflow-level write-all", text.replace("permissions:\n  contents: read\nconcurrency", "permissions: write-all\nconcurrency").replace("    permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n", "")],
+    ["SOL-1628-1: requeue switch only in a comment", text.replace(" && vars.TRAIN_REQUEUE != 'off'", "").replace("    runs-on: ubuntu-latest\n    timeout-minutes: 5\n", "    # vars.TRAIN_REQUEUE != 'off'\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n")],
     ["requeue in an environment", text.replace("  requeue:\n    needs: publish\n", "  requeue:\n    needs: publish\n    environment: merge-gates\n")],
   ];
   for (const [why, b] of bad) { assert.notEqual(b, text, why); assert.ok(trainOkProblems(b).length > 0, why); }

@@ -183,8 +183,21 @@ export function trainOkProblems(text) {
     const body = requeue.lines.join("\n");
     if (/secrets\.|^\s+environment:/m.test(body)) problems.push("the requeue job holds no secret and no environment");
     if (requeue.lines.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REQUEUE_RUN) problems.push("the requeue job only runs scripts/train/requeue.mjs");
-    if (!requeue.lines.some((l) => l.includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
   }
+  // SOL-1628-1: the same rules on the parsed document (inherited and shorthand permissions, the real job condition; a comment
+  // counts for nothing). Without PyYAML the text rules above and below still apply.
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) problems.push("train-ok.yml must parse: " + parsed.error);
+  else if (parsed.doc) {
+    for (const [name, job] of Object.entries(parsed.doc.jobs ?? {})) {
+      const perms = job?.permissions ?? parsed.doc.permissions;
+      // An unset permissions key at both levels is the repository default token, which may write Actions.
+      const actionsWrite = perms === undefined || perms === "write-all" || (perms && typeof perms === "object" && perms.actions === "write");
+      if (actionsWrite && !["red", "requeue"].includes(name)) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write (effective permissions of " + name + ")");
+    }
+    const cond = parsed.doc.jobs?.requeue?.if;
+    if (parsed.doc.jobs?.requeue && !(typeof cond === "string" && (topConjuncts(cond) ?? []).includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
+  } else if (requeue && !requeue.lines.some((l) => !/^\s*#/.test(l) && l.includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
   return problems;
 }
 
