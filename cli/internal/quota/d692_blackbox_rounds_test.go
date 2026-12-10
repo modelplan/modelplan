@@ -274,8 +274,8 @@ func TestD692_CodexDecodeErrorBodyShapeIsKept(t *testing.T) {
 	assertRingClean(t, cache, "Decode error", "user-SYNTHETIC-77")
 }
 
-// D692-7: a detected-key read fails after the last good window has reset.
-// Publication drops the reset window, and the logged card matches Read.
+// D692-7: a detected-key read fails transiently after the last good windows have reset. The refresh
+// drops the reset window, and the logged card matches the production projection (Read).
 func TestD692_RecordedCardMatchesTheProjectionAfterReset(t *testing.T) {
 	isolateHome(t)
 	p := nativePaths(t)
