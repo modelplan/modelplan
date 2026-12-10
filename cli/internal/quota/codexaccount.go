@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -291,7 +292,17 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 	if good != nil {
 		prior = displayReading{windows: good.Windows, lastGoodAt: good.ObservedAt}
 	}
-	switched := good != nil && good.SubscriptionRef != "" && attempt.SubscriptionRef != "" && good.SubscriptionRef != attempt.SubscriptionRef
+	bothBound := good != nil && good.SubscriptionRef != "" && attempt.SubscriptionRef != ""
+	sameAccount := bothBound && good.SubscriptionRef == attempt.SubscriptionRef
+	switched := bothBound && !sameAccount
+	freshWindows := attempt.Status == "ok" && slices.ContainsFunc(attempt.Windows, func(w Window) bool {
+		return displayWindowCurrent(w, now)
+	})
+	// A new reading may fill gaps from the previous one only when their
+	// account bindings agree. A failed or empty read has no new windows to mix.
+	if freshWindows && !sameAccount {
+		switched = true
+	}
 	reading := decideDisplay(prior, displayAttempt{
 		ok: attempt.Status == "ok", code: attempt.ErrorCode, observedAt: attempt.ObservedAt, windows: attempt.Windows,
 	}, now, displayBoundary{accountChanged: switched || !oldAllowed})

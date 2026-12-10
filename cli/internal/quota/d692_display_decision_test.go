@@ -3,6 +3,7 @@ package quota
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -203,5 +204,36 @@ func TestD692CodexFailedReadKeepsWindowMissingFromLocalFallback(t *testing.T) {
 	if len(report.Accounts) != 1 || !report.Accounts[0].retained || len(report.Accounts[0].Windows) != 2 ||
 		report.Accounts[0].Windows[1].Kind != "weekly" {
 		t.Fatalf("a log that lacks the weekly window displaced the retained account: %+v", report.Accounts)
+	}
+}
+
+func TestD692CodexIdentityOffDoesNotMergeWindowsAcrossAccounts(t *testing.T) {
+	home, server, bin, _ := codexOAuthFixture(t)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	cache := t.TempDir()
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(24*time.Hour)))
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	if previous := loadAccount(cache); previous == nil || len(previous.Windows) < 2 || previous.SubscriptionRef != "" {
+		t.Fatalf("fixture needs an unbound account with multiple windows: %+v", previous)
+	}
+
+	at := acctNow.Add(AccountEvery)
+	login := codexSignedIn(t, acctNow.Add(24*time.Hour))
+	tokens := login["tokens"].(map[string]any)
+	tokens["account_id"] = "second-synthetic-account"
+	tokens["id_token"] = codexTestJWT(t, map[string]any{"email": "another@example.test"})
+	writeCodexAuth(t, home, login)
+	server.mu.Lock()
+	server.body = []byte(fmt.Sprintf(`{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":15,"limit_window_seconds":18000,"reset_at":%d}}}`, at.Add(time.Hour).Unix()))
+	server.mu.Unlock()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, at); err != nil {
+		t.Fatal(err)
+	}
+	var report Report
+	applyAccount(&report, cache, at)
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 || report.Accounts[0].Windows[0].Kind != "five_hour" {
+		t.Fatalf("new unbound account inherited windows: %+v", report.Accounts)
 	}
 }
