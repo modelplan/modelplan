@@ -131,3 +131,28 @@ func TestD692ZaiMemberRefreshSkipsSchedulerBackoffWhenPlanIsDue(t *testing.T) {
 		t.Fatal("member refresh never reached the reader")
 	}
 }
+
+func TestD692ZaiMemberRefreshReplacesDeferredAutomaticJob(t *testing.T) {
+	now := time.Now().UTC()
+	ran := make(chan bool, 4)
+	s, backend, _ := zaiPlannerFixture(t, now, ran)
+	ref := "0123456789abcdef"
+	backend.view.Projection.Rows = []rows.Row{{ID: "zai", State: rows.StateFresh, Accounts: []rows.Account{{Route: rows.RouteAPIKeyAPI, SubscriptionRef: &ref}}}}
+	params := wire.RefreshRequestParams{Scopes: []string{consent.ScopeZaiAccountUsageAPIKey}}
+	if scheduled, _, err := s.request(context.Background(), params, true); err != nil || len(scheduled) != 1 ||
+		scheduled[0].DisabledReason == nil || *scheduled[0].DisabledReason != wire.RefreshCooldown {
+		t.Fatalf("automatic schedule = %+v, error %v", scheduled, err)
+	}
+	member := wire.RefreshMember{RowID: "zai", Route: rows.RouteAPIKeyAPI, SubscriptionRef: ref}
+	if result, _, err := s.RequestMember(context.Background(), member); err != nil || result.Outcome != wire.MemberRefreshStarted {
+		t.Fatalf("manual refresh behind a queued automatic read: %+v %v", result, err)
+	}
+	select {
+	case manual := <-ran:
+		if !manual {
+			t.Fatal("replacement read ran automatically")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement read never ran")
+	}
+}

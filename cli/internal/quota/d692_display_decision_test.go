@@ -148,3 +148,41 @@ func TestD692ColdStartPreservesUnreadableNativeSnapshot(t *testing.T) {
 		t.Fatalf("cold refresh replaced the unreadable snapshot: %s (%v)", got, err)
 	}
 }
+
+func TestD692CodexBalanceOnlyDoesNotRefreshTheWindowClock(t *testing.T) {
+	home, server, bin, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(24*time.Hour)))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	server.body = []byte(`{"plan_type":"pro","rate_limit":null,"credits":{"has_credits":true,"unlimited":false,"balance":"42"}}`)
+	server.mu.Unlock()
+	balanceAt := acctNow.Add(AccountEvery)
+	if err := RefreshCodexAccount(context.Background(), cache, bin, balanceAt); err != nil {
+		t.Fatal(err)
+	}
+	check := func(at time.Time) {
+		t.Helper()
+		var report Report
+		applyAccount(&report, cache, at)
+		if len(report.Accounts) != 1 {
+			t.Fatalf("at %s: accounts %+v", at, report.Accounts)
+		}
+		a := report.Accounts[0]
+		if len(a.Windows) == 0 || !a.ObservedAt.Equal(acctNow) || !a.retained || a.Credits == nil ||
+			a.Credits.Balance == nil || *a.Credits.Balance != 42 || !a.Credits.ObservedAt.Equal(balanceAt) {
+			t.Fatalf("at %s: windows and balance have different observation times: %+v", at, a)
+		}
+	}
+	check(balanceAt)
+	server.mu.Lock()
+	server.status = http.StatusServiceUnavailable
+	server.mu.Unlock()
+	failedAt := balanceAt.Add(accountRetryAfter)
+	if err := RefreshCodexAccount(context.Background(), cache, bin, failedAt); err == nil {
+		t.Fatal("the failed read reported success")
+	}
+	check(failedAt)
+}
