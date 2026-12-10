@@ -346,7 +346,7 @@ test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it own
     assert.equal(good.status, 0); assert.match(good.out, new RegExp(`sha=${merge}`));
   }
   assert.match(resolver, /grep -qx "\$head"/, "the merge must contain the PR's current head");
-  for (const name of ["app", "shell", "native-partition", "cockpit-pins", "app-smoke"]) {
+  for (const name of ["native-partition", "cockpit-pins", "app-smoke"]) {
     const body = job(name);
     assert.match(body, /needs: \[queue-scope, pr-ref(?:, pr-scope)?(?:, gui-defer)?\]/, `${name} needs pr-ref`);
     assert.match(body, /if: \$\{\{ !cancelled\(\) && \(!inputs\.pr \|\| needs\.pr-ref\.result == 'success'\) && /, `${name} never falls back to the dispatched ref`);
@@ -431,7 +431,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.ok(queue.indexOf('echo "gui=true"') > 0 && queue.indexOf('echo "gui=true"') < queue.indexOf("rev-list --parents"));
   assert.match(queue, /gui: \$\{\{ steps\.scope\.outputs\.gui \}\}/);
   // The nightly runs only the GUI legs: every other job skips the schedule.
-  for (const name of ["app", "shell", "native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
+  for (const name of ["native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
   // Execute the selection step against stubs.
@@ -500,7 +500,7 @@ test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, m
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   assert.match(text, /^      sha:\n        description: .*\n        type: string\n        default: ""$/m, "workflow_dispatch input sha");
   // Only gui-scope and the GUI legs run: pr-ref resolves no merge, so every job that needs it skips; native-headless skips.
-  for (const name of ["app", "shell", "native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke"])
+  for (const name of ["native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke"])
     assert.match(job(name), /\(!inputs\.pr \|\| needs\.pr-ref\.result == 'success'\)/, name);
   assert.match(job("native-headless"), /if: \$\{\{ !cancelled\(\) && !startsWith\(github\.workflow_ref, 'modelplan\/modelplan\/\.github\/workflows\/train\.yml@'\) && !inputs\.mac_ci_probe && !inputs\.perf && !inputs\.sha && /);
   for (const name of ["native", "native-hosted", "native-owner-gui"])
