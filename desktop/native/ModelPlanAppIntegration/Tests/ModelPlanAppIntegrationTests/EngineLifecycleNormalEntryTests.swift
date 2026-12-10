@@ -1112,7 +1112,8 @@ private actor LifecycleEngine: EngineClient {
             .first { $0.accessibilityIdentifier() == "dock.overflow" })
         XCTAssertEqual(node.accessibilityValue() as? String, "2")
         let lastTile = try XCTUnwrap(TEWidgetLayout(side: 56, count: 9).tiles.last)
-        XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: lastTile.midX, y: lastTile.midY)))
+        // The production pointer gate waits out the widget's arrival guard.
+        try await wait { view.performPointerPress(atLocal: CGPoint(x: lastTile.midX, y: lastTile.midY)) }
         XCTAssertEqual(entries(tray).compactMap { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
         for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
         XCTAssertEqual(opened, expected)
