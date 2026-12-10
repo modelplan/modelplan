@@ -87,6 +87,19 @@ func zaiRefreshScope(scope string) bool {
 	return scope == consent.ScopeZaiAccountUsageAPIKey || scope == consent.ScopeZaiAccountUsageSavedLogin
 }
 
+// zaiManualNext: while the last ZCode / Z.ai push is younger than zaiManualEvery, when the next one may go.
+func (s *RefreshScheduler) zaiManualNext(scope string, now time.Time) (time.Time, bool) {
+	if !zaiRefreshScope(scope) {
+		return time.Time{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.zaiManualAt.IsZero() || now.Sub(s.zaiManualAt) >= zaiManualEvery {
+		return time.Time{}, false
+	}
+	return s.zaiManualAt.Add(zaiManualEvery), true
+}
+
 // zaiManualDue: a refresh the user asked for may go through the cooldown of a ZCode / Z.ai read, at most
 // once per zaiManualEvery; automatic rounds keep the schedule. A true answer books the slot.
 func (s *RefreshScheduler) zaiManualDue(scope string, now time.Time) bool {

@@ -100,6 +100,9 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	}
 	if plan.At.After(now) && !manualDue {
 		at := plan.At
+		if next, spaced := s.zaiManualNext(scope, now); spaced {
+			at = next // the user's last ZCode / Z.ai push is under zaiManualEvery old: wait that out, not the cooldown
+		}
 		reason := wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
 		return deferredMember(reason, &at), stamp, nil
 	}
@@ -113,11 +116,16 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		}
 	}()
 	if until, busy := s.pending[key]; busy {
-		if until.After(now) {
+		// An automatic job still waiting for its deadline gives way to the user's ZCode / Z.ai refresh.
+		if job, queued := s.scheduled[key]; queued && zaiRefreshScope(scope) && manualDue && job.member == nil && job.at.After(now) && !s.credentialWait[key] {
+			delete(s.scheduled, key)
+			delete(s.pending, key)
+		} else if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil
+		} else {
+			return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 		}
-		return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 	}
 	if until := s.autoNext[key]; until.After(now) && !manualDue {
 		at := until.UTC()

@@ -195,9 +195,9 @@ func rememberNative(cache string, s *nativeSnap) {
 // (a transient error, a half-seen file) must not read as "nothing was cached", or the round would publish a
 // snapshot that forgot every provider's last good reading. It retries once, then falls back to the
 // snapshot this process remembers if the file is unchanged since.
-func loadNativeKept(cache string) *nativeSnap {
+func loadNativeKept(cache string) (*nativeSnap, error) {
 	if cache == "" {
-		return nil
+		return nil, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		b, status := readBounded(nativePath(cache), 256<<10)
@@ -206,11 +206,11 @@ func loadNativeKept(cache string) *nativeSnap {
 			var s nativeSnap
 			if json.Unmarshal(b, &s) == nil && s.SchemaVersion == 1 {
 				rememberNative(cache, &s)
-				return &s
+				return &s, nil
 			}
 		case "unreadable":
 		default:
-			return nil // missing, unsafe or too large: there is nothing to keep
+			return nil, nil // missing, unsafe or too large: there is nothing to keep
 		}
 		if attempt == 0 {
 			time.Sleep(20 * time.Millisecond)
@@ -219,10 +219,16 @@ func loadNativeKept(cache string) *nativeSnap {
 	if m, ok := nativeMemory.Load(cache); ok {
 		if info, err := os.Lstat(nativePath(cache)); err == nil && info.Mode().IsRegular() &&
 			info.Size() == m.(nativeMemo).size && info.ModTime().Equal(m.(nativeMemo).mod) {
-			return m.(nativeMemo).snap
+			return m.(nativeMemo).snap, nil
 		}
 	}
-	return nil
+	if _, status := readBounded(nativePath(cache), 256<<10); status == "unreadable" {
+		// An existing snapshot that cannot be read right now (b12-owner-1, audit MP-08): a cold engine
+		// has no memory of it, and replacing it would erase every provider's last good reading. The
+		// round waits; a corrupt file (parsed badly) is the one case that is rewritten.
+		return nil, fmt.Errorf("native snapshot unreadable, refresh deferred: %w", consent.ErrReaderBusy)
+	}
+	return nil, nil
 }
 
 // NativeDue: a native provider runs and its cached reading is missing or old enough.
@@ -405,7 +411,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	generations := manualKeyGenerations(p.Cache)
 	previous := map[string]codexbarEntry{}
-	old := loadNativeKept(p.Cache)
+	old, keptErr := loadNativeKept(p.Cache)
+	if keptErr != nil {
+		unlockSnapshot()
+		return keptErr
+	}
 	if old != nil {
 		for _, entry := range old.Providers {
 			previous[entry.Provider] = entry
