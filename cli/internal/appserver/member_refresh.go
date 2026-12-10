@@ -95,8 +95,10 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if scope == consent.ScopeCodexRuntimeUsage {
 		_, manualDue = quota.CodexManualNext(paths.Cache, now)
 	}
-	if plan.At.After(now) && s.zaiManualDue(scope, now) {
-		manualDue = true // b12-owner-1: ZCode / Z.ai, at most once per zaiManualEvery
+	if s.zaiManualDue(scope, now) {
+		// b12-owner-1: ZCode / Z.ai, at most once per zaiManualEvery. This holds whether the planner is
+		// still cooling down or already due: the scheduler's failure back-off (autoNext) never holds the user.
+		manualDue = true
 	}
 	if plan.At.After(now) && !manualDue {
 		at := plan.At
@@ -129,6 +131,9 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	}
 	if until := s.autoNext[key]; until.After(now) && !manualDue {
 		at := until.UTC()
+		if zaiRefreshScope(scope) && !s.zaiManualAt.IsZero() && now.Sub(s.zaiManualAt) < zaiManualEvery {
+			at = s.zaiManualAt.Add(zaiManualEvery).UTC() // s.mu is held: a ZCode / Z.ai push inside the spacing waits the spacing, not the automatic back-off
+		}
 		reason := s.autoReason[key]
 		if reason == "" {
 			reason = wire.MemberRefreshBudget
