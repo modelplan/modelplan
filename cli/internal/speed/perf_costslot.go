@@ -19,11 +19,15 @@ const slotSeconds = 30 * 60
 
 // CostSlot is the classified tokens of the requests of one row that ended in one half hour.
 type CostSlot struct {
-	At         int64 `json:"at"` // unix seconds of the slot's start
-	Input      int64 `json:"in"`
-	CacheRead  int64 `json:"cr"`
-	CacheWrite int64 `json:"cw"`
-	Output     int64 `json:"out"` // output including reasoning, as the row counts it
+	At int64 `json:"at"` // unix seconds of the slot's start
+	// Hour: the local hour (as the hourly rows name it) the requests ended in. A slot is UTC and the hour local, so in a
+	// zone whose offset is not whole hours one slot can end in two hours; they are kept apart so the hourly view subtracts
+	// each request from the hour the hourly row put it in (MP-06). Empty on a slot saved before it was kept.
+	Hour       string `json:"hr,omitempty"`
+	Input      int64  `json:"in"`
+	CacheRead  int64  `json:"cr"`
+	CacheWrite int64  `json:"cw"`
+	Output     int64  `json:"out"` // output including reasoning, as the row counts it
 }
 
 func (s CostSlot) buckets() tokenacct.Buckets {
@@ -40,7 +44,7 @@ func slotOf(q request) (CostSlot, bool) {
 		return CostSlot{}, false
 	}
 	at := q.end.Unix() / slotSeconds * slotSeconds
-	return CostSlot{At: at, Input: *q.InputTokens, CacheRead: *q.CacheReadTokens, CacheWrite: *q.CacheWriteTokens, Output: max(q.out, 0)}, true
+	return CostSlot{At: at, Hour: localHour(q.end), Input: *q.InputTokens, CacheRead: *q.CacheReadTokens, CacheWrite: *q.CacheWriteTokens, Output: max(q.out, 0)}, true
 }
 
 func (r *PerfRow) addSlot(q request) {
@@ -50,7 +54,7 @@ func (r *PerfRow) addSlot(q request) {
 	}
 	for i := range r.Slots {
 		x := &r.Slots[i]
-		if x.At == s.At {
+		if x.At == s.At && x.Hour == s.Hour {
 			x.Input, x.CacheRead, x.CacheWrite, x.Output = sat(x.Input, s.Input), sat(x.CacheRead, s.CacheRead), sat(x.CacheWrite, s.CacheWrite), sat(x.Output, s.Output)
 			return
 		}
@@ -67,7 +71,7 @@ func (r *PerfRow) subSlot(q request) {
 	}
 	for i := range r.Slots {
 		x := &r.Slots[i]
-		if x.At != s.At || x.Input < s.Input || x.CacheRead < s.CacheRead || x.CacheWrite < s.CacheWrite || x.Output < s.Output {
+		if x.At != s.At || x.Hour != s.Hour || x.Input < s.Input || x.CacheRead < s.CacheRead || x.CacheWrite < s.CacheWrite || x.Output < s.Output {
 			continue
 		}
 		x.Input, x.CacheRead, x.CacheWrite, x.Output = x.Input-s.Input, x.CacheRead-s.CacheRead, x.CacheWrite-s.CacheWrite, x.Output-s.Output
@@ -102,3 +106,11 @@ func without(b, s tokenacct.Buckets) (tokenacct.Buckets, bool) {
 
 // slotTime is the instant a slot is priced at: its start. The published windows are whole half hours.
 func slotTime(s CostSlot) time.Time { return time.Unix(s.At, 0).UTC() }
+
+// slotHourName is the local hour a slot's requests are charged to in the hourly view.
+func slotHourName(s CostSlot) string {
+	if s.Hour != "" {
+		return s.Hour
+	}
+	return localHour(slotTime(s))
+}

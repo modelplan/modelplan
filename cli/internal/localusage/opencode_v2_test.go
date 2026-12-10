@@ -22,6 +22,7 @@ func openCodeFixture(t *testing.T) (string, *sql.DB, HistoryAccess, string) {
 	t.Helper()
 	a := historyTestAccess(t)
 	a.CaptureAllowed = func(*consent.CaptureStamp) bool { return true }
+	a.ClaudeAdmitted = true // the Claude history counts a linked request; TestOpenCodeV2LinkedRowStaysWhileClaudeIsDenied clears it
 	t.Setenv("MODELPLAN_READERS", "")
 	t.Setenv("MODELPLAN_HISTORY", "")
 	t.Setenv("OPENCODE_DB", "")
@@ -646,5 +647,23 @@ func TestOpenCodeV2LinkArrivesAfterCursorPassedMessage(t *testing.T) {
 	// Idempotent, and a third refresh with nothing new keeps it out.
 	if r = RefreshOpenCodeV2(context.Background(), path, cache, a, testNow.Add(10*time.Minute)); openCodeInput(r) != 1000 {
 		t.Fatalf("third refresh: %+v", r)
+	}
+}
+
+// MP-03. Invariant: a linked claude-agent request leaves the OpenCode view only while the Claude usage that holds it is in
+// the admitted view; with the Claude history denied the OpenCode read the user allowed keeps it.
+func TestOpenCodeV2LinkedRowStaysWhileClaudeIsDenied(t *testing.T) {
+	path, db, a, cache := openCodeFixture(t)
+	a.ClaudeAdmitted = false
+	const s = "session-sensitive-canary"
+	openCodeInsert(t, db, "inline", s, "assistant", openCodeAgentJSON("claude-agent", 100, `[{"type":"text","native":{"sessionID":"claude-a"}}]`), 1)
+	openCodeInsert(t, db, "plain", s, "assistant", openCodeAgentJSON("openai", 1000, `[]`), 2)
+	r := RefreshOpenCodeV2(context.Background(), path, cache, a, testNow)
+	if r.Availability != "ok" || openCodeInput(r) != 1100 {
+		t.Fatalf("with Claude denied the linked request stays in the OpenCode view: %+v", r)
+	}
+	a.ClaudeAdmitted = true
+	if r = ReadOpenCodeV2Cache(cache, a, testNow); openCodeInput(r) != 1000 {
+		t.Fatalf("once Claude is admitted it is counted there: %+v", r)
 	}
 }

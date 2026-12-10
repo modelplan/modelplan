@@ -56,3 +56,32 @@ func TestCostsSlotsAndRestPriceOnceEach(t *testing.T) {
 		t.Fatalf("usd %v priced %d unpriced %d", usd, priced, unpriced)
 	}
 }
+
+type opusStub struct{ timedStub }
+
+func (opusStub) TimeSensitive(_, model string) bool { return model == "opus" }
+
+// MP-06. Invariant: a request is charged to one hour of the hourly view. In a zone whose offset is not whole hours a UTC
+// half-hour slot can end in a different local hour than the request did, so the slot carries the local hour of its requests.
+func TestHourlyCostChargesARequestToOneHourInAFractionalOffsetZone(t *testing.T) {
+	old := time.Local
+	time.Local = time.FixedZone("NPT", 5*3600+45*60)
+	t.Cleanup(func() { time.Local = old })
+	claudeHistory(t, true)
+	f := newLinkFixture(t)
+	// Ends 09:20 UTC = 15:05 local; its UTC slot starts 09:00 UTC = 14:45 local, an hour earlier.
+	f.msg("m1", "deepseek", `[]`, t0.Add(20*time.Minute-2*time.Second), 10)
+	f.observe(t, 40*time.Minute)
+	v := view(t, f.cache, t0.Add(40*time.Minute))
+	var tokens int64
+	hours := map[string]bool{}
+	for _, r := range v.Costs(opusStub{}) {
+		if r.HourOnly {
+			tokens += r.PricedTokens + r.UnpricedTokens
+			hours[r.Hour] = true
+		}
+	}
+	if tokens != 1010 || len(hours) != 1 {
+		t.Fatalf("hourly tokens %d over hours %v, want 1010 in one hour", tokens, hours)
+	}
+}

@@ -141,7 +141,7 @@ func openCodeView(s openCodeState, a HistoryAccess, now time.Time) OpenCodeV2Res
 			sessions[e.SessionRef] = OpenCodeV2Session{e.SessionRef, e.Model, e.At}
 			orders[e.SessionRef] = e.Order
 		}
-		if e.Linked || !e.HistoryCounts.known() {
+		if (e.Linked && a.ClaudeAdmitted) || !e.HistoryCounts.known() {
 			continue
 		}
 		day := e.At.UTC().Format("2006-01-02")

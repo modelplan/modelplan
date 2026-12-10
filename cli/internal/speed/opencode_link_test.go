@@ -13,6 +13,7 @@ import (
 // the cockpit's usage totals count it once, whenever the link is written.
 func TestOpenCodeLinkedClaudeAgentRowIsNotCounted(t *testing.T) {
 	utc(t)
+	claudeHistory(t, true)
 	cache, home := t.TempDir(), t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	seedPerf(t, cache, t0.Add(-time.Minute))
@@ -52,6 +53,7 @@ func TestOpenCodeLinkedClaudeAgentRowIsNotCounted(t *testing.T) {
 // to (day row, hour, session), once, and a later scan does not count it again.
 func TestOpenCodeLateLinkRemovesCountedRequest(t *testing.T) {
 	utc(t)
+	claudeHistory(t, true)
 	cache, home := t.TempDir(), t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	seedPerf(t, cache, t0.Add(-time.Minute))

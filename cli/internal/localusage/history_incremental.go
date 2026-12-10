@@ -24,11 +24,14 @@ import (
 // existing installation key; ProfileRef is an opaque keyed reference. Neither
 // credentials nor raw identities are needed. No access is granted by detection.
 type HistoryAccess struct {
-	Admission           *consent.CaptureStamp
-	CaptureAllowed      func(*consent.CaptureStamp) bool
-	StillValid          func() bool
-	Publish             func(func() error) error
-	Allowed, Denied     bool
+	Admission       *consent.CaptureStamp
+	CaptureAllowed  func(*consent.CaptureStamp) bool
+	StillValid      func() bool
+	Publish         func(func() error) error
+	Allowed, Denied bool
+	// ClaudeAdmitted: the Claude Code local history is admitted, so a claude-agent OpenCode request linked to a Claude
+	// session is counted there and the OpenCode view leaves it out. Without it that request is the OpenCode view's own.
+	ClaudeAdmitted      bool
 	Privacy, ProfileRef string
 	Key                 []byte
 	kimiProfiles        []kimiHistoryProfile
