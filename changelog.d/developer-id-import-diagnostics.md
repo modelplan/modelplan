@@ -1,0 +1,1 @@
+The Developer ID keychain stage now names the failing security subcommand, shows its redacted error text and reports safe facts about the P12 (non-empty, PKCS#12 parse result, unsupported encryption with a re-export hint, identity count) so a failed signing import can be diagnosed without exposing any secret.
