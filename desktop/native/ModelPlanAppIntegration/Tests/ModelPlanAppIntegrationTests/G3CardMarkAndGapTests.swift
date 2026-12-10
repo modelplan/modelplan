@@ -6,6 +6,7 @@ import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -281,6 +282,60 @@ private struct G3WaitTimedOut: Error {}
         }
         try report.joined(separator: "\n").write(to: out.appendingPathComponent("gap.txt"), atomically: true, encoding: .utf8)
         print(report.joined(separator: "\n"))
+    }
+
+    func testTEHoverCardUsesTheSharedPlacementOnThePulsePanel() async throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("te-card-placement-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
+        _ = try await store.update { p in
+            p.skin = .teSilver; p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = .medium
+            for _ in 0..<16 { p.onboarding.next() }
+        }
+        let snapshot = try rows([("codex", "openai"), ("claude-code", "claude"), ("zcode", "zhipu")])
+        let clock = G350Clock()
+        var pointer = CGPoint(x: 600, y: 450)
+        let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                     visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true,
+            bundleURL: profile.appendingPathComponent("Synthetic.app"),
+            dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: screen.id, pointer: pointer) },
+            deadlineNow: { clock.wall }, deadlineElapsed: { clock.elapsed },
+            makeClient: { _, target in G350Engine(store: target, rows: snapshot) },
+            makeSettingsSurface: { _ in G350NoWindowSurface() },
+            isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
+        app.makeFirstRunSurface = { _ in G350NoWindowSurface() }
+        app.makeFirstRunSurfaceWithConsent = { _, _ in G350NoWindowSurface() }
+        let dock = app.composition.dock, view = dock.dockView
+        addTeardownBlock { @MainActor in await app.stopLifecycle(); dock.close() }
+        await app.prepare()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        app.allowDockPresentation()
+        try await g3Wait("three TE tiles on the native panel", seconds: 10) {
+            !app.lifecyclePaused && view.window?.isVisible == true && view.bounds.width == 56 &&
+                view.interactionTargets(edge: .right).count == 3
+        }
+
+        let window = try XCTUnwrap(view.window as? PulseDockPanel)
+        let id = view.interactionTargets(edge: .right)[1].id
+        let local = try XCTUnwrap(view.cardRingAnchor(id))
+        let anchor = window.convertToScreen(view.convert(local, to: nil))
+        let hull = view.registeredHullBounds.map { window.convertToScreen(view.convert($0, to: nil)) }
+        pointer = CGPoint(x: anchor.midX, y: anchor.midY)
+        try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
+        clock.elapsed += 0.6; clock.wall.addTimeInterval(0.6)
+        try await g3Wait("the TE tile's hover card") {
+            dock.interactionControllerForChecks?.refresh()
+            return dock.cardPlateForChecks != nil
+        }
+
+        let plate = try XCTUnwrap(dock.cardPlateForChecks)
+        let expected = try XCTUnwrap(HostCardPlacement.place(ring: anchor, hull: hull, unit: SettingsSize.medium.nozzleDiameter / 52,
+            size: plate.size, available: screen.visibleFrame, edge: .right))
+        XCTAssertEqual(plate.minX, expected.minX, accuracy: 1)
+        XCTAssertEqual(plate.minY, expected.minY, accuracy: 1)
     }
 
     /// G3-73 (owner, build 14b): pointing at a percentage magnifies the unit, but moving on to the
