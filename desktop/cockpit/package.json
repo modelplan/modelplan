@@ -10,7 +10,8 @@
     "build": "node build.mjs",
     "build:official": "node build.mjs --official",
     "test": "node generate-wire.mjs --check && node sync-livery.mjs --check && tsc && node --test ../tests/cockpit/unit/*.test.mjs",
-    "test:webkit": "node build.mjs --official && playwright test --config ../tests/cockpit/playwright.config.mjs"
+    "test:webkit": "node build.mjs --official && playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour",
+    "test:rocket": "node build.mjs --official && playwright test --config ../tests/cockpit/playwright.config.mjs --project=rocket"
   },
   "devDependencies": {
     "@playwright/test": "1.55.0",
