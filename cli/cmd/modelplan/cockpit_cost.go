@@ -42,10 +42,11 @@ func (p *publicationPricer) id(source, model string) string {
 
 func (p *publicationPricer) price(source, model string) (string, *digest.Price) {
 	id := p.id(source, model)
-	if id == "unknown" {
+	m := p.pub.Model(id)
+	if id == "unknown" || m == nil || source == "zcode" && (m.DeveloperID == "zhipuai" || len(m.PricesByProvider) != 0) {
 		return id, nil
 	}
-	return id, p.pub.Price(id)
+	return id, m.Price
 }
 
 func (p *publicationPricer) used(price *digest.Price) {
@@ -117,6 +118,18 @@ func (p *publicationPricer) TimeSensitive(source, model string) bool {
 
 func (p *publicationPricer) Aggregate(source, model string, b tokenacct.Buckets) (float64, bool, bool) {
 	_, price := p.price(source, model)
+	return p.aggregate(price, b)
+}
+
+func (p *publicationPricer) AggregateForProvider(source, model, provider string, b tokenacct.Buckets) (float64, bool, bool) {
+	m := p.pub.Model(p.id(source, model))
+	if m == nil || source != "zcode" || (provider != "zai" && provider != "zhipuai") {
+		return 0, false, false
+	}
+	return p.aggregate(m.PricesByProvider[provider], b)
+}
+
+func (p *publicationPricer) aggregate(price *digest.Price, b tokenacct.Buckets) (float64, bool, bool) {
 	usd, ok, approximate := cost.Aggregate(price, b)
 	if ok {
 		p.used(price)
@@ -126,7 +139,7 @@ func (p *publicationPricer) Aggregate(source, model string, b tokenacct.Buckets)
 
 func publishesPrices(models []digest.Model) bool {
 	for _, m := range models {
-		if m.Price != nil {
+		if m.Price != nil || len(m.PricesByProvider) != 0 {
 			return true
 		}
 	}
