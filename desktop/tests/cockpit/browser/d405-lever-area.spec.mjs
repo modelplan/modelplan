@@ -54,7 +54,7 @@ const channels=page=>page.locator('.fd-ch:not(.empty)');
 for(const [tier,height] of [['tall',890]]){
  test(`D405 the big screen takes about 61.8% of the deck (${tier})`,async({page})=>{
   await openThrottles(page,{tier,height});
-  const deck=await rect(page.locator('.ck-deck')),mfd=await rect(page.locator('.dk-mfd')),fad=await rect(page.locator('.dk-fad'));
+  const deck=await rect(page.locator('.ck-deck')),mfd=await rect(page.locator('[data-role=screen]')),fad=await rect(page.locator('.dk-fad'));
   expect(mfd.w/deck.w,'big screen share of the deck').toBeGreaterThan(.605);
   expect(mfd.w/deck.w,'big screen share of the deck').toBeLessThan(.63);
   // The lever area is exactly three channels and two 12 px gaps: no scale column beside the levers.
@@ -135,12 +135,12 @@ test('D405 the card token count is clearly larger and brighter than the card\'s 
 
 test('D405/D376 the subscription columns reach the bottom of the upper panel; no update row under them',async({page})=>{
  await openThrottles(page);
- const eng=await rect(page.locator('.ck-eng'));
- const cols=await page.locator('.ck-eng .ec').evaluateAll(list=>list.map(e=>e.getBoundingClientRect().bottom));
+ const eng=await rect(page.locator('[data-role=quota-panel]'));
+ const cols=await page.locator('[data-role=quota-panel] .ec').evaluateAll(list=>list.map(e=>e.getBoundingClientRect().bottom));
  expect(cols.length).toBeGreaterThan(0);
  for(const b of cols)expect(eng.b-b,'column bottom vs panel bottom').toBeLessThanOrEqual(8);
- await expect(page.locator('.ck-eng')).not.toContainText(/Updated|Refresh|更新|刷新/);
- await expect(page.locator('.ck-eng .eng-upd, .ck-eng .eng-foot')).toHaveCount(0);
+ await expect(page.locator('[data-role=quota-panel]')).not.toContainText(/Updated|Refresh|更新|刷新/);
+ await expect(page.locator('[data-role=quota-panel] .eng-upd, [data-role=quota-panel] .eng-foot')).toHaveCount(0);
 });
 
 // The c-plans-pages local-history profile: Sol 900 output tokens (≈$12), Terra 100 (≈$3), the others unused.
@@ -407,7 +407,7 @@ for(const [tier,height,len] of [['tall',890,.7353]])
 test('D485 / D667 lamp row = tab row, cards start at the big screen top, the cards take the freed height above an unchanged lever tier',async({page})=>{
  await openThrottles(page);
  const tab=await rect(page.locator('.mfd-pk')),lamps=await rect(channels(page).nth(0).locator('.fd-leds')),screen=await rect(page.locator('.mfd-screen'));
- const mfd=await rect(page.locator('.dk-mfd')),fad=await rect(page.locator('.dk-fad'));
+ const mfd=await rect(page.locator('[data-role=screen]')),fad=await rect(page.locator('.dk-fad'));
  const divider=await page.locator('.dk-fad').evaluate(e=>e.getBoundingClientRect().top+parseFloat(getComputedStyle(e,'::after').top));
  expect(Math.abs(lamps.t-tab.t),'lamp row top = tab row top').toBeLessThanOrEqual(.5);
  expect(Math.abs(lamps.h-tab.h),'lamp row height = tab row height').toBeLessThanOrEqual(.5);
@@ -427,7 +427,7 @@ test('D485 / D667 lamp row = tab row, cards start at the big screen top, the car
 for(const [tier,height] of [['tall',890]])
  test(`D434 / D667 the big screen sits in its own frame behind a 3.5 px gutter, aligned with the lever column (${tier})`,async({page})=>{
   await openThrottles(page,{tier,height,paged:true});
-  const fad=await rect(page.locator('.dk-fad')),mfd=await rect(page.locator('.dk-mfd'));
+  const fad=await rect(page.locator('.dk-fad')),mfd=await rect(page.locator('[data-role=screen]'));
   const frame=await page.locator('.ck-deck').evaluate(d=>{const a=getComputedStyle(d,'::after');return {content:a.content,bg:a.backgroundColor,inset:[a.top,a.right,a.bottom,a.left].map(parseFloat),radius:parseFloat(a.borderTopLeftRadius)};});
   expect(frame.content).toBe('""');
   expect(frame.bg,'a lighter graphite frame, not the console').not.toBe('rgba(0, 0, 0, 0)');

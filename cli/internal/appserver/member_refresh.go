@@ -108,12 +108,14 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil
+		} else {
+			return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 		}
-		return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 	}
 	manualBackoff := plan.ManualAt != nil && (plan.ManualAt.Before(plan.At) || s.autoReason[key] == wire.MemberRefreshBackoff)
 	if until := s.autoNext[key]; until.After(now) && !manualBackoff {
 		at := until.UTC()
+
 		reason := s.autoReason[key]
 		if reason == "" {
 			reason = wire.MemberRefreshBudget

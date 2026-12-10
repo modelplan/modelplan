@@ -19,7 +19,7 @@ test('a recorded calendar day replays after midnight using its recorded clock an
   expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
   expect(await receive(send('plugins',{plugins:fixture.plugins}))).toBe(true);
   expect(await receive(send('display',{data:fixture.data}))).toBe(true);
-  const key=page.locator('.mfd-pk .pk[data-mfd="page:calendar"]');
+  const key=page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]');
   const tab=await key.evaluate(el=>({selector:'.mfd-pk .pk',index:[...document.querySelectorAll('.mfd-pk .pk')].indexOf(el),label:el.getAttribute('aria-label')||el.textContent.trim(),key:el.getAttribute('data-mfd'),choice:null,option:el.closest('[data-opt]')?.getAttribute('data-opt')}));
   await key.click();await expect(page.locator('.cal-page .cal-wk7')).toHaveCount(1);return tab;
  };

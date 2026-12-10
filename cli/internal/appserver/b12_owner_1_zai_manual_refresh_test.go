@@ -3,6 +3,9 @@ package appserver
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,17 +23,17 @@ import (
 
 func zaiPlannerFixture(t *testing.T, now time.Time, ran chan bool) (*RefreshScheduler, *memoryBackend, func(consent.Admission) quota.Paths) {
 	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
-	var attempted atomic.Bool
+	var tried atomic.Bool
 	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now },
 		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
 			manual := now
-			if attempted.Load() {
+			if tried.Load() {
 				manual = now.Add(30 * time.Second)
 			}
 			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(30 * time.Minute), ManualAt: &manual}, nil
 		},
 		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
-			attempted.Store(true)
+			tried.Store(true)
 			ran <- quota.IsManualRefresh(ctx)
 			return nil
 		}})
@@ -97,62 +100,139 @@ func TestZaiMemberRefreshGoesThroughTheCooldown(t *testing.T) {
 	}
 }
 
-// A scheduler backoff later than the persisted plan cannot hold an explicit read.
-func TestD692ZaiMemberRefreshSkipsSchedulerBackoffWhenPlanIsDue(t *testing.T) {
-	now := time.Now().UTC()
-	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
-	ref := "0123456789abcdef"
-	backend.view.Projection.Rows = []rows.Row{{ID: "zai", State: rows.StateFresh, Accounts: []rows.Account{{Route: rows.RouteAPIKeyAPI, SubscriptionRef: &ref}}}}
-	ran := make(chan bool, 1)
-	s := NewRefreshScheduler(context.Background(), RefreshConfig{
-		Backend: backend, Paths: paths, Now: func() time.Time { return now },
-		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
-			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now, ManualAt: &now}, nil
-		},
-		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
-			ran <- quota.IsManualRefresh(ctx)
-			return nil
-		},
-	})
-	t.Cleanup(s.Close)
-	s.mu.Lock()
-	s.autoNext["zai"], s.autoReason["zai"] = now.Add(10*time.Minute), wire.MemberRefreshBackoff
-	s.mu.Unlock()
-	member := wire.RefreshMember{RowID: "zai", Route: rows.RouteAPIKeyAPI, SubscriptionRef: ref}
-	if result, _, err := s.RequestMember(context.Background(), member); err != nil || result.Outcome != wire.MemberRefreshStarted {
-		t.Fatalf("member refresh: %+v %v", result, err)
+// Audit 2026-12-10 MP-01. Invariant: the deadline the engine publishes for a ZCode / Z.ai member is when the
+// desktop action may be sent, so the Dock and cockpit do not hold a user's click behind the planner cooldown.
+func TestZaiMemberDeadlineDoesNotHoldTheDesktopAction(t *testing.T) {
+	_, paths, cache := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
+	if err := quota.SetManualKey(cache, "zai", "0123456789abcdef0123456789abcdef.abcdefghijklmnop", "global"); err != nil {
+		t.Fatal(err)
 	}
-	select {
-	case manual := <-ran:
-		if !manual {
-			t.Fatal("member refresh ran without the manual mark")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("member refresh never reached the reader")
+	admission := consent.Capture()
+	ref := "0123456789abcdef"
+	path := filepath.Join(cache, "observed", "reader-attempts", "zai.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failedAt := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	next := failedAt.Add(30 * time.Minute).Format(time.RFC3339)
+	native := filepath.Join(cache, "observed", "native.json")
+	if err := os.WriteFile(native, []byte(`{"schemaVersion":1,"providers":[{"provider":"zai","status":"error","errorCode":"http_5xx","observedAt":"`+failedAt.Format(time.RFC3339)+`"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"nextAttemptAt":"`+next+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projection := rows.Projection{Rows: []rows.Row{{ID: "zai", State: rows.StateFresh, Accounts: []rows.Account{{Route: rows.RouteAPIKeyAPI, SubscriptionRef: &ref}}}}}
+	backend := &SharedBackend{}
+	backend.populateRefreshDeadlines(&projection, paths(admission), admission, []string{consent.ScopeZaiAccountUsageAPIKey}, time.Now())
+	account := projection.Rows[0].Accounts[0]
+	if account.RefreshNotBefore == nil || *account.RefreshNotBefore == nil || !(**account.RefreshNotBefore).Equal(failedAt.Add(30*time.Second)) {
+		t.Fatalf("the published deadline holds the desktop action behind the cooldown: %+v", account.RefreshNotBefore)
 	}
 }
 
-func TestD692ZaiMemberRefreshReplacesDeferredAutomaticJob(t *testing.T) {
-	now := time.Now().UTC()
+// MP-01, scheduler side. A queued automatic job for the scope gives way to the user's member refresh, and a
+// second push inside the spacing is told to wait the spacing, not the cooldown.
+func TestZaiMemberRefreshPassesAQueuedAutomaticJobAndSpacesTheNextPush(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
 	ran := make(chan bool, 4)
 	s, backend, _ := zaiPlannerFixture(t, now, ran)
 	ref := "0123456789abcdef"
 	backend.view.Projection.Rows = []rows.Row{{ID: "zai", State: rows.StateFresh, Accounts: []rows.Account{{Route: rows.RouteAPIKeyAPI, SubscriptionRef: &ref}}}}
-	params := wire.RefreshRequestParams{Scopes: []string{consent.ScopeZaiAccountUsageAPIKey}}
-	if scheduled, _, err := s.request(context.Background(), params, true); err != nil || len(scheduled) != 1 ||
-		scheduled[0].DisabledReason == nil || *scheduled[0].DisabledReason != wire.RefreshCooldown {
-		t.Fatalf("automatic schedule = %+v, error %v", scheduled, err)
-	}
 	member := wire.RefreshMember{RowID: "zai", Route: rows.RouteAPIKeyAPI, SubscriptionRef: ref}
-	if result, _, err := s.RequestMember(context.Background(), member); err != nil || result.Outcome != wire.MemberRefreshStarted {
-		t.Fatalf("manual refresh behind a queued automatic read: %+v %v", result, err)
+	// The automatic pass queued the read for its deadline.
+	if _, _, err := s.request(context.Background(), wire.RefreshRequestParams{Scopes: []string{consent.ScopeZaiAccountUsageAPIKey}}, true); err != nil {
+		t.Fatal(err)
+	}
+	result, _, err := s.RequestMember(context.Background(), member)
+	if err != nil || result.Outcome != wire.MemberRefreshStarted {
+		t.Fatalf("member refresh behind a queued automatic job: %+v %v", result, err)
+	}
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the member refresh did not run")
+	}
+	time.Sleep(300 * time.Millisecond)
+	result, _, err = s.RequestMember(context.Background(), member)
+	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || result.NotBefore.After(now.Add(30*time.Second)) {
+		t.Fatalf("second push inside the spacing: %+v %v", result, err)
+	}
+}
+
+// Review macrev2-1677-1. Invariant: a user's member refresh of ZCode / Z.ai is never held by the
+// scheduler's automatic back-off; only the 30 s spacing and the consent / generation checks apply.
+// Trigger: an automatic read failed (ten-minute autoNext) while the planner is already due again.
+func TestZaiMemberRefreshAfterAFailedAutomaticReadIsNotHeldByTheBackoff(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	ran := make(chan bool, 4)
+	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
+	var reads atomic.Int32
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now },
+		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
+			manual := now
+			if reads.Load() > 1 {
+				manual = now.Add(30 * time.Second)
+			}
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(-time.Minute), ManualAt: &manual}, nil
+		},
+		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
+			n := reads.Add(1)
+			ran <- quota.IsManualRefresh(ctx)
+			if n == 1 {
+				return errors.New("transport")
+			}
+			return nil
+		}})
+	t.Cleanup(s.Close)
+	ref := "0123456789abcdef"
+	backend.view.Projection.Rows = []rows.Row{{ID: "zai", State: rows.StateFresh, Accounts: []rows.Account{{Route: rows.RouteAPIKeyAPI, SubscriptionRef: &ref}}}}
+	member := wire.RefreshMember{RowID: "zai", Route: rows.RouteAPIKeyAPI, SubscriptionRef: ref}
+
+	// The automatic read fails and the scheduler keeps its failure back-off.
+	if _, _, err := s.request(context.Background(), wire.RefreshRequestParams{Scopes: []string{consent.ScopeZaiAccountUsageAPIKey}}, true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case manual := <-ran:
+		if manual {
+			t.Fatal("the automatic read carried the manual mark")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the automatic read did not run")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		held := s.autoNext["zai"].After(now)
+		_, busy := s.pending["zai"]
+		s.mu.Unlock()
+		if held && !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the failed automatic read left no back-off")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	result, _, err := s.RequestMember(context.Background(), member)
+	if err != nil || result.Outcome != wire.MemberRefreshStarted {
+		t.Fatalf("member refresh held by the automatic back-off: %+v %v", result, err)
 	}
 	select {
 	case manual := <-ran:
 		if !manual {
-			t.Fatal("replacement read ran automatically")
+			t.Fatal("the read did not carry the manual mark")
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("replacement read never ran")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the member refresh did not run")
+	}
+
+	// A second push inside the spacing waits the spacing, not the ten-minute back-off.
+	time.Sleep(300 * time.Millisecond)
+	result, _, err = s.RequestMember(context.Background(), member)
+	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || result.NotBefore.After(now.Add(30*time.Second)) {
+		t.Fatalf("second push inside the spacing: %+v %v", result, err)
 	}
 }

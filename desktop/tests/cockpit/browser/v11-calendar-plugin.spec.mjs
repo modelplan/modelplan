@@ -40,8 +40,8 @@ test('D466 the enabled calendar takes no column, no key and no "+" menu entry; a
  await page.keyboard.press('Escape');
  // The widget card's "Cockpit screen ›" for the calendar now lands on the fixed page, with no Overview switch.
  expect(await receive(send('pluginScreen',{id:'calendar'}))).toBe(true);
- await expect(page.locator('.mfd-pk .pk[data-mfd="page:calendar"]')).toHaveClass(/\bon\b/);
- await expect(page.locator('.mfd-page.pg-calendar .cal-page')).toHaveCount(1);
+ await expect(page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]')).toHaveClass(/\bon\b/);
+ await expect(page.locator('[data-role=screen-page][data-page-id=calendar] .cal-page')).toHaveCount(1);
  await expect(page.locator('.mfd-pk .pk-seg')).toBeHidden();
  await expect(page.locator('.pl-screen[data-plugin="calendar"]')).toHaveCount(0);
 });

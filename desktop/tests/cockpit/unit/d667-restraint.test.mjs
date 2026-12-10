@@ -57,7 +57,7 @@ test('D667 the lamp memory: unread until the second press; a blink does not read
 });
 
 test('D667 the host paints the lamp from the unread count: amber with the count, never red; press opens, press again reads',()=>{
- const v=read('src/view.ts'),pe=read('src/prototype-engine.ts');
+ const v=read('src/skins/rocket/view.ts'),pe=read('src/skins/rocket/prototype-engine.ts');
  assert.match(v,/function paintLamp\(\)\{const n=cautions\.unread\(\);caution\.classList\.toggle\('lit',n>0\);caution\.classList\.toggle\('amber',n>0\);caution\.classList\.remove\('red'\)/);
  assert.match(v,/if\(deck\.alertsOpen\(\)\)\{cautions\.acknowledge\(\);deck\.showAlerts\(\);paintLamp\(\);\}else deck\.showAlerts\(cautions\.peek\(\)\);/);
  assert.doesNotMatch(pe,/caution\.classList\.toggle\('red'/,'the engine no longer lights the lamp from the alert level');

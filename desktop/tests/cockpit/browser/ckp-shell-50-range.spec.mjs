@@ -16,7 +16,7 @@ async function open(page,range) {
  expect(await receive(send('display',{data:visualFixture().data}))).toBe(true);
  return {send,receive};
 }
-const lit=page=>page.locator('[data-range-key][aria-checked="true"] .rk-label');
+const lit=page=>page.locator('[data-role=range-key][data-range-key][aria-checked="true"] .rk-label');
 const asked=page=>page.evaluate(()=>window.__msgs.filter(m=>m.type==='action'&&m.action==='rangeSelect').map(m=>m.key));
 
 test('CKP-SHELL-50 / D667 the host range is on the strip keys from the first render; T cycles it through the app; no second key on the big screen',async({page})=>{
@@ -40,7 +40,7 @@ test('CKP-SHELL-50 / D667 the host range is on the strip keys from the first ren
 test('MENU-52 / D667 the strip time keys ask the app for the range and keep the same words in both languages',async({page})=>{
  const {send,receive}=await open(page,'today');
  await expect(lit(page)).toHaveText('Today');
- await page.locator('[data-range-key="7d"]').click();
+ await page.locator('[data-role=range-key][data-range-key="7d"]').click();
  expect(await asked(page)).toEqual(['7d']);
  await expect(lit(page)).toHaveText('7d');
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);

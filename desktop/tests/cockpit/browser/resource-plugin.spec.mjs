@@ -171,7 +171,7 @@ test(`D407 R1 ${name}: the radar fills the column rows, the pressure row sits at
  await expect(column(page).locator('.pl-radar')).toHaveCount(1);
  const m=await page.evaluate(()=>{
   const col=document.querySelector('.pl-col[data-plugin="resources"]'),box=e=>e.getBoundingClientRect(),area=box(col.querySelector('.pl-draw')),svg=box(col.querySelector('.pl-radar'));
-  const quota=[...document.querySelectorAll('.eng-cols > .ec[data-col]:not(.pl-col) .qcell')].map(box).filter(r=>r.height>0);
+  const quota=[...document.querySelectorAll('[data-role=subscription-column][data-col]:not(.pl-col) .qcell')].map(box).filter(r=>r.height>0);
   const texts=[...col.querySelectorAll('.pl-radar text')].map(t=>({t:t.textContent,r:box(t),row:t.closest('[data-row]')?.dataset.row}));
   const overlaps=[];for(let i=0;i<texts.length;i++)for(let j=i+1;j<texts.length;j++){const a=texts[i].r,b=texts[j].r;
    if(a.left<b.right-.5&&b.left<a.right-.5&&a.top+a.height*.16<b.bottom-b.height*.16-.5&&b.top+b.height*.16<a.bottom-a.height*.16-.5)overlaps.push(texts[i].t+' / '+texts[j].t);}

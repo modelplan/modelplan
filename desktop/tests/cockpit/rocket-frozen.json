@@ -1,0 +1,80 @@
+{
+  "$comment": "D700. Whole browser specs move only when all their cases are rocket-specific. Mixed suites stay in behaviour. Native classes listed here are outside the path-based PR GUI selection and still run in the full native suite.",
+  "browserSpecs": [
+    "b13-hull-taper.spec.mjs",
+    "b7-closed-cap-inset.spec.mjs",
+    "b7-porthole-bright.spec.mjs",
+    "b7-rack-hull-edge.spec.mjs",
+    "b7-sweep-pager.spec.mjs",
+    "b8-closed-cap-joint.spec.mjs",
+    "b8-key-underline-contrast.spec.mjs",
+    "b8-owner-39-header-seam.spec.mjs",
+    "b8-owner-43-closed-open-seam.spec.mjs",
+    "c-fader-vendor-strip.spec.mjs",
+    "c-porthole-live.spec.mjs",
+    "c-porthole-still.spec.mjs",
+    "c-status-colour-contract.spec.mjs",
+    "ckp-fad-13.spec.mjs",
+    "ckp-shell-25-transparent.spec.mjs",
+    "cockpit-zoom-baseline.spec.mjs",
+    "col-2-1-18-livery.spec.mjs",
+    "d377-plugin-nozzles.spec.mjs",
+    "d454-engine-flames.spec.mjs",
+    "d454-flame-reserve.spec.mjs",
+    "d536-short-cockpit.spec.mjs",
+    "d68-hull-plates.spec.mjs",
+    "g3-102-close-key.spec.mjs",
+    "g3-108-shutter-motion.spec.mjs",
+    "g3-118-hull-joint-seam.spec.mjs",
+    "g3-162-shutter-hull-clip.spec.mjs",
+    "g3-39-shell-geometry.spec.mjs",
+    "g3-47-bell-states-and-tabs.spec.mjs",
+    "g3-53-shutter.spec.mjs",
+    "g3-65-side-walls.spec.mjs",
+    "g3-82-canopy-taper.spec.mjs",
+    "header-glyphs.spec.mjs",
+    "help-closed-shutter.spec.mjs",
+    "hull-silhouette-no-gap.spec.mjs",
+    "visual-capture.spec.mjs",
+    "visual-fixture.spec.mjs",
+    "visual-scenes.spec.mjs"
+  ],
+  "nativeGuiClasses": [
+    "app-integration:G390RingTimeDotTests",
+    "app-integration:G3_125RingClosureTests"
+  ],
+  "walkthroughSteps": [
+    "air-1440x900",
+    "air-1470x956",
+    "faders",
+    "hud-select",
+    "j-compare-back",
+    "j-esc-compare",
+    "j-press-strip",
+    "porthole-enlarged",
+    "porthole-enlarged-closed",
+    "porthole-open",
+    "shutter-closed",
+    "tour-3",
+    "tour-4",
+    "widget-hover"
+  ],
+  "gates": {
+    "d489": {
+      "workflow": ".github/workflows/u11-cockpit.yml",
+      "job": "visual",
+      "scenes": [
+        "full-day-en",
+        "full-day-zh-CN",
+        "full-night-en",
+        "full-night-zh-CN"
+      ],
+      "areas": "desktop/tests/cockpit/visual-areas.json",
+      "policy": "D681 report-only for ordinary PRs; zero changed pixels required for a content/skin split"
+    },
+    "officialDockGeometry": {
+      "workflow": ".github/workflows/official-dock.yml",
+      "policy": "Existing geometry check; scheduling is outside steps 1 and 2"
+    }
+  }
+}

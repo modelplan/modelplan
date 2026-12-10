@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Cockpit annotations use the released study's captions, attached to the
 // currently visible controls. They do not expose or retain reading data.
-import {ht} from './host-text.js';
-import {leaderAnchor,routeLeader} from '../study/rocket-r1/help-routing.js';
+import {ht} from '../../host-text.js';
+import {leaderAnchor,routeLeader} from '../../../study/rocket-r1/help-routing.js';
 type Locale='en'|'zh-CN';
 const notes:ReadonlyArray<readonly [string,string]>=[
  ['.ck-port','host.helpNote1'],

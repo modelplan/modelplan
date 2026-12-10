@@ -2,48 +2,48 @@
 // Study fader/MFD hierarchy, with escaped renderer fields and bounded identifiers.
 // Publication and session facts come from admitted cockpit details; unknown
 // inputs stay unavailable, with synthetic values confined to test fixtures.
-import {ht} from './host-text.js';
-import {UI_TOKEN} from './ui-tokens.js';
-import {faderLampLabel} from './a11y-labels.js';
-import {accountLabel,footerState,updatedCopy,agoKey} from './account-line.js';
-import {unavailablePrototypeDetailsFixture,type PrototypeDetailsFixture} from './prototype-details-fixture-adapter.js';
-import {effectiveRedBelow,effectiveYellowBelow} from './threshold.js';
-import {beginFaderPress,endFaderPress} from './fader-press.js';
-import {publicationFaders,scopedFaders,historyUsage,moreFaderModels as moreModels,FADER_SET_LIMIT,type FaderSubscription} from './publication-faders.js';
-import {positionalRemap,refreshComparison,comparisonInput} from './fader-identity.js';
-import type {WireCockpitData,WireAccount,WireRow} from '../generated/wire.js';
-import {cockpitMembers,hasHiddenMembers} from './members.js';
-import {memberModelList} from './plan-models.js';
-import {INITIAL_RANGE,isCockpitRange,nextCockpitRange,type CockpitRange} from './range.js';
-import {workingLampFadersForDeck} from './session-activity.js';
-import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from './session-binding.js';
-import {cautionItems} from './caution.js';
-import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from './prototype-data-adapter.js';
-import {apiPlanText,apiBasisText,apiBaselineSinceText} from './api-account-text.js';
+import {ht} from '../../host-text.js';
+import {UI_TOKEN} from '../../ui-tokens.js';
+import {faderLampLabel} from '../../a11y-labels.js';
+import {accountLabel,footerState,updatedCopy,agoKey} from '../../account-line.js';
+import {unavailablePrototypeDetailsFixture,type PrototypeDetailsFixture} from '../../prototype-details-fixture-adapter.js';
+import {effectiveRedBelow,effectiveYellowBelow} from '../../threshold.js';
+import {beginFaderPress,endFaderPress} from '../../fader-press.js';
+import {publicationFaders,scopedFaders,historyUsage,moreFaderModels as moreModels,FADER_SET_LIMIT,type FaderSubscription} from '../../publication-faders.js';
+import {positionalRemap,refreshComparison,comparisonInput} from '../../fader-identity.js';
+import type {WireCockpitData,WireAccount,WireRow} from '../../../generated/wire.js';
+import {cockpitMembers,hasHiddenMembers} from '../../members.js';
+import {memberModelList} from '../../plan-models.js';
+import {INITIAL_RANGE,isCockpitRange,nextCockpitRange,type CockpitRange} from '../../range.js';
+import {workingLampFadersForDeck} from '../../session-activity.js';
+import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from '../../session-binding.js';
+import {cautionItems} from '../../caution.js';
+import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from '../../prototype-data-adapter.js';
+import {apiPlanText,apiBasisText,apiBaselineSinceText} from '../../api-account-text.js';
 import {historyView,resetHistory,usageStats,scopedCardUsage} from './prototype-history.js';
-import {costView,windowTokens} from './prototype-cost.js';
+import {costView,windowTokens} from '../../prototype-cost.js';
 import {publishedFleet,listFleet} from './prototype-hud.js';
-import {orderForPeriod,starAbility} from './model-order.js';
-import {cardUsage,cardUsageIn,currentEffort,CURRENT_WINDOW_MS,type CardUse} from './model-card.js';
-import {approxCost} from '../study/rocket-r1/mfd-pages/fmt.js';
-import {scaleView,levelK,bankView,faderModel,lcdView,indicatorView,marksView,stripAria,slotSvg,TIER_Q} from '../study/rocket-r1/fader-view.js';
-import {setLanguage,t,formatCredits} from '../study/rocket-r1/i18n.js';
-import {overview} from '../study/rocket-r1/mfd-pages/overview.js';
-import type {Page} from '../study/rocket-r1/mfd-pages/pages.js';
-import {calendarModel,filterModel} from './calendar-model.js';
-import {paintCalendarPage} from './calendar-page.js';
-import {plans,subjectOf,bankedChip,creditsChipHtml,reserveRowHtml} from '../study/rocket-r1/mfd-pages/plans.js';
-import {relativeMoment,tok,until,md} from '../study/rocket-r1/mfd-pages/fmt.js';
-import {tune} from '../study/rocket-r1/mfd-pages/tune.js';
-import {where} from '../study/rocket-r1/mfd-pages/where.js';
-import {rangeKey} from '../study/rocket-r1/mfd-pages/scope.js';
-import {alertsPage} from '../study/rocket-r1/mfd-pages/alerts.js';
-import {shortLabel} from '../study/rocket-r1/short-label.js';
-import {effortName} from '../study/rocket-r1/session-line.js';
-import {compareSpeedTiers} from './speed-tiers.js';
-import {comparison,compareKeys,compareView,type CompareArgs} from '../study/rocket-r1/mfd-pages/views.js';
-import '../study/rocket-r1/strings/mfd.js';
-import {DOCTOR_COMMAND,guidePageHTML,type DetectedTool,type GuidePage} from './first-run-guide.js';
+import {orderForPeriod,starAbility} from '../../model-order.js';
+import {cardUsage,cardUsageIn,currentEffort,CURRENT_WINDOW_MS,type CardUse} from '../../model-card.js';
+import {approxCost} from '../../../study/rocket-r1/mfd-pages/fmt.js';
+import {scaleView,levelK,bankView,faderModel,lcdView,indicatorView,marksView,stripAria,slotSvg,TIER_Q} from '../../../study/rocket-r1/fader-view.js';
+import {setLanguage,t,formatCredits} from '../../../study/rocket-r1/i18n.js';
+import {overview} from '../../../study/rocket-r1/mfd-pages/overview.js';
+import type {Page} from '../../../study/rocket-r1/mfd-pages/pages.js';
+import {calendarModel,filterModel} from '../../calendar-model.js';
+import {paintCalendarPage} from '../../calendar-page.js';
+import {plans,subjectOf,bankedChip,creditsChipHtml,reserveRowHtml} from '../../../study/rocket-r1/mfd-pages/plans.js';
+import {relativeMoment,tok,until,md} from '../../../study/rocket-r1/mfd-pages/fmt.js';
+import {tune} from '../../../study/rocket-r1/mfd-pages/tune.js';
+import {where} from '../../../study/rocket-r1/mfd-pages/where.js';
+import {rangeKey} from '../../../study/rocket-r1/mfd-pages/scope.js';
+import {alertsPage} from '../../../study/rocket-r1/mfd-pages/alerts.js';
+import {shortLabel} from '../../../study/rocket-r1/short-label.js';
+import {effortName} from '../../../study/rocket-r1/session-line.js';
+import {compareSpeedTiers} from '../../speed-tiers.js';
+import {comparison,compareKeys,compareView,type CompareArgs} from '../../../study/rocket-r1/mfd-pages/views.js';
+import '../../../study/rocket-r1/strings/mfd.js';
+import {DOCTOR_COMMAND,guidePageHTML,type DetectedTool,type GuidePage} from '../../first-run-guide.js';
 // Carry prototype style metadata without parsing inline styles under the cockpit CSP.
 const inertStyles=(html:string)=>html.replace(/ style="/g,' data-study-style="');
 type Locale='en'|'zh-CN';
@@ -281,13 +281,13 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   bank.innerHTML=bankView(model);root.querySelector('.dk-fad')?.classList.toggle('paged',model.banks>1||!model.all.length);if(!model.all.length)bank.append(node('p','mp-empty sm',ht(locale,'host.dataUnavailable')));for(const b of bank.querySelectorAll<HTMLButtonElement>('[data-bank]'))b.onclick=e=>{if(!e.isTrusted)return;bankIndex+=b.dataset.bank==='1'?1:-1;paintFaders();};
  }
 
- const bar=node('div','mfd-pk'),screen=node('div','mfd-screen'),page=node('div','mfd-page pg-overview'),footer=node('div','mfd-ok');footer.hidden=true;bar.setAttribute('role','toolbar');screen.dataset.mat='well';page.dataset.fill='page';screen.append(page);
+ const bar=node('div','mfd-pk'),screen=node('div','mfd-screen'),page=node('div','mfd-page pg-overview'),footer=node('div','mfd-ok');page.dataset.role='screen-page';page.dataset.pageId='overview';footer.hidden=true;bar.setAttribute('role','toolbar');screen.dataset.mat='well';page.dataset.fill='page';screen.append(page);
  // A change of the screen's size redraws the overview, whose alert budget follows it.
  if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>{if(selected===0&&page.clientHeight>0&&page.clientHeight!==pageFill?.h)paint(true);}).observe(page);
  // G3-171: one source for the range. The app's (the header's) range is read at every paint; the copy below is only the
  // fallback of a deck mounted without an app (tests).
  const rangeNow=():CockpitRange=>appRange?.()??uiRangeLocal;const pages=cockpitPageRegistry,modules=pages.map(p=>p.module);let calFilter:string|null=null,calDay=0,fcFill:{w:number;h:number}|null=null,uiWhere='time',uiProject:string|null=null,uiRangeLocal:CockpitRange=INITIAL_RANGE,painted:CockpitRange|null=null,uiChart='bars',uiStack=true,uiModels:'list'|'chart'='list',listPick:string|null=null,uiSubTab='now',uiCycle:string|null=null,gridFill:{w:number;h:number}|null=null;
- const buttons=pages.map((item,i)=>{const b=node('button','pk'),caption=node('span'),led=node('i','pk-led');b.type='button';b.dataset.mfd='page:'+modules[i].id;b.dataset.mat='part';b.append(caption,led);b.onclick=e=>{if(!e.isTrusted)return;alertsView=null;if(compare){delete previews[compare.modelId];compare=null;}returnPage=null;tuneModel=null;selected=i;beforeRedraw();paint();};bar.append(b);return {b,caption};});
+ const buttons=pages.map((item,i)=>{const b=node('button','pk'),caption=node('span'),led=node('i','pk-led');b.type='button';b.dataset.role='page-key';b.dataset.mfd='page:'+modules[i].id;b.dataset.mat='part';b.append(caption,led);b.onclick=e=>{if(!e.isTrusted)return;alertsView=null;if(compare){delete previews[compare.modelId];compare=null;}returnPage=null;tuneModel=null;selected=i;beforeRedraw();paint();};bar.append(b);return {b,caption};});
  // D387 / D413: while a plugin screen is open (Calendar, Resources; D400: a HUD click opens the Models page, which is
  // not a screen) the Overview slot itself becomes the switch "‹ Overview │ icon + short name": the same 86 px grid cell, never wider, in the pressed key body. The left half returns
  // (as Escape does); the right half is the current screen, lit, and does nothing. One Tab stop: the arrows move between
@@ -438,7 +438,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
    // CKP-MFD-55/56 (WP-11): the list view (mfd-pages/alerts.js). A row selects its subscription and returns to the
    // page the list was opened from, now scoped; a grey (unreadable) row opens Settings › Subscriptions instead.
    const back=t(pages[selected].module.title),mark=alertsView.from==='caution'?alertsView.mark??null:null,flashRow=alertsView.flash===true;alertsView.flash=false;
-   page.className='mfd-page pg-alerts is-view';
+   page.className='mfd-page pg-alerts is-view';page.dataset.pageId='alerts';
    page.innerHTML=alertsPage(d.allAlerts.map(x=>{const where=x.member&&pageNote?pageNote(x.member):null;return where?{...x,text:x.text+' · '+where}:x;}),{back:{label:t('mfd.back',{p:back}),aria:t('mfd.backAria',{p:back})},mark,flash:flashRow,ack:alertsView.from==='caution'});
    // D474 §6.2: a name that does not fit fades over its last 12 pt (only when it overflows); the time is never cut.
    for(const who of page.querySelectorAll<HTMLElement>('.al-who'))who.classList.toggle('over',who.scrollWidth>who.clientWidth);
@@ -452,7 +452,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
    };
    return;
   }
-  page.className='mfd-page pg-'+modules[selected].id;
+  page.className='mfd-page pg-'+modules[selected].id;page.dataset.pageId=modules[selected].id;
   // G3-171: before the first reply there is nothing to show yet; say so (loading) instead of the empty-subscriptions text.
   page.innerHTML=!data&&!completedEmpty?`<p class="mp-empty mp-loading" role="status">${t('eng.loading')}</p>`:d.empty?(GUIDE_PAGES.has(modules[selected].id)?guidePageHTML(modules[selected].id as GuidePage,(k,v)=>ht(locale,k,v),detected,guideDetails):`<p class="mp-empty">${t('eng.empty')}</p>`):inertStyles(modules[selected].render(d,ui));
   // D466: the 日历 page follows the header range (今天 = 24 h agenda, 7天 = week, 30天 = dated list) and the strip's filter.
@@ -549,7 +549,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   bar.classList.add('dark');for(const {b} of buttons){b.classList.remove('on');b.setAttribute('aria-pressed','false');}
   // CSP (style-src 'self') drops the key block's inline geometry (the ladder and the numbers under it inherit it); apply it through CSSOM after every draw.
   const ladder=()=>{for(const e of page.querySelectorAll<HTMLElement>('.cmp-keys[data-study-style]')){const css=e.getAttribute('data-study-style')??'';e.removeAttribute('data-study-style');for(const m of css.matchAll(/(--c[lr]):(\d+(?:\.\d+)?px)/g))e.style.setProperty(m[1]!,m[2]!);}};
-  page.className='mfd-page pg-compare is-view own-title';draw();
+  page.className='mfd-page pg-compare is-view own-title';page.dataset.pageId='compare';draw();
   // The chart is drawn at its measured size (mfd.js renderMfd), again once if that size changed.
   const measure=()=>{const area=page.querySelector<HTMLElement>('[data-fill="cmp"]');return area?{w:Math.floor(area.clientWidth),h:Math.floor(area.clientHeight)}:null;};
   let size=measure();

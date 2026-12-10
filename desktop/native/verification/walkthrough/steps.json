@@ -187,6 +187,7 @@
     },
     {
       "id": "widget-hover",
+      "reportOnly": "D700",
       "title": "Widget hover and magnify",
       "expected": "The ring under the pointer magnifies; the others stay put.",
       "prototype": "dock study prototype, hover state",

@@ -235,6 +235,9 @@ func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scop
 
 // In-process time.Time values retain their monotonic component; persisted wall
 // gates cover restart and rollback. Never reset this gate on consent changes.
+// zaiManualFloor spaces the reads of a user-asked refresh of the ZCode sign-in route.
+const zaiManualFloor = 30 * time.Second
+
 var zaiConfigAttempts sync.Map
 
 func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {

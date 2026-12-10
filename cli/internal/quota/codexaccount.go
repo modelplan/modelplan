@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -611,7 +612,7 @@ func RefreshAccountNowDiscover(ctx context.Context, cache, home string, now time
 
 // RefreshCodexAccountDiscover is RefreshCodexAccount with the same late discovery.
 func RefreshCodexAccountDiscover(ctx context.Context, cache, home string, now time.Time) error {
-	return refreshCodexAccount(ctx, cache, codexDiscover(cache, home), now)
+	return refreshCodexAccount(ctx, ProductionWatchPaths(cache), codexDiscover(cache, home), now)
 }
 
 func codexDiscover(cache, home string) func(context.Context) string {
@@ -631,11 +632,12 @@ func refreshAccountNow(ctx context.Context, cache string, resolve func(context.C
 	}
 	ctx = WithManualRefresh(ctx)
 	if next, err := codexRefreshNextFor(cache, true); err == nil && now.Before(next) {
+		blackboxSkip(ctx, cache, "codex", "none", "too_soon")
 		at := next.UTC()
 		r.Status, r.NextAt, r.Reason = "too_soon", &at, failure()
 		return r
 	}
-	if err := refreshCodexAccount(ctx, cache, resolve, now); err != nil {
+	if err := refreshCodexAccount(ctx, ProductionWatchPaths(cache), resolve, now); err != nil {
 		r.Status, r.Reason = "failed", err.Error()
 		return r
 	}
@@ -651,12 +653,13 @@ func refreshAccountNow(ctx context.Context, cache string, resolve func(context.C
 // (or the failure, so a missing login is not retried for half an hour once firstReadRetries are
 // spent). One refresh at a time.
 func RefreshCodexAccount(ctx context.Context, cache, codex string, now time.Time) error {
-	return refreshCodexAccount(ctx, cache, func(context.Context) string { return codex }, now)
+	return refreshCodexAccount(ctx, ProductionWatchPaths(cache), func(context.Context) string { return codex }, now)
 }
 
 // refreshCodexAccount resolves the Codex CLI (resolve) only after the off switch, the consent
 // admission, the lock, the budget and the fence have all let the read go ahead.
-func refreshCodexAccount(ctx context.Context, cache string, resolve func(context.Context) string, now time.Time) error {
+func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.Context) string, now time.Time) error {
+	cache := paths.Cache
 	codex := ""
 	if cache == "" {
 		return errors.New("reader budget unavailable")
@@ -671,8 +674,18 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	defer admission()
 	state, mode := consent.Current()
 	if !state.Allows("codex", consent.Runtime, mode) {
+		blackboxSkip(ctx, cache, "codex", "none", "consent")
 		return errors.New("Codex reader not permitted")
 	}
+	// D692: one black-box round per Codex read (nil, and free, while the black box is off).
+	// A round whose reading was not published while consent changed keeps only a consent skip (D692-3).
+	ctx, bb := blackbox.Begin(ctx, cache, "codex", blackboxTrigger(ctx))
+	defer func() {
+		if bb != nil && !bb.Committed() && !consent.CurrentFence(state.Fence()) {
+			bb.Discard("consent")
+		}
+		bb.Finish()
+	}()
 	// A finished reading must survive a brief hold on the consent lock, and a timed-out read
 	// must still be recorded, so this bounded wait does not follow the read's context.
 	previous := (*accountSnap)(nil)
@@ -686,6 +699,8 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		}
 		s.Admission = state.CaptureStamp(scope)
 		old := codexGood(previous)
+		attemptWindows := len(s.Windows)
+		empty := s.Status == "ok" && attemptWindows == 0
 		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
@@ -707,11 +722,44 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		if err := finishReaderAttempt(ctx, cache, "codex", s.ErrorCode, now.Add(wait)); err != nil {
 			return err
 		}
+		report := Report{EvaluatedAt: now.UTC()}
+		var cardAdmission consent.Admission
+		if bb != nil {
+			cardAdmission = consent.NewAdmission(state, mode)
+			// Collect the same admitted history as the report, outside the
+			// short publication lock. The fence below validates both inputs.
+			readPermittedCodexHistory(&report, paths, cardAdmission, codexRolloutFence())
+		}
+
 		return consent.PublishContext(context.Background(), state.Fence(), func() error {
 			if s.loginCurrent != nil && !s.loginCurrent() {
+				bb.Discard("route_moved")
 				return errCodexAccountChanged
 			}
-			return save(cache, s)
+			if err := save(cache, s); err != nil {
+				return err
+			}
+			if bb != nil {
+				if s.Route != "" {
+					bb.Route(s.Route)
+				}
+				before, windows := []Window(nil), s.Windows
+				if old != nil {
+					before = old.Windows
+				}
+				if s.Good != nil {
+					windows = s.Good.Windows
+				}
+				bb.Result(s.ErrorCode, empty, attemptWindows)
+				blackboxCache(bb, s.Status == "ok" && attemptWindows > 0, before, windows, now)
+				if paths.CodexHome != "" {
+					applyAccount(&report, cache, now, cardAdmission)
+				}
+				card, count := codexProjectedCard(report, cardAdmission, now)
+				bb.Card(card, count)
+				bb.Commit()
+			}
+			return nil
 		})
 	}
 	if off() {
@@ -720,12 +768,17 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 
 	unlock, ok := lock(cache, now)
 	if !ok {
+		bb.Skip("busy")
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
 	next, err := codexRefreshNextFor(cache, IsManualRefresh(ctx))
-	if err != nil || now.Before(next) {
+	if err != nil {
 		return err
+	}
+	if now.Before(next) {
+		bb.Skip("not_due")
+		return nil
 	}
 	previous = loadCurrentAccount(cache, state)
 	// A read killed before it records anything must not cost a first read the full interval.
@@ -762,6 +815,7 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 	var handOff codexHandOff
 	if errors.As(err, &handOff) {
 		route = "app-server"
+		bb.Route(route)
 		if codex = resolve(ctx); codexLaunchRefused(ctx) != nil {
 			return errCodexLaunchRevoked
 		} else if codex == "" {
@@ -782,10 +836,13 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 			}
 		}
 	}
+	bb.Route(route)
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
+		bb.Discard("consent")
 		return errCodexLaunchRevoked
 	}
 	if errors.Is(err, errCodexAccountChanged) {
+		bb.Discard("route_moved")
 		return err
 	}
 	if err != nil {
@@ -836,6 +893,35 @@ func refreshCodexAccount(ctx context.Context, cache string, resolve func(context
 		s.SubscriptionRef = assignSubscription(cache, "codex-account", resp.identity, now)
 	}
 	return commit(s)
+}
+
+// codexProjectedCard maps the same report accounts to the rows the app displays.
+func codexProjectedCard(report Report, admission consent.Admission, now time.Time) (string, int) {
+	for i := range report.Accounts {
+		Evaluate(&report.Accounts[i], now)
+	}
+	in := admission.RowsInput(now)
+	in.Catalogue = []rows.CatalogueEntry{{ToolID: "codex", Detected: true, ReaderExists: true}}
+	AppendReportRows(&in, report, false)
+	for _, row := range rows.Build(in).Rows {
+		if row.ID != "codex" {
+			continue
+		}
+		total, fresh := 0, false
+		for _, account := range row.Accounts {
+			total += len(account.Windows)
+			fresh = fresh || len(account.Windows) > 0 && account.ValueState == rows.ValueStateCurrent
+		}
+		switch {
+		case fresh:
+			return "fresh", total
+		case total > 0:
+			return "stale", total
+		case row.State == rows.StateEmpty:
+			return "no_usage_windows", 0
+		}
+	}
+	return "unreadable", 0
 }
 
 // short keeps an error message to one line of at most 160 bytes.
@@ -1028,12 +1114,19 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		// G3-158: Codex fails the read when its own client cannot decode the usage response (a
 		// plan or field it does not know yet), yet quotes the response body in the error.
 		snap := rateLimitsFromErrorBody(rpcMessage, time.Now())
+		if body := jsonObjectAfter(rpcMessage, "body="); body != "" {
+			// D692-6: the usage body Codex quoted in its decode error, as a shape (never the message).
+			blackboxAnswer(ctx, "codex.usage", 0, "application/json", []byte(body))
+			if snap == nil {
+				blackbox.From(ctx).ParseFailure()
+			}
+		}
 		rpcMessage = ""
 		if snap == nil {
 			return nil, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
-	} else if err := json.Unmarshal(raw, &r); err != nil {
+	} else if blackboxAnswer(ctx, "codex.rpc_rate_limits", 0, "application/json", raw); json.Unmarshal(raw, &r) != nil {
 		// An answer whose fields this reader cannot decode: the CLI speaks another protocol
 		// version (review macrevb-1316-2), so it is schema_changed and another CLI may be tried.
 		return nil, codexProtocolError{codeError("schema_changed", "schema_changed")}

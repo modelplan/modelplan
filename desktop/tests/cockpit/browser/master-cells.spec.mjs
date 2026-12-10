@@ -41,7 +41,7 @@ function fixture(n){
  const sync=()=>{for(const [i,s] of data.subscriptions.entries())s.accounts[0].account=structuredClone(account(i));};
  return {data,account,forecast,sync};
 }
-const cell=(page,i,row)=>page.locator('.eng-cols > .ec[data-col]').nth(i).locator(`.qcell[data-row="${row}"]`);
+const cell=(page,i,row)=>page.locator('[data-role=subscription-column][data-col]').nth(i).locator(`[data-role=quota-cell][data-row="${row}"]`);
 const colour=(locator,css)=>locator.evaluate((e,css)=>{const p=document.createElement('i');p.style.color=css;e.parentElement.append(p);const r=[getComputedStyle(e).color,getComputedStyle(p).color];p.remove();return r;},css);
 
 for(const [locale,cols,l1,est,lasts] of [
@@ -60,11 +60,11 @@ for(const [locale,cols,l1,est,lasts] of [
   const [amber,mid]=await colour(weekly.locator('.ql2'),'var(--st-mid)');expect(amber,'D667: the run-out estimate is amber text').toBe(mid);
   const five=cell(page,0,'first');
   await expect(five.locator('.ql2')).toHaveCount(0);// D522: a window that lasts to its reset has an empty line 2
-  expect(await page.locator('.ck-eng').innerText()).not.toMatch(/够用|lasts/);
+  expect(await page.locator('[data-role=quota-panel]').innerText()).not.toMatch(/够用|lasts/);
   await expect(five).toHaveClass(/\blv-ok\b/);
   // No forecast: no line 2 at all; nothing is ever cut with an ellipsis or says 约.
   await expect(cell(page,1,'first').locator('.ql2')).toHaveCount(0);
-  expect(await page.locator('.ck-eng').innerText()).not.toMatch(/…/);
+  expect(await page.locator('[data-role=quota-panel]').innerText()).not.toMatch(/…/);
  });
 
 for(const [locale,back,fail,unread] of [['zh-CN',/后恢复$/,'读数过期·2h','读不到'],['en',/^back /,'Stale·2h','no reading']])
@@ -80,7 +80,7 @@ for(const [locale,back,fail,unread] of [['zh-CN',/后恢复$/,'读数过期·2h'
   await expect(cell(page,1,'first').locator('.qvalue')).toHaveText('90');await expect(cell(page,1,'first').locator('.ql1')).toHaveText(fail);
   await expect(cell(page,2,'first').locator('.qvalue')).toHaveText('--');await expect(cell(page,2,'first').locator('.ql1')).toHaveText(unread);
   await expect(cell(page,2,'second').locator('.qvalue'),'only the lapsed window').toHaveText('53');
-  await expect(page.locator('.eng-cols > .ec[data-col]')).toHaveCount(3);
+  await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
  });
 
 test('C33: names only under the 额外 heading; the hover names the period',async({page})=>{
@@ -98,12 +98,12 @@ test('decision 3: with the host seen set a never-read subscription has no column
  Object.assign(account(2),{valueState:'none',observedAt:null,windows:[],lastFailure:{at:iso(-1),code:'not_signed_in'}});sync();
  const seen=[account(0).subscriptionRef,account(1).subscriptionRef];
  const {send,receive}=await open(page,data,'en',[['seen',{ids:seen}]]);
- await expect(page.locator('.eng-cols > .ec[data-col]')).toHaveCount(2);
- await page.locator('[data-caution]').click();
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(2);
+ await page.locator('[data-role=alert-control]').click();
  await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-grey')).toHaveText(/Sub 3 no reading · not signed in/);
  // Read before on this Mac: the column stays with -- 读不到.
  expect(await receive(send('seen',{ids:[...seen,account(2).subscriptionRef]}))).toBe(true);
- await expect(page.locator('.eng-cols > .ec[data-col]')).toHaveCount(3);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
  await expect(cell(page,2,'first').locator('.qvalue')).toHaveText('--');
 });
 
@@ -114,12 +114,12 @@ test('macrevb-1290-6 a privacy clear drops the seen set before the next display'
  Object.assign(account(2),{valueState:'none',observedAt:null,windows:[],lastFailure:{at:iso(-1),code:'not_signed_in'}});sync();
  const all=[0,1,2].map(i=>account(i).subscriptionRef);
  const {send,receive}=await open(page,data,'en',[['seen',{ids:all}]]);
- await expect(page.locator('.eng-cols > .ec[data-col]')).toHaveCount(3);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
  expect(await receive(send('clear',{viewRevision:'4'}))).toBe(true);
  expect(await receive(send('display',{viewRevision:'4',data}))).toBe(true);
- await expect(page.locator('.eng-cols > .ec[data-col]')).toHaveCount(2);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(2);
  expect(await receive(send('seen',{viewRevision:'4',ids:all}))).toBe(true);
- await expect(page.locator('.eng-cols > .ec[data-col]')).toHaveCount(3);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
 });
 
 // macrevb-1290-7, through the page: a confirmed direct reset stays news while the weekly cycle began before the
@@ -132,7 +132,7 @@ test('macrevb-1290-7 a direct reset retires only when the window restarted after
  data.details.resetEvents=[{version:1,id:'direct-1127',provider:'openai',rowId:row.id,kind:'direct_reset',status:'confirmed',publishedAt:new Date(confirmedAt-36e5).toISOString(),confirmedAt:new Date(confirmedAt).toISOString(),expiresAt:iso(7*1440),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
  cycle(confirmedAt-4*60000);
  const {send,receive}=await open(page,data,'en');
- const dot=page.locator('.eng-keys .ek[data-sub]').first().locator('.ek-news');
+ const dot=page.locator('.eng-keys [data-role=scope-key][data-sub]').first().locator('.ek-news');
  await expect(dot).toHaveCount(1);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);
  cycle(confirmedAt+60000);

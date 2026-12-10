@@ -56,7 +56,7 @@ test('b8-owner-46 after the record start a day without sessions keeps the 3 px s
  assert.match(late[2],/ov-stub/);
 });
 test('b8-owner-46 the deck measures the overview chart area for bars too',async()=>{
- const src=(await import('node:fs')).readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+ const src=(await import('node:fs')).readFileSync(new URL('../../../cockpit/src/skins/rocket/prototype-deck.ts',import.meta.url),'utf8');
  assert.doesNotMatch(src,/selected===0&&uiChart==='grid'\)\{const area=page\.querySelector<HTMLElement>\('\[data-fill="ov"\]'\)/);
 });
 test('WP-12 six subscriptions stack six layers in their own colours, no legend',()=>{

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 globalThis.document??={documentElement:{}};
 linkCompiledStudy();
-const {historyView,scopedCardUsage}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+const {historyView,scopedCardUsage}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 
 const now=Date.parse('2026-11-30T18:00:00Z');
 const row=(m,tokens,usd,source='codex')=>({model:m,source,estimatedUsd:usd,approximate:false,pricedTokens:tokens,unpricedTokens:0});
