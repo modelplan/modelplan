@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
 	"github.com/modelplan/modelplan/cli/internal/appserver"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/connections"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detach"
@@ -170,14 +171,16 @@ func printStaticFlagUsage(w io.Writer, fs *flag.FlagSet) {
 	})
 }
 
-const diagnosticsUsage = "usage: modelplan diagnostics --share [--app-version VERSION]\n"
+const diagnosticsUsage = "usage: modelplan diagnostics --share [--app-version VERSION] [--blackbox PREVIEW_ID]\n" +
+	"       modelplan diagnostics blackbox on|off|status|preview\n"
 
 func diagnosticsCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("diagnostics", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // flag errors can contain untrusted argument values
 	share := fs.Bool("share", false, "")
 	appVersion := fs.String("app-version", "", "")
-	fs.Bool("json", false, "") // output is always JSON
+	blackBox := fs.String("blackbox", "", "") // a preview id from "diagnostics blackbox preview"
+	fs.Bool("json", false, "")                // output is always JSON
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, diagnosticsUsage)
@@ -187,6 +190,9 @@ func diagnosticsCmd(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if !*share || fs.NArg() != 0 {
+		if fs.NArg() > 0 && fs.Arg(0) == "blackbox" && !*share {
+			return blackboxCmd(fs.Args()[1:], stdout, stderr)
+		}
 		fmt.Fprint(stderr, diagnosticsUsage)
 		return exitUsage
 	}
@@ -195,7 +201,16 @@ func diagnosticsCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "diagnostics: cache_unavailable")
 		return exitErr
 	}
-	return printJSON(stdout, diagnostics.CollectFeedback(st.Dir, version, *appVersion, time.Now()))
+	feedback := diagnostics.CollectFeedback(st.Dir, version, *appVersion, time.Now())
+	if *blackBox != "" {
+		b, err := blackbox.Previewed(st.Dir, *blackBox, time.Now())
+		if err != nil {
+			fmt.Fprintln(stderr, "diagnostics: blackbox_preview_unavailable (run: modelplan diagnostics blackbox preview)")
+			return exitErr
+		}
+		feedback.BlackBox = b
+	}
+	return printJSON(stdout, feedback)
 }
 
 func env(k, def string) string {

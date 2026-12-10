@@ -3,8 +3,8 @@
 // flies, where it stands, the "+n" and unscored counts, and the name-chip layout.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {portholeScene,sceneSource,sceneEffort,vehicleTable,fieldBand,fieldPlacer,shapeForModel,PORTHOLE_ONE_LIMIT,PORTHOLE_ALL_LIMIT,FIELD} from '../../../cockpit/.tmp/compiled/src/porthole-scene.js';
-import {layoutPlates,tightName,CHIP_H,FULL_COUNT} from '../../../cockpit/.tmp/compiled/src/porthole-plates.js';
+import {portholeScene,sceneSource,sceneEffort,vehicleTable,fieldBand,fieldPlacer,shapeForModel,PORTHOLE_ONE_LIMIT,PORTHOLE_ALL_LIMIT,FIELD} from '../../../cockpit/.tmp/compiled/src/skins/rocket/porthole-scene.js';
+import {layoutPlates,tightName,CHIP_H,FULL_COUNT} from '../../../cockpit/.tmp/compiled/src/skins/rocket/porthole-plates.js';
 import {fieldBand as componentBand} from '../../../official-visuals/runtime/field-scene/launch-field.js';
 import {sampleWithDetails} from '../fixture.mjs';
 
@@ -113,7 +113,7 @@ test('tight names drop the leading maker word only',()=>{
 
 test('D644 the host gets public scene data only, and stale or foreign anchors are refused',async()=>{
  globalThis.document??={documentElement:{}};
- const {sceneMessage,parseAnchors,sceneRect,wantsFrames}=await import('../../../cockpit/.tmp/compiled/src/porthole-wire.js');
+ const {sceneMessage,parseAnchors,sceneRect,wantsFrames}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/porthole-wire.js');
  const s=portholeScene(source([model('a',60,.3,'anthropic')],['a'],{hud:['a']}));
  const m=sceneMessage(s,7,{l:300,t:24,r:585,b:225},false,{path:'runtime/porthole-stills/assets/background-night-890-short-2x.png',frame:{l:0,t:0,r:636,b:244},clip:{l:0,t:0,r:636,b:244},dim:.2});
  assert.deepEqual(Object.keys(m).sort(),['backplate','orbits','rect','reduceMotion','rocketPt','rockets','seq','type']);
@@ -126,7 +126,7 @@ test('D644 the host gets public scene data only, and stale or foreign anchors ar
  assert.deepEqual(sceneRect({width:636,height:244}),{l:300,t:24,r:585,b:225});
 });
 test('D631 frames are asked for only while the cockpit is active, its porthole open and the page visible',async()=>{
- const {wantsFrames}=await import('../../../cockpit/.tmp/compiled/src/porthole-wire.js');
+ const {wantsFrames}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/porthole-wire.js');
  assert.equal(wantsFrames({active:'true',shell:'open',hidden:false}),true);
  for(const s of [{active:'false',shell:'open',hidden:false},{active:'true',shell:'closed',hidden:false},{active:'true',shell:'closing',hidden:false},{active:'true',shell:'open',hidden:true},{active:undefined,shell:undefined,hidden:false}])assert.equal(wantsFrames(s),false);
 });

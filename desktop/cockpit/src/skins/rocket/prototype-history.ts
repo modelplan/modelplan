@@ -2,11 +2,11 @@
 // Maps cockpitHistoryV1 into the study pages' shapes. Sources are this device's tools, joined to a subscription only
 // through the producer's current binding (owner D-D: shown as local records). A day or hour without an observation
 // stays null, never zero, and the page says nothing about days before the recording began.
-import {ht} from './host-text.js';
-import {costView,windowTokens} from './prototype-cost.js';
-import {cardUsage,cardTotal,type CardUse} from './model-card.js';
-import type {WireCockpitData,WireCockpitHistory,WireCockpitUsageWindow} from '../generated/wire.js';
-import {overviewCost,type OverviewCost} from './overview-cost.js';
+import {ht} from '../../host-text.js';
+import {costView,windowTokens} from '../../prototype-cost.js';
+import {cardUsage,cardTotal,type CardUse} from '../../model-card.js';
+import type {WireCockpitData,WireCockpitHistory,WireCockpitUsageWindow} from '../../../generated/wire.js';
+import {overviewCost,type OverviewCost} from '../../overview-cost.js';
 
 const HOUR=36e5,DAYS=182,LONG_DAYS=30;
 const dayKey=(at:number)=>{const d=new Date(at);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};

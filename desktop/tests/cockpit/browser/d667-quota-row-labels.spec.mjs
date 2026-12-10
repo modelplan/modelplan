@@ -45,8 +45,8 @@ test(`D667 the third row is headed 额外/Extra whether or not a second window k
  await expect(page.locator('.eng-cols .qcell[data-kind="extra"]')).toHaveAttribute('data-tag',/MCP/);
  // Codex's used-up weekly window is in the weekly row, not the extra row
  const codex=page.locator('.eng-cols .ec').first();
- await expect(codex.locator('.qcell[data-row="second"] .qvalue')).toHaveText('0');
- await expect(codex.locator('.qcell[data-row="other"]')).toHaveClass(/none/);
+ await expect(codex.locator('[data-role=quota-cell][data-row="second"] .qvalue')).toHaveText('0');
+ await expect(codex.locator('[data-role=quota-cell][data-row="other"]')).toHaveClass(/none/);
  // only ZCode's MCP window left on the page: the heading must not turn into "MCP"
  const solo=fixture(true);solo.projection.rows=[solo.projection.rows[1]];
  await open(page,locale,solo);
@@ -79,7 +79,7 @@ test(`D667 an unreported effort with a ★High and an unpriced model fit the car
  Object.assign(glm,{short:'GLM-5.4',name:'GLM-5.4',rec:'High',e:[['Low',30,.1,10],['Med',34,.2,20],['High',38,.3,30],['Max',41,.9,60]],sessions:[],live:true,use:{tokens:406e6,share:.33}});
  fixture.data.details.sessions=[];
  await page.evaluate(async({data,publication,locale})=>{
-  const {mountPrototypeDeck}=await import('/src/prototype-deck.js');
+  const {mountPrototypeDeck}=await import('/src/skins/rocket/prototype-deck.js');
   const deck=mountPrototypeDeck(document.querySelector('#cockpit'),undefined,{publication,liveSessions:[],resetEvents:null,history:null});
   deck.locale(locale);deck.render(data,Date.parse('2026-10-20T14:05:00Z'));
  },{...fixture,locale});

@@ -35,7 +35,7 @@ test('browser rejects malformed/unknown input; private HTML is text and clear pr
   const {send}=await open(page);
   const data=sample();data.projection.rows[0].name.en='<img src=x onerror="window.__xss=true"> PRIVATE-CANARY';
   await display(page,send,data);
-  await expect(page.locator('.ck-eng')).toContainText('PRIVATE-CANARY');
+  await expect(page.locator('[data-role=quota-panel]')).toContainText('PRIVATE-CANARY');
   expect(await page.evaluate(()=>window.__xss)).toBeUndefined();
   expect(await page.locator('.private-content img').count()).toBe(0);
   for(const raw of ['{','null',send('plugin/install'),send('display',{data:{...sample(),credentials:'forbidden'}})])expect(await receive(page,raw)).toBe(false);

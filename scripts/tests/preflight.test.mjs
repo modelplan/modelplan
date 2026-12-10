@@ -150,6 +150,15 @@ test("cockpit changes run the related WebKit specs one file at a time after an o
   assert.ok(!names(selectChecks({ changed: ["README.md"], browserSpecs: specs })).includes("webkit spec"));
 });
 
+test("D700: frozen rocket specs never gate local preflight", () => {
+  const c = selectChecks({
+    changed: [`${B}c-hud.spec.mjs`, "desktop/cockpit/web/cockpit.css"],
+    browserSpecs: specs,
+    rocketSpecs: ["c-hud.spec.mjs"],
+  });
+  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$"]);
+});
+
 test("a changed browser spec always runs and ranks first; unrelated specs are left out", () => {
   const c = selectChecks({ changed: [`${B}c-other.spec.mjs`], browserSpecs: specs });
   assert.deepEqual(webkitArgs(c), ["browser/c-other\\.spec\\.mjs$"]);

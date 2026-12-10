@@ -15,17 +15,17 @@ test('named 5h and weekly rows exclude restricted, special and unknown pools',as
  for(const [role,duration,row,alias,wrong] of [['session',18000,'first','five_hour','weekly'],['weekly',604800,'second','weekly','five_hour']]){
   const general={...structuredClone(seed),id:`${role}:${duration}:main:main`,role,durationSeconds:duration,limitKey:'main',poolKey:'main',remainingPercent:75};delete general.modelScope;
   const restricted={...structuredClone(general),id:`${role}:${duration}:code_review:code_review`,limitKey:'code_review',poolKey:'code_review',modelScope:{models:['opus']},remainingPercent:1};
-  for(const pair of [[restricted,general],[general,restricted]]){const col=await show(pair);await expect(col.locator(`.qcell[data-row=${row}] .qvalue`)).toHaveText('75');await expect(col.locator('.qcell[data-row=other] .qvalue')).toHaveText('1');}
+  for(const pair of [[restricted,general],[general,restricted]]){const col=await show(pair);await expect(col.locator(`[data-role=quota-cell][data-row=${row}] .qvalue`)).toHaveText('75');await expect(col.locator('[data-role=quota-cell][data-row=other] .qvalue')).toHaveText('1');}
   const named={...restricted,modelScope:undefined,remainingPercent:2};delete named.modelScope;
-  for(const pair of [[named,general],[general,named]]){const col=await show(pair);await expect(col.locator(`.qcell[data-row=${row}] .qvalue`)).toHaveText('75');await expect(col.locator('.qcell[data-row=other] .qvalue')).toHaveText('2');}
+  for(const pair of [[named,general],[general,named]]){const col=await show(pair);await expect(col.locator(`[data-role=quota-cell][data-row=${row}] .qvalue`)).toHaveText('75');await expect(col.locator('[data-role=quota-cell][data-row=other] .qvalue')).toHaveText('2');}
   for(const [field,value,percent] of [['poolKey','code_review',3],['limitKey',wrong,4],['limitKey','other',8],['limitKey','unrecognized',9]]){
-   const item={...general,[field]:value,remainingPercent:percent};const col=await show([item]);await expect(col.locator(`.qcell[data-row=${row}]`)).toBeEmpty();await expect(col.locator('.qcell[data-row=other] .qvalue')).toHaveText(String(percent));
+   const item={...general,[field]:value,remainingPercent:percent};const col=await show([item]);await expect(col.locator(`[data-role=quota-cell][data-row=${row}]`)).toBeEmpty();await expect(col.locator('[data-role=quota-cell][data-row=other] .qvalue')).toHaveText(String(percent));
   }
-  const accepted={...general,limitKey:alias};const col=await show([accepted]);await expect(col.locator(`.qcell[data-row=${row}] .qvalue`)).toHaveText('75');
-  const modelUnknown={...restricted,modelScope:{models:['unknown']}};const unknown=await show([modelUnknown]);await expect(unknown.locator(`.qcell[data-row=${row}]`)).toBeEmpty();await expect(unknown.locator('.qcell[data-row=other] .qvalue')).toHaveText('1');
+  const accepted={...general,limitKey:alias};const col=await show([accepted]);await expect(col.locator(`[data-role=quota-cell][data-row=${row}] .qvalue`)).toHaveText('75');
+  const modelUnknown={...restricted,modelScope:{models:['unknown']}};const unknown=await show([modelUnknown]);await expect(unknown.locator(`[data-role=quota-cell][data-row=${row}]`)).toBeEmpty();await expect(unknown.locator('[data-role=quota-cell][data-row=other] .qvalue')).toHaveText('1');
  }
  const other={...seed,id:'other:604800:main:main',role:'other',durationSeconds:604800,limitKey:'main',poolKey:'main',remainingPercent:12};delete other.modelScope;
- const col=await show([other]);await expect(col.locator('.qcell[data-row=second]')).toBeEmpty();await expect(col.locator('.qcell[data-row=other] .qvalue')).toHaveText('12');
+ const col=await show([other]);await expect(col.locator('[data-role=quota-cell][data-row=second]')).toBeEmpty();await expect(col.locator('[data-role=quota-cell][data-row=other] .qvalue')).toHaveText('12');
  account.windows=[{...other,modelScope:{models:[]}}];expect(await receive(send('display',{data}))).toBe(false);
 });
 

@@ -7,15 +7,15 @@
 // D667 (owner 2026-12-09, restraint pass): with nothing running the strip is one line, "没有会话在跑 · 最近：…" (the last
 // session seen); while sessions run it shows them, one to three rows; beyond three, three rows and "另 N 个 ›", which opens
 // the 去向 page's sessions view. The strip reports its line count so the freed height goes to the big screen.
-import {ht} from './host-text.js';
+import {ht} from '../../host-text.js';
 import {TAPE_ROWS,tapeLineCount} from './prototype-layout.js';
-import {tapeLabel} from './a11y-labels.js';
-import type {WireCockpitData} from '../generated/wire.js';
-import {cockpitMembers} from './members.js';
-import {sessionMember,memberColours,NEUTRAL} from './session-binding.js';
-import {shortLabel} from '../study/rocket-r1/short-label.js';
-import {sessionLine} from '../study/rocket-r1/session-line.js';
-import {approxCost} from '../study/rocket-r1/mfd-pages/fmt.js';
+import {tapeLabel} from '../../a11y-labels.js';
+import type {WireCockpitData} from '../../../generated/wire.js';
+import {cockpitMembers} from '../../members.js';
+import {sessionMember,memberColours,NEUTRAL} from '../../session-binding.js';
+import {shortLabel} from '../../../study/rocket-r1/short-label.js';
+import {sessionLine} from '../../../study/rocket-r1/session-line.js';
+import {approxCost} from '../../../study/rocket-r1/mfd-pages/fmt.js';
 // The producer's label for a project that has a reference but no name the tool stores (cockpit_details.go).
 const UNNAMED='Unnamed project';
 type Locale='en'|'zh-CN';
@@ -57,7 +57,7 @@ export function mountPrototypeTape(root:HTMLElement,link?:TapeLink,onLines?:(lin
    // CKP-STRIP-16: an unknown elapsed time or token count leaves its cell empty (the grid keeps its columns), never "--".
    const model=line.unknownModel?ht(locale,'host.unknownModel'):line.model,badge=ht(locale,'host.unlistedModel'),elapsed=line.elapsed===null?'':ht(locale,'host.sessionElapsed',{d:line.elapsed}),tokens=line.tokens===null?'':ht(locale,'host.sessionTokens',{n:line.tokens});
    const right=line.running?`●${line.rate===null?'':` ${esc(Math.round(line.rate))}<em class="t-unit"> t/s</em>`}<i class="t-cur" aria-hidden="true"></i>`:esc(line.ago??'');
-   return `<button class="tl t-observed" type="button"${linked?'':' aria-disabled="true" tabindex="-1"'} data-session="${esc(s.sessionRef)}" data-state="${line.running?'running':'idle'}" aria-label="${esc([line.tool,project,sessionTitle,[model,line.unlisted?badge:'',line.effort].filter(Boolean).join(' '),elapsed,tokens,cost,running,line.running?rateLabel:line.ago].filter(Boolean).join(' · '))}">
+   return `<button class="tl t-observed" data-role="session-row" type="button"${linked?'':' aria-disabled="true" tabindex="-1"'} data-session="${esc(s.sessionRef)}" data-state="${line.running?'running':'idle'}" aria-label="${esc([line.tool,project,sessionTitle,[model,line.unlisted?badge:'',line.effort].filter(Boolean).join(' '),elapsed,tokens,cost,running,line.running?rateLabel:line.ago].filter(Boolean).join(' · '))}">
    <i class="chip"></i><span class="t-tool" title="${esc(s.source)}">${esc(line.tool)}</span><span class="t-proj">${esc(project)}</span><span class="t-title"${sessionTitle?` title="${esc(sessionTitle)}"`:''}>${esc(sessionTitle)}</span>
    <span class="t-me"><span class="t-model${line.unknownModel?' t-unknown':line.unlisted?' t-unlisted':''}" title="${esc(line.unlisted?(s.modelDisplay??''):s.model)}">${esc(model)}</span>${line.unlisted?` <span class="t-badge">${esc(badge)}</span>`:''}${line.effort?` <span class="t-eff">${esc(line.effort)}</span>`:''}</span>
    <span class="t-elapsed">${esc(line.elapsed??'')}</span><span class="t-tok">${esc(line.tokens??'')}</span><span class="t-cost">${esc(cost)}</span><span class="t-live">${right}</span></button>`;

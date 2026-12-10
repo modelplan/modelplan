@@ -6,7 +6,7 @@
 // Reduce Motion; web/cockpit.css gates it on an active, open, visible page). No WebGL, no personal data:
 // the roster is the public study fleet.
 // Prototype: rocket-r1/porthole.js:187-192 (syncStill) and study/porthole-sprites/composer.js:13-31,34.
-import {ht} from './host-text.js';
+import {ht} from '../../host-text.js';
 export type StillLayer={left:number;top:number;width:number;height:number;file:string};
 export type StillModel={id:string;name?:string;nozzle:{x:number;y:number};body?:StillLayer;flame?:StillLayer;halo?:StillLayer};
 export type StillProjection={id:string;theme:'night'|'day';layout:890;width:number;height:number;background:string;models:StillModel[]};

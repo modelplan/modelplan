@@ -44,7 +44,7 @@ function banked(status='confirmed',kind='reset_credit'){
  data.details.sessions=[];
  return data;
 }
-const key=page=>page.locator('.eng-keys .ek[data-sub]').first(),col=page=>page.locator('.eng-cols .ec[data-col]').first();
+const key=page=>page.locator('.eng-keys [data-role=scope-key][data-sub]').first(),col=page=>page.locator('[data-role=subscription-column][data-col]').first();
 
 test('D466 a confirmed banked reset: solid key dot, no reserve +1 until this Mac reads the new count, never a cell announcement',async({page})=>{
  await open(page,banked());
@@ -52,7 +52,7 @@ test('D466 a confirmed banked reset: solid key dot, no reserve +1 until this Mac
  await expect(col(page).locator('.qrow-r .qrv-plus')).toHaveCount(0);// 12-03: a confirmation alone claims no +1
  await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');// D474 §3.1: the narrow reserve form (4 columns are narrow)
  // The weekly cell keeps its own reading; no announcement in any cell, no "已重置" anywhere on the page.
- await expect(col(page).locator('.qcell[data-row="second"] .qvalue')).toHaveText('60');
+ await expect(col(page).locator('[data-role=quota-cell][data-row="second"] .qvalue')).toHaveText('60');
  expect(await page.locator('#cockpit').innerText()).not.toMatch(/已重置|等读数/);
  for(const cell of await page.locator('.qcell .qtxt').all())expect(await cell.getAttribute('data-full')).not.toMatch(/已重置|等读数/);
 });
@@ -63,14 +63,14 @@ test('12-03 a banked reset this Mac has read arrive: reserve +1, the key dot ask
  await expect(col(page).locator('.qrow-r .qrv-plus')).toHaveText('+1');
  await expect(key(page).locator('.ek-news')).toHaveCount(0);
  await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');// D474 §3.1: the narrow reserve form (4 columns are narrow)
- await page.locator('[data-caution]').click();// the look: the +1 is news until 30 min after it
+ await page.locator('[data-role=alert-control]').click();// the look: the +1 is news until 30 min after it
  expect(await receive(send('tick',{nowUnixMs:String(NOW+30*MIN),reason:'deadline'}))).toBe(true);
  await expect(col(page).locator('.qrv-plus')).toHaveCount(0);
  await expect(col(page).locator('.qrow-r .qrv-c')).toHaveText('1次');
 });
 test('D466 the news clock ends 30 min after the look: dot and alert line go; the page asked for that tick',async({page})=>{
  const {send,receive}=await open(page,banked());
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  const line=page.locator('.pg-alerts .mfd-alerts.all li.al-blue');
  await expect(line).toHaveCount(1);await expect(line.locator('i.al-dot.solid')).toHaveCount(1);
  const deadline=await page.evaluate(()=>window.__posts.filter(m=>m.type==='nextDeadline').map(m=>m.deadlineUnixMs));
@@ -88,7 +88,7 @@ test('D466 an announcement is a hollow dot on the key and in the list; other row
  await open(page,data);
  await expect(key(page).locator('.ek-news')).toHaveClass(/\bhollow\b/);
  await expect(col(page).locator('.qrv-plus')).toHaveCount(0);
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  await expect(page.locator('.pg-alerts li.al-blue i.al-dot.hollow')).toHaveCount(1);
  await expect(page.locator('.pg-alerts li.al-red')).toHaveCount(1);
  await expect(page.locator('.pg-alerts li.al-red i.al-dot')).toHaveCount(0);
@@ -108,7 +108,7 @@ test('macrevb-1290-1 hidden subscription: no look and no newsLook; shown again, 
  const data=banked();const ref=data.projection.rows[0].accounts[0].subscriptionRef;
  const {send,receive}=await open(page,data,'zh-CN',{hidden:[ref],news:[]});// a host with the shared clock, no answers yet
  const looks=()=>page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='newsLook'));
- await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(3);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(3);
  await expect(page.locator('.ek-news')).toHaveCount(0);
  expect(await looks()).toEqual([]);
  expect(await receive(send('tick',{nowUnixMs:String(NOW+40*MIN),reason:'deadline'}))).toBe(true);
@@ -120,7 +120,7 @@ test('macrevb-1290-1 hidden subscription: no look and no newsLook; shown again, 
  await expect(key(page).locator('.ek-news.solid')).toHaveCount(1);
  expect(await looks()).toEqual([]);
  const looked=shown+2*MIN;await page.clock.setFixedTime(new Date(looked));
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  await expect.poll(async()=>(await looks()).map(m=>m.events)).toEqual([[{id:'codex-banked-1127',status:'confirmed'}]]);
  const last=await page.evaluate(()=>window.__posts.filter(m=>m.type==='nextDeadline').at(-1)?.deadlineUnixMs);
  expect(last).toBe(String(looked+30*MIN));
@@ -162,8 +162,8 @@ for(const via of ['page','alerts'])test(`macrevb-1290-1 news off the shown page 
  await expect(page.locator('.pg-overview .mfd-alerts .ov-more')).toHaveCount(1);
  expect(await looks(page)).toEqual([]);
  const at=NOW+7*MIN;await page.clock.setFixedTime(new Date(at));
- if(via==='page'){await page.locator('.eng-pk[data-bpage="1"]').click();await expect(page.locator('.eng-keys .ek-news.solid')).toHaveCount(1);}
- else{await page.locator('[data-caution]').click();await expect(page.locator('.pg-alerts li.al-blue[data-news]')).toHaveCount(1);}
+ if(via==='page'){await page.locator('.eng-pk[data-role=subscription-page-key][data-bpage="1"]').click();await expect(page.locator('.eng-keys .ek-news.solid')).toHaveCount(1);}
+ else{await page.locator('[data-role=alert-control]').click();await expect(page.locator('.pg-alerts li.al-blue[data-news]')).toHaveCount(1);}
  await expect.poll(()=>looks(page)).toEqual([[{id:'codex-banked-1127',status:'confirmed'}]]);
  const last=await page.evaluate(()=>window.__posts.filter(m=>m.type==='nextDeadline').at(-1)?.deadlineUnixMs);
  expect(last).toBe(String(at+30*MIN));
@@ -190,6 +190,6 @@ test('D466 a refresh never looks: news delivered to an open cockpit waits for th
  expect(await receive(send('display',{data:banked()}))).toBe(true);
  await expect(key(page).locator('.ek-news')).toHaveCount(1);
  expect(await looks()).toBe(0);
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  await expect.poll(looks).toBe(1);
 });

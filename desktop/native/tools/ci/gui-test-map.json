@@ -33,8 +33,6 @@
           "DockRingReadoutFadeTests",
           "DockWorkingHostInjectionTests",
           "G1WidgetSettingsJourneys",
-          "G390RingTimeDotTests",
-          "G3_125RingClosureTests",
           "HostVerifiedWindowAdapterTests",
           "MENU04MenuBarDisplayTests",
           "NormalEntryActivityTests",
@@ -56,7 +54,6 @@
       ],
       "classes": {
         "app-integration": [
-          "G390RingTimeDotTests",
           "V13MarkProvenanceTests",
           "ZaiMarkSwitchTests"
         ]

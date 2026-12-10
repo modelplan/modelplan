@@ -96,7 +96,7 @@ export function goPackageLines(output) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, webkitAvailable = true }) {
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -151,7 +151,8 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     nodeTest("GUI map tests", guiTests);
   }
   if (changed.some((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f) || f.startsWith(BROWSER))) {
-    const related = relatedWebkitSpecs(changed, browserSpecs);
+    const related = relatedWebkitSpecs(changed, browserSpecs)
+      .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
     const run = related.slice(0, WEBKIT_CAP).map((r) => r.spec);
     const rest = related.slice(WEBKIT_CAP).map((r) => r.spec);
     if (!related.length) checks.push({ name: "webkit", kind: "note", note: "no WebKit spec relates to the changed cockpit files (CI runs the full WebKit suite)" });
@@ -370,9 +371,11 @@ async function main() {
     const browserSpecs = Object.fromEntries(
       list(BROWSER, (f) => f.endsWith(".spec.mjs")).map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
     );
+    const frozen = resolve(snap, "desktop/tests/cockpit/rocket-frozen.json");
+    const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, webkitAvailable: webkitInstalled() });
+    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled() });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {

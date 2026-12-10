@@ -33,15 +33,15 @@ const subscription=async page=>{await page.keyboard.press('Alt+1');await page.ge
 // D667: the range key is now the strip's (the big screen no longer repeats it).
 test('D59 / CKP-SHELL-50 the range key switches the usage block between the 7- and 30-day records',async({page})=>{
  await open(page,fixture());await subscription(page);
- const stats=page.locator('.sp-stats'),lit=page.locator('[data-range-key][aria-checked="true"]');
+ const stats=page.locator('.sp-stats'),lit=page.locator('[data-role=range-key][data-range-key][aria-checked="true"]');
  await expect(page.locator('[data-opt="range"]')).toHaveCount(0);// D667: no second range key on the big screen
  await expect(stats).toHaveAttribute('data-days','7');await expect(stats).toContainText('1k');await expect(stats).toContainText('40 t/s');
  await expect(lit).toHaveAttribute('data-range-key','7d');
- await page.locator('[data-range-key="30d"]').click();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  await expect(stats).toHaveAttribute('data-days','30');await expect(stats).toContainText('48k');await expect(stats).toContainText('35 t/s');
  await expect(lit).toHaveAttribute('data-range-key','30d');
  // Today has no statistics yet and says so (never another range's numbers).
- await page.locator('[data-range-key="today"]').click();await expect(stats).toHaveAttribute('data-days','today');
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();await expect(stats).toHaveAttribute('data-days','today');
  await expect(stats).toContainText('No usage statistics for today yet');
 });
 

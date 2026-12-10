@@ -1,0 +1,1 @@
+Refresh the public client docs: the Claude Code plugin links to the Toolbay page, the desktop README leads with the native app and marks the Tauri notes as legacy, product-surfaces says Claude Code quota comes from the saved login with the status line as fallback, and the Launch button and Model Map names replace the old ignition button and launch field wording.

@@ -5,8 +5,8 @@
 // sits on top: the name chips with their leaders, the "+n ⤢" pill and the D637 unscored line under the HUD. Until the
 // host says it draws the scene (official edition with Metal), the porthole keeps the 2D stills (porthole-still.ts).
 // The page asks for frames only while the cockpit is active, open and visible; the host also stops on its own.
-import {ht} from './host-text.js';
-import type {WireCockpitData} from '../generated/wire.js';
+import {ht} from '../../host-text.js';
+import type {WireCockpitData} from '../../../generated/wire.js';
 import {portholeScene,sceneSource,type PortholeScene,type SceneRocket} from './porthole-scene.js';
 import {layoutPlates,tightName,CHIP_H,type Plate,type PlateRocket,type Rect} from './porthole-plates.js';
 import {parseAnchors,sceneMessage,sceneRect,wantsFrames,type Anchor,type Backplate} from './porthole-wire.js';

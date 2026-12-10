@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const proto=name=>read(`../../../cockpit/prototype/prototype-${name}.css`);
 const css=read('../../../cockpit/web/cockpit.css'),r5=proto('cockpit-r5'),theme=proto('theme'),engine=proto('engine'),mfd=proto('mfd'),faders=proto('faders');
-const deck=read('../../../cockpit/src/prototype-deck.ts'),view=read('../../../cockpit/src/view.ts');
+const deck=read('../../../cockpit/src/skins/rocket/prototype-deck.ts'),view=read('../../../cockpit/src/skins/rocket/view.ts');
 const all=[css,r5,theme,engine,mfd,faders].join('\n');
 
 test('D667 every screen is one flat black glass: no vignette, glare, lip, inner shadow or scan dots',()=>{
@@ -60,13 +60,13 @@ test('D667 keys: 1–5 open the five views, ⌥0–⌥9 pick a subscription, [ a
 });
 
 test('D667 the session strip is one line with nothing running, a row per running session up to three, then one overflow line',async()=>{
- const {tapeLineCount,TAPE_ROWS}=await import('../../../cockpit/.tmp/compiled/src/prototype-layout.js');
+ const {tapeLineCount,TAPE_ROWS}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-layout.js');
  assert.equal(TAPE_ROWS,3);
  assert.deepEqual([0,1,2,3,4,9].map(tapeLineCount),[1,1,2,3,4,4]);
 });
 
 test('D667 the height the strip does not use goes to the console row; the two keep their sum so the hull never moves',async()=>{
- const {cockpitLayout,tapeHeight}=await import('../../../cockpit/.tmp/compiled/src/prototype-layout.js');
+ const {cockpitLayout,tapeHeight}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-layout.js');
  // The console row is sized from the reading before the big screen draws, so no size-driven redraw follows a reading.
  assert.match(view,/applyLayout\(tapeLinesFor\(shown\)\);deck\.render\(shown,at\);tape\.render\(/);
  assert.deepEqual(cockpitLayout(890),{h:890,console:257,tapeLines:5,tapeH:94,eng:226},'the old fixed layout is the default');

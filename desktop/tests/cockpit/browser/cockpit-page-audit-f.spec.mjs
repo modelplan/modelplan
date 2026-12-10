@@ -29,7 +29,7 @@ async function open(page,data){
  await display(data);return display;
 }
 const fader=(page,name)=>page.locator('.fd-ch:not(.empty)').filter({has:page.locator(`.fd-strip[aria-label^="Synthetic ${name}:"]`)});
-const screen=page=>page.locator('.mfd-page.pg-compare');
+const screen=page=>page.locator('[data-role=screen-page][data-page-id=compare]');
 
 test('audit F 1 (CKP-FAD-09): an open trial stays on its model when a session update reorders the faders',async({page})=>{
  const display=await open(page,fixture());

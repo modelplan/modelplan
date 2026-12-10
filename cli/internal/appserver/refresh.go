@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -85,6 +86,19 @@ const zaiManualEvery = 30 * time.Second
 
 func zaiRefreshScope(scope string) bool {
 	return scope == consent.ScopeZaiAccountUsageAPIKey || scope == consent.ScopeZaiAccountUsageSavedLogin
+}
+
+// zaiManualNext: while the last ZCode / Z.ai push is younger than zaiManualEvery, when the next one may go.
+func (s *RefreshScheduler) zaiManualNext(scope string, now time.Time) (time.Time, bool) {
+	if !zaiRefreshScope(scope) {
+		return time.Time{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.zaiManualAt.IsZero() || now.Sub(s.zaiManualAt) >= zaiManualEvery {
+		return time.Time{}, false
+	}
+	return s.zaiManualAt.Add(zaiManualEvery), true
 }
 
 // zaiManualDue: a refresh the user asked for may go through the cooldown of a ZCode / Z.ai read, at most
@@ -594,6 +608,15 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	defer cancel()
 	if manual {
 		ctx = quota.WithManualRefresh(ctx)
+	}
+	// D692: who started this round, for the reader black box.
+	switch {
+	case job.member != nil:
+		ctx = blackbox.WithTrigger(ctx, blackbox.TriggerDesktop)
+	case !job.automatic:
+		ctx = blackbox.WithTrigger(ctx, blackbox.TriggerManual)
+	default:
+		ctx = blackbox.WithTrigger(ctx, blackbox.TriggerAuto)
 	}
 	started := s.now()
 	attempted = true

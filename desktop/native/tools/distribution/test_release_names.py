@@ -38,6 +38,21 @@ class ReleaseNamesTests(unittest.TestCase):
                     self.assertNotIn('Community', text)
                     self.assertNotIn('社区版', text)
 
+    def test_release_check_accepts_te_templates_only_in_the_official_bundle(self):
+        official = self.package('official')
+        neutral = self.package()
+        for pixels in (16, 32):
+            relative = f'Contents/Resources/TE/menubar-mark-v2-{pixels}.png'
+            source = official / relative
+            self.assertTrue(source.is_file())
+            self.assertIn(relative, names.reserved_art(official))
+            self.assertEqual(names.problems(official, 'official'), [])
+            leaked = neutral / relative
+            leaked.parent.mkdir(parents=True, exist_ok=True)
+            leaked.write_bytes(source.read_bytes())
+            self.assertTrue(any(line.startswith('neutral edition carries reserved artwork:') and relative in line
+                                for line in names.problems(neutral, 'neutral')))
+
     def test_release_bundle_must_not_carry_community_or_shequban(self):
         app = self.package('official')
         for needle in ('ModelPlan Community', '社区版'):

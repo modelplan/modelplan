@@ -27,10 +27,10 @@ async function open(page,{community,theme=appearance.theme,payload=data()}){
  expect(await receive(send('load',{appearance:{...appearance,theme,reduceMotion:true},shell}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:payload}))).toBe(true);
- await page.waitForFunction(()=>document.querySelectorAll('.eng-keys .ek[data-sub]').length>=4);
+ await page.waitForFunction(()=>document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]').length>=4);
  return failed;
 }
-const keys=page=>page.locator('.eng-keys .ek[data-sub]').evaluateAll(list=>list.map(k=>{
+const keys=page=>page.locator('.eng-keys [data-role=scope-key][data-sub]').evaluateAll(list=>list.map(k=>{
  const img=k.querySelector('img.lamp'),mono=k.querySelector('.lamp.mono'),box=(img??mono)?.getBoundingClientRect();
  return {name:k.querySelector('.ek-name')?.dataset.full,img:img?{src:img.getAttribute('src'),loaded:img.complete&&img.naturalWidth>0,filter:getComputedStyle(img).filter}:null,
   mono:mono?{text:mono.textContent,colour:getComputedStyle(mono).color,width:box.width,height:box.height}:null};
@@ -56,7 +56,7 @@ for(const community of [false,true])test(`every subscription key shows the vendo
 
 test('D525 the OpenCode key shows a white square outline with a transparent centre',async({page})=>{
  await open(page,{community:false});
- const mark=page.locator('.eng-keys .ek[data-sub]').filter({hasText:'OpenCode Go'}).locator('img.lamp');
+ const mark=page.locator('.eng-keys [data-role=scope-key][data-sub]').filter({hasText:'OpenCode Go'}).locator('img.lamp');
  await expect(mark).toBeVisible();
  await expect.poll(()=>mark.evaluate(img=>img.complete&&img.naturalWidth>0)).toBe(true);
  const pixels=await mark.evaluate(img=>{
@@ -68,7 +68,7 @@ test('D525 the OpenCode key shows a white square outline with a transparent cent
  expect(pixels).toMatchObject({square:true,centre:0,edge:255});
  expect(pixels.filter).toContain('invert(1)');
 
- await page.locator('.eng-keys .ek[data-sub]').filter({hasText:'OpenCode Go'}).click();
+ await page.locator('.eng-keys [data-role=scope-key][data-sub]').filter({hasText:'OpenCode Go'}).click();
  await page.getByRole('button',{name:'Plans',exact:true}).click();
  const cardMark=page.locator('.sp-h .mg');
  await expect(cardMark).toBeVisible();
@@ -80,7 +80,7 @@ for(const [vendor,name] of [['opencode','OpenCode Go'],['cursor','Cursor'],['cop
  const payload=data(),row=payload.projection.rows.find(r=>r.id==='opencodego');
  row.id=vendor==='opencode'?'opencodego':vendor;row.vendorKey=vendor;row.name={en:name,zh:name};
  await open(page,{community:false,theme:'day',payload});
- await page.locator('.eng-keys .ek[data-sub]').filter({hasText:name}).click();
+ await page.locator('.eng-keys [data-role=scope-key][data-sub]').filter({hasText:name}).click();
  await page.getByRole('button',{name:'Plans',exact:true}).click();
  const mark=page.locator('.sp-h .mg');
  await expect(mark).toBeVisible();
