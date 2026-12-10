@@ -1,18 +1,23 @@
 package quota
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
 // This reservation contains no reading, identity, profile or consent data. Keep
 // it across Forget/disconnect so a new grant or process cannot reset the budget.
 type readerAttempt struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	NextAttemptAt time.Time `json:"nextAttemptAt"`
+	SchemaVersion int        `json:"schemaVersion"`
+	NextAttemptAt time.Time  `json:"nextAttemptAt"`
+	AttemptAt     *time.Time `json:"attemptAt,omitempty"`
+	ServerUntil   *time.Time `json:"serverUntil,omitempty"`
 }
 
 func readerAttemptPath(cache, provider string) string {
@@ -20,15 +25,20 @@ func readerAttemptPath(cache, provider string) string {
 }
 
 func loadReaderAttempt(cache, provider string) (time.Time, error) {
+	s, err := readReaderAttempt(cache, provider)
+	return antigravityClamp(cache, provider, s.NextAttemptAt), err
+}
+
+func readReaderAttempt(cache, provider string) (readerAttempt, error) {
 	b, status := readBounded(readerAttemptPath(cache, provider), 4096)
 	if status == "missing" {
-		return time.Time{}, nil
+		return readerAttempt{SchemaVersion: 1}, nil
 	}
 	var s readerAttempt
 	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
-		return time.Time{}, errors.New("reader budget unavailable")
+		return readerAttempt{}, errors.New("reader budget unavailable")
 	}
-	return antigravityClamp(cache, provider, s.NextAttemptAt), nil
+	return s, nil
 }
 
 func readerAttemptDue(cache, provider string, now time.Time) bool {
@@ -53,11 +63,20 @@ func reserveReaderAttempt(cache, provider string, next time.Time) error {
 // read the user asked for uses it directly, after it has read (Codex manual refresh): its own
 // result, not an older failure's back-off, decides the next automatic read. Caller holds the lock.
 func setReaderAttempt(cache, provider string, next time.Time) error {
+	s, err := readReaderAttempt(cache, provider)
+	if err != nil {
+		return err
+	}
+	s.NextAttemptAt = next.UTC()
+	return writeReaderAttempt(cache, provider, s)
+}
+
+func writeReaderAttempt(cache, provider string, s readerAttempt) error {
 	path := readerAttemptPath(cache, provider)
 	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return errors.New("reader budget unavailable")
 	}
-	b, _ := json.Marshal(readerAttempt{SchemaVersion: 1, NextAttemptAt: next.UTC()})
+	b, _ := json.Marshal(s)
 	if writeAtomic(path, append(b, '\n')) != nil {
 		return errors.New("reader budget unavailable")
 	}
@@ -116,4 +135,76 @@ func replaceReaderAttempt(cache, provider string, failureDeadline, next time.Tim
 		return errors.New("reader budget unavailable")
 	}
 	return nil
+}
+
+// explicitReaderSpacing applies to every ZCode and Codex dispatch, including a
+// manual refresh following an automatic read. Server holds survive restarts.
+const explicitReaderSpacing = 30 * time.Second
+
+func (s readerAttempt) deadline(local, last time.Time, code string, manual bool) time.Time {
+	if s.AttemptAt != nil {
+		last = *s.AttemptAt
+	}
+	next := local
+	if manual {
+		spacing := last.Add(explicitReaderSpacing)
+		if code == "" {
+			next = laterRefreshTime(local, spacing)
+		} else {
+			next = spacing
+		}
+	}
+	if s.ServerUntil != nil {
+		next = laterRefreshTime(next, *s.ServerUntil)
+	} else if s.AttemptAt == nil && code == "http_429" {
+		// Older caches combined the server hold and local deadline.
+		next = laterRefreshTime(next, local)
+	}
+	return next
+}
+
+type readerAttemptKey struct{}
+
+type admittedReaderAttempt struct {
+	at          time.Time
+	serverUntil time.Time
+}
+
+func startReaderAttempt(ctx context.Context, cache, provider string, now, next time.Time) (context.Context, error) {
+	attempt := readerAttempt{SchemaVersion: 1, AttemptAt: readerTime(now.UTC()), NextAttemptAt: next.UTC()}
+	if err := writeReaderAttempt(cache, provider, attempt); err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, readerAttemptKey{}, &admittedReaderAttempt{at: now}), nil
+}
+
+func currentReaderAttempt(ctx context.Context) *admittedReaderAttempt {
+	round, _ := ctx.Value(readerAttemptKey{}).(*admittedReaderAttempt)
+	return round
+}
+
+func noteReaderRateLimit(ctx context.Context, response *http.Response) {
+	round := currentReaderAttempt(ctx)
+	if round == nil || response.StatusCode != http.StatusTooManyRequests && response.StatusCode != http.StatusServiceUnavailable {
+		return
+	}
+	header := response.Header.Get("Retry-After")
+	var until time.Time
+	if seconds, err := strconv.ParseInt(header, 10, 64); err == nil && seconds >= 0 && seconds <= int64((1<<63-1)/time.Second) {
+		until = round.at.Add(time.Duration(seconds) * time.Second)
+	} else if at, err := http.ParseTime(header); err == nil && at.After(round.at) {
+		until = at
+	}
+	round.serverUntil = laterRefreshTime(round.serverUntil, until)
+}
+
+func finishReaderAttempt(ctx context.Context, cache, provider, code string, next time.Time) error {
+	round := currentReaderAttempt(ctx)
+	if code == "http_429" && round.serverUntil.IsZero() {
+		round.serverUntil = next
+	}
+	return writeReaderAttempt(cache, provider, readerAttempt{
+		SchemaVersion: 1, AttemptAt: readerTime(round.at.UTC()), ServerUntil: readerTime(round.serverUntil),
+		NextAttemptAt: next.UTC(),
+	})
 }

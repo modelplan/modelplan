@@ -52,7 +52,7 @@ func TestRefreshAccountNowNamesWhatHappened(t *testing.T) {
 	}
 	// Within the wait after a failure, the failure is named, not hidden behind old figures.
 	write("error", "codex not found")
-	if r := RefreshAccountNow(context.Background(), cache, "", now.Add(time.Minute)); r.Status != "too_soon" || r.Reason != "codex not found" {
+	if r := RefreshAccountNow(context.Background(), cache, "", now.Add(29*time.Second)); r.Status != "too_soon" || r.Reason != "codex not found" {
 		t.Fatalf("too soon after failure: %+v", r)
 	}
 }

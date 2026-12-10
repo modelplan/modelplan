@@ -60,7 +60,15 @@ func Preview(cache string, at time.Time) (string, []byte, error) {
 	if !Enabled(cache) {
 		return "", nil, errors.New("black box is off")
 	}
-	Maintain(cache, at)
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return "", nil, errors.New("black box busy")
+	}
+	defer unlock()
+	if !Enabled(cache) {
+		return "", nil, errors.New("black box is off")
+	}
+	prune(cache, at, 0)
 	e := Export{Schema: exportSchema, GeneratedAt: at.UTC().Truncate(time.Second), Records: Records(cache, at)}
 	digest, err := digestOf(e)
 	if err != nil {
@@ -120,10 +128,18 @@ func prunePreviews(cache string, at time.Time) {
 // encoding still has the digest the preview recorded. An unknown, expired or changed preview, or a ring
 // line edited or dropped since, is refused, never replaced by other content.
 func Previewed(cache, id string, at time.Time) (json.RawMessage, error) {
-	if !previewIDShape.MatchString(id) {
+	if !previewIDShape.MatchString(id) || !Enabled(cache) {
 		return nil, errors.New("unknown preview")
 	}
-	Maintain(cache, at)
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return nil, errors.New("unknown preview")
+	}
+	defer unlock()
+	if !Enabled(cache) {
+		return nil, errors.New("unknown preview")
+	}
+	prune(cache, at, 0)
 	path := previewPath(cache, id)
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {

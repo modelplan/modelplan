@@ -257,9 +257,9 @@ type Account struct {
 	retained bool
 	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
 	sourceDetail string
-	Harness  *Harness `json:"harness,omitempty"`
-	Windows  []Window `json:"windows"`
-	Cards    []Card   `json:"cards,omitempty"`
+	Harness      *Harness `json:"harness,omitempty"`
+	Windows      []Window `json:"windows"`
+	Cards        []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on
@@ -425,6 +425,72 @@ func Read(p Paths, now time.Time) Report {
 		Evaluate(&r.Accounts[i], now)
 	}
 	return r
+}
+
+type displayReading struct {
+	windows    []Window
+	lastGoodAt time.Time
+	stale      bool
+	reason     string
+}
+
+type displayAttempt struct {
+	ok         bool
+	code       string
+	windows    []Window // A balance-only answer supplies no windows.
+	observedAt time.Time
+}
+
+type displayBoundary struct {
+	accountChanged bool
+	consentRevoked bool
+}
+
+// decideDisplay reconciles windows for a single admitted subscription. Window
+// values and clocks travel together so a failed read cannot renew the old data.
+func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
+	if boundary.consentRevoked {
+		return displayReading{}
+	}
+	if boundary.accountChanged {
+		previous = displayReading{}
+	}
+	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
+	for _, window := range previous.windows {
+		if displayWindowCurrent(window, now) {
+			current.windows = append(current.windows, window)
+		}
+	}
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) {
+		for _, window := range attempt.windows {
+			if !displayWindowCurrent(window, now) {
+				continue
+			}
+			replaced := false
+			for i, old := range current.windows {
+				if old.Kind == window.Kind && old.Limit == window.Limit && old.WindowMinutes == window.WindowMinutes {
+					current.windows[i] = window
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				current.windows = append(current.windows, window)
+			}
+			current.lastGoodAt = attempt.observedAt
+		}
+	}
+	current.stale = len(current.windows) > 0 && (current.lastGoodAt.Equal(previous.lastGoodAt) ||
+		now.Sub(current.lastGoodAt) > staleAfter)
+	if len(current.windows) == 0 {
+		current.lastGoodAt = time.Time{}
+	}
+	return current
+}
+
+func displayWindowCurrent(window Window, now time.Time) bool {
+	return finite(window.UsedPercent, 0, 1000) != nil &&
+		(window.ResetsAt == nil || window.ResetsAt.After(now))
 }
 
 // Evaluate fills the derived fields and the account's headroom.
