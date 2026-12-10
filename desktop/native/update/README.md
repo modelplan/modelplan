@@ -45,12 +45,25 @@ of the feeds it writes; the GitHub releases keep every build.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
-An `owner_test` run builds and checks the owner test package (cockpit open; with `updater` on it also carries Sparkle,
-the feed URL and key for the gear lamp, D665), then stops in the build job before any upload (ruling 1393b): it
-uploads no Actions artifact, plaintext or sealed, the sign and feed jobs never start, and it produces no signed or
-notarized package. The unsigned app could reach the sign job only as an Actions artifact, which any signed-in reader of
-this public repository can download. Until a follow-up seals it in a job that never runs dependency code, owner test
-builds come from `desktop.yml`'s owner test package path, and the lamp on a signed build (R1393-6b) stays unverified.
+An `owner_test` run (`updater` on) produces the signed and notarized owner test package (cockpit open) with
+Sparkle, the feed URL and key for the gear lamp (D665). The `build` job uploads only its parts (closed app and page);
+the `sign` job assembles, signs and notarizes the app and leaves it only in a draft release of the private repository
+`OWNER_TEST_RELEASE_REPO` (`tools/distribution/README.md`). Its receipt says `updateCandidate: false` and the `feed`
+job does not run, so it reads its channel's feed but is never in one.
+
+### Testing updates end to end (R1393-6b)
+
+1. Install the owner test package from the private draft: `shasum -a 256 -c SHA256SUMS`, compare with the run summary,
+   then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
+2. Release a beta with a higher build number (any later `main` commit) as above and publish its feed.
+3. In the owner test app, Settings > About > "Check for updates" (or wait for the daily check): the gear lamp lights and
+   Sparkle offers the new version. "Later" keeps the owner test app; installing replaces it with the release app
+   (cockpit closed), which also proves the install path.
+4. The install path on its own: install the previous beta release, update to the new one, check the version, `spctl`
+   and that settings are kept.
+
+Owner test builds never update to each other (they are in no feed). Rollback is the same as for releases (below); an
+owner test machine reinstalls the previous owner test draft.
 
 The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
 Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.

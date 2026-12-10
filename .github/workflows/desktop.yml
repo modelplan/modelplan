@@ -464,10 +464,11 @@ jobs:
             "cliHelper=released v$cli_pin from codex/cli-pin.json (not built from sourceSHA)" > "$RUNNER_TEMP/native-app/BUILD.txt"
           (cd "$RUNNER_TEMP/native-app" && shasum -a 256 ModelPlan-native.zip >> BUILD.txt)
       - uses: actions/upload-artifact@v4
-        if: always()
+        # #1594 / D665: never for an owner test run. Its app (cockpit entry open) would be readable by any signed-in
+        # reader of this public repository; signed owner test builds come from macos-release.yml (private draft release).
+        if: ${{ always() && !inputs.owner_test }}
         with:
-          # preflight.py: native-app-test-<sha> is the owner test flavour (cockpit entry open, PF-08).
-          name: native-app-${{ inputs.owner_test && 'test' || 'unverified' }}-${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
+          name: native-app-unverified-${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/native-app/
           if-no-files-found: warn
           retention-days: 3

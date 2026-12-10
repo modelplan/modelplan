@@ -46,7 +46,8 @@ MANIFEST = Path('Contents/Resources/credential-agent.json')
 SIGNING = ('MACOS_CERTIFICATE_P12_BASE64', 'MACOS_CERTIFICATE_PASSWORD', 'MACOS_TEAM_ID')
 NOTARY = ('APPLE_NOTARY_KEY_P8_BASE64', 'APPLE_NOTARY_KEY_ID', 'APPLE_NOTARY_ISSUER_ID')
 ALL_SECRETS = SIGNING + NOTARY
-TOKENS = ('GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN')
+# OWNER_TEST_RELEASE_TOKEN (D665) is only in the delivery step's env; it is dropped here too in case a step ever holds it.
+TOKENS = ('GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'OWNER_TEST_RELEASE_TOKEN')
 WORKFLOW = 'modelplan/modelplan/.github/workflows/macos-release.yml'
 RELEASE_REF = re.compile(r'refs/heads/main')
 # Apple's Developer ID G2 intermediate (valid 2021-09-22 to 2031-09-17), pinned so the chain never depends on the image.
