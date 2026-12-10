@@ -22,7 +22,7 @@ async function open(page,data,acked){
  expect(await receive(send('load',{appearance,shell,redBelow:25,...(acked?{ackedCautions:acked}:{})}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- return {send,receive,lamp:page.locator('[data-caution]')};
+ return {send,receive,lamp:page.locator('[data-role=alert-control]')};
 }
 const flash=/\bflash\b/;
 // D667: press = the list opens on the big screen (nothing read yet); press again = read, the lamp goes dark.

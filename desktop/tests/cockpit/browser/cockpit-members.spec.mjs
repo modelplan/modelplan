@@ -31,10 +31,10 @@ function fixture(rows=3){
  data.details.publishedModels=models;
  return data;
 }
-const keys=page=>page.locator('.eng-keys .ek[data-sub]');
+const keys=page=>page.locator('.eng-keys [data-role=scope-key][data-sub]');
 const memberKeys=page=>keys(page).evaluateAll(es=>es.map(e=>e.dataset.scope));
-const columns=page=>page.locator('.eng-cols .ec[data-col]:not(.pl-col)');
-const lit=page=>page.evaluate(()=>[...document.querySelectorAll('.eng-keys .ek[data-sub]')].filter(k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on')).map(k=>k.dataset.scope));
+const columns=page=>page.locator('[data-role=subscription-column][data-col]:not(.pl-col)');
+const lit=page=>page.evaluate(()=>[...document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]')].filter(k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on')).map(k=>k.dataset.scope));
 
 test('CKP-SHELL-36 the cockpit shows one key and one column per widget member, and none for a row without the dock surface',async({page})=>{
  const data=fixture(3),menuOnly=structuredClone(data.projection.rows[0]);
@@ -87,7 +87,7 @@ test('CKP-SHELL-37 with no widget member the record strip and the faders are sti
  for(const r of data.projection.rows)r.surfaces=['menu','settings'];
  await open(page,data);
  await expect(keys(page)).toHaveCount(0);
- await expect(page.locator('.ck-eng .ec-empty')).toHaveCount(1);
+ await expect(page.locator('[data-role=quota-panel] .ec-empty')).toHaveCount(1);
  for(const sel of ['.ck-tape','.dk-fad .fd-chs','.ck-head [data-settings]'])await expect(page.locator(sel),sel).toBeVisible();
  // The HUD has no engine to describe, so it stays hidden (setEmpty, since 0fd1e9dec; same as c-hud.spec.mjs empty state).
  await expect(page.locator('.hud')).toBeHidden();

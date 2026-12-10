@@ -61,19 +61,19 @@
     {
       "source": "design-handoffs/opus-r7/src/rocket-r1/cockpit-fit.js",
       "sourceSha256": "98cd0f3b90a0141ee03d9a453e835af48331c9d86a4888efde72ca27c698bd7f",
-      "destination": "src/prototype-layout.ts",
+      "destination": "src/skins/rocket/prototype-layout.ts",
       "transform": "Reuse cockpitLayout only; TypeScript parameter annotations; no native-window placement"
     },
     {
       "source": "design-handoffs/opus-r7/src/rocket-r1/cockpit.js",
       "sourceSha256": "ad229bd297c2ea33c98551dde68aaaff3fa3884c409c12162c4c5d5b4cc4019c",
-      "destination": "src/prototype-frame.ts",
+      "destination": "src/skins/rocket/prototype-frame.ts",
       "transform": "Port buildCockpit static hierarchy only; native window controls, logos and source imports omitted"
     },
     {
       "source": "design-handoffs/opus-r7/src/rocket-r1/mfd-pages/fmt.js",
       "sourceSha256": "3cafacf1e2250ad612d97398f3d68824834176b026b8eca051f1ede02f77fd47",
-      "destination": "src/view.ts",
+      "destination": "src/skins/rocket/view.ts",
       "transform": "Port litTens display arithmetic only; Go provides account groups and classifications"
     },
     {
@@ -85,7 +85,7 @@
     {
       "source": "design-handoffs/opus-r7/src/rocket-r1/strings/help.js",
       "sourceSha256": "1525f6c23db07a966e7d4832ed72148439ad5df513f0557cf0b6d80b99f0fdf9",
-      "destination": "src/prototype-help.ts",
+      "destination": "src/skins/rocket/prototype-help.ts",
       "transform": "Reuse cockpit Option-map captions in the native page"
     },
     {
@@ -97,7 +97,7 @@
     {
       "source": "design-handoffs/opus-r7/src/rocket-r1/base.js",
       "sourceSha256": "2731dbcfdd41191da09878f9e656c49f42e780c683c5ef0803b752bb4ed5fafd",
-      "destination": "src/prototype-base.ts",
+      "destination": "src/skins/rocket/prototype-base.ts",
       "transform": "MIT owner release; G3-47 base-row model and view re-written for the bridge data: a bell burns only for a running session with a verified subscription ref, colours and sizes through CSSOM (CSP), no hover tooltip, no entrance targets"
     }
   ],

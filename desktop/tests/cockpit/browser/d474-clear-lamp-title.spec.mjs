@@ -27,7 +27,7 @@ const FACTS=new RegExp(`${NAME}|13\\s*%|\\d+d\\d+h|\\d+h\\d\\d|reset`,'i');
 async function open(page){
  await page.addInitScript(facts=>{const re=new RegExp(facts,'i');window.__titleAtClear=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){
   const message=typeof raw==='string'?JSON.parse(raw):raw;
-  if(message.type==='cleared'){const title=document.querySelector('[data-caution]')?.getAttribute('title')??null;window.__titleAtClear.push({title,leaked:re.test(title??'')});}
+  if(message.type==='cleared'){const title=document.querySelector('[data-role=alert-control]')?.getAttribute('title')??null;window.__titleAtClear.push({title,leaked:re.test(title??'')});}
  }}}};},FACTS.source);
  await page.clock.setFixedTime(new Date(instant));
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
@@ -35,7 +35,7 @@ async function open(page){
  expect(await receive(send('load',{appearance:{...appearance,locale:'en'},shell:{...shell,range:'today'},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:alertData()}))).toBe(true);
- const lamp=page.locator('[data-caution]');
+ const lamp=page.locator('[data-role=alert-control]');
  // Before any clear the lit lamp still shows its normal two-line tooltip: the long sentence, then the list hint.
  await expect(lamp).toHaveClass(/\blit\b/);
  const before=await lamp.getAttribute('title');
@@ -61,7 +61,7 @@ test('macrevb-1290-10 a consent clear removes the lamp title before the cleared 
 test('macrevb-1290-10 an empty delivery removes the lamp title through the same reset path',async({page})=>{
  const {send,receive,lamp}=await open(page);
  expect(await receive(send('display',{data:emptyData()}))).toBe(true);
- await expect(page.locator('.ck-eng .ec-empty')).toHaveCount(1);
+ await expect(page.locator('[data-role=quota-panel] .ec-empty')).toHaveCount(1);
  expect(await lamp.getAttribute('title')).toBeNull();
  await noFactsOnHover(page,lamp);
 });

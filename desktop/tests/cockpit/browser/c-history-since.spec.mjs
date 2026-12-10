@@ -29,7 +29,7 @@ function fixture(extra={}) {
 
 
 // CKP-SHELL-50 (WP-09): the totals follow the app's range, which starts at 7d; the overview cases are about the 30-day total.
-const to30=page=>page.locator('[data-range-key="30d"]').click();// D667: the strip's keys are the one range
+const to30=page=>page.locator('[data-role=range-key][data-range-key="30d"]').click();// D667: the strip's keys are the one range
 const label=page=>page.locator('.ov-top .lbl').first().textContent();
 test('D63 a record shorter than 30 days labels the 30-day total with its start',async({page})=>{
  await open(page,fixture().data);

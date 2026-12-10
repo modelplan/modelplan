@@ -61,7 +61,7 @@ test('CKP-FAD-01 three models or fewer keep one bank and no pager',async({page})
 test('build 14c: a trial on a fader with no live session draws the trial and the chart, with no current stand-in',async({page})=>{
  await open(page,fixture());
  const idle=page.locator('.fd-ch:not(.empty)').nth(2);await expect(idle.locator('.fd-strip')).toHaveAttribute('aria-label',/^Synthetic lineup-1:/);
- await idle.locator('.fd-strip').click();const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
+ await idle.locator('.fd-strip').click();const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
  await screen.locator('.cmp-lad [data-mfd="try:Low"]').click();
  await expect(screen.locator('.er-now.ref')).toContainText('Ref ★');
  const gauges=screen.locator('.er-cols');

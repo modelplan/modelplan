@@ -35,7 +35,7 @@ for(const [name,mod,ui,want] of views)
   assert.deepEqual(ids(keys).slice(0,3),want);
  });
 test('D536 key row: the calendar page puts its range key in the middle',()=>{
- const src=readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+ const src=readFileSync(new URL('../../../cockpit/src/skins/rocket/prototype-deck.ts',import.meta.url),'utf8');
  assert.match(src,/optionKeys:\(ui:unknown\)=>\[null,rangeKey\(ui as \{range\?:unknown\}\),null\]/);
 });
 test('D536 key row: the effort page keeps three caps (empty, empty, fast)',async()=>{
