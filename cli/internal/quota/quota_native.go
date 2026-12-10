@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -167,6 +168,61 @@ func loadNative(cache string) *nativeSnap {
 		return nil
 	}
 	return &s
+}
+
+// nativeMemory keeps, per cache folder, the last snapshot this process loaded or published with the size
+// and modification time of the file it came from (b12-owner-1). It is used only when the file is there but
+// cannot be read right now, and only while the file is still the very one remembered: a Forget, a key
+// change or another writer changes size or time, so an erased reading is never brought back.
+var nativeMemory sync.Map // cache folder -> nativeMemo
+
+type nativeMemo struct {
+	size int64
+	mod  time.Time
+	snap *nativeSnap
+}
+
+func rememberNative(cache string, s *nativeSnap) {
+	if cache == "" || s == nil {
+		return
+	}
+	if info, err := os.Lstat(nativePath(cache)); err == nil && info.Mode().IsRegular() {
+		nativeMemory.Store(cache, nativeMemo{size: info.Size(), mod: info.ModTime(), snap: s})
+	}
+}
+
+// loadNativeKept is loadNative for a round that rewrites native.json: a snapshot that could not be read
+// (a transient error, a half-seen file) must not read as "nothing was cached", or the round would publish a
+// snapshot that forgot every provider's last good reading. It retries once, then falls back to the
+// snapshot this process remembers if the file is unchanged since.
+func loadNativeKept(cache string) *nativeSnap {
+	if cache == "" {
+		return nil
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		b, status := readBounded(nativePath(cache), 256<<10)
+		switch status {
+		case "":
+			var s nativeSnap
+			if json.Unmarshal(b, &s) == nil && s.SchemaVersion == 1 {
+				rememberNative(cache, &s)
+				return &s
+			}
+		case "unreadable":
+		default:
+			return nil // missing, unsafe or too large: there is nothing to keep
+		}
+		if attempt == 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if m, ok := nativeMemory.Load(cache); ok {
+		if info, err := os.Lstat(nativePath(cache)); err == nil && info.Mode().IsRegular() &&
+			info.Size() == m.(nativeMemo).size && info.ModTime().Equal(m.(nativeMemo).mod) {
+			return m.(nativeMemo).snap
+		}
+	}
+	return nil
 }
 
 // NativeDue: a native provider runs and its cached reading is missing or old enough.
@@ -349,7 +405,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	generations := manualKeyGenerations(p.Cache)
 	previous := map[string]codexbarEntry{}
-	old := loadNative(p.Cache)
+	old := loadNativeKept(p.Cache)
 	if old != nil {
 		for _, entry := range old.Providers {
 			previous[entry.Provider] = entry
@@ -395,7 +451,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		n := nativeReaders[x.Provider]
 		// Antigravity "not running" is a quick re-check, and Settings Retry (a changed login generation) is
 		// due at once: neither waits behind the outer failure reservation (the reader keeps its own gates).
-		retry := x.Provider == "antigravity" && antigravityRetryDue(p) || x.Provider == "zai" && zcodeGenerationRetryDue(p, now)
+		// A refresh the user asked for (the app's 重新读取) is not held behind the failure back-off (b12-owner-1).
+		retry := x.Provider == "antigravity" && antigravityRetryDue(p) || x.Provider == "zai" && (zcodeGenerationRetryDue(p, now) || IsManualRefresh(ctx))
 		if !retry && (!n.budgetDue(p.Cache, now) || !legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now)) {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
@@ -419,6 +476,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				return err
 			}
 			refreshErr = err
+			// Skipped, not gone: the snapshot written below still carries its cached entry (b12-owner-1).
+			if old, ok := previous[x.Provider]; ok {
+				s.Providers = append(s.Providers, old)
+			}
 			continue
 		}
 		if err := n.reserveBudget(p.Cache, now); err != nil {
@@ -632,7 +693,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			nativePublishHook()
 		}
 		b, _ := json.MarshalIndent(s, "", "  ")
-		return writeAtomic(nativePath(p.Cache), append(b, '\n'))
+		if err := writeAtomic(nativePath(p.Cache), append(b, '\n')); err != nil {
+			return err
+		}
+		rememberNative(p.Cache, s)
+		return nil
 	}); err != nil {
 		return err
 	}
