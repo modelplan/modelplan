@@ -428,17 +428,16 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 					ticks[id] = turnTicks
 				}
 			} else if turnTicks != nil && ticksSum != *turnTicks {
-				d := historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)}
-				if matched {
-					total := sum
-					d.Counts.Total = &total
-				}
-				for _, u := range turn.Models {
+				// A08: only the cost allocation is uncertain, so each model keeps its own tokens
+				// (no model-level cost) and the turn cost is recorded once on a row with no tokens.
+				for id, u := range turn.Models {
+					m := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 					if u.Incomplete {
-						d.Unallocated = "provider_reports_incomplete_usage"
+						m.Unallocated = "provider_reports_incomplete_usage"
 					}
+					out = append(out, m)
 				}
-				out = append(out, d)
+				out = append(out, historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)})
 				continue
 			}
 			for id, u := range turn.Models {

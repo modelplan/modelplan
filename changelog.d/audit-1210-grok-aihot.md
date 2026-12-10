@@ -1,0 +1,1 @@
+A multi-model Grok turn whose model costs conflict with the turn cost now keeps each model's tokens and records the turn cost once, and the AIhot reset fallback wakes an idle engine at its retry deadline when the cached publication cannot be used.
