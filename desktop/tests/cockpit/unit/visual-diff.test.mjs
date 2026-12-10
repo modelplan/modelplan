@@ -175,10 +175,12 @@ test('rollout: strict until main judges reports, then fail undeclared, pass decl
     const step = (pr, visual) => ({ pr, mergeProof: { ok: true }, prResult: { state: R.SUCCESS, why: 'ok', hostedExempt: true, visual } });
     const group = (v2) => R.evaluateGroup({ steps: [step(1, { declared: [], present: true, accepted: false }), step(2, v2)], queueRuns, groupSha: G,
       visual: { run: visualRun, job: { name: 'visual', conclusion: 'success' }, annotations } });
-    const undeclared = group({ declared: [], present: false, accepted: false });
+    // D681: an ordinary PR only reports the change; a content/skin split (strict) fails on any changed pixel.
+    assert.equal(group({ declared: [], present: false, accepted: false }).state, R.SUCCESS, 'ordinary PR: report-only');
+    const undeclared = group({ declared: [], present: false, accepted: false, strict: true });
     assert.equal(undeclared.state, R.FAILURE);
     assert.match(undeclared.why, /full-night-en 398,598 4x4 \(16 px\) in mfd/);
-    assert.equal(group({ declared: ['big-screen'], present: true, accepted: false }).state, R.SUCCESS, 'declared');
-    assert.equal(group({ declared: [], present: false, accepted: true }).state, R.SUCCESS, 'trusted exact-head accept');
+    assert.equal(group({ declared: ['big-screen'], present: true, accepted: false, strict: true }).state, R.FAILURE, 'a split ignores the declaration');
+    assert.equal(group({ declared: [], present: false, accepted: true, strict: true }).state, R.FAILURE, 'and the exact-head accept');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
