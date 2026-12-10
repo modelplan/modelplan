@@ -43,6 +43,10 @@ class PackageNeutralFixture:
         (visuals / 'LICENSE.md').write_text('Synthetic visuals license')
         (visuals / 'icons').mkdir()
         (visuals / 'icons/AppIcon.icns').write_bytes(b'icns synthetic')
+        te = visuals / 'te'
+        te.mkdir()
+        for pixels in (16, 32):
+            (te / f'menubar-mark-v2-{pixels}.png').write_bytes(f'synthetic TE {pixels}'.encode())
         (self.repo / 'THIRD-PARTY-TRADEMARKS.md').write_text('Synthetic trademark notice')
         self.archives = root / 'archives'
         self.archives.mkdir()
@@ -213,6 +217,7 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertEqual([p.name for p in integration.rglob('*') if p.is_file()], ['fixture.txt'])
         self.assertEqual((resources / 'VISUAL-LICENSE.md').read_text(), 'Synthetic visuals license')
         self.assertFalse((resources / 'AppIcon.icns').exists())
+        self.assertFalse((resources / 'TE').exists())
         self.assertNotIn('CFBundleIconFile', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'THIRD-PARTY-TRADEMARKS.md').is_file())
 
@@ -222,6 +227,8 @@ class PackageNeutralHookTests(unittest.TestCase):
         resources = self.fixture.output / 'ModelPlan.app' / 'Contents' / 'Resources'
         self.assertEqual((resources / 'VISUAL-LICENSE.md').read_text(), 'Synthetic visuals license')
         self.assertEqual((resources / 'AppIcon.icns').read_bytes(), b'icns synthetic')
+        for pixels in (16, 32):
+            self.assertEqual((resources / f'TE/menubar-mark-v2-{pixels}.png').read_bytes(), f'synthetic TE {pixels}'.encode())
         self.assertIn('<key>CFBundleIconFile</key><string>AppIcon</string>', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle' / 'fixture.txt').is_file())
         self.assertTrue((resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle/Resources/tray@2x.png').is_file())

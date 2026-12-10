@@ -31,11 +31,24 @@ struct StatusNoticePresentation {
     public let foundationStore: SettingsStore
     private let contextSource: EngineSettingsContext
     private let appBundleURL: URL
+    private let edition: ProductionEdition
     private var lastAboutConnectionReady = false
     private var forecastCheckedSession: String?
     private var status: NSStatusItem?
     private var statusClickMonitor: Any?
     private var statusPressPending = false
+    private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
+        in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
+    private var usesTEMenuBar: Bool {
+        guard edition == .official, let skin = composition.latestSettings?.effective.skin.rawValue else { return false }
+        return skin == "teSystem" || skin == "teSilver" || skin == "teBlack"
+    }
+    /// The Glance owner provides its toggle and display arbitration when that surface ships.
+    var toggleTEGlance: ((StatusItemAnchor?) -> Void)? {
+        didSet { renderMenu() }
+    }
+    var closeTEGlance: (() -> Bool)?
+    var isTEGlanceShowing: (() -> Bool)?
     private(set) var liveStatusMenu: NSMenu?
     /// CKP-SHELL-50 / MENU-52 (WP-09): the app's one range, kept across restarts. The status menu's selector, the
     /// cockpit's title bar and its big-screen keys show it and ask to change it; the cockpit factory hands it to the page.
@@ -342,6 +355,7 @@ struct StatusNoticePresentation {
         self.foundationStore = settingsStore
         self.cockpitRange = CockpitRangeState(memory: FileCockpitRangeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-range.json")))
         self.appBundleURL = bundleURL
+        self.edition = edition
         self.cockpitEntryEnabled = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
         self.makeSettingsSurface = makeSettingsSurface; self.makeConsole = makeConsole; self.activateSettings = activateSettings
         let contextSource = EngineSettingsContext(bundle: bundleURL, executable: configuration.executableURL)
@@ -1567,7 +1581,9 @@ struct StatusNoticePresentation {
             statusPressPending = false
             let press = statusPress; statusPress = nil
             if onStatusItem {
-                if setupActive { Task { await reopenSetup() } } else {
+                if setupActive { Task { await reopenSetup() } }
+                else if usesTEMenuBar { toggleTEGlance?(press) }
+                else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
                     if let press { statusClickAnchor = press }
                     toggleConsole()
@@ -1616,6 +1632,22 @@ struct StatusNoticePresentation {
 
     /// G3-122: a render that arrived while the status menu was open.
     private(set) var statusRenderHeld = false
+    static func teStatusMenu(language: SettingsLanguage, deck: (() -> Void)?, glance: (() -> Void)?,
+                             close: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void) -> [DockMenuPresentationItem] {
+        func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
+        return [
+            .init(title: label("Open Deck", "打开操控台"), accessibilityID: "status.openDeck", action: deck),
+            .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
+            .init(title: label("Close", "收起"), accessibilityID: "status.close", keyEquivalent: "w", action: close),
+            .init(title: nil),
+            .init(title: label("Settings…", "设置…"), keyEquivalent: ",", action: settings),
+            .init(title: label("About ModelPlan", "关于 ModelPlan"), action: about),
+            .init(title: nil),
+            .init(title: label("Quit ModelPlan", "退出 ModelPlan"), keyEquivalent: "q",
+                  target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
+        ]
+    }
+
     func renderHeldStatusMenu() {
         guard statusRenderHeld, statusMenuComponent?.isActuallyOpen != true else { return }
         renderMenu()
@@ -1781,17 +1813,37 @@ struct StatusNoticePresentation {
                 .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
             ]
         }
+        if usesTEMenuBar && !setupActive {
+            statusRangeSelector = nil
+            let visible = console?.isShowing == true || isTEGlanceShowing?() == true
+            menuItems = Self.teStatusMenu(language: language,
+                deck: available && cockpitEntryEnabled ? { [weak self] in self?.showConsole() } : nil,
+                glance: available && toggleTEGlance != nil ? { [weak self] in self?.toggleTEGlance?(nil) } : nil,
+                close: visible ? { [weak self] in
+                    guard let self, self.closeTEGlance?() != true else { return }
+                    self.console?.requestClose()
+                    self.refreshStatusTooltip()
+                } : nil,
+                settings: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil,
+                about: { [weak self] in self?.showAbout() })
+        }
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            Self.configureStatusButton(button,image:CommunityMenuBarResources.statusImage(),barThickness:NSStatusBar.system.thickness); button.contentTintColor = nil
+            let te = usesTEMenuBar
+            let image = te ? teStatusImage ?? CommunityMenuBarResources.statusImage() : CommunityMenuBarResources.statusImage()
+            Self.configureStatusButton(button, image: image, barThickness: NSStatusBar.system.thickness,
+                                       replacingImage: te != statusUsesTEImage)
+            statusUsesTEImage = te
+            button.contentTintColor = nil
         }
         if let status, let button = status.button {
             applyStatusContent(to: button, item: status, detail: detail)
             // MENU-06: place the dot after the title is set, against the icon, not the text end.
-            noticeIndicator.attach(to: button)
+            if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
+            else { noticeIndicator.attach(to: button) }
         }
         dockHelp?.refresh()
         #if MODELPLAN_U6_DRIVE
@@ -1827,11 +1879,12 @@ struct StatusNoticePresentation {
     }
     static let statusFallbackTitle = "MP"
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
-    static func configureStatusButton(_ button:NSButton,image:NSImage?,barThickness:CGFloat) {
+    private var statusUsesTEImage = false
+    static func configureStatusButton(_ button:NSButton,image:NSImage?,barThickness:CGFloat,replacingImage:Bool=false) {
         let side=min(16,max(0,barThickness.isFinite ? barThickness : 0))
         // Every menu render calls this; a button that already shows the image at this size is left alone, so a
         // refresh does not re-measure the item (and move the notice dot) while the pointer is on it.
-        if image != nil,let current=button.image,current.isTemplate,current.size == NSSize(width:side,height:side),button.imageScaling == .scaleProportionallyDown{return}
+        if !replacingImage,image != nil,let current=button.image,current.isTemplate,current.size == NSSize(width:side,height:side),button.imageScaling == .scaleProportionallyDown{return}
         let sized=image?.copy() as? NSImage
         sized?.size=NSSize(width:side,height:side);sized?.isTemplate=true
         button.image=sized;button.imageScaling = .scaleProportionallyDown;button.imagePosition = .imageLeading
@@ -1853,7 +1906,8 @@ struct StatusNoticePresentation {
         let title: String
         var autoMode: StatusAutoMode?
         var autoReading: StatusAutoReading?
-        if setUp { title = "\u{00B7}\u{00B7}\u{00B7}" }
+        if usesTEMenuBar { title = "" }
+        else if setUp { title = "\u{00B7}\u{00B7}\u{00B7}" }
         else if composition.latestSettings?.snapshot.preferences.menuDisplay == .automatic {
             // D377 option C + D476: the icon alone, a compact number when red or amber (none when crowded), a red dot when used up.
             let now = composition.currentDate()
@@ -1907,6 +1961,7 @@ struct StatusNoticePresentation {
         if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
         button.setAccessibilityElement(true); button.setAccessibilityRole(.button)
         button.setAccessibilityIdentifier("status.item")
+        let detail = usesTEMenuBar && !setUp ? "ModelPlan" : detail
         statusTooltip = detail
         let tooltip = statusTooltipHidden ? nil : detail
         if button.toolTip != tooltip { button.toolTip = tooltip }
