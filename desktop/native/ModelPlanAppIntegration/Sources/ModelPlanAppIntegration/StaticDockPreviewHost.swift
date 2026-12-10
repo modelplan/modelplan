@@ -1595,7 +1595,7 @@ struct DockHelpInteraction: Equatable {
             return Set(visible) == Set(canonicalOrder) ? visible : nil
         } ?? canonicalOrder
         let rows = order.compactMap { byID[$0] }.compactMap { input -> DockInstrumentReading? in
-            var value = passPreferences.applying(to: input)
+            var value = passPreferences.applying(to: input).forWidgetDial()
             value.unavailableReason=next.presentationRows[input.id]?.reason
             if let signal = workingSignals[input.id] { value.working = signal }
             guard let reading = try? DockInstrumentProjection.evaluate(value, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }

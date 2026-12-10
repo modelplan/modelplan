@@ -231,8 +231,8 @@ type CockpitUsageProject struct {
 	Effort          *string            `json:"effort" null:"coalesced"`
 }
 
-// CockpitUsageSession: one tool thread. Title is the tool's own generated or user-set title, never the first
-// message, and present only while project labels are on. A folded background review is CockpitBackgroundReview,
+// CockpitUsageSession: one tool thread. Title is the tool's own generated or user-set title (a Codex thread with no name:
+// its first message, one bounded line), and present only while project labels are on. A folded background review is CockpitBackgroundReview,
 // never a session row.
 type CockpitUsageSession struct {
 	SessionRef      string              `json:"sessionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`

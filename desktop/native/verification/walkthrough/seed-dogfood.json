@@ -14,11 +14,11 @@
     ],
     "targets": {
       "en": {
-        "label:Codex · Shortcut key 1": "label~: · Shortcut key 1"
+        "label:Codex · Shortcut key ⌥1": "label~: · Shortcut key ⌥1"
       },
       "zh-Hans": {
-        "label:Codex · Shortcut key 1": "label~: · 快捷键 1",
-        "label:All · Shortcut key 0": "label:全部 · 快捷键 0",
+        "label:Codex · Shortcut key ⌥1": "label~: · 快捷键 ⌥1",
+        "label:All · Shortcut key ⌥0": "label:全部 · 快捷键 ⌥0",
         "label:Overview": "label:总览",
         "label:Plans": "label:订阅",
         "label:Models": "label:模型",
@@ -27,7 +27,7 @@
         "label:Float as window": "label:独立窗口",
         "label:Attach to menu bar": "label:贴在菜单栏",
         "label:Close": "label:关闭",
-        "label^:Alert": "label^:告警",
+        "label~: unread alerts": "label~: 条未读提醒",
         "value:Cockpit unavailable": "value:驾驶舱暂不可用",
         "label^:Calendar · ": "label^:日历 · ",
         "label^:Calendar": "label^:日历",

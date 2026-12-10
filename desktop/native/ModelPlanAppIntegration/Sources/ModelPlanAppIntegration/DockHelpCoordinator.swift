@@ -277,6 +277,7 @@ struct DockStatusHelpDismissal {
                 return self.application.latest?.snapshot.preferences.onboarding.completed == true
                     && self.dock?.spotlightHold != true && self.dock?.currentDockHelpSurface != nil
             },
+            spotlightHold: { [weak self] in self?.dock?.spotlightHold == true },
             widgetTurnedOff: { [weak self] in
                 if case .suppressed(.userHidden)? = self?.dock?.edgePresentation?.state { return true }
                 return false

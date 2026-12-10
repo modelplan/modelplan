@@ -16,6 +16,8 @@ import OSLog
         var cockpitEntryAvailable: @MainActor () -> Bool
         var hasSubscription: @MainActor () -> Bool
         var widgetShown: @MainActor () -> Bool
+        /// Only for the invite log: the first-run quota spotlight holds the widget back from `widgetShown`.
+        var spotlightHold: @MainActor () -> Bool = { false }
         var widgetTurnedOff: @MainActor () -> Bool
         var helpMapVisible: @MainActor () -> Bool
         var dragging: @MainActor () -> Bool
@@ -40,6 +42,7 @@ import OSLog
     private var poll: Task<Void, Never>?
     private let invitePoller = TourInvitePoller()
     private var lastInviteLog: String?
+    private var inviteUnmetSince: Date?, inviteStallLogged = false
     private static let logger = Logger(subsystem: "org.modelplan.community", category: "tour")
     private var cockpitWasShowing = false, fieldWasOpen = false
     private var isRefreshing = false, again = false, disposed = false
@@ -130,8 +133,10 @@ import OSLog
         let widget = env.widgetFrame(), windowChoice = env.windowPolicy()
         logInviteInputs(gate, frame: widget, policy: windowChoice)
         guard gate.inviteDue(env.host.hints.preferences), let target = widget, let policy = windowChoice else {
+            logInviteStall(gate, frame: widget, policy: windowChoice)
             hideInvite(); watchForInvite(gate); return
         }
+        inviteUnmetSince = nil; inviteStallLogged = false
         let model = TourPanelModel(title: text(TourText.inviteTitle), body: text(TourText.inviteBody), footnote: nil, counter: nil,
                                    primary: .init(id: "tour.start", title: text(TourText.startTour)),
                                    skip: .init(id: "tour.skipInvite", title: text(TourText.skipInvite)),
@@ -150,12 +155,22 @@ import OSLog
             return self.inviteVisible || self.env.host.hints.preferences.tour.phase != .notStarted
         }
     }
-    /// Debug log of every invite input, once per change and only after the widget was found, so a walk shows which is false.
+    private func inviteInputsLine(_ gate: TourGate, frame: CGRect?, policy: (NSWindow.SharingType, NSWindow.CollectionBehavior)?) -> String {
+        "entry=\(gate.cockpitEntryAvailable) subscription=\(gate.hasSubscription) widgetShown=\(gate.widgetFirstShown) "
+            + "spotlightHold=\(env.spotlightHold()) helpMap=\(gate.helpMapVisible) dragging=\(gate.dragging) "
+            + "phase=\(env.host.hints.preferences.tour.phase.rawValue) widgetFrame=\(frame != nil) windowPolicy=\(policy != nil)"
+    }
+    /// An invite that is still not due after 5 s says so once, at notice level, with every input (D641 walk diagnosis).
+    private func logInviteStall(_ gate: TourGate, frame: CGRect?, policy: (NSWindow.SharingType, NSWindow.CollectionBehavior)?) {
+        let now = Date()
+        guard let since = inviteUnmetSince else { inviteUnmetSince = now; return }
+        guard !inviteStallLogged, now.timeIntervalSince(since) > 5 else { return }
+        inviteStallLogged = true
+        Self.logger.notice("invite not due after 5s: \(self.inviteInputsLine(gate, frame: frame, policy: policy), privacy: .public)")
+    }
+    /// Debug log of every invite input, once per change, so a walk shows which is false.
     private func logInviteInputs(_ gate: TourGate, frame: CGRect?, policy: (NSWindow.SharingType, NSWindow.CollectionBehavior)?) {
-        guard gate.widgetFirstShown else { return }
-        let line = "entry=\(gate.cockpitEntryAvailable) subscription=\(gate.hasSubscription) widgetShown=\(gate.widgetFirstShown) "
-            + "helpMap=\(gate.helpMapVisible) dragging=\(gate.dragging) phase=\(env.host.hints.preferences.tour.phase.rawValue) "
-            + "widgetFrame=\(frame != nil) windowPolicy=\(policy != nil)"
+        let line = inviteInputsLine(gate, frame: frame, policy: policy)
         guard line != lastInviteLog else { return }
         lastInviteLog = line
         Self.logger.debug("invite inputs: \(line, privacy: .public)")

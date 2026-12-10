@@ -15,7 +15,7 @@ async function open(page,data){
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit?.receive(raw)??false,raw),tick=(time,reason='deadline',extra={})=>receive(send('tick',{nowUnixMs:String(Date.parse(time)),reason,...extra}));
  expect(await receive(send('load',{appearance,shell}))).toBe(true);expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);expect(await receive(send('display',{data}))).toBe(true);return {send,receive,tick};
 }
-async function check(page,expired){const first=page.locator('.eng-cols .ec').first().locator('.qcell[data-row="first"]'),weekly=page.locator('.eng-cols .ec').first().locator('.qcell[data-row="second"]');await expect(first.locator('.qvalue')).toHaveText(expired?'--':'0');await expect(weekly.locator('.qvalue')).toHaveText('80');if(expired){await expect(page.locator('.s6-alert')).not.toHaveClass(/lit|red/);await expect(page.locator('.mfd-page .al-red')).toHaveCount(0);}else{await expect(page.locator('.s6-alert')).toHaveClass(/red/);await expect(page.locator('.mfd-page .al-red')).toHaveCount(1);}}
+async function check(page,expired){const first=page.locator('.eng-cols .ec').first().locator('.qcell[data-row="first"]'),weekly=page.locator('.eng-cols .ec').first().locator('.qcell[data-row="second"]');await expect(first.locator('.qvalue')).toHaveText(expired?'--':'0');await expect(weekly.locator('.qvalue')).toHaveText('80');if(expired){await expect(page.locator('.s6-alert')).not.toHaveClass(/lit|red/);await expect(page.locator('.mfd-page .al-red')).toHaveCount(0);}else{await expect(page.locator('.s6-alert')).toHaveClass(/\blit\b.*\bamber\b|\bamber\b.*\blit\b/);await expect(page.locator('.mfd-page .al-red')).toHaveCount(0);}}// D667: the lamp is amber with the count; the red line is not at the top of the overview
 async function reports(page){return page.evaluate(()=>window.__messages.filter(m=>m.type==='nextDeadline'));}
 for(const details of [false,true])test(`native tick withdraws elapsed current zero (${details?'details':'no details'})`,async({page})=>{
  const {tick}=await open(page,dataFor(details));await check(page,false);expect((await reports(page)).at(-1).deadlineUnixMs).toBe(String(Date.parse(at)));
@@ -152,9 +152,9 @@ test('display update preserves focus on the Engine All control',async({page})=>{
  expect(await receive(send('display',{data}))).toBe(true);await expect(page.locator('.eng-krow button[data-all]')).toBeFocused();await expect(page.locator('.eng-keys button[data-add-subscription]').first()).not.toBeFocused();
 });
 test('display removal of a focused subscription does not focus another member',async({page})=>{
- const data=dataFor(),{send,receive}=await open(page,data),selected=page.getByRole('button',{name:/^Codex · Shortcut key 1$/});await selected.focus();await expect(selected).toBeFocused();
+ const data=dataFor(),{send,receive}=await open(page,data),selected=page.getByRole('button',{name:/^Codex · Shortcut key ⌥1$/});await selected.focus();await expect(selected).toBeFocused();
  const row=structuredClone(data.projection.rows[0]);row.id='tool-replacement';row.name={en:'Replacement',zh:'替代'};row.accounts[0].subscriptionRef=null;data.projection.rows=[row];
- expect(await receive(send('display',{data}))).toBe(true);await expect(page.getByRole('button',{name:/^Replacement · Shortcut key 1$/})).not.toBeFocused();expect(await page.evaluate(()=>document.activeElement===document.body)).toBe(true);
+ expect(await receive(send('display',{data}))).toBe(true);await expect(page.getByRole('button',{name:/^Replacement · Shortcut key ⌥1$/})).not.toBeFocused();expect(await page.evaluate(()=>document.activeElement===document.body)).toBe(true);
 });
 function twoVerified(){
  const data=dataFor(),row=data.projection.rows[0],a=row.accounts[0],b=structuredClone(a),ref='fedcba9876543210';b.subscriptionRef=ref;b.plan.name={en:'Plan B',zh:'方案 B'};

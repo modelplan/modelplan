@@ -164,7 +164,7 @@ test('D612 keyboard: ⌘⇧] and ⌘⇧[ turn the page without wrapping; a digit
  await page.keyboard.press('Meta+Shift+BracketRight');await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
  await page.keyboard.press('Meta+Shift+BracketRight');expect(await dataPage(page)).toBe('1');
  await page.keyboard.press('Meta+Shift+BracketLeft');await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
- await page.keyboard.press('8');
+ await page.keyboard.press('Alt+8');
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');await expect(page.locator('.eng-keys .ek[aria-pressed="true"] .ki')).toHaveText('8');
 });
 

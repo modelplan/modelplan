@@ -385,7 +385,8 @@ private actor G1RowsClient: EngineClient {
     func testG1_DOCK_3_3_05() async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("g1-window-pin-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
-        let app = try await open(G1DisplayEnvironment(), profile: profile, secondMember: true)
+        let clock = G1Clock()
+        let app = try await open(G1DisplayEnvironment(), profile: profile, secondMember: true, clock: clock)
         let editor = app.settingsHost.application.editor
         let view = app.composition.dock.dockView
         let first = "0123456789abcdef", second = "fedcba9876543210"
@@ -399,6 +400,11 @@ private actor G1RowsClient: EngineClient {
         }
         _ = try await editor.commit(SettingsB20Edit.percentagePin(first, .week))
         let client = try XCTUnwrap(app.composition.client as? G1RowsClient)
+        // D661a: the second member's dial holds its window for 10 minutes, so it first still reads the held five window (61),
+        // and switches to the weekly 12 only once the journey clock has passed the hold.
+        try await client.replaceRows(fixture(secondMember: true, five: 90, week: 31, secondFive: 61, secondWeek: 12))
+        XCTAssertEqual(view.presentedReadingsForChecks[second]?.remainingPercent, 61)
+        clock.advance(601)
         try await client.replaceRows(fixture(secondMember: true, five: 90, week: 31, secondFive: 61, secondWeek: 12))
         XCTAssertEqual(view.presentedReadingsForChecks[first]?.remainingPercent, 31)
         XCTAssertEqual(view.presentedReadingsForChecks[second]?.remainingPercent, 12)

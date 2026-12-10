@@ -70,7 +70,7 @@ test('D516 glossary: calendar, plugins and engine name the weekly and 5h windows
 });
 test('D516 glossary: one alert pattern (C5): the calendar run-out words are the run-out forecast words',()=>{
  assert.equal(tables['zh-CN']['cal.runOut'],'预计用完');
- assert.match(tables['zh-CN']['cal.legend'],/红虚线 = 预计用完/);
+ assert.match(tables['zh-CN']['cal.legend'],/琥珀虚线 = 预计用完/);// D667
  assert.equal(tables['zh-CN']['alert.resetsShort'],tables['zh-CN']['alert.resets']);
  assert.equal(tables.en['alert.resetsShort'],tables.en['alert.resets']);
 });
@@ -94,14 +94,15 @@ const calDecls=async sels=>{
  const css=readFileSync(new URL('../../../cockpit/web/cockpit.css',import.meta.url),'utf8');
  return sels.map(sel=>{const lines=css.split('\n').filter(l=>l.includes(sel));assert.ok(lines.length,sel);return lines.map(l=>{const body=l.slice(l.indexOf(sel));return [sel,body.slice(0,body.indexOf('}')+1)];});}).flat();
 };
-test('D516 review: calendar run-out dashes and legend use --st-low',async()=>{
- for(const [sel,decl] of await calDecls(['.cal-page .lg-run{','.cal-page .ag-run::before','.cal-page .w7-run::before','.cal-page .mo-dash{'])){assert.match(decl,/var\(--st-low\)/,sel+' must be red (status)');assert.doesNotMatch(decl,/--st-mid/,sel+' must not be amber');}
+// D667 (owner 2026-12-09) supersedes the red run-out: "预计用完" is the amber warning, so its dashes, legend and words are amber.
+test('D667 calendar run-out dashes and legend use --st-mid (amber), never red',async()=>{
+ for(const [sel,decl] of await calDecls(['.cal-page .lg-run{','.cal-page .ag-run::before','.cal-page .w7-run::before','.cal-page .mo-dash{'])){assert.match(decl,/var\(--st-mid\)/,sel+' must be amber (D667)');assert.doesNotMatch(decl,/--st-low/,sel+' must not be red');}
 });
-test('D516 review: calendar run-out text uses --hint-alert',async()=>{
- for(const [sel,decl] of await calDecls(['.cal-page .ag-run span','.cal-page .w7-run span','.cal-page .mo-m.runout'])){assert.match(decl,/var\(--hint-alert\)/,sel+' must use the red text token');assert.doesNotMatch(decl,/--st-low|--st-mid/,sel+' must not use a status token');}
+test('D667 calendar run-out text is amber (--st-mid), not the red text token',async()=>{
+ for(const [sel,decl] of await calDecls(['.cal-page .ag-run span','.cal-page .w7-run span','.cal-page .mo-m.runout'])){assert.match(decl,/var\(--st-mid\)/,sel+' must be amber (D667)');assert.doesNotMatch(decl,/--st-low|--hint-alert/,sel+' must not be red');}
 });
-test('D516 review: legend wording',()=>{
- for(const lang of ['zh-CN','en'])assert.match(tables[lang]['cal.legend'],lang==='en'?/red dash/:/红虚线/);
+test('D667 legend wording: the run-out dash is amber',()=>{
+ for(const lang of ['zh-CN','en'])assert.match(tables[lang]['cal.legend'],lang==='en'?/amber dash/:/琥珀虚线/);
 });
 
 // macrevc-1400-5: the overview section holds notices; "Alert" stays the lamp / severity word.

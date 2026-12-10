@@ -331,8 +331,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
         height > 0 && point.x >= frame.minX && point.x < frame.maxX && point.y >= frame.minY && point.y < frame.minY + min(height, frame.height)
     }
     public func clamping(origin: CGPoint, usable: CGRect) -> CGRect {
-        CockpitScreenSelection.clamp(CGRect(origin: origin, size: frame.size), into: usable,
-                                     bottomOverhang: hullBottomInset)
+        // D635: only the title strip is held on the display; the rest of the window may hang off its edges.
+        CockpitScreenSelection.clamp(CGRect(origin: origin, size: frame.size), handle: scaledTitleDragFrame, into: usable)
     }
 }
 

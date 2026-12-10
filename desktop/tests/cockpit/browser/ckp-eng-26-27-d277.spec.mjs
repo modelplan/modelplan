@@ -36,17 +36,17 @@ for(const [locale,unknown,out] of [['en','reset time unknown',/^(est\. out in |o
   await open(page,fixture().data,locale);
   const lines=page.locator('.ck-eng .qtxt');
   await expect(lines.filter({hasText:unknown})).toHaveCount(0);
-  const warn=page.locator('.ck-eng .qcell .qtxt.ql2.crit');
+  const warn=page.locator('.ck-eng .qcell .qtxt.ql2.warn');// D667: the run-out words are amber
   await expect(warn).toHaveCount(1);await expect(warn).toHaveText(out);await expect(warn).toBeVisible();
   // The hover still says the reset time is unknown.
   await expect(page.locator('.ck-eng .qcell').nth(1)).toHaveAccessibleName(new RegExp(unknown.replace('?','\\?')));
  });
 
-test('CKP-ENG-26 at or below the red line the run-out text is red',async({page})=>{
+test('D667 at or below the red line the run-out text is amber and the cell (bar and number) is the red one',async({page})=>{
  await open(page,fixture({remaining:20}).data);
- const crit=page.locator('.ck-eng .qcell .qtxt.ql2.crit');
- await expect(crit).toHaveText(/^(est\. out in |out )40m$/);
- const [ink,low]=await page.evaluate(()=>{const e=document.querySelector('.ck-eng .qtxt.crit'),probe=document.createElement('i');probe.style.color='var(--st-crit-text)';e.parentElement.append(probe);const r=[getComputedStyle(e).color,getComputedStyle(probe).color];probe.remove();return r;});
+ const crit=page.locator('.ck-eng .qcell .qtxt.ql2.warn');
+ await expect(crit).toHaveText(/^(est\. out in |out )40m$/);await expect(page.locator('.ck-eng .qcell.lv-low')).toHaveCount(1);
+ const [ink,low]=await page.evaluate(()=>{const e=document.querySelector('.ck-eng .qtxt.ql2.warn'),probe=document.createElement('i');probe.style.color='var(--st-mid)';e.parentElement.append(probe);const r=[getComputedStyle(e).color,getComputedStyle(probe).color];probe.remove();return r;});
  expect(ink).toBe(low);
 });
 
@@ -65,6 +65,8 @@ for(const [locale,updated,refresh] of [['en','Updated 3 min ago','Refresh'],['zh
   await expect(page.locator('.ck-eng .eng-upd,.ck-eng .eng-foot'),'no strip under the table').toHaveCount(0);
   // Quiet: no stale mark or badge anywhere on the table.
   await expect(page.locator('.ck-eng .grey, .ck-eng [data-state="stale"]')).toHaveCount(0);
+  // D667: the strip settles its height after the first reading and the overview redraws once; measure the settled page.
+  await expect.poll(async()=>!!(await line.boundingBox())).toBe(true);
   const [screen,box]=await Promise.all([page.locator('.mfd-screen').boundingBox(),line.boundingBox()]);
   expect(box.y+box.height,'inside the overview screen').toBeLessThanOrEqual(screen.y+screen.height+1);
   expect(box.y,'on its bottom line').toBeGreaterThan(screen.y+screen.height*0.6);
@@ -91,7 +93,7 @@ test('CKP-ENG-27 Refresh asks native for all, or for the selected subscription; 
  expect((await actions(page)).filter(a=>a.action!=='cautionAck'),'a scripted click asks for nothing (the lamp acknowledgement is the host\'s own report, not a request)').toEqual([]);
  await button.click();
  expect((await actions(page)).at(-1)).toEqual({action:'refreshMember',key:'all'});
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  await expect(page.locator('.pg-overview button.eng-upd-r')).toHaveAccessibleName(/again/);
  await page.locator('.pg-overview button.eng-upd-r').click();
  expect((await actions(page)).at(-1)).toEqual({action:'refreshMember',key:account.subscriptionRef});

@@ -33,15 +33,15 @@ test('CKP-ENG-02 one or two subscriptions keep three engine columns',async({page
  }
 });
 
-test('CKP-ENG-14 shared threshold includes the exact 51, 50, 26, 25 and zero boundaries (D22)',async({page})=>{
+test('CKP-ENG-14 / D667 the thresholds no longer colour a cell: 51, 50, 26 and 25 are calm without a forecast, zero is grey',async({page})=>{
  const data=visualFixture().data,extra=structuredClone(data.projection.rows[0]);extra.id='synthetic-fifth';extra.accounts[0].subscriptionRef=null;extra.accounts[0].accountLocator=null;data.projection.rows.push(extra);
  for(const [i,row] of data.projection.rows.entries())for(const window of row.accounts[0].windows)window.remainingPercent=[51,50,26,25,0][i];
  await open(page,data);
  const cells=page.locator('.eng-cols .ec[data-col] .qcell[data-row="first"]');await expect(cells).toHaveCount(5);
- // D539: yellow at or below the warning line (50 % by default) even without a forecast, red at or below 25 %.
- for(const [i,kind] of ['ok','mid','mid','low','low'].entries())await expect(cells.nth(i)).toHaveClass(new RegExp('\\blv-'+kind+'\\b'));
+ // D667 (supersedes D539 for cells): red only for a run-out before the reset; used up is grey; no threshold amber.
+ for(const [i,kind] of ['ok','ok','ok','ok','grey'].entries())await expect(cells.nth(i)).toHaveClass(new RegExp('\\blv-'+kind+'\\b'));
  await page.getByRole('button',{name:'Plans',exact:true}).click();const values=page.locator('.sa-list .sa .v');
- for(const [i,kind] of ['ok','mid','mid','low','low'].entries())await expect(values.nth(i)).toHaveClass(new RegExp('\\blv-'+kind+'\\b'));
+ for(const [i,kind] of ['ok','ok','ok','ok','grey'].entries())await expect(values.nth(i)).toHaveClass(new RegExp('\\blv-'+kind+'\\b'));
 });
 
 test('CKP-STRIP-04 ALERT stays English while its accessible label localizes',async({page})=>{
@@ -70,10 +70,12 @@ test('G3-55 right-click on the cockpit raises no browser context menu',async({pa
  }
 });
 
+// D667: the strip now has a line per running session (two in this fixture), not five fixed lines; the title keeps its D444 wording.
 test('CKP-STRIP-08 record strip has five lines open and closed; the retired compact tier is refused (D444)',async({page})=>{
- const {send,receive}=await open(page);await expect(page.locator('.ck-tape .tl')).toHaveCount(5);
- expect(await receive(send('shell',{...shell,tier:'tall',profile:'closed'}))).toBe(true);await expect(page.locator('.ck-tape .tl')).toHaveCount(5);
- expect(await receive(send('shell',{...shell,tier:'compact'}))).toBe(false);await expect(page.locator('.ck-tape .tl')).toHaveCount(5);
+ // D667: the strip is as tall as what runs (the fixture runs two sessions), not five fixed lines.
+ const {send,receive}=await open(page);await expect(page.locator('.ck-tape .tl')).toHaveCount(2);
+ expect(await receive(send('shell',{...shell,tier:'tall',profile:'closed'}))).toBe(true);await expect(page.locator('.ck-tape .tl')).toHaveCount(2);
+ expect(await receive(send('shell',{...shell,tier:'compact'}))).toBe(false);await expect(page.locator('.ck-tape .tl')).toHaveCount(2);
  await expect(page.locator('#cockpit')).toHaveAttribute('data-layout','890');await expect(page.locator('html')).toHaveAttribute('data-profile','full');
 });
 
@@ -207,8 +209,8 @@ test('CKP-MFD-10 subscription header and quota windows use delivered reading and
  const w=page.locator('.sp-w').filter({hasText:'75%'}).first();await expect(w.locator('.v')).toHaveText('75%');await expect(w.locator('.sg i')).toHaveCount(10);await expect(w.locator('em.rst')).toContainText('1h');await expect(w).not.toContainText('2026');await expect(w.locator('.td i')).toHaveCount(10);
 });
 
-test('CKP-MFD-03 screen option keys remain in one row with choices and active indicator',async({page})=>{
- await open(page);const keys=page.locator('.mfd-ok > *');await expect(keys).toHaveCount(3);const boxes=await Promise.all((await keys.all()).map(x=>x.boundingBox()));expect(Math.max(...boxes.map(x=>x.y))-Math.min(...boxes.map(x=>x.y))).toBeLessThan(2);
+test('CKP-MFD-03 / D667 screen option keys remain in one row with choices and active indicator (blank caps are not drawn)',async({page})=>{
+ await open(page);const keys=page.locator('.mfd-ok > button');await expect(keys).toHaveCount(2);await expect(page.locator('.mfd-ok > .ok.off')).toBeHidden();const boxes=await Promise.all((await keys.all()).map(x=>x.boundingBox()));expect(Math.max(...boxes.map(x=>x.y))-Math.min(...boxes.map(x=>x.y))).toBeLessThan(2);
  const buttons=page.locator('.mfd-ok button');expect(await buttons.count()).toBeGreaterThan(0);
  for(const button of await buttons.all()){expect(await button.locator('[data-choice]').count()).toBeGreaterThanOrEqual(2);await expect(button.locator('[data-choice].on')).toHaveCount(1);const led=await button.locator('[data-choice].on').evaluate(e=>{const s=getComputedStyle(e,'::after');return {content:s.content,height:parseFloat(s.height)};});expect(led.content).not.toBe('none');expect(led.height).toBeGreaterThan(0);await expect(button).not.toContainText('◂');}
  const first=buttons.first(),other=first.locator('[data-choice]:not(.on)').first(),value=await other.getAttribute('data-choice');await other.click();await expect(page.locator('.mfd-ok button').first().locator('[data-choice].on')).toHaveAttribute('data-choice',value);
@@ -227,7 +229,8 @@ test('Cockpit members (14c): sessions stay on the tape while no subscription has
  const data=visualFixture().data;for(const row of data.projection.rows)row.surfaces=['menu','settings'];
  await open(page,data);
  await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(0);await expect(page.locator('.ck-eng .ec-empty')).toHaveCount(1);
- await expect(page.locator('.ck-tape .t-observed')).toHaveCount(data.details.sessions.length);
+ // D667: the running ones are rows; the last-seen one waits for the quiet line.
+ await expect(page.locator('.ck-tape .t-observed')).toHaveCount(data.details.sessions.filter(s=>s.state==='running').length);
 });
 
 test('CKP-ENG-10 quota numerals and bars use the LCD font and status inks',async({page})=>{
@@ -235,28 +238,28 @@ test('CKP-ENG-10 quota numerals and bars use the LCD font and status inks',async
  const cells=page.locator('.eng-cols .ec[data-col] .qcell[data-row="first"]');await expect(cells).toHaveCount(3);const ink=[];
  for(const cell of await cells.all())ink.push(await cell.evaluate(e=>({font:getComputedStyle(e.querySelector('.qnum')).fontFamily,number:getComputedStyle(e.querySelector('.qnum')).color,bar:getComputedStyle(e.querySelector('.qbar i.on')).backgroundColor})));
  for(const x of ink)expect(x.font).toContain('JetBrains Mono');const rgb=ink[0].number.match(/\d+/g).slice(0,3).map(Number);expect(Math.max(...rgb)-Math.min(...rgb)).toBeLessThan(30);
- // D539: 60 % with no estimate is ok (white number, ok bar); 20 % is red in number and bar.
- expect(ink[1].number).toBe(ink[0].number);expect(ink[1].bar).toBe(ink[0].bar);expect(ink[2].number).toBe(ink[2].bar);expect(ink[0].bar).not.toBe(ink[2].bar);
+ // D667: with no run-out estimate 60 % and 20 % are both calm (white number, ok bar); red needs a run-out before the reset.
+ expect(ink[1].number).toBe(ink[0].number);expect(ink[1].bar).toBe(ink[0].bar);expect(ink[2].number).toBe(ink[0].number);expect(ink[2].bar).toBe(ink[0].bar);
 });
 
-test('CKP-STRIP-05 alert lamp selects the clear, amber and red art through bridge updates',async({page})=>{
+test('CKP-STRIP-05 / D667 alert lamp selects the clear and amber art through bridge updates, never the red art',async({page})=>{
  const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);data.details=null;for(const w of data.projection.rows[0].accounts[0].windows)w.remainingPercent=75;
  const {send,receive}=await open(page,data),lamp=page.locator('[data-caution]');await expect(lamp).not.toHaveClass(/\blit\b/);await expect.poll(()=>lamp.evaluate(e=>getComputedStyle(e,'::after').backgroundImage)).toContain('lamp-off-body');
  // D539: above the warning line (50 % by default) without a forecast is not a caution; at or below it the lamp is amber.
  data.projection.rows[0].accounts[0].windows[0].remainingPercent=60;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\b(lit|amber|red)\b/);
  data.projection.rows[0].accounts[0].windows[0].remainingPercent=35;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bamber\b/);
- data.projection.rows[0].accounts[0].windows[0].remainingPercent=20;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bred\b/);
- await expect.poll(()=>lamp.evaluate(e=>getComputedStyle(e,'::after').backgroundImage)).toContain('lamp-red-body');await expect.poll(()=>lamp.evaluate(e=>getComputedStyle(e,'::before').backgroundImage)).toContain('lamp-red-glow');
- // The red line is the Settings threshold T (25 here): exactly T and an exhausted window are red, T+1 is not.
- for(const [value,kind] of [[25,'red'],[26,'amber'],[51,null],[0,'red']]){data.projection.rows[0].accounts[0].windows[0].remainingPercent=value;expect(await receive(send('display',{data}))).toBe(true);if(kind)await expect(lamp).toHaveClass(new RegExp('\\b'+kind+'\\b'));else await expect(lamp).not.toHaveClass(/\blit\b/);}
+ data.projection.rows[0].accounts[0].windows[0].remainingPercent=20;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bamber\b/);await expect(lamp).not.toHaveClass(/\bred\b/);
+ await expect.poll(()=>lamp.evaluate(e=>getComputedStyle(e,'::after').backgroundImage)).toContain('lamp-amber-body');await expect.poll(()=>lamp.evaluate(e=>getComputedStyle(e,'::before').backgroundImage)).toContain('lamp-amber-glow');
+ // D667: every unread caution is the amber lamp with its count; a cleared one (51) leaves it dark.
+ for(const [value,kind] of [[25,'amber'],[26,'amber'],[51,null],[0,'amber']]){data.projection.rows[0].accounts[0].windows[0].remainingPercent=value;expect(await receive(send('display',{data}))).toBe(true);if(kind)await expect(lamp).toHaveClass(new RegExp('\\b'+kind+'\\b'));else await expect(lamp).not.toHaveClass(/\blit\b/);}
  // A stale (retained) reading never lights the lamp; it is listed as a blue line.
  data.projection.rows[0].accounts[0].valueState='retained';data.projection.rows[0].accounts[0].observedAt='2026-11-04T10:00:00Z';expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\blit\b/);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-grey')).toContainText('Stale · 2h00 ago');await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(0);
 });
 
-test('CKP-ENG-11 alert washes a whole column without warning marks and missing cells stay blank',async({page})=>{
+test('CKP-ENG-11 / D667 an alert washes no column, draws no warning marks, and missing cells stay blank',async({page})=>{
  const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);data.details=null;const account=data.projection.rows[0].accounts[0];account.windows=[account.windows[0]];account.windows[0].remainingPercent=10;
- await open(page,data);const col=page.locator('.eng-cols .ec[data-col]').first(),table=page.locator('.eng-cols');await expect(col).toHaveClass(/\btint-red\b/);await expect(col.locator('.qcell[data-row="second"]')).toBeEmpty();
+ await open(page,data);const col=page.locator('.eng-cols .ec[data-col]').first(),table=page.locator('.eng-cols');await expect(col).not.toHaveClass(/\btint-/);await expect(col.locator('.qcell[data-row="second"]')).toBeEmpty();
  await expect(table.locator('svg,img,canvas,[class*="hatch"],.warning-icon')).toHaveCount(0);expect(await table.innerText()).not.toMatch(/[▲!]/);
 });
 
@@ -286,7 +289,7 @@ test('CKP-MFD-04 the built page keys follow one read-only internal page registry
 });
 
 test('CKP-MOT-05 day appearance lightens cockpit metal while LCDs remain dark',async({page})=>{
- const {send,receive}=await open(page),read=()=>page.evaluate(()=>{const get=q=>getComputedStyle(document.querySelector(q)).backgroundImage;return {hull:get('.ck-shell'),key:get('.ek-all'),engine:get('.eng-lcd'),screen:get('.mfd-screen')};});const night=await read();expect(await receive(send('appearance',{...appearance,theme:'day'}))).toBe(true);const day=await read();await expect(page.locator('.ck-port')).toBeVisible();await expect(page.locator('.dk-fad')).toBeVisible();
+ const {send,receive}=await open(page),read=()=>page.evaluate(()=>{const get=q=>{const s=getComputedStyle(document.querySelector(q));return s.backgroundImage==='none'?s.backgroundColor:s.backgroundImage;};/* D667: keys and screens may be one flat colour */return {hull:get('.ck-shell'),key:get('.ek-all'),engine:get('.eng-lcd'),screen:get('.mfd-screen')};});const night=await read();expect(await receive(send('appearance',{...appearance,theme:'day'}))).toBe(true);const day=await read();await expect(page.locator('.ck-port')).toBeVisible();await expect(page.locator('.dk-fad')).toBeVisible();
  const components=s=>[...s.matchAll(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/g)].map(m=>m.slice(1).map(Number));const luminance=s=>components(s).flat().reduce((a,b)=>a+b,0)/Math.max(1,components(s).flat().length);// The plain plate (CKP-SHELL-25) eases its metal over 0.4 s, so wait for the settled day metal.
  await expect.poll(async()=>luminance((await read()).hull)).toBeGreaterThan(luminance(night.hull));expect(luminance(day.key)).toBeGreaterThan(luminance(night.key));for(const lcd of [day.engine,day.screen]){expect(components(lcd).length).toBeGreaterThan(0);expect(Math.max(...components(lcd).flat())).toBeLessThan(32);}
 });
@@ -298,22 +301,22 @@ test('CKP-ENG-01 five and six subscription columns show names in user order',asy
  const seventh=structuredClone(data.projection.rows[0]);seventh.id='synthetic-seventh';seventh.name={en:'Seventh',zh:'第七'};seventh.accounts[0].subscriptionRef='0000000000000007';seventh.accounts[0].accountLocator='0000000000000007';data.projection.rows.push(seventh);data.subscriptions.push({subscriptionRef:seventh.accounts[0].subscriptionRef,accounts:[{tool:seventh.id,account:structuredClone(seventh.accounts[0])}]});expect(await receive(send('display',{data}))).toBe(true);await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(6);await page.locator('[data-bpage="1"]').click();await expect(page.locator('.eng-keys .ek[data-sub] .ek-name')).toHaveText(['Seventh']);
 });
 
-test('CKP-ENG-05 shortcuts appear in tooltip, accessible name and Option help and visible subscription digits',async({page})=>{
+test('CKP-ENG-05 / D667 ⌥ shortcuts appear in tooltip, accessible name and Option help; the keys carry no visible corner digit',async({page})=>{
  const {send,receive}=await open(page);const all=page.locator('.ek-all'),keys=page.locator('.eng-keys .ek[data-sub]');
  for(const [key,n] of [[all,0],...[...(await keys.all())].map((e,i)=>[e,i+1])]){
-  if(n){await expect(key.locator('.ki')).toHaveText(String(n));await expect(key.locator('.ki')).toBeVisible();}else await expect(key.locator('.ki')).toHaveCount(0);await expect(key).toHaveAttribute(n?'data-hc-facts':'title',new RegExp(`\\b${n}\\b`));await expect(key).toHaveAccessibleName(new RegExp(`\\b${n}\\b`));if(n)await expect(key.locator('.ek-name')).not.toHaveAttribute('title',/.+/);
+  if(n){await expect(key.locator('.ki')).toHaveText(String(n));await expect(key.locator('.ki')).toBeHidden();}else await expect(key.locator('.ki')).toHaveCount(0);await expect(key).toHaveAttribute(n?'data-hc-facts':'title',new RegExp(`⌥${n}\\b`));await expect(key).toHaveAccessibleName(new RegExp(`⌥${n}\\b`));if(n)await expect(key.locator('.ek-name')).not.toHaveAttribute('title',/.+/);
   await key.focus();await expect(key).toBeFocused();
  }
- await page.keyboard.press('1');await expect(keys.first()).toHaveAttribute('aria-pressed','true');await page.keyboard.press('0');await expect(all).toHaveAttribute('aria-pressed','true');
- expect(await receive(send('visibility',{visible:true,occluded:false,key:false}))).toBe(true);const before=await page.evaluate(()=>window.__g1Messages.length);await page.keyboard.press('1');expect(await page.evaluate(()=>window.__g1Messages.length)).toBe(before);await expect(all).toHaveAttribute('aria-pressed','true');expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
- await page.keyboard.down('Alt');await expect(page.locator('#help-map')).toContainText('0');await expect(page.locator('#help-map')).toContainText('1–6');await page.keyboard.up('Alt');
- expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);for(const [key,n] of [[all,0],...[...(await keys.all())].map((e,i)=>[e,i+1])]){await expect(key).toHaveAccessibleName(new RegExp(`快捷键 ${n}`));await expect(key).toHaveAttribute(n?'data-hc-facts':'title',new RegExp(`快捷键 ${n}`));if(n){await expect(key.locator('.ki')).toHaveText(String(n));await expect(key.locator('.ki')).toBeVisible();}else await expect(key.locator('.ki')).toHaveCount(0);}
+ await page.keyboard.press('Alt+1');await expect(keys.first()).toHaveAttribute('aria-pressed','true');await page.keyboard.press('Alt+0');await expect(all).toHaveAttribute('aria-pressed','true');
+ expect(await receive(send('visibility',{visible:true,occluded:false,key:false}))).toBe(true);const before=await page.evaluate(()=>window.__g1Messages.length);await page.keyboard.press('Alt+1');expect(await page.evaluate(()=>window.__g1Messages.length)).toBe(before);await expect(all).toHaveAttribute('aria-pressed','true');expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+ await page.keyboard.down('Alt');await expect(page.locator('#help-map')).toContainText('0');await expect(page.locator('#help-map')).toContainText('⌥1–⌥9');await page.keyboard.up('Alt');
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);for(const [key,n] of [[all,0],...[...(await keys.all())].map((e,i)=>[e,i+1])]){await expect(key).toHaveAccessibleName(new RegExp(`快捷键 ⌥${n}`));await expect(key).toHaveAttribute(n?'data-hc-facts':'title',new RegExp(`快捷键 ⌥${n}`));if(n){await expect(key.locator('.ki')).toHaveText(String(n));await expect(key.locator('.ki')).toBeHidden();}else await expect(key.locator('.ki')).toHaveCount(0);}
 });
 
-test('CKP-MFD-06 Overview shows delivered today total and puts threshold notices first',async({page})=>{
+test('CKP-MFD-06 / D667 Overview shows delivered today total; threshold notices are on the lamp, list-only lines stay',async({page})=>{
  const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);data.details.subscriptions=data.details.subscriptions.slice(0,1);const row=data.projection.rows[0],account=row.accounts[0],detail=data.details.subscriptions[0];detail.today[0].observedOutputTokens=12000;
  data.details.alerts=[{severity:'warning',source:row.id,subscriptionRef:account.subscriptionRef,windowId:account.windows[1].id,remainingPercent:35},{severity:'critical',source:row.id,subscriptionRef:account.subscriptionRef,windowId:account.windows[0].id,remainingPercent:20}];account.windows[0].remainingPercent=20;account.windows[0].resetsAt='2026-11-04T15:30:00Z';account.windows[1].remainingPercent=60;data.details.resetEvents=[{version:1,id:'synthetic-reset',provider:'openai',rowId:row.id,status:'confirmed',publishedAt:'2026-11-04T11:00:00Z',expiresAt:'2026-11-05T12:00:00Z',source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];const {send,receive}=await open(page,data);
- await expect(page.locator('.pg-overview .mfd-alerts')).toBeVisible();await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-red\b/);await expect(page.locator('.pg-overview .mfd-alerts li').first()).toContainText('5h 20% · resets in 3h30');await expect(page.locator('.pg-overview .mfd-alerts li').nth(1)).toHaveClass(/\bal-blue\b/);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);await expect(page.locator('.pg-overview .mfd-alerts')).toContainText('official reset · confirmed');await expect(page.locator('.pg-overview .ov-total')).toHaveText('12k');
+ await expect(page.locator('.pg-overview .mfd-alerts')).toBeVisible();await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(0);await expect(page.locator('.pg-overview .mfd-alerts')).not.toContainText('5h 20% · resets in 3h30');await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-blue\b/);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);await expect(page.locator('.pg-overview .mfd-alerts')).toContainText('official reset · confirmed');await expect(page.locator('.pg-overview .ov-total')).toHaveText('12k');
  const positions=await page.locator('.pg-overview').evaluate(e=>[...e.children].map(n=>n.className));expect(positions.indexOf('mfd-alerts')).toBeLessThan(positions.indexOf('ov-top'));
  const second=visualFixture().data;data.projection.rows.push(second.projection.rows[1]);data.details.subscriptions.push({...second.details.subscriptions[1],today:[]});expect(await receive(send('display',{data}))).toBe(true);await expect(page.locator('.pg-overview .ov-total')).toHaveCount(0);await page.locator('.eng-keys .ek[data-sub]').first().click();await expect(page.locator('.pg-overview .ov-total')).toHaveText('12k');
  detail.today=[];expect(await receive(send('display',{data}))).toBe(true);await expect(page.locator('.pg-overview .ov-total')).toHaveCount(0);
@@ -336,22 +339,28 @@ test('CKP-STRIP-06 a new caution blinks three times, then stays lit; a new condi
  const data=visualFixture().data;data.details=null;data.projection.rows=data.projection.rows.slice(0,1);const windows=data.projection.rows[0].accounts[0].windows;for(const w of windows)w.remainingPercent=75;
  const {send,receive}=await open(page,data),lamp=page.locator('[data-caution]');await expect(lamp).not.toHaveClass(/\bflash\b/);
  windows[0].remainingPercent=60;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\b(flash|lit)\b/);
- windows[0].remainingPercent=20;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bflash\b/);await expect(lamp).toHaveClass(/\bred\b/);
+ windows[0].remainingPercent=20;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bflash\b/);await expect(lamp).toHaveClass(/\bamber\b/);// D667: never red
  const animation=await lamp.evaluate(e=>{const s=getComputedStyle(e);window.__g1CautionAnimation=e.getAnimations()[0];return {name:s.animationName,duration:s.animationDuration,count:s.animationIterationCount};});expect(animation.name).not.toBe('none');expect(animation.duration).toBe('1s');expect(animation.count).toBe('3');
  // The same condition keeps its blink; a second red window is a new condition and blinks again.
  windows[0].remainingPercent=18;expect(await receive(send('display',{data}))).toBe(true);expect(await lamp.evaluate(e=>e.getAnimations().includes(window.__g1CautionAnimation))).toBe(true);
- windows[1].remainingPercent=10;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bred\b/);expect(await lamp.evaluate(e=>e.getAnimations().includes(window.__g1CautionAnimation))).toBe(false);windows[1].remainingPercent=75;
+ windows[1].remainingPercent=10;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bamber\b/);expect(await lamp.evaluate(e=>e.getAnimations().includes(window.__g1CautionAnimation))).toBe(false);windows[1].remainingPercent=75;
 
  await page.getByRole('button',{name:'Plans',exact:true}).click();await lamp.click();await expect(page.locator('.pg-alerts .mfd-alerts.all.ack')).toBeVisible();await expect(lamp).not.toHaveClass(/\bflash\b/);await page.keyboard.press('Escape');windows[0].remainingPercent=19;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\bflash\b/);
- for(const w of windows)w.remainingPercent=75;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\blit|flash\b/);windows[0].remainingPercent=19;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bflash\b/);expect(await receive(send('appearance',{...appearance,reduceMotion:true}))).toBe(true);expect(await lamp.evaluate(e=>getComputedStyle(e).animationName)).toBe('none');expect(await receive(send('appearance',appearance))).toBe(true);await expect(lamp).not.toHaveClass(/\bflash\b/);windows[0].remainingPercent=75;expect(await receive(send('display',{data}))).toBe(true);windows[0].remainingPercent=19;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bflash\b/);await page.emulateMedia({reducedMotion:'reduce'});await expect(lamp).not.toHaveClass(/\bflash\b/);await page.emulateMedia({reducedMotion:'no-preference'});await expect(lamp).not.toHaveClass(/\bflash\b/);expect(await receive(send('visibility',{visible:false,occluded:false,key:false}))).toBe(true);expect(await lamp.evaluate(e=>getComputedStyle(e).animationName)).toBe('none');expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);data.details=visualFixture().data.details;data.details.alerts=[{severity:'blue',source:data.projection.rows[0].id,subscriptionRef:data.projection.rows[0].accounts[0].subscriptionRef,windowId:windows[0].id,remainingPercent:19}];expect(await receive(send('display',{data}))).toBe(true);/* D38: the lamp follows the reading against T, not the producer's alert severity. */await expect(lamp).toHaveClass(/\bred\b/);data.details=null;windows[0].remainingPercent=75;expect(await receive(send('display',{data}))).toBe(true);expect(await receive(send('appearance',{...appearance,reduceMotion:true}))).toBe(true);windows[0].remainingPercent=19;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\bflash\b/);expect(await receive(send('appearance',appearance))).toBe(true);await expect(lamp).not.toHaveClass(/\bflash\b/);
+ for(const w of windows)w.remainingPercent=75;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\blit|flash\b/);windows[0].remainingPercent=19;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bflash\b/);expect(await receive(send('appearance',{...appearance,reduceMotion:true}))).toBe(true);expect(await lamp.evaluate(e=>getComputedStyle(e).animationName)).toBe('none');expect(await receive(send('appearance',appearance))).toBe(true);await expect(lamp).not.toHaveClass(/\bflash\b/);windows[0].remainingPercent=75;expect(await receive(send('display',{data}))).toBe(true);windows[0].remainingPercent=19;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).toHaveClass(/\bflash\b/);await page.emulateMedia({reducedMotion:'reduce'});await expect(lamp).not.toHaveClass(/\bflash\b/);await page.emulateMedia({reducedMotion:'no-preference'});await expect(lamp).not.toHaveClass(/\bflash\b/);expect(await receive(send('visibility',{visible:false,occluded:false,key:false}))).toBe(true);expect(await lamp.evaluate(e=>getComputedStyle(e).animationName)).toBe('none');expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);data.details=visualFixture().data.details;data.details.alerts=[{severity:'blue',source:data.projection.rows[0].id,subscriptionRef:data.projection.rows[0].accounts[0].subscriptionRef,windowId:windows[0].id,remainingPercent:19}];expect(await receive(send('display',{data}))).toBe(true);/* D38: the lamp follows the reading against T, not the producer's alert severity. */await expect(lamp).toHaveClass(/\bamber\b/);data.details=null;windows[0].remainingPercent=75;expect(await receive(send('display',{data}))).toBe(true);expect(await receive(send('appearance',{...appearance,reduceMotion:true}))).toBe(true);windows[0].remainingPercent=19;expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\bflash\b/);expect(await receive(send('appearance',appearance))).toBe(true);await expect(lamp).not.toHaveClass(/\bflash\b/);
 });
 
-test('CKP-STRIP-09 last-seen records follow running sessions without claiming they ended',async({page})=>{
- const data=visualFixture().data;data.details.sessions[0].rate=58;data.details.sessions[2].rate=58;data.details.sessions.reverse();const {send,receive}=await open(page,data);const rows=page.locator('.ck-tape .t-observed');await expect(rows).toHaveCount(3);await expect(rows.nth(0).locator('.t-live')).toHaveText('●');await expect(rows.nth(1).locator('.t-live')).toHaveText('● 58 t/s');await expect(rows.nth(2).locator('.t-model')).toHaveText('GLM-5.3');await expect(rows.nth(2).locator('.t-live')).toHaveText(/^\S+ ago$/);await expect(rows.nth(2).locator('.t-live')).not.toContainText('t/s');await expect(rows.nth(2)).not.toContainText(/ended|stopped/i);expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(rows.nth(2).locator('.t-live')).toHaveText(/^\S+ 前$/);const template=data.details.sessions.find(s=>s.state==='running');data.details.sessions=Array.from({length:7},(_,i)=>({...template,sessionRef:(i+1).toString(16).padStart(16,'0')}));expect(await receive(send('display',{data}))).toBe(true);await expect(rows).toHaveCount(4);await expect(page.locator('.ck-tape .t-overflow')).toContainText('3');await expect(page.locator('.ck-tape .t-overflow')).toHaveText('另有 3 个会话 ▸');data.details.sessionCoverage='unavailable';expect(await receive(send('display',{data}))).toBe(true);await expect(rows).toHaveCount(0);
+test('CKP-STRIP-09 / D667 a last-seen record waits for the quiet line and never claims it ended; past three running sessions one line says how many more',async({page})=>{
+ const data=visualFixture().data;data.details.sessions[0].rate=58;data.details.sessions[2].rate=58;data.details.sessions.reverse();const {send,receive}=await open(page,data);const rows=page.locator('.ck-tape .t-observed');
+ // D667: running sessions are the rows; the last-seen one is not a row while anything runs.
+ await expect(rows).toHaveCount(2);await expect(rows.nth(0).locator('.t-live')).toHaveText('●');await expect(rows.nth(1).locator('.t-live')).toHaveText('● 58 t/s');await expect(page.locator('.ck-tape .t-recent')).toHaveCount(0);
+ for(const s of data.details.sessions)s.state='idle';expect(await receive(send('display',{data}))).toBe(true);
+ const recent=page.locator('.ck-tape .t-quiet .t-recent');await expect(rows).toHaveCount(0);await expect(recent).toContainText('GLM-5.3');await expect(recent).toHaveText(/ago$/);await expect(recent).not.toContainText('t/s');await expect(page.locator('.ck-tape')).not.toContainText(/ended|stopped/i);
+ expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);await expect(recent).toHaveText(/前$/);
+ const template={...data.details.sessions[0],state:'running'};data.details.sessions=Array.from({length:7},(_,i)=>({...template,sessionRef:(i+1).toString(16).padStart(16,'0')}));expect(await receive(send('display',{data}))).toBe(true);await expect(rows).toHaveCount(3);await expect(page.locator('.ck-tape .t-overflow')).toContainText('4');await expect(page.locator('.ck-tape .t-overflow')).toHaveText('另 4 个 ›');data.details.sessionCoverage='unavailable';expect(await receive(send('display',{data}))).toBe(true);await expect(rows).toHaveCount(0);
 });
 
 test('CKP-STRIP-10 running session cursors blink, stop when hidden, and stay static under Reduce Motion',async({page})=>{
- const data=visualFixture().data,{send,receive}=await open(page,data),cursors=page.locator('.ck-tape .t-cur');await expect(cursors).toHaveCount(2);await expect(page.locator('.ck-tape .t-observed').last().locator('.t-cur')).toHaveCount(0);
+ const data=visualFixture().data,{send,receive}=await open(page,data),cursors=page.locator('.ck-tape .t-cur');await expect(cursors).toHaveCount(2);await expect(page.locator('.ck-tape .t-quiet')).toHaveCount(0);/* D667: the last-seen session is not a row while sessions run */
  const style=await cursors.first().evaluate(e=>{const s=getComputedStyle(e);return {width:s.width,height:s.height,duration:s.animationDuration,iterations:s.animationIterationCount,name:s.animationName};});expect(style.width).toBe('6px');expect(style.height).toBe('11px');expect(style.duration).toBe('1.06s');expect(style.iterations).toBe('infinite');expect(style.name).not.toBe('none');
  expect(await receive(send('appearance',{...appearance,reduceMotion:true}))).toBe(true);expect(await cursors.first().evaluate(e=>getComputedStyle(e).animationName)).toBe('none');
  expect(await receive(send('appearance',appearance))).toBe(true);await page.emulateMedia({reducedMotion:'reduce'});expect(await cursors.first().evaluate(e=>getComputedStyle(e).animationName)).toBe('none');await page.emulateMedia({reducedMotion:'no-preference'});expect(await receive(send('shell',{...shell,profile:'closed'}))).toBe(true);expect(await cursors.first().evaluate(e=>getComputedStyle(e).animationName)).toBe('none');expect(await receive(send('shell',shell))).toBe(true);expect(await receive(send('visibility',{visible:false,occluded:false,key:false}))).toBe(true);expect(await cursors.first().evaluate(e=>getComputedStyle(e).animationName)).toBe('none');
@@ -368,18 +377,17 @@ test('CKP-MOT-06 visible text and well nesting respect the v1 budget',async({pag
 
 test('CKP-MOT-07 active key text and quota bars meet contrast thresholds in both themes',async({page})=>{
  const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,3);for(const [i,row] of data.projection.rows.entries())row.accounts[0].windows[0].remainingPercent=[75,35,20][i];const {send,receive}=await open(page,data);await page.locator('.eng-keys .ek[data-sub]').first().click();
- const audit=()=>page.evaluate(()=>{const rgb=s=>[...s.matchAll(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/g)].map(m=>m.slice(1).map(Number)),lum=c=>c.map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0),ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)},color=e=>rgb(getComputedStyle(e).color)[0],stops=e=>rgb(getComputedStyle(e).backgroundImage),lcd=stops(document.querySelector('.eng-lcd'));const keys=[...document.querySelectorAll('.mfd-pk .pk'),document.querySelector('.ek-all'),document.querySelector('.eng-keys .ek[data-sub].on')].map(k=>({fg:color(k.querySelector('.ek-name')??k.querySelector('span')),bg:stops(k)}));const bars=[...document.querySelectorAll('.eng-cols .ec[data-col] .qcell[data-row="first"] .qbar i.on:first-child')].map(e=>rgb(getComputedStyle(e).backgroundColor)[0]);return {keys:keys.map(k=>k.bg.length?Math.min(...k.bg.map(bg=>ratio(k.fg,bg))):0),bars:bars.map(c=>Math.min(...lcd.map(bg=>ratio(c,bg))))};});
+ const audit=()=>page.evaluate(()=>{const rgb=s=>[...s.matchAll(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/g)].map(m=>m.slice(1).map(Number)),lum=c=>c.map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0),ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)},color=e=>rgb(getComputedStyle(e).color)[0],stops=e=>{const s=getComputedStyle(e);return rgb(s.backgroundImage==='none'?s.backgroundColor:s.backgroundImage);}/* D667: flat keys and glass */,lcd=stops(document.querySelector('.eng-lcd'));const keys=[...document.querySelectorAll('.mfd-pk .pk'),document.querySelector('.ek-all'),document.querySelector('.eng-keys .ek[data-sub].on')].map(k=>({fg:color(k.querySelector('.ek-name')??k.querySelector('span')),bg:stops(k)}));const bars=[...document.querySelectorAll('.eng-cols .ec[data-col] .qcell[data-row="first"] .qbar i.on:first-child')].map(e=>rgb(getComputedStyle(e).backgroundColor)[0]);return {keys:keys.map(k=>k.bg.length?Math.min(...k.bg.map(bg=>ratio(k.fg,bg))):0),bars:bars.map(c=>Math.min(...lcd.map(bg=>ratio(c,bg))))};});
  for(const theme of ['night','day']){if(theme==='day')expect(await receive(send('appearance',{...appearance,theme}))).toBe(true);const result=await audit();expect(result.keys).toHaveLength(7);for(const n of result.keys)expect(n).toBeGreaterThanOrEqual(4.5);expect(result.bars).toHaveLength(3);for(const n of result.bars)expect(n).toBeGreaterThanOrEqual(3);}
 });
 
-test('CKP-STRIP-16 record strip right-end text fits without ellipsis in both locales',async({page})=>{
+test('CKP-STRIP-16 / D667 record strip right-end text fits without ellipsis in both locales',async({page})=>{
  const {send,receive}=await open(page);
  for(const tier of ['tall']){
   expect(await receive(send('shell',{...shell,tier}))).toBe(true);
   for(const locale of ['en','zh-CN']){
    expect(await receive(send('appearance',{...appearance,locale}))).toBe(true);
-   const labels=page.locator('.ck-tape .t-observed .t-live');await expect(labels).toHaveCount(3);
-   await expect(labels.nth(2)).toHaveText(locale==='en'?/ ago$/:/前$/);
+   const labels=page.locator('.ck-tape .t-observed .t-live');await expect(labels).toHaveCount(2);// D667: running rows only
    for(const label of await labels.all()){const size=await label.evaluate(e=>({scroll:e.scrollWidth,client:e.clientWidth,text:e.textContent}));expect(size.text).not.toMatch(/[\u2026]/);expect(size.scroll).toBeLessThanOrEqual(size.client);}
   }
  }
@@ -395,7 +403,7 @@ async function alertScope(page,slots){
  const opened=await open(page,data);return {...opened,lamp:page.locator('[data-caution]')};
 }
 test('CKP-STRIP-06 ALERT under a healthy selected subscription lists the other subscription and returns',async({page})=>{
- const {lamp}=await alertScope(page,2);await expect(lamp).toHaveClass(/\bred\b/);
+ const {lamp}=await alertScope(page,2);await expect(lamp).toHaveClass(/\bamber\b/);// D667
  await page.locator('.eng-keys .ek[data-sub]').nth(1).click();await page.getByRole('button',{name:'Plans',exact:true}).click();
  await lamp.click();
  const list=page.locator('.pg-alerts .mfd-alerts.all');await expect(list).toBeVisible();await expect(list).toContainText('Codex');
@@ -408,11 +416,11 @@ test('CKP-STRIP-06 ALERT under a healthy selected subscription lists the other s
  await lamp.click();await expect(list).toBeVisible();await page.getByRole('button',{name:'Models',exact:true}).click();await expect(page.locator('.pg-tune')).toBeVisible();
 });
 test('CKP-STRIP-06 ALERT reveals a critical subscription on another engine page',async({page})=>{
- const {lamp}=await alertScope(page,7);await expect(lamp).toHaveClass(/\bred\b/);await expect(page.locator('.eng-keys')).not.toContainText('Synthetic 6');
+ const {lamp}=await alertScope(page,7);await expect(lamp).toHaveClass(/\bamber\b/);// D667await expect(page.locator('.eng-keys')).not.toContainText('Synthetic 6');
  await page.locator('.eng-keys .ek[data-sub]').nth(1).click();await lamp.click();
  await expect(page.locator('.pg-alerts .mfd-alerts.all')).toContainText('Synthetic 6');
 });
 test('CKP-STRIP-06 ALERT under All keeps the overview control and opens the same full list',async({page})=>{
- const {lamp}=await alertScope(page,2);await expect(page.locator('.pg-overview .mfd-alerts')).toContainText('Codex');
+ const {lamp}=await alertScope(page,2);await expect(page.locator('.pg-overview .mfd-alerts')).not.toContainText('Codex');// D667: the quota line is on the lamp
  await lamp.click();await expect(page.locator('.pg-alerts .mfd-alerts.all')).toContainText('Codex');await expect(page.locator('.mfd-back')).toHaveText('‹ Back to Overview');
 });

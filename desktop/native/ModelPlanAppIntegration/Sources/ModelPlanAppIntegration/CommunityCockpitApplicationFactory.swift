@@ -702,6 +702,9 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     var isDetached: Bool { owner.shell.detached }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
+    func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
+    func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
+    func ownsWindow(_ window: NSWindow?) -> Bool { CockpitWindowController.owns(window) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
     var tourAnchorFrames: [String: CGRect] { wantsVisible ? owner.coordinator?.tourAnchorFrames ?? [:] : [:] }
     func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }

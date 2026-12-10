@@ -120,6 +120,7 @@ type request struct {
 	TokenKinds
 	out       int64
 	gen, ttft time.Duration // 0 when unknown
+	e2e       time.Duration // start to end with the first-token wait included; set only without gen
 	cfg       config        // Claude Code: the request's own; Codex: the turn's
 	end       time.Time     // when its last output was logged
 }
@@ -226,7 +227,9 @@ func ObserveCodex(cache string, rollouts []string, background func(string) bool,
 		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scan(p, "codex", newCodex(), now) })
 	})
 	return errors.Join(accountingErr, err, observePerf(cache, now, in, func(l *PerfLedger) bool {
-		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scanFresh(p, "codex", ParserCodex, newCodex(), newCodex(), now) })
+		changed := scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scanFresh(p, "codex", ParserCodex, newCodex(), newCodex(), now) })
+		// b11-owner-16: sessions of older or out-of-list rollouts get their title and project from the thread store.
+		return l.backfillCodex() || changed
 	}))
 }
 
@@ -439,6 +442,11 @@ func (l *Ledger) add(source string, t turn) {
 // generation time and rate).
 func (q request) eligible() bool {
 	return q.out >= minOutput && q.gen >= minGen && q.gen <= maxGen && float64(q.out)/q.gen.Seconds() <= maxRate
+}
+
+// e2eEligible: a valid end-to-end sample (no first token known), same bounds as eligible.
+func (q request) e2eEligible() bool {
+	return q.gen == 0 && q.out >= minOutput && q.e2e >= minGen && q.e2e <= maxGen && float64(q.out)/q.e2e.Seconds() <= maxRate
 }
 
 func (l *Ledger) row(d, source string, c config) *Row {

@@ -53,6 +53,55 @@ class DragStripTests(unittest.TestCase):
         self.assertEqual((x, y), (132.0, 266.0))  # region is y 250..282 from the window top, not the old 238
 
 
+class TourLogTests(unittest.TestCase):
+    """D641: a walk that misses the tour invite must say which gate input was false, so the tour log is a walk artifact."""
+    def test_d641_walk_app_streams_the_tour_log_into_the_artifacts_and_stops_it(self):
+        streams = []
+
+        class Stream:
+            stopped = False
+            def terminate(self): self.stopped = True
+            def wait(self, timeout=None): return 0
+
+        class Host(FakeHost):
+            def stream_log(self, command, log):
+                streams.append((command, Stream()))
+                log.write("invite inputs: entry=true\n")
+                return streams[-1][1]
+
+        with tempfile.TemporaryDirectory() as out:
+            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
+                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
+            self.assertIn("invite inputs", (Path(out) / "tour.log").read_text(encoding="utf-8"))
+        command, stream = streams[0]
+        self.assertIn('subsystem == "org.modelplan.community" AND category == "tour"', command)
+        self.assertIn("debug", command)
+        self.assertTrue(stream.stopped)
+
+    def test_d641_a_host_that_cannot_stream_still_walks(self):
+        class Host(FakeHost):
+            def stream_log(self, command, log):
+                return None
+        with tempfile.TemporaryDirectory() as out:
+            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
+                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
+
+
+class TourInviteKeyTests(unittest.TestCase):
+    """D641: Esc is the invite's Skip tour key, so no step may press it between the first widget and the invite step."""
+    def test_d641_no_escape_key_between_first_run_done_and_the_invite_step(self):
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        ids = [s["id"] for s in steps]
+        window = steps[ids.index("first-run-done") + 1:ids.index("tour-invite-skipped")]
+        self.assertIn("widget-found", [s["id"] for s in window])
+        for step in window:
+            keys = [a for a in step["actions"] if a.get("op") == "key"]
+            self.assertEqual(keys, [], step["id"])
+        invite = steps[ids.index("tour-invite-skipped")]
+        self.assertIn({"absent": "ax:tour.skipInvite"}, invite["checks"])
+        self.assertTrue(any(a.get("op") == "await" and a.get("target") == "ax:tour.skipInvite" for a in invite["actions"]))
+
+
 class FakeHost:
     def __init__(self, tree=None, windows=(), stats=None):
         self.tree, self.windows, self.calls, self.clock = tree or {}, list(windows), [], 0.0
@@ -246,16 +295,34 @@ class DogfoodSeed(unittest.TestCase):
         for english, chinese in self.SEED["walk"]["targets"]["zh-Hans"].items():
             kind_en, text_en = english.split(":", 1)
             kind_zh, text_zh = chinese.split(":", 1)
-            if "Shortcut key" in text_en or kind_en in ("value", "title") or kind_zh != kind_en:
+            if "Shortcut key" in text_en or "unread alerts" in text_en or kind_en in ("value", "title") or kind_zh != kind_en:
                 continue  # templates, native alerts and native menu titles: covered below
             with self.subTest(english=english):
                 self.assertIn(text_zh.rstrip(" ·"), zh_of.get(text_en.rstrip(" ·"), set()) | {z for e, zs in zh_of.items() if e.startswith(text_en.rstrip(" ·")) for z in zs})
-        self.assertIn(("快捷键 {digit}", "Shortcut key {digit}"), pairs)
+        self.assertIn(("快捷键 ⌥{digit}", "Shortcut key ⌥{digit}"), pairs)  # D667: the cockpit label carries the ⌥ key
+
+    def test_shortcut_targets_name_the_option_key(self):
+        """Invariant: a walkthrough target for a subscription shortcut label is the label the cockpit renders (D667: ⌥1–⌥5)."""
+        for name in ("walkthrough/steps.json", "walkthrough/seed-dogfood.json"):
+            text = (ROOT / name.split("/", 1)[1]).read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r"Shortcut key (?!⌥)\d", text), [], name)
+            self.assertEqual(re.findall(r"快捷键 (?!⌥)\d", text), [], name)
+
+    def test_alert_lamp_target_is_the_lit_lamp_label(self):
+        """Invariant: the ALERT lamp journey presses the lamp by the label the cockpit renders while alerts are unread (D667: "{n} unread alerts"; dark lamp: "Alert inactive")."""
+        host = (self.STRINGS / "host.js").read_text(encoding="utf-8")
+        zh, en = re.search(r"alertUnread: \['aria', '([^']*)', '([^']*)'\]", host).groups()
+        for language, template in (("en", en), ("zh-Hans", zh)):
+            step = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, language)}["j-alert-open"]
+            target = next(a["target"] for a in step["actions"] if a["op"] == "click")
+            lamp = {"label": template.replace("{n}", "3"), "frame": [0.0, 0.0, 30.0, 30.0]}
+            with self.subTest(language=language):
+                self.assertIs(w.resolve({"windows": [{"children": [lamp]}]}, target), lamp)
 
     def test_retarget_reaches_actions_and_checks(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
         text = json.dumps(chosen["j-tab-second"], ensure_ascii=False)
-        self.assertIn("label~: · 快捷键 1", text)
+        self.assertIn("label~: · 快捷键 ⌥1", text)
         self.assertNotIn("Shortcut key", text)
         self.assertIn("label:总览", text)
         for step in ("shutter-closed", "porthole-open"):

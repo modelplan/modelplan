@@ -120,7 +120,7 @@ test('D612 exact multiples of the page size: the last page is full and every sub
  await page.locator('.eng-pk-next').click();
  await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(6);await expect(page.locator('.eng-pk-prev .eng-pk-n')).toHaveText('6');
  expect(await page.locator('.eng-keys .ek[data-sub] .ki').allTextContents()).toEqual(['7','8','9','10','11','12']);
- await page.keyboard.press('1');await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
+ await page.keyboard.press('Alt+1');await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
 });
 
 // D653 item 1: a subscription on a page that is not shown keeps updating; turning the page shows the current reading at once.
@@ -148,7 +148,7 @@ test('D653 readings for a subscription on the page that is not shown keep arrivi
  expect(await receive(send('display',{data}))).toBe(true);
  await next.click();
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
- await expect(cell()).toHaveClass(/tint-red/);
+ await expect(cell()).not.toHaveClass(/tint-/);// D667: no column wash; 8 % with no run-out forecast is calm
  expect((await cell().innerText()).replace(/\s+/g,' ')).toMatch(/^8 % /);
  // The subscription of page 1 was not touched.
  await page.locator('.eng-pk-prev').click();

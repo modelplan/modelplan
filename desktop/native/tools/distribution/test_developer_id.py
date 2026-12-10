@@ -523,6 +523,85 @@ class Notarization(unittest.TestCase):
         self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
 
+class UpdaterBuild(unittest.TestCase):
+    """D531 + D594: an updater build (Sparkle compiled in, feed and key in Info.plist) signs and notarizes only with the
+    exact update configuration, and Sparkle's nested code is signed before the framework (Sparkle code-signing docs)."""
+    FEED = 'https://updates.modelplan.ai/macos/appcast.xml'
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.app, self.pin = make_app(self.root)
+        self.key = base64.b64encode(bytes(range(32))).decode()
+        self.key_file = self.root / 'sparkle-public-key.txt'; self.key_file.write_text(self.key + '\n')
+        sparkle = self.app / 'Contents/Frameworks/Sparkle.framework'
+        version = sparkle / 'Versions/B'
+        (version / 'Updater.app/Contents/MacOS').mkdir(parents=True)
+        (version / 'Sparkle').write_bytes(MACHO + b'CODE:sparkle|SIG:adhoc')
+        (version / 'Autoupdate').write_bytes(MACHO + b'CODE:autoupdate|SIG:adhoc')
+        (version / 'Updater.app/Contents/MacOS/Updater').write_bytes(MACHO + b'CODE:updater|SIG:adhoc')
+        (sparkle / 'Versions/Current').symlink_to('B')
+        (sparkle / 'Sparkle').symlink_to('Versions/Current/Sparkle')
+        info_path = self.app / 'Contents/Info.plist'
+        info = plistlib.loads(info_path.read_bytes())
+        info.update(SUFeedURL=self.FEED, SUPublicEDKey=self.key, CFBundleShortVersionString='1.0.0', CFBundleVersion='4321')
+        info_path.write_bytes(plistlib.dumps(info))
+        self.output = self.root / 'signed-artifact'
+
+    def update(self):
+        return devid.update_configuration(self.FEED, key_file=self.key_file)
+
+    def sign(self, mac, update):
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        return devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, update=update)
+
+    def test_sparkle_is_signed_inside_out_and_the_receipt_names_the_feed(self):
+        mac = FakeMac(self.app)
+        record = self.sign(mac, self.update())
+        self.assertEqual(record['updateFeedURL'], self.FEED)
+        version = self.app / 'Contents/Frameworks/Sparkle.framework/Versions/B'
+        order = mac.signed
+        for inner in (version / 'Autoupdate', version / 'Updater.app', version / 'Sparkle'):
+            self.assertLess(order.index(inner), order.index(self.app / 'Contents/Frameworks/Sparkle.framework'), inner)
+        self.assertLess(order.index(version / 'Updater.app/Contents/MacOS/Updater'), order.index(version / 'Updater.app'))
+        self.assertEqual(order[-1], self.app)
+        self.assertFalse(any(path.is_symlink() for path in order))
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update())
+        receipt = json.loads((self.output / 'build-receipt.json').read_text())
+        self.assertIs(receipt['updateCandidate'], True)
+        self.assertEqual(receipt['updateFeedURL'], self.FEED)
+        self.assertEqual((receipt['version'], receipt['build']), ('1.0.0', '4321'))
+
+    def test_sparkle_without_the_update_configuration_is_refused_before_any_signature(self):
+        mac = FakeMac(self.app)
+        with self.assertRaisesRegex(devid.StageError, 'Sparkle|feed'):
+            self.sign(mac, None)
+        self.assertEqual(mac.signed, [])
+
+    def test_another_feed_or_key_is_refused_before_any_signature(self):
+        other_key = self.root / 'other-key.txt'; other_key.write_text(base64.b64encode(bytes(32)).decode())
+        for update in (('https://evil.example/appcast.xml', self.key), devid.update_configuration(self.FEED, key_file=other_key)):
+            with self.subTest(update=update[0]):
+                mac = FakeMac(self.app)
+                with self.assertRaises(devid.StageError):
+                    self.sign(mac, update)
+                self.assertEqual(mac.signed, [])
+
+    def test_notarizing_with_another_update_configuration_is_refused(self):
+        mac = FakeMac(self.app); self.sign(mac, self.update())
+        with self.assertRaisesRegex(devid.StageError, 'update configuration'):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=None)
+        self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
+
+    def test_missing_or_linked_public_key_file_is_refused(self):
+        with self.assertRaises(devid.StageError):
+            devid.update_configuration(self.FEED, key_file=self.root / 'absent.txt')
+        link = self.root / 'linked-key.txt'; link.symlink_to(self.key_file)
+        with self.assertRaises(devid.StageError):
+            devid.update_configuration(self.FEED, key_file=link)
+        self.assertIsNone(devid.update_configuration(None))
+
+
 class OwnerTestPackage(unittest.TestCase):
     """D617: the owner test package (cockpit open) is also Developer ID signed and notarized, through the same sign job
     and guards; it is marked as an owner test build, never an update candidate, and gets its own archive name."""
@@ -554,6 +633,35 @@ class OwnerTestPackage(unittest.TestCase):
         self.assertEqual(receipt['archive'], 'ModelPlan-owner-test-arm64.zip')
         self.assertTrue((self.output / 'ModelPlan-owner-test-arm64.zip').is_file())
         self.assertFalse((self.output / 'ModelPlan-arm64.zip').exists())
+
+    def test_r1393_6_an_owner_test_package_with_the_updater_is_never_an_update_candidate(self):
+        """D625: the owner test package may carry the updater (gear lamp on a signed build) but never enters a feed."""
+        key = base64.b64encode(bytes(range(32))).decode()
+        key_file = self.root / 'sparkle-public-key.txt'; key_file.write_text(key + '\n')
+        sparkle = self.app / 'Contents/Frameworks/Sparkle.framework/Versions/B'
+        (sparkle / 'Updater.app/Contents/MacOS').mkdir(parents=True)
+        for name, code in (('Sparkle', b'sparkle'), ('Autoupdate', b'autoupdate'), ('Updater.app/Contents/MacOS/Updater', b'updater')):
+            (sparkle / name).write_bytes(MACHO + b'CODE:' + code + b'|SIG:adhoc')
+        (sparkle.parent / 'Current').symlink_to('B'); (sparkle.parent.parent / 'Sparkle').symlink_to('Versions/Current/Sparkle')
+        info_path = self.app / 'Contents/Info.plist'
+        info = plistlib.loads(info_path.read_bytes())
+        info.update(SUFeedURL=UpdaterBuild.FEED, SUPublicEDKey=key, CFBundleShortVersionString='1.0.0', CFBundleVersion='4321',
+                    ModelPlanUpdateChannel='beta')
+        info_path.write_bytes(plistlib.dumps(info))
+        update = devid.update_configuration(UpdaterBuild.FEED, key_file=key_file)
+        mac = FakeMac(self.app)
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        record = devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, update=update, owner_test=True)
+        self.assertIs(record['ownerTestBuild'], True)
+        self.assertEqual(record['updateFeedURL'], UpdaterBuild.FEED)
+        with self.assertRaisesRegex(devid.StageError, 'update configuration'):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=None, owner_test=True)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=update, owner_test=True)
+        receipt = json.loads((self.output / 'build-receipt.json').read_text())
+        self.assertIs(receipt['ownerTestBuild'], True)
+        self.assertIs(receipt['updateCandidate'], False)
+        self.assertEqual(receipt['updateFeedURL'], UpdaterBuild.FEED)
+        self.assertEqual(receipt['archive'], 'ModelPlan-owner-test-arm64.zip')
 
     def test_owner_test_package_without_the_owner_test_flag_is_refused(self):
         mac = FakeMac(self.app)
@@ -609,16 +717,25 @@ class WorkflowShape(unittest.TestCase):
         for event in ('pull_request', 'merge_group', 'workflow_call', 'push:', 'schedule', 'workflow_run'):
             self.assertNotIn(event, on)
 
-    def test_secrets_only_in_the_protected_signing_job(self):
+    def test_secrets_only_in_the_two_protected_jobs(self):
         jobs = self.jobs()
         holders = [name for name, text in jobs.items() if 'secrets.' in text]
-        self.assertEqual(holders, ['sign'])
+        self.assertEqual(holders, ['sign', 'feed'])
         self.assertIn('\n    environment: macos-release\n', '\n' + jobs['sign'] + '\n')
+        self.assertIn('\n    environment: macos-update\n', '\n' + jobs['feed'] + '\n')
         for name, text in jobs.items():
-            if name != 'sign':
+            if name not in ('sign', 'feed'):
                 self.assertNotIn('environment:', text)
-        named = set(re.findall(r'secrets\.([A-Z0-9_]+)', self.workflow))
-        self.assertEqual(named, set(devid.ALL_SECRETS))
+        # The Developer ID job never sees the update keys, and the feed job never sees a Developer ID or notary key.
+        # Ruling 1393b: the D665 handoff key is not read while the sealed handoff is unwired.
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS))
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
+        self.assertIn('needs: [build, sign]', jobs['feed'])
+        self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
+        self.assertIn('--draft', jobs['feed'])
+        # CR-1796701374: nothing is uploaded to the update host by CI; the owner uploads the reviewed draft by hand.
+        self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
+        self.assertNotIn('R2_', self.workflow)
         self.assertNotIn('secrets: inherit', self.workflow)
         self.assertNotIn('toJSON(secrets', self.workflow)
         self.assertNotIn('set -x', self.workflow)
@@ -656,10 +773,13 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('        type: boolean\n', on[on.index('owner_test:'):])
         self.assertIn('        default: false\n', on[on.index('owner_test:'):])
         jobs = self.jobs()
-        self.assertEqual(set(jobs), {'build', 'sign'})
+        # #1393 adds the feed job (D531); it never runs for an owner test package (R1393-6, D625).
+        self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
         self.assertIn('--owner-test', jobs['build'])
         self.assertIn('--owner-test', jobs['sign'])
-        for publisher in ('appcast', 'wrangler', 'aws s3', 'R2_'):
+        self.assertNotIn('owner-test', jobs['feed'])
+        self.assertIn('&& inputs.updater && !inputs.owner_test }}', jobs['feed'])
+        for publisher in ('wrangler', 'aws s3', 'R2_'):
             self.assertNotIn(publisher, self.workflow)
 
     def steps(self, job):
@@ -696,22 +816,26 @@ class WorkflowShape(unittest.TestCase):
             self.assertNotRegex(line, r'\[@\]', line)
 
     def test_package_kind_flags_reach_every_command_for_both_inputs(self):
-        """macrevb-1594-1: replay the four step bodies with stubbed commands for both input values."""
+        """macrevb-1594-1 + D665: replay the four step bodies with stubbed commands for every owner_test x updater
+        combination (bash 3.2 safe: no arrays); --update-feed-url reaches sign and notarize whenever the updater is on,
+        for the owner test package too (gear lamp, D625); the feed job still never runs for it."""
         import subprocess
         bodies = []
         for job in ('build', 'sign'):
             for head, _, chunk in self.steps(job):
-                if 'OWNER_TEST' in chunk and 'run: |' in chunk:
+                # The version check (#1393) reads OWNER_TEST only to skip the feed's notes; it runs no package command.
+                if 'OWNER_TEST' in chunk and 'run: |' in chunk and 'Check the version' not in head:
                     bodies.append((head, chunk.split('run: |\n', 1)[1]))
         self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
-        for owner in ('true', 'false'):
+        for owner, updater in (('true', 'true'), ('true', 'false'), ('false', 'true'), ('false', 'false')):
             for head, body in bodies:
                 script = '\n'.join(line[10:] for line in body.splitlines())
                 stub = 'python3() { printf "%s\\n" "$*" >> "$LOG"; }\nbash() { printf "%s\\n" "$*" >> "$LOG"; }\n'
                 with tempfile.TemporaryDirectory() as directory:
                     log = Path(directory) / 'log'
                     result = subprocess.run(['bash', '-c', stub + script], capture_output=True, text=True,
-                                            env={'OWNER_TEST': owner, 'LOG': str(log), 'RUNNER_TEMP': directory, 'PATH': os.environ['PATH']})
+                                            env={'OWNER_TEST': owner, 'UPDATER': updater, 'LOG': str(log), 'RUNNER_TEMP': directory,
+                                                 'MODELPLAN_UPDATE_FEED_URL': 'https://updates.modelplan.ai/macos/appcast.xml', 'PATH': os.environ['PATH']})
                     self.assertEqual(result.returncode, 0, (head, owner, result.stderr))
                     calls = log.read_text().splitlines()
                 self.assertEqual(len(calls), 1, (head, owner, calls))
@@ -720,6 +844,70 @@ class WorkflowShape(unittest.TestCase):
                     self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
                 else:
                     self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))
+                if 'developer_id.py' in call:
+                    self.assertEqual('--update-feed-url https://updates.modelplan.ai/macos/appcast.xml' in call,
+                                     updater == 'true', (head, owner, updater, call))
+                    self.assertNotIn('--update-feed-url  ', call)
+
+    def test_1393b_an_owner_test_run_uploads_nothing_and_stops_before_any_upload(self):
+        """Ruling 1393b (SOL-1393-12/-13): Actions artifacts are public to signed-in readers, and a sealer in the build job
+        shares a runner with dependency code. So an owner test run builds and checks the app, then fails in the build job
+        before any upload; every upload is release-only, sign and feed never start, and the sealed handoff is not wired."""
+        build = self.steps('build')
+        for job in ('build', 'sign', 'feed'):
+            job_off = '&& !inputs.owner_test }}' in re.search(r'^    if: (.*)$', self.jobs()[job], re.M).group(1)
+            for head, condition, _ in self.steps(job):
+                if 'actions/upload-artifact@' in head:
+                    self.assertTrue(job_off or condition == '${{ !inputs.owner_test }}', (job, head, condition))
+        self.assertTrue(re.search(r'^    if: (.*)$', self.jobs()['feed'], re.M).group(1).endswith('&& !inputs.owner_test }}'))
+        stop = [s for s in build if s[0].startswith('name: Stop an owner test run')]
+        self.assertEqual(len(stop), 1)
+        self.assertEqual(stop[0][1], '${{ inputs.owner_test }}')
+        self.assertTrue(stop[0][2].rstrip().endswith('exit 1'), stop[0][2])
+        self.assertNotIn('continue-on-error', stop[0][2])
+        first_upload = next(i for i, s in enumerate(build) if 'actions/upload-artifact@' in s[0])
+        archive = next(i for i, s in enumerate(build) if 'Archive the unsigned app' in s[0])
+        self.assertLess(archive, build.index(stop[0]))
+        self.assertLess(build.index(stop[0]), first_upload)
+        self.assertEqual(build[-1][0], 'uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4')
+        # The later jobs depend on build, so a failed owner test build starts neither.
+        jobs = self.jobs()
+        self.assertIn('\n    needs: build\n', '\n' + jobs['sign'] + '\n')
+        self.assertIn('needs: [build, sign]', jobs['feed'])
+        for job in ('sign', 'feed'):
+            self.assertNotRegex(jobs[job], r'\n    if: [^\n]*(?:always|failure|cancelled)\(\)', job)
+        code = '\n'.join(l for l in self.workflow.splitlines() if not l.lstrip().startswith('#'))
+        for gone in ('handoff.py', '.sealed', 'MACOS_OWNER_TEST_HANDOFF'):
+            self.assertNotIn(gone, code)
+
+    def test_1393c_an_owner_test_run_is_refused_at_the_first_step_of_the_first_job(self):
+        """Ruling 1393c (SOL-1393-14): a compromised build dependency could print owner test files to the public log, so
+        owner_test is refused before checkout, setup or any build code runs; sign and feed need build and never start."""
+        build = self.steps('build')
+        head, condition, body = build[0]
+        self.assertTrue(head.startswith('name: Refuse an owner test run'), head)
+        self.assertEqual(condition, '${{ inputs.owner_test }}')
+        self.assertNotIn('continue-on-error', body)
+        self.assertIn('owner-test runs are disabled until the dependency-free sealing follow-up', body)
+        self.assertTrue(body.rstrip().endswith('exit 1'), body)
+        for head, _, _ in build[1:]:
+            self.assertNotIn('Refuse an owner test run', head)
+        # Build is the first job in the file.
+        self.assertEqual(re.findall(r'^  (\w[\w-]*):$', self.workflow.split('\njobs:\n', 1)[1], re.M)[0], 'build')
+
+    def test_d665_no_dependency_install_or_app_build_beside_a_secret(self):
+        """npm ci (and the lockfile's code), SwiftPM, pip and go run only in the build job, which has no secret,
+        no environment and no write permission."""
+        install = re.compile(r'\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|exec|run)\b|\bnpx\b|package-neutral\.sh|'
+                             r'\bswift\s+(?:build|test|run|package)\b|\bpip3?\s+install\b|-m\s+pip\b|\bgo\s+(?:run|build|get|install|mod)\b|'
+                             r'actions/(?:setup-node|setup-go|cache)@')
+        jobs = self.jobs()
+        for name in ('sign', 'feed'):
+            self.assertIsNone(install.search(jobs[name]), name)
+        self.assertRegex(jobs['build'], r'package-neutral\.sh')
+        self.assertNotIn('secrets.', jobs['build'])
+        self.assertNotIn(': write', jobs['build'])
+        self.assertNotIn('actions/cache@', self.workflow)
 
     def test_ad_hoc_ci_path_stays_secret_free(self):
         text = (ROOT / '.github/workflows/macos-distribution.yml').read_text()

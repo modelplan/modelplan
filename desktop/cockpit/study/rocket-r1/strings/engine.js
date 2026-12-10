@@ -55,7 +55,7 @@ register('eng', {
   balance: ['lcd', '余额 {v}', 'Balance {v}'], // G3-109: a money balance in the reserve row
   creditWords: ['lcd', '{n} 点', {"one": "{n} credit", "other": "{n} credits"}],
   other: ['silk', '额外', 'Extra'], // a window of unknown kind (row three, D417)
-  extra: ['silk', '额外', 'Extra'], // D417: heading of the third row when its columns name different windows (each cell names its own)
+  extra: ['silk', '额外', 'Extra'], // D417/D667: heading of the third row on every page (each cell names its own window)
   // round D2: each quota cell's period tag (the extras use extra.name: Fable·周)
   t5h: ['lcd', '5小时', '5h'],
   tDay: ['lcd', '日', 'day'],
@@ -80,6 +80,9 @@ register('eng', {
   // (amber or red only when it runs out before the reset), else empty (D522). Narrow cells use the short forms.
   resetLine: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetNarrow: ['lcd', '{t}后', 'in {t}'],
+  // D667: a used-up window's line 1 says when it comes back, in the same neutral ink (no red, no 已用完 beside it).
+  restoreLine: ['lcd', '{t}后恢复', 'back in {t}'],
+  restoreNarrow: ['lcd', '{t}后恢复', 'back {t}'],
   estLine: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   estNarrow: ['lcd', RUN_OUT.narrow.zh, RUN_OUT.narrow.en],
   // D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast: line 2 in cockpit teal.

@@ -177,6 +177,9 @@ public enum EngineDeadlineFacts {
     public private(set) var verifiedWindows: [EngineVerifiedWindow] = []
     public private(set) var retainedWindows: [EngineRetainedWindow] = []
     /// WP-06 hook: the estimated cost text for a member's today row ("≈$10.2"). Unset in WP-15, so no ≈$ is shown yet.
+    /// D544: the ring basis (and budget) the user chose for an API account, by member ID. Default: the observed
+    /// baseline (Pulse BalanceBasis.default); Settings supplies the stored choice.
+    public var apiBalanceBasis: (String) -> (basis: APIBalanceBasis, budget: Double?) = { _ in (APIBalanceBasis.default, nil) }
     public var todayCost: ((String) -> String?)?
     /// Master spec §2.1 / DOCK-3.8-51 (D474, C23): a verified subscription's today figures from `cost.daily` (total tokens,
     /// priced + unpriced, and the ≈$ text when any usage is priced); nil without a cost section. Keyed by subscription ref.
@@ -276,6 +279,8 @@ public enum EngineDeadlineFacts {
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
     func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
     public let source: EngineDockMenuProvider
+    /// D661a: what each subscription's dial showed last. Per provider, so two providers never share a hold.
+    private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
@@ -325,6 +330,9 @@ public enum EngineDeadlineFacts {
         for member in members {
             let row=member.row
             var input = makeInput(member, now: context.now)
+            // D661 / D661a: the hold memory rides on the input, but nothing opts in here (ruling 1646b). Only the widget
+            // dial does, through `forWidgetDial()`; menu, console and the rest keep the least-remaining pick.
+            input.selectionMemory = windowMemories.memory(for: member.id)
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
@@ -427,6 +435,17 @@ public enum EngineDeadlineFacts {
                     case .missing,.invalid: number=nil
                     }
                     if let number { reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Reserve":"储备",value:number+(english ? " credits":" 点数"),detail:reserveDetail(),hint:"credits")) }
+                case "money" where account.kind == .api:
+                    // D544: the balance with the basis it is measured against ("观测基准 ¥60.00 · 剩余 60%"); the
+                    // ring shows the same fraction. Balance only, or no denominator yet: just the money.
+                    let money = Self.apiMoneyText(credits, balance, english: english)
+                    let choice = apiBalanceBasis(member.id)
+                    let denominator = choice.basis == .observedBaseline ? credits.baseline : choice.basis == .budget ? choice.budget : nil
+                    var detail = ""
+                    if let denominator, let fraction = APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline) {
+                        detail = APIBalanceRing.basisLine(basis: choice.basis, denominatorText: Self.apiMoneyText(credits, denominator, english: english), remainingFraction: fraction, english: english)
+                    }
+                    reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:money,detail:reserveDetail(detail),hint:"money"))
                 case "money":
                     // G3-103 follow-up: a reader that reports its currency (Grok: USD) shows it; only a balance
                     // without one keeps the "currency not reported" note.
@@ -448,7 +467,7 @@ public enum EngineDeadlineFacts {
             }
             // D228/D233: a reading with a balance but no usage percentage needs no action, so the shared cause
             // table's sentence is only a small grey footnote at the bottom of the card (no fix line, no button).
-            if row.reason.code == .usageNotReported,
+            if row.reason.code == .usageNotReported, account.kind != .api,
                let entry = ReaderCauseTable.entry(code: "usage_not_reported", tool: row.id, toolName: member.name(english: english)) {
                 reserve.append(.init(id: "usage-not-reported", kind: .footnote, label: "", value: entry.reason.value(english ? .english : .chinese)))
             }
@@ -513,7 +532,8 @@ public enum EngineDeadlineFacts {
                 default: nextStepText = rung.action.value(language)
                 }
             }
-            let planName: String = account.plan.name.map { text($0) } ?? ""
+            // D544: an API account's plan line says how it is paid ("API · 按量付费"), never a subscription plan.
+            let planName: String = account.kind == .api ? APIBalanceRing.planLine(english: english) : account.plan.name.map { text($0) } ?? ""
             // The kept card item carries the same sources as the news item did (original, official, AIHot).
             let linkList = (preferred ?? cardShownEvent).map(resetEventLinks) ?? []
             var presentation = DockContentRow(input: input, reason: reasonText, nextStep: nextStepText,
@@ -700,6 +720,11 @@ public enum EngineDeadlineFacts {
                 date(facts.earliestExpiresAt))
     }
 
+    /// D544: an API account's money in its reported currency ("¥36.00"); without a currency, the grouped number.
+    static func apiMoneyText(_ credits: RowsCredits, _ value: Double, english: Bool) -> String {
+        if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(value, code: code, english: english) { return money }
+        return M5CreditsDisplayFormat.moneyText(value, english: english)
+    }
     /// S9: a reported money balance for a Settings-only line ("$0.00"); nil without a finite money balance.
     private func settingsBalance(_ account: RowsAccount) -> String? {
         guard let credits = account.credits, let balance = credits.balance, balance.isFinite, balance >= 0,
@@ -855,6 +880,8 @@ public enum EngineDeadlineFacts {
         // D42: most catalogue rows carry no vendor key; their tool ID names the mark.
         input.vendorResourceKey = row.vendorKey.flatMap { $0.isEmpty ? nil : $0 } ?? row.id
         input.duplicateAccountTag=member.duplicateTag
+        // D661a: the window tag follows the interface language. Only the widget dial opts into the binding-window choice, through forWidgetDial() (ruling 1646b).
+        input.englishLabels=english
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
         let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
@@ -903,11 +930,25 @@ public enum EngineDeadlineFacts {
             let a=left.remainingPercent ?? .infinity,b=right.remainingPercent ?? .infinity
             return a == b ? left.id < right.id:a < b
         }
+        // D544: an API account has no quota window; its one ring is the balance against the chosen basis, with no
+        // reset or time dots (no resetsAt, no duration). With no denominator the readout is the money itself.
+        var apiBalance = false
+        if account.kind == .api, accountCurrent, let credits = account.credits, let balance = credits.balance, balance.isFinite, balance >= 0 {
+            apiBalance = true
+            input.balanceReadout = Self.apiMoneyText(credits, balance, english: english)
+            let choice = apiBalanceBasis(member.id)
+            if let fraction = APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline) {
+                var ring = DockQuotaWindowInput(id: DockInstrumentProjection.apiBalanceWindowID, period: .other, label: APIBalanceRing.ringLabel(basis: choice.basis, english: english),
+                    remainingPercent: (fraction * 100).rounded(), resetsAt: nil, durationSeconds: nil)
+                ring.showsCardRow = false
+                input.windows.append(ring)
+            }
+        }
         // D228: a current balance-only reading (Grok's X Subscription: a balance, no usage percentage) is a
         // successful read. Its quota stays unknown ("--"), but the card is not presented as a failed one.
         let balanceOnly = accountCurrent && row.reason.code == .usageNotReported && account.credits?.balance != nil &&
             input.windows.allSatisfy { $0.remainingPercent == nil }
-        input.dataState = currentReading || balanceOnly ? .fresh : keptReading ? .stale : .unavailable
+        input.dataState = currentReading || balanceOnly || apiBalance ? .fresh : keptReading ? .stale : .unavailable
         if source.dockContent.status == .ready, accountCurrent, member.isStable, let ref=member.subscriptionRef {
             let admitted=(account.activity ?? []).compactMap { activity -> Date? in
                 guard activity.bindingVerified, activity.subscriptionRef == ref,

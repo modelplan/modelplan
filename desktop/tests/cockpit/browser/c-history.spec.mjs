@@ -41,13 +41,14 @@ test('D-D the Chinese label names the records as local',async({page})=>{
 
 test('D36 the Subscription usage block reads the linked tools, and unknown kinds stay --',async({page})=>{
  await open(page,fixture().data);
- await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();
+ await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();
  const stats=page.locator('.sp-stats');await expect(stats).toContainText('1k');await expect(stats).toContainText('40 t/s');await expect(stats).toContainText('--');
 });
 
 test('D36 an unlabelled project is named by its rank',async({page})=>{
  await open(page,fixture().data);
  await page.getByRole('button',{name:'Breakdown',exact:true}).click();
+ await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.wd-n').first()).toHaveText('Project 1');
 });
 
@@ -61,7 +62,7 @@ for(const [name,extra] of [['recording off',{coverage:'recording-off',subscripti
 // macrevb-635-1 (a short record ends at today) is covered on the ≈cost series by unit/wp-12-overview-bars.test.mjs (WP-12).
 // macrevb-635-2: Today is known only when every selected subscription has a reading.
 const today=(data,index,value)=>{data.details.subscriptions[index].today=value===null?[]:[{source:'codex',observedOutputTokens:value,generationTps:null,bindingBasis:'source-wide-current-binding'}];};
-const day24=page=>page.locator('[data-opt="range"] b',{hasText:/^Today$/}).click();
+const day24=page=>page.locator('[data-range-key="today"]').click();// D667: the strip's keys are the one range
 test('D36 an unknown Today stays unknown beside the history',async({page})=>{
  const {data}=fixture();data.details.subscriptions.forEach((_,i)=>today(data,i,null));
  await open(page,data);
@@ -89,6 +90,7 @@ test('SET-9-19 project names off: a labelled project in the ranking is named by 
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  await page.getByRole('button',{name:'Breakdown',exact:true}).click();
+ await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.wd-n').first()).toHaveText('Project 1');
  expect(await receive(send('appearance',{...appearance,showProjectNames:true}))).toBe(true);
  await expect(page.locator('.wd-n').first()).toHaveText('desktop-secret');
@@ -101,7 +103,7 @@ test('D36 the Subscription history shows closed cycles and reset rows',async({pa
   {startedAt:at(3),resetsAt:at(2.8),points:40,hadDrop:false,spent:[{model:null,effort:'high',fast:false,points:40}]},
   {startedAt:at(2),resetsAt:at(1.8),points:60,hadDrop:true,spent:[]}]}];
  await open(page,data);
- await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();
+ await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();
  await page.locator('[data-opt="tab"] b').nth(1).click();
  await expect(page.locator('.cy')).toHaveCount(2);await expect(page.locator('.cy .drop')).toHaveCount(1);
  // The wire is oldest first and the chart runs left to right, so the later cycle (with the drop) is on the right.

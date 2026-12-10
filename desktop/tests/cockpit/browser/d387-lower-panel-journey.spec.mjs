@@ -75,8 +75,8 @@ async function expectView(page,view,label,{keys=true}={}){
  else{expect(s.overviewKeyShown,at).toBe(true);expect(s.tablist,at).toBe(null);}
 }
 const act={
- 'scope:1':page=>page.keyboard.press('1'),
- 'scope:0':page=>page.keyboard.press('0'),
+ 'scope:1':page=>page.keyboard.press('Alt+1'),
+ 'scope:0':page=>page.keyboard.press('Alt+0'),
  'page:calendar':page=>page.locator('[data-mfd="page:calendar"]').click(),
  'plugin:resources':page=>page.locator('.eng-keys .pl-key[data-plugin="resources"]').click(),
  'hud':page=>page.locator('.hud .hp').first().click(),

@@ -22,7 +22,7 @@ struct StatusNoticePresentation {
 }
 
 /// The rows-backed normal Dock/menu lifecycle. Legacy probe entry remains separate.
-@MainActor public final class EngineDockMenuApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@MainActor public final class EngineDockMenuApplication: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     public let composition: EngineDockMenuComposition
     private let scopeBinding: EngineScopeConsentBinding
     public var scopeConsentEntry: ScopeConsentEntry { scopeBinding.entry }
@@ -52,6 +52,101 @@ struct StatusNoticePresentation {
     /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
     private let applicationMinimizeItem = NSMenuItem(title: "Close cockpit", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
+    /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
+    private static let moveItemTag = 0x635
+    /// D635: the displays the Move to items list (name, frame); a seam for tests.
+    var displayList: @MainActor () -> [(name: String, frame: CGRect)] = { NSScreen.screens.map { ($0.localizedName, $0.frame) } }
+    private lazy var windowMinimizeItem = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "")
+    private lazy var windowZoomItem = NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    private lazy var windowFillItem: NSMenuItem = { let item = NSMenuItem(title: "Fill", action: #selector(windowFill(_:)), keyEquivalent: ""); item.target = self; return item }()
+    private lazy var windowCenterItem: NSMenuItem = { let item = NSMenuItem(title: "Center", action: #selector(windowCenter(_:)), keyEquivalent: ""); item.target = self; return item }()
+    private lazy var windowBringAllItem: NSMenuItem = { let item = NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""); item.target = NSApplication.shared; return item }()
+    private(set) lazy var applicationWindowMenu: NSMenu = {
+        let menu = NSMenu(title: "Window")
+        menu.delegate = self
+        for item in [windowMinimizeItem, windowZoomItem, windowFillItem, .separator(), windowCenterItem, .separator(), windowBringAllItem] { menu.addItem(item) }
+        refreshWindowMenu(menu)
+        return menu
+    }()
+    /// Titles in the app's language, and one Move to item per display when there are several (placed before Bring All to Front).
+    func refreshWindowMenu(_ menu: NSMenu) {
+        let english = (composition.latestSettings?.effective.language ?? .fallback) == .english
+        menu.title = CockpitPlacementText.windowMenu(english)
+        windowMinimizeItem.title = CockpitPlacementText.minimize(english)
+        windowZoomItem.title = CockpitPlacementText.zoom(english)
+        windowFillItem.title = CockpitPlacementText.fill(english)
+        windowCenterItem.title = CockpitPlacementText.center(english)
+        windowBringAllItem.title = CockpitPlacementText.bringAllToFront(english)
+        for item in menu.items where item.tag == Self.moveItemTag { menu.removeItem(item) }
+        let displays = displayList()
+        guard displays.count > 1 else { return }
+        var at = menu.index(of: windowCenterItem) + 1
+        for display in displays {
+            let item = NSMenuItem(title: CockpitPlacementText.moveTo(english, display.name), action: #selector(windowMoveToDisplay(_:)), keyEquivalent: "")
+            item.target = self; item.tag = Self.moveItemTag; item.representedObject = NSValue(rect: display.frame)
+            menu.insertItem(item, at: at); at += 1
+        }
+    }
+    public func menuNeedsUpdate(_ menu: NSMenu) { if menu === applicationWindowMenu { refreshWindowMenu(menu) } }
+    /// The window a Window menu command acts on, and whether that is the cockpit (an open cockpit with no other key window).
+    var windowCommandTargetProvider: @MainActor () -> NSWindow? = { NSApp.keyWindow ?? NSApp.mainWindow }
+    private var windowCommandTarget: NSWindow? { windowCommandTargetProvider() }
+    private var windowCommandActsOnCockpit: Bool {
+        guard let console, console.isShowing else { return false }
+        return windowCommandTarget == nil || console.ownsWindow(windowCommandTarget)
+    }
+    @objc func windowCenter(_ sender: Any?) {
+        if windowCommandActsOnCockpit { console?.centerCockpit(onDisplay: nil) } else { windowCommandTarget?.center() }
+    }
+    @objc func windowFill(_ sender: Any?) {
+        guard !windowCommandActsOnCockpit, let window = windowCommandTarget, window.styleMask.contains(.resizable),
+              let area = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        window.setFrame(area, display: true, animate: true)
+    }
+    @objc func windowMoveToDisplay(_ sender: NSMenuItem) {
+        guard let frame = (sender.representedObject as? NSValue)?.rectValue else { return }
+        moveWindowCommandTarget(toDisplay: frame)
+    }
+    /// Move to <display>: the cockpit (attached or detached) is centred there; any other window keeps its size and is centred there too.
+    func moveWindowCommandTarget(toDisplay frame: CGRect) {
+        if windowCommandActsOnCockpit { console?.centerCockpit(onDisplay: frame); return }
+        guard let window = windowCommandTarget, let screen = NSScreen.screens.first(where: { $0.frame == frame }) else { return }
+        let area = screen.visibleFrame
+        window.setFrameOrigin(CGPoint(x: (area.midX - window.frame.width / 2).rounded(), y: (area.midY - window.frame.height / 2).rounded()))
+    }
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(windowCenter(_:)), #selector(windowMoveToDisplay(_:)): return windowCommandActsOnCockpit || windowCommandTarget != nil
+        case #selector(windowFill(_:)): return !windowCommandActsOnCockpit && windowCommandTarget?.styleMask.contains(.resizable) == true
+        default: return true
+        }
+    }
+    /// D635: the menu bar icon menu's cockpit placement items, attached or detached. Center and Move to need an open cockpit
+    /// (like the Attach item); Bring Cockpit Back opens a closed one.
+    func cockpitPlacementMenuItems(english: Bool, available: Bool) -> [DockMenuPresentationItem] {
+        let live = available && cockpitEntryEnabled
+        let showing = live && console?.isShowing == true
+        var items: [DockMenuPresentationItem] = [
+            .init(title: CockpitPlacementText.bringBack(english), accessibilityID: "status.bringCockpitBack",
+                  action: live ? { [weak self] in self?.bringCockpitBack() } : nil),
+            .init(title: CockpitPlacementText.center(english), accessibilityID: "status.centerCockpit",
+                  action: showing ? { [weak self] in self?.console?.centerCockpit(onDisplay: nil) } : nil),
+        ]
+        let displays = displayList()
+        if displays.count > 1 {
+            for (index, display) in displays.enumerated() {
+                items.append(.init(title: CockpitPlacementText.moveTo(english, display.name), accessibilityID: "status.moveCockpit.\(index)",
+                                   action: showing ? { [weak self] in self?.console?.centerCockpit(onDisplay: display.frame) } : nil))
+            }
+        }
+        return items
+    }
+    /// 找回驾驶舱: an open cockpit comes to the front (a mostly off-screen detached one is pulled back); a closed one opens.
+    func bringCockpitBack() {
+        guard !terminating, !lifecyclePaused else { return }
+        if let console, console.isShowing { console.bringCockpitBack() } else { showConsole() }
+    }
     private(set) lazy var applicationMenu: NSMenu = {
         let root = NSMenu()
         let application = NSMenuItem(title: "ModelPlan", action: nil, keyEquivalent: "")
@@ -64,6 +159,9 @@ struct StatusNoticePresentation {
         submenu.addItem(applicationQuitItem)
         application.submenu = submenu
         root.addItem(application)
+        let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+        window.submenu = applicationWindowMenu
+        root.addItem(window)
         return root
     }()
     private var statusMenuComponent: DockStatusMenu?
@@ -193,6 +291,9 @@ struct StatusNoticePresentation {
     /// Settings → Diagnostics → Export diagnostics…. The normal entry (a real .app) shows what is included, a save
     /// panel, and writes the zip; nil hides the row (v1 shows no dead control). Tests inject a recorder.
     public var exportDiagnostics: (@MainActor (SettingsLanguage, SettingsAbout) -> Void)?
+    /// D531: the app updater. nil (the default build, D5) hides every update row; the normal entry supplies Sparkle
+    /// only when the build compiled it in and the bundle carries a valid feed and key. Tests inject a recorder.
+    public var updateService: (any AppUpdateServing)?
     private let engineConfiguration: EngineClientConfiguration
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
@@ -269,6 +370,7 @@ struct StatusNoticePresentation {
         }
         composition.settingsDidChange = { [weak self] value in
             guard let self, !self.terminating else { return }
+            self.applyUpdatePreferences(value.snapshot.preferences)
             if self.liveStatusMenu != nil { self.renderMenu() }
             self.console?.applySettings(value)
             self.dockHelp?.refresh()
@@ -749,6 +851,10 @@ struct StatusNoticePresentation {
                 }
             }
         }
+        if updateService == nil, let bundle = Bundle(url: appBundleURL),
+           bundle.bundleURL.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL, bundle.bundleURL.pathExtension == "app" {
+            updateService = AppUpdateServiceFactory.make(bundle: bundle)
+        }
         let observedAuthorization = await notificationAuthorizationService?.authorization() ?? .unavailable
         guard !terminating else { return }
         notificationConsumer.observeAuthorization(observedAuthorization)
@@ -778,6 +884,11 @@ struct StatusNoticePresentation {
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
+        context.capabilities.updateServiceAvailable = updateService != nil
+        if updateService != nil {
+            for key in [SettingKey.automaticUpdates, .updateStatus, .updateChannel] { context.unavailableControls.removeValue(forKey: key) }
+            context.updateState = .notChecked
+        }
         // The choice stays visible; a service macOS refuses gets an honest reason and the fallback row.
         if context.capabilities.login != .unavailable { context.unavailableControls.removeValue(forKey: .login) }
         else if context.capabilities.loginTranslocated { context.unavailableControls[.login] = .init("macOS is running ModelPlan from a temporary copy. Move it to Applications, then reopen it from there.", "macOS 正从临时副本运行 ModelPlan。请把它移到“应用程序”文件夹，再从那里重新打开。") }
@@ -840,6 +951,17 @@ struct StatusNoticePresentation {
         // Saved chords exist only after the store has loaded.
         if let preferences = settings.editor.snapshot?.preferences {
             registerShortcuts(openCockpit: preferences.openShortcut, toggleDock: preferences.dockShortcut)
+        }
+        // macrev2-1393-2 / ghglm-1393-1: the updater starts after the store has loaded, so a cold launch (no snapshot
+        // before the reload) still starts it, once, with the saved choices. If the store could not be read, it starts
+        // without scheduled checks on the packaged channel, so "Check for updates" still works.
+        if let updateService {
+            updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
+            if let preferences = settings.editor.snapshot?.preferences {
+                updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+            } else {
+                updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
+            }
         }
         if dockHelp == nil, !dockHelpSetupInProgress {
             dockHelpSetupInProgress = true
@@ -1013,6 +1135,7 @@ struct StatusNoticePresentation {
         case .openPublicLink(let link): if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache): clearAppCache()
+        case .checkForUpdates: updateService?.checkNow()
         case .exportDiagnostics:
             guard let exportDiagnostics, let preferences = settings.editor.snapshot?.preferences else { return }
             exportDiagnostics(preferences.language, settings.editor.context.about)
@@ -1043,6 +1166,20 @@ struct StatusNoticePresentation {
         }
     }
     var hasReadings: Bool { composition.provider.dockContent.dockRows.contains { !$0.accounts.isEmpty } }
+    /// D531: the updater's outcome reaches Settings > About and the cockpit gear's update lamp (D532 option B).
+    private func observeUpdate(_ state: SettingsUpdateState, version: String?) {
+        guard !terminating else { return }
+        let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
+        if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
+        var context = settings.editor.context
+        guard context.updateState != state || context.availableUpdateVersion != version else { return }
+        context.updateState = state; context.availableUpdateVersion = version
+        settings.update(context: context)
+    }
+    /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
+    func applyUpdatePreferences(_ preferences: SettingsPreferences) {
+        updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+    }
     private func revealFirstWidget(find: Bool) {
         pendingFirstWidget = nil
         allowDockPresentation()
@@ -1159,6 +1296,7 @@ struct StatusNoticePresentation {
         MainThreadHangWatchdog.shared.startIfEnabled()
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = applicationMenu
+        NSApp.windowsMenu = applicationWindowMenu // D635
         startCrashFeedbackCheck()
         if accessibilityObserver == nil {
             accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -1611,6 +1749,8 @@ struct StatusNoticePresentation {
                                    checked: !console.isDetached,
                                    action: { [weak self] in self?.toggleCockpitAttachment() }))
         }
+        // D635: find, centre or move the cockpit, attached or detached.
+        if cockpitEntryEnabled { menuItems += cockpitPlacementMenuItems(english: english, available: available) }
         menuItems += [
             .init(title: showTitle, accessibilityID: "status.showQuotaWidget", checked: widgetShown,
                   action: showAvailability == .ready ? { [weak self] in Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) } } : nil),

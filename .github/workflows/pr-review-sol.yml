@@ -17,7 +17,10 @@
 # label is read from the REST pull request in the prepare step, never from a PR file). Adding the label starts
 # review-label.yml (a no-op pull_request run); its completion starts this workflow like a ci run. A GLM verdict at the
 # head does not settle a labelled PR. If GPT is unavailable the fallback provider still answers, and the provider line says "review:gpt requested; GPT quota out". That answer is
-# advisory: on an IMPORTANT PR (by path or label) a per-run GLM fallback never counts, whatever REVIEWER says.
+# advisory: on an IMPORTANT PR (by path or label) a per-run GLM fallback does not count, whatever REVIEWER says, EXCEPT at the
+# Codex fallback (D663, owner 2026-12-09): once the CODEX-FALLBACK marker is on the head (local Codex has no quota) every head,
+# sensitive ones and review:gpt / REVIEW-TIER ones included, is routed NORMAL (rules.mjs prReview) and the GLM answer is binding.
+# Sol stays the first choice and its verdict still counts. When Codex quota returns, D482/D566 apply again.
 #
 # Providers (scripts/pr-review/providers.mjs): vars.REVIEW_PROVIDER_MODE is gpt-first (default; OpenAI Responses API,
 # gpt-6.2-sol medium), glm-first (Zhipu GLM-5.4) or schedule (GPT during the Zhipu peak 06:00-10:00 UTC on weekdays,

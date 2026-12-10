@@ -26,13 +26,15 @@ function fixture(t) {
   function add(file, kind, extra = {}) {
     const bytes = kind === 'notice' ? Buffer.from(`<!-- SPDX-License-Identifier: ${license} -->\nModelPlan trademark notice.\n`)
       : kind === 'field-scene' ? Buffer.from(`/*! SPDX-License-Identifier: ${license} */\nexport {};\n`)
+      : kind === 'porthole-3d-manifest' ? Buffer.from(JSON.stringify({ 'SPDX-License-Identifier': license }))
+      : kind === 'porthole-3d-geometry' ? Buffer.concat([Buffer.from('MPPF0001'), Buffer.from([8, 0, 0, 0, 0, 0, 0, 0])])
       : kind === 'field-rocket-atlas' || kind === 'field-rocket-sprite' ? webp : png;
     mkdirSync(join(pack, file, '..'), { recursive: true });
     writeFileSync(join(pack, file), bytes);
     const entry = { file, kind, sha256: hash(bytes), bytes: bytes.length, license,
-      size: kind === 'notice' || kind === 'field-scene' ? null : { width: 1, height: 1 }, ...extra };
+      size: ['notice', 'field-scene', 'porthole-3d-manifest', 'porthole-3d-geometry'].includes(kind) ? null : { width: 1, height: 1 }, ...extra };
     manifest.files.push(entry);
-    if (kind !== 'notice') policy.reservedVisuals.binaries['desktop/official-visuals/runtime/' + file] = entry.sha256;
+    if (kind !== 'notice' && kind !== 'porthole-3d-manifest') policy.reservedVisuals.binaries['desktop/official-visuals/runtime/' + file] = entry.sha256;
     return entry;
   }
   add('README.md', 'notice');
@@ -49,6 +51,10 @@ function fixture(t) {
     }
   }
   add('field-scene/README.md', 'notice');
+  // D644: the live porthole's baked fleet geometry, its notice and manifest.
+  add('porthole-3d/README.md', 'notice');
+  add('porthole-3d/manifest.json', 'porthole-3d-manifest');
+  add('porthole-3d/porthole-fleet.bin', 'porthole-3d-geometry');
   add('field-scene/launch-field.js', 'field-scene');
   add('field-scene/launch-field.css', 'field-scene');
   for (const vehicle of fieldRocketVehicles) for (const part of ['512', '256', 'mat']) add(`field-scene/rockets/${vehicle}-${part}.webp`, 'field-rocket-atlas');

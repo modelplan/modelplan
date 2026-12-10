@@ -83,12 +83,8 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose. No key is sent here: the tour invite (D641) can already be up, and Esc is its Skip tour key.",
       "actions": [
-        {
-          "op": "key",
-          "name": "escape"
-        },
         {
           "op": "park"
         },
@@ -1440,7 +1436,7 @@
         },
         {
           "op": "click",
-          "target": "label:Codex · Shortcut key 1"
+          "target": "label:Codex · Shortcut key ⌥1"
         },
         {
           "op": "wait",
@@ -1459,7 +1455,7 @@
       },
       "checks": [
         {
-          "on": "label:Codex · Shortcut key 1"
+          "on": "label:Codex · Shortcut key ⌥1"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1486,7 +1482,7 @@
         },
         {
           "op": "click",
-          "target": "label:All · Shortcut key 0"
+          "target": "label:All · Shortcut key ⌥0"
         },
         {
           "op": "wait",
@@ -1505,7 +1501,7 @@
       },
       "checks": [
         {
-          "on": "label:All · Shortcut key 0"
+          "on": "label:All · Shortcut key ⌥0"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1795,7 +1791,7 @@
         },
         {
           "op": "click",
-          "target": "label^:Alert"
+          "target": "label~: unread alerts"
         },
         {
           "op": "wait",

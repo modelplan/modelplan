@@ -1,45 +1,53 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ModelPlan. Owner-released G/P6 port; source 1d3f82429f1b853314ee120d4bd0007f84fc051d. */
-.dk-mfd{position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:var(--row-h,18px) minmax(0,1fr) var(--row-h,18px);row-gap:var(--key-gap,4px);
+.dk-mfd{position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:var(--row-h,18px) minmax(0,1fr);row-gap:var(--key-gap,4px);
   height:var(--console-h,217px);min-width:0}
 
 
 .mfd-pk{grid-row:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-.pk{position:relative;display:grid;place-items:center;height:var(--row-h,18px);padding:0 4px;border-radius:4px;background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised);
+/* D667: flat keys in the strip keys' family: one face colour, a hairline top edge, one radius; the lit key is a shade
+   darker with a warm-white LED line and no glow. */
+.pk{position:relative;display:grid;place-items:center;height:var(--row-h,18px);padding:0 4px;border-radius:var(--r-hw);background:var(--key-2);box-shadow:var(--key-edge);
   font:500 10px/1 var(--f-silk);letter-spacing:.04em;color:var(--silk);white-space:nowrap;overflow:hidden}
 .pk span{overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.pk:active{transform:translateY(1px);box-shadow:var(--pressed)}
-.pk-led{position:absolute;left:38%;right:38%;bottom:1px;height:2px;border-radius:1px;background:var(--led-off)}
-.pk.on{background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed);color:var(--silk-hi)}
-.pk.on .pk-led{background:var(--key-led-on);box-shadow:var(--key-led-glow)}
+.pk:active{background:var(--key-p2);box-shadow:var(--key-edge-on)}
+.pk-led{position:absolute;left:38%;right:38%;bottom:1px;height:2px;border-radius:1px;background:none}
+.pk.on{background:var(--key-p2);box-shadow:var(--key-edge-on);color:var(--silk-hi)}
+.pk.on .pk-led{background:var(--key-led-on)}
 .dk-mfd.has-view .pk.on .pk-led{opacity:.55}
 /* D405 (with D387): the wider big screen gives the page keys room to read as one segmented control: one recessed track,
    the keys joined by 1 px seams, only the outer corners rounded. The D387 "总览 | <screen>" split key takes the first
    segment and shows both halves as a switch (the lit half carries the key LED). */
-.mfd-pk{gap:1px;padding:1px;border-radius:5px;background:var(--slot-deep);box-shadow:inset 0 1px 2px #000a,0 1px 0 var(--bz-lip-b,#ffffff14)}
-.mfd-pk>.pk,.mfd-pk>.pk-seg{border-radius:0;box-shadow:inset 0 1px 0 #ffffff14}
-.mfd-pk>:first-child{border-radius:4px 0 0 4px}.mfd-pk>.pk:last-of-type{border-radius:0 4px 4px 0}
-.mfd-pk>.pk.on{box-shadow:var(--pressed)}
+.mfd-pk{gap:1px;padding:1px;border-radius:var(--r-hw);background:#0b0c0e;overflow:hidden}
+.mfd-pk>.pk,.mfd-pk>.pk-seg{border-radius:0;box-shadow:inset 0 1px 0 #ffffff12}
+.mfd-pk>.pk.on{box-shadow:inset 0 1px 2px #00000099}
 .mfd-pk .pk-seg{justify-content:space-evenly;padding:0 6px}
 .mfd-pk .pk-seg .pk-tab{flex:1 1 0;text-align:center;font-size:10px;letter-spacing:.04em}
 .mfd-pk .pk-seg .ok-sep{height:11px;margin:0 2px;opacity:.8}
 
 
-.mfd-ok{grid-row:3;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.ok{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:var(--row-h,18px);padding:0 6px;border-radius:4px;
-  background:linear-gradient(180deg,var(--key-1),var(--key-2));box-shadow:var(--raised);cursor:pointer}
+/* D667: the display options (bars | grid, stack | split, a page's own view switch) are one small bar that floats over the
+   bottom of the big screen only while the pointer is on it or the keyboard is inside it (the refresh link appears with it);
+   the time range lives only on the strip's hardware keys. The bar is absent when the page has no option. It keeps its
+   pointer events: a pointer over it is over the big screen, so it is always shown then. */
+.mfd-ok{position:absolute;z-index:6;left:calc(var(--bz) + 6px);bottom:calc(var(--bz) + 4px);display:flex;gap:4px;padding:2px;border-radius:var(--r-hw);background:var(--lcd-glass);
+  opacity:0}
+.dk-mfd:hover .mfd-ok,#cockpit[data-kbd-nav] .dk-mfd:focus-within .mfd-ok{opacity:1}
+/* The pages that have a bar keep their bottom line for it, so it never covers a control; the overview's own foot line (the
+   update time and its note) is that line already, and the 模型 page has no bar (its 列表 | 图 is in its title line). */
+.dk-mfd .mfd-page:is(.pg-where,.pg-sub,.pg-compare){padding-bottom:26px}.dk-mfd .mfd-screen .pl-screen{padding-bottom:28px}
+.ok{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;height:16px;padding:0 8px;border-radius:var(--r-hw);
+  background:var(--key-2);box-shadow:var(--key-edge);cursor:pointer}
 .ok-l{display:flex;align-items:center;min-width:0;font:500 10px/1 var(--f-silk);letter-spacing:0;white-space:nowrap}
 .ok-l b{position:relative;font-weight:500;color:var(--ink-key);white-space:nowrap}
 .ok-l b.on{color:var(--silk-hi)}
-.ok-l b.on::after{content:"";position:absolute;left:20%;right:20%;bottom:-4px;height:2px;border-radius:1px;background:var(--key-led-on);box-shadow:var(--key-led-glow)}
+.ok-l b.on::after{content:"";position:absolute;left:20%;right:20%;bottom:-3px;height:1.5px;border-radius:1px;background:var(--key-led-on)}
 .ok-sep{flex:none;width:1px;height:9px;margin:0 7px;background:var(--silk-dim);opacity:.55}
-.ok:hover,.ok:focus-visible{box-shadow:var(--raised),0 0 0 1px color-mix(in srgb,var(--silk-hi) 45%,transparent)}
-.ok:active{transform:translateY(1px);background:linear-gradient(180deg,var(--key-p1),var(--key-p2));box-shadow:var(--pressed)}
-.ok.off{cursor:default;opacity:.5;box-shadow:var(--raised)}
+.ok:hover,.ok:focus-visible{box-shadow:var(--key-edge),0 0 0 1px color-mix(in srgb,var(--silk-hi) 45%,transparent)}
+.ok:active{background:var(--key-p2);box-shadow:var(--key-edge-on)}
 
 
 .mfd-screen{grid-row:2;position:relative;min-height:0;min-width:0;background:var(--lcd-glass);box-shadow:var(--bezel);overflow:hidden}
-.mfd-screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,var(--lcd-glare),transparent 31%)}
 .mfd-page{position:absolute;inset:0;display:flex;flex-direction:column;gap:4px;min-width:0;padding:6px 8px;overflow:hidden;font:11px/1.3 var(--f-lcd);color:var(--text)}
 .mfd-page>*{flex:none;min-width:0}
 .mfd-page.is-view{padding-top:22px}
@@ -398,7 +406,8 @@ button.wd.wu:hover,.wd.wu:hover{background-color:var(--lcd-ghost)}
 .sg{display:flex;gap:1.5px;height:6px}.sg i{flex:1;height:6px;border-radius:1px;background:var(--lcd-ghost)}
 .sg.n20{gap:2px}
 .sg i.on{background:var(--st-ok)}.sg.lv-mid i.on{background:var(--st-mid)}.sg.lv-low i.on{background:var(--st-low)}
-.sg.dead i{background:color-mix(in srgb,var(--st-low) 22%,transparent)}
+/* D667: a used-up window keeps the plain track (no red); its words are neutral, a run-out estimate amber. */
+.sp-w em.warn{color:var(--st-mid)}
 .sp-w.stale .sg i.on{background:var(--lcd-muted)}
 .td{display:flex;gap:1.5px;height:4px;align-items:center}.td.n20{gap:2px}
 .td i{flex:1;display:flex;justify-content:center;align-items:center}

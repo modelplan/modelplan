@@ -697,16 +697,26 @@ export function reviewLabelProblems(text) {
   return problems;
 }
 
-// D594: the macos-release environment holds the Developer ID certificate and the notary key. Only the sign job of
-// macos-release.yml may request it, that workflow starts only from workflow_dispatch, and the protected keys are read only
+// D594: the macos-release environment holds the Developer ID certificate and the notary key; D531: the macos-update
+// environment holds the Sparkle EdDSA key (feed job). Only the listed jobs of
+// macos-release.yml may request them, that workflow starts only from workflow_dispatch, and the protected keys are read only
 // in step-level env bindings of that job (never job-wide, never in `with`, never as a whole secrets object). The enforced
 // boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 export const RELEASE_ENVIRONMENTS = {
-  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"] },
+  // D665: MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY would open the sealed owner test app (handoff.py). Unused since ruling 1393b
+  // (owner test runs stop in the build job); kept allowed for the follow-up that seals in a job without dependency code.
+  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID", "MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY"] },
+  // D531: the feed job signs the appcast entry with the Sparkle key only.
+  "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
 };
-const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`);
+// R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
+// #1393 pre-review P1-3: a reusable workflow outside this gate can request a release environment itself, so other
+// workflows may neither hand a called workflow inherited secrets nor name a release secret (secrets match case-insensitively).
+const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")})\\b`, "i");
+const INHERIT_SECRETS = /(?:^|[\s{,"'])secrets["']?\s*:\s*["']?inherit\b/im;
 const SECRET_REF = /\bsecrets\b/;
 const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
 const environmentName = (env) => (typeof env === "string" ? env : env && typeof env === "object" && typeof env.name === "string" ? env.name : env == null ? null : String(JSON.stringify(env)));
@@ -718,11 +728,14 @@ function secretUses(node, path = [], out = []) {
 }
 export function macosReleaseProblems(text, path = "") {
   const problems = [];
-  const live = [text, decodedVariant(text)].flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
+  // P2-6: NFKC folds compatibility spellings (U+017F long s and the like) before the case-insensitive match.
+  const live = [text, decodedVariant(text)].flatMap((t) => [t, t.normalize("NFKC")]).flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
   const mentioned = RELEASE_ENV_WORD().test(live);
   if (path !== MACOS_RELEASE_PATH) {
     // Any other workflow that so much as names a release environment is refused, whatever YAML form it uses.
     if (mentioned) problems.push("only macos-release.yml may use the release environments");
+    if (INHERIT_SECRETS.test(live)) problems.push("secrets: inherit is refused (a called workflow could request a release environment)");
+    if (RELEASE_SECRET_WORD().test(live)) problems.push("only macos-release.yml may name a release secret");
     return problems;
   }
   if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
@@ -735,11 +748,13 @@ export function macosReleaseProblems(text, path = "") {
     const holders = {};
     for (const [id, job] of Object.entries(jobs)) {
       const env = environmentName(job?.environment);
+      const key = env === null ? null : env.normalize("NFKC").toLowerCase();
+      const rule = key !== null && Object.hasOwn(RELEASE_ENVIRONMENTS, key) ? RELEASE_ENVIRONMENTS[key] : null;
       if (env !== null) {
-        if (!RELEASE_ENVIRONMENTS[env]?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
-        else (holders[env] ??= []).push(id);
+        if (!rule?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
+        else (holders[key] ??= []).push(id);
       }
-      const allowed = env !== null && RELEASE_ENVIRONMENTS[env]?.jobs.includes(id) ? new Set(RELEASE_ENVIRONMENTS[env].secrets) : new Set();
+      const allowed = rule?.jobs.includes(id) ? new Set(rule.secrets) : new Set();
       for (const use of secretUses(job)) {
         const stepEnv = use.path.length === 4 && use.path[0] === "steps" && typeof use.path[1] === "number" && use.path[2] === "env";
         const names = [...use.value.matchAll(SECRET_NAMES)].map((m) => m[1] ?? m[2]);
@@ -750,17 +765,72 @@ export function macosReleaseProblems(text, path = "") {
     }
     for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
       if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+    problems.push(...ownerTestHandoffProblems(doc, jobs));
     return [...new Set(problems)];
   }
   // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
   const jobs = jobBlocks(text);
   for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS)) {
-    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`).test(l)));
+    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`, "i").test(l)));
     if (envJobs.length !== rule.jobs.length) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
   }
   const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: /.test(l)));
   const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && SECRET_REF.test(l)));
   if (holders.some((j) => !envJobs.includes(j))) problems.push("macos-release.yml reads secrets only in its release environment jobs");
+  return problems;
+}
+
+// D665 (R1393-6b, SOL-1393-12), on the parsed macos-release.yml (repo-checks requires PyYAML; the Python WorkflowShape tests
+// check the same shape as text):
+// (1) dependency installs and app builds (npm ci and the lockfile's code, SwiftPM, pip, go) run only in a job with no
+//     environment, no secret and no write permission;
+// (2) every Actions artifact (readable by any signed-in reader of this public repository) is uploaded only when owner_test
+//     is off, sealed or not (ruling 1393b, SOL-1393-13: a sealer in a job that runs dependency code can be subverted), and
+//     every entry job (no needs) stops an owner test run with exit 1 before its first upload, so the run fails closed and
+//     no later job starts;
+// (3) the feed job never runs for owner_test and downloads only artifacts that exist only when owner_test is off, so an
+//     owner test receipt cannot reach it.
+const DEPENDENCY_RUN = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|exec|run|x|dlx)\b|\bnpx\b|\bpnpx\b|\bcorepack\b|package-neutral\.sh|\bswift\s+(?:build|test|run|package)\b|\bxcodebuild\s+(?!-version\b)\S|\bpip3?\s+install\b|-m\s+pip\b|\bgo\s+(?:run|build|get|install|generate|mod)\b|\bbrew\s+install\b|\bgem\s+install\b/;
+const DEPENDENCY_USES = /^(?:actions\/(?:setup-node|setup-go|cache)|pnpm\/action-setup|oven-sh\/setup-bun)@/;
+// A conjunction (no ||) that requires owner_test off.
+const OWNER_TEST_OFF = /^\$\{\{\s*(?:[^|]*&&\s*)?!\s*inputs\.owner_test(?![\w-])\s*(?:&&[^|]*)?\}\}$/;
+// Exactly owner_test on: the step that stops an owner test run.
+const OWNER_TEST_ON = /^\$\{\{\s*inputs\.owner_test\s*\}\}$/;
+const ownerTestOff = (cond) => typeof cond === "string" && !cond.includes("||") && OWNER_TEST_OFF.test(cond.trim());
+const stepList = (job) => (Array.isArray(job?.steps) ? job.steps.filter((s) => s && typeof s === "object") : []);
+function ownerTestHandoffProblems(doc, jobs) {
+  const problems = [];
+  const writes = (p) => (p === "write-all" ? true : p && typeof p === "object" ? Object.values(p).some((v) => v === "write") : false);
+  const releaseOnlyArtifacts = new Set();
+  for (const [id, job] of Object.entries(jobs)) {
+    const steps = stepList(job);
+    const installs = steps.filter((s) => (typeof s.uses === "string" && DEPENDENCY_USES.test(s.uses)) || (typeof s.run === "string" && DEPENDENCY_RUN.test(s.run)));
+    if (installs.length && (job?.environment != null || secretUses(job).length || writes(job?.permissions) || (job?.permissions === undefined && writes(doc.permissions))))
+      problems.push(`macos-release.yml: job ${id} installs or builds dependencies, so it may hold no environment, secret or write permission (D665)`);
+    const uploads = steps.filter((s) => typeof s.uses === "string" && /^actions\/upload-artifact@/.test(s.uses));
+    for (const s of uploads) {
+      const releaseOnly = ownerTestOff(s.if) || ownerTestOff(job?.if);
+      if (releaseOnly && typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name);
+      if (!releaseOnly) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run; owner test runs upload nothing (ruling 1393b)`);
+    }
+    if (job?.needs == null) {
+      // Ruling 1393c: the very first step of every entry job, before any checkout or setup step, so no dependency code runs.
+      const s0 = steps[0];
+      const ok = s0 && s0.uses == null && OWNER_TEST_ON.test(String(s0.if ?? "").trim()) && s0["continue-on-error"] == null && typeof s0.run === "string"
+        && s0.run.includes("owner-test runs are disabled until the dependency-free sealing follow-up") && /(^|\n)\s*exit 1\s*$/.test(s0.run.trim());
+      if (!ok)
+        problems.push(`macos-release.yml: job ${id} must stop an owner test run (exit 1) as its very first step, before any checkout or setup step (ruling 1393c)`);
+    }
+  }
+  for (const [id, job] of Object.entries(jobs)) {
+    const env = environmentName(job?.environment);
+    if (env === null || env.normalize("NFKC").toLowerCase() !== "macos-update") continue;
+    if (!ownerTestOff(job?.if)) problems.push(`macos-release.yml: the feed job ${id} must not run for owner_test (D665)`);
+    for (const s of stepList(job)) {
+      if (typeof s.uses !== "string" || !/^actions\/download-artifact@/.test(s.uses)) continue;
+      if (!releaseOnlyArtifacts.has(s.with?.name)) problems.push(`macos-release.yml: the feed job ${id} may download only release-only artifacts (D665)`);
+    }
+  }
   return problems;
 }
 

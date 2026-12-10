@@ -36,6 +36,17 @@ func RouteForSource(source string) rows.Route {
 	}
 	return rows.RouteUnknown
 }
+
+// windowPool is the pool one window meters. An account's Pool is the allowance its latest turn drew from; it
+// names the windows of that limit only. Every other window (the plan-wide weekly one above all) stays in the
+// main pool, so drawing from the credit reserve never files a used-up weekly window outside Weekly (b11-owner-12).
+func windowPool(accountPool, limit string) string {
+	if accountPool != "" && limit == accountPool {
+		return accountPool
+	}
+	return ""
+}
+
 func reportTime(at time.Time) *time.Time {
 	if at.IsZero() {
 		return nil
@@ -83,7 +94,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 		}
 		value.ResetCards = account.ResetCards
 		if account.Credits != nil {
-			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency}
+			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency, Peak: account.Credits.Peak, PeakSince: account.Credits.PeakSince}
 		}
 		for _, window := range account.Windows {
 			source := rows.WindowSourceOther
@@ -104,7 +115,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 					source = rows.WindowSourceAPIKey
 				}
 			}
-			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: account.Pool, ResetMode: window.ResetMode, RemainingPercent: window.RemainingPercent, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
+			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window.Limit), ResetMode: window.ResetMode, RemainingPercent: window.RemainingPercent, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
 			if window.WindowMinutes > 0 && !window.DurationUnreported {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration

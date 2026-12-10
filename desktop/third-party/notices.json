@@ -490,6 +490,43 @@
       ]
     },
     {
+      "id": "swift:https://github.com/sparkle-project/sparkle",
+      "kind": "swift-package",
+      "name": "Sparkle",
+      "version": "2.9.6",
+      "revision": "ac2def288cbff5cfc7df3ffef6abdf45b72bcb0a",
+      "licenseSpdxId": "MIT AND BSD-2-Clause AND Zlib",
+      "copyright": [
+        "Copyright (c) 2006-2013 Andy Matuschak.",
+        "Copyright (c) 2009-2013 Elgato Systems GmbH.",
+        "Copyright (c) 2011-2014 Kornel Lesi\u0144ski.",
+        "Copyright (c) 2015-2017 Mayur Pawashe.",
+        "Copyright (c) 2014 C.W. Betts.",
+        "Copyright (c) 2014 Petroules Corporation.",
+        "Copyright (c) 2014 Big Nerd Ranch.",
+        "Copyright 2003-2005 Colin Percival",
+        "Copyright (c) 2008-2010 Yuta Mori",
+        "Copyright (c) 2015 Orson Peters",
+        "Copyright (c) 2011 Mark Hamlin."
+      ],
+      "licenseTextPath": "licenses/swift/sparkle/LICENSE",
+      "licenseFiles": [
+        {
+          "path": "licenses/swift/sparkle/LICENSE",
+          "sourceFile": "LICENSE",
+          "sha256": "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe"
+        }
+      ],
+      "source": "https://github.com/sparkle-project/Sparkle/releases/tag/2.9.6",
+      "usedBy": [
+        "macOS app updater builds only (MODELPLAN_SPARKLE=1, D531): Sparkle.framework in Contents/Frameworks"
+      ],
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Package.swift",
+        "desktop/native/ModelPlanAppIntegration/Package.resolved"
+      ]
+    },
+    {
       "id": "font:manrope",
       "kind": "font",
       "name": "Manrope",
@@ -707,11 +744,12 @@
       ],
       "source": "https://github.com/qunqin24/Pulse/tree/fd98328a9063b2be1f6e2446ebdde201915cda26",
       "usedBy": [
-        "DeepSeek balance reader (D543): Swift-to-Go adaptation of Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing, purse choice) and DeepSeekBalanceBasis.swift (since-top-up baseline); ModelPlan modifications are in cli/internal/quota/deepseek.go",
+        "DeepSeek balance reader (D543): Swift-to-Go adaptation of Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing, purse choice) and DeepSeekBalanceBasis.swift (since-top-up baseline); ModelPlan modifications are in cli/internal/quota/deepseek.go; the API balance ring (D544) adapts DeepSeekBalanceBasis.swift and BalanceRing.swift (remaining-direction ring), in APIBalanceRing.swift",
         "Upstream third-party notices at that revision preserved as provenance; no Pulse icons, web-console sign-in or UI are included"
       ],
       "paths": [
-        "cli/internal/quota/deepseek.go"
+        "cli/internal/quota/deepseek.go",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/APIBalanceRing.swift"
       ]
     },
     {

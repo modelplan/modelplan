@@ -13,7 +13,8 @@ import {memberColours} from './session-binding.js';
 import {bandUsage} from './prototype-cost.js';
 import {NEUTRAL} from './livery.js';
 import {cautionItems,cautionLevel,lights} from './caution.js';
-import {prototypeEngineSupplement,currentWindow,displayWindow,runOutMinutes,runOutFields,windowIsFull,forecastOf,moneyText} from './prototype-data-adapter.js';
+import {prototypeEngineSupplement,currentWindow,displayWindow,runOutMinutes,runOutFields,windowIsFull,forecastOf,moneyText,isAPIAccount} from './prototype-data-adapter.js';
+import {apiPlanText} from './api-account-text.js';
 import {engineModel,statusBySub,tightest,widthClass} from '../study/rocket-r1/engine-model.js';
 import {pluginHostOf,pluginWords} from './plugin-host.js';
 import {newsLive,newsMark} from './news-clock.js';
@@ -84,6 +85,16 @@ function wantNudge(pages:number){
  try{if(localStorage.getItem(NUDGE_KEY)==='1'){nudged=true;return false;}}catch{return false;}
  return !navigator.webdriver||!!(window as unknown as {__cockpitNudge?:boolean}).__cockpitNudge;
 }
+// D667: the quota-restore moment. Which cells were last seen used up, across renders (the table is rebuilt for every data
+// update). A cell relights once, on the first reading above 0 after a used-up one; a missing reading ("--" after the reset
+// passes and before the next read) keeps the memory. Keys are the escaped member key and the row. Bounded; cleared with the data.
+const usedUpCells=new Map<string,true>();
+export function noteRestore(key:string,remaining:number|null|undefined,full:boolean):boolean{
+ if(typeof remaining!=='number'||!Number.isFinite(remaining))return false;
+ if(remaining<=0&&!full){if(!usedUpCells.has(key)&&usedUpCells.size>=256)usedUpCells.delete(usedUpCells.keys().next().value!);usedUpCells.set(key,true);return false;}
+ return usedUpCells.delete(key);
+}
+export function forgetRestores(){usedUpCells.clear();}
 /** D474 §3.1: a page holds as many columns as the language's labels allow (zh 6, en 5; the pseudo-long test locale 4), a string-table number so a language owns its own capacity. */
 export function pageCapacity(locale:Appearance['locale']):number{setLanguage(locale);const n=Number(t('eng.perPage'));return Number.isInteger(n)&&n>=3&&n<=6?n:6;}
 export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['locale'],root:HTMLElement,priorScope:string,onSelect:(key:string)=>boolean,onAdd:()=>boolean,priorPage=0,initialNow=0,redBelow:()=>number=()=>effectiveRedBelow(undefined),showUsed:()=>boolean=()=>false,onRefresh:(key:string)=>boolean=()=>false,range:()=>CockpitRange=()=>INITIAL_RANGE,yellowBelow:()=>number=()=>effectiveYellowBelow(undefined,redBelow())):{table:HTMLElement;applyScope:(scope:string)=>void;pageBy:(step:number)=>boolean;memberAt:(n:number)=>string|null;pageNote:(member:string)=>string|null;detachHover:()=>void;setRange:()=>void;refresh:(now?:number)=>void;setLocale:(value:Appearance['locale'],now:number)=>void;focusIdentity:(element:HTMLElement)=>string|null;fit:()=>void}|null {
@@ -128,13 +139,13 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   // G3-109: a money balance (Grok Build) has no credits/points; the reserve row shows it in its reported currency.
   const money=moneyText(account.credits,locale);
   const detail=prototypeEngineSupplement(account,data), cards=detail.resetCards?.map(c=>({count:c.count,expiresAt:c.expiresAt?Date.parse(c.expiresAt):null}))??[];
-  return {id:esc(key),name:esc(label),short:esc(keyNames.get(key)??label),plan:esc((account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'').trim()),updated:esc(account.observedAt&&Number.isFinite(Date.parse(account.observedAt))?updatedText(Date.parse(account.observedAt),now,locale):''),alias:esc(keyNames.get(key)??name),colour:brand?.colour??NEUTRAL,logo:brand?brand.logo:'../../neutral.png',state:cellState(account,unavailableZCodeMember(row,account)?row.state:undefined),attemptAt:attemptAt(account),ageMin:(()=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;return Number.isFinite(at)?Math.max(0,Math.floor((now-at)/60000)):null;})(),...rangeFields(account,data,detail,range(),now),tool:esc(shortOf(row)),usage7:null,windows,extras,forecast:forecastOf(windows),news:shown?shown.status:null,newsMarks:news.map(newsMark).join(' '),plus,plusMarks:live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').map(newsMark).join(' '),cards,credits:detail.reserveCredits&&['credits','points'].includes(detail.reserveCredits.unit)&&finite(detail.reserveCredits.balance)!==null?{balance:detail.reserveCredits.balance,drawing:false}:money!==null?{balance:account.credits!.balance,drawing:false,money:esc(money)}:null};
+  return {id:esc(key),name:esc(label),short:esc(keyNames.get(key)??label),plan:esc(isAPIAccount(account)?apiPlanText(locale):(account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'').trim()),updated:esc(account.observedAt&&Number.isFinite(Date.parse(account.observedAt))?updatedText(Date.parse(account.observedAt),now,locale):''),alias:esc(keyNames.get(key)??name),colour:brand?.colour??NEUTRAL,logo:brand?brand.logo:'../../neutral.png',state:cellState(account,unavailableZCodeMember(row,account)?row.state:undefined),attemptAt:attemptAt(account),ageMin:(()=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;return Number.isFinite(at)?Math.max(0,Math.floor((now-at)/60000)):null;})(),...rangeFields(account,data,detail,range(),now),tool:esc(shortOf(row)),usage7:null,windows,extras,forecast:forecastOf(windows),news:shown?shown.status:null,newsMarks:news.map(newsMark).join(' '),plus,plusMarks:live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').map(newsMark).join(' '),cards,credits:detail.reserveCredits&&['credits','points'].includes(detail.reserveCredits.unit)&&finite(detail.reserveCredits.balance)!==null?{balance:detail.reserveCredits.balance,drawing:false}:money!==null?{balance:account.credits!.balance,drawing:false,money:esc(money)}:null};
  });
  // Owner D38: only red (at or below T) and forecast amber conditions wash a column or light the lamp.
  const items=cautionItems(data,now,redBelow(),yellowBelow());
  const alerts=items.flatMap(x=>lights(x)?[{level:x.level,sub:esc(x.member)}]:[]);
  const level=cautionLevel(items);
- const caution=root.querySelector<HTMLElement>('.ck-lamp .caution');if(caution){caution.classList.toggle('lit',!!level);caution.classList.toggle('red',level==='red');caution.classList.toggle('amber',level==='amber');caution.setAttribute('aria-label',level?(ht(locale,'host.alertActive')):(ht(locale,'host.alertInactive')));}
+ // D667: the lamp shows unread alerts only; view.ts paints it from the caution memory (paintLamp), not from the level here.
  return {now,accounts,alerts,caution:{level,key:''}};
  }
  // Plugin columns (D124, D293): with a plugin host, pages and widths follow the plugin layout; the study model still
@@ -165,7 +176,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  let calendar:CalModel|null=null;
  let afterPaint:()=>void=()=>{};// macrev2-1574 (Codex P1): an open hull-key menu is rebuilt from the model every paint
  const paint=(time?:number)=>{
-  if(time!==undefined)renderedNow=time;const now=renderedNow,source=sourceAt(now);setLanguage(locale);const per=perPage(),ui={per,few:members.length<=per?'c3':'a',page,scope:scope?esc(scope):null,range:range(),tint:true,pctMode:showUsed()?'used':'left',redAt:redBelow(),yellowAt:yellowBelow(),ack:null,lang:locale,now,colWidth};
+  if(time!==undefined)renderedNow=time;const now=renderedNow,source=sourceAt(now);setLanguage(locale);const per=perPage(),ui={per,few:members.length<=per?'c3':'a',page,scope:scope?esc(scope):null,range:range(),tint:false,pctMode:showUsed()?'used':'left',redAt:redBelow(),yellowAt:yellowBelow(),ack:null,lang:locale,now,colWidth};
   const {model,plugins:pluginPage}=pagedModel(source,ui);page=model.page;lastModel=model;const turn=shownPage!==null&&model.page!==shownPage?(model.page>shownPage?'next':'prev'):'';shownPage=model.page;host.dataset.cls=model.cls;host.style.setProperty('--n',String(model.slots));// Unknown vendors have no mark: drop the study's neutral placeholder before parsing so nothing is requested.
   hideCard();
   plugins?.hold();// D323: a focused drawn plugin control is taken back by its new column
@@ -177,6 +188,8 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   for(const column of host.querySelectorAll<HTMLElement>('.eng-cols > .ec[data-col]:not(.pl-col)')){
    const sub=calendar.subs.findIndex(x=>esc(x.key)===column.dataset.col);if(sub>=0)paintStrip(column,calendar,sub,locale);
   }
+  // D667: a window that comes back from used up relights its bar (CSS .relight, Reduce Motion aware).
+  for(const [index,column] of [...host.querySelectorAll<HTMLElement>('.eng-cols > .ec[data-col]')].entries()){const rendered=model.cols[index];if(!rendered?.cells)continue;for(const cell of column.querySelectorAll<HTMLElement>('.qcell[data-row]')){const c=rendered.cells[cell.dataset.row??''];if(c&&noteRestore(`${rendered.id}:${cell.dataset.row}`,c.remaining,c.full===true))cell.classList.add('relight');}}
   // Keep the selected source-window identity in memory, never in rendered HTML.
   for(const [index,column] of [...host.querySelectorAll<HTMLElement>('.eng-cols > .ec[data-col]')].entries()){const rendered=model.cols[index];for(const cell of column.querySelectorAll<HTMLElement>('.qcell[data-row]')){const identity=rendered?.cells?.[cell.dataset.row??'']?.focusIdentity;if(typeof identity==='string')focusIdentities.set(cell,identity);}}
   // Inline style attributes from the study HTML are blocked by the host CSP.
