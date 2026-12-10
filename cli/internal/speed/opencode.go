@@ -159,6 +159,7 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
 		migrated := l.reattributeDB(path, "opencode", func(db *sql.DB) ([]dbSession, error) { return openCodeSessions(db, l.titles) })
+		migrated = l.reconcileLinks(path, "opencode", ParserOpenCode) || migrated
 		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode, readOpenCodeLinked) || migrated
 	})
 }

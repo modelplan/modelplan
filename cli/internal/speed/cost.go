@@ -134,9 +134,10 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 				usd, ok := requestAt(p, r.Source, r.Model, "", at, sb)
 				add(key{r.Day, "", r.Source, r.Model, r.Origin, false}, usd, sb.Sum(), ok, false)
 				// The same use, by its hour, for the hourly view; the hourly rows below hold it again and give it up.
-				if hs := hourStart(at); hs.After(v.Now.Add(-costHours)) && !hs.After(v.Now) {
-					add(key{day(hs), localHour(at), r.Source, r.Model, "", true}, usd, sb.Sum(), ok, false)
-					h := slotHour{r.Source, r.Model, localHour(at)}
+				hour := slotHourName(s)
+				if hs, err := time.Parse(time.RFC3339, hour); err == nil && hs.After(v.Now.Add(-costHours)) && !hs.After(v.Now) {
+					add(key{day(hs), hour, r.Source, r.Model, "", true}, usd, sb.Sum(), ok, false)
+					h := slotHour{r.Source, r.Model, hour}
 					x := slotHours[h]
 					x.Input, x.CacheRead, x.CacheWrite, x.Output = sat(x.Input, sb.Input), sat(x.CacheRead, sb.CacheRead), sat(x.CacheWrite, sb.CacheWrite), sat(x.Output, sb.Output)
 					slotHours[h] = x
@@ -288,8 +289,3 @@ func leaveSlots(b tokenacct.Buckets, known bool, reported *int64, sum tokenacct.
 	return rest, true, reported
 }
 
-// hourStart is the local hour a time falls in, as the hourly rows name it.
-func hourStart(at time.Time) time.Time {
-	t, _ := time.Parse(time.RFC3339, localHour(at))
-	return t
-}

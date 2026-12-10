@@ -54,6 +54,9 @@ type DBCursor struct {
 	// birth time where the system has it; see fileID). Another file at the path is a replacement:
 	// the post-clear reads start over from the clear's watermark. It names the file, nothing in it.
 	File string `json:"file,omitempty"`
+	// LinkRule: 1 once the saved OpenCode aggregates were reconciled with the rule that a claude-agent request linked to a
+	// Claude Code session is counted by the Claude transcript, and only while the Claude history is admitted (perf_uncount.go).
+	LinkRule int `json:"linkRule,omitempty"`
 }
 
 const (
@@ -205,6 +208,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	// the rows below it without reading them; the post-clear rows among those are read apart below.
 	atClear := false
 	_, had := l.Stores[key]
+	hadCursor := had
 	// After a clear, another database file at the path (another identity: a replacement, whatever
 	// its rows) starts the post-clear reads over, as a first read after the clear would: only Mark
 	// and Seen (the post-clear requests counted, by their hashed ids) are kept, so those are not
@@ -333,7 +337,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		if r.rowid > c.RowID {
 			c.RowID = r.rowid
 		}
-		if r.linked {
+		if r.linked && l.claudeCounts(r) {
 			// The Claude transcript counts it. Counted before its link was read: take it out, once.
 			l.uncountLinked(&c, source, parser, r, since)
 			continue
@@ -415,6 +419,9 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	c.File = ""
 	if cleared > 0 {
 		c.File = file
+	}
+	if source == "opencode" && !hadCursor {
+		c.LinkRule = linkRuleNow // a cursor made by this build never counted a linked request the old way
 	}
 	c.Pending, c.Sig, c.Day, c.Checked, c.More = pending, sig, day(now), now.UTC().Truncate(time.Second), more
 	l.Stores[key] = c
