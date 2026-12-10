@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 func TestD692ProviderFileManualRefreshAdmission(t *testing.T) {
@@ -235,5 +236,86 @@ func TestD692CodexIdentityOffDoesNotMergeWindowsAcrossAccounts(t *testing.T) {
 	applyAccount(&report, cache, at)
 	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 || report.Accounts[0].Windows[0].Kind != "five_hour" {
 		t.Fatalf("new unbound account inherited windows: %+v", report.Accounts)
+	}
+}
+
+func TestD692CodexLoginGenerationControlsRetention(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		switchLogin bool
+		status      int
+		body        string
+	}{
+		{"new login empty", true, http.StatusOK, `{"plan_type":"pro","rate_limit":{}}`},
+		{"new login error", true, http.StatusServiceUnavailable, ``},
+		{"new login balance only", true, http.StatusOK, `{"plan_type":"pro","credits":{"has_credits":true,"balance":"42.00"}}`},
+		{"same login empty", false, http.StatusOK, `{"plan_type":"pro","rate_limit":{}}`},
+		{"same login error", false, http.StatusServiceUnavailable, ``},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, server, bin, _ := codexOAuthFixture(t)
+			t.Setenv("MODELPLAN_IDENTITY", "off")
+			cache := t.TempDir()
+			login := codexSignedIn(t, acctNow.Add(24*time.Hour))
+			writeCodexAuth(t, home, login)
+			if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			if previous := loadAccount(cache); previous == nil || len(previous.Windows) < 2 || previous.SubscriptionRef != "" {
+				t.Fatal("fixture needs multiple windows and no identity reference")
+			}
+			at := acctNow.Add(AccountEvery)
+			admission := consent.Capture()
+			assertWaiting := func() {
+				t.Helper()
+				// The old login's local history is still present and unexpired.
+				used := 23.0
+				report := Report{Accounts: []Account{{Source: "codex", ObservedAt: acctNow, Windows: []Window{{
+					Kind: "weekly", UsedPercent: &used, ObservedAt: acctNow,
+				}}}}}
+				applyAccount(&report, cache, at, admission)
+				if _, count := codexProjectedCard(report, admission, at); count != 0 {
+					t.Fatalf("new login published %d windows from the old login", count)
+				}
+				in := admission.RowsInput(at)
+				in.Catalogue = []rows.CatalogueEntry{{ToolID: "codex", Detected: true, ReaderExists: true}}
+				AppendReportRows(&in, report, false)
+				for _, row := range rows.Build(in).Rows {
+					if row.ID == "codex" {
+						if row.State != rows.StatePending || row.Reason.Code != rows.CodeNotReadYet {
+							t.Fatalf("new login should wait for its first window, got %s (%s)", row.State, row.Reason.Code)
+						}
+						return
+					}
+				}
+				t.Fatal("new login has no Codex row")
+			}
+			if tc.switchLogin {
+				tokens := login["tokens"].(map[string]any)
+				tokens["account_id"] = "second-synthetic-account"
+				tokens["id_token"] = codexTestJWT(t, map[string]any{"email": "another@example.test"})
+				writeCodexAuth(t, home, login)
+				assertWaiting()
+			}
+			server.mu.Lock()
+			server.body, server.status = []byte(tc.body), tc.status
+			server.mu.Unlock()
+			_ = RefreshCodexAccount(context.Background(), cache, bin, at)
+			if got := len(server.usage()); got != 2 {
+				t.Fatalf("want two OAuth usage reads, got %d", got)
+			}
+			if tc.switchLogin {
+				assertWaiting()
+				if s := loadAccount(cache); s == nil || s.Good != nil || len(s.Windows) != 0 {
+					t.Fatal("the new login persisted the old windows")
+				}
+				return
+			}
+			var report Report
+			applyAccount(&report, cache, at, admission)
+			if len(report.Accounts) != 1 || !report.Accounts[0].retained || len(report.Accounts[0].Windows) < 2 || !report.Accounts[0].ObservedAt.Equal(acctNow) {
+				t.Fatal("same login lost the last good windows or changed their observation time")
+			}
+		})
 	}
 }
