@@ -199,7 +199,9 @@ export function nextStep(snap) {
   if (!col.readable) return out("pending", col.why);
   const fs = col.findings;
   const actions = fs.length ? [{ kind: "fixlist" }] : [];
-  const untracked = fs.filter((f) => !f.blocking && !f.followup && !f.qualifiedResolved);
+  // Invariant (macrevb-1540-3): every P2/P3 finding has a follow-up before approval, whoever resolved its thread; a resolved
+  // advisory finding with no linked issue still needs one (a linked one is reused by the reply the issue filing looks for).
+  const untracked = fs.filter((f) => !f.blocking && !f.followup);
   for (const f of untracked) actions.push({ kind: "followup", finding: f.id });
   const blockers = fs.filter((f) => f.blocking && !f.qualifiedResolved);
   const sl = slots ?? { slots: [], escapes: [], fallbacks: [], results: [] };
@@ -252,8 +254,13 @@ export function nextStep(snap) {
         return out("pending", "D569 escape at " + head.slice(0, 8) + " names " + esc.finding + ", but Codex does not decide this head (" + (route ? "tier " + route.tier + ", " + route.cls : "routing unknown") + "); left for the Sol review", actions.filter((a) => a.kind !== "resolve"));
       const risk = rest.filter(isRisk);
       if (risk.length) return out("parked", "evidenced D520 risk after the last slot: " + risk.map((f) => f.id).join(","), [...actions, { kind: "park", reason: "d520-risk", findings: risk.map((f) => f.id) }]);
-      for (const f of rest) actions.push({ kind: "resolve", finding: f.id, followup: !f.followup, why: "cut to a follow-up after slot " + last.n + " (D567)" });
-      return out("tracking", "slot " + last.n + " answered; " + rest.length + " blocker(s) cut to follow-ups (D567)", actions);
+      // Invariant (macrevb-1540-2): the App clears only what a slot assessed. A blocker outside the answered slot's fix list (raised
+      // later, on this SHA or a later head) is never cut or resolved here; it stays a blocker (no third review without a D569 escape).
+      const cut = rest.filter((f) => a.covered.includes(f.id));
+      const outside = rest.filter((f) => !a.covered.includes(f.id));
+      for (const f of cut) actions.push({ kind: "resolve", finding: f.id, followup: !f.followup, why: "cut to a follow-up after slot " + last.n + " (D567)" });
+      if (outside.length) return out("blocked", outside.length + " Codex blocker(s) outside slot " + last.n + "'s coverage stay open (" + outside.map((f) => f.id).join(",") + "); no third review without a D569 escape", actions);
+      return out("tracking", "slot " + last.n + " answered; " + cut.length + " blocker(s) cut to follow-ups (D567)", actions);
     }
     const key = assignKey(pr.number, blockers);
     const as = assignments(comments);

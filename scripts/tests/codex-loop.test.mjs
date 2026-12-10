@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 // WP4 review loop (codex-loop.mjs, codex-loop-run.mjs). The replay fixtures are the ten real Codex reviews of
-// codex-review-replay-1205 (scripts/testdata/codex-loop/replay-1205.json). Tests named "canary N" are the D571 break-it
+// codex-review-replay-1205 (scripts/testdata/codex-loop/replay-1205.json; synthetic: shapes and ids only, no review text or personal data). Tests named "canary N" are the D571 break-it
 // canaries: each injects one fault and reports expected vs observed through a CANARY diagnostic line.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as L from "../pr-review/codex-loop.mjs";
 import { act, fileFollowup, loopOne, memoryLock, reviewerAppClient } from "../pr-review/codex-loop-run.mjs";
-import { clearedBody, codexReview } from "../merge-gates/codex.mjs";
+import { clearedBody, codexReview, codexState } from "../merge-gates/codex.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
-const replay = JSON.parse(readFileSync(root + "scripts/testdata/codex-loop/replay-1205.json", "utf8"));
+const replayText = readFileSync(root + "scripts/testdata/codex-loop/replay-1205.json", "utf8");
+const replay = JSON.parse(replayText);
 const ME = { login: "guanbear", id: 11829005, type: "User" };
 const CODEX = { login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot" };
 const APP = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
@@ -67,6 +68,24 @@ function atReview(n) {
 // As of today, with the dispatcher's "observed" slot-1 record at today's head (it records Codex's own review of the head).
 const nowSnap = (n) => { const x = replay.prs[n]; return { pr: { ...pr(x.headNow), number: Number(n) }, reviews: x.reviews, reviewComments: x.reviewComments, threads: x.threads, comments: [...x.comments, { ...slotRec(1, x.headNow, "full", "codex", { by: "observed" }), created_at: "2026-12-06T00:00:00Z" }], route: ROUTINE, ciGreen: true, appReviews: [] }; };
 const withSlots = (s) => ({ ...s, slots: L.readSlots(s.comments) });
+// macrevb-1540-4: the committed replay is synthetic. Only the pinned Codex bot and the repository's pinned trusted account appear;
+// every finding body is the synthetic template, replies are bare follow-up records, summaries keep their two machine lines.
+test("replay fixture is synthetic: pinned identities only, no copied review prose", () => {
+  const logins = new Set(); const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.login) logins.add(o.login); Object.values(o).forEach(walk); } };
+  walk(replay);
+  assert.deepEqual([...logins].sort(), ["chatgpt-codex-connector", "chatgpt-codex-connector[bot]", "guanbear"]);
+  assert.equal(Object.keys(replay.prs).length, 10);
+  for (const p of Object.values(replay.prs)) {
+    for (const c of p.reviewComments) {
+      if (c.in_reply_to_id) assert.match(c.body, /^Tracked as follow-up #\d+ \(https:\/\/github\.com\/modelplan\/modelplan\/issues\/\d+\)\.$/);
+      else assert.match(c.body, /^\*\*<sub><sub>!\[P[0-3] Badge\]\(https:\/\/img\.shields\.io\/badge\/P[0-3]-x\?style=flat\)<\/sub><\/sub>  Synthetic P[0-3] finding \d+\*\*\n\nSynthetic detail\.$/);
+      if (!c.in_reply_to_id) assert.match(c.path, /^scripts\/synthetic-\d+-\d+\.mjs$/);
+    }
+    for (const c of p.comments) assert.match(c.body, /^<!-- codex-(pull-request-review-summary|review-receipt:v1) -->\n(<!-- codex-review-state:v1 \{[^\n]*\} -->|\nSynthetic receipt\.)$/);
+  }
+  assert.ok(!/avatar|html_url|node_id|\bemail\b/i.test(replayText));
+});
+
 const EXPECT = { 1492: ["tracking", 1], 1494: ["blocked", 0], 1503: ["tracking", 2], 1506: ["tracking", 1], 1507: ["tracking", 1], 1508: ["blocked", 0], 1509: ["tracking", 1], 1510: ["tracking", 1], 1419: ["tracking", 1], 1515: ["tracking", 2] };
 
 test("replay at review time: the two P1s are assigned, every P2 gets exactly one follow-up, nothing is approved yet", () => {
@@ -706,3 +725,93 @@ function fakeApi(w, { headAfterRead = null, graphqlFails = false, onPost = null,
   };
   return api;
 }
+
+
+// ---- macrevb-1540 round: scope cut, coverage, advisory tracking ----
+// A P1 cut to a follow-up after slot 2 (Codex still reports it unresolved at F): the App's clearance record accounts for it.
+function scopeCutAtF() {
+  const w = world();
+  const [p1] = w.ids;
+  const a = w.step().actions.find((x) => x.kind === "assign");
+  w.comments.push(say(L.assignBody(7, A, a.key, L.collectFindings(w).findings)), say(L.ackBody(a.key, "(author)")));
+  w.pr = pr(F); w.reply(p1, "CODEX-FIX: " + F);
+  w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + p1] });
+  w.comments.push(summary(F, true));
+  return { w, p1 };
+}
+
+test("macrevb-1540-1: an authenticated App clearance of the last scoped-out blocker lets the exact head pass, resolve mutation or not; everything unauthenticated still fails closed", async (t) => {
+  for (const mutationFails of [false, true]) {
+    const { w, p1 } = scopeCutAtF();
+    assert.equal(armedGate(w), "block", "before the clearance");
+    const d = w.step();
+    assert.equal(d.state, "tracking");
+    const app = appApi(w, { mutationFails });
+    await act({ gh: fakeApi(w), repo: "modelplan/modelplan", n: 7, snap: w.snap(), decision: d, mode: "on", deps: { reviewerApp: reviewerAppClient({ gh: app }) } });
+    assert.equal(w.reviewComments.at(-1).body.split("\n")[0], "CODEX-CLEARED: " + p1);
+    assert.equal(codexState(w.comments).unresolved, true, "Codex still reports unresolved findings");
+    canary(t, "scope-cut clearance", "summary unresolved at F; App cleared the last blocker; resolve " + (mutationFails ? "refused" : "ok"), "gate=pass approve=F", "gate=" + armedGate(w) + " approve=" + (w.step().approve?.sha === F ? "F" : String(w.step().approve?.sha)));
+  }
+  // Fail closed: no findings at all but an unresolved summary; a forged clearance; a clearance in another finding's thread; an author-resolved P1.
+  const bare = world({ findings: [] }); bare.comments = [slotRec(1, A), summary(A, true)];
+  assert.equal(armedGate(bare), "pending", "unresolved summary, nothing readable");
+  const forged = scopeCutAtF();
+  forged.w.reply(forged.p1, clearedBody(forged.p1, "forged"), ME);
+  assert.equal(armedGate(forged.w), "block", "the author's CODEX-CLEARED reply clears nothing");
+  const other = scopeCutAtF();
+  const p2 = other.w.add("P1", "scripts/other.mjs", F);
+  other.w.reply(p2, clearedBody(other.p1, "wrong thread"), APP);
+  assert.equal(armedGate(other.w), "block", "a clearance names the finding of its own thread only");
+  const selfRes = scopeCutAtF();
+  selfRes.w.resolve(selfRes.p1, { login: "guanbear" });
+  assert.equal(armedGate(selfRes.w), "block", "author-resolved P1 stays a blocker");
+  // An unreadable thread read with an App record still cannot be told apart from a forged read of the replies: replies are REST, so the record stands.
+  const ok = scopeCutAtF();
+  ok.w.reply(ok.p1, clearedBody(ok.p1, "cut"), APP);
+  assert.equal(armedGate(ok.w), "pass");
+  assert.equal(codexReview({ comments: ok.w.comments, reviewComments: ok.w.reviewComments, threads: null, head: F, rule: "qualified" }).state, "pass", "the reply record does not depend on the thread read");
+});
+
+test("macrevb-1540-2: the App clears only what the answered slot covered; a later blocker outside its fix list is never cut", () => {
+  for (const later of ["same-sha", "later-head"]) {
+    const w = world({ head: F, findings: [["P1", "scripts/tool.mjs"]] });
+    const [p1] = w.ids;
+    w.reply(p1, "CODEX-FIX: " + F);
+    w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+    w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + p1] });
+    w.comments.push(summary(F, true));
+    const p2 = later === "same-sha" ? w.add("P1", "scripts/later.mjs", A) : w.add("P1", "scripts/later.mjs", B);
+    if (later === "later-head") w.pr = pr(B);
+    const d = w.step();
+    const resolves = d.actions.filter((x) => x.kind === "resolve").map((x) => x.finding);
+    assert.deepEqual(resolves, ["codex-7-" + p1], later + ": only the covered finding is cut");
+    assert.ok(!resolves.includes("codex-7-" + p2), later + ": the uncovered finding gets no App resolution");
+    assert.equal(d.state, "blocked", later);
+    assert.equal(d.approve, null);
+  }
+  // Proven fixes inside the slot keep the guard: the covered P1 alone is still cut to a follow-up.
+  const w = world({ head: F, findings: [["P1", "scripts/tool.mjs"]] });
+  const [p1] = w.ids;
+  w.reply(p1, "CODEX-FIX: " + F);
+  w.comments.push(say(L.assignBody(7, A, L.assignKey(7, L.collectFindings(w).findings), L.collectFindings(w).findings)));
+  w.slot(2, F, "delta", "codex", { fixes: ["codex-7-" + p1] });
+  w.comments.push(summary(F, true));
+  const d = w.step();
+  assert.equal(d.state, "tracking");
+  assert.deepEqual(d.actions.filter((x) => x.kind === "resolve").map((x) => x.finding), ["codex-7-" + p1]);
+});
+
+test("macrevb-1540-3: a P2/P3 resolved by the qualified reviewer without a linked issue is tracked before approval; a linked one is reused", () => {
+  const w = world({ findings: [["P2", "scripts/tool.mjs"]] });
+  const [p2] = w.ids;
+  w.comments.push(summary(A, false));
+  w.resolve(p2, { login: "chatgpt-codex-connector", databaseId: CODEX.id });
+  const d = w.step();
+  assert.equal(d.state, "tracking");
+  assert.deepEqual(d.actions.filter((x) => x.kind === "followup").map((x) => x.finding), ["codex-7-" + p2]);
+  assert.equal(d.approve, null, "no approval before tracking");
+  w.reply(p2, "Tracked as follow-up #901.");
+  const e = w.step();
+  assert.ok(!e.actions.some((x) => x.kind === "followup"), "the trusted linked issue is reused");
+  assert.equal(e.approve?.sha, A);
+});
