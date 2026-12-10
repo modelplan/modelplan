@@ -2946,19 +2946,9 @@ struct DockHelpInteraction: Equatable {
         let anchor = window.convertToScreen(view.convert(local, to: nil))
         let hull = view.registeredHullBounds.map { window.convertToScreen(view.convert($0, to: nil)) }
         let actualEdge = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
-        let placement: CGRect?
-        if usesTEWidget {
-            placement = try? DockCardPlacement.frame(anchor: anchor, size: card.frame.size, edge: actualEdge,
-                                                     usable: screen.visibleFrame, gap: 2)
-        } else {
-            placement = HostCardPlacement.place(ring: anchor, hull: hull, unit: preferences.size.nozzleDiameter / 52,
-                                                size: card.frame.size, available: screen.visibleFrame, edge: actualEdge)
-        }
-        guard var frame = placement else {
+        guard let frame = HostCardPlacement.place(ring: anchor, hull: hull, unit: preferences.size.nozzleDiameter / 52,
+                                                  size: card.frame.size, available: screen.visibleFrame, edge: actualEdge) else {
             dismissCard(); return
-        }
-        if usesTEWidget && !actualEdge.isHorizontal {
-            frame.origin.y = max(screen.visibleFrame.minY, min(anchor.maxY - frame.height, screen.visibleFrame.maxY - frame.height))
         }
         // The plate plus its pointer arrow toward the ring (prototype card.js place()).
         if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }
