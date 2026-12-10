@@ -2,8 +2,10 @@
 package blackbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -449,5 +451,101 @@ func TestDisableDeletesEverything(t *testing.T) {
 	r.Finish()
 	if _, err := os.Stat(Dir(cache)); !os.IsNotExist(err) {
 		t.Fatal("a round finished after Disable recreated the folder")
+	}
+}
+
+// D692-1 (round 2): under rateLimitsByLimitId no key name survives except the literal "codex"; aliases
+// that happen to be field names ("credits", "primary") are positional placeholders on the ring, the
+// preview and the export, while real fields inside a limit object keep their names.
+func TestD692_LimitAliasFieldNamesMasked(t *testing.T) {
+	fixedNow(t, t0)
+	cache := t.TempDir()
+	_ = Enable(cache)
+	body := []byte(`{"rateLimitsByLimitId":{"codex":{"primary":null},"credits":{"primary":null},"primary":{"credits":null}}}`)
+	ctx, r := Begin(context.Background(), cache, "codex", TriggerAuto)
+	r.Route("app-server")
+	From(ctx).Response("codex.rpc_rate_limits", 0, "application/json", body)
+	r.Result("", false, 1)
+	r.Finish()
+	id, shown, err := Preview(cache, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Previewed(cache, id, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs := Records(cache, t0)
+	if len(recs) != 1 || recs[0].Responses[0].Shape == nil {
+		t.Fatalf("no shape: %+v", recs)
+	}
+	var compact bytes.Buffer
+	_ = json.Compact(&compact, shown)
+	for name, b := range map[string][]byte{"ring": readAll(t, Dir(cache)), "preview": compact.Bytes(), "export": out} {
+		var keys []string
+		for _, k := range []string{`"#codex"`, `"credits":{`, `"primary":{`, `"#credits"`, `"#primary"`} {
+			if strings.Contains(string(b), k) {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) != 1 || keys[0] != `"#codex"` {
+			t.Fatalf("%s: limit-id keys %v in %s", name, keys, b)
+		}
+		if !strings.Contains(string(b), `"primary":"null"`) || !strings.Contains(string(b), `"credits":"null"`) {
+			t.Fatalf("%s: fields inside a limit object lost: %s", name, b)
+		}
+	}
+	for _, bad := range []string{`{"rateLimitsByLimitId":{"credits":{}}}`, `{"rateLimitsByLimitId":{"orgalias":{}}}`, `{"rateLimits":{"#2":{}}}`} {
+		if ValidShape("codex.rpc_rate_limits", json.RawMessage(bad)) {
+			t.Fatalf("validation accepted %s", bad)
+		}
+	}
+}
+
+// D692-5 (round 2): a preview that would take the folder past MaxBytes is refused and nothing grows;
+// replacing a preview keeps the folder within MaxBytes and the id exports exactly what was shown.
+func TestD692_PreviewRespectsTheByteCap(t *testing.T) {
+	fixedNow(t, t0)
+	cache := t.TempDir()
+	_ = Enable(cache)
+	round(t, cache, "saved-login", zaiBody("[]"), "no_limits", true, 0)
+	id1, _, err := Preview(cache, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, shown, err := Preview(cache, t0) // replace
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := filepath.Glob(filepath.Join(Dir(cache), "preview-*.json")); len(m) != 1 {
+		t.Fatalf("%d previews after replacement", len(m))
+	}
+	out, err := Previewed(cache, id2, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b Export
+	_ = json.Unmarshal(shown, &a)
+	_ = json.Unmarshal(out, &b)
+	ca, _ := json.Marshal(a)
+	cb, _ := json.Marshal(b)
+	if string(ca) != string(cb) || id1 != id2 {
+		t.Fatalf("replaced preview does not export what was shown (%s vs %s)", id1, id2)
+	}
+	// A nearly full folder with no preview yet: the manifest does not fit, so the preview is refused.
+	full := t.TempDir()
+	_ = Enable(full)
+	round(t, full, "saved-login", zaiBody("[]"), "no_limits", true, 0)
+	_, size := Usage(full)
+	pad := MaxBytes - int(size) - 20
+	f, _ := os.OpenFile(dayPath(full, t0), os.O_APPEND|os.O_WRONLY, 0o600)
+	_, _ = f.Write([]byte(strings.Repeat("x", pad-1) + "\n"))
+	f.Close()
+	if _, _, err := Preview(full, t0); !errors.Is(err, ErrFull) {
+		_, after := Usage(full)
+		t.Fatalf("a preview past the byte cap was not refused: %v (folder %d)", err, after)
+	}
+	if _, size := Usage(full); size > MaxBytes {
+		t.Fatalf("folder %d bytes after a refused preview", size)
 	}
 }

@@ -31,6 +31,9 @@ type previewFile struct {
 	RecordIDs   []string  `json:"recordIds"`
 }
 
+// ErrFull: the folder has no room for a preview manifest within MaxBytes.
+var ErrFull = errors.New("black box full")
+
 // PreviewKeep: a preview older than this is no longer exportable; preview again.
 const PreviewKeep = 24 * time.Hour
 
@@ -69,6 +72,16 @@ func Preview(cache string, at time.Time) (string, []byte, error) {
 		ids[i] = r.ID
 	}
 	pf, _ := json.Marshal(previewFile{Schema: exportSchema, PreviewID: e.PreviewID, GeneratedAt: e.GeneratedAt, Digest: digest, RecordIDs: ids})
+	// D692-5: the manifest must fit in the folder's byte cap next to the ring (the previous preview, which
+	// this one replaces, does not count). Refused, not made room for: nothing is deleted to fit it.
+	previews := map[string]bool{}
+	matches, _ := filepath.Glob(filepath.Join(Dir(cache), "preview-*.json"))
+	for _, m := range matches {
+		previews[m] = true
+	}
+	if folderBytes(cache, previews)+len(pf) > MaxBytes {
+		return "", nil, ErrFull
+	}
 	// One preview at a time: a new preview replaces the previous one.
 	removePreviews(cache, func(string) bool { return true })
 	if err := writeAtomic(previewPath(cache, e.PreviewID), pf); err != nil {
@@ -178,10 +191,14 @@ func ValidShape(label string, raw json.RawMessage) bool {
 	if json.Unmarshal(raw, &v) != nil {
 		return false
 	}
-	return p.valid(v, 0)
+	return p.valid(v, "", 0)
 }
 
-func (p profile) valid(v any, depth int) bool {
+var aliasKey = regexp.MustCompile(`^#[0-9]{1,3}$`)
+
+// valid walks a shape with the key it sits under: below rateLimitsByLimitId only "#codex" and positional
+// "#n" keys are accepted; "#..." keys are accepted nowhere else.
+func (p profile) valid(v any, key string, depth int) bool {
 	if depth > maxDepth+2 {
 		return false
 	}
@@ -204,16 +221,25 @@ func (p profile) valid(v any, depth int) bool {
 		return false
 	case []any:
 		for _, item := range x {
-			if !p.valid(item, depth+1) {
+			if !p.valid(item, key, depth+1) {
 				return false
 			}
 		}
 		return true
 	case map[string]any:
+		inIDMap := hasKey(p, key) && p.keys[key] == idMap
 		for k, child := range x {
-			ok := hasKey(p, k) || placeholderKey.MatchString(k) || markerKeys[k] ||
-				strings.HasPrefix(k, "#") && limitIDs[k[1:]]
-			if !ok || !p.valid(child, depth+1) {
+			var ok bool
+			if inIDMap {
+				ok = strings.HasPrefix(k, "#") && limitIDs[k[1:]] || aliasKey.MatchString(k)
+			} else {
+				ok = hasKey(p, k) || placeholderKey.MatchString(k) || markerKeys[k]
+			}
+			childKey := k
+			if inIDMap {
+				childKey = ""
+			}
+			if !ok || !p.valid(child, childKey, depth+1) {
 				return false
 			}
 		}

@@ -186,7 +186,7 @@ func (p profile) walk(v any, key string, depth int, at time.Time) any {
 		}
 		sort.Strings(names)
 		out := map[string]any{}
-		unknown := 0
+		unknown, alias := 0, 1
 		for i, name := range names {
 			if i == maxKeys {
 				out["$moreKeys"] = len(names) - maxKeys
@@ -196,6 +196,11 @@ func (p profile) walk(v any, key string, depth int, at time.Time) any {
 			switch {
 			case k == idMap && limitIDs[name]:
 				out["#"+name] = p.walk(child, "", depth+1, at)
+			case k == idMap:
+				// D692-1: no other key name under the limit-id map survives, not even one that is also a
+				// field name ("credits", "primary"): positional placeholders #2, #3, ... in sorted order.
+				alias++
+				out[fmt.Sprintf("#%d", alias)] = p.walk(child, "", depth+1, at)
 			case hasKey(p, name):
 				out[name] = p.walk(child, name, depth+1, at)
 			default:

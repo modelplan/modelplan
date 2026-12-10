@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -31,6 +32,8 @@ func blackboxCmd(args []string, stdout, stderr io.Writer) int {
 		return exitErr
 	}
 	now := time.Now()
+	// D692-5: every entry applies the 7-day and byte limits on disk before anything else.
+	blackbox.Maintain(st.Dir, now)
 	switch args[0] {
 	case "on":
 		if err := blackbox.Enable(st.Dir); err != nil {
@@ -51,6 +54,10 @@ func blackboxCmd(args []string, stdout, stderr io.Writer) int {
 			"records": len(blackbox.Records(st.Dir, now)), "keepDays": 7, "maxBytes": blackbox.MaxBytes})
 	case "preview":
 		id, b, err := blackbox.Preview(st.Dir, now)
+		if errors.Is(err, blackbox.ErrFull) {
+			fmt.Fprintln(stderr, "diagnostics: blackbox_full (黑匣子已满，请先导出或关闭再打开)")
+			return exitErr
+		}
 		if err != nil {
 			fmt.Fprintln(stderr, "diagnostics: blackbox_off (run: modelplan diagnostics blackbox on)")
 			return exitErr
