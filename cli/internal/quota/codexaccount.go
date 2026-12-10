@@ -538,25 +538,23 @@ func runtimeWindowCurrent(windows []Window, now time.Time) bool {
 	return false
 }
 
-// A newer account stamp can come from a different window. If logs include a still-current
-// runtime window, its own observation must be at least as new; a missing window stays missing.
+// A newer account stamp can come from a different window. Session logs
+// stand in only when they cover every live runtime window with a newer value.
 func logsCoverRuntimeWindows(logs Account, windows []Window, now time.Time) bool {
 	for _, runtime := range windows {
-		if runtime.ObservedAt.IsZero() || runtime.ObservedAt.After(now) || finite(runtime.UsedPercent, 0, 1000) == nil || (runtime.ResetsAt != nil && !now.Before(*runtime.ResetsAt)) {
+		if runtime.ObservedAt.IsZero() || runtime.ObservedAt.After(now) || !displayWindowCurrent(runtime, now) {
 			continue
 		}
-		found, covered := false, false
+		covered := false
 		for _, local := range logs.Windows {
-			if local.Kind != runtime.Kind {
-				continue
-			}
-			found = true
-			if (local.Limit == "" || runtime.Limit == "" || local.Limit == runtime.Limit) && (local.WindowMinutes == 0 || runtime.WindowMinutes == 0 || local.WindowMinutes == runtime.WindowMinutes) && finite(local.UsedPercent, 0, 1000) != nil && !local.ObservedAt.Before(runtime.ObservedAt) && !local.ObservedAt.After(now) {
+			if local.Kind == runtime.Kind && codexLimit(local.Limit, "") == codexLimit(runtime.Limit, "") &&
+				(local.WindowMinutes == 0 || runtime.WindowMinutes == 0 || local.WindowMinutes == runtime.WindowMinutes) &&
+				displayWindowCurrent(local, now) && !local.ObservedAt.Before(runtime.ObservedAt) && !local.ObservedAt.After(now) {
 				covered = true
 				break
 			}
 		}
-		if found && !covered {
+		if !covered {
 			return false
 		}
 	}

@@ -186,3 +186,22 @@ func TestD692CodexBalanceOnlyDoesNotRefreshTheWindowClock(t *testing.T) {
 	}
 	check(failedAt)
 }
+
+func TestD692CodexFailedReadKeepsWindowMissingFromLocalFallback(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	goodAccount(t, cache, acctNow)
+	at := acctNow.Add(10 * time.Minute)
+	if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), at); err == nil {
+		t.Fatal("the failed read reported success")
+	}
+	used := 5.0
+	report := Report{Accounts: []Account{{
+		Source: "codex", ObservedAt: at, Windows: []Window{{Kind: "five_hour", UsedPercent: &used, ObservedAt: at}},
+	}}}
+	applyAccount(&report, cache, at)
+	if len(report.Accounts) != 1 || !report.Accounts[0].retained || len(report.Accounts[0].Windows) != 2 ||
+		report.Accounts[0].Windows[1].Kind != "weekly" {
+		t.Fatalf("a log that lacks the weekly window displaced the retained account: %+v", report.Accounts)
+	}
+}
