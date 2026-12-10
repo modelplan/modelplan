@@ -6,10 +6,10 @@
 // Rules ported from the website's Model Map (private src/launch-field/launchField.js retarget()/X/Y/Z, src/launch-field/
 // abilityScale.ts fieldBand on display scale 0.3, src/home/rocketShape.ts shapeForModel/starshipPick/makerBestShapes) so a
 // model sits at the same relative place and flies the same rocket in the porthole and on the Model Map.
-import type {WireCockpitData} from '../generated/wire.js';
-import type {PublishedModel,PublishedEffort} from './field-model.js';
-import {rocketColour} from './livery.js';
-import {scopeReach} from './hud-fleet.js';
+import type {WireCockpitData} from '../../../generated/wire.js';
+import type {PublishedModel,PublishedEffort} from '../../field-model.js';
+import {rocketColour} from '../../livery.js';
+import {scopeReach} from '../../hud-fleet.js';
 
 /** One subscription shows all its scored models up to this many; more go into "+n ⤢" (design 3.2). */
 export const PORTHOLE_ONE_LIMIT=8;

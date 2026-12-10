@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {flameDynamics} from '../../../cockpit/.tmp/compiled/src/prototype-base.js';
+import {flameDynamics} from '../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-base.js';
 
 const dyn=j=>Object.fromEntries(flameDynamics(j));
 const sec=v=>parseFloat(v);

@@ -43,7 +43,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     }
     const html=readFileSync(root+'index.html','utf8');
     for(const rule of ["connect-src 'none'","frame-src 'none'","object-src 'none'","base-uri 'none'","form-action 'none'"])assert.ok(html.includes(rule));
-    const script=readFileSync(root+'src/main.js','utf8')+readFileSync(root+'src/view.js','utf8');
+    const script=readFileSync(root+'src/main.js','utf8')+readFileSync(root+'src/skins/rocket/view.js','utf8');
     // D612 (COORD-RULING 1574 round 3): the hull page key's 0.5 s press-and-hold is the ONE page timer (started on press, cleared on release); every other timer stays banned.
     const HOLD_TIMER=/holdTimer\s*=\s*window\.setTimeout\(/g,withoutHoldTimer=text=>text.replace(HOLD_TIMER,'');
     assert.doesNotMatch(withoutHoldTimer(script),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/);
@@ -101,7 +101,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     if(edition==='official')for(const m of readFileSync(root+'cockpit.css','utf8').matchAll(/url\("(\/assets\/(?:hull\/grey\/|porthole-switch-open-grey)[^"]+)"\)/g))assert.ok(manifest.files[m[1].slice(1)],m[1]);
     // Porthole still placement: null without the reserved pack; the official edition carries exactly the
     // default fleet's night/day projections at 890 (D444: one layout), and every layer they name is a bundled file.
-    const stills=readFileSync(root+'src/porthole-stills-data.js','utf8');
+    const stills=readFileSync(root+'src/skins/rocket/porthole-stills-data.js','utf8');
     if(edition==='community')assert.equal(stills,'// SPDX-License-Identifier: MIT\nexport default null;\n');
     else{
       assert.match(stills,/^\/\/ SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1\.0\n/);
@@ -126,6 +126,6 @@ test('both editions have reproducible bounded manifests; community excludes rese
 });
 
 test('ported prototype keeps the full layout calculation (D444: the only layout)',async()=>{
-  const {cockpitLayout}=await import('../../../cockpit/.tmp/compiled/src/prototype-layout.js');
+  const {cockpitLayout}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-layout.js');
   assert.deepEqual(cockpitLayout(890),{h:890,console:257,tapeLines:5,tapeH:94,eng:226});
 });

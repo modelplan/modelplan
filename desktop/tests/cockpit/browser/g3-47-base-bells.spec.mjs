@@ -22,12 +22,12 @@ async function open(page,{tier='tall',reduceMotion=false}={}){
 }
 const read=page=>page.evaluate(()=>{
  const root=document.getElementById('cockpit'),box=root.getBoundingClientRect(),base=document.querySelector('.ck-base');
- const cols=[...document.querySelectorAll('.eng-keys .ek[data-sub]')].map(k=>{const c=[...document.querySelectorAll('.ck-eng .ec[data-col]')].find(e=>e.dataset.col===k.dataset.sub);const r=c.getBoundingClientRect();return {x:r.left+r.width/2,w:r.width};});
+ const cols=[...document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]')].map(k=>{const c=[...document.querySelectorAll('[data-role=quota-panel] [data-role=subscription-column][data-col]')].find(e=>e.dataset.col===k.dataset.sub);const r=c.getBoundingClientRect();return {x:r.left+r.width/2,w:r.width};});
  const bells=[...document.querySelectorAll('.ck-base .bz')].map(b=>{const l=b.querySelector('.bz-line'),r=l.getBoundingClientRect(),s=b.querySelector('.bz-sheet'),st=s&&getComputedStyle(s),q=s?.getBoundingClientRect();
   return {cls:b.className,label:b.getAttribute('aria-label'),x:r.left+r.width/2,w:r.width,h:r.height,top:r.top,image:getComputedStyle(l).backgroundImage,
    sheet:s?{anim:getComputedStyle(s,'::before').animationName+'|'+getComputedStyle(s,'::after').animationName,bottom:q.bottom,top:q.top,opacity:Number(st.opacity),colour:getComputedStyle(s,'::before').backgroundImage}:null,plumes:b.querySelectorAll('.bz-plume').length};});
  const b=base?.getBoundingClientRect();
- return {rootBottom:box.bottom,base:b?{top:b.top,height:b.height}:null,cols,bells,empty:document.querySelectorAll('.ck-base .bz-empty').length,bays:document.querySelectorAll('.ck-eng .eng-cols .ec-bay').length};
+ return {rootBottom:box.bottom,base:b?{top:b.top,height:b.height}:null,cols,bells,empty:document.querySelectorAll('.ck-base .bz-empty').length,bays:document.querySelectorAll('[data-role=quota-panel] .eng-cols .ec-bay').length};
 });
 
 for(const tier of ['tall'])test(`G3-47 ${tier}: one bell per column in the reserve, the running subscription burns`,async({page})=>{
@@ -67,8 +67,8 @@ test('G3-47 hovering a bell lights its column and shows its name (CKP-ENG-20)',a
  await open(page);
  const bell=page.locator('.ck-base .bz').first();await bell.hover();
  await expect(bell.locator('.bz-tip')).toBeVisible();await expect(bell.locator('.bz-tip')).toContainText('working now');
- expect(await page.locator('.ck-eng .ec.xhl').count()).toBe(1);
- await page.mouse.move(5,5);expect(await page.locator('.ck-eng .ec.xhl').count()).toBe(0);
+ expect(await page.locator('[data-role=quota-panel] .ec.xhl').count()).toBe(1);
+ await page.mouse.move(5,5);expect(await page.locator('[data-role=quota-panel] .ec.xhl').count()).toBe(0);
 });
 
 test('G3-47 a session whose ref names no subscription lights no bell',async({page})=>{

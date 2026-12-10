@@ -28,7 +28,7 @@ for(const theme of ['night','day'])for(const profile of ['open','closed'])
   const seen=[];const crops='/mnt/dev-data/exchange/restraint-1209/part-b';
   for(const running of [0,1,5]){
    await open(page,{running,profile,theme});
-   const lines=await page.locator('.ck-tape .t-observed, .ck-tape .t-idle, .ck-tape > *').count();
+   const lines=await page.locator('[data-role=session-timeline] .t-observed, [data-role=session-timeline] .t-idle, [data-role=session-timeline] > *').count();
    const tape=await rect(page,'.ck-tape');
    const hull={};for(const k of ['record','lower','cone','upper'])hull[k]=await rect(page,'.ck-shell .hull-'+k);
    if(process.env.PLATE_SHOTS)await page.screenshot({path:`${crops}/plate-${process.env.PLATE_SHOTS}-${theme}-${profile}-${running}.png`,clip:{x:0,y:profile==='open'?640:420,width:636,height:250}});
@@ -49,11 +49,11 @@ test('D667 the Resources screen keeps its bottom line free for the hover bar',as
  expect(await page.evaluate(raw=>window.modelPlanCockpit.receive(raw),send('pluginData',{id:'resources',data:{samples}}))).toBe(true);
  await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
  await expect(page.locator('.pl-screen[data-plugin="resources"] .pl-draw-chart')).toHaveCount(1);await page.waitForTimeout(250);
- await page.locator('.dk-mfd .mfd-screen').hover();const bar=page.locator('.dk-mfd .mfd-ok');
+ await page.locator('[data-role=screen] .mfd-screen').hover();const bar=page.locator('[data-role=screen] .mfd-ok');
  expect(await bar.count(),'Resources has a bar').toBe(1);
  await expect.poll(()=>bar.evaluate(e=>getComputedStyle(e).opacity)).toBe('1');
  const gap=await page.evaluate(()=>{
-  const b=document.querySelector('.dk-mfd .mfd-ok').getBoundingClientRect(),host=document.querySelector('.pl-screen[data-plugin="resources"]');
+  const b=document.querySelector('[data-role=screen] .mfd-ok').getBoundingClientRect(),host=document.querySelector('.pl-screen[data-plugin="resources"]');
   let low=0;for(const e of host.querySelectorAll('[data-card],[data-row],.pl-draw-chart text')){const r=e.getBoundingClientRect();if(r.width&&r.height)low=Math.max(low,r.bottom);}
   return {gap:b.top-low,rows:host.querySelectorAll('[data-card],[data-row]').length};
  });
@@ -64,7 +64,7 @@ test('D667 the Resources screen keeps its bottom line free for the hover bar',as
 // ghglm-1656-4. Invariant: the bare digits open the five views, and V switches the overview chart, only where a shortcut
 // is meant: not in a text field, not with a modifier (⌘V is paste), not on other pages (V).
 const tabs=['overview','sub','tune','where','calendar'];
-const pressed=page=>page.evaluate(()=>[...document.querySelectorAll('.mfd-pk .pk[data-mfd^="page:"]')].filter(k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on')).map(k=>k.dataset.mfd.slice(5)));
+const pressed=page=>page.evaluate(()=>[...document.querySelectorAll('.mfd-pk [data-role=page-key][data-mfd^="page:"]')].filter(k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on')).map(k=>k.dataset.mfd.slice(5)));
 test('D667 bare 1-5 open the five views',async({page})=>{
  await open(page);
  for(const [i,id] of tabs.entries()){await page.keyboard.press(String(i+1));await expect.poll(()=>pressed(page),`key ${i+1}`).toEqual([id]);}

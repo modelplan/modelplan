@@ -5,7 +5,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const css=read('../../../cockpit/web/cockpit.css'),view=read('../../../cockpit/src/view.ts');
+const css=read('../../../cockpit/web/cockpit.css'),view=read('../../../cockpit/src/skins/rocket/view.ts');
 test('b8-owner-35 the marked alert row is amber only for an amber alert; red alerts are red',()=>{
  const mark=css.match(/#cockpit \.mfd-alerts li\.al-mark\{[^}]*\}/)?.[0]??'';
  assert.ok(mark,'the mark rule exists');

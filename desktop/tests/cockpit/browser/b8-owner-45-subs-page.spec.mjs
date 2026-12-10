@@ -16,7 +16,7 @@ async function open(page,data,{locale='en',range='7d',viewport}={}) {
  expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- await page.getByRole('button',{name:locale==='en'?'Plans':'订阅',exact:true}).click();await page.locator('.eng-keys .ek[data-sub]').first().click();
+ await page.getByRole('button',{name:locale==='en'?'Plans':'订阅',exact:true}).click();await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().click();
  await expect(page.locator('.sp-now')).toBeVisible();
 }
 // One subscription; its first window is the weekly one set by the caller, the second the 5h window.
@@ -32,7 +32,7 @@ function fixture({week=0,five=92,weekIn=440,fiveIn=189,forecast=null,cards=null,
  if(credits)d.credits={balance:credits,observedAt:iso(-4)};
  return data;
 }
-const shot=async(page,name)=>{if(process.env.MODELPLAN_SUBS_SHOTS)await page.locator('.mfd-screen,.dk-mfd').first().screenshot({path:process.env.MODELPLAN_SUBS_SHOTS+'/'+name+'.png'}).catch(()=>{});};
+const shot=async(page,name)=>{if(process.env.MODELPLAN_SUBS_SHOTS)await page.locator('.mfd-screen,[data-role=screen]').first().screenshot({path:process.env.MODELPLAN_SUBS_SHOTS+'/'+name+'.png'}).catch(()=>{});};
 const box=(page,sel)=>page.locator(sel).first().boundingBox();
 
 test('b8-owner-45 the owner case (weekly used up, credits): hero says used up once, reset said once per row, dots under every segment',async({page})=>{
@@ -87,7 +87,7 @@ test('b8-owner-45 a banked reset expiring within 48 h is a notice (not amber), a
 test('b8-owner-45 usage: total, ≈cost slot, split bar and legend; Today says no statistics yet',async({page})=>{
  await open(page,fixture({week:50,five:90}));await shot(page,'s2-usage-en');
  await expect(page.locator('.stat-h')).toContainText('7d usage');await expect(page.locator('svg.u-bar rect').first()).toBeVisible();
- await page.locator('[data-range-key="today"]').click();// D667: the strip's keys are the one range
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();// D667: the strip's keys are the one range
  await expect(page.locator('.sp-stats')).toContainText('No usage statistics for today yet');await shot(page,'s7-today-en');
 });
 test('b8-owner-45 Chinese: labels and one reset phrase; the white mark; accent strip colour is the maker accent',async({page})=>{
