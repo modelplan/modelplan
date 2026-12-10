@@ -17,21 +17,21 @@ name: macOS release signing
 # live feeds, before uploading the archive, then the feeds, by hand (desktop/native/update/README.md). The package's
 # default update channel (ModelPlanUpdateChannel) is the channel input, and the feed job publishes only on it. Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 #
-# D617: with owner_test the build job packages the owner test flavour (--owner-test: cockpit open, unverified consent
-# identity, the same flavour as desktop.yml's owner test build) and the same sign job, environment and guards sign and
-# notarize it. Its archive ModelPlan-owner-test-arm64.zip goes only to a draft release visible to collaborators with
-# write access (never an Actions artifact, which public-repository readers can download); its receipt says
+# D617: with owner_test the same sign job, environment and guards sign and notarize the owner test package (cockpit
+# open, unverified consent identity, the same flavour as desktop.yml's owner test build). Its archive
+# ModelPlan-owner-test-arm64.zip is never an Actions artifact or a release of this public repository; its receipt says
 # ownerTestBuild: true and updateCandidate: false, so no feed or update host ever takes it.
 # D665 (R1393-6b): owner_test combines with updater, so the owner test app carries Sparkle, the fixed feed URL and key
 # (gear lamp, D625), but its receipt stays updateCandidate: false and the feed job never runs for it. No dependency install
 # or app build runs in a job with a secret (scripts/workflow-policy.mjs, D665).
-# Scope cut (ruling 1393b, SOL-1393-12/-13): the unsigned app can reach the sign job only as an Actions artifact, which any
-# signed-in reader of this public repository can download, and the build job runs dependency code that could tamper with
-# any sealing done in the same job. So an owner_test run builds, packages and checks the owner test app, then fails in the
-# build job before any upload: no artifact (plaintext or sealed), and the sign and feed jobs never start. Owner test
-# builds keep using desktop.yml's test-package path. handoff.py and the MACOS_OWNER_TEST_HANDOFF_* plumbing stay in the
-# tree, unused, for the follow-up that seals the app in a separate job that never runs dependency code; the owner test
-# steps of the sign job below are kept for that follow-up and are unreachable until then.
+# Owner test runs (sealed-owner-test, follow-up of rulings 1393b/1393c): the runnable owner test app (cockpit entry open)
+# never exists outside the sign job, so it is never an Actions artifact, which any signed-in reader of this public
+# repository can download. The build job packages only its parts (package-neutral.sh --owner-test-parts): an app whose
+# executable carries the cockpit pin but whose entry is closed, and the cockpit page built from public source, which
+# owner_test_parts.py check-parts proves before the upload; it holds nothing that is not public. The sign job, which runs
+# no dependency code, assembles the owner test app (owner_test_parts.py assemble), signs and notarizes it, and hands it
+# only to a draft release in the private repository named by the environment variable OWNER_TEST_RELEASE_REPO, with the
+# environment secret OWNER_TEST_RELEASE_TOKEN in that one step's env. No sealing key is needed.
 on:
   workflow_dispatch:
     inputs:
@@ -71,17 +71,11 @@ jobs:
     timeout-minutes: 30
     outputs:
       archive_sha256: ${{ steps.archive.outputs.sha256 }}
+      parts_sha256: ${{ steps.parts.outputs.sha256 }}
       build_number: ${{ steps.version.outputs.build }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
-      - name: Refuse an owner test run before any code runs (ruling 1393c)
-        # First step of the first job: no checkout, npm ci or build code has run, so a compromised dependency has no
-        # trigger (SOL-1393-14). Fails closed; sign and feed need build, so they never start.
-        if: ${{ inputs.owner_test }}
-        run: |
-          echo "::error::owner-test runs are disabled until the dependency-free sealing follow-up"
-          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -151,7 +145,8 @@ jobs:
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
-          # D665: the owner test package carries the updater too (gear lamp), but never enters a feed.
+          # D665: the owner test package carries the updater too (gear lamp), but never enters a feed. Its parts only
+          # (entry closed, page beside the app): the sign job assembles the owner test app.
           MODELPLAN_SPARKLE: ${{ inputs.updater && '1' || '0' }}
           MODELPLAN_UPDATE_CHANNEL: ${{ inputs.channel }}
           MODELPLAN_APP_VERSION: ${{ inputs.version }}
@@ -161,7 +156,7 @@ jobs:
           set -euo pipefail
           # No arrays: the hosted /bin/bash is 3.2, where an empty array under set -u aborts (macrevb-1594-1).
           if [ "$OWNER_TEST" = true ]; then
-            bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build" --owner-test
+            bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build" --owner-test-parts
           else
             bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
           fi
@@ -172,8 +167,8 @@ jobs:
           OWNER_TEST: ${{ inputs.owner_test }}
         run: |
           set -euo pipefail
-          # The owner test flavour carries the unverified consent identity (package-neutral.sh --owner-test, as in
-          # desktop.yml); the release package must carry the release identity.
+          # The owner test parts carry the unverified consent identity (package-neutral.sh --owner-test-parts, as
+          # desktop.yml's owner test build); the release package must carry the release identity.
           if [ "$OWNER_TEST" = true ]; then
             python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json
           else
@@ -184,20 +179,36 @@ jobs:
         run: go run ./internal/releaseguard/cmd --binary "$RUNNER_TEMP/release-build/ModelPlan.app/Contents/MacOS/ModelPlan"
       - name: Archive the unsigned app for the signing job
         id: archive
+        if: ${{ !inputs.owner_test }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/unsigned"
           ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/release-build/ModelPlan.app" "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip"
           echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned/ModelPlan-arm64-unsigned.zip" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-      - name: Stop an owner test run before any upload (ruling 1393b)
-        # Fail closed: every artifact of this public repository is readable by any signed-in reader, and there is no
-        # artifact-free way to hand the unsigned app to the sign job. The follow-up seals it in a job without dependency code.
+      - name: Check and archive the owner test parts (never a runnable owner test app)
+        id: parts
+        # D665: a closed app plus the page its executable is pinned to; the owner test app is assembled in the sign job.
         if: ${{ inputs.owner_test }}
         run: |
-          echo "::error::owner_test signing is off until the sealed handoff runs in a job without dependency code (ruling 1393b); the owner test app was built and checked, and nothing was uploaded. Use desktop.yml's owner test package meanwhile."
-          exit 1
+          set -euo pipefail
+          parts="$RUNNER_TEMP/owner-test-parts"
+          mkdir "$parts" "$RUNNER_TEMP/unsigned"
+          ditto "$RUNNER_TEMP/release-build/ModelPlan.app" "$parts/ModelPlan.app"
+          ditto "$RUNNER_TEMP/release-build/Cockpit" "$parts/Cockpit"
+          python3 desktop/native/tools/distribution/owner_test_parts.py check-parts --parts "$parts"
+          ditto -c -k --sequesterRsrc "$parts" "$RUNNER_TEMP/unsigned/ModelPlan-owner-test-parts.zip"
+          python3 desktop/native/tools/distribution/owner_test_parts.py check-archive --archive "$RUNNER_TEMP/unsigned/ModelPlan-owner-test-parts.zip"
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned/ModelPlan-owner-test-parts.zip" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # Release package only: it is published once signed. An owner test run stopped above (ruling 1393b).
+        # Owner test parts only (checked above): public like every artifact here, and not a runnable owner test app.
+        if: ${{ inputs.owner_test }}
+        with:
+          name: modelplan-macos-owner-test-parts
+          path: ${{ runner.temp }}/unsigned/ModelPlan-owner-test-parts.zip
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # Release package only: it is published once signed.
         if: ${{ !inputs.owner_test }}
         with:
           name: modelplan-macos-release-unsigned
@@ -209,8 +220,8 @@ jobs:
     needs: build
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
-      # D617: only to create the owner test draft release; nothing is pushed or published.
-      contents: write
+      # The owner test draft goes to the private repository with its own token; this job writes nothing here.
+      contents: read
     runs-on: macos-latest
     environment: macos-release
     timeout-minutes: 75
@@ -248,7 +259,13 @@ jobs:
         with:
           name: modelplan-macos-release-unsigned
           path: ${{ runner.temp }}/unsigned
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ inputs.owner_test }}
+        with:
+          name: modelplan-macos-owner-test-parts
+          path: ${{ runner.temp }}/unsigned
       - name: Check the unsigned archive is the build job's
+        if: ${{ !inputs.owner_test }}
         env:
           EXPECTED: ${{ needs.build.outputs.archive_sha256 }}
         run: |
@@ -258,6 +275,19 @@ jobs:
           python3 desktop/native/tools/distribution/release.py check-archive --archive "$archive"
           mkdir "$RUNNER_TEMP/release-app"
           ditto -x -k "$archive" "$RUNNER_TEMP/release-app"
+      - name: Assemble the owner test app from the build job's checked parts
+        # D665: the only place the runnable owner test app comes into being; no dependency code runs in this job.
+        if: ${{ inputs.owner_test }}
+        env:
+          EXPECTED: ${{ needs.build.outputs.parts_sha256 }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/unsigned/ModelPlan-owner-test-parts.zip"
+          [ "$(shasum -a 256 "$archive" | awk '{print $1}')" = "$EXPECTED" ] || { echo "::error::owner test parts changed between jobs"; exit 1; }
+          python3 desktop/native/tools/distribution/owner_test_parts.py check-archive --archive "$archive"
+          mkdir "$RUNNER_TEMP/owner-test-parts"
+          ditto -x -k "$archive" "$RUNNER_TEMP/owner-test-parts"
+          python3 desktop/native/tools/distribution/owner_test_parts.py assemble --parts "$RUNNER_TEMP/owner-test-parts" --output "$RUNNER_TEMP/release-app"
       - name: Import the Developer ID identity into a temporary keychain
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -296,20 +326,31 @@ jobs:
           path: ${{ runner.temp }}/signed-artifact/
           if-no-files-found: error
           retention-days: 14
-      - name: Deliver the owner test package as a draft release (owner and collaborators only)
-        # Unreachable until the sealed-handoff follow-up (ruling 1393b): an owner test run stops in the build job.
-        # macrevb-1594-2 / D617: a draft release is visible only to collaborators with write access, never to the public,
-        # and creates no tag. No signing key is in this step's environment, and developer_id.py hands none to children.
+      - name: Deliver the owner test package to the private draft release (owner only)
+        # Never an Actions artifact and never a release of this public repository: a draft in the private repository
+        # OWNER_TEST_RELEASE_REPO, written with OWNER_TEST_RELEASE_TOKEN (that repository's contents only). No signing key
+        # is in this step's environment.
         if: ${{ inputs.owner_test }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}
+          OWNER_TEST_RELEASE_REPO: ${{ vars.OWNER_TEST_RELEASE_REPO }}
         run: |
           set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::OWNER_TEST_RELEASE_TOKEN is not set in the macos-release environment"; exit 1; }
+          [[ "$OWNER_TEST_RELEASE_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] && [ "$OWNER_TEST_RELEASE_REPO" != "$GITHUB_REPOSITORY" ] \
+            || { echo "::error::OWNER_TEST_RELEASE_REPO must name the private owner test repository"; exit 1; }
+          [ "$(gh api "repos/$OWNER_TEST_RELEASE_REPO" -q .private)" = true ] || { echo "::error::the owner test release repository must be private"; exit 1; }
           cd "$RUNNER_TEMP/signed-artifact"
           gh release create "owner-test-$GITHUB_RUN_ID" ModelPlan-owner-test-arm64.zip build-receipt.json SHA256SUMS \
-            -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            -R "$OWNER_TEST_RELEASE_REPO" --draft \
             --title "ModelPlan owner test build (signed, run $GITHUB_RUN_ID)" \
-            --notes "Owner test package (D617, D665): cockpit open, Developer ID signed and notarized; with the updater it reads its channel's feed but is never in one. Draft only; never publish."
+            --notes "Owner test package (D617, D665) from modelplan/modelplan $GITHUB_SHA, run $GITHUB_RUN_ID: cockpit open, Developer ID signed and notarized; with the updater it reads its channel's feed but is never in one. Draft only; never publish."
+          {
+            echo "### Owner test package: private draft owner-test-$GITHUB_RUN_ID"
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Delete the temporary keychain
         if: always()
         run: python3 desktop/native/tools/distribution/developer_id.py cleanup
