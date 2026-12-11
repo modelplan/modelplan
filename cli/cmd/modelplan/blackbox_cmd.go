@@ -14,7 +14,8 @@ import (
 const blackboxAbout = `The reader black box records, on this Mac only, one line per quota read of ZCode / Z.ai and Codex:
 route, trigger, HTTP status or skip reason, duration, window count, what happened to the last good
 reading and what the card showed. When a read looks wrong it also keeps the SHAPE of the answer: key
-names, value types, empty lists and reset-time offsets. Never a value, a key, a token, an email, an
+names, value types, empty lists and reset-time offsets. Daily health records types and whether a
+percentage exceeds the valid range. Never a value, a key, a token, an email, an
 account or plan id, or any text. Kept 7 days, at most 5 MB. Nothing leaves this Mac unless you run
 "modelplan diagnostics blackbox preview", read it, and export that preview with
 "modelplan diagnostics --share --blackbox <preview id>".

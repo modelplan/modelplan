@@ -87,10 +87,12 @@ func code(v string) string {
 
 // Response is one answer seen during a round.
 type Response struct {
-	Label  string          `json:"label"`
-	Status int             `json:"status"` // HTTP status; 0 for a runtime (RPC) answer
-	Bytes  int             `json:"bytes"`
-	Shape  json.RawMessage `json:"shape,omitempty"` // only on an anomaly line
+	FieldTypes map[string]uint8 `json:"fieldTypes,omitempty"`
+	OutOfRange bool             `json:"outOfRange,omitempty"`
+	Label      string           `json:"label"`
+	Status     int              `json:"status"` // HTTP status; 0 for a runtime (RPC) answer
+	Bytes      int              `json:"bytes"`
+	Shape      json.RawMessage  `json:"shape,omitempty"` // only on an anomaly line
 }
 
 // Record is one line of the black box.
@@ -206,7 +208,8 @@ func (r *Round) Response(label string, status int, contentType string, body []by
 	if r == nil {
 		return
 	}
-	shape := Shape(label, contentType, body, now())
+	var signals healthSignals
+	shape := responseShape(label, contentType, body, now(), &signals)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.rec.Responses) >= 4 {
@@ -215,7 +218,7 @@ func (r *Round) Response(label string, status int, contentType string, body []by
 	if status != 0 {
 		r.rec.HTTP = append(r.rec.HTTP, status)
 	}
-	r.rec.Responses = append(r.rec.Responses, Response{Label: label, Status: status, Bytes: len(body)})
+	r.rec.Responses = append(r.rec.Responses, Response{Label: label, Status: status, Bytes: len(body), FieldTypes: signals.Types, OutOfRange: signals.OutOfRange})
 	r.shapes = append(r.shapes, shape)
 }
 
@@ -339,8 +342,8 @@ func (r *Round) Finish() {
 	rec := r.rec
 	rec.Responses = append([]Response(nil), r.rec.Responses...)
 	shapes := append([]json.RawMessage(nil), r.shapes...)
-	r.mu.Unlock()
 	parse := r.parse
+	r.mu.Unlock()
 	if Session(r.cache) != r.session {
 		return // turned off (and maybe on again) while the round ran: it belongs to a deleted session
 	}
@@ -414,6 +417,17 @@ func sanitize(rec Record) Record {
 	out := rec.Responses[:0:0]
 	for _, resp := range rec.Responses {
 		resp.Label = word(resp.Label, labels)
+		p, known := profiles[resp.Label]
+		resp.OutOfRange = known && resp.OutOfRange
+		if len(resp.FieldTypes) != 0 {
+			fields := make(map[string]uint8)
+			for k, mask := range resp.FieldTypes {
+				if hasKey(p, k) && mask != 0 && mask&^allFieldTypes == 0 {
+					fields[k] = mask
+				}
+			}
+			resp.FieldTypes = fields
+		}
 		if resp.Shape != nil {
 			// Canonical re-encoding: a duplicate member or a non-canonical spelling never survives (D692-2).
 			if c, ok := canonicalShape(resp.Shape); ok && ShapeSafe(c) && ValidShape(resp.Label, c) {
