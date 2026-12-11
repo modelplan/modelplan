@@ -2229,6 +2229,7 @@ public struct WireCockpitCost: Codable, Sendable {
     public let `basis`: String
     public let `currency`: String
     public let `pricesAsOf`: String?
+    public let `publicationStale`: Bool?
     public let `daily`: [WireCockpitCostBucket]
     public let `hourly`: [WireCockpitCostBucket]
     public let `models`: WireCockpitCostModels
@@ -2236,14 +2237,16 @@ public struct WireCockpitCost: Codable, Sendable {
         case `basis`
         case `currency`
         case `pricesAsOf`
+        case `publicationStale`
         case `daily`
         case `hourly`
         case `models`
     }
-    public init(`basis`: String, `currency`: String, `pricesAsOf`: String? = nil, `daily`: [WireCockpitCostBucket], `hourly`: [WireCockpitCostBucket], `models`: WireCockpitCostModels) throws {
+    public init(`basis`: String, `currency`: String, `pricesAsOf`: String? = nil, `publicationStale`: Bool? = nil, `daily`: [WireCockpitCostBucket], `hourly`: [WireCockpitCostBucket], `models`: WireCockpitCostModels) throws {
         self.`basis` = `basis`
         self.`currency` = `currency`
         self.`pricesAsOf` = `pricesAsOf`
+        self.`publicationStale` = `publicationStale`
         self.`daily` = `daily`
         self.`hourly` = `hourly`
         self.`models` = `models`
@@ -2254,6 +2257,8 @@ public struct WireCockpitCost: Codable, Sendable {
         self.`basis` = try c.decode(String.self, forKey: .`basis`)
         self.`currency` = try c.decode(String.self, forKey: .`currency`)
         self.`pricesAsOf` = try c.decodeIfPresent(String.self, forKey: .`pricesAsOf`)
+        if c.contains(.`publicationStale`), try c.decodeNil(forKey: .`publicationStale`) { throw WireDecodeError.invalidIdentity }
+        self.`publicationStale` = try c.decodeIfPresent(Bool.self, forKey: .`publicationStale`)
         self.`daily` = try c.decode([WireCockpitCostBucket].self, forKey: .`daily`)
         self.`hourly` = try c.decode([WireCockpitCostBucket].self, forKey: .`hourly`)
         self.`models` = try c.decode(WireCockpitCostModels.self, forKey: .`models`)
@@ -2265,6 +2270,7 @@ public struct WireCockpitCost: Codable, Sendable {
         try c.encode(`basis`, forKey: .`basis`)
         try c.encode(`currency`, forKey: .`currency`)
         try c.encode(`pricesAsOf`, forKey: .`pricesAsOf`)
+        try c.encodeIfPresent(`publicationStale`, forKey: .`publicationStale`)
         try c.encode(`daily`, forKey: .`daily`)
         try c.encode(`hourly`, forKey: .`hourly`)
         try c.encode(`models`, forKey: .`models`)
