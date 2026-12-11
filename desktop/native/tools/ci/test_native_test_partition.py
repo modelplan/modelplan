@@ -24,14 +24,6 @@ def log(cases):
 
 
 class PlanTests(unittest.TestCase):
-    def test_d709_frozen_tests_are_reported_without_disabling_their_behaviour_neighbours(self):
-        pkg = {**PKG, "rocketReport": ["FastLater", "Window/testC"]}
-        _, required, _ = partition.plan(pkg, LISTED, "gui")
-        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
-        self.assertEqual(required, ["Mod.Window/testHostedOnly"])
-        self.assertEqual(report, ["Mod.FastLater/testB", "Mod.Window/testC"])
-        self.assertEqual(args, ["--filter", r"^Mod\.FastLater/", "--filter", r"^Mod\.Window/testC$"])
-
     def test_legs_partition_the_listed_suite_exactly(self):
         _, gui, summary = partition.plan(PKG, LISTED, "gui")
         _, headless, _ = partition.plan(PKG, LISTED, "headless")

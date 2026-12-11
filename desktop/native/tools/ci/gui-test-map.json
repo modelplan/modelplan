@@ -31,6 +31,7 @@
           "DockPulseDragLogicTests",
           "DockPulseDragPersistenceTests",
           "DockRingReadoutFadeTests",
+          "DockWorkingHostInjectionTests",
           "G1WidgetSettingsJourneys",
           "HostVerifiedWindowAdapterTests",
           "MENU04MenuBarDisplayTests",
@@ -41,7 +42,8 @@
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
           "V13MarkProvenanceTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
@@ -52,7 +54,8 @@
       ],
       "classes": {
         "app-integration": [
-          "V13MarkProvenanceTests"
+          "V13MarkProvenanceTests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
@@ -80,6 +83,7 @@
           "DockCardCockpitEntryTests",
           "DockContentProviderTests",
           "DockExtraWindowLabelTests",
+          "G3CardMarkAndGapTests",
           "HostVerifiedWindowAdapterTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
@@ -109,11 +113,13 @@
           "DockPulseDragLogicTests",
           "DockPulseDragPersistenceTests",
           "DockPulsePlacementNormalEntryTests",
+          "DockWorkingHostInjectionTests",
           "EngineLifecycleNormalEntryTests",
           "G1CardThemeAndGlowTests",
           "G1WidgetSettingsJourneys",
           "G1WidgetSettingsJourneysB",
           "G3161ResourceRingRefreshTests",
+          "G3CardMarkAndGapTests",
           "HostCardPlacementTests",
           "HostDeadlineDriverTests",
           "P1ExactPlacementTests",
@@ -123,7 +129,8 @@
           "RingCardTimingTests",
           "V05CardJourneyTests",
           "V13MarkProvenanceTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
@@ -134,6 +141,7 @@
       ],
       "classes": {
         "app-integration": [
+          "DockWorkingHostInjectionTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
@@ -142,7 +150,8 @@
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "ShowQuotaWidgetRequestTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
@@ -264,6 +273,7 @@
           "G3161ResourceRingRefreshTests",
           "G345FirstRunChooserJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
+          "G3CardMarkAndGapTests",
           "G3FirstRunSubscriptionsLayoutTests",
           "G3SettingsRowMeasurementTests",
           "G3_126StatusStabilityTests",
@@ -334,6 +344,7 @@
           "DockCarryKeepsWidgetTests",
           "DockContentProviderTests",
           "G1CardThemeAndGlowTests",
+          "G3CardMarkAndGapTests",
           "H33DockPresenterTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
@@ -396,6 +407,7 @@
           "DockCarryKeepsWidgetTests",
           "DockContentProviderTests",
           "G1CardThemeAndGlowTests",
+          "G3CardMarkAndGapTests",
           "H33DockPresenterTests",
           "HeldDockDropTests",
           "PluginRingCloseMenuTests",
@@ -421,10 +433,12 @@
           "CommunityPlacementSaveTests",
           "DockBehaviourTests",
           "DockContentProviderTests",
+          "DockWorkingHostInjectionTests",
           "H33DockPresenterTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
-          "ProductionDockFactoryTests"
+          "ProductionDockFactoryTests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
@@ -442,6 +456,7 @@
           "DockPulsePlacementNormalEntryTests",
           "EngineLifecycleNormalEntryTests",
           "EngineRowsEntryTests",
+          "G3CardMarkAndGapTests",
           "P1ExactPlacementTests",
           "WP15WidgetRingCardGUITests",
           "WP17LaunchOpenTests"
