@@ -188,6 +188,7 @@
   "basis": "api-list-price",
   "currency": "USD",
   "pricesAsOf": "2026-11-19",
+  "publicationStale": true,
   "daily": [
    {
     "at": "2026-11-03",
