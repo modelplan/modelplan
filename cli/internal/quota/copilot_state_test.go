@@ -211,19 +211,24 @@ func TestD726_D721_CopilotNativeFailureReplay(t *testing.T) {
 					t.Fatalf("transient quota failure should offer retry with the old reading: %+v", card.row)
 				}
 			}
-			// Both caches retain original-age historical numbers, while the dispatched
-			// native entry's current status is an error. The rich cache projection makes
-			// that separation explicit for the future CLIJIT status consumer.
+			// A confirmed logout erases the prior reading. Other classified
+			// failures preserve historical values at their original age.
 			snap := loadNative(p.Cache)
-			if len(snap.Providers) != 1 || snap.Providers[0].Status != "error" || !snap.Providers[0].ObservedAt.Equal(now) || len(snap.Providers[0].Windows) != 2 {
-				t.Fatal(snap)
-			}
 			result := ReadCopilotCache(ctx, p.Cache, at)
-			if result.Availability != tc.state || result.Freshness != "stale" || result.Reading == nil || !result.ObservedAt.Equal(now) || len(result.Reading.Windows) != 2 {
-				t.Fatal(result)
+			good := loadCopilotState(p.Cache).Good
+			if len(snap.Providers) != 1 || snap.Providers[0].Status != "error" || result.Availability != tc.state {
+				t.Fatalf("failure classification lost: %+v, %+v", snap, result)
 			}
-			if good := loadCopilotState(p.Cache).Good; good == nil || good.Status != "ok" || !good.ObservedAt.Equal(now) {
-				t.Fatal(good)
+			if tc.code == "not_signed_in" {
+				if len(snap.Providers[0].Windows) != 0 || result.Reading != nil || good != nil {
+					t.Fatalf("prior quota survived logout: %+v, %+v", snap, result)
+				}
+			} else {
+				if !snap.Providers[0].ObservedAt.Equal(now) || len(snap.Providers[0].Windows) != 2 ||
+					result.Freshness != "stale" || result.Reading == nil || !result.ObservedAt.Equal(now) || len(result.Reading.Windows) != 2 ||
+					good == nil || good.Status != "ok" || !good.ObservedAt.Equal(now) {
+					t.Fatalf("failure changed the historical reading: %+v, %+v", snap, result)
+				}
 			}
 			calls, _ := os.ReadFile(log)
 			wantCalls := 1
