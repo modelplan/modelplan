@@ -268,6 +268,76 @@ test.describe('Local time outside UTC', () => {
     await page.getByRole('button', { name: 'Usage', exact: true }).click();
     await expect(chart.locator('h2')).toContainText('7K');
   });
+
+  test('TE-04: scoped 7- and 30-day model breakdown stays available across local midnight', async ({ page }) => {
+    const data = usageSample();
+    const beforeMidnight = new Date('2026-11-05T07:59:00Z');
+    const midnight = new Date('2026-11-05T08:00:00Z');
+    const cost = data.history.cost;
+    cost.daily = [bucket('2026-11-03', 'codex', 400), bucket('2026-11-04', 'codex', 600)];
+    cost.hourly = [bucket('2026-11-05T07:00:00Z', 'codex', 600)];
+    const alpha = { model: 'model-a', source: 'codex', pricedTokens: 600, unpricedTokens: 0, estimatedUsd: 0.6 };
+    const bravo = { model: 'model-b', source: 'codex', pricedTokens: 0, unpricedTokens: 400, estimatedUsd: null };
+    cost.models = { today: [alpha], recent7d: [alpha, bravo], recent30d: [alpha, bravo] };
+    const receive = await openUsage(page, data, beforeMidnight);
+    await page.getByRole('button', { name: 'Usage', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '1 · Codex' }).press('Enter');
+    const rows = page.locator('[data-role=te-usage-rows]');
+    const chart = page.locator('[data-role=te-usage-chart]');
+    await expect(rows).toContainText('Share 100%');
+    await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
+    expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
+
+    for (const range of ['7 days', '30 days']) {
+      await page.getByRole('button', { name: range, exact: true }).press('Enter');
+      await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
+      await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 40%');
+      await expect(chart.locator('h2')).toContainText('1K tokens');
+      await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+    }
+
+    await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');
+    await expect(rows.getByRole('row')).toHaveCount(0);
+    await expect(rows.getByText(/Share \d+%/)).toHaveCount(0);
+    await expect(chart.getByText('No recorded usage')).toBeVisible();
+
+    cost.daily.push(bucket('2026-11-05', 'codex', 200));
+    cost.hourly.push(bucket('2026-11-05T08:00:00Z', 'codex', 200));
+    cost.models.today = [{ ...alpha, pricedTokens: 200 }];
+    cost.models.recent7d = cost.models.recent30d = [{ ...alpha, pricedTokens: 800 }, bravo];
+    await page.clock.setFixedTime(midnight);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 100%');
+    await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 67%');
+    await expect(chart.getByText(/As of Nov 4, 2026/)).toHaveCount(0);
+  });
+
+  test('TE-04: retained model shares use the dated total when the oldest day would roll off', async ({ page }) => {
+    const data = usageSample();
+    const beforeMidnight = new Date('2026-11-05T07:59:00Z');
+    const midnight = new Date('2026-11-05T08:00:00Z');
+    const cost = data.history.cost;
+    cost.daily = [bucket('2026-10-29', 'codex', 1_000_000), bucket('2026-11-04', 'codex', 1_000_000)];
+    cost.models.recent7d = [
+      { model: 'model-a', source: 'codex', pricedTokens: 600_000, unpricedTokens: 0, estimatedUsd: 0.6 },
+      { model: 'model-b', source: 'codex', pricedTokens: 1_400_000, unpricedTokens: 0, estimatedUsd: 1.4 },
+    ];
+    const receive = await openUsage(page, data, beforeMidnight);
+    await page.getByRole('button', { name: 'Usage', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '1 · Codex' }).press('Enter');
+    await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
+    const rows = page.locator('[data-role=te-usage-rows]');
+    const chart = page.locator('[data-role=te-usage-chart]');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 30%');
+    expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 30%');
+    await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 70%');
+    await expect(chart.locator('h2')).toContainText('2M tokens · ≈$2 est.');
+    await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
+  });
+
 });
 
 test('MP1705-4 and D712: confirmed peaks follow All Usage or the selected subscription', async ({ page }) => {
