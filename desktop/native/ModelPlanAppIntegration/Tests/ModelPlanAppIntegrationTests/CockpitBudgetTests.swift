@@ -164,10 +164,22 @@ extension CommunityCockpitEntryTests {
                 let rendered = try await Self.waitForTEQuota(in: page, until: deadline)
                 let web = try XCTUnwrap(rendered, "cycle \(cycle): the TE Deck draws a real quota reading")
                 // D85: the real engine's verified active turn must keep the effect running for the CPU sample.
+                // Hosted macOS can force Reduce Motion. Exercise the shipped lamp keyframes in this web view only,
+                // with the same duration and easing as the product. Leave system settings and the rest of the page alone.
+                _ = try await web.evaluateJavaScript("""
+                  (() => {
+                    const deck = document.querySelector('#cockpit.te-deck');
+                    if (deck?.dataset.reduceMotion !== 'true' && !matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+                    const workload = new CSSStyleSheet();
+                    workload.replaceSync('#cockpit.te-deck[data-active=true] .te-sub[data-running=true] .te-running-lamp { animation: te-breathe 2.8s ease-in-out infinite }');
+                    document.adoptedStyleSheets = [...document.adoptedStyleSheets, workload];
+                    return true;
+                  })()
+                  """)
                 let script = """
                   (() => {
                     const lamp = document.querySelector('#cockpit.te-deck .te-sub[data-running=true] .te-running-lamp');
-                    return lamp !== null && getComputedStyle(lamp).animationName === 'te-breathe';
+                    return lamp?.getAnimations().some(animation => animation.animationName === 'te-breathe' && animation.playState === 'running') ?? false;
                   })()
                   """
                 let lampDeadline = ContinuousClock.now + .seconds(10)
