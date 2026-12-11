@@ -43,7 +43,7 @@ func (p *publicationPricer) id(source, model string) string {
 func (p *publicationPricer) price(source, model string) (string, *digest.Price) {
 	id := p.id(source, model)
 	m := p.pub.Model(id)
-	if id == "unknown" || m == nil || source == "zcode" && (m.DeveloperID == "zhipuai" || len(m.PricesByProvider) != 0) {
+	if id == "unknown" || m == nil || len(m.PricesByProvider) != 0 || source == "zcode" && m.DeveloperID == "zhipuai" {
 		return id, nil
 	}
 	return id, m.Price
