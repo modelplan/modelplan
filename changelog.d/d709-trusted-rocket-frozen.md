@@ -1,0 +1,1 @@
+The Mac gates read the list of Rocket-only tests (`rocket-frozen.json`) from main instead of from the pull request under test, so a pull request can no longer exempt its own tests. Rocket-only tests (now including `G3CardMarkAndGapTests`) leave the required legs and run in a separate report-only workflow.

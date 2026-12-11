@@ -59,7 +59,12 @@ test("every pull_request or merge_group workflow is classed once; unknown runs f
 test("every queue workflow is required by exactly one check, and only gate machinery is ignored", () => {
   const both = [...requiredQueue("linux"), ...requiredQueue("mac")].sort();
   assert.deepEqual(both, [...R.QUEUE_WORKFLOWS].sort());
-  assert.deepEqual(Object.keys(TABLE.ignore).sort(), [SELF_WORKFLOW, ...R.SELF_WORKFLOWS].sort());
+  // The gate's own machinery, plus one named exception: the D709 report-only Rocket run.
+  const REPORT_ONLY = ".github/workflows/rocket-widget-report.yml";
+  assert.deepEqual(Object.keys(TABLE.ignore).sort(), [SELF_WORKFLOW, ...R.SELF_WORKFLOWS, REPORT_ONLY].sort());
+  assert.match(TABLE.ignore[REPORT_ONLY], /D709/);
+  assert.equal(classOf(REPORT_ONLY), null);
+  assert.ok(!R.QUEUE_WORKFLOWS.includes(REPORT_ONLY));
   assert.deepEqual(Object.values(CHECKS).sort(), ["linux", "mac"]);
 });
 
@@ -235,6 +240,31 @@ test("a PR GUI dispatch run at the head is not judged as the PR's desktop run (a
   const gui = prun(R.DESKTOP_WORKFLOW, "failure", { event: "workflow_dispatch", display_title: "desktop PR GUI #7 @ " + H, pull_requests: [] });
   const runs = [prun(R.ANCHOR_WORKFLOW), prun(R.DESKTOP_WORKFLOW), gui];
   assert.equal(judgePr({ cls: "mac", pr, runs, files: docs }).state, SUCCESS);
+});
+
+test("D709-3: a queued, failed or cancelled Rocket report changes neither linux-ok nor mac-ok", () => {
+  const report = ".github/workflows/rocket-widget-report.yml";
+  const native = [{ filename: "desktop/native/App/A.swift" }];
+  const green = [...producers().map((p) => prun(p)), prun(R.ANCHOR_WORKFLOW), prun(R.DESKTOP_WORKFLOW)];
+  const statuses = [{ context: "mac-compile", state: "success" }];
+  const verdicts = (runs) => ({
+    linux: judgePr({ cls: "linux", pr, runs, files: native, jobsByRun: jobsFor(runs) }),
+    mac: judgePr({ cls: "mac", pr, runs, files: native, statuses }),
+  });
+  const base = verdicts(green);
+  assert.equal(base.linux.state, SUCCESS);
+  assert.equal(base.mac.state, SUCCESS);
+  for (const odd of [{ status: "queued", conclusion: null }, { conclusion: "failure" }, { conclusion: "cancelled" }, { conclusion: "timed_out" }, { conclusion: "skipped" }]) {
+    const withReport = verdicts([...green, prun(report, odd.conclusion, odd.status ? { status: odd.status } : {})]);
+    assert.deepEqual(withReport, base, JSON.stringify(odd));
+  }
+  // The same in a merge group: the report is never a required queue workflow and never read.
+  const runs = queue();
+  const baseQueue = [commit("linux", runs), commit("mac", runs, { desktopJobs: notNeeded(), desktopRunId: desktopRun(runs).id })];
+  for (const conclusion of ["failure", "cancelled"]) {
+    const extra = [...runs, qrun(report, { conclusion })];
+    assert.deepEqual([commit("linux", extra), commit("mac", extra, { desktopJobs: notNeeded(), desktopRunId: desktopRun(runs).id })], baseQueue, conclusion);
+  }
 });
 
 // ---- verdict records and the shadow comparison ----
