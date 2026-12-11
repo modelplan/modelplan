@@ -1,0 +1,1 @@
+Draw the TE Glance (352 × 396) with the same page as the Deck: mark, wordmark, Alerts, Expand / To Deck, one tightest window per subscription and keys 1–4; its Expand key, Command-Return, Command-W and the last Esc ask the host through fixed actions.

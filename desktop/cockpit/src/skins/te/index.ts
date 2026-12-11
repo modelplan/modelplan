@@ -7,7 +7,7 @@ import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } fr
 import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
-import { teGeometry } from './geometry.js';
+import { teGeometry, teGlanceGeometry } from './geometry.js';
 import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
@@ -21,7 +21,9 @@ const brandMarks: Readonly<Record<string, string>> = {
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
-  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', 'M5.5 2.5h3v9h-3z'];
+  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', 'M5.5 2.5h3v9h-3z',
+  // 7: 到操控台 (a window with its title bar), 8: 展开 (a window with a small one inside); prototype IC_* (D22).
+  'M1.5 2.5h11v9h-11zM1.5 5h11', 'M1.5 2.5h11v9h-11zM3.5 4.5h4v3h-4z'];
 const icon = (index: number) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
   <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/></svg>`;
 const brand = (id: string, name: string) => {
@@ -30,7 +32,12 @@ const brand = (id: string, name: string) => {
     `<span class="te-vendor" aria-hidden="true">${html(name.slice(0, 2))}</span>`;
 };
 
-function paint(root: HTMLElement, actions: CockpitActions) {
+/** `glance`: spec 1.3, the 352 × 396 Glance (速览): mark, wordmark, 提醒, 展开 / 到操控台, the screen and keys 1–4. */
+export type TEForm = 'deck' | 'glance';
+
+function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck') {
+  const glance = form === 'glance';
+  let offersDeck = false;
   const abort = new AbortController();
   let appearance: Appearance;
   let showUsed = false;
@@ -61,6 +68,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   }).join('');
   root.className = 'te-deck private-content';
   root.dataset.role = 'te-deck';
+  root.dataset.form = form;
   root.style.transformOrigin = '50% 0';
   root.innerHTML = `<i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
@@ -73,7 +81,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     <div class="te-models">${Array.from({length: 4}, (_, index) => button('te-model-key', 'model' + index)).join('')}</div>
     <output class="te-dot" data-grid data-role="te-dot"></output>
     <svg class="te-dial-scale" width="112" height="112" aria-hidden="true">${dialLabels}</svg>
-    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>`;
+    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>
+    ${glance ? button('te-expand', 'expand') : ''}`;
   const get = <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!;
   const buttons = (role: string) => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)];
   const screen = get('te-screen');
@@ -112,6 +121,15 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       ${window.runOut && !tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${label || description ? `<small>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+  }
+
+  /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
+  function shortWindow(window: QuotaWindow): string {
+    const seconds = window.wire.durationSeconds;
+    if (!seconds) return local(window.wire.label);
+    const hours = Math.round(seconds / 3600), days = Math.round(seconds / 86_400);
+    if (hours < 48) return appearance.locale === 'zh-CN' ? hours + '时' : hours + 'h';
+    return appearance.locale === 'zh-CN' ? (days === 7 ? '周' : days + '天') : days + 'd';
   }
 
   function windowRow(window: QuotaWindow, row: QuotaRow, now: number): string {
@@ -253,7 +271,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
     return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
-      (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
+      (model && !glance ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }
 
   function refresh() {
@@ -292,6 +310,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     pageKey.disabled = maxPage === 0;
     pageKey.innerHTML = icon(5) + text('next');
     get('te-alert').innerHTML = icon(6) + text('alerts');
+    if (glance) {
+      const expand = get('te-expand');
+      expand.innerHTML = icon(offersDeck ? 7 : 8) + text(offersDeck ? 'toDeck' : 'expand');
+      expand.setAttribute('aria-label', offersDeck ? text('toDeck') + ' (⌘↩)' : text('expandLabel'));
+    }
     get('te-alert').setAttribute('aria-pressed', String(alerts));
     buttons('te-range-key').forEach((button, index) => {
       const value = COCKPIT_RANGES[index];
@@ -349,6 +372,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
       const fields = slots(row.windows);
       const tightest = limiting(fields.filter((window): window is QuotaWindow => !!window));
+      // A full window is never the limiting one; the row then shows its first window (Full) like the Deck's columns.
+      const shown = tightest ?? fields.find((window): window is QuotaWindow => !!window);
+      if (glance && !row.consent) {
+        // Spec 1.3 / prototype compactSVG: one line per subscription, its tightest window only.
+        return `<div role="row" class="${readingClass} te-glance-row">${summary}
+          <small class="te-window-name">${shown ? html(shortWindow(shown)) : ''}</small>
+          ${value(shown, row, now, false, true)}</div>`;
+      }
       return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${text('consentHint')}</button>` :
@@ -369,7 +400,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
     const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
       `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
-      ${!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : ''}
+      ${!selected && !firstRun && !focusedTool && !glance ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : ''}
       ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
     if (top.dataset.html !== topHTML) {
       top.innerHTML = topHTML;
@@ -475,6 +506,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       moveForm(false);
       return;
     }
+    if (action === 'expand') { actions.action('glanceToDeck'); return; }
     else if (action === 'all' || action === 'next') {
       resetTape();
       scope = 'all'; actions.action('scopeSelect', 'all'); preview = null; more = false; alerts = false; modelID = '';
@@ -531,21 +563,23 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   root.addEventListener('keydown', event => {
     if (!active || !event.isTrusted || event.ctrlKey || event.key === 'Tab') return;
     if (event.metaKey) {
+      if (glance && event.key === 'Enter') { event.preventDefault(); act('expand'); return; }
+      if (glance && event.key.toLowerCase() === 'w') { event.preventDefault(); actions.action('glanceDismiss'); return; }
       if (event.key.toLowerCase() === 'w') { event.preventDefault(); act('close'); }
       else if (/^[1-4]$/.test(event.key)) event.preventDefault();
       return;
     }
     const key = event.key.toLowerCase();
     if (key === 'enter' && event.repeat) { event.preventDefault(); return; }
-    const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3',
-      t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
+    const actionsByKey: Record<string, string> = glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
+      { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
       if (preview) preview = null;
       else if (alerts) alerts = false;
       else if (tapeOffset || tapeHover !== null) resetTape();
       else if (scope.startsWith('consent:')) { act('all'); event.preventDefault(); return; }
       else if (more) more = false;
-      else return;
+      else { if (glance) { actions.action('glanceEscape'); event.preventDefault(); } return; }
       refresh();
     } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
       if (preview) act('dial');
@@ -723,10 +757,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const changed = active !== value;
       active = value; root.inert = !value; root.dataset.active = String(value);
       if (!changed) return;
-      if (value) moveForm(true);
+      // The Glance window grows and shrinks natively (#1704); only the Deck page plays its own open.
+      if (value && !glance) moveForm(true);
       else { formMotion?.cancel(); resetTape(); refresh(); }
     },
     nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
+    glance(value: boolean) { if (glance && offersDeck !== value) { offersDeck = value; refresh(); } },
     tick(now) { if (model) { model = { ...model, now }; refresh(); } },
     detected(tools) {
       const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
@@ -743,12 +779,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
 }
 
-export function createTESkin(): CockpitSkin {
+export function createTESkin(form: TEForm = 'deck'): CockpitSkin {
   let mounted: ReturnType<typeof paint> | undefined;
   return {
-    mount(root, actions) { mounted = paint(root, actions); return mounted; },
+    mount(root, actions) { mounted = paint(root, actions, form); return mounted; },
     render(model) { mounted?.render(model); },
-    geometry: () => teGeometry,
+    geometry: () => form === 'glance' ? teGlanceGeometry : teGeometry,
     tourTargets: {},
     visualScenes: ['te-deck-silver', 'te-deck-black'],
   };

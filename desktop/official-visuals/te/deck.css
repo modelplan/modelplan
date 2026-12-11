@@ -213,3 +213,27 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-dial i { position:absolute; top:12px; left:35px; width:2px; height:12px; background:var(--te-ink); border-radius:1px;
   transform-origin:1px 24px; transform:rotate(var(--te-detent, -100deg)); transition:transform 140ms cubic-bezier(.3,1.35,.5,1) }
 .te-deck[data-reduce-motion=true] .te-dial i { transition:none }
+
+/* Spec 1.3 (速览 352 × 396, corner 12): the Glance form of the same page (D695, coordinator decision: web renderer). */
+#cockpit.te-deck[data-form=glance] { width:352px; height:396px; border-radius:12px }
+.te-deck[data-form=glance] .te-range, .te-deck[data-form=glance] [data-role=te-close], .te-deck[data-form=glance] [data-role=te-all],
+.te-deck[data-form=glance] [data-role=te-next], .te-deck[data-form=glance] .te-pages, .te-deck[data-form=glance] .te-models,
+.te-deck[data-form=glance] .te-dot, .te-deck[data-form=glance] .te-dial-scale, .te-deck[data-form=glance] .te-dial { display:none }
+.te-deck[data-form=glance] .te-brand { left:12px; top:12px; width:24px; height:24px }
+.te-deck[data-form=glance] .te-wordmark { left:44px; top:12px }
+.te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }
+.te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:5px;
+  padding:0; white-space:nowrap }
+.te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:296px }
+.te-deck[data-form=glance] .te-top { height:224px }
+.te-deck[data-form=glance] .te-screen-title { height:32px }
+.te-deck[data-form=glance] .te-screen-title::before { top:6px }
+.te-deck[data-form=glance] .te-lower { height:64px; padding-top:4px }
+.te-deck[data-form=glance] .te-sub { top:348px; height:36px }
+.te-deck[data-form=glance] .te-sub[data-act="0"] { left:12px }
+.te-deck[data-form=glance] .te-sub[data-act="1"] { left:96px }
+.te-deck[data-form=glance] .te-sub[data-act="2"] { left:180px }
+.te-deck[data-form=glance] .te-sub[data-act="3"] { left:264px }
+.te-deck[data-form=glance] .te-glance-row { grid-template-columns:116px 30px minmax(0,1fr) }
+.te-deck[data-form=glance] .te-glance-row .te-window-name { color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=glance] .te-glance-row .te-value { grid-column:auto }
