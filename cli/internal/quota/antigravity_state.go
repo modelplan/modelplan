@@ -302,9 +302,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	}
 	if e.Status == "ok" {
-		if s.Good != nil && s.GoodGeneration == access.LoginGeneration && typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) {
-			e = decideNativeWindows(*s.Good, e, now, displayBoundary{})
-		}
+		// The runtime does not verify account continuity across successful replies.
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration

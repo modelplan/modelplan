@@ -488,10 +488,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
 		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
-		e.Account.Windows, e.Account.ObservedAt = reading.windows, reading.lastGoodAt
-		if len(attempt.windows) == 0 && len(reading.windows) > 0 {
-			e.Status = "empty"
-			e.Admission = previous.Admission
+		e.Account.Windows = reading.windows
+		if !reading.lastGoodAt.IsZero() {
+			e.Account.ObservedAt = reading.lastGoodAt
 		}
 	}
 	if e.Status == "ok" && e.Account != nil {
@@ -713,7 +712,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 					f.ObservedAt = readerTime(a.ObservedAt)
 					if !a.ObservedAt.IsZero() && !a.ObservedAt.After(in.Now) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
-						f.WithinFreshness = in.Now.Before(*f.FreshUntil)
+						f.WithinFreshness = in.Now.Before(*f.FreshUntil) && !managedReadingRetained(e)
 					}
 					in.Accounts = append(in.Accounts, managedRowsAccount(provider, joinKey, a, p.Cache, in.Now, in.IdentityOff))
 				}
@@ -861,6 +860,15 @@ func sameReaderValues(a, b *Account) bool {
 	return string(xb) == string(yb)
 }
 
+// managedReadingRetained covers failed attempts and successful responses that
+// contain no new facts. AttemptedAt advances without renewing the account.
+func managedReadingRetained(e readerEntry) bool {
+	if e.Status == "ok" {
+		return e.Account != nil && e.AttemptedAt.After(e.Account.ObservedAt)
+	}
+	return e.Status != "busy"
+}
+
 // applyManaged loads only ModelPlan's sanitized cache. It never calls collectors,
 // stats tool files, writes freshness, or launches a refresh (including --json).
 func applyManaged(r *Report, p Paths, provider string, now time.Time) {
@@ -908,7 +916,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			a := *e.Account
 			a.Beta = true
 			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
-			a.retained = e.Status != "ok" && e.Status != "busy"
+			a.retained = managedReadingRetained(e)
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)
 			a.Windows = append([]Window(nil), a.Windows...)
 			// Old cached records do not say whether a window was scoped. Preserve

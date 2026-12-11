@@ -299,6 +299,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			}
 			row.State = "unavailable:not_read"
 			var last time.Time
+			retained := false
 			failure := ""
 			for _, e := range s.Entries {
 				state := nativeDiagnosticState(e.Status, e.ErrorCode)
@@ -309,13 +310,14 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 					row.Windows += diagnosticWindows(e.Account.Windows, e.Account.ObservedAt, now)
 					if e.Account.ObservedAt.After(last) {
 						last = e.Account.ObservedAt
+						retained = managedReadingRetained(e)
 					}
 				}
 			}
 			if len(s.Entries) > 0 {
 				row.State = "ok"
 			}
-			if last.IsZero() || now.Sub(last) > staleAfter || last.After(now) {
+			if retained || last.IsZero() || now.Sub(last) > staleAfter || last.After(now) {
 				if len(s.Entries) > 0 {
 					row.State = "stale"
 				}

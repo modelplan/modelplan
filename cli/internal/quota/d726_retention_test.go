@@ -3,7 +3,12 @@ package quota
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -134,5 +139,102 @@ func TestD726_RetentionKeepsFactsUntilTheirOwnDeadline(t *testing.T) {
 	atCeiling := decideDisplay(atReset, displayAttempt{}, start.Add(24*time.Hour), displayBoundary{})
 	if len(atCeiling.windows) != 1 || atCeiling.windows[0].Kind != "five_hour" {
 		t.Fatalf("the two unreset facts expire on their own 24-hour clock: %+v", atCeiling.windows)
+	}
+}
+
+func TestD726KiroSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
+	isolateHome(t)
+	pro, _ := fakeKiro(t, `{"success":true,"data":{"planName":"KIRO PRO","billingCycleReset":"2026-12-20","usageBreakdowns":[{"resourceType":"CREDIT","displayName":"Credits","used":250,"limit":1000,"hasLimit":true},{"resourceType":"AGENTIC_REQUEST","displayName":"Agentic requests","percentage":40,"limit":500}]}}`)
+	free, _ := fakeKiro(t, `{"success":true,"data":{"planName":"KIRO FREE","billingCycleReset":"2026-12-20","usageBreakdowns":[{"resourceType":"AGENTIC_REQUEST","displayName":"Agentic requests","percentage":10,"limit":50}]}}`)
+	t.Setenv("MODELPLAN_KIRO", pro)
+	productionConsent(t, "kiro", true)
+	a := verifyRuntimeReplacement(t, "kiro", func() { t.Setenv("MODELPLAN_KIRO", free) })
+	if a.Plan != "KIRO FREE" {
+		t.Fatalf("replacement card has old plan %q", a.Plan)
+	}
+}
+
+func TestD726CopilotSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
+	_ = lcCopilot(t)
+	verifyRuntimeReplacement(t, "copilot", func() {
+		t.Setenv("MODELPLAN_TEST_COPILOT_QUOTA", `{"quotaSnapshots":{"chat":{"entitlementRequests":-1}}}`)
+	})
+}
+
+func TestD726AntigravitySwitchDoesNotBorrowPreviousAccount(t *testing.T) {
+	isolateHome(t)
+	var response atomic.Value
+	response.Store(antigravityFixture)
+	server, _ := antigravityTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, response.Load().(string))
+	})
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(fmt.Sprintf("%d %d language_server /app/language_server --app_data_dir antigravity --csrf_token %s --extension_server_port %d\n", server.PID, os.Getuid(), server.CSRF, server.Port)), nil
+	}
+	productionConsent(t, "antigravity", true)
+	verifyRuntimeReplacement(t, "antigravity", func() {
+		response.Store(`{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[{"modelOrAlias":{"model":"MODEL_GEMINI"},"quotaInfo":{"remainingFraction":0.75}}]}}}`)
+	})
+}
+
+func verifyRuntimeReplacement(t *testing.T, tool string, switchAccount func()) *Account {
+	t.Helper()
+	p := lcPaths(t.TempDir())
+	read := func(at time.Time, count int) *Account {
+		t.Helper()
+		if err := RefreshNative(context.Background(), p, at); err != nil {
+			t.Fatal(err)
+		}
+		account := replayAccount(ReadPermitted(p, at), "native:"+tool)
+		if account == nil || len(account.Windows) != count {
+			t.Fatalf("reading at %s: got %+v, want %d windows", at, account, count)
+		}
+		for _, window := range account.Windows {
+			if !window.ObservedAt.Equal(at) {
+				t.Fatalf("account borrowed an earlier window: %+v", window)
+			}
+		}
+		return account
+	}
+	read(now, 2)
+	switchAccount()
+	return read(now.Add(NativeEvery), 1)
+}
+
+func TestD726ClaudeWindowlessSuccessIsNotAFailure(t *testing.T) {
+	p := claudeTestPaths(t)
+	status, paths := http.StatusOK, []string{}
+	claudeTestServer(t, &status, &paths)
+	if err := RefreshNative(context.Background(), p, claudeTestNow); err != nil {
+		t.Fatal(err)
+	}
+	base := nativeClient
+	client := *base
+	client.Transport = readerFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/oauth/usage" {
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
+				Body: io.NopCloser(strings.NewReader(`{"five_hour":null,"seven_day":null}`)), Request: req}, nil
+		}
+		return base.Transport.RoundTrip(req)
+	})
+	nativeClient = &client
+	at := claudeTestNow.Add(5 * time.Minute)
+	if err := RefreshNative(context.Background(), p, at); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadReaderState(p.Cache, "claude")
+	if err != nil || len(state.Entries) != 1 {
+		t.Fatalf("Claude cache: %+v, %v", state, err)
+	}
+	entry := state.Entries[0]
+	if entry.Status != "ok" || entry.LastFailure != nil || state.Failures != 0 {
+		t.Fatalf("windowless success recorded as a failure: %+v", entry)
+	}
+	report := Report{}
+	applyManaged(&report, p, "claude", at)
+	if len(report.Accounts) != 1 || !report.Accounts[0].retained || !report.Accounts[0].ObservedAt.Equal(claudeTestNow) {
+		t.Fatalf("windowless reply renewed the retained account: %+v", report.Accounts)
 	}
 }

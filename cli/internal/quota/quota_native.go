@@ -700,8 +700,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 
 		if x.Provider == "kiro" {
 			old := previous[x.Provider]
+			// A consent generation does not establish continuity between two ACP sign-ins.
 			e = decideNativeWindows(old, e, now, displayBoundary{
-				accountChanged: old.ReadingGeneration != legacyReadingGeneration(p, x.Provider) || !captureAllowed(p, x.Provider, old.Admission, false),
+				accountChanged: e.Status == "ok" || old.ReadingGeneration != legacyReadingGeneration(p, x.Provider) || !captureAllowed(p, x.Provider, old.Admission, false),
 				consentRevoked: e.ErrorCode == "consent_required",
 				signedOut:      e.ErrorCode == "not_signed_in",
 			})

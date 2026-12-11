@@ -381,9 +381,6 @@ type codexbarEntry struct {
 	zcodeGeneration string
 	zcodeMismatch   bool
 
-	// Record a recognized empty reply before the display decision uses cached windows.
-	emptyWindows bool
-
 	Admission *consent.CaptureStamp `json:"admission,omitempty"`
 	// ReadingGeneration: keyed consent reading generation of a native reading (macrevb-1356-3).
 	ReadingGeneration string `json:"readingGeneration,omitempty"`

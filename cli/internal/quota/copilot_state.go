@@ -264,9 +264,7 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: copilotNext("consent_required")}
 	}
 	if e.Status == "ok" {
-		if s.Good != nil && s.GoodGeneration == access.LoginGeneration && typedCaptureAllowed(s.Good.Admission, consent.ScopeCopilotRuntimeUsage, access.CaptureAllowed) {
-			e = decideNativeWindows(*s.Good, e, now, displayBoundary{})
-		}
+		// The runtime does not verify account continuity across successful replies.
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
