@@ -290,13 +290,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var verifiedBundle: VerifiedCockpitBundle?
     let shell = CockpitShellSession()
     var appearance: CockpitAppearance
-    private let deckSkin: CockpitAppearance.Skin
+    private let ownerDeckSkin: CockpitAppearance.Skin?
     init(bundle: URL, settingsStore: SettingsStore) {
         self.bundle = bundle; self.settingsStore = settingsStore
         let ownerTest = Bundle(url: bundle)?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
-        let skin: CockpitAppearance.Skin = ownerTest ? .teSystem : .graphite
-        deckSkin = skin
-        appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin)
+        let skin: CockpitAppearance.Skin? = ownerTest ? .teSystem : nil
+        ownerDeckSkin = skin
+        appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin ?? .graphite)
     }
     /// G3-42: hashing the helper and every bundle file took the main thread on each click. The app's identity and
     /// bundle are checked once per launch, away from the click; every served file is still checked again as it loads.
@@ -374,14 +374,14 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         }
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:ownerDeckSkin ?? (snapshot.preferences.skin == .grey ? .grey : .graphite))
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:ownerDeckSkin ?? (e.skin == .grey ? .grey : .graphite))
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
