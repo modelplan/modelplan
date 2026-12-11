@@ -58,8 +58,9 @@ class FakeMac:
     """Scripted stand-in for the macOS tools. A code file is MAGIC + b'CODE:' + body + b'|SIG:' + signature."""
 
     def __init__(self, app=None, *, team=TEAM, identities=None, notary='Accepted', spctl_source='Notarized Developer ID',
-                 alter_helper_code=False, entitlements=b'', fail_import=None, openssl=None):
+                 alter_helper_code=False, entitlements=b'', fail_import=None, openssl=None, fail_ca_import=None, ca_in_keychain=False):
         self.fail_import, self.openssl = fail_import, openssl or Result()
+        self.fail_ca_import, self.ca_in_keychain = fail_ca_import, ca_in_keychain
         self.app, self.team, self.notary, self.spctl_source = app, team, notary, spctl_source
         self.identities = identities if identities is not None else [
             f'  1) {IDENTITY} "Developer ID Application: Synthetic Owner ({TEAM})"', '     1 valid identities found']
@@ -131,7 +132,11 @@ class FakeMac:
                     return Result(stdout=''.join(f'    "{k}"\n' for k in self.search_list))
             elif command == 'find-identity':
                 return Result(stdout='\n'.join(self.identities) + '\n')
+            elif command == 'find-certificate':
+                return Result(stdout=f'SHA-256 hash: {devid.CA_SHA256.upper()}\n' if self.ca_in_keychain else '')
             elif command == 'import':
+                if self.fail_ca_import and args[2].endswith('.cer'):
+                    return Result(returncode=1, stderr=self.fail_ca_import)
                 if self.fail_import and Path(args[2]).name.endswith('.p12'):
                     return Result(returncode=1, stderr=self.fail_import)
                 if Path(args[2]).name.endswith('.p12'):
@@ -307,6 +312,34 @@ class Keychain(unittest.TestCase):
         self.assertIn('decoded P12 non-empty', text)
         self.assertIn('PKCS#12 parse FAIL (mac verify failure)', text)
         self.assertIn('Developer ID Application identities in the temporary keychain: 0', text)
+        self.assertNotIn(devid.RE_EXPORT_HINT, text)
+
+    ALREADY = 'security: SecKeychainItemImport: The specified item already exists in the keychain.'
+
+    def test_already_exists_with_one_identity_proceeds(self):
+        mac = FakeMac(fail_ca_import=self.ALREADY)
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=self.ca)
+        self.assertEqual(len([c for c in mac.calls if c[:2] == ['security', 'import'] and c[2].endswith('.p12')]), 1)
+
+    def test_already_exists_with_no_identity_fails(self):
+        text = self.refusal(fail_ca_import=self.ALREADY, identities=[])
+        self.assertIn('already exists', text)
+
+    def test_already_exists_on_p12_with_two_identities_fails(self):
+        two = [f'  1) {IDENTITY} "Developer ID Application: A ({TEAM})"', f'  2) {"B" * 40} "Developer ID Application: B ({TEAM})"']
+        self.refusal(fail_import=self.ALREADY, identities=two)
+
+    def test_ca_already_in_keychain_is_not_imported_again(self):
+        mac = FakeMac(ca_in_keychain=True)
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=self.ca)
+        self.assertEqual([c for c in mac.calls if c[:2] == ['security', 'import'] and c[2].endswith('.cer')], [])
+
+    def test_unreadable_p12_for_openssl_is_informational_when_security_imported_it(self):
+        mac = FakeMac(openssl=Result(returncode=1, stderr='unsupported algorithm: PBES2\n'), identities=[])
+        with self.assertRaises(devid.StageError) as caught:
+            devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=self.ca)
+        text = str(caught.exception)
+        self.assertIn('informational only', text)
         self.assertNotIn(devid.RE_EXPORT_HINT, text)
 
     def test_modern_p12_encryption_gets_the_re_export_hint(self):
