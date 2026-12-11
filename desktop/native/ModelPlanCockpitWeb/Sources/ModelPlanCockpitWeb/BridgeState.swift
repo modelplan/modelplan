@@ -143,7 +143,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
-  case deckConsent(tool: String, sources: Set<String>), deckDetent, openReaderPermissions
+  case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
@@ -834,7 +834,7 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
@@ -853,6 +853,14 @@ public final class CockpitBridgeState {
       case "openSettingsUpdate": intent = .openSettingsUpdate
       case "openReaderPermissions": intent = .openReaderPermissions
       case "deckDetent": intent = .deckDetent
+      case "deckTape":
+        guard let key = m["key"] as? String else { throw CockpitBridgeError.invalidMessage }
+        if key == "now" { intent = .deckTape(nil) }
+        else {
+          guard key.utf8.count == 13, key.utf8.allSatisfy({ (48...57).contains($0) }),
+                let millis = Int64(key) else { throw CockpitBridgeError.invalidMessage }
+          intent = .deckTape(Date(timeIntervalSince1970: Double(millis) / 1000))
+        }
       case "deckConsent":
         guard let key = m["key"] as? String, key != "all",
           let sources = m["sources"] as? [String], !sources.isEmpty, sources.count <= 2,

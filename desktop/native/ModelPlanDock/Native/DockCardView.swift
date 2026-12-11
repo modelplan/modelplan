@@ -71,6 +71,7 @@ import CryptoKit
     public var notice:NSColor = UIToken.info
     /// D504: the "resets soon, plenty left" line, the cockpit teal (--st-ok #5ad9ba); never red, amber or blue.
     public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
+    public var teFont: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
     public init(){}
 }
 @MainActor private final class DockCardBar:NSView {
@@ -79,6 +80,7 @@ import CryptoKit
     var faint:Double?
     var size=CGSize(width:96,height:10){didSet{invalidateIntrinsicContentSize();needsDisplay=true}}
     var gap:CGFloat=2{didSet{needsDisplay=true}}
+    var segments = 10
     init(row:DockCardRow,on:NSColor,track:NSColor){self.fraction=row.fillFraction;self.on=on;self.track=track;super.init(frame:CGRect(x:0,y:0,width:96,height:10));setAccessibilityElement(true);setAccessibilityRole(.levelIndicator);setAccessibilityValue(row.fillFraction.map{NSNumber(value:$0*100)});setAccessibilityMinValue(0);setAccessibilityMaxValue(100);setAccessibilityLabel(row.label);setAccessibilityHelp([row.value,row.detail].filter{!$0.isEmpty}.joined(separator:" · "));setAccessibilityIdentifier("dock.card.quota."+row.id)}
     required init?(coder:NSCoder){fatalError()}
     override var intrinsicContentSize:NSSize{size}
@@ -95,11 +97,52 @@ import CryptoKit
         return max(1,min(10,Int((fraction*10).rounded())))
     }
     override func draw(_ dirtyRect:NSRect){
+        if segments == 12 {
+            let width = (bounds.width - 11 * gap) / 12
+            let lit = ceil((fraction ?? 0) * 12)
+            for i in 0..<12 {
+                (Double(i) < lit ? on : track).setFill()
+                CGRect(x: CGFloat(i) * (width + gap), y: 0, width: width, height: bounds.height).fill()
+            }
+            return
+        }
         let w=max(0,(bounds.width-9*gap)/10),lit=Self.litSegments(fraction)
         let faintEnd=faint.map{f in min(10,max(lit,Int((((fraction ?? 0)+f)*10).rounded())))} ?? lit
         for i in 0..<10{
             let r=CGRect(x:CGFloat(i)*(w+gap),y:0,width:w,height:bounds.height)
             (i<lit ? on:i<faintEnd ? on.withAlphaComponent(0.35):track).setFill();NSBezierPath(roundedRect:r,xRadius:1,yRadius:1).fill()
+        }
+    }
+}
+@MainActor private final class TECardBand: NSView {
+    let cells: [Character], ink: NSColor, track: NSColor
+    init(cells: [Character], ink: NSColor, track: NSColor) {
+        self.cells = cells; self.ink = ink; self.track = track
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.levelIndicator)
+        setAccessibilityValue(NSNumber(value: cells.filter { $0 == "■" }.count))
+        setAccessibilityMinValue(0)
+        setAccessibilityMaxValue(NSNumber(value: cells.count))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        guard !cells.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+        let step = bounds.width / CGFloat(cells.count)
+        for (i, cell) in cells.enumerated() {
+            let rect = CGRect(x: CGFloat(i) * step, y: 0, width: step - 1, height: bounds.height)
+            (cell == "■" ? ink : track).setFill()
+            rect.fill()
+            if cell == "▧" {
+                context.saveGState()
+                context.clip(to: rect)
+                context.setStrokeColor(ink.withAlphaComponent(0.7).cgColor)
+                context.setLineWidth(0.5)
+                context.move(to: CGPoint(x: rect.minX, y: 0))
+                context.addLine(to: CGPoint(x: rect.maxX, y: rect.height))
+                context.strokePath()
+                context.restoreGState()
+            }
         }
     }
 }
@@ -212,7 +255,7 @@ import CryptoKit
         field.maximumNumberOfLines=wraps ? 0:1;field.lineBreakMode=wraps ? .byWordWrapping : .byTruncatingTail
     }
     public func apply(_ value:DockCardContent,style:DockCardStyle? = nil,brandImage:NSImage?=nil,enterDisabledReason:String?=nil,cockpitGlyph:NSImage?=nil)throws{
-        let replacing=content?.subscriptionID != value.subscriptionID
+        let replacing=content?.subscriptionID != value.subscriptionID || (self.style.teFont != nil) != (style?.teFont != nil)
         generation &+= 1;content=nil
         if replacing { clear() }
         let style=style ?? DockCardStyle()
@@ -225,6 +268,10 @@ import CryptoKit
                   style.columns.allSatisfy({$0.isFinite && $0>0}) else{throw DockArtworkError.invalidManifest}
         }catch{clear();throw error}
         self.style=style;content=value;let token=generation
+        if let font = style.teFont {
+            layoutTECard(value, brandImage: brandImage, font: font, style: style, token: token)
+            return
+        }
         var usedLabels=Set<String>(),usedButtons=Set<String>(),usedBars=Set<String>(),usedRows=Set<String>()
         let small=NSFont.systemFont(ofSize:style.smallFontSize)
         let readout:NSFont=style.readoutFont ?? .monospacedSystemFont(ofSize:style.readoutSize,weight:.regular)
@@ -551,6 +598,134 @@ import CryptoKit
         for id in Array(rowViews.keys) where !usedRows.contains(id){if let row=rowViews.removeValue(forKey:id){row.setAccessibilityElement(false);row.removeFromSuperview()}}
         frame.size=CGSize(width:style.width,height:max(40,ceil(y)))
         setAccessibilityElement(true);needsDisplay=true
+    }
+
+    private func layoutTECard(_ value: DockCardContent, brandImage: NSImage?, font: @MainActor (CGFloat, NSFont.Weight) -> NSFont,
+                              style: DockCardStyle, token: UInt64) {
+        clear()
+        content = value
+        let left: CGFloat = 26, right = style.width - left
+        func field(_ id: String, _ text: String, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat = 11,
+                   weight: NSFont.Weight = .medium, colour: NSColor, align: NSTextAlignment = .left,
+                   parent: NSView? = nil) -> NSTextField {
+            let view = NSTextField(labelWithString: text)
+            view.font = font(size, weight)
+            view.textColor = colour
+            view.alignment = align
+            setWraps(view, false)
+            view.frame = CGRect(x: x, y: y, width: width, height: ceil(view.fittingSize.height))
+            view.setAccessibilityIdentifier("dock.card.text." + id)
+            (parent ?? self).addSubview(view)
+            labels[id] = view
+            return view
+        }
+        func line(_ y: CGFloat) {
+            let rule = NSView(frame: CGRect(x: 16, y: y, width: style.width - 32, height: 1))
+            rule.wantsLayer = true
+            rule.layer?.backgroundColor = style.track.cgColor
+            rule.setAccessibilityElement(false)
+            addSubview(rule)
+        }
+        var titleX = left
+        if let brandImage {
+            let mark = NSImageView(image: brandImage)
+            mark.frame = CGRect(x: left, y: 25, width: 16, height: 16)
+            mark.imageScaling = .scaleProportionallyDown
+            mark.setAccessibilityElement(false)
+            brandView = mark
+            addSubview(mark)
+            titleX += 22
+        }
+        let name = field("name", value.name, x: titleX, y: 24, width: right - titleX, size: 14, weight: .bold, colour: style.ink)
+        if !value.plan.isEmpty {
+            let planX = min(right - 76, titleX + ceil(name.fittingSize.width) + 8)
+            name.frame.size.width = planX - titleX - 6
+            _ = field("plan", value.plan, x: planX, y: 27, width: right - planX, colour: style.muted)
+        }
+        line(48)
+        var y: CGFloat = 55
+        for (id, size, weight, colour) in [("te.conclusion", CGFloat(14), NSFont.Weight.bold, style.ink),
+                                           ("te.basis", CGFloat(11), NSFont.Weight.medium, style.muted)] {
+            if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
+                let label = field(id, text, x: left, y: y, width: right - left, size: size, weight: weight, colour: colour)
+                setWraps(label, true)
+                label.preferredMaxLayoutWidth = right - left
+                let height = ceil(label.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: right - left, height: 500)).height ?? label.frame.height)
+                label.frame.size.height = height
+                y += height + 2
+            }
+        }
+        y += 4
+        let readingRows = value.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
+        for row in readingRows {
+            let group = DockCardRowView(frame: CGRect(x: left, y: y, width: right - left, height: 16))
+            rowViews["row." + row.id] = group
+            addSubview(group)
+            group.setAccessibilityElement(true)
+            group.setAccessibilityRole(.group)
+            group.setAccessibilityLabel([row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+            let ink = row.emphasised && row.tone != .unknown ? style.ink : style.muted
+            let roundedValue = row.value.hasSuffix("%") && row.value.count > 4
+                ? Double(row.value.dropLast()).map { "\(Int($0.rounded()))%" } ?? row.value : row.value
+            _ = field(row.id + ".label", row.label, x: 0, y: 0, width: 34, colour: ink, parent: group)
+            _ = field(row.id + ".value", roundedValue, x: 34, y: 0, width: 32, colour: ink, parent: group)
+            let bar = DockCardBar(row: row, on: ink, track: style.track)
+            bar.segments = 12
+            bar.gap = 1
+            bar.frame = CGRect(x: 66, y: 6, width: 40, height: 4)
+            bar.setAccessibilityElement(false)
+            group.addSubview(bar)
+            _ = field(row.id + ".detail", row.detail, x: 112, y: 0, width: right - left - 112,
+                      colour: ink, align: .right, parent: group)
+            for child in group.subviews { child.setAccessibilityElement(false) }
+            y += 16
+        }
+        for row in value.rows where row.kind == .reserve {
+            let text = [row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+            _ = field(row.id, text, x: left, y: y, width: right - left, colour: style.muted)
+            y += 16
+        }
+        if !value.actionLabel.isEmpty {
+            let button = DockCardButton(value.actionLabel) { [weak self] in
+                guard let self, self.current(value, token: token) else { return }
+                self.onAction?(value.subscriptionID)
+            }
+            button.focusChanged = { [weak self] in self?.onFocusChange?() }
+            button.frame = CGRect(x: left, y: y + 2, width: right - left, height: 22)
+            buttons["action"] = button
+            addSubview(button)
+            y += 26
+        }
+        let availability = value.rows.first { $0.id == "te.availability" }
+        let primaryModel = value.rows.first { $0.id == "te.primaryModel" }
+        if availability != nil || primaryModel != nil {
+            line(y + 3)
+            y += 9
+            if let availability {
+                _ = field(availability.id, availability.label, x: left, y: y, width: 34, colour: style.muted)
+                let band = TECardBand(cells: Array(availability.value), ink: style.ink, track: style.track)
+                band.frame = CGRect(x: left + 34, y: y + 6, width: 70, height: 5)
+                band.setAccessibilityLabel(availability.label)
+                addSubview(band)
+            }
+            if let primaryModel {
+                let model = field(primaryModel.id, primaryModel.value, x: left + 108, y: y, width: right - left - 108,
+                                  colour: style.ink, align: .right)
+                let star = (primaryModel.value as NSString).range(of: "★")
+                if star.location != NSNotFound {
+                    let text = NSMutableAttributedString(attributedString: model.attributedStringValue)
+                    text.addAttribute(.foregroundColor, value: NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1), range: star)
+                    model.attributedStringValue = text
+                }
+                model.setAccessibilityLabel(primaryModel.label + " · " + primaryModel.value)
+            }
+            y += 15
+        }
+        frame.size = CGSize(width: style.width, height: max(40, y + 17))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(value.name)
+        needsDisplay = true
     }
     /// D371 B4e checks: the cockpit footer row, its frame in card coordinates and its parts.
     @_spi(DockResourceChecks) public var cockpitRowFrameForChecks:CGRect?{cockpitRow?.frame}

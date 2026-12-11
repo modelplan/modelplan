@@ -15,21 +15,38 @@ import AppKit
     let now: Date
     let showsPercentages: Bool
     let reduceMotion: Bool
+    let tapeTime: Date?
+    let font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
+    var hoveredID: String?
     var deckOpen: Bool
 
-    private let light = NSColor(white: 0.94, alpha: 1)
-    private let muted = NSColor(white: 0.60, alpha: 1)
+    private let light = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
+    private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
 
     func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval) {
         NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
         NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
-        NSColor(white: dark ? 0.26 : 0.40, alpha: 1).setFill()
+        NSColor(white: dark ? 0.10 : 0.91, alpha: 1).setFill()
         NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
-        let logo = CGRect(x: layout.topKey.midX - 6.5, y: layout.topKey.midY - 6.5, width: 13, height: 13)
-        topMark?.draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        (deckOpen ? accent : muted).setFill()
+        if let tapeTime {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: tapeTime)
+            let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+            label(time, at: layout.topKey.offsetBy(dx: 0, dy: 3), size: 10, ink: dark ? light : .black, weight: .bold)
+        } else {
+            let logo = CGRect(x: layout.topKey.midX - 6.5, y: layout.topKey.midY - 6.5, width: 13, height: 13)
+            topMark?.draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        (deckOpen ? accent : NSColor(white: dark ? 0.22 : 0.79, alpha: 1)).setFill()
+        NSGraphicsContext.saveGraphicsState()
+        if deckOpen {
+            let glow = NSShadow()
+            glow.shadowColor = accent.withAlphaComponent(dark ? 0.50 : 0.38)
+            glow.shadowBlurRadius = dark ? 6 : 5
+            glow.set()
+        }
         NSBezierPath(ovalIn: CGRect(x: layout.topKey.maxX - 7, y: layout.topKey.minY + 3, width: 3, height: 3)).fill()
+        NSGraphicsContext.restoreGraphicsState()
         for (index, tile) in layout.tiles.enumerated() {
             NSColor(white: dark ? 0.025 : 0.045, alpha: 1).setFill()
             NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
@@ -37,6 +54,10 @@ import AppKit
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if order.indices.contains(index), let reading = readings[order[index]] {
                 draw(reading, tile: tile, activityTime: activityTime)
+                if reading.subscriptionID == hoveredID {
+                    accent.setFill()
+                    CGRect(x: tile.minX, y: tile.minY + 3, width: 2, height: tile.height - 6).fill()
+                }
             } else {
                 label("—", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: muted, weight: .medium)
             }
@@ -66,7 +87,11 @@ import AppKit
     }
 
     func accessibilityReadout(_ row: DockInstrumentReading) -> String {
-        state(row) == .ready && row.atOverageLimit ? "0%" : row.readout
+        if state(row) == .ready && row.atOverageLimit { return "0%" }
+        if row.readout.hasSuffix("%"), let remaining = row.remainingPercent {
+            return "\(Int((row.clockShowsElapsed ? 100 - remaining : remaining).rounded()))%"
+        }
+        return row.readout
     }
 
     func activityLampRects(order: [String], readings: [String: DockInstrumentReading]) -> [CGRect] {
@@ -94,7 +119,7 @@ import AppKit
         let overage = state == .ready && row.atOverageLimit
         let used = DockRestoreText.isUsedUp(row)
         let ink = state == .ready ? light : muted
-        let markBox = CGRect(x: tile.midX - markSide / 2, y: tile.minY + 3, width: markSide, height: markSide)
+        let markBox = CGRect(x: tile.minX + 4, y: tile.minY + 3, width: markSide, height: markSide)
         if let mark = marks[row.subscriptionID] {
             mark.draw(in: markBox, from: .zero, operation: .sourceOver,
                       fraction: used || state == .failed ? 0.45 : 1, respectFlipped: true, hints: nil)
@@ -115,8 +140,8 @@ import AppKit
             NSGraphicsContext.restoreGraphicsState()
         }
         let value: String
-        if used, let reset = row.selectedResetAt, let restore = DockRestoreText.text(until: reset, now: now, chinese: chinese) { value = restore }
-        else { value = row.readout == "--" ? "—" : row.readout }
+        if used, let restore = TEWidgetTime.after(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) { value = restore }
+        else { value = row.readout == "--" ? "—" : accessibilityReadout(row) }
         let readout = readoutRect(in: tile)
         switch state {
         case .failed:
@@ -140,14 +165,14 @@ import AppKit
             if showsPercentages {
                 let numeralSize: CGFloat = side <= 48 ? 13 : type
                 let compactReadout = CGRect(x: readout.minX, y: markBox.maxY - 1, width: readout.width, height: numeralSize + 4)
-                label("0%", at: compactReadout, size: numeralSize, ink: ink, weight: .semibold)
+                drawValue("0%", at: compactReadout, size: numeralSize, unitSize: side > 56 ? 12 : 11, ink: ink)
             }
         case .ready, .consent, .stale:
             if showsPercentages {
-                label(value, at: readout, size: value.count > 4 ? type - 5 : type, ink: ink, weight: .semibold)
+                drawValue(value, at: readout, size: value.count > 4 ? type - 5 : type, unitSize: side > 56 ? 12 : 11, ink: ink)
             }
         }
-        let barY = tile.maxY - (overage ? 4 : side > 48 ? 15 : 7)
+        let barY = tile.maxY - (overage ? 4 : side > 56 ? 12 : 7)
         if overage {
             let caption = CGRect(x: readout.minX, y: tile.maxY - 22, width: readout.width, height: 10)
             label(TEWidgetOverage.label(chinese: chinese), at: caption, size: 8, ink: muted, weight: .medium)
@@ -160,12 +185,11 @@ import AppKit
             case .consent: caption = chinese ? "待同意" : "Consent"
             case .waiting, .failed: caption = ""
             case .stale: caption = chinese ? "旧" : "Stale"
-            case .ready: caption = used ? (chinese ? "恢复" : "Reset") : row.windowTag ?? row.selectedWindowLabel ?? ""
+            case .ready: caption = windowCaption(row, used: used, large: side > 56)
             }
-            let reset = side > 56 && !used ? row.selectedResetAt.flatMap { DockRestoreText.text(until: $0, now: now, chinese: chinese) } : nil
-            label([caption, reset].compactMap { $0 }.joined(separator: " "),
-                  at: CGRect(x: tile.minX + 2, y: barY + 3, width: side - 4, height: 12),
-                  size: 10, ink: muted, weight: .medium)
+            let x = markBox.maxX + 2
+            label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
+                  size: 9, ink: muted, weight: .medium, alignment: .left)
         }
         let slots = 12, step = (side - 8) / 12
         let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
@@ -176,8 +200,10 @@ import AppKit
         }
         if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
            let rest = other.remainingFraction {
-            muted.setFill()
-            CGRect(x: bar.minX, y: bar.maxY + 1, width: bar.width * CGFloat(max(0, min(1, rest))), height: 1.5).fill()
+            for i in 0..<slots {
+                (Double(i) < ceil(rest * 12) ? muted : NSColor(white: 0.24, alpha: 1)).setFill()
+                CGRect(x: bar.minX + step * CGFloat(i), y: bar.maxY + 4, width: step - 1, height: 1.5).fill()
+            }
         }
         if peakIDs.contains(row.subscriptionID), let context = NSGraphicsContext.current?.cgContext {
             context.saveGState(); context.clip(to: bar)
@@ -199,14 +225,49 @@ import AppKit
         let side = tile.width
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
         let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
-        return CGRect(x: tile.minX + 2, y: tile.minY + markSide + 4, width: side - 4, height: type + 6)
+        return CGRect(x: tile.minX + 4, y: tile.minY + markSide + 4, width: side - 7, height: type + 6)
     }
 
-    private func label(_ text: String, at rect: CGRect, size: CGFloat, ink: NSColor, weight: NSFont.Weight) {
+    private func windowCaption(_ row: DockInstrumentReading, used: Bool, large: Bool) -> String {
+        let period: String
+        switch row.selectedWindowPeriod {
+        case .week: period = chinese ? "周" : "Wk"
+        case .fiveHour: period = chinese ? "5时" : "5h"
+        case .month: period = chinese ? "月" : "Mo"
+        case .day: period = chinese ? "日" : "Day"
+        default: period = row.windowTag ?? row.selectedWindowLabel ?? ""
+        }
+        if used {
+            let reset = chinese ? "恢复" : "Reset"
+            return large && !period.isEmpty ? period + " " + reset : reset
+        }
+        guard !period.isEmpty else { return "" }
+        if large, let time = TEWidgetTime.duration(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
+            return period + " " + time
+        }
+        return chinese ? "\(period)余" : "\(period) left"
+    }
+
+    private func typeface(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        font?(size, weight) ?? .systemFont(ofSize: size, weight: weight)
+    }
+
+    private func drawValue(_ value: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor) {
+        guard value.hasSuffix("%") else {
+            label(value, at: rect, size: size, ink: ink, weight: .bold, alignment: .left)
+            return
+        }
+        let text = NSMutableAttributedString(string: String(value.dropLast()), attributes: [.font: typeface(size, .bold), .foregroundColor: ink])
+        text.append(NSAttributedString(string: " %", attributes: [.font: typeface(unitSize, .medium), .foregroundColor: muted]))
+        text.draw(in: rect)
+    }
+
+    private func label(_ text: String, at rect: CGRect, size: CGFloat, ink: NSColor, weight: NSFont.Weight,
+                       alignment: NSTextAlignment = .center) {
         let style = NSMutableParagraphStyle()
-        style.alignment = .center
+        style.alignment = alignment
         style.lineBreakMode = .byTruncatingTail
-        (text as NSString).draw(in: rect, withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: weight),
+        (text as NSString).draw(in: rect, withAttributes: [.font: typeface(size, weight),
                                                            .foregroundColor: ink, .paragraphStyle: style])
     }
 }

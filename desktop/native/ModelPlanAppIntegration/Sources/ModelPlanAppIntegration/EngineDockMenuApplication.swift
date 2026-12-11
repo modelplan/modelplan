@@ -2070,6 +2070,7 @@ struct StatusNoticePresentation {
         // Master spec §7.4 (D473): the ignition's tooltip says what its press does now.
         composition.dock.ignitionCockpitState = console?.isShowing == true
             ? (console?.isDetached == true ? .detachedOpen : .dockedOpen) : .closed
+        composition.dock.teGlanceOpen = teGlance != nil && teEntry.glance.isOpen
         // G3-62: a tip shown for the ignition key goes when the cockpit opens, and stays away while it is open.
         dockHelp?.setCockpitShowing(statusTooltipHidden)
         guard let button = status?.button else { return }

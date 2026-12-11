@@ -55,7 +55,7 @@ enum WP15Rows {
     }
     static let session = "session:18000:main:main", weekly = "weekly:604800:main:main"
 
-    static func snapshot(_ members: [Member], base: Date) throws -> WireRowsSnapshot {
+    static func snapshot(_ members: [Member], base: Date, overage: Bool = false) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -90,7 +90,10 @@ enum WP15Rows {
                 let observed = base.addingTimeInterval(-120)
                 row["state"] = "fresh"; row["expiresAt"] = "2099-01-01T00:00:00Z"
                 account["valueState"] = "current"; account["freshUntil"] = "2099-01-01T00:00:00Z"; account["observedAt"] = stamp(observed)
-                account["windows"] = [window(Self.session, remaining: 9, resets: base.addingTimeInterval(7200), observed: observed, current: true),
+                var session = window(Self.session, remaining: overage ? 0 : 9,
+                                     resets: base.addingTimeInterval(overage ? 3600 : 7200), observed: observed, current: true)
+                if overage { session["full"] = true }
+                account["windows"] = [session,
                                       window(Self.weekly, remaining: 42, resets: base.addingTimeInterval(2 * 86_400 + 10 * 3600), observed: observed, current: true)]
                 account["today"] = ["observedOutputTokens": 6_800_000, "runningSessions": 2, "bindingBasis": "source-wide-current-binding"]
                 let cardAge: TimeInterval = member == .tightExpiredReserve ? -3600 : 30 * 3600
@@ -98,9 +101,11 @@ enum WP15Rows {
                 account["resetCards"] = ["state": "complete", "count": 1, "earliestExpiresAt": card,
                                          "items": [["id": String(repeating: "a", count: 64), "expiresAt": card]], "truncated": false,
                                          "sources": [["source": "codex-account", "observedAt": stamp(observed)]]]
-                forecasts.append(["source": member.rawValue.lowercased(), "subscriptionRef": member.ref, "windowId": Self.session,
-                                  "runsOutAt": stamp(base.addingTimeInterval(40 * 60)), "pace": "tight", "basis": "recent-rate",
-                                  "observedAt": stamp(observed)])
+                if !overage {
+                    forecasts.append(["source": member.rawValue.lowercased(), "subscriptionRef": member.ref, "windowId": Self.session,
+                                      "runsOutAt": stamp(base.addingTimeInterval(40 * 60)), "pace": "tight", "basis": "recent-rate",
+                                      "observedAt": stamp(observed)])
+                }
             case .keptRecent, .keptOld, .keptReset, .keptNoReset:
                 let keptAge: TimeInterval
                 switch member {

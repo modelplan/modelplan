@@ -130,6 +130,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
     public var pluginRing: DockPluginRing? = nil
     /// D661a A1: "5h" / "周" / "wk" drawn before the number, only when the subscription has two or more windows.
     public var windowTag: String? = nil
+    public var selectedWindowPeriod: DockQuotaPeriod? = nil
     /// D667: a used-up ring's centre text, when the window comes back ("1天后" / "in 1d"), drawn in the neutral ink in place
     /// of a red "0%". Set by the view for its locale (DockRestoreText); nil everywhere else.
     public var restoreReadout: String? = nil
@@ -149,7 +150,8 @@ public struct DockInstrumentReading: Equatable, Sendable {
             remainingPercent: remainingPercent, readout: shown ?? readout, status: status, dataState: dataState,
             unavailableReason: unavailableReason, timeLeftFraction: timeLeftFraction,
             isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed,
-            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag, restoreReadout: restoreReadout,
+            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag,
+            selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout,
             atOverageLimit: atOverageLimit)
     }
     /// Gallery-only fixture: the prototype varies level independently of its fixed 75% arc.
@@ -159,7 +161,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             duplicateAccountTag:duplicateAccountTag,
             outer: fixtureOuter, inner: inner, selectedWindowID: selectedWindowID, selectedWindowLabel: selectedWindowLabel,
             selectedResetAt: selectedResetAt, remainingPercent: remainingPercent, readout: readout, status: status,
-            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, restoreReadout: restoreReadout, atOverageLimit: atOverageLimit)
+            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout, atOverageLimit: atOverageLimit)
     }
 }
 
@@ -186,10 +188,8 @@ public enum DockRestoreText {
     }
 }
 
-public enum TEWidgetOverage {
-    public static func label(chinese: Bool) -> String { chinese ? "超额按量" : "Overage" }
-
-    public static func resetText(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
+public enum TEWidgetTime {
+    public static func duration(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
         guard let seconds = reset?.timeIntervalSince(now), seconds.isFinite, seconds > 0,
               seconds < Double(Int.max / 60) else { return nil }
         let minutes = Int(ceil(seconds / 60))
@@ -202,6 +202,20 @@ public enum TEWidgetOverage {
         } else {
             duration = chinese ? (compact ? "\(minutes)分" : "\(minutes) 分钟") : "\(minutes)m"
         }
+        return duration
+    }
+
+    public static func after(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
+        guard let duration = duration(until: reset, now: now, chinese: chinese, compact: compact) else { return nil }
+        return chinese ? "\(duration)后" : "in \(duration)"
+    }
+}
+
+public enum TEWidgetOverage {
+    public static func label(chinese: Bool) -> String { chinese ? "超额按量" : "Overage" }
+
+    public static func resetText(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
+        guard let duration = TEWidgetTime.duration(until: reset, now: now, chinese: chinese, compact: compact) else { return nil }
         if compact { return chinese ? "\(duration)后恢复" : "in \(duration)" }
         return chinese ? "\(duration)后恢复" : "resets in \(duration)"
     }
@@ -317,6 +331,33 @@ public enum DockInstrumentProjection {
             selectedResetAt:selected.flatMap { value($0) == nil ? nil : $0.resetsAt },
             remainingPercent:remaining,readout:text,status:selectedStatus,dataState:input.dataState,
             unavailableReason:(remaining == nil || input.dataState == .stale) ? input.unavailableReason : nil,timeLeftFraction:time,isWorking:working,jetEligible:working && remaining != nil,clockShowsElapsed:input.showUsedPercent,readoutDimmed:dimmed(selected),windowTag:windowTag,
+            selectedWindowPeriod: selected?.period,
             atOverageLimit: selected.map { isAtOverageLimit($0, in: input, now: now) } ?? false)
+    }
+}
+
+public enum TEWidgetTimeline {
+    /// Matches the Deck's tape: use only an admitted live window, with its first reset and the producer's paced estimate.
+    public static func preview(_ reading: DockInstrumentInput, now: Date, at: Date) -> DockInstrumentInput {
+        var result = reading
+        result.selectionMemory = nil
+        result.windows = reading.windows.map { window in
+            var projected = window
+            guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: reading, now: now) else {
+                projected.validity = .unavailable
+                return projected
+            }
+            projected.validity = .inheritAggregate
+            if let reset = window.resetsAt, at >= reset {
+                projected.remainingPercent = 100
+                projected.resetsAt = nil
+                projected.runOutAt = nil
+            } else if let out = window.runOutAt, out > now, window.resetsAt.map({ out < $0 }) ?? true {
+                let fraction = out.timeIntervalSince(at) / out.timeIntervalSince(now)
+                projected.remainingPercent = max(0, min(1, fraction)) * remaining
+            }
+            return projected
+        }
+        return result
     }
 }

@@ -42,6 +42,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let hostScope = 'all', hostScopeRevision = 0;
   let modelID = '', preview: string | null = null, holdingDial = false;
   let tapeOffset = 0, tapeHover: number | null = null, tapeTimer: Animation | undefined;
+  let widgetTapeMinute: number | null = null;
   let note = '', noteTimer: Animation | undefined;
   const numbers = new Map<string, { text: string; remaining: number; reset: number }>();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -619,13 +620,24 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   function resetTape() {
     tapeTimer?.cancel();
     tapeOffset = 0; tapeHover = null;
+    if (widgetTapeMinute !== null) actions.action('deckTape', 'now');
+    widgetTapeMinute = null;
+  }
+
+  function armTapeReturn() {
+    tapeTimer?.cancel();
+    if (tapeOffset) tapeTimer = after(screen, 4000, () => { resetTape(); refresh(); });
   }
 
   function scrub(value: number) {
     tapeOffset = Math.min(tapeSpan(range), Math.max(0, value));
     tapeHover = tapeOffset / tapeSpan(range);
-    tapeTimer?.cancel();
-    tapeTimer = after(screen, 4000, () => { resetTape(); refresh(); });
+    const minute = model && tapeOffset ? Math.floor((model.now + tapeOffset) / 60_000) * 60_000 : null;
+    if (minute !== widgetTapeMinute) {
+      widgetTapeMinute = minute;
+      actions.action('deckTape', minute === null ? 'now' : String(minute));
+    }
+    if (tapeDrag === null) armTapeReturn();
     refresh();
   }
 
@@ -650,6 +662,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!active || !event.isTrusted || event.button !== 0 || !insideTape(event) || (event.target as Element).closest('button')) return;
     tapeDrag = event.pointerId;
     tapeLearned = true;
+    tapeTimer?.cancel();
     screen.setPointerCapture(event.pointerId);
     scrub(tapePosition(event) * tapeSpan(range));
   }, { signal: abort.signal });
@@ -670,7 +683,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const tip = lower.querySelector<HTMLOutputElement>('.te-tape-tip');
     if (tip) tip.hidden = true;
   }, { signal: abort.signal });
-  screen.addEventListener('lostpointercapture', () => { tapeDrag = null; }, { signal: abort.signal });
+  screen.addEventListener('lostpointercapture', () => { tapeDrag = null; armTapeReturn(); }, { signal: abort.signal });
   screen.addEventListener('wheel', event => {
     if (!active || !event.isTrusted || !insideTape(event)) return;
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;

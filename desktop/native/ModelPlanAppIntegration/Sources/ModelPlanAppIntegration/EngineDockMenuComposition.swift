@@ -200,12 +200,12 @@ public struct EngineMenuRefreshResult {
             guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
                   let details = data.details, let sessions = details.recentSessions,
                   let models = details.publication?.models ?? details.publishedModels else { return nil }
-            let names = Dictionary(models.map { ($0.id, $0.name) }, uniquingKeysWith: { current, _ in current })
+            let byID = Dictionary(models.map { ($0.id, $0) }, uniquingKeysWith: { current, _ in current })
             let weekAgo = now.addingTimeInterval(-7 * 86_400)
             let scoped = sessions.filter {
                 guard let stamp = EngineResetTimestampContract.date($0.lastObservedAt) else { return false }
                 return $0.subscriptionRef == ref && $0.modelApprox != true && stamp >= weekAgo && stamp <= now &&
-                    names[$0.model] != nil
+                    byID[$0.model] != nil
             }
             let unique = Dictionary(scoped.map { ($0.sessionRef, $0) }, uniquingKeysWith: {
                 ($0.totalTokens ?? 0) >= ($1.totalTokens ?? 0) ? $0 : $1
@@ -215,7 +215,13 @@ public struct EngineMenuRefreshResult {
             let main = totals.filter { $0.value > 0 }.sorted {
                 $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
             }.first
-            return main.flatMap { names[$0.key] }
+            guard let main, let model = byID[main.key] else { return nil }
+            let active = unique.values.filter { $0.model == main.key }.compactMap { session in
+                EngineResetTimestampContract.date(session.lastObservedAt).map { (session, $0) }
+            }.max { $0.1 < $1.1 }?.0
+            let marks = ["low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"]
+            guard let effort = active?.effort, let mark = marks[effort] else { return model.name }
+            return model.name + " " + (effort == model.recommended ? "★" : "") + mark
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection

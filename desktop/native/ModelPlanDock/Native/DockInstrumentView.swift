@@ -303,6 +303,13 @@ enum DockGripInk {
     @_spi(DockResourceChecks) public private(set) var hotNozzleForChecks: String?
     @_spi(DockResourceChecks) public var hotGlowForChecks: CALayer? { hotGlow }
     public func setHotNozzle(_ id: String?, glow colour: CGColor? = nil, blur: CGFloat = 7) {
+        if var face = teFace {
+            guard face.hoveredID != id else { return }
+            face.hoveredID = id
+            teFace = face
+            needsDisplay = true
+            return
+        }
         guard id != hotNozzleForChecks || (id != nil && hotGlow == nil) else { return }
         hotGlow?.removeFromSuperlayer(); hotGlow = nil; hotNozzleForChecks = nil
         guard let id, let colour, blur.isFinite, blur > 0, !failed, !community, let root = layer,
@@ -468,15 +475,19 @@ enum DockGripInk {
     public func applyTEWidget(_ rows: [DockInstrumentReading], layout: TEWidgetLayout, dark: Bool,
                               locale: String, marks: [String: NSImage], topMark: NSImage?, peakIDs: Set<String>,
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
-                              deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false) throws {
+                              deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
+                              tapeTime: Date? = nil, hoveredID: String? = nil,
+                              font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
-                                showsPercentages: showsPercentages, reduceMotion: reduceMotion, deckOpen: deckOpen)
+                                showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
+                                font: font, hoveredID: hoveredID, deckOpen: deckOpen)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
     }
+    @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }
         face.deckOpen = value

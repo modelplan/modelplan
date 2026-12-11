@@ -255,7 +255,14 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect(page.locator('[data-role=tape-handle]')).toBeVisible();
   await tape.press('ArrowRight');
   await expect(page.getByRole('button', { name: 'Back to now' })).toBeVisible();
+  const widgetTimes = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckTape').map(message => message.key));
+  const preview = String(now.getTime() + 3 * 3600_000);
+  await expect.poll(widgetTimes).toEqual([preview]);
   await tape.press('Escape');
+  await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
+  await expect.poll(widgetTimes).toEqual([preview, 'now']);
+  await tape.press('ArrowRight');
+  await expect.poll(widgetTimes, { timeout: 6000 }).toEqual([preview, 'now', preview, 'now']);
   await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.locator('[data-role=tape-lane]')).toHaveText('Pending Test');

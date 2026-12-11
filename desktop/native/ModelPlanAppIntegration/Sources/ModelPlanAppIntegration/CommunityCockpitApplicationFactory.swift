@@ -124,6 +124,7 @@ import ModelPlanResources
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
+        owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.openPoint = { [weak application] in application?.cockpitOpenPoint }
@@ -255,6 +256,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
+    var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
     var currentSize: (() -> SettingsSize?)?
@@ -619,6 +621,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.onShellChanged = { [weak self] in self?.onShowingChanged?() }
         owner.coordinator?.onClosed = { [weak self] in
             guard let self else { return }
+            self.owner.deckTape?(nil)
             // #981 sampling P2: the closed page's health ends with it; the next page earns its own.
             self.budget.pageRetired(at: self.now())
             if self.rebuilding, self.wantsVisible {
@@ -682,6 +685,8 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             if !owner.appearance.reduceMotion {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
+        case .deckTape(let date):
+            if [.teSystem, .teSilver, .teBlack].contains(owner.appearance.skin) { owner.deckTape?(date) }
         case .openReaderPermissions:
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                 NSWorkspace.shared.open(url)
@@ -782,6 +787,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     func hide() {
         if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(rebuilding)") }
         wantsVisible = false
+        owner.deckTape?(nil)
         cancelRecoveryTimers(); rebuilding=false
         onShowingChanged?()
         showTask?.cancel()

@@ -33,7 +33,7 @@ import XCTest
 
 @MainActor private func markPixels(_ view: DockInstrumentView, tile: CGRect) throws -> Data {
     let markSide: CGFloat = tile.width <= 48 ? 11 : tile.width <= 56 ? 13 : 15
-    let region = CGRect(x: tile.midX - 16, y: tile.minY + 3, width: 32, height: markSide)
+    let region = CGRect(x: tile.minX + 4, y: tile.minY + 3, width: markSide, height: markSide)
     let width = Int(region.width) * 2
     let height = Int(region.height) * 2
     let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
