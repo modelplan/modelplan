@@ -11,8 +11,8 @@ import type { RedBelow } from '../../threshold.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { createTEKeyClick } from './key-click.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
-import { teGeometry } from './geometry.js';
-import { teCopy, teDuration, teModelWords, tePageNames, teRangeNames, teReminderWords, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
+import { teGeometry, teGlanceGeometry } from './geometry.js';
+import { teCopy, teAvailableSome, teOverageReset, tePayAsYouGo, teShortWindow, teDuration, teModelWords, tePageNames, teRangeNames, teReminderWords, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 import { usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
@@ -25,10 +25,17 @@ import { brand, brandMarks } from './brand.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
-  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', 'M5.5 2.5h3v9h-3z'];
+  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', 'M5.5 2.5h3v9h-3z',
+  // 7: 到操控台 (a window with its title bar), 8: 展开 (a window with a small one inside); prototype IC_* (D22).
+  'M1.5 2.5h11v9h-11zM1.5 5h11', 'M1.5 2.5h11v9h-11zM3.5 4.5h4v3h-4z'];
 const icon = (index: number) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
   <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/></svg>`;
-function paint(root: HTMLElement, actions: CockpitActions) {
+/** `glance`: spec 1.3, the 352 × 396 Glance (速览): mark, wordmark, 提醒, 展开 / 到操控台, the screen and keys 1–4. */
+export type TEForm = 'deck' | 'glance';
+
+function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck') {
+  const glance = form === 'glance';
+  let offersDeck = false;
   const abort = new AbortController();
   const keyClick = createTEKeyClick();
   let selfTestDone = false;
@@ -68,6 +75,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   }).join('');
   root.className = 'te-deck private-content';
   root.dataset.role = 'te-deck';
+  root.dataset.form = form;
   root.style.transformOrigin = '50% 0';
   root.innerHTML = `<i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
@@ -80,7 +88,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     <div class="te-models">${Array.from({length: 4}, (_, index) => button('te-model-key', 'model' + index)).join('')}</div>
     <output class="te-dot" data-grid data-role="te-dot"></output>
     <svg class="te-dial-scale" width="112" height="112" aria-hidden="true">${dialLabels}</svg>
-    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>`;
+    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>
+    ${glance ? button('te-expand', 'expand') : ''}`;
   const get = <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!;
   const buttons = (role: string) => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)];
   const screen = get('te-screen');
@@ -108,12 +117,16 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!window || window.remaining === null) return '<span class="te-missing"></span>';
     const remaining = projectedRemaining(window, now + tapeOffset, now)!;
     const amount = showUsed ? 100 - remaining : remaining;
-    const number = window.full ? text('full') : !showUsed && amount === 0 ? text('used') : String(Math.round(amount));
+    // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
+    // window the engine calls full may run over (AUD-07), so it is never written as used up.
+    const number = !window.full && !showUsed && amount === 0 ? text('used') : String(Math.round(amount));
     const until = window.reset - now - tapeOffset;
     const reset = until > 0 ? since(until / 60_000) : '';
     const seconds = window.wire.durationSeconds;
     const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
-    const description = reset ? teResetText(appearance.locale, reset, remaining === 0) : '';
+    // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
+    const description = !reset ? '' : window.full && remaining <= 0 ? teOverageReset(appearance.locale, reset) :
+      teResetText(appearance.locale, reset, remaining === 0);
     const label = showLabel ? local(window.wire.label) : '';
     const unit = /^\d+$/.test(number) ? '%' : '';
     return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
@@ -122,6 +135,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       ${window.runOut && !tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${label || description ? `<small>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+  }
+
+  /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
+  function shortWindow(window: QuotaWindow): string {
+    return teShortWindow(appearance.locale, window.wire.durationSeconds) ?? local(window.wire.label);
   }
 
   function windowRow(window: QuotaWindow, row: QuotaRow, now: number): string {
@@ -166,14 +184,28 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       <p>${text('compare')}${effortMark(current.effort)}${review("comparisonBasis")}</p>`;
   }
 
+  /** Spec §2 按量最后 / design review #1716 r3: credits, or a plan window at its limit that may run over (AUD-07). */
+  function payAsYouGo(row: QuotaRow, now: number) {
+    if (row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0) return true;
+    return row.windows.filter(planWide).some(window => window.full && (projectedRemaining(window, now + tapeOffset, now) ?? 0) <= 0);
+  }
+  /** A name in the availability line, marked（按量）when it is billed per use. */
+  function availableName(row: QuotaRow, now: number) {
+    const name = local(row.row.name);
+    return payAsYouGo(row, now) ? tePayAsYouGo(appearance.locale, name) : name;
+  }
+
   function availableRows(now: number) {
     const usable = (row: QuotaRow) => row.windows.filter(planWide).filter(window => window.remaining !== null);
-    const metered = (row: QuotaRow) => row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
+    // Admission: API credits, or every plan window has room or may run over (AUD-07). An exhausted hard limit always wins
+    // (Codex review #1716): payAsYouGo only labels and orders what is admitted.
+    const credits = (row: QuotaRow) => row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
+    const metered = (row: QuotaRow) => payAsYouGo(row, now);
     const horizon = (row: QuotaRow) => Math.min(...usable(row).map(window => window.runOut ?? Infinity));
     const strength = (row: QuotaRow) => Math.min(...usable(row).map(window => window.full ? 100 : window.remaining!));
     return rows.filter(row => {
       const windows = usable(row);
-      return !row.failed && !row.consent && (metered(row) || windows.length > 0 &&
+      return !row.failed && !row.consent && (credits(row) || windows.length > 0 &&
         windows.every(window => window.full || (projectedRemaining(window, now + tapeOffset, now) ?? 0) > 0));
     }).sort((a, b) => Number(metered(a)) - Number(metered(b)) || horizon(b) - horizon(a) || strength(b) - strength(a));
   }
@@ -181,7 +213,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   function warning(row: QuotaRow, window: QuotaWindow, now: number, available: QuotaRow[]): string {
     const name = local(row.row.name), label = local(window.wire.label), when = since((window.runOut! - now) / 60_000);
     const alternative = available.find(entry => entry !== row), next = alternative && local(alternative.row.name);
-    const metered = alternative?.account?.kind === 'api';
+    const metered = !!alternative && payAsYouGo(alternative, now);
     return teEarlyRunOut(appearance.locale, name, label, when, next, metered);
   }
 
@@ -259,15 +291,16 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const urgent = affected[0];
     const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + local(selected.account.plan.name) : '') :
       rows.length && rows.every(row => row.failed) ? review("failedAll") :
-      available.length ? text('available') + available.map(name).join(text('listSeparator')) : text('noneAvailable');
+      available.length ? text('available') + available.map(row => availableName(row, now)).join(text('listSeparator')) : text('noneAvailable');
     const previewPlate = tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${review("previewBadge")}${html(new Date(now + tapeOffset).toLocaleString(appearance.locale,
       { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${review("backToNow")}</button></div>` : '';
     const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-    return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
-      (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
+    const names = !selected && !(rows.length && rows.every(row => row.failed)) && available.length ? available.map(row => availableName(row, now)) : null;
+    return `<h2${names ? ` data-available="${html(JSON.stringify(names))}"` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
+      (model && !glance ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }
 
   function refresh() {
@@ -314,6 +347,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     reminderKey.dataset.unread = String(unreadCount);
     reminderKey.setAttribute('aria-pressed', String(alerts));
     reminderKey.title = alerts ? reminderWords.close : unreadLabel;
+    if (glance) {
+      const expand = get('te-expand');
+      expand.innerHTML = icon(offersDeck ? 7 : 8) + text(offersDeck ? 'toDeck' : 'expand');
+      expand.setAttribute('aria-label', offersDeck ? text('toDeck') + ' (⌘↩)' : text('expandLabel'));
+    }
     buttons('te-range-key').forEach((button, index) => {
       const value = COCKPIT_RANGES[index];
       button.textContent = teRangeNames[appearance.locale][value];
@@ -387,6 +425,17 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
       const fields = slots(row.windows);
       const tightest = limiting(fields.filter((window): window is QuotaWindow => !!window));
+      // Glance (Codex review #1716): its one reading comes from all plan-wide windows, not the Deck's lossy column slots,
+      // so a model-scoped window never stands in for the plan. A full window is never the limiting one; then the first
+      // plan-wide window with a reading is shown.
+      const planWindows = row.windows.filter(planWide);
+      const shown = limiting(planWindows) ?? planWindows.find(window => window.remaining !== null) ?? planWindows[0];
+      if (glance && !row.consent) {
+        // Spec 1.3 / prototype compactSVG: one line per subscription, its tightest window only.
+        return `<div role="row" class="${readingClass} te-glance-row">${summary}
+          <small class="te-window-name">${shown ? html(shortWindow(shown)) : ''}</small>
+          ${value(shown, row, now, false, true)}</div>`;
+      }
       return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${text('consentHint')}</button>` :
@@ -416,7 +465,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
     const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
       `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
-      ${pageView?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
+      ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !glance ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
     if (top.dataset.html !== topHTML) {
       top.innerHTML = topHTML;
@@ -434,12 +483,23 @@ function paint(root: HTMLElement, actions: CockpitActions) {
         column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
       }
       lower.dataset.html = lowerHTML;
+      fitAvailability();
       if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
         lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
       }
     }
     paintTapeCursor();
     tour.show(active && !!model, appearance.teTour === true, appearance.locale);
+  }
+
+  /** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
+  function fitAvailability() {
+    const heading = lower.querySelector<HTMLElement>('h2[data-available]');
+    if (!heading) return;
+    const names = JSON.parse(heading.dataset.available!) as string[];
+    for (let shown = names.length - 1; shown >= 1 && heading.scrollWidth > heading.clientWidth; shown--) {
+      heading.textContent = teAvailableSome(appearance.locale, names.slice(0, shown), names.length);
+    }
   }
 
   function after(owner: Element, duration: number, callback: () => void) {
@@ -521,6 +581,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       moveForm(false);
       return;
     }
+    if (action === 'expand') { actions.action('glanceToDeck'); return; }
     else if (action === 'all' || action === 'next') {
       resetTape();
       scope = 'all'; actions.action('scopeSelect', 'all'); preview = null; more = false; alerts = false; modelID = '';
@@ -605,6 +666,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!active || !event.isTrusted || event.ctrlKey || event.key === 'Tab' ||
       !(target instanceof Element) || (target !== document.body && !root.contains(target))) return;
     if (event.metaKey) {
+      if (glance && event.key === 'Enter') { event.preventDefault(); act('expand'); return; }
+      if (glance && event.key.toLowerCase() === 'w') { event.preventDefault(); actions.action('glanceDismiss'); return; }
       if (event.key.toLowerCase() === 'w') { event.preventDefault(); act('close'); }
       else if (/^[1-4]$/.test(event.key)) {
         const button = buttons('te-page-key')[Number(event.key) - 1];
@@ -616,15 +679,15 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     }
     const key = event.key.toLowerCase();
     if (key === 'enter' && event.repeat) { event.preventDefault(); return; }
-    const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3',
-      t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
+    const actionsByKey: Record<string, string> = glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
+      { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
       if (preview) preview = null;
       else if (alerts) alerts = false;
       else if (tapeOffset || tapeHover !== null) resetTape();
       else if (scope.startsWith('consent:')) { act('all'); event.preventDefault(); return; }
       else if (more) more = false;
-      else return;
+      else { if (glance) { actions.action('glanceEscape'); event.preventDefault(); } return; }
       refresh();
     } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
       if (preview) act('dial');
@@ -807,7 +870,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       if (!changed) return;
       if (value) {
         refresh();
-        moveForm(true);
+        // The Glance window grows and shrinks natively (#1704); only the Deck page plays its own open.
+        if (!glance) moveForm(true);
         if (appearance?.teSelfTest && !selfTestDone && root.dataset.reduceMotion !== 'true') {
           selfTestDone = true;
           root.dataset.selfTest = 'true';
@@ -817,6 +881,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       else { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); refresh(); }
     },
     nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
+    glance(value: boolean) { if (glance && offersDeck !== value) { offersDeck = value; refresh(); } },
     tick(now) { if (model) { model = { ...model, now }; refresh(); } },
     detected(tools) {
       const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
@@ -833,12 +898,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
 }
 
-export function createTESkin(): CockpitSkin {
+export function createTESkin(form: TEForm = 'deck'): CockpitSkin {
   let mounted: ReturnType<typeof paint> | undefined;
   return {
-    mount(root, actions) { mounted = paint(root, actions); return mounted; },
+    mount(root, actions) { mounted = paint(root, actions, form); return mounted; },
     render(model) { mounted?.render(model); },
-    geometry: () => teGeometry,
+    geometry: () => form === 'glance' ? teGlanceGeometry : teGeometry,
     tourTargets: {},
     visualScenes: ['te-deck-silver', 'te-deck-black'],
   };
