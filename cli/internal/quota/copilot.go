@@ -15,13 +15,32 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Independently implemented from the official Copilot SDK's documented server RPC and
 // wire contract (github/copilot-sdk, 538675843887643ce471c874a3a9870ebda3f6f4).
 // Authentication stays with the installed runtime. No session, turn, login, token import,
 // credential-file read/write, or inferred entitlement is needed.
-var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+type copilotAdapter struct{}
+
+func init() { registerReaderAdapter(copilotAdapter{}) }
+
+func (copilotAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{runtime: copilotBin()}
+}
+
+func (copilotAdapter) ConsentScope() string    { return consent.ScopeCopilotRuntimeUsage }
+func (copilotAdapter) DiagnosticRoute() string { return "stdio" }
+
+func (copilotAdapter) Read() *nativeReader {
+	return &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+}
+
+func (copilotAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseCopilot(raw, now)
+}
 
 var copilotBin = func() string {
 	if p := os.Getenv("MODELPLAN_COPILOT"); p != "" && filepath.IsAbs(p) {
@@ -37,7 +56,8 @@ func (e *copilotRPCError) Error() string { return copilotNext(e.state) }
 
 func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	bin := copilotBin()
+	adapter := copilotAdapter{}
+	bin := adapter.Detect(ctx).runtime
 	if bin == "" {
 		e.Error = copilotNext("not_detected")
 		e.ErrorCode = "runtime_missing"
@@ -58,7 +78,8 @@ func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Tim
 		}
 		return e
 	}
-	e = parseCopilot(raw, now)
+	blackboxAnswer(ctx, "copilot.quota", 0, "application/json", raw)
+	e = adapter.ParseWindows(raw, now)
 	if e.Status == "ok" {
 		e.ReportedModels = models
 	}

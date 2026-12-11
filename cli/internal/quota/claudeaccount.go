@@ -27,9 +27,35 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
+type claudeAdapter struct{}
+
+func init() { registerReaderAdapter(claudeAdapter{}) }
+
+func (claudeAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{profiles: claudeProfiles()}
+}
+
+func (claudeAdapter) ConsentScope() string    { return consent.ScopeClaudeAccountUsageSavedLogin }
+func (claudeAdapter) DiagnosticRoute() string { return "saved-login" }
+
 var claudeAccountReader = &nativeReader{
 	Name: "Claude Code", Regions: []string{"oauth"},
-	Profiles: claudeProfiles, Managed: collectClaudeAccount, LoginFiles: claudeLoginFiles,
+	Profiles: func() []ReaderProfile { return (claudeAdapter{}).Detect(context.Background()).profiles },
+	Managed:  collectClaudeAccount, LoginFiles: claudeLoginFiles,
+}
+
+func (claudeAdapter) Read() *nativeReader { return claudeAccountReader }
+
+func (claudeAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+	}
+	windows, ok := parseClaudeUsage(payload, now)
+	if !ok {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+	}
+	return codexbarEntry{Status: "ok", Windows: windows}
 }
 
 // The file credential, besides the account file in the profile (#911).
@@ -224,7 +250,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			binding = r.Previous.Account.Subscription
 		}
 	}
-	var usage map[string]json.RawMessage
+	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
 	if state != "" {
 		out := claudeFailure(state, claudeNextStep(state))
@@ -233,10 +259,11 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		out.RetryAfter = retry
 		return out
 	}
-	windows, ok := parseClaudeUsage(usage, r.Now)
-	if !ok {
+	reading := (claudeAdapter{}).ParseWindows(usage, r.Now)
+	if reading.Status != "ok" {
 		out := claudeFailure("unsupported_schema", "Claude usage is not supported yet")
 		out.Invalidate = changed
+		out.Entry.ErrorCode = reading.ErrorCode
 		return out
 	}
 	// The saved login may be replaced or removed while the requests run. A reading made with a
@@ -246,10 +273,10 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		out.Invalidate = true
 		return out
 	}
-	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: windows, Subscription: binding}
+	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Subscription: binding}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.
 	entry := readerEntry{Status: "ok", Account: a, Metadata: meta, ReportedModels: claudeModelAccess(r.Profile.AccountFile)}
-	if len(windows) == 0 {
+	if len(reading.Windows) == 0 {
 		entry.Notice = "This plan does not publish quota windows"
 	}
 	return readerOutcome{Entry: entry, RetryAfter: retry}
@@ -332,6 +359,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 		return "unavailable", time.Time{}, transportErrorCode(err)
 	}
 	defer resp.Body.Close()
+	if path != "/api/oauth/usage" || resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	retry := time.Time{}
 	if resp.StatusCode == 429 || resp.StatusCode == 503 {
 		if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 && seconds <= 86400 {
@@ -359,6 +389,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 	}
 	if len(b) > nativeMaxBody {
 		return "unsupported_schema", retry, "schema_changed"
+	}
+	if path == "/api/oauth/usage" {
+		blackboxAnswer(ctx, "claude.usage", resp.StatusCode, "application/json", b)
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		return "unsupported_schema", retry, jsonErrorCode(err)

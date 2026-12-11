@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -376,8 +377,20 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if !allowed {
 		return errors.New("saved-login consent required")
 	}
+	var round *blackbox.Round
+	if adapter := readerAdapters[provider]; adapter != nil {
+		ctx, round = blackbox.Begin(ctx, p.Cache, provider, blackboxTrigger(ctx))
+		round.Route(adapter.DiagnosticRoute())
+		defer func() {
+			if !round.Committed() && g.StillValid != nil && !g.StillValid() {
+				round.Discard("consent")
+			}
+			round.Finish()
+		}()
+	}
 	unlock, ok := lockFile(readerPath(p.Cache, provider)+".lock", now, time.Minute)
 	if !ok {
+		round.Skip("busy")
 		return fmt.Errorf("another provider read is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
@@ -388,6 +401,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	due := !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
 	if !due && !early && !localBackoffSpent {
+		round.Skip("not_due")
+		round.Cache("unchanged", "")
 		return nil
 	}
 	n := nativeReaders[provider]
@@ -481,6 +496,20 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return errors.New("reader consent changed")
 	}
 	e := out.Entry
+	if round != nil {
+		var before, after []Window
+		if previous.Account != nil {
+			before = previous.Account.Windows
+		}
+		if e.Account != nil {
+			after = e.Account.Windows
+		}
+		round.Result(e.ErrorCode, e.Status == "ok" && len(after) == 0, len(after))
+		if e.Status != "ok" && !out.Invalidate {
+			after = before
+		}
+		blackboxCache(round, e.Status == "ok", before, after, now)
+	}
 	if e.Status == "ok" && e.Account != nil {
 		e.Admission = admitted
 	}
@@ -570,10 +599,22 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if g.StillValid != nil && !g.StillValid() {
 		return errors.New("reader consent changed")
 	}
-	if g.Publish != nil {
-		return g.Publish(func() error { return saveReaderState(p.Cache, s) })
+	publish := func() error {
+		if err := saveReaderState(p.Cache, s); err != nil {
+			return err
+		}
+		round.Commit()
+		return nil
 	}
-	return saveReaderState(p.Cache, s)
+	if g.Publish != nil {
+		err = g.Publish(publish)
+	} else {
+		err = publish()
+	}
+	if err == nil && round != nil {
+		round.Card(nativeProjectedCard(p, provider, now))
+	}
+	return err
 }
 
 // readerAttemptCode is a bounded input code, not the rows classifier. Preserve
