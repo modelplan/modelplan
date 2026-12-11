@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 import type { Appearance, CockpitView, ShellState } from '../../bridge.js';
-import type { CockpitActions, CockpitSkin, DeckModel } from '../../deck-model.js';
+import { deckModel, type CockpitActions, type CockpitSkin, type DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } from '../../range.js';
+import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { cardFacts } from '../../calendar-data.js';
 import { createCautionMemory } from '../../caution-ack.js';
 import { cautionItems, readWindows } from '../../caution.js';
@@ -851,7 +852,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     restoreAcked(ids) { reminderMemory.restore(ids); },
     forgetAcked() { reminderMemory.forget(); },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
-      if (model) model = { ...model, now };
+      if (model) model = deckModel(model.received, now);
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
@@ -876,8 +877,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
       else { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); refresh(); }
     },
-    nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
-    tick(now) { if (model) { model = { ...model, now }; refresh(); } },
+    nextDeadline() {
+      if (!model) return null;
+      const next = Math.min(quotaDeadline(rows, model.now) ?? Infinity, nextSessionActivityDeadline(model.received, model.now));
+      return Number.isFinite(next) ? next : null;
+    },
+    tick(now) { if (model) { model = deckModel(model.received, now); refresh(); } },
     detected(tools) {
       const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
       if (selected && detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) scope = 'all';
