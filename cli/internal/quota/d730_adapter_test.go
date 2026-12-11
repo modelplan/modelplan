@@ -25,17 +25,18 @@ func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
 	if err := json.Unmarshal(body, &registry); err != nil {
 		t.Fatal(err)
 	}
+	if len(readerAdapters) != 1 || readerAdapters["claude"] == nil {
+		t.Errorf("D726 step 1 must register only Claude, got %d adapters", len(readerAdapters))
+	}
 	want := map[string]string{
-		"claude.saved_login":          consent.ScopeClaudeAccountUsageSavedLogin,
-		"copilot.runtime":             consent.ScopeCopilotRuntimeUsage,
-		"antigravity.language_server": consent.ScopeAntigravityRuntimeUsage,
-		"antigravity.hub":             consent.ScopeAntigravityRuntimeUsage,
-		"antigravity.agy_cli":         consent.ScopeAntigravityRuntimeUsage,
-		"kiro.runtime":                consent.ScopeKiroRuntimeUsage,
+		"claude.saved_login": consent.ScopeClaudeAccountUsageSavedLogin,
 	}
 	for _, route := range registry.Routes {
 		scope, migrated := want[route.ID]
 		if !migrated {
+			if route.Adapter != "" {
+				t.Errorf("%s declares adapter %q before its D726 stage", route.ID, route.Adapter)
+			}
 			continue
 		}
 		if route.Adapter != route.Reader || route.Scope != scope {

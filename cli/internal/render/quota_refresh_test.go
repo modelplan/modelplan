@@ -30,3 +30,19 @@ func TestQuotaSaysWhatARefreshDidAndWhenAReadingIsOld(t *testing.T) {
 		t.Fatalf("stale lines: %q", s)
 	}
 }
+
+func TestD726_QuotaShowsUncappedSpend(t *testing.T) {
+	zero := 0.0
+	var out bytes.Buffer
+	Style{T: EN}.Quota(&out, quota.Report{Accounts: []quota.Account{
+		{Source: "claude-code", Plan: "Enterprise", Windows: []quota.Window{
+			{Kind: "spend", Limit: "Extra usage", UsedUSD: &zero},
+		}},
+	}})
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "$0.00") && !strings.ContainsAny(line, "%/") && strings.Contains(line, "Extra usage") {
+			return
+		}
+	}
+	t.Fatalf("uncapped spend lacks a standalone amount: %q", out.String())
+}
