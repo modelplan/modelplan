@@ -238,6 +238,7 @@ struct DockHelpInteraction: Equatable {
     public var pluginCloseTitle: ((String) -> String?)?
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
+    var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -1987,12 +1988,16 @@ struct DockHelpInteraction: Equatable {
     }
     var tePrimaryModel: ((String, Date) -> String?)?
     func activateTETile(_ id: String) -> Bool {
-        guard usesTEWidget, cockpitEntryEnabled else { return false }
-        guard permitted, !retired, !retiring,
-              interactionView.interactionAnchor(id) != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
-              model?.inputs.contains(where: { $0.id == id }) == true else { return true }
+        let anchor = interactionView.interactionAnchor(id)
+        guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
+              anchor != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
+              model?.inputs.contains(where: { $0.id == id }) == true else { return false }
+        let frame = anchor.flatMap { anchor in
+            interactionView.window.map { $0.convertToScreen(interactionView.convert(anchor, to: nil)) }
+        } ?? widgetScreenFrame
+        let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
+        guard teWidgetEntryRequested?(id, point) == true else { return false }
         closeHeldCardEverywhere()
-        if let enter = subscriptionCockpitRequested { enter(id) } else { openConsole() }
         return true
     }
     private func nativeEdge(_ value: SettingsDockEdge) -> DockEdge {
@@ -2647,17 +2652,17 @@ struct DockHelpInteraction: Equatable {
         // them, then `newsLooksChanged`).
         publishAttention()
     }
-    /// D204 (G3-94): the ignition toggles an attached cockpit and brings a detached one to the front (the app decides).
+    /// The TE top key opens All through D695. D204 governs the legacy ignition.
     @objc private func ignitionPressed() {
         guard cockpitEntryEnabled, permitted, !retired else { return }
+        let point = ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
         if usesTEWidget {
-            closeHeldCardEverywhere()
-            if let enter = subscriptionCockpitRequested { enter("all") } else { openConsole() }
+            if !retiring, teWidgetEntryRequested?(nil, point) == true { closeHeldCardEverywhere() }
             return
         }
         guard let pressIgnition else { openConsole(); return }
         // b8-owner-20: the widget's display at the press: the ignition's own frame on screen, the pointer only without one.
-        closeHeldCardEverywhere(); pressIgnition(ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation)
+        closeHeldCardEverywhere(); pressIgnition(point)
     }
     @objc private func openConsole() {
         guard cockpitEntryEnabled, permitted, !retired, let showConsole else { return }
