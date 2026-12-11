@@ -117,7 +117,8 @@ func legacyObserve(t *testing.T, cache string, advance func(source, plan, limit 
 var a01Now = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
 func a01Window(kind string, used float64, at time.Time, origin string) quota.Window {
-	reset := a01Now.Add(96 * time.Hour)
+	// This legacy runtime cycle had reset before cross-scope retention shipped.
+	reset := a01Now.Add(24 * time.Hour)
 	minutes := 10080
 	if kind == "five_hour" {
 		reset, minutes = a01Now.Add(4*time.Hour), 300
@@ -371,7 +372,7 @@ func legacyRead(t *testing.T, cache, source, plan, kind string, windowMinutes in
 func TestA01LegacyAdvanceWithinTheSameSecondIsUntracked(t *testing.T) {
 	cache := a01Record(t)
 	last := a01Now.Add(10 * time.Minute)
-	cycles, pace := legacyRead(t, cache, "codex", "team", "weekly", 10080, a01Now.Add(96*time.Hour), 25, last.Add(500*time.Millisecond))
+	cycles, pace := legacyRead(t, cache, "codex", "team", "weekly", 10080, a01Now.Add(24*time.Hour), 25, last.Add(500*time.Millisecond))
 	if !cycles || pace {
 		t.Fatalf("legacy same-second reading: cycles.json rewritten %v (want true), pace.json %v (want false)", cycles, pace)
 	}

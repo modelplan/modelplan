@@ -274,7 +274,11 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 	if last, ok := copilotAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
-	if now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
+	next := s.NextAt
+	if IsManualRefresh(ctx) {
+		next = runtimeRetryDeadline(next, s.AttemptAt, s.ErrorCode)
+	}
+	if now.Before(next) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
 	// A supplied generation permits an authentication hold until a proven tool

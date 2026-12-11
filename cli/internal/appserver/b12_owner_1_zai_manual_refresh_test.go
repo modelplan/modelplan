@@ -168,13 +168,14 @@ func TestZaiMemberRefreshAfterAFailedAutomaticReadIsNotHeldByTheBackoff(t *testi
 	ran := make(chan bool, 4)
 	backend, paths, _ := refreshFixture(t, consent.ScopeZaiAccountUsageAPIKey)
 	var reads atomic.Int32
-	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now },
-		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
-			manual := now
+	clock := &syntheticRefreshClock{now: now}
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: clock.read,
+		Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
+			manual := at
 			if reads.Load() > 1 {
-				manual = now.Add(30 * time.Second)
+				manual = now.Add(time.Minute)
 			}
-			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now.Add(-time.Minute), ManualAt: &manual}, nil
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at.Add(-time.Minute), ManualAt: &manual}, nil
 		},
 		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
 			n := reads.Add(1)
@@ -216,6 +217,7 @@ func TestZaiMemberRefreshAfterAFailedAutomaticReadIsNotHeldByTheBackoff(t *testi
 		time.Sleep(10 * time.Millisecond)
 	}
 
+	clock.set(now.Add(30 * time.Second))
 	result, _, err := s.RequestMember(context.Background(), member)
 	if err != nil || result.Outcome != wire.MemberRefreshStarted {
 		t.Fatalf("member refresh held by the automatic back-off: %+v %v", result, err)
@@ -229,10 +231,10 @@ func TestZaiMemberRefreshAfterAFailedAutomaticReadIsNotHeldByTheBackoff(t *testi
 		t.Fatal("the member refresh did not run")
 	}
 
-	// A second push inside the spacing waits the spacing, not the ten-minute back-off.
+	// The successful manual read restores the ordinary refresh floor.
 	time.Sleep(300 * time.Millisecond)
 	result, _, err = s.RequestMember(context.Background(), member)
-	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || result.NotBefore.After(now.Add(30*time.Second)) {
+	if err != nil || result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || !result.NotBefore.Equal(now.Add(5*time.Minute+30*time.Second)) {
 		t.Fatalf("second push inside the spacing: %+v %v", result, err)
 	}
 }

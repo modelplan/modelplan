@@ -2,6 +2,7 @@
 package quota
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -45,3 +46,27 @@ func FailQuotaHistoryReadsForTest(t *testing.T, fail func(path string) bool) {
 func SavedLoginWindowForTest(w Window) Window { w.savedLogin = true; return w }
 
 func ApplyCodexAccountForTest(r *Report, cache string, now time.Time) { applyAccount(r, cache, now) }
+
+// CodexScopeReplayForTest uses the real account reader with a saved-login
+// response and a synthetic runtime whose successful fallback has one window.
+func CodexScopeReplayForTest(t *testing.T, at time.Time) (cache string, read func(time.Time), reject func()) {
+	t.Helper()
+	home, srv, _, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedIn(t, at.Add(72*time.Hour)))
+	week, hour := at.Add(7*24*time.Hour), at.Add(5*time.Hour)
+	srv.body = []byte(fmt.Sprintf(`{"plan_type":"pro","rate_limit":{"secondary_window":{"used_percent":43,"limit_window_seconds":604800,"reset_at":%d}}}`, week.Unix()))
+	bin, _ := fakeCodex(t, fmt.Sprintf(`{"rateLimits":{"planType":"pro","primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":%d}}}`, hour.Unix()))
+	cache = t.TempDir()
+	read = func(now time.Time) {
+		t.Helper()
+		if err := RefreshCodexAccount(t.Context(), cache, bin, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject = func() {
+		srv.mu.Lock()
+		srv.status = 401
+		srv.mu.Unlock()
+	}
+	return cache, read, reject
+}

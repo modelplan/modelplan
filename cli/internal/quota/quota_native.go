@@ -110,12 +110,40 @@ func legacyNativeReader(p Paths, provider string) bool {
 	return true
 }
 
+// readerAdapter is the contract for native quota providers. Discovery returns
+// only paths or process metadata. Read supplies the existing admitted collector
+// and ParseWindows returns window facts or a bounded reader error code.
+type readerAdapter interface {
+	Detect(context.Context) adapterTarget
+	ConsentScope() string
+	DiagnosticRoute() string
+	Read() *nativeReader
+	ParseWindows(json.RawMessage, time.Time) codexbarEntry
+}
+
+type adapterTarget struct {
+	profiles []ReaderProfile
+}
+
+var readerAdapters = map[string]readerAdapter{}
+
+func registerReaderAdapter(adapter readerAdapter) {
+	scope, ok := consent.Definition(adapter.ConsentScope())
+	if !ok || scope.Class == consent.Local {
+		panic("invalid reader adapter scope")
+	}
+	if readerAdapters[scope.Tool] != nil {
+		panic("duplicate reader adapter")
+	}
+	readerAdapters[scope.Tool] = adapter
+	nativeReaders[scope.Tool] = adapter.Read()
+}
+
 // nativeReaders: the registry. A provider without one stays on CodexBar.
 var nativeReaders = map[string]*nativeReader{
 	"antigravity": antigravityReader,
 	"grok":        grokReader,
 	"gemini":      geminiReader,
-	"claude":      claudeAccountReader,
 	"zai":         zaiReader,
 	"kimi":        kimiReader,
 	"cursor":      cursorReader,
@@ -164,6 +192,10 @@ func loadNative(cache string) *nativeSnap {
 	if status != "" {
 		return nil
 	}
+	return decodeNativeSnapshot(b)
+}
+
+func decodeNativeSnapshot(b []byte) *nativeSnap {
 	var s nativeSnap
 	if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return nil
@@ -192,6 +224,8 @@ func rememberNative(cache string, s *nativeSnap) {
 	}
 }
 
+var readKeptNativeSnapshot = readBounded
+
 // loadNativeKept is loadNative for a round that rewrites native.json: a snapshot that could not be read
 // (a transient error, a half-seen file) must not read as "nothing was cached", or the round would publish a
 // snapshot that forgot every provider's last good reading. It retries once, then falls back to the
@@ -201,13 +235,12 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 		return nil, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		b, status := readBounded(nativePath(cache), 256<<10)
+		b, status := readKeptNativeSnapshot(nativePath(cache), 256<<10)
 		switch status {
 		case "":
-			var s nativeSnap
-			if json.Unmarshal(b, &s) == nil && s.SchemaVersion == 1 {
-				rememberNative(cache, &s)
-				return &s, nil
+			if s := decodeNativeSnapshot(b); s != nil {
+				rememberNative(cache, s)
+				return s, nil
 			}
 		case "unreadable":
 		default:
@@ -223,7 +256,13 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 			return m.(nativeMemo).snap, nil
 		}
 	}
-	if _, status := readBounded(nativePath(cache), 256<<10); status == "unreadable" {
+	b, status := readKeptNativeSnapshot(nativePath(cache), 256<<10)
+	if status == "" {
+		s := decodeNativeSnapshot(b)
+		rememberNative(cache, s)
+		return s, nil
+	}
+	if status == "unreadable" {
 		// An existing snapshot that cannot be read right now (b12-owner-1, audit MP-08): a cold engine
 		// has no memory of it, and replacing it would erase every provider's last good reading. The
 		// round waits; a corrupt file (parsed badly) is the one case that is rewritten.
@@ -504,6 +543,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			due = err == nil && !now.Before(auto)
 		}
+		runtimeBudget := x.Provider == "kiro" || x.Provider == "copilot" || x.Provider == "antigravity"
+		if runtimeBudget && IsManualRefresh(ctx) && !retry {
+			_, at, err := runtimeRefreshDeadlines(p, x.Provider, previous[x.Provider])
+			if err != nil {
+				return err
+			}
+			due = n.budgetDue(p.Cache, now) && !now.Before(at)
+		}
 		if !due {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
@@ -527,7 +574,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		attemptCtx := roundCtx
 		var reserveErr error
-		if x.Provider == "zai" {
+		if x.Provider == "zai" || runtimeBudget {
 			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
 		} else {
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
@@ -728,7 +775,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		var finishErr error
-		if x.Provider == "zai" {
+		if x.Provider == "zai" || runtimeBudget {
 			finishErr = finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
 		} else {
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)

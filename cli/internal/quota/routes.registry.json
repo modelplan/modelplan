@@ -912,6 +912,7 @@
     },
     {
       "id": "claude.saved_login",
+      "adapter": "claude",
       "reader": "claude",
       "scope": "claude.account_usage.saved_login",
       "status": "unmigrated",
