@@ -3,7 +3,7 @@ import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
 import { teUsageWords } from '../../strings/te.js';
-import type { QuotaRow } from './quota.js';
+import { publishedModelLookup, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teUsageWords;
@@ -118,7 +118,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
     add(count, { tokens: entry.pricedTokens + entry.unpricedTokens, priced: entry.pricedTokens, usd: entry.estimatedUsd ?? 0 });
     models.set(entry.model, count);
   }
-  const names = new Map((data?.details?.publication?.models ?? data?.details?.publishedModels ?? []).map(model => [model.id, model.name]));
+  const names = publishedModelLookup(data?.details);
   const number = (n: number) => {
     for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
       if (n >= size) return [String(Math.round(n * 10 / size) / 10), unit] as const;
@@ -141,7 +141,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
-    line(selected.id + ':' + id, names.get(id) ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null)) :
+    line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null)) :
     rows.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));

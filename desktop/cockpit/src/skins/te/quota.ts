@@ -103,12 +103,16 @@ export interface ModelKey {
   current: string | null;
 }
 
+export function publishedModelLookup(details: WireCockpitData['details']) {
+  const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
+  return new Map(publication.map(model => [model.id, model]));
+}
+
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number): ModelKey[] {
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  const publication = [...data.details?.publishedModels ?? [], ...data.details?.publication?.models ?? []];
-  const byID = new Map(publication.map(model => [model.id, model]));
+  const byID = publishedModelLookup(data.details);
   const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number; position: number }>();
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;

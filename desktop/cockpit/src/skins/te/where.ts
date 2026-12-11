@@ -3,7 +3,7 @@ import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession 
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
 import { teWhereWords } from '../../strings/te.js';
-import { STALE_MS, type QuotaRow } from './quota.js';
+import { publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -18,7 +18,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
   const names = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
     .map(row => [row.id, appearance.locale === 'en' ? row.row.name.en : row.row.name.zh]));
-  const labels = new Map((data?.details?.publication?.models ?? data?.details?.publishedModels ?? []).map(model => [model.id, model.name]));
+  const labels = publishedModelLookup(data?.details);
   const belongs = (ref: string | null) => ref !== null && names.has(ref) && (!selected || selected.id === ref);
   const projectName = (kind: WireCockpitUsageProject['kind'], label: string | null, hidden: boolean) => {
     if (kind === 'independent') return words.independent;
@@ -55,7 +55,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const status = running ? words.running : words.last.replace('{at}', new Date(session.lastObservedAt)
       .toLocaleTimeString(appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false }));
-    const name = session.model ? labels.get(session.model) ?? session.model : '';
+    const name = session.model ? labels.get(session.model)?.name ?? session.model : '';
     const model = [name, session.effort].filter(Boolean).join(' ');
     return `<div class="te-where-session" role="row"><span role="rowheader"><b title="${html(title)}">${html(title)}</b><small>${html(tool)}</small></span>
       <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' : ''}${html(status)}</small>

@@ -307,7 +307,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const unreadCount = reminderMemory.unread(), reminderKey = get('te-alert');
     const reminderWords = teReminderWords[appearance.locale];
     const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
-    reminderKey.innerHTML = icon(6) + text('alerts') + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+    const alertsLabel = text('alerts');
+    if (reminderKey.dataset.locale !== appearance.locale) {
+      reminderKey.innerHTML = icon(6) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+      reminderKey.dataset.locale = appearance.locale;
+    }
+    reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);
     reminderKey.dataset.unread = String(unreadCount);
     reminderKey.setAttribute('aria-pressed', String(alerts));
     reminderKey.title = alerts ? reminderWords.close : unreadLabel;
@@ -394,11 +399,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       <span>${review("signInFound")} · ${review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') : '';
     const newest = reminderMemory.peek();
     const lowerHTML = alerts ? `<section data-role="te-reminder-list"><h2>${text('alerts')}
-      <small>${html(unreadLabel)}</small></h2>${reminders.length ?
-      `<ul class="te-reminders">${reminders.map(item =>
-        `<li data-level="${item.level}" data-newest="${item.stable === newest}">
+      <small>${html(unreadLabel)}</small></h2>${reminders.length || pending.length ?
+      `<ul class="te-reminders">${reminders.map(item => {
+        const followup = item.settings ? `<button type="button" data-act="reminder-settings" class="te-reminder-settings">${review('subscriptions')}</button>` :
+          item.detail ? `<small>${html(local(item.detail))}</small>` : '';
+        return `<li data-level="${item.level}" data-newest="${item.stable === newest}"${item.tip ? ` title="${html(local(item.tip))}"` : ''}>
           <i aria-hidden="true">${item.level === 'blue' ? '◇' : item.level === 'grey' ? '?' : '!'}</i>
-          <span>${html(local(item.text).replace(/。$/, ''))}</span></li>`).join('')}</ul>` :
+          <span>${html(local(item.text).replace(/。$/, ''))}${followup}</span></li>`;
+      }).join('')}${pending.map(tool => `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${text('waiting')}</span></li>`).join('')}</ul>` :
       `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
@@ -533,6 +541,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       alerts = !alerts; preview = null; more = false;
     }
     else if (action === 'dial') preview = null;
+    else if (action === 'reminder-settings') actions.action('openSettingsSubscriptions');
     else if (action === 'subscriptions') {
       const tool = consentTool()?.id ?? selected?.row.id;
       if (tool && detected.some(item => item.id === tool && item.detected)) actions.action('openSettingsRow', tool);
@@ -609,7 +618,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       return;
     }
     const key = event.key.toLowerCase();
-    if (key === 'enter' && event.repeat) { event.preventDefault(); return; }
+    if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
     const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3',
       t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {

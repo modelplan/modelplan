@@ -107,3 +107,17 @@ test('Usage clears the previous tool history on a new display without its bindin
   await expect(page.getByText('Share 60%')).toHaveCount(0);
   await expect(page.getByText('No recorded usage')).toBeVisible();
 });
+
+test('ghglm-1709-8: Usage names recorded models from the supplemental published list', async ({ page }) => {
+  const data = usageSample();
+  const [current] = data.details.publication.models;
+  data.details.publishedModels = [{ ...current, name: 'Old Alpha' }, { ...current, id: 'extra-0', name: 'Charlie' }];
+  data.history.cost.models.today[1].model = 'extra-0';
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  await expect(rows).toContainText('Charlie', { timeout: 2000 });
+  await expect(rows).toContainText('Alpha');
+  await expect(rows).not.toContainText('Old Alpha');
+});
