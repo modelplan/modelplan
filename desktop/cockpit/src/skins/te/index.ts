@@ -333,10 +333,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     });
     const dot = get('te-dot');
     const showingPreview = !!preview && !holdingDial;
-    const label = `${showingPreview ? review("previewBadge") : ''}${key?.model.name ?? ''} ${effortMark(displayedEffort)}`.trim();
-    if (dot.getAttribute('aria-label') !== label) {
-      dot.setAttribute('aria-label', label);
-      dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, review("previewDisplay"));
+    const caption = showingPreview ? review("previewDisplay") : key?.model.name ?? review("emptyModelDisplay");
+    const currentCaption = showingPreview && key?.current ? `${review("currentDisplay")} ${effortMark(key.current)}` : '';
+    const label = key ? `${showingPreview ? review("previewBadge") : ''}${key.model.name} ${effortMark(displayedEffort)}` :
+      review("emptyModelDisplay");
+    const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
+    if (dot.getAttribute('aria-label') !== accessibleLabel) {
+      dot.setAttribute('aria-label', accessibleLabel);
+      dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, currentCaption);
     }
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const heading = selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
@@ -346,7 +350,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
       const reserve = model && row.account ? cardFacts(model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
       const status = observe(row, now) || [plan, reserve ? teReserveText(appearance.locale, reserve) : ''].filter(Boolean).join(' · ');
-      const summary = `<strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>`;
+      const summary = `<strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>
+        <span class="te-reading-name" title="${html(name)}">${html(name)}</span>
+        <small title="${html(status)}">${html(status)}</small></span></strong>`;
       const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
       if (selected && !row.consent) {
         return `<div class="${readingClass} te-window-list" role="rowgroup">
