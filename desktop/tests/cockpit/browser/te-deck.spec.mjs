@@ -214,11 +214,13 @@ test('TE-05: saved percentage basis changes both the quota value and bar on load
   await assertBasis(20, 2);
 });
 
-test('D697: knob preview posts haptic feedback and changes no reader setting', async ({ page }) => {
+test('D696 and D697: knob preview requests detent feedback only with motion enabled', async ({ page }) => {
   const { receive } = await open(page);
   expect(await receive('display', { data: readings() })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
+  const pointer = dial.locator('i');
+  await expect(pointer).toHaveCSS('transition-duration', '0.14s');
   const before = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
   await expect(page.getByText(/Compare only, nothing changes/)).toBeVisible();
@@ -227,6 +229,14 @@ test('D697: knob preview posts haptic feedback and changes no reader setting', a
   await expect(page.getByText(/Compare only, nothing changes/)).toHaveCount(0);
   expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))
     .toEqual(['deckDetent']);
+
+  expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: true })).toBe(true);
+  await expect(pointer).toHaveCSS('transition-duration', '0s');
+  const reducedStart = await page.evaluate(() => window.sent.length);
+  await dial.press('ArrowLeft');
+  await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
+  expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), reducedStart))
+    .toEqual([]);
 });
 
 test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed back to now', async ({ page }) => {
