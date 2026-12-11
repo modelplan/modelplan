@@ -402,7 +402,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<h2><span>${review("noReminders")}</span><small>${reminderWords.hide}</small></h2>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      pageView && (pageView !== where || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
+      pageView && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);
