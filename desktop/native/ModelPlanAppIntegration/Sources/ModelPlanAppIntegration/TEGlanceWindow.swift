@@ -10,6 +10,13 @@ import QuartzCore
     var onDrag: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    /// ghglm-1704-3: AppKit offers a ⌘-key to the key window's performKeyEquivalent and then to the main menu before
+    /// sendEvent. While Settings is open the app menu's "Close Window" (⌘W) would take it and close the panel behind the
+    /// entry state machine's back. Glance's own ⌘-keys go to its owner first, as the Deck's panel does.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.contains(.command), onKey?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .keyDown: if onKey?(event) == true { return }

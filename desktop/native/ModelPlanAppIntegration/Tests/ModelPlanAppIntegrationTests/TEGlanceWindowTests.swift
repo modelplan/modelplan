@@ -158,6 +158,41 @@ import XCTest
         XCTAssertEqual(routed, [.glanceTearOff])
         glance.handOffToDeck()
     }
+    /// ghglm-1704-3: with the app's own menu installed as the main menu (Settings open), ⌘W on the key Glance panel is
+    /// Glance's dismissal through the state machine; the menu's "Close Window" never closes the panel behind its back.
+    func testD695CommandWWithTheAppMenuInstalledRoutesGlanceDismiss() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("glance-cmdw-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
+        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
+        await app.prepare()
+        let close = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "w" })
+        XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)), "the app menu carries Close Window on ⌘W")
+        let savedMenu = NSApp.mainMenu
+        NSApp.mainMenu = app.applicationMenu
+        addTeardownBlock { @MainActor in NSApp.mainMenu = savedMenu }
+
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        let panel = try XCTUnwrap(glance.panel)
+        panel.makeKey()
+        let commandW = key(13, "w", .command, window: panel.windowNumber)
+        // AppKit asks the key window first: the panel takes ⌘W for the state machine.
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandW))
+        XCTAssertEqual(routed, [.glanceDismiss])
+        // When the panel is the key window the whole AppKit dispatch (key window, then the main menu) ends the same way.
+        if NSApp.keyWindow === panel {
+            NSApp.sendEvent(commandW)
+            XCTAssertEqual(routed, [.glanceDismiss, .glanceDismiss])
+        }
+        XCTAssertEqual(glance.phase, .open, "only the state machine's close closes Glance")
+        XCTAssertTrue(panel.isVisible)
+        glance.handOffToDeck()
+    }
     func testD695EndToEndMarkClickTwiceOpensAndClosesTheRealPanel() throws {
         let glance = glance()
         let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
