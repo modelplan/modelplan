@@ -3,11 +3,16 @@ name: Rocket widget report
 on:
   pull_request:
     paths: ['desktop/native/**', 'desktop/tests/cockpit/rocket-frozen.json', '.github/workflows/rocket-widget-report.yml']
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: rocket-widget-report-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   native-report:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
