@@ -245,12 +245,14 @@ import QuartzCore
         if let global = NSEvent.addGlobalMonitorForEvents(matching: presses, handler: { [weak self] _ in
             MainActor.assumeIsolated { if self?.isVisible == true { self?.environment.route(.glanceDismiss) } }
         }) { monitors.append(global) }
-        let dismiss: (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { if self?.isVisible == true { self?.environment.route(.glanceDismiss) } }
+        // A Space or display change takes Glance's place away: it closes (through the state machine).
+        for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
+                               (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if self?.isVisible == true { self?.environment.route(.glanceDismiss) } }
+            }
+            observers.append((center, token))
         }
-        let workspace = NSWorkspace.shared.notificationCenter
-        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: dismiss)))
-        observers.append((.default, NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: dismiss)))
     }
     private func stopWatching() {
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
