@@ -335,7 +335,13 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-tour h2 { margin:0 0 5px; font:700 14px/18px 'DM Sans',system-ui,sans-serif; outline:none }
 .te-tour p { margin:0 0 4px; font:500 11px/14px 'DM Sans',system-ui,sans-serif; white-space:nowrap }
 .te-tour-controls { margin-top:28px; color:var(--te-muted); white-space:nowrap }
-.te-deck[data-tour-step="4"] .te-tour-controls { margin-top:0 }
+.te-deck[data-tour-step="4"] .te-tour { top:238px }
+.te-deck[data-tour-step="4"] .te-tour h2 { margin-bottom:2px }
+.te-deck[data-tour-step="4"] .te-tour p { line-height:12px; margin:0 }
+.te-deck[data-tour-step="4"] .te-tour-controls { margin-top:3px }
+.te-deck[data-tour-step] .te-reading strong > span { white-space:nowrap; overflow-wrap:normal }
+.te-deck[data-tour-step] .te-first-row { min-height:48px; border-bottom:1px solid var(--te-empty) }
+.te-deck .te-tour-add { margin:8px 0 0; padding:6px 8px; border:1px dashed var(--te-rule); color:var(--te-muted) }
 .te-tour-controls button { appearance:none; padding:0; border:0; font:inherit; color:inherit; background:none; cursor:pointer }
 .te-tour-controls button:hover { color:var(--te-ink); text-decoration:underline }
 .te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }

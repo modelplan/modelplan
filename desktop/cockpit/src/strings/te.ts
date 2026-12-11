@@ -352,7 +352,7 @@ export const teSubscriptionWords = {
 
 export const teTourWords = {
   en: {
-    start: 'Start', back: 'Back', next: 'Next', skip: 'Skip', finish: 'Finish', replay: 'Replay tour', firstRun: 'First run',
+    start: 'Start', back: 'Back', next: 'Next', skip: 'Skip', finish: 'Finish', replay: 'Replay tour', firstRun: 'First run', addHint: '+ Add a subscription · Settings › Subscriptions', later: 'For later',
     steps: [
       ['Meet the Deck', 'Six steps, one minute. Esc skips; replay from Settings.', 'It only reads quota and never changes a setting.'],
       ['Number keys = pick a subscription', 'Press 1–4; All goes back; Page flips these four.', 'Orange marks your selection. A breathing white lamp means running.'],
@@ -363,7 +363,7 @@ export const teTourWords = {
     ],
   },
   'zh-CN': {
-    start: '开始', back: '上一步', next: '下一步', skip: '跳过', finish: '完成', replay: '重放引导', firstRun: '第一次打开',
+    start: '开始', back: '上一步', next: '下一步', skip: '跳过', finish: '完成', replay: '重放引导', firstRun: '第一次打开', addHint: '+ 接入订阅 · 在设置 › 订阅里加', later: '以后再说',
     steps: [
       ['认识操控台', '六步，一分钟。随时 Esc 跳过，设置里能重放。', '它只读额度，不改任何设置。'],
       ['编号键 = 选订阅', '按 1–4 选订阅；「全部」回总览；翻页换这四颗。', '橙灯 = 你在哪，白灯呼吸 = 这家正在运行。'],

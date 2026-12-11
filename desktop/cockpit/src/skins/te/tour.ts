@@ -33,7 +33,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
       <div class="te-tour-controls">
         <button type="button" data-tour="next">${step === 0 || step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
         ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
-        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>
+        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${step === 0 ? words.later : words.skip}</button>
       </div>`;
     border.hidden = !spot;
     if (spot) {

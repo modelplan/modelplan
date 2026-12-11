@@ -392,9 +392,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
           data-act="consent-review:${html(row.row.id)}">${text('consentHint')}</button>` :
           fields.map((window, index) => value(window, row, now, index === 2, window === tightest)).join('')}</div>`;
     }).join('');
+    const tourFirst = firstRun && appearance.teTour;
     const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
-      <span>${review("signInFound")} · ${review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') : '';
+      <span>${review("signInFound")}${tourFirst ? '' : ' · ' + review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') +
+      (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[appearance.locale].addHint}</p>` : '') : '';
     const newest = reminderMemory.peek();
     const lowerHTML = alerts ? `<section data-role="te-reminder-list"><h2>${text('alerts')}
       <small>${html(unreadLabel)}</small></h2>${reminders.length ?
