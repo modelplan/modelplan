@@ -248,3 +248,47 @@ test('MP1705-4: confirmed peaks hatch only buckets in the visible bank and selec
     await expect(hatched).toHaveCount(1);
   }
 });
+
+test('D712 design 1–8: Usage shows observed row trends, tier, range, missing readings and the selected heading', async ({ page }) => {
+  const data = usageSample();
+  const costs = data.history.cost.models;
+  const slot = (size, amount) => Array.from({ length: size }, (_, index) => index === 0 ? amount : 0);
+  costs.today = costs.today.map(model => ({ ...model, trend: slot(24, model.pricedTokens + model.unpricedTokens) }));
+  costs.recent7d = costs.recent7d.map(model => ({ ...model, trend: slot(7, model.pricedTokens + model.unpricedTokens) }));
+  costs.recent30d = costs.recent30d.map(model => ({ ...model, trend: slot(30, model.pricedTokens + model.unpricedTokens) }));
+  data.details.recentSessions = [{ sessionRef: '00000000000000a1', subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model: 'model-a', effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: 600_000 }];
+  const receive = await openUsage(page, data);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await page.getByRole('button', { name: '用量', exact: true }).click();
+  const row = name => page.locator('.te-usage-row').filter({ hasText: name });
+  const trend = name => row(name).locator('[data-role=te-usage-trend] rect');
+  await expect(trend('Codex')).toHaveCount(24, { timeout: 2000 });
+  await expect(trend('Codex').nth(2)).toHaveAttribute('data-tokens', '1000000');
+  await expect(trend('Codex').nth(12)).toHaveAttribute('data-current', 'true');
+  await expect(row('Cursor')).toContainText('没有记录');
+  await expect(page.locator('.te-usage-labels')).toContainText('每小时');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(row('Alpha').locator('[data-role=te-usage-effort]')).toHaveText('★M');
+  await expect(trend('Alpha').first()).toHaveAttribute('data-tokens', '600000');
+
+  const title = page.locator('[data-role=te-usage-chart] h2');
+  await page.getByRole('button', { name: '7天', exact: true }).click();
+  await expect(trend('Alpha')).toHaveCount(7);
+  await expect(row('Alpha').locator('[data-role=te-usage-range]')).toHaveText(['7天', '7天']);
+  await expect(title).toContainText('7天 · 每天');
+  await expect(title).toHaveCSS('font-weight', '700');
+  await page.getByRole('button', { name: '30天', exact: true }).click();
+  await expect(trend('Alpha')).toHaveCount(30);
+  await expect(page.getByText('本周', { exact: true })).toBeVisible();
+
+  const pending = data.projection.rows[1];
+  pending.consent = 'unset'; pending.state = 'needs_consent'; pending.accounts = [];
+  data.history = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-usage-labels')).toContainText('token');
+  await expect(page.locator('.te-usage-labels')).not.toContainText('输出');
+  await page.getByRole('button', { name: '2 · Claude Code' }).click();
+  await expect(page.getByRole('table')).toHaveAccessibleName('用量 · Claude Code');
+  await expect(page.getByRole('button', { name: '用量', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});

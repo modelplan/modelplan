@@ -342,9 +342,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const firstRun = scope === 'all' && detectionList;
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
-      selected, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
+      selected, models, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const heading = usage ? tePageNames[appearance.locale][1] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
-      selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
+      focusedTool ? tePageNames[appearance.locale][screenPage] + ' · ' + focusedTool.name :
+      selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
     const rowsHTML = usage?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
