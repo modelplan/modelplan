@@ -9,7 +9,7 @@ public enum SettingsError: Error, Equatable {
 public enum SettingsTheme: String, Codable, CaseIterable, Sendable { case system, day, night }
 /// D604 (owner 2026-12-07): the night cockpit's colourway. Deep graphite is the default; grey is the original side-frame grey.
 /// Settings > Appearance; the quota widget is unchanged by it.
-public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey }
+public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey, teSystem, teSilver, teBlack }
 public enum SettingsSize: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
     public var nozzleDiameter: CGFloat {

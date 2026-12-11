@@ -457,6 +457,21 @@ extension CoordinatorTests {
     func load()->CockpitRange? { saved }
     func save(_ value:CockpitRange) { saved=value }
   }
+  /// D696: #1685's deckDetent and `feel` reach the host's one feedback hook (settings, rate limit), not a second haptic path.
+  @MainActor func testD696DeckDetentAndFeelGoToOnFeel() async throws {
+    var pages:[PageProbe]=[]
+    let coordinator=EngineCockpitCoordinator { context in let page=PageProbe(context);pages.append(page);return page }
+    var felt:[CockpitFeel]=[], other:[CockpitIntent]=[]
+    coordinator.onFeel={ felt.append($0) }
+    coordinator.onIntent={ other.append($0) }
+    let client=HeldClient();coordinator.bind(client:client)
+    let delivery=EngineDeliveryContext(sessionID:"s-00000000-0000-0000-0000-000000000001",floor:.init(storeEpoch:"synthetic",generation:1),revision:1)
+    await coordinator.consume(.context(delivery));coordinator.open()
+    let page=try XCTUnwrap(pages.last)
+    page.onIntent?(.deckDetent); page.onIntent?(.feel(.press)); page.onIntent?(.feel(.detent))
+    XCTAssertEqual(felt,[.detent,.press,.detent])
+    XCTAssertEqual(other,[],"no feedback intent escapes to the host's other handlers")
+  }
   @MainActor func testRangeIsTheAppsStateBeforeLoadAndAcrossARestart() async throws {
     var pages:[PageProbe]=[]
     let memory=RangeMemoryProbe(.sevenDays),range=CockpitRangeState(memory:memory)

@@ -262,6 +262,9 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         if let snapshot, let effective { onEnvironmentChange?(snapshot, effective) }
     }
     @discardableResult public func commit(_ edit: SettingsB20Edit) async throws -> SettingsSnapshot {
+        if case .skin(let skin) = edit, skin != .graphite, skin != .grey, !context.supportsTESkin {
+            throw SettingsEditorError.actionUnavailable
+        }
         let id: String? = { if case .percentagePin(let id, _) = edit { return id }; return nil }()
         return try await transact(subscriptionID: id, quotaPreviewID: id) { try edit.apply(to: &$0) }
     }
