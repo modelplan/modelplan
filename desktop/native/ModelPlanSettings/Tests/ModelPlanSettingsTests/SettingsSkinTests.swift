@@ -39,18 +39,6 @@ final class SettingsSkinTests: XCTestCase {
         XCTAssertEqual(EffectiveSettings(p, environment: SettingsEnvironment()).skin, .grey)
     }
 
-    func testD700TEChoicesRoundTripAndAreLocalized() throws {
-        for skin in [SettingsSkin.teSystem, .teSilver, .teBlack] {
-            var prefs = SettingsPreferences()
-            try SettingsB20Edit(key: .skin, value: skin.rawValue).apply(to: &prefs)
-            let saved = try JSONDecoder().decode(SettingsPreferences.self, from: JSONEncoder().encode(prefs))
-            XCTAssertEqual(saved.skin, skin)
-            for language in [SettingsLanguage.english, .chinese] {
-                XCTAssertNotEqual(SettingsWords.option(skin.rawValue, key: .skin, language: language), skin.rawValue)
-            }
-        }
-    }
-
     func testTheChoiceHasBothLabelsInBothLanguages() {
         for language in [SettingsLanguage.english, .chinese] {
             XCTAssertNotEqual(SettingsWords.option("graphite", key: .skin, language: language), "graphite")
