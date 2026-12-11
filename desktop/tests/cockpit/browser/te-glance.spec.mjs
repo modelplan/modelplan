@@ -99,9 +99,10 @@ for (const theme of ['day', 'night']) {
     await expect(available).toBeVisible();
     expect(await available.evaluate(node => node.scrollWidth <= node.clientWidth && node.getClientRects().length === 1 &&
       node.getBoundingClientRect().height < 24)).toBe(true);
-    expect(await available.innerText()).toMatch(/^Available: (Gemini CLI, Codex, Claude Code, Cursor|.+ \+\d)$/);
-    // Design review #1716 r2: a full window (may run over, AUD-07) with nothing left reads 0%, never Used; its reset below.
+    expect(await available.innerText()).toMatch(/^Available: Codex, .+ \+\d$/);
+    // Design review #1716 r3: a window at its limit that may run over (AUD-07) reads 0%, with "Overage · resets in 1h" below.
     await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('0%');
+    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('Overage · resets in 1h');
     await glance.evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-1x.png`), scale: 'css' });
   });
@@ -159,8 +160,8 @@ test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver an
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
     const line = page.getByRole('heading', { name: /^能用：/ });
     expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height < 24)).toBe(true);
-    expect(await line.innerText()).toMatch(/^能用：(Gemini CLI、Codex、Claude Code、Cursor|.+ 等 4 家)$/);
-    await expect(page.locator('.te-glance-row').nth(3).locator('small').last()).toContainText('后恢复');
+    expect(await line.innerText()).toMatch(/^能用：Codex、.+ 等 4 家$/);
+    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('超额按量 · 1时后恢复');
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
   }
 });
@@ -182,6 +183,14 @@ test('Design review #1716 r2: the cell bar follows the actual remaining amount; 
   await expect(row(1).locator('.te-bar .lit')).toHaveCount(4);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-100-1x.png'), scale: 'css' });
+});
+
+test('Design review #1716 r3: a subscription past its limit on overage goes last in the availability line, marked PAYG', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = [data.projection.rows[3], data.projection.rows[0]];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: /^Available:/ })).toHaveText('Available: Codex, Gemini CLI (PAYG)');
 });
 
 test('D695: keys 1–4 select a subscription in Glance like on the Deck', async ({ page }) => {

@@ -8,7 +8,7 @@ import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry, teGlanceGeometry } from './geometry.js';
-import { teCopy, teAvailableSome, teShortWindow, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
+import { teCopy, teAvailableSome, teOverageReset, tePayAsYouGo, teShortWindow, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
@@ -114,7 +114,9 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     const reset = until > 0 ? since(until / 60_000) : '';
     const seconds = window.wire.durationSeconds;
     const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
-    const description = reset ? teResetText(appearance.locale, reset, remaining === 0) : '';
+    // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
+    const description = !reset ? '' : window.full && remaining <= 0 ? teOverageReset(appearance.locale, reset) :
+      teResetText(appearance.locale, reset, remaining === 0);
     const label = showLabel ? local(window.wire.label) : '';
     const unit = /^\d+$/.test(number) ? '%' : '';
     return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
@@ -168,9 +170,20 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
       <p>${text('compare')}${html(current.label)}${review("comparisonBasis")}</p>`;
   }
 
+  /** Spec §2 按量最后 / design review #1716 r3: credits, or a plan window at its limit that may run over (AUD-07). */
+  function payAsYouGo(row: QuotaRow, now: number) {
+    if (row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0) return true;
+    return row.windows.filter(planWide).some(window => window.full && (projectedRemaining(window, now + tapeOffset, now) ?? 0) <= 0);
+  }
+  /** A name in the availability line, marked（按量）when it is billed per use. */
+  function availableName(row: QuotaRow, now: number) {
+    const name = local(row.row.name);
+    return payAsYouGo(row, now) ? tePayAsYouGo(appearance.locale, name) : name;
+  }
+
   function availableRows(now: number) {
     const usable = (row: QuotaRow) => row.windows.filter(planWide).filter(window => window.remaining !== null);
-    const metered = (row: QuotaRow) => row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
+    const metered = (row: QuotaRow) => payAsYouGo(row, now);
     const horizon = (row: QuotaRow) => Math.min(...usable(row).map(window => window.runOut ?? Infinity));
     const strength = (row: QuotaRow) => Math.min(...usable(row).map(window => window.full ? 100 : window.remaining!));
     return rows.filter(row => {
@@ -183,7 +196,7 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
   function warning(row: QuotaRow, window: QuotaWindow, now: number, available: QuotaRow[]): string {
     const name = local(row.row.name), label = local(window.wire.label), when = since((window.runOut! - now) / 60_000);
     const alternative = available.find(entry => entry !== row), next = alternative && local(alternative.row.name);
-    const metered = alternative?.account?.kind === 'api';
+    const metered = !!alternative && payAsYouGo(alternative, now);
     return teEarlyRunOut(appearance.locale, name, label, when, next, metered);
   }
 
@@ -261,14 +274,14 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     const urgent = affected[0];
     const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + local(selected.account.plan.name) : '') :
       rows.length && rows.every(row => row.failed) ? review("failedAll") :
-      available.length ? text('available') + available.map(name).join(text('listSeparator')) : text('noneAvailable');
+      available.length ? text('available') + available.map(row => availableName(row, now)).join(text('listSeparator')) : text('noneAvailable');
     const previewPlate = tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${review("previewBadge")}${html(new Date(now + tapeOffset).toLocaleString(appearance.locale,
       { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${review("backToNow")}</button></div>` : '';
     const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-    const names = !selected && !(rows.length && rows.every(row => row.failed)) && available.length ? available.map(name) : null;
+    const names = !selected && !(rows.length && rows.every(row => row.failed)) && available.length ? available.map(row => availableName(row, now)) : null;
     return `<h2${names ? ` data-available="${html(JSON.stringify(names))}"` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
       (model && !glance ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }

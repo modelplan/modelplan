@@ -257,6 +257,14 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
   if (hours < 48) return locale === 'zh-CN' ? hours + '时' : hours + 'h';
   return locale === 'zh-CN' ? (days === 7 ? '周' : days + '天') : days + 'd';
 }
+/** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
+export function teOverageReset(locale: keyof typeof teCopy, duration: string): string {
+  return locale === 'zh-CN' ? `超额按量 · ${duration}后恢复` : `Overage · resets in ${duration}`;
+}
+/** Design review #1716 r3: a pay-as-you-go or overage subscription in the availability line (same mark as teEarlyRunOut). */
+export function tePayAsYouGo(locale: keyof typeof teCopy, name: string): string {
+  return locale === 'zh-CN' ? `${name}（按量）` : `${name} (PAYG)`;
+}
 /** Design review #1716 (1): the availability line keeps one line; what does not fit is counted. */
 export function teAvailableSome(locale: keyof typeof teCopy, names: readonly string[], total: number): string {
   return locale === 'zh-CN' ? `${teCopy[locale].available}${names.join(teCopy[locale].listSeparator)} 等 ${total} 家` :
