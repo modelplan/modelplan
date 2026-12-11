@@ -55,7 +55,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-sub b { font-size:20px; font-weight:500 }
 .te-deck .te-vendor { width:16px; height:16px; object-fit:contain; filter:grayscale(1) brightness(0) invert(.94); flex-shrink:0 }
 .te-deck .te-vendor[src$="openai-white.svg"] { transform:scale(1.7) }
-.te-deck .te-sub[data-exhausted=true] .te-vendor, .te-deck .te-sub[data-exhausted=true] b { opacity:.45 }
+.te-deck .te-sub[data-exhausted=true] .te-vendor { opacity:.45 }
 .te-deck .te-sub:disabled { opacity:1 }
 .te-deck .te-sub:disabled b { opacity:.35 }
 .te-deck .te-sub[data-act="0"] { top:100px }
@@ -104,12 +104,12 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-reading strong { display:flex; align-items:flex-start; gap:6px; font-size:14px; line-height:1.12 }
 .te-deck .te-reading strong > span:last-child { min-width:0; overflow-wrap:anywhere }
 .te-deck .te-reading strong .te-vendor { margin-left:-18px }
-.te-deck .te-reading strong small { display:block; margin-top:5px; font:500 11px/1.18 'DM Sans',system-ui,sans-serif }
+.te-deck .te-reading strong small { display:block; margin-top:5px; font:500 11px/1.18 'DM Sans',system-ui,sans-serif; white-space:nowrap }
 .te-deck .te-reading > span:not(.te-value):not(.te-missing) { grid-column:2 / -1 }
 .te-deck .te-reading small, .te-deck .te-reading sup { color:var(--te-muted) }
 .te-deck .te-value { display:grid; gap:2px; padding:2px 0 }
 .te-deck .te-reading-clip { display:flex; align-items:center; gap:4px; height:20px; overflow:hidden }
-.te-deck .te-value b { font-size:19px; line-height:1; font-variant-numeric:tabular-nums }
+.te-deck .te-value b { font-size:19px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums }
 .te-deck .te-value b span { display:inline-block }
 .te-deck .te-value sup { font-size:11px; font-weight:500; vertical-align:baseline }
 .te-deck .te-value small { font:500 11px/1 'DM Sans',system-ui,sans-serif }
@@ -174,7 +174,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-models { top:468px }
 .te-deck .te-pages .te-key { background:var(--te-page); color:var(--te-page-text) }
 .te-deck .te-pages .te-key:disabled { opacity:1 }
-.te-deck .te-pages .te-key, .te-deck [data-role=te-close] { display:inline-flex; justify-content:center; align-items:center; gap:7px }
+.te-deck .te-pages .te-key, .te-deck [data-role=te-close], .te-deck [data-role=te-next], .te-deck [data-role=te-alert] { display:inline-flex; justify-content:center; align-items:center; gap:7px }
 .te-deck .te-models .te-key { background:var(--te-model); color:var(--te-page-text); padding:4px }
 .te-deck[data-finish=black] .te-models .te-key { color:var(--te-function-text) }
 .te-deck .te-model-window, .te-deck .te-dot { background:var(--te-model-screen); border-radius:3px; color:var(--te-ink);
@@ -183,13 +183,22 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-model-window > span:first-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-model-bottom { display:flex; justify-content:space-between }
 .te-deck .te-model-window .star { color:var(--te-accent) }
-.te-deck .te-dot { position:absolute; top:420px; left:356px; width:76px; height:88px; padding:4px; border:2px solid var(--te-frame) }
+.te-deck .te-dot { position:absolute; top:420px; left:356px; width:76px; height:88px; padding:2px; border:2px solid var(--te-frame) }
 .te-deck .te-dot svg { display:block; width:100%; height:100%; fill:var(--te-ink); font-weight:700 }
-.te-deck .te-dot .off { fill:var(--te-rule) }
+.te-deck .te-dot .bg { fill:var(--te-glass) }
+.te-deck .te-dot .name { font-weight:500 }
+.te-deck .te-dot .off { fill:#1e1e1d }
+.te-deck .te-dot .slot { fill:none; stroke:#5a5a57; stroke-width:.8 }
+.te-deck .te-dot .cur { fill:var(--te-accent) }
+.te-deck .te-dot .preview .bg { fill:#ecece8 }
+.te-deck .te-dot .preview .on, .te-deck .te-dot .preview .name { fill:#111 }
+.te-deck .te-dot .preview .off { fill:#cfcfca }
+.te-deck .te-dot .preview .slot { stroke:#b9b9b4 }
+.te-deck .te-dot .preview circle.star { fill:#111 }
 .te-deck .te-dot .star { fill:var(--te-accent) }
 .te-deck .te-dot .inverse { fill:var(--te-glass) }
 .te-deck .te-dial-scale { position:absolute; left:444px; top:416px; overflow:visible; fill:currentColor; font-size:10px; pointer-events:none }
-.te-deck .te-dial-scale text { text-anchor:middle; dominant-baseline:central }
+.te-deck .te-dial-scale text { text-anchor:middle; dominant-baseline:central; fill:var(--te-print); font-size:10px }
 .te-deck .te-dial-scale .te-recommended-star { visibility:hidden; fill:var(--te-accent); font-weight:700 }
 .te-deck .te-dial-scale .recommended + circle + .te-recommended-star { visibility:visible }
 .te-deck .te-dial-scale circle { fill:var(--te-rule) }
