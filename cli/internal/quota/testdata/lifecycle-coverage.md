@@ -18,7 +18,8 @@ Each case runs: first read, files rewritten unchanged, engine restart, read, tra
 | opencodego | API key | timeout, http_5xx | covered |
 | antigravity | language server flags, GetUserStatus | http_5xx, network | covered |
 | antigravity | hub descriptor (2.34), GetUserStatus | http_5xx, network | covered |
-| antigravity | hub descriptor (2.34), quota summary groups | http_5xx, network | known failure: period labels until #1348 (b8-owner-1) |
+| antigravity | hub descriptor (2.34), quota summary groups | http_5xx, network | covered |
+| antigravity | hub descriptor (2.34), weekly-only quota summary | http_5xx, network | covered |
 | kiro | ACP runtime | rpc_error | known failure: period labels until a follow-up naming Kiro's two monthly pools (D417) |
 | copilot | runtime getQuota | rpc_error | known failure: lifecycle until a follow-up giving Copilot's failed getQuota RPC its own code (it reports schema_changed, as for an unsupported sign-in) |
 | codex | app-server account/rateLimits | rpc_error | covered |
@@ -28,6 +29,5 @@ Each case runs: first read, files rewritten unchanged, engine restart, read, tra
 | deepseek | API key (DEEPSEEK_API_KEY), balance only | none | gap: the harness asserts quota windows; a prepaid balance has none |
 | zai | ZCode sign-in, BigModel (China) family | none | gap: no lifecycle fixture |
 | zai | manual key pasted in Settings | none | gap: no lifecycle fixture |
-| antigravity | hub descriptor (2.34), weekly-only quota summary | none | gap: fixture arrives with #1348 |
 | codex | local history only (no account route) | none | gap: no account reading to retain |
 | codexbar | every CodexBar-backed provider | none | gap: the CodexBar helper fixture has no failure mode |

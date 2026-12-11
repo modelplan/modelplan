@@ -308,6 +308,10 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	}
 	if e.Status == "ok" {
+		if s.Good != nil && s.GoodGeneration == access.LoginGeneration && s.Good.Source == e.Source &&
+			typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) {
+			e = antigravityReconcileBuckets(*s.Good, e, now)
+		}
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
@@ -339,6 +343,37 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity result cache unavailable"}
 	}
 	return antigravityCachedEntry(s, now, access.LoginGeneration)
+}
+
+// The remote reader can explicitly disable one bucket. Remove that old fact
+// ahead of the shared decision. A missing or unknown bucket can keep its old
+// observation, and a bucket without a measurement still has its own row.
+func antigravityReconcileBuckets(previous, entry codexbarEntry, now time.Time) codexbarEntry {
+	grouped := func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" }
+	if !slices.ContainsFunc(entry.Windows, grouped) || !slices.ContainsFunc(previous.Windows, grouped) {
+		return entry
+	}
+	same := func(a, b Window) bool {
+		return a.Kind == b.Kind && a.Limit == b.Limit && a.WindowMinutes == b.WindowMinutes
+	}
+	prior := make([]Window, 0, len(previous.Windows))
+	for _, window := range previous.Windows {
+		if !slices.ContainsFunc(entry.Windows, func(w Window) bool { return w.antigravityDisabled && same(w, window) }) {
+			prior = append(prior, window)
+		}
+	}
+	measured := decideDisplay(displayReading{windows: prior, lastGoodAt: previous.ObservedAt},
+		displayAttempt{ok: true, windows: entry.Windows, observedAt: entry.ObservedAt}, now, displayBoundary{})
+	for _, window := range entry.Windows {
+		if !slices.ContainsFunc(measured.windows, func(w Window) bool { return same(w, window) }) {
+			measured.windows = append(measured.windows, window)
+		}
+	}
+	entry.Windows = measured.windows
+	if !measured.lastGoodAt.IsZero() {
+		entry.ObservedAt = measured.lastGoodAt
+	}
+	return entry
 }
 
 // antigravityRetryDue: the app was not running at the last look and the login generation has since

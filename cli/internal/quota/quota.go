@@ -56,7 +56,8 @@ func (w *Window) evalRequests(now time.Time) {
 }
 
 type Window struct {
-	Origin string `json:"-"`
+	antigravityDisabled bool   // Present only while reconciling a Hub or agy response.
+	Origin              string `json:"-"`
 	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
 	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
 	savedLogin bool

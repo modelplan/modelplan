@@ -117,6 +117,37 @@ func antigravityServers(raw []byte) []AntigravityServer {
 	}
 	return out
 }
+
+// discoverAntigravityServers first lists names and ownership. Fetch arguments
+// only for the candidate PIDs, and then verify their PID and owner again.
+func discoverAntigravityServers(ctx context.Context) []AntigravityServer {
+	uid := strconv.Itoa(os.Getuid())
+	raw, err := antigravityCommand(ctx, "/bin/ps", "-u", uid, "-o", "pid=,uid=,comm=")
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	pids := map[int]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[1] != uid || !(antigravityBinary(fields[2]) || antigravityBinary(strings.Join(fields[2:], " "))) {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err == nil && pid > 0 && !pids[pid] {
+			pids[pid] = true
+			ids = append(ids, strconv.Itoa(pid))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	raw, err = antigravityCommand(ctx, "/bin/ps", "-p", strings.Join(ids, ","), "-o", "pid=,uid=,comm=,args=")
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(antigravityServers(raw), func(server AntigravityServer) bool { return !pids[server.PID] })
+}
 func antigravityLsof() string {
 	if runtime.GOOS == "darwin" {
 		return "/usr/sbin/lsof"
@@ -192,11 +223,7 @@ func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, k
 		return fetchAntigravityServer(ctx, c, s, now, keepGrouped)
 	}
 	{
-		var servers []AntigravityServer
-		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
-		if err == nil {
-			servers = antigravityServers(raw)
-		}
+		servers := discoverAntigravityServers(ctx)
 		if len(servers) == 0 {
 			e.Error = antigravityNext("not_detected")
 			e.ErrorCode = "runtime_missing"
@@ -620,7 +647,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		var session, weekly []Window
 		for _, bk := range g.Buckets {
 			kind := antigravityBucketKind(bk.Window, bk.BucketID, bk.DisplayName)
-			if kind == "" || bk.Disabled {
+			if kind == "" {
 				continue
 			}
 			fr := bk.Fraction
@@ -631,18 +658,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 				}
 			}
 			fr = finite(fr, 0, 1)
-			if fr == nil {
+			reset := antigravityReset(bk.Reset)
+			if !bk.Disabled && reset != nil && !reset.After(now) {
 				continue
 			}
-			var reset *time.Time
-			var text string
-			if json.Unmarshal(bk.Reset, &text) == nil {
-				reset = stamp(text)
-			}
-			if reset != nil && !reset.After(now) {
-				continue
-			}
-			used := 100 * (1 - *fr)
 			// b8-owner-1: the Gemini group is the account's primary pool, as CodexBar's summary reading takes it
 			// (AntigravityStatusProbe primary = Gemini, secondary = Claude/GPT): its windows are the plan-wide 5-hour
 			// and weekly limits the ring and the general rows show. Every other group keeps its reviewed name.
@@ -650,7 +669,11 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			if name == "Gemini" {
 				limit = ""
 			}
-			w := Window{Kind: kind, Limit: limit, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), antigravityDisabled: bk.Disabled}
+			if fr != nil && !bk.Disabled {
+				used := 100 * (1 - *fr)
+				w.UsedPercent = &used
+			}
 			if kind == "five_hour" {
 				w.WindowMinutes = 300
 				session = append(session, w)
@@ -665,6 +688,28 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		e.Status, e.ErrorCode, e.Error = "ok", "", ""
 	}
 	return e
+}
+
+func antigravityReset(raw json.RawMessage) *time.Time {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return stamp(text)
+	}
+	var millis float64
+	if json.Unmarshal(raw, &millis) != nil || millis <= 0 {
+		return nil
+	}
+	if millis <= 20_000_000_000 {
+		millis *= 1000
+	}
+	if millis > 8.64e15 {
+		return nil
+	}
+	at := time.UnixMilli(int64(millis)).UTC()
+	if at.Year() > 9999 {
+		return nil
+	}
+	return &at
 }
 
 // antigravityGroupName maps a vendor group display name to a reviewed label. An unrecognised name is
@@ -710,8 +755,8 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 						Model string `json:"model"`
 					} `json:"modelOrAlias"`
 					Quota *struct {
-						Remaining *float64 `json:"remainingFraction"`
-						Reset     string   `json:"resetTime"`
+						Remaining *float64        `json:"remainingFraction"`
+						Reset     json.RawMessage `json:"resetTime"`
 					} `json:"quotaInfo"`
 				} `json:"clientModelConfigs"`
 			} `json:"cascadeModelConfigData"`
@@ -750,7 +795,7 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		if remaining == nil {
 			continue
 		}
-		reset := stamp(m.Quota.Reset)
+		reset := antigravityReset(m.Quota.Reset)
 		if reset != nil && !reset.After(now) {
 			continue
 		}
