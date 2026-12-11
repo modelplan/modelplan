@@ -38,7 +38,7 @@ const (
 )
 
 var (
-	providers = set("zai", "codex")
+	providers = set("zai", "codex", "claude")
 	routes    = set("saved-login", "pasted-key", "provider-file", "detected-key", "oauth", "app-server", "none")
 	triggers  = set(TriggerAuto, TriggerManual, TriggerDesktop)
 	skips     = set("not_due", "busy", "consent", "too_soon", "route_moved", "key_changed", "off", "reader_gate")
@@ -46,7 +46,7 @@ var (
 	whys      = set("definite_failure", "key_changed", "no_previous", "failure_kept", "fresh_read", "reset")
 	cards     = set("fresh", "stale", "no_usage_windows", "unreadable", "none")
 	anomalies = set("empty", "parse", "window_change", "baseline")
-	labels    = set("zai.quota_limit", "codex.usage", "codex.reset_credits", "codex.rpc_rate_limits")
+	labels    = set("zai.quota_limit", "codex.usage", "codex.reset_credits", "codex.rpc_rate_limits", "claude.usage")
 )
 
 func set(words ...string) map[string]bool {

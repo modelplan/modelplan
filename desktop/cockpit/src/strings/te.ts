@@ -31,6 +31,9 @@ export const teCopy = {
     untilUsed: " until used up",
     preview: "Effort preview",
     close: "Close",
+    expand: "Expand",
+    toDeck: "To Deck",
+    expandLabel: "Expand to the Deck (⌘↩)",
     all: "All",
     next: "Next",
     alerts: "Alerts",
@@ -79,6 +82,9 @@ export const teCopy = {
     untilUsed: "后用完",
     preview: "档位预演",
     close: "收起",
+    expand: "展开",
+    toDeck: "到操控台",
+    expandLabel: "展开为操控台（⌘↩）",
     all: "全部",
     next: "翻页",
     alerts: "提醒",
@@ -250,6 +256,26 @@ export function teResetText(locale: keyof typeof teCopy, duration: string, deple
     (depleted ? 'Resets in ' : 'In ') + duration;
 }
 
+/** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
+export function teShortWindow(locale: keyof typeof teCopy, seconds: number | null): string | null {
+  if (!seconds) return null;
+  const hours = Math.round(seconds / 3600), days = Math.round(seconds / 86_400);
+  if (hours < 48) return locale === 'zh-CN' ? hours + '时' : hours + 'h';
+  return locale === 'zh-CN' ? (days === 7 ? '周' : days + '天') : days + 'd';
+}
+/** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
+export function teOverageReset(locale: keyof typeof teCopy, duration: string): string {
+  return locale === 'zh-CN' ? `超额按量 · ${duration}后恢复` : `Overage · resets in ${duration}`;
+}
+/** Design review #1716 r3: a pay-as-you-go or overage subscription in the availability line (same mark as teEarlyRunOut). */
+export function tePayAsYouGo(locale: keyof typeof teCopy, name: string): string {
+  return locale === 'zh-CN' ? `${name}（按量）` : `${name} (PAYG)`;
+}
+/** Design review #1716 (1): the availability line keeps one line; what does not fit is counted. */
+export function teAvailableSome(locale: keyof typeof teCopy, names: readonly string[], total: number): string {
+  return locale === 'zh-CN' ? `${teCopy[locale].available}${names.join(teCopy[locale].listSeparator)} 等 ${total} 家` :
+    `${teCopy[locale].available}${names.join(teCopy[locale].listSeparator)} +${total - names.length}`;
+}
 export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `储备 ${count} 次` : `Reserve ${count}`;
 }
