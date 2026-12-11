@@ -22,7 +22,8 @@ import ModelPlanWire
 @MainActor final class WP15WidgetRingCardGUITests: XCTestCase {
     private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
-    private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .chinese) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
+    private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .chinese,
+                        appearance: NSAppearance? = nil) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-gui-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -41,6 +42,7 @@ import ModelPlanWire
         app.makeFirstRunSurface = { _ in WP15NoWindowSurface() }
         app.makeFirstRunSurfaceWithConsent = { _, _ in WP15NoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
+        app.composition.dock.dockView.appearance = appearance
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView
@@ -53,10 +55,11 @@ import ModelPlanWire
     private func write(_ image: CGImage, _ name: String) throws {
         let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
         let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/wp15", isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        if let writer = CGImageDestinationCreateWithURL(out.appendingPathComponent(name) as CFURL, "public.png" as CFString, 1, nil) {
-            CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
-        }
+        let file = out.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let writer = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(writer, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(writer), "Could not write \(file.lastPathComponent)")
     }
     private func write(card view: DockCardView, _ name: String) throws {
         view.appearance = NSAppearance(named: .darkAqua)
@@ -110,6 +113,103 @@ import ModelPlanWire
             view.retireOfficialPresentation()
             XCTAssertTrue(view.interactionTargets(edge: .right).isEmpty)
         }
+    }
+
+    func testD710CaptureTEWidgetDesignEvidence() async throws {
+        let ids = ["codex", "zai", "antigravity", "claude", "kimi", "gemini"]
+        let names = ["Codex", "ZCode", "Antigravity", "Claude", "Kimi", "Gemini"]
+        let markFiles = ["openai.svg", "zai-white.svg", "antigravity.png", "claude.svg", "kimi.svg", "gemini.svg"]
+        let marks = Dictionary(uniqueKeysWithValues: zip(ids, markFiles).compactMap { id, file in
+            StaticDockPreviewHost.cardMark(file, zaiMarkEnabled: true).map { (id, $0) }
+        })
+        let widget = DockInstrumentView(frame: .zero)
+        defer { widget.dispose() }
+        widget.presentationBackingScale = 1
+        for (finish, dark) in [("silver", false), ("black", true)] {
+            for side in [48, 56, 64] {
+                for state in ["normal", "pending", "cant-read", "used-up", "peak-hatch", "many"] {
+                    let readings = try ids.prefix(state == "many" ? 6 : 4).enumerated().map { index, id in
+                        let unavailable = index == 1 && (state == "pending" || state == "cant-read")
+                        let remaining = index == 1 && state == "used-up" ? 0 : 85 - 13 * index
+                        let window = DockQuotaWindowInput(id: "week", period: .week, label: "周",
+                            remainingPercent: Double(remaining), resetsAt: base.addingTimeInterval(5 * 86_400),
+                            durationSeconds: 604_800)
+                        var input = DockInstrumentInput(id: id, name: names[index], windows: unavailable ? [] : [window])
+                        input.dataState = unavailable ? .unavailable : .fresh
+                        return try DockInstrumentProjection.evaluate(input, now: base)
+                    }
+                    try widget.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),
+                        dark: dark, locale: "zh", marks: marks, topMark: CockpitEntryGlyph.image,
+                        peakIDs: state == "peak-hatch" ? ["zai"] : [], failedIDs: state == "cant-read" ? ["zai"] : [],
+                        consentIDs: [], waitingIDs: state == "pending" ? ["zai"] : [], now: base, deckOpen: false)
+                    try write(widgetImage(widget), "d710/\(finish)-\(side)-\(state).png")
+                }
+            }
+            try await captureTEHover(finish: finish, dark: dark)
+        }
+    }
+
+    private func captureTEHover(finish: String, dark: Bool) async throws {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let (app, view) = try await launch([.tight, .keptRecent, .keptOld, .unread], appearance: appearance)
+        let host = app.composition.dock
+        let id = WP15Rows.Member.tight.ref
+        let anchor = try XCTUnwrap(view.interactionAnchor(id))
+        let content = try XCTUnwrap(host.cardContent(for: id, at: base))
+        var hovered = false
+        var opened = false
+        var time: TimeInterval = 0
+        let clock = { time }
+        let controller = DockInteractionController(clock: clock, scheduler: DockCommonModeScheduler(clock: clock)) {
+            var env = DockInteractionEnvironment(catalogue: [id], preferences: .init(),
+                targets: view.interactionTargets(edge: .right), hoveredID: hovered ? id : nil,
+                insideShared: hovered, parentExpanded: true, active: true, contents: [id: content])
+            env.hoverDelay = 0.3
+            return env
+        }
+        host.installInteraction(controller)
+        controller.start()
+        defer { controller.stop() }
+        for frame in 0..<90 {
+            time = Double(frame) / 30
+            hovered = (6..<39).contains(frame)
+            if frame == 45 { host.ignitionCockpitState = .dockedOpen }
+            if frame == 80 { host.ignitionCockpitState = .closed }
+            controller.refresh()
+            let panel: CGImage?
+            if host.card.isHidden {
+                panel = nil
+            } else {
+                host.card.appearance = appearance
+                let bounds = host.card.bounds
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+                    pixelsWide: Int(ceil(bounds.width)), pixelsHigh: Int(ceil(bounds.height)),
+                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                bitmap.size = bounds.size
+                host.card.cacheDisplay(in: bounds, to: bitmap)
+                panel = try XCTUnwrap(bitmap.cgImage)
+            }
+            let widget = try widgetImage(view)
+            let context = try XCTUnwrap(CGContext(data: nil, width: 320, height: 360, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(gray: 0.19, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+            let x = context.width - widget.width - 6
+            let top = context.height - 6
+            context.draw(widget, in: CGRect(x: x, y: top - widget.height, width: widget.width, height: widget.height))
+            if let panel {
+                context.draw(panel, in: CGRect(x: x - panel.width - 2, y: top - Int(anchor.minY) - panel.height,
+                                               width: panel.width, height: panel.height))
+            }
+            let frameImage = try XCTUnwrap(context.makeImage())
+            if panel != nil && !opened {
+                try write(frameImage, "d710/\(finish)-56-hover.png")
+                opened = true
+            }
+            try write(frameImage, "d710/frames-\(finish)/\(String(format: "%04d", frame)).png")
+        }
+        XCTAssertTrue(opened, "The real card host presented the hovered subscription")
     }
 
     /// DOCK-3.2-50 / -51 on the painted Dock: a kept reading keeps its number (dim after an hour), an unreadable one keeps

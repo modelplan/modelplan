@@ -67,6 +67,7 @@ import AppKit
         let side = tile.width
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
         let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
+        let plate = NSColor(white: dark ? 0.025 : 0.045, alpha: 1)
         let state = state(row)
         let used = DockRestoreText.isUsedUp(row)
         let ink = state == .ready ? light : muted
@@ -80,16 +81,36 @@ import AppKit
         let value: String
         if used, let reset = row.selectedResetAt, let restore = DockRestoreText.text(until: reset, now: now, chinese: chinese) { value = restore }
         else { value = row.readout == "--" ? "—" : row.readout }
-        if showsPercentages {
-            label(value, at: readoutRect(in: tile), size: value.count > 4 ? type - 5 : type, ink: ink, weight: .semibold)
+        let readout = readoutRect(in: tile)
+        switch state {
+        case .failed:
+            let showsLastReading = showsPercentages && row.remainingPercent != nil
+            let badgeWidth = ceil(type * 0.8) + 4
+            let badgeX = showsLastReading ? readout.minX : floor(readout.midX - badgeWidth / 2)
+            let badge = CGRect(x: badgeX, y: readout.minY + 1, width: badgeWidth, height: type + 3)
+            light.setFill()
+            badge.fill()
+            label("?", at: CGRect(x: badgeX, y: readout.minY, width: badgeWidth, height: readout.height),
+                  size: type, ink: plate, weight: .semibold)
+            if showsLastReading {
+                let valueX = badge.maxX + 2
+                label(row.readout, at: CGRect(x: valueX, y: readout.minY + 4, width: readout.maxX - valueX,
+                                              height: readout.height - 4),
+                      size: side <= 48 ? 10 : 12, ink: muted, weight: .semibold)
+            }
+        case .waiting:
+            label("—", at: readout, size: type, ink: muted, weight: .semibold)
+        case .ready, .consent, .stale:
+            if showsPercentages {
+                label(value, at: readout, size: value.count > 4 ? type - 5 : type, ink: ink, weight: .semibold)
+            }
         }
         let barY = tile.maxY - (side > 48 ? 15 : 7)
         if side > 48 {
             let caption: String
             switch state {
             case .consent: caption = chinese ? "待同意" : "Consent"
-            case .waiting: caption = "…"
-            case .failed: caption = "?"
+            case .waiting, .failed: caption = ""
             case .stale: caption = chinese ? "旧" : "Stale"
             case .ready: caption = used ? (chinese ? "恢复" : "Reset") : row.windowTag ?? row.selectedWindowLabel ?? ""
             }
