@@ -332,6 +332,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 		return "unavailable", time.Time{}, transportErrorCode(err)
 	}
 	defer resp.Body.Close()
+	if path != "/api/oauth/usage" || resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	retry := time.Time{}
 	if resp.StatusCode == 429 || resp.StatusCode == 503 {
 		if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 && seconds <= 86400 {
@@ -359,6 +362,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 	}
 	if len(b) > nativeMaxBody {
 		return "unsupported_schema", retry, "schema_changed"
+	}
+	if path == "/api/oauth/usage" {
+		blackboxAnswer(ctx, "claude.usage", resp.StatusCode, "application/json", b)
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		return "unsupported_schema", retry, jsonErrorCode(err)
@@ -428,6 +434,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 	}
 	ws := []Window{}
 	known := false
+	listPresent := false
 	// A future flat seven_day_<name> bucket surfaces under its own name instead of vanishing.
 	seen := map[string]bool{"seven_day": true}
 	for _, spec := range types {
@@ -484,15 +491,15 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		}
 		ws = append(ws, Window{Kind: spec.kind, Limit: spec.label, ScopeName: flatNames[spec.key], ModelIDs: spec.models, WindowMinutes: spec.minutes, UsedPercent: v.Utilization, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
 	}
-	// Newer shape: a flat "limits" list whose scoped weekly entries name their model
-	// (CodexBar a26ca57b5 ClaudeOAuthUsageFetcher.swift:295-297, ClaudeScopedWeeklyLimitMapper.swift).
+	// The negotiated list can report plan-wide totals and scoped weekly limits.
 	if b, present := raw["limits"]; present && string(b) != "null" {
 		var entries []json.RawMessage
 		if json.Unmarshal(b, &entries) != nil {
 			return nil, false
 		}
-		known = true
+		listPresent = true
 		have := map[string]bool{}
+		totals := map[string]Window{}
 		for _, w := range ws {
 			have[strings.ToLower(w.Limit)] = true
 		}
@@ -513,9 +520,24 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			if json.Unmarshal(e, &v) != nil || v.Percent == nil || math.IsNaN(*v.Percent) || math.IsInf(*v.Percent, 0) || *v.Percent < 0 {
 				continue
 			}
-			// Only the scoped weekly entries, as CodexBar's mapper does: any other kind is a pool the
-			// reader already shows (or does not know).
-			if v.Group != "weekly" || v.Kind != "weekly_scoped" {
+			reset := stamp(v.ResetsAt)
+			if v.ResetsAt != "" && reset == nil || reset != nil && !reset.After(now) {
+				continue
+			}
+			window := Window{Kind: "weekly", WindowMinutes: 10080, UsedPercent: v.Percent, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			switch v.Kind {
+			case "session":
+				window.Kind, window.WindowMinutes = "five_hour", 300
+				totals[window.Kind] = window
+				continue
+			case "weekly_all":
+				totals[window.Kind] = window
+				continue
+			case "weekly_scoped":
+				if v.Group != "" && v.Group != "weekly" {
+					continue
+				}
+			default:
 				continue
 			}
 			label := strings.TrimSpace(v.Scope.Model.DisplayName)
@@ -527,19 +549,35 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
 				continue
 			}
-			reset := stamp(v.ResetsAt)
-			if v.ResetsAt != "" && reset == nil {
-				continue
-			}
-			if reset != nil && !reset.After(now) {
-				continue
-			}
 			have[strings.ToLower(name)] = true
 			if idSlug != "" {
 				have["id:"+idSlug] = true
 			}
-			pct := *v.Percent
-			ws = append(ws, Window{Kind: "weekly", Limit: name, ScopeName: name, ModelIDs: claudeScopeModels(name), WindowMinutes: 10080, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+			window.Limit, window.ScopeName, window.ModelIDs = name, name, claudeScopeModels(name)
+			ws = append(ws, window)
+		}
+		// Prefer a measured list total for its own window. Keep legacy windows
+		// for pools the list omits, including distinct model-scoped limits.
+		if len(totals) > 0 {
+			for _, window := range ws {
+				if window.Limit == "" {
+					if _, replaced := totals[window.Kind]; !replaced {
+						totals[window.Kind] = window
+					}
+				}
+			}
+			merged := make([]Window, 0, len(ws)+len(totals))
+			for _, kind := range []string{"five_hour", "weekly"} {
+				if total, ok := totals[kind]; ok {
+					merged = append(merged, total)
+				}
+			}
+			for _, window := range ws {
+				if window.Limit != "" {
+					merged = append(merged, window)
+				}
+			}
+			ws = merged
 		}
 	}
 	if b, present := raw["extra_usage"]; present && string(b) != "null" {
@@ -555,14 +593,21 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		}
 		// Usage and limit are minor USD units in this beta contract. An explicit
 		// different currency is not converted or silently labelled as USD.
-		if v.Enabled && (v.Currency == "" || strings.EqualFold(v.Currency, "usd")) && v.Used != nil && v.Limit != nil && *v.Used >= 0 && *v.Limit > 0 {
-			used, limit := *v.Used/100, *v.Limit/100
-			pct := 100 * used / limit
-			ws = append(ws, Window{Kind: "spend", Limit: "Extra usage", WindowMinutes: 43200, UsedUSD: &used, LimitUSD: &limit, UsedPercent: &pct, ObservedAt: now.UTC(), ResetMode: "unknown"})
+		if v.Enabled && (v.Currency == "" || strings.EqualFold(v.Currency, "usd")) && v.Used != nil && *v.Used >= 0 && (v.Limit == nil || *v.Limit >= 0) {
+			used := *v.Used / 100
+			window := Window{Kind: "spend", Limit: "Extra usage", WindowMinutes: 43200, UsedUSD: &used, ObservedAt: now.UTC(), ResetMode: "unknown"}
+			if v.Limit != nil && *v.Limit > 0 {
+				limit := *v.Limit / 100
+				pct := 100 * used / limit
+				window.LimitUSD, window.UsedPercent = &limit, &pct
+			}
+			ws = append(ws, window)
 		}
 	}
 	for i := range ws {
 		ws[i].ScopeKnown = true
 	}
-	return ws, known
+	// An unknown list or one with no measurable facts cannot replace a capture.
+	// Keep the old no-quota response for the legacy shape.
+	return ws, len(ws) > 0 || known && !listPresent
 }
