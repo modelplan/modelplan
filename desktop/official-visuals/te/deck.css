@@ -93,13 +93,13 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
 .te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:42px; pointer-events:none }
-.te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:86px repeat(3, minmax(0,1fr)); gap:3px; align-items:center }
+.te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:96px repeat(3, minmax(0,1fr)); gap:3px; align-items:center }
 .te-deck .te-column-labels small { font:inherit }
 .te-deck .te-top:has([data-role=page-index]) .te-column-labels { right:31px }
 .te-deck .te-reading { min-height:48px; position:relative }
 .te-deck .te-top[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
 .te-deck .te-reading.te-window-list { display:block }
-.te-deck .te-window-row { display:grid; grid-template-columns:86px 116px minmax(0,1fr); gap:8px; min-height:46px; align-items:center }
+.te-deck .te-window-row { display:grid; grid-template-columns:96px 116px minmax(0,1fr); gap:8px; min-height:46px; align-items:center }
 .te-deck .te-window-label { white-space:nowrap }
 .te-deck .te-window-label b { font-size:14px }
 .te-deck .te-window-label small { display:block; margin-top:3px }
