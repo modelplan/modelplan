@@ -5,7 +5,8 @@ import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teSubscriptionWords;
 const routes = ['local', 'key'] as const;
-const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'revoke', 'remove'] as const;
+const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke', remove: 'confirmRemove' } as const;
+const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove'] as const;
 const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
@@ -17,7 +18,7 @@ type Tool = {
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
   subscriptionFocus?: string;
-  subscriptionPending?: { id: string; action: 'remove' | 'revoke' };
+  subscriptionPending?: { id: string; action: keyof typeof confirmations };
 };
 
 export function validSubscriptions(value: Record<string, unknown>) {
@@ -38,7 +39,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 64)) return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
-    'id' in pending && bounded(pending.id, 64) && 'action' in pending && oneOf(pending.action, ['revoke', 'remove']);
+    'id' in pending && bounded(pending.id, 64) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));
 }
 
 export function subscriptionPanel(post: (message: string) => void) {
@@ -73,6 +74,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.status === 'failed') return tool.actions.find(action => action === 'retry' || action === 'permissions' || action === 'update');
+      if (tool.status === 'reading') return undefined;
       return tool.actions.find(action => action === 'allow' || action === 'key');
     };
     const empty = (message: string, tip = '') => `<div class="te-sub-empty"><b>${message}</b><small>${tip}</small></div>`;
@@ -98,10 +100,16 @@ export function subscriptionPanel(post: (message: string) => void) {
         const currentRoute = tool.activeRoute ?? tool.routes[0];
         const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
           ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
-          ${definition(words.last, tool.last || words.dash)}</dl>
-          ${tool.actions.filter(action => action === 'revoke' || action === 'remove').map(action =>
-            pending?.id === tool.id && pending.action === action ? button(words[action === 'revoke' ? 'confirmRevoke' : 'confirmRemove'], 'confirm', tool.id, 'te-sub-outline') :
-              button(words[action], action, tool.id, 'te-sub-outline')).join('')}</div>` : '';
+          ${definition(words.last, tool.last || words.dash)}
+          ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
+            tool.id === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
+          ${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' ||
+            (action === 'key' && primary !== 'key')).map(action => {
+              if (action !== 'key' && pending?.id === tool.id && pending.action === action) {
+                return button(words[confirmations[action]], action === 'history' ? 'confirm-history' : 'confirm', tool.id, 'te-sub-outline');
+              }
+              return button(words[action], action, tool.id, 'te-sub-outline');
+            }).join('')}</div>` : '';
         return `<div class="te-sub-manage-row" data-expanded="${selected}">
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
@@ -140,7 +148,10 @@ export function subscriptionPanel(post: (message: string) => void) {
           send(id, route === 'local' ? 'allow' : 'key'); selecting = ''; adding = false; expanded = id;
         }
         return;
-      case 'confirm': if (pending?.id === id) send(id, 'confirm'); return;
+      case 'confirm':
+      case 'confirm-history':
+        if (pending?.id === id && (action === 'confirm-history') === (pending.action === 'history')) send(id, action);
+        return;
       default: if (tool?.actions.includes(action as Action)) send(id, action);
       }
     },
