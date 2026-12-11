@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { pageId } from '../fixture.mjs';
+
+const state = {
+  version: 1, locale: 'en', theme: 'day', reduceMotion: false, appearance: 'system',
+  motion: 'system', contrast: false, channel: 'stable', canUpdate: true,
+  keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+};
+
+async function openPanel(page, panel) {
+  await page.setViewportSize(panel === 'settings' ? { width: 456, height: 416 } : { width: 360, height: 332 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=' + panel + '&pageId=' + pageId);
+  await expect(page.getByRole('heading', { name: panel === 'settings' ? 'Settings' : 'About ModelPlan' })).toBeVisible({ timeout: 2500 });
+  return payload => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot), payload);
+}
+
+test('TE Settings sends a typed preference request and applies the finish only when the host confirms', async ({ page }) => {
+  const receive = await openPanel(page, 'settings');
+  expect(await receive(state)).toBe(true);
+  const chrome = page.locator('[data-role=te-panel]');
+  await expect(chrome).toHaveAttribute('data-finish', 'silver');
+  const night = page.getByRole('button', { name: 'Black · night' });
+  await night.click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'set', key: 'appearance', value: 'night' });
+  await expect(chrome).toHaveAttribute('data-finish', 'silver');
+  await expect(night).toHaveAttribute('aria-pressed', 'false');
+  expect(await receive({ ...state, theme: 'night', appearance: 'night' })).toBe(true);
+  await expect(chrome).toHaveAttribute('data-finish', 'black');
+  await expect(night).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Manage…' }).click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'subscriptions' });
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'close' });
+});
+
+test('TE About shows the app version and sends a fixed link identifier', async ({ page }) => {
+  const receive = await openPanel(page, 'about');
+  expect(await receive(state)).toBe(true);
+  await expect(page.getByText('1.2.3 · Stable')).toBeVisible();
+  await page.getByRole('button', { name: 'Privacy' }).click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'link', key: 'privacy' });
+});
+
+test('D696: TE does not make key sounds until the app enables them on the live page', async ({ page }) => {
+  const { appearance, commands, shell } = await import('../fixture.mjs');
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.addInitScript(() => {
+    window.audioStarts = 0;
+    const value = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
+    window.AudioContext = class {
+      destination = {};
+      currentTime = 0;
+      createOscillator() { return { frequency: value, connect: node => node, start: () => window.audioStarts++, stop() {} }; }
+      createGain() { return { gain: value, connect: node => node }; }
+      async close() {}
+    };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  expect(await page.evaluate(() => window.audioStarts)).toBe(0);
+  expect(await receive('appearance', { ...appearance, teKeySounds: true })).toBe(true);
+  await page.getByRole('button', { name: 'Quota', exact: true }).click();
+  expect(await page.evaluate(() => window.audioStarts)).toBe(1);
+});

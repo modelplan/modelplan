@@ -2,6 +2,20 @@
 import Foundation
 import ModelPlanDock
 
+public enum TESurfaceEdit: Sendable {
+    case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool)
+
+    func apply(to preferences: inout SettingsPreferences) {
+        switch self {
+        case .appearance(let value): preferences.te.appearance = value
+        case .contrast(let value): preferences.te.contrast = value
+        case .keySounds(let value): preferences.te.keySounds = value
+        case .haptics(let value): preferences.te.haptics = value
+        case .selfTest(let value): preferences.te.selfTest = value
+        }
+    }
+}
+
 /// The edits released for this Settings increment. Other catalogue rows remain unavailable for editing.
 public enum SettingsB20Edit: Equatable, Sendable {
     case theme(SettingsTheme), size(SettingsSize), motion(AccessibilityPreference), transparency(AccessibilityPreference)
@@ -327,6 +341,9 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
             onHostRequest?(.init(revision: saved.revision, intent: .notificationConsentChanged(previous: previous, enabled: enabled)))
         }
         return saved
+    }
+    @discardableResult public func commit(_ edit: TESurfaceEdit) async throws -> SettingsSnapshot {
+        try await transact(subscriptionID: nil) { edit.apply(to: &$0) }
     }
     /// User actions without a preferences mutation. Host requests are never commit receipts.
     public func request(_ action: SettingsB22Action) throws {

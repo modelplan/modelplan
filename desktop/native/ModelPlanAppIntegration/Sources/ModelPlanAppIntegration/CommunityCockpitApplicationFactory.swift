@@ -142,6 +142,16 @@ import ModelPlanResources
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })
             }
         }
+        if owner.usesTE && makeSettingsSurface == nil {
+            application.settingsHost.makeTEWindow = { [weak owner] in
+                guard let owner else { return nil }
+                owner.prepare()
+                await owner.awaitPreparedBundle()
+                guard let bundle = owner.verifiedBundle else { return nil }
+                return TEAuxiliaryPanel(bundle: bundle)
+            }
+            application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
+        }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
@@ -291,6 +301,19 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     let shell = CockpitShellSession()
     var appearance: CockpitAppearance
     private let ownerDeckSkin: CockpitAppearance.Skin?
+    private(set) var teFeel = TESurfacePreferences()
+    var usesTE: Bool { ownerDeckSkin != nil }
+    private let teStartup = Date()
+    private var teStartupWindow: Bool { usesTE && teFeel.selfTest && (0..<5).contains(Date().timeIntervalSince(teStartup)) }
+
+    func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
+        guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
+        switch preferences.te.appearance {
+        case .day: return .teSilver
+        case .night: return .teBlack
+        case .system: return .teSystem
+        }
+    }
     init(bundle: URL, settingsStore: SettingsStore) {
         self.bundle = bundle; self.settingsStore = settingsStore
         let ownerTest = Bundle(url: bundle)?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
@@ -372,16 +395,18 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .night:theme = .night
         case .system:theme=NSApplication.shared.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? .night:.day
         }
+        teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:ownerDeckSkin ?? (snapshot.preferences.skin == .grey ? .grey : .graphite))
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
+        teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:ownerDeckSkin ?? (e.skin == .grey ? .grey : .graphite))
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -679,7 +704,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
                 owner.deckConsent?(tool, sources)
             }
         case .deckDetent:
-            if !owner.appearance.reduceMotion {
+            if !owner.appearance.reduceMotion && owner.teFeel.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
         case .openReaderPermissions:

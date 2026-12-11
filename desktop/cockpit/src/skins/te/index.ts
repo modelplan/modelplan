@@ -9,6 +9,7 @@ import { createCautionMemory } from '../../caution-ack.js';
 import { cautionItems, readWindows } from '../../caution.js';
 import type { RedBelow } from '../../threshold.js';
 import { dotMatrix, effortMark } from './dot.js';
+import { createTEKeyClick } from './key-click.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, teModelWords, tePageNames, teRangeNames, teReminderWords, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
@@ -38,6 +39,8 @@ const brand = (id: string, name: string) => {
 
 function paint(root: HTMLElement, actions: CockpitActions) {
   const abort = new AbortController();
+  const keyClick = createTEKeyClick();
+  let selfTestDone = false;
   let appearance: Appearance;
   let showUsed = false;
   let redBelow: RedBelow = 15, yellowBelow: number | undefined;
@@ -296,9 +299,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       label.classList.toggle('recommended', detents[index][0] === effortMark(key?.model.recommended));
     });
     root.dataset.finish = appearance.theme === 'day' ? 'silver' : 'black';
-    root.dataset.contrast = String(matchMedia('(prefers-contrast: more)').matches);
+    root.dataset.contrast = String(!!appearance.teContrast || matchMedia('(prefers-contrast: more)').matches);
     document.documentElement.lang = appearance.locale;
-    root.dataset.reduceMotion = String(appearance.reduceMotion || reduced.matches);
+    root.dataset.reduceMotion = String(appearance.reduceMotion || (!appearance.teMotionOff && reduced.matches));
     get('te-close').innerHTML = icon(4) + text('close');
     get('te-all').textContent = text('all');
     get('te-all').setAttribute('aria-pressed', String(!selected));
@@ -492,7 +495,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const current = levels.findIndex(effort => effort.effort === (preview ?? key.current));
     if (current < 0) return;
     const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
-    if (next && next !== (preview ?? key.current) && !appearance.reduceMotion && !reduced.matches) actions.action('deckDetent');
+    if (next && next !== (preview ?? key.current) && !appearance.reduceMotion && (appearance.teMotionOff || !reduced.matches)) actions.action('deckDetent');
     preview = next && next !== key.current ? next : null;
     alerts = false; more = false;
     refresh();
@@ -748,6 +751,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const keyPress = new WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>();
   function pressKey(button: HTMLButtonElement) {
     if (!button.classList.contains('te-key') || button.disabled) return;
+    keyClick.play(appearance.teKeySounds === true);
     const press = keyPress.get(button);
     press?.timer?.cancel();
     keyPress.set(button, { start: performance.now() });
@@ -791,7 +795,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const changed = active !== value;
       active = value; root.inert = !value; root.dataset.active = String(value);
       if (!changed) return;
-      if (value) moveForm(true);
+      if (value) {
+        moveForm(true);
+        if (appearance?.teSelfTest && !selfTestDone && root.dataset.reduceMotion !== 'true') {
+          selfTestDone = true;
+          root.dataset.selfTest = 'true';
+          after(root, 300, () => { delete root.dataset.selfTest; });
+        }
+      }
       else { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); refresh(); }
     },
     nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
@@ -806,7 +817,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       model = null; detected = []; page = 0; screenPage = 0; wireframe = false; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
       refresh();
     },
-    dispose() { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
+    dispose() { keyClick.dispose(); formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
   return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
 }

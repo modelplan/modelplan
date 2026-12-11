@@ -413,7 +413,7 @@ public enum SettingsCatalogue {
         case .theme: return choices(p.theme)
         case .size: return choices(p.size)
         case .motion: return choices(p.motion)
-        case .transparency: return choices(p.transparency)
+        case .transparency: return .choice(p.transparency.rawValue, options: ["system", "on"])
         case .percentageMode: return choices(p.percentageMode)
         case .showPercentages: return .toggle(p.showPercentages)
         case .percentagePin: return perSub(options: PercentagePin.allCases.map(\.rawValue)) { (p.subscriptionSettings[$0.id]?.percentagePin ?? .auto).rawValue }
