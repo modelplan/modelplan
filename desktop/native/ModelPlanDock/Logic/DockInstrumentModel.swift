@@ -202,7 +202,8 @@ public enum TEWidgetOverage {
         } else {
             duration = chinese ? (compact ? "\(minutes)分" : "\(minutes) 分钟") : "\(minutes)m"
         }
-        return chinese ? "\(duration)后恢复" : "\(compact ? "in" : "resets in") \(duration)"
+        if compact { return chinese ? "\(duration)后恢复" : "in \(duration)" }
+        return chinese ? "\(duration)后恢复" : "resets in \(duration)"
     }
 
     public static func detail(until reset: Date?, now: Date, chinese: Bool) -> String {
