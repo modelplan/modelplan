@@ -47,9 +47,9 @@ function usageSample() {
   return data;
 }
 
-async function openUsage(page, data) {
+async function openUsage(page, data, instant = now) {
   await page.setViewportSize({ width: 580, height: 528 });
-  await page.clock.setFixedTime(now);
+  await page.clock.setFixedTime(instant);
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
@@ -112,7 +112,7 @@ test('All Usage keeps the same total when its subscription rows page past four',
   const data = usageSample();
   const seed = data.projection.rows[0];
   const primary = data.history.subscriptions[0];
-  for (const [index, id] of ['cursor', 'gemini-cli', 'antigravity', 'copilot'].entries()) {
+  for (const [index, id] of ['cursor', 'gemini', 'antigravity'].entries()) {
     const subscriptionRef = '000000000000003' + index;
     const row = structuredClone(data.projection.rows.find(row => row.id === id) ?? seed);
     row.id = id; row.name = { en: id, zh: id }; row.state = 'fresh'; row.expiresAt = null;
@@ -124,9 +124,10 @@ test('All Usage keeps the same total when its subscription rows page past four',
     data.history.subscriptions.push({ ...primary, subscriptionRef,
       sources: [{ ...primary.sources[0], source: id }] });
   }
-  data.history.cost.hourly = data.history.cost.hourly.filter(entry => entry.source !== 'cursor');
-  data.history.cost.daily.push(bucket('2026-11-04', 'antigravity', 5_000_000));
-  data.history.cost.hourly.push(bucket('2026-11-04T10:00:00Z', 'antigravity', 5_000_000));
+  const amounts = [1, 2, 3, 4, 5];
+  const sources = ['codex', 'claude', 'cursor', 'gemini', 'antigravity'];
+  data.history.cost.daily = sources.map((source, index) => bucket('2026-11-04', source, amounts[index] * 1_000_000));
+  data.history.cost.hourly = sources.map((source, index) => bucket('2026-11-04T10:00:00Z', source, amounts[index] * 1_000_000));
   await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const chart = page.locator('[data-role=te-usage-chart]');
@@ -137,6 +138,113 @@ test('All Usage keeps the same total when its subscription rows page past four',
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
   await expect(top.getByText('antigravity', { exact: true })).toBeVisible();
   await expect(chart).toContainText('15M');
+  await page.locator('[data-role=te-subscription]').first().click();
+  await expect(chart.locator('h2 small')).toContainText('5M');
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
+});
+
+test('MP1705-2: Usage keeps the chart and model shares after the quota reader fails', async ({ page }) => {
+  const data = usageSample();
+  const [row] = data.projection.rows;
+  row.state = 'failed';
+  Object.assign(row.accounts[0], { valueState: 'retained',
+    lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const chart = page.locator('[data-role=te-usage-chart]');
+  await expect(chart.locator('h2')).toContainText('1M', { timeout: 2000 });
+  await expect(chart.locator('[data-role=te-usage-bar]')).toHaveCount(24);
+  await expect(page.locator('[data-role=te-usage-rows]')).toContainText('Share 60%');
+  await page.getByRole('button', { name: 'Quota', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Retry now/ })).toBeVisible();
+});
+
+test.describe('Local time outside UTC', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' });
+
+  test('MP1705-3: the host advances Usage through the local hour and midnight without another display', async ({ page }) => {
+    const data = usageSample();
+    const starting = new Date('2026-11-05T06:55:00Z');
+    for (const row of data.projection.rows) {
+      row.expiresAt = null;
+      for (const account of row.accounts)
+        Object.assign(account, { freshUntil: null, windows: [], activity: [] });
+    }
+    data.history.cost.hourly = [
+      bucket('2026-11-05T06:00:00Z', 'codex', 1000),
+      bucket('2026-11-05T07:00:00Z', 'codex', 2000),
+      bucket('2026-11-05T08:00:00Z', 'codex', 7000),
+    ];
+    data.history.cost.daily = [
+      bucket('2026-11-04', 'codex', 3000), bucket('2026-11-05', 'codex', 7000),
+    ];
+    await page.addInitScript(() => {
+      window.deadlines = [];
+      window.webkit = { messageHandlers: { cockpit: { postMessage: raw => {
+        const message = JSON.parse(raw);
+        if (message.type === 'nextDeadline') window.deadlines.push(message.deadlineUnixMs);
+      } } } };
+    });
+    const receive = await openUsage(page, data, starting);
+    await page.getByRole('button', { name: 'Usage', exact: true }).click();
+    const chart = page.locator('[data-role=te-usage-chart]');
+    const bars = chart.locator('[data-role=te-usage-bar]');
+    const deadline = () => page.evaluate(() => window.deadlines.at(-1));
+    await expect(bars.nth(22)).toHaveAttribute('data-current', 'true');
+    await expect(bars.nth(23)).toHaveAttribute('data-future', 'true');
+    for (const [at, next, hour] of [
+      ['2026-11-05T07:00:00Z', '2026-11-05T08:00:00Z', 23],
+      ['2026-11-05T08:00:00Z', '2026-11-05T09:00:00Z', 0],
+    ]) {
+      const nowUnixMs = String(Date.parse(at));
+      await expect.poll(deadline, { timeout: 2000 }).toBe(nowUnixMs);
+      expect(await receive('tick', { nowUnixMs, reason: 'deadline' })).toBe(true);
+      await expect(bars.nth(hour)).toHaveAttribute('data-current', 'true');
+      await expect.poll(deadline).toBe(String(Date.parse(next)));
+    }
+    await expect(bars.nth(1)).toHaveAttribute('data-future', 'true');
+    await expect(chart.locator('h2')).toContainText('7K');
+    await page.getByRole('button', { name: '1 · Codex' }).click();
+    await expect(page.getByText(/Share \d+%/)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Quota', exact: true }).click();
+    await page.getByRole('button', { name: 'Usage', exact: true }).click();
+    await expect(chart.locator('h2')).toContainText('7K');
+  });
+});
+
+test('MP1705-4: confirmed peaks hatch only buckets in the visible bank and selected scope', async ({ page }) => {
+  const data = usageSample();
+  const seed = data.projection.rows[0];
+  for (const id of ['antigravity', 'copilot']) {
+    const row = structuredClone(seed);
+    Object.assign(row, { id, name: { en: id, zh: id } });
+    row.accounts[0].subscriptionRef = null;
+    row.accounts[0].accountLocator = null;
+    data.projection.rows.push(row);
+  }
+  data.details.peaks = [
+    { rowId: 'codex', status: 'confirmed', startsAt: '2026-11-04T10:00:00Z', endsAt: '2026-11-04T11:00:00Z' },
+  ];
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const slots = page.locator('.te-usage-slot');
+  const hatched = page.locator('.te-usage-slot[data-peak="true"]');
+  await expect(slots.nth(10)).toHaveAttribute('data-peak', 'true', { timeout: 2000 });
+  await expect(hatched).toHaveCount(1);
+  await page.locator('[data-role=te-next]').click();
+  await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
+  await expect(hatched).toHaveCount(0);
+  await page.locator('[data-role=te-next]').click();
+  await page.getByRole('button', { name: '2 · Claude Code' }).click();
+  await expect(hatched).toHaveCount(0);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(slots.nth(10)).toHaveAttribute('data-peak', 'true');
+  for (const period of [7, 5]) {
+    await page.keyboard.press('t');
+    await expect(slots).toHaveCount(period);
+    await expect(slots.last()).toHaveAttribute('data-peak', 'true');
+    await expect(hatched).toHaveCount(1);
+  }
 });

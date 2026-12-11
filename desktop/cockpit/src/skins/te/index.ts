@@ -10,7 +10,7 @@ import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } 
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
-import { usageHTML } from './usage.js';
+import { nextUsageDeadline, usageHTML } from './usage.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 const brandMarks: Readonly<Record<string, string>> = {
@@ -37,6 +37,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let showUsed = false;
   let range: CockpitRange = INITIAL_RANGE;
   let model: DeckModel | null = null;
+  let usageDeliveryAt = 0;
   let detected: readonly DetectedTool[] = [];
   let formMotion: Animation | undefined;
   let screenMotion: Animation | undefined;
@@ -341,7 +342,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const firstRun = scope === 'all' && detectionList;
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
-      selected, now, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
+      selected, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const heading = usage ? tePageNames[appearance.locale][1] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
       selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
     const rowsHTML = usage?.top ?? (selected ? [selected] : visible).map(row => {
@@ -371,7 +372,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<p class="te-muted">${review("noReminders")}</p>`}` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      usage && !selected?.failed && !(preview && key && !holdingDial) ? usage.lower : conclusions(selected, visible, now, firstRun);
+      usage && !(preview && key && !holdingDial) ? usage.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);
@@ -531,6 +532,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       if (entry) { modelID = entry.model.id; more = false; preview = null; }
     }
     refresh();
+    if ((previousPage === 1 || screenPage === 1) && (screenPage !== previousPage || range !== previousRange)) {
+      root.dispatchEvent(new Event('cockpit-deadline'));
+    }
     if ((previousPage === 1 || screenPage === 1) &&
       (screenPage !== previousPage || range !== previousRange || scope !== previousScope) &&
       screen.dataset.consent !== 'true') wipeUsage();
@@ -765,7 +769,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       if (value) moveForm(true);
       else { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); refresh(); }
     },
-    nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
+    nextDeadline() {
+      if (!model) return null;
+      const quota = quotaDeadline(rows, model.now);
+      if (model.data.history?.coverage !== 'local-history') return quota;
+      return Math.min(quota ?? Infinity, nextUsageDeadline(model.now, screenPage === 1 ? range : '30d'));
+    },
     tick(now) { if (model) { model = { ...model, now }; refresh(); } },
     detected(tools) {
       const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
@@ -779,7 +788,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     dispose() { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
-  return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
+  return { view, render(value: DeckModel) { model = value; usageDeliveryAt = value.now; refresh(); }, dispose() { abort.abort(); } };
 }
 
 export function createTESkin(): CockpitSkin {

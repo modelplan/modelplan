@@ -8,7 +8,7 @@ import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teUsageWords;
 type Count = { tokens: number; priced: number; usd: number };
-type Slot = { label: string; name: string; current: boolean; future: boolean; at: number };
+type Slot = { label: string; name: string; current: boolean; future: boolean; startsAt: number; endsAt: number };
 const zero = (): Count => ({ tokens: 0, priced: 0, usd: 0 });
 const add = (a: Count, b: Count) => {
   a.tokens += b.tokens;
@@ -29,14 +29,17 @@ function usageSlots(now: Date, range: CockpitRange, locale: Locale) {
   if (range === 'today') {
     return Array.from({ length: 24 }, (_, index): Slot => ({
       label: index % 6 === 0 ? String(index) : '', name: String(index).padStart(2, '0') + ':00',
-      current: index === hour, future: index > hour, at: localDay(now, 0).getTime(),
+      current: index === hour, future: index > hour,
+      startsAt: new Date(now.getFullYear(), now.getMonth(), now.getDate(), index).getTime(),
+      endsAt: new Date(now.getFullYear(), now.getMonth(), now.getDate(), index + 1).getTime(),
     }));
   }
   if (range === '7d') {
     return Array.from({ length: 7 }, (_, index): Slot => {
       const date = localDay(now, index - 6);
       return { label: index === 6 ? words.now : date.toLocaleDateString(locale, { weekday: 'short' }),
-        name: date.toLocaleDateString(locale), at: date.getTime(), current: index === 6, future: false };
+        name: date.toLocaleDateString(locale), startsAt: date.getTime(), endsAt: localDay(now, index - 5).getTime(),
+        current: index === 6, future: false };
     });
   }
   return Array.from({ length: 5 }, (_, index): Slot => {
@@ -45,12 +48,18 @@ function usageSlots(now: Date, range: CockpitRange, locale: Locale) {
     const end = localDay(now, -7 * week);
     return { label: week ? words.weeksAgo.replace('{n}', String(week)) : words.lastWeek,
       name: start.toLocaleDateString(locale) + ' – ' + end.toLocaleDateString(locale),
-      at: start.getTime(), current: index === 4, future: false };
+      startsAt: start.getTime(), endsAt: localDay(now, 1 - 7 * week).getTime(), current: index === 4, future: false };
   });
 }
 
+export function nextUsageDeadline(instant: number, range: CockpitRange) {
+  const now = new Date(instant);
+  if (range !== 'today') return localDay(now, 1).getTime();
+  return instant + (60 - now.getMinutes()) * 60_000 - now.getSeconds() * 1000 - now.getMilliseconds();
+}
+
 export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, instant: number,
-  range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
+  deliveredAt: number, range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
   shareBar: (value: number) => string) {
   const words = teUsageWords[locale], now = new Date(instant), slots = usageSlots(now, range, locale);
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
@@ -99,7 +108,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const hourlyTotals = new Map<string, Count>();
     for (const bucket of hourly) {
       const at = Date.parse(bucket.at);
-      if (!(slots[0].at <= at && at <= instant) || !owner(bucket.source)) continue;
+      if (!(slots[0].startsAt <= at && at <= instant) || !owner(bucket.source)) continue;
       // A 24-slot wall-clock chart folds a repeated local hour into one slot.
       const value = bucketCount(bucket);
       add(bars[new Date(at).getHours()], value);
@@ -112,7 +121,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   for (const value of totals.values()) add(total, value);
   const modelWindow = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const models = new Map<string, Count>();
-  if (selected) for (const entry of cost?.models[modelWindow] ?? []) {
+  // Model totals are already grouped by the engine's delivery day. They have no daily breakdown to roll forward.
+  const currentModelTotals = localDay(now, 0).getTime() === localDay(new Date(deliveredAt), 0).getTime();
+  if (selected && currentModelTotals) for (const entry of cost?.models[modelWindow] ?? []) {
     if (owner(entry.source) !== selected.id || entry.model === 'unknown') continue;
     const count = models.get(entry.model) ?? zero();
     add(count, { tokens: entry.pricedTokens + entry.unpricedTokens, priced: entry.pricedTokens, usd: entry.estimatedUsd ?? 0 });
@@ -145,14 +156,16 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
-  const peakHours = selected && range === 'today' ? (data?.details?.peaks ?? [])
-    .filter(peak => peak.rowId === selected.row.id && peak.status === 'confirmed' && peak.startsAt && peak.endsAt)
-    .map(peak => [Date.parse(peak.startsAt!), Date.parse(peak.endsAt!)]) : [];
+  const visibleTools = new Set((selected ? [selected] : visible)
+    .filter(row => !row.consent && row.account).map(row => row.row.id));
+  const peaks = (data?.details?.peaks ?? [])
+    .filter(peak => visibleTools.has(peak.rowId) && peak.status === 'confirmed')
+    .map(peak => [Date.parse(peak.startsAt ?? ''), Date.parse(peak.endsAt ?? '')])
+    .filter(([from, to]) => from < to);
+  const overlapsPeak = (slot: Slot) => peaks.some(([from, to]) => from < slot.endsAt && to > slot.startsAt);
   const chart = slots.map((slot, index) => {
     const bar = bars[index], height = Math.round(bar.tokens * 66 / maximum);
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), index).getTime();
-    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), index + 1).getTime();
-    const peak = peakHours.some(([from, to]) => from < end && to > start);
+    const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
         data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : words.empty))}"></div>
@@ -167,6 +180,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     lower: `<section class="te-usage-chart" data-role="te-usage-chart">
       <h2>${words[range]}<small>${totals.size ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') : unit}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${peakHours.length ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
+      ${slots.some(overlapsPeak) ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
   };
 }
