@@ -36,6 +36,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const reminderMemory = createCautionMemory(actions.acknowledge);
   let range: CockpitRange = INITIAL_RANGE;
   let model: DeckModel | null = null;
+  let historyDeliveredAt = 0;
+  let whereDeadline = Infinity;
   let detected: readonly DetectedTool[] = [];
   let formMotion: Animation | undefined;
   let screenMotion: Animation | undefined;
@@ -359,7 +361,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : visible,
       selected, now, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const where = screenPage === 2 && !firstRun && !focusedTool ?
-      whereHTML(model?.data, rows, selected, range, appearance, now) : undefined;
+      whereHTML(model?.data, rows, selected, range, appearance, now, historyDeliveredAt) : undefined;
+    whereDeadline = where?.nextDeadline ?? Infinity;
     const modelsPage = screenPage === 3 && !firstRun && !focusedTool;
     const modelView = modelsPage ? {
       top: modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale),
@@ -402,7 +405,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      pageView && !selected?.failed && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
+      pageView && (usage || where || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);
@@ -434,6 +437,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
     }
     paintTapeCursor();
+  }
+
+  function refreshWithDeadline() {
+    const previous = whereDeadline;
+    refresh();
+    if (whereDeadline !== previous) root.dispatchEvent(new Event('cockpit-deadline'));
   }
 
   function after(owner: Element, duration: number, callback: () => void) {
@@ -486,7 +495,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     scope = row.id;
     actions.action('scopeSelect', scope);
     preview = null; more = false; alerts = false; modelID = ''; resetTape();
-    refresh();
+    refreshWithDeadline();
   }
   function stepDial(step: number) {
     const key = models.find(entry => entry.model.id === modelID);
@@ -564,7 +573,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const entry = models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
       if (entry) { modelID = entry.model.id; more = false; preview = null; }
     }
-    refresh();
+    refreshWithDeadline();
     if ((previousPage !== 0 || screenPage !== 0) &&
       (screenPage !== previousPage || range !== previousRange || scope !== previousScope || wireframe !== previousWireframe) &&
       screen.dataset.consent !== 'true') wipePage();
@@ -793,7 +802,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const revision = value.scopeRevision ?? 0;
       if (!scope.startsWith('consent:') || value.scope !== hostScope || revision !== hostScopeRevision) scope = value.scope;
       hostScope = value.scope; hostScopeRevision = revision;
-      refresh();
+      refreshWithDeadline();
     },
     active(value) {
       const changed = active !== value;
@@ -809,12 +818,16 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
       else { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); refresh(); }
     },
-    nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
+    nextDeadline() {
+      if (!model) return null;
+      const next = Math.min(quotaDeadline(rows, model.now) ?? Infinity, whereDeadline);
+      return Number.isFinite(next) ? next : null;
+    },
     tick(now) { if (model) { model = { ...model, now }; refresh(); } },
     detected(tools) {
       const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
       if (selected && detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) scope = 'all';
-      detected = tools; refresh();
+      detected = tools; refreshWithDeadline();
     },
     clear() {
       resetTape(); numbers.clear(); noteTimer?.cancel(); screenMotion?.cancel(); note = '';
@@ -823,7 +836,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     dispose() { keyClick.dispose(); formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
-  return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
+  return { view, render(value: DeckModel) { model = value; historyDeliveredAt = value.now; refresh(); }, dispose() { abort.abort(); } };
 }
 
 export function createTESkin(): CockpitSkin {

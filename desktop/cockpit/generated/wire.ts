@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 83e7d18105b2f005e16da3d2fa49dba7c4f7b613da62cc9a9195a99792fa6379
+// Schema SHA-256: 45d29d5a22e720d576d4b01210ca904087d13ed717984379b2a7a5885a555c11
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -422,6 +422,20 @@ export type WireCockpitUsageProject = {
   readonly "tokens": WireCockpitUsageTokens;
 };
 
+export type WireCockpitUsageProjectScope = {
+  readonly "otherProjects": number;
+  readonly "projects": ReadonlyArray<WireCockpitUsageScopedProject>;
+  readonly "sessionCount": number;
+  readonly "subscriptionRef": string;
+};
+
+export type WireCockpitUsageScopedProject = {
+  readonly "kind": "repo" | "workspace" | "independent" | "home" | "none";
+  readonly "label": string | null;
+  readonly "sessions": number;
+  readonly "tokens": number;
+};
+
 export type WireCockpitUsageSession = {
   readonly "costState": "priced" | "partial" | "unpriced";
   readonly "costUsd": number | null;
@@ -462,6 +476,7 @@ export type WireCockpitUsageWindow = {
   readonly "projects": ReadonlyArray<WireCockpitUsageProject>;
   readonly "sessionCount": number;
   readonly "sessions": ReadonlyArray<WireCockpitUsageSession>;
+  readonly "subscriptionProjects"?: ReadonlyArray<WireCockpitUsageProjectScope>;
   readonly "tokens": WireCockpitUsageTokens;
 };
 
@@ -2806,6 +2821,78 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitUsageProjectScope": {
+    "additionalProperties": false,
+    "properties": {
+      "otherProjects": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "projects": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedProject"
+        },
+        "maxItems": 200,
+        "type": "array"
+      },
+      "sessionCount": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "subscriptionRef",
+      "sessionCount",
+      "projects",
+      "otherProjects"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageScopedProject": {
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "enum": [
+          "repo",
+          "workspace",
+          "independent",
+          "home",
+          "none"
+        ],
+        "type": "string"
+      },
+      "label": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "sessions": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "kind",
+      "label",
+      "tokens",
+      "sessions"
+    ],
+    "type": "object"
+  },
   "CockpitUsageSession": {
     "additionalProperties": false,
     "properties": {
@@ -3054,6 +3141,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "$ref": "#/$defs/CockpitUsageSession"
         },
         "maxItems": 200,
+        "type": "array"
+      },
+      "subscriptionProjects": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageProjectScope"
+        },
+        "maxItems": 128,
         "type": "array"
       },
       "tokens": {

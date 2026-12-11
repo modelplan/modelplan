@@ -343,7 +343,8 @@
     "costUsd": null,
     "costState": "unpriced"
    },
-   "backgroundReview": null
+   "backgroundReview": null,
+   "subscriptionProjects": []
   },
   "recent7d": {
    "tokens": {
@@ -388,7 +389,8 @@
     "costUsd": null,
     "costState": "unpriced"
    },
-   "backgroundReview": null
+   "backgroundReview": null,
+   "subscriptionProjects": []
   },
   "recent30d": {
    "tokens": {
@@ -433,7 +435,8 @@
     "costUsd": null,
     "costState": "unpriced"
    },
-   "backgroundReview": null
+   "backgroundReview": null,
+   "subscriptionProjects": []
   }
  }
 }
