@@ -152,6 +152,7 @@ import ModelPlanResources
                 guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
                 return TEAuxiliaryPanel(bundle: bundle)
             }
+            application.settingsHost.showTEReplay = { [weak application] in application?.showConsole() }
             application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
         }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
@@ -192,6 +193,11 @@ import ModelPlanResources
                     return
                 }
                 await controller.confirm(confirmation.id)
+            }
+        }
+        owner.finishTETour = { [weak application] in
+            Task { @MainActor in
+                _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
             }
         }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
@@ -296,6 +302,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
+    var finishTETour: (() -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
@@ -433,7 +440,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
@@ -441,7 +448,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -758,6 +765,8 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             if !owner.appearance.reduceMotion && owner.teFeel.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
+        case .teTourDone:
+            if owner.usesTE, owner.appearance.teTour { owner.finishTETour?() }
         case .openReaderPermissions:
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                 NSWorkspace.shared.open(url)

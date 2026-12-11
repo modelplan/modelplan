@@ -102,6 +102,10 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			out.Projects = cockpitProjects(perf.Projects(), projectLabels(), view.PublicModels)
 			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
+			if out.Cost != nil {
+				stale := snapshot.PublicationStaleAt(view.PublicCheckedAt, now)
+				out.Cost.PublicationStale = &stale
+			}
 			if ledger, ok := history.LoadPace(s.cache); ok {
 				pace := history.PaceView{Ledger: ledger, OK: true, Recording: !history.Off(), Now: now}
 				out.Cycles = cockpitCycles(pace.GroupsShowing(cockpitCycleScan), snapshot.SourceBindings(view.QuotaReport.Accounts, now), allowed, groups, view.PublicModels)
