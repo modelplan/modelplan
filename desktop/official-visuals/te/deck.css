@@ -249,7 +249,11 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-where-session b { display:block; color:var(--te-ink); font:700 14px/20px 'DM Sans',system-ui,sans-serif }
 .te-deck .te-where-session small, .te-deck .te-where-labels small, .te-deck .te-where-projects li small {
   color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-where-session > span small { display:block; margin-top:4px }
+.te-deck .te-where-session .te-where-tool { display:flex; align-items:center; gap:5px; margin-top:3px }
+.te-deck .te-where-tool .te-vendor { width:16px; height:16px }
+.te-deck .te-where-status span { display:block; margin-top:4px; padding-left:8px }
+.te-deck .te-where-model .star { color:var(--te-accent); font-style:normal }
+.te-deck .te-where-session sup, .te-deck .te-where-projects sup { color:var(--te-muted); font:500 11px/1 'DM Sans',system-ui,sans-serif; vertical-align:baseline }
 .te-deck .te-where-session > span, .te-deck .te-where-session > small { white-space:nowrap; min-width:0; overflow:auto }
 .te-deck .te-where-session strong { color:var(--te-ink); font:700 19px/20px 'DM Sans',system-ui,sans-serif; text-align:right }
 .te-deck .te-where-status i { display:inline-block; width:4px; height:4px; margin-right:4px; border-radius:50%; background:var(--te-ink) }

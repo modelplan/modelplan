@@ -345,7 +345,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
       selected, now, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const where = screenPage === 2 && !firstRun && !focusedTool ?
-      whereHTML(model?.data, rows, selected, range, appearance, now) : undefined;
+      whereHTML(model?.data, rows, selected, range, appearance, now, rowBrand) : undefined;
     const pageView = usage ?? where;
     const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
       selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
