@@ -283,11 +283,13 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-top:has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
 .te-deck .te-where-session .te-reading-clip { justify-content:flex-end }
 .te-deck .te-top[data-models=true] .te-screen-title { height:40px }
-.te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); white-space:nowrap; font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-effort-map { display:block; width:100%; max-height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 .te-deck .te-effort-map .guide { stroke:var(--te-rule) }
 .te-deck .te-effort-map .focus { color:var(--te-ink) }
+.te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
 .te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
 .te-deck .te-effort-map circle { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1 }
 .te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
@@ -299,9 +301,9 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
 .te-deck .te-effort-map .secondary text.model-name { fill:var(--te-muted) }
 .te-deck .te-effort-map .focus [data-role=te-tier-label] { fill:var(--te-ink) }
-.te-deck .te-map-header { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:baseline;
-  gap:2px 12px; padding-left:12px; text-align:right }
-.te-deck .te-map-header small { color:var(--te-muted); font:500 10px/1.2 'DM Sans',system-ui,sans-serif; white-space:nowrap }
+.te-deck .te-map-header { display:flex; flex:none; justify-content:flex-end; align-items:baseline;
+  gap:8px; padding-left:8px; text-align:right }
+.te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif; white-space:nowrap }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
 .te-deck .te-top[data-models=true] + .te-lower .te-comparison > div { grid-template-columns:1fr; gap:3px }
 .te-deck .te-top[data-models=true] + .te-lower .te-comparison > div > span:first-child { color:var(--te-muted) }
