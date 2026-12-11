@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import CryptoKit
 import Darwin
 import Foundation
 import WebKit
 import XCTest
 import ModelPlanCockpitWeb
-import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 #if MODELPLAN_TEST_ONLY_SPI
@@ -71,28 +71,41 @@ struct BudgetProcesses {
 }
 
 extension CommunityCockpitEntryTests {
-    @MainActor private static func workingTEBudgetData() throws -> WireCockpitData {
-        let capture = repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
-        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
-        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
-        var window = try XCTUnwrap((account["windows"] as? [[String: Any]])?.first)
-        let ref = try XCTUnwrap(account["subscriptionRef"] as? String)
+    /// The read-only engine reads the same consent-scoped account, rollout and binding cache on every query.
+    static func seedRunningCodexBudget(home: URL, epoch: String, generation: Int) throws {
+        let account = "aaaaaaaaaaaaaaaa", session = "bbbbbbbbbbbbbbbb"
         let now = Date()
-        let format = ISO8601DateFormatter()
-        let observed = format.string(from: now.addingTimeInterval(-1))
-        let expires = format.string(from: now.addingTimeInterval(240))
-        window.removeValue(forKey: "modelScope")
-        window["id"] = "week"; window["role"] = "weekly"; window["durationSeconds"] = 604_800
-        window["current"] = true; window["observedAt"] = observed; window["validUntil"] = expires
-        window["resetsAt"] = format.string(from: now.addingTimeInterval(86_400))
-        account["observedAt"] = observed; account["freshUntil"] = expires; account["windows"] = [window]
-        account["activity"] = [["sessionRef": "aaaaaaaaaaaaaaaa", "subscriptionRef": ref, "bindingVerified": true,
-                                "phase": "tool", "recordAt": observed, "expiresAt": expires]]
-        row["state"] = "fresh"; row["expiresAt"] = expires; row["accounts"] = [account]
-        projection["rows"] = [row]; json["projection"] = projection
-        return try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: json))
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let stamp = iso.string(from: now)
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+        let directory = home.appendingPathComponent(String(format: ".codex/sessions/%04d/%02d/%02d", day.year!, day.month!, day.day!))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let log = directory.appendingPathComponent("rollout-synthetic-budget.jsonl")
+        let entries: [(String, [String: String])] = [
+            ("event_msg", ["type": "task_started"]),
+            ("turn_context", ["model": "gpt-5.5", "effort": "high"]),
+            ("response_item", ["type": "function_call"])
+        ]
+        var logBytes = Data()
+        for (type, payload) in entries {
+            logBytes.append(try JSONSerialization.data(withJSONObject: ["timestamp": stamp, "type": type, "payload": payload]))
+            logBytes.append(0x0a)
+        }
+        try logBytes.write(to: log)
+        // Keep the synthetic binding under the grant, using the cache's SHA-256 file-key format.
+        let key = SHA256.hash(data: Data(log.path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let cache = home.appendingPathComponent("Library/Caches/modelplan/observed", isDirectory: true)
+        let binding: [String: Any] = ["grantEpoch": ["storeEpoch": epoch, "revokedGeneration": 0], "firstAt": stamp,
+            "lastAt": stamp, "key": key, "ref": session, "source": "codex", "subscriptionRef": account, "days": [String]()]
+        let ledger: [String: Any] = ["schemaVersion": 1, "since": stamp, "rows": [String](), "sessions": [binding]]
+        try JSONSerialization.data(withJSONObject: ledger).write(to: cache.appendingPathComponent("perf.json"))
+        let window: [String: Any] = ["kind": "weekly", "windowMinutes": 10_080, "usedPercent": 30, "observedAt": stamp,
+            "resetsAt": iso.string(from: now.addingTimeInterval(86_400)), "resetMode": "rolling", "limit": "main"]
+        let reading: [String: Any] = ["schemaVersion": 1, "status": "ok", "observedAt": stamp, "subscriptionRef": account,
+            "plan": "plus", "admission": ["storeEpoch": epoch, "generation": generation, "scope": "codex.runtime_usage"],
+            "windows": [window]]
+        try JSONSerialization.data(withJSONObject: reading).write(to: cache.appendingPathComponent("codex-account.json"))
     }
 
     /// CKP-SHELL-19 (C-41, U11a budget): with the real official page open on synthetic readings, this App, its
@@ -116,7 +129,7 @@ extension CommunityCockpitEntryTests {
         let app = try Self.ownerTestShapedApp(at: root.appendingPathComponent("package"),
                                            helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
         let helper = app.appendingPathComponent("Contents/Helpers/modelplan")
-        let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper)
+        let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper, runningCodex: true)
         let originalPrewarm = CommunityCockpitApplicationFactory.verificationPrewarm
         let originalPage = CommunityCockpitApplicationFactory.verificationPage
         CommunityCockpitApplicationFactory.verificationPrewarm = false
@@ -150,11 +163,7 @@ extension CommunityCockpitEntryTests {
                 let page = try XCTUnwrap(entry.currentCockpitPage?(), "cycle \(cycle): normal entry opens the official Deck")
                 let rendered = try await Self.waitForTEQuota(in: page, until: deadline)
                 let web = try XCTUnwrap(rendered, "cycle \(cycle): the TE Deck draws a real quota reading")
-                // D85: the worst-case workload includes an active effect. Supply a fresh, bound running subscription
-                // through the same typed display bridge after the real engine's first reading is visible.
-                let data = try Self.workingTEBudgetData()
-                let ticket = try XCTUnwrap(page.queryTicket)
-                page.display(data, ticket: ticket)
+                // D85: the real engine's verified active turn must keep the effect running for the CPU sample.
                 let script = """
                   (() => {
                     const lamp = document.querySelector('#cockpit.te-deck .te-sub[data-running=true] .te-running-lamp');
@@ -167,10 +176,17 @@ extension CommunityCockpitEntryTests {
                     breathing = (try? await web.evaluateJavaScript(script)) as? Bool == true
                     if !breathing { try await Task.sleep(for: .milliseconds(50)) }
                 }
-                guard breathing else {
-                    XCTFail("cycle \(cycle): the running subscription lamp must breathe while sampling")
-                    throw CocoaError(.fileReadUnknown)
+                if !breathing {
+                    let state = try? await web.evaluateJavaScript("""
+                        (() => {
+                          const deck = document.querySelector('#cockpit.te-deck');
+                          return JSON.stringify({ active: deck?.dataset.active, reduceMotion: deck?.dataset.reduceMotion,
+                            running: deck?.querySelectorAll('.te-sub[data-running=true]').length });
+                        })()
+                        """) as? String
+                    print("CKP-SHELL-19 cycle=\(cycle) lamp=\(state ?? "unavailable")")
                 }
+                _ = try XCTUnwrap(breathing ? true : nil, "cycle \(cycle): the running subscription lamp must breathe while sampling")
                 try await Task.sleep(for: .seconds(2)) // let the open settle, as a person reads it
                 let processes = BudgetProcesses.of(web)
                 XCTAssertNotNil(processes.web, "cycle \(cycle): the page's WebContent process is attributable")

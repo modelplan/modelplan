@@ -64,9 +64,10 @@ extension CommunityCockpitEntryTests {
     }
 
     /// A fresh synthetic home with one Codex reading, a completed onboarding and the production entry on it.
-    @MainActor static func teMeasurementEntry(root: URL, app: URL, helper: URL) async throws -> () -> EngineDockMenuApplication {
-        let environment = try await Self.syntheticHome(root, helper: helper)
-        try Self.seedCodexSubscription(root)
+    @MainActor static func teMeasurementEntry(root: URL, app: URL, helper: URL,
+                                             runningCodex: Bool = false) async throws -> () -> EngineDockMenuApplication {
+        let environment = try await Self.syntheticHome(root, helper: helper, runningCodex: runningCodex)
+        if !runningCodex { try Self.seedCodexSubscription(root) }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
         return {
             EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-wp17",
