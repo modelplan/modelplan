@@ -640,6 +640,7 @@ import CryptoKit
             setWraps(view, false)
             view.frame = CGRect(x: x, y: y, width: width, height: ceil(view.fittingSize.height))
             view.setAccessibilityIdentifier("dock.card.text." + id)
+            if id == "source" { view.setAccessibilityLabel(text) }
             (parent ?? self).addSubview(view)
             labels[id] = view
             return view
@@ -690,8 +691,9 @@ import CryptoKit
         y += 4
         let readingRows = value.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
         for row in readingRows {
+            let rowID = "row." + row.id
             let group = DockCardRowView(frame: CGRect(x: left, y: y, width: right - left, height: 16))
-            rowViews["row." + row.id] = group
+            rowViews[rowID] = group
             addSubview(group)
             group.setAccessibilityElement(true)
             group.setAccessibilityRole(.group)
@@ -699,8 +701,8 @@ import CryptoKit
             let ink = row.emphasised && row.tone != .unknown ? style.ink : style.muted
             let roundedValue = row.value.hasSuffix("%") && row.value.count > 4
                 ? Double(row.value.dropLast()).map { "\(Int($0.rounded()))%" } ?? row.value : row.value
-            _ = field(row.id + ".label", row.label, x: 0, y: 0, width: 34, colour: ink, parent: group)
-            _ = field(row.id + ".value", roundedValue, x: 34, y: 0, width: 32, colour: ink, parent: group)
+            _ = field(rowID + ".label", row.label, x: 0, y: 0, width: 34, colour: ink, parent: group)
+            _ = field(rowID + ".value", roundedValue, x: 34, y: 0, width: 32, colour: ink, parent: group)
             let bar = DockCardBar(row: row, on: ink, track: style.track)
             bar.segments = 12
             bar.gap = 1
@@ -718,7 +720,7 @@ import CryptoKit
             // The full paid-overage line is already visible directly under the conclusion.
             let detail = basis == row.detail && row.value == "0%"
                 ? String(row.detail.components(separatedBy: " · ").last ?? row.detail) : row.detail
-            let unit = field(row.id + ".detail", detail, x: 112, y: 0, width: right - left - 112,
+            let unit = field(rowID + ".detail", detail, x: 112, y: 0, width: right - left - 112,
                              colour: ink, align: .right, parent: group)
             wrap(unit)
             group.frame.size.height = max(16, unit.frame.height)

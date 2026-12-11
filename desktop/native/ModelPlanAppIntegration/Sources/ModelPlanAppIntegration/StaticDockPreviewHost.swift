@@ -2862,8 +2862,9 @@ struct DockHelpInteraction: Equatable {
                 details[window.id] = TEWidgetTime.after(until: deadline, now: at, chinese: !english)
             }
         }
-        var footer = loading || failed ? [] : row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
-            $0.kind == .reserve || ($0.kind == .notice && $0.id.hasPrefix("reset-event:"))
+        var footer = row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
+            // The provider admits public reset events independently of the private quota read.
+            ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
         if !stale, !loading, !failed, let reset, reset > at, let remaining = reading.remainingPercent {
             let horizon: TimeInterval = 7 * 86_400

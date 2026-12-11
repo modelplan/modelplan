@@ -93,7 +93,10 @@ enum WP15Rows {
                 account["valueState"] = "current"; account["freshUntil"] = "2099-01-01T00:00:00Z"; account["observedAt"] = stamp(observed)
                 var session = window(Self.session, remaining: overage ? 0 : 9,
                                      resets: base.addingTimeInterval(overage ? 3600 : 7200), observed: observed, current: true)
-                if !sessionResetKnown { session.removeValue(forKey: "resetsAt") }
+                if !sessionResetKnown {
+                    session.removeValue(forKey: "resetsAt")
+                    session["validUntil"] = account["freshUntil"]
+                }
                 if overage { session["full"] = true }
                 account["windows"] = [session,
                                       window(Self.weekly, remaining: 42, resets: base.addingTimeInterval(2 * 86_400 + 10 * 3600), observed: observed, current: true)]
@@ -296,6 +299,7 @@ actor WP15Engine: EngineClient {
         let session = try XCTUnwrap(input.windows.first { $0.id == WP15Rows.session })
         XCTAssertNil(session.resetsAt)
         XCTAssertEqual(session.runOutAt, base.addingTimeInterval(40 * 60))
+        XCTAssertEqual(DockInstrumentProjection.admittedRemaining(session, in: input, now: base), 9)
         XCTAssertEqual(try card(app, .tight).rows.first?.value, "Estimated to run out in 40m")
     }
 
