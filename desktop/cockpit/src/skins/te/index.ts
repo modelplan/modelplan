@@ -38,7 +38,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const reminderMemory = createCautionMemory(actions.acknowledge);
   let range: CockpitRange = INITIAL_RANGE;
   let model: DeckModel | null = null;
-  let usageDeliveryAt = 0;
+  let historyDeliveryAt = 0;
   let detected: readonly DetectedTool[] = [];
   let formMotion: Animation | undefined;
   let screenMotion: Animation | undefined;
@@ -361,9 +361,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const firstRun = scope === 'all' && detectionList;
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
-      selected, models, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
+      selected, models, now, historyDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const where = screenPage === 2 && !firstRun && !focusedTool ?
-      whereHTML(model?.data, rows, selected, range, appearance, now, rowBrand) : undefined;
+      whereHTML(model?.data, rows, selected, range, appearance, now, historyDeliveryAt, rowBrand) : undefined;
     const modelsPage = screenPage === 3 && !firstRun && !focusedTool;
     const map = modelsPage ? modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale) : undefined;
     const modelView = map ? { top: map.html, lower: key ? compare(key, true) : '', labels: '' } : undefined;
@@ -835,7 +835,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     dispose() { keyClick.dispose(); formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
-  return { view, render(value: DeckModel) { model = value; usageDeliveryAt = value.now; refresh(); }, dispose() { abort.abort(); } };
+  return { view, render(value: DeckModel) { model = value; historyDeliveryAt = value.now; refresh(); }, dispose() { abort.abort(); } };
 }
 
 export function createTESkin(): CockpitSkin {

@@ -50,6 +50,9 @@ type CredentialNeed struct {
 	Provider    string
 	Scope       string
 	Interactive bool
+
+	// The engine records the refresh trigger on the operation before opening it.
+	manualRefresh bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
