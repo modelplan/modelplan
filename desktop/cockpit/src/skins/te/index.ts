@@ -352,7 +352,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const firstRun = scope === 'all' && detectionList;
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
       selected, models, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
-    const heading = usage ? tePageNames[appearance.locale][1] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
+    const heading = usage ? tePageNames[appearance.locale][1] + ' · ' + usage.scopeLabel :
       focusedTool ? tePageNames[appearance.locale][screenPage] + ' · ' + focusedTool.name :
       selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
     const rowsHTML = usage?.top ?? (selected ? [selected] : visible).map(row => {
