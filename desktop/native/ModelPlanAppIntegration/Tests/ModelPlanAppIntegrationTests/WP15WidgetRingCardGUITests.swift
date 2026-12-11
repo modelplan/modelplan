@@ -23,12 +23,12 @@ import ModelPlanWire
     private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .chinese,
-                        appearance: NSAppearance? = nil) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
+                        size: SettingsSize = .medium, appearance: NSAppearance? = nil) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-gui-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await store.update { p in
-            p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = .medium; p.showPercentages = true; p.language = language
+            p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = size; p.showPercentages = true; p.language = language
             for _ in 0..<16 { p.onboarding.next() }
         }
         let snapshot = try WP15Rows.snapshot(members, base: base)
@@ -126,7 +126,7 @@ import ModelPlanWire
         defer { widget.dispose() }
         widget.presentationBackingScale = 1
         for (finish, dark) in [("silver", false), ("black", true)] {
-            for side in [48, 56, 64] {
+            for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
                 for state in ["normal", "pending", "cant-read", "used-up", "peak-hatch", "many"] {
                     let readings = try ids.prefix(state == "many" ? 6 : 4).enumerated().map { index, id in
                         let unavailable = index == 1 && (state == "pending" || state == "cant-read")
@@ -144,14 +144,14 @@ import ModelPlanWire
                         consentIDs: [], waitingIDs: state == "pending" ? ["zai"] : [], now: base, deckOpen: false)
                     try write(widgetImage(widget), "d710/\(finish)-\(side)-\(state).png")
                 }
+                try await captureTEHover(finish: finish, dark: dark, size: size)
             }
-            try await captureTEHover(finish: finish, dark: dark)
         }
     }
 
-    private func captureTEHover(finish: String, dark: Bool) async throws {
+    private func captureTEHover(finish: String, dark: Bool, size: SettingsSize) async throws {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let (app, view) = try await launch([.tight, .keptRecent, .keptOld, .unread], appearance: appearance)
+        let (app, view) = try await launch([.tight, .keptRecent, .keptOld, .unread], size: size, appearance: appearance)
         let host = app.composition.dock
         let id = WP15Rows.Member.tight.ref
         let anchor = try XCTUnwrap(view.interactionAnchor(id))
@@ -204,10 +204,13 @@ import ModelPlanWire
             }
             let frameImage = try XCTUnwrap(context.makeImage())
             if panel != nil && !opened {
-                try write(frameImage, "d710/\(finish)-56-hover.png")
+                try write(frameImage, "d710/\(finish)-\(widget.width)-hover.png")
                 opened = true
+                if size != .medium { break }
             }
-            try write(frameImage, "d710/frames-\(finish)/\(String(format: "%04d", frame)).png")
+            if size == .medium {
+                try write(frameImage, "d710/frames-\(finish)/\(String(format: "%04d", frame)).png")
+            }
         }
         XCTAssertTrue(opened, "The real card host presented the hovered subscription")
     }
