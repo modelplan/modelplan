@@ -84,6 +84,9 @@ func grokTestServer(t *testing.T, mode *string, hits *int) {
 			t.Error(err)
 			return
 		}
+		if *mode == "near-reset" {
+			b = []byte(strings.Replace(string(b), "2026-11-02T00:00:00Z", grokNow.Add(12*time.Hour).Format(time.RFC3339), 1))
+		}
 		_, _ = w.Write(b)
 	}))
 	oldHost, oldClient := grokHost, nativeClient
@@ -93,7 +96,7 @@ func grokTestServer(t *testing.T, mode *string, hits *int) {
 
 func TestGrokSingleReadIncludedWalletAndReadOnlyCredential(t *testing.T) {
 	p := grokTestPaths(t)
-	mode := "ok"
+	mode := "near-reset"
 	hits := 0
 	grokTestServer(t, &mode, &hits)
 	path := p.ReaderAccess.Grants["grok"].Profiles[0].AccountFile
@@ -134,9 +137,14 @@ func TestGrokSingleReadIncludedWalletAndReadOnlyCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := Report{}
-	applyManaged(&r, p, "grok", grokNow.Add(7*24*time.Hour))
-	if len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 1 || r.Accounts[0].Credits == nil || hits != 2 {
-		t.Fatal("reset pruning or cache-only wallet failed")
+	applyManaged(&r, p, "grok", *a.Windows[0].ResetsAt)
+	if len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 1 || r.Accounts[0].Windows[0].UsedUSD == nil || r.Accounts[0].Credits == nil || hits != 2 {
+		t.Fatal("the weekly reset must leave the independent spend cap and cache-only wallet")
+	}
+	r = Report{}
+	applyManaged(&r, p, "grok", grokNow.Add(5*time.Minute+24*time.Hour))
+	if len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 0 || r.Accounts[0].Credits == nil || hits != 2 {
+		t.Fatal("the retention ceiling must remove quota windows and preserve the cache-only wallet")
 	}
 	assertGrokPrivate(t, p.Cache)
 }
