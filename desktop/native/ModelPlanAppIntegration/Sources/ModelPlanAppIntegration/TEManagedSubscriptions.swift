@@ -206,7 +206,7 @@ import ModelPlanWire
                 if let message, let window, window.isVisible {
                     let result = NSAlert()
                     result.messageText = message.value(self.language)
-                    result.beginSheetModal(for: window)
+                    _ = await result.beginSheetModal(for: window)
                 }
                 self.refresh?()
             }
