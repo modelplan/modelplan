@@ -165,6 +165,24 @@ test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver an
   }
 });
 
+test('Design review #1716 r2: the cell bar follows the actual remaining amount; at 100% all 12 cells light and the needle stays', async ({ page }, testInfo) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const gemini = data.projection.rows[3].accounts[0];
+  gemini.windows = [{ ...gemini.windows[0], full: false, remainingPercent: 100 }];
+  const claude = data.projection.rows[1].accounts[0];
+  claude.windows = claude.windows.map(window => ({ ...window, full: true, remainingPercent: 30 }));
+  expect(await receive('display', { data })).toBe(true);
+  const row = index => page.locator('.te-glance-row').nth(index);
+  await expect(row(3).locator('[data-role=reading-number]')).toHaveText('100%');
+  await expect(row(3).locator('.te-bar .lit')).toHaveCount(12);
+  await expect(row(3).locator('.te-bar .needle')).toHaveCount(1);
+  // A window the engine calls full (it may run over) but with 30% left draws 30%: 4 of 12 cells.
+  await expect(row(1).locator('.te-bar .lit')).toHaveCount(4);
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
+  await page.screenshot({ path: testInfo.outputPath('te-glance-silver-100-1x.png'), scale: 'css' });
+});
+
 test('D695: keys 1–4 select a subscription in Glance like on the Deck', async ({ page }) => {
   await open(page);
   await page.locator('[data-role=te-subscription]').nth(1).click();
