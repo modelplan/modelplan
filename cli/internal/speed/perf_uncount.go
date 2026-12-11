@@ -29,7 +29,7 @@ func (l *PerfLedger) subDBRow(source, parser string, r dbRow) {
 	at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, end)
-	q.slot = slotted(source)
+	q.slot = slotted(source) || q.priceProvider != ""
 	epoch := currentEpoch(l.admission, source)
 	for i := range l.Rows {
 		x := &l.Rows[i]

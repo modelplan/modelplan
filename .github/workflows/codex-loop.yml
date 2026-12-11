@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: MIT
+# WP4 review loop (merge-pipeline-v2.md WP4; D582(a) draft): collect the official Codex app's findings at the reviewed head,
+# keep one fix list per PR, track P2/P3 as follow-ups, assign P0/P1 to the author lane, request the delta re-review in review
+# slot 2 (D567) and let the reviewer App (#1478) approve an exact-head pass. scripts/pr-review/codex-loop.mjs decides,
+# codex-loop-run.mjs acts.
+#
+# Modes (vars.CODEX_LOOP_MODE): unset/off = nothing runs; "shadow" = the plan and worker jobs print what the loop would do with
+# the read-only GITHUB_TOKEN and write nothing; "on" = the worker-on job acts (WP4 arming, D711). worker-on is the only job
+# that names the pr-review environment: it holds the owner's comment token (PR_REVIEW_COMMENT_TOKEN: fix lists, follow-up
+# issues, records) and mints the reviewer App's installation token (#1478: approvals and thread resolution) in one SHA-pinned
+# step, read once by the loop step. It never runs unless the variable is exactly "on". D567's dispatcher is not wired: without
+# it no slot 2 is requested, which fails closed. scripts/workflow-policy.mjs (codexLoopProblems) enforces all of this.
+#
+# Trust boundary: workflow_run, schedule and workflow_dispatch run main's definition; the checkout is main's scripts only (no PR
+# code, no credentials persisted); PRs are read through the API. Triggers: a completed merge-gates probe run for a review
+# event (the probe fires on every review by the Codex app), and an hourly sweep that reconciles missed events.
+name: codex loop
+on:
+  workflow_run:
+    workflows: [merge-gates probe]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number (empty = every open trusted PR into main)
+        required: false
+permissions: {}
+# No workflow-level concurrency: reconciliation is serialized per PR by the worker job's group codex-loop-pr-<n>, which the
+# review event and the hourly sweep share (the sweep fans out one worker per PR; a sweep never works a PR beside an event run).
+jobs:
+  plan:
+    if: >-
+      (vars.CODEX_LOOP_MODE == 'shadow' || vars.CODEX_LOOP_MODE == 'on') &&
+      github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request_review' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.pull_requests[0].number))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: PRs to reconcile
+        id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_INPUT: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
+        run: node scripts/pr-review/codex-loop-run.mjs --list
+  worker:
+    needs: plan
+    if: vars.CODEX_LOOP_MODE == 'shadow' && needs.plan.outputs.prs != '' && needs.plan.outputs.prs != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        pr: ${{ fromJSON(needs.plan.outputs.prs) }}
+    concurrency:
+      group: codex-loop-pr-${{ matrix.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Report what the review loop would do for this PR (shadow)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_INPUT: ${{ matrix.pr }}
+          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
+        run: node scripts/pr-review/codex-loop-run.mjs
+  worker-on:
+    needs: plan
+    if: >-
+      vars.CODEX_LOOP_MODE == 'on' &&
+      github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.prs != '' && needs.plan.outputs.prs != '[]'
+    environment: pr-review
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        pr: ${{ fromJSON(needs.plan.outputs.prs) }}
+    concurrency:
+      group: codex-loop-pr-${{ matrix.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Mint the reviewer App token (App key only here)
+        id: reviewer-app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          owner: modelplan
+          repositories: modelplan
+          permission-pull-requests: write
+      - name: Reconcile this PR (on)
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
+          REVIEWER_APP_TOKEN: ${{ steps.reviewer-app.outputs.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_INPUT: ${{ matrix.pr }}
+          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
+        run: node scripts/pr-review/codex-loop-run.mjs

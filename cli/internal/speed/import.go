@@ -866,7 +866,7 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			}
 			cfg := config{model: clip(r.model)}
 			end := time.UnixMilli(r.end)
-			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end, priceProvider: r.priceProvider, slot: r.priceProvider != ""}
 			tmp.addTurn(j.source, j.parser, turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}}, false)
 			j.turns++
 		}
@@ -1213,6 +1213,9 @@ func (l *ImportLedger) merge(r PerfRow) {
 			}
 			x.ObservedRequests += r.ObservedRequests
 			x.ObservedOutputTokens += r.ObservedOutputTokens
+			for _, slot := range r.Slots {
+				x.mergeSlot(slot)
+			}
 			x.EligibleRequests += r.EligibleRequests
 			x.EligibleOutputTokens += r.EligibleOutputTokens
 			x.GenMs += r.GenMs

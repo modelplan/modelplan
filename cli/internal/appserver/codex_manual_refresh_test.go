@@ -14,17 +14,16 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
-// Owner bad case 2026-11-28: one minute after a transient Codex failure the user's refresh reads
-// again, marked as a manual refresh; a sign-in failure keeps its half-hour back-off.
-func TestCodexMemberRefreshOneMinuteAfterATransientFailure(t *testing.T) {
+// D692: an explicit Codex refresh can pass local failure backoff after 30 seconds.
+func TestD692CodexMemberRefreshSkipsLocalFailureBackoff(t *testing.T) {
 	for _, c := range []struct {
 		code    string
 		started bool
-	}{{"http_5xx", true}, {"rpc_error", true}, {"login_expired", false}} {
+	}{{"http_5xx", true}, {"rpc_error", true}, {"login_expired", true}, {"http_429", false}} {
 		t.Run(c.code, func(t *testing.T) {
 			backend, paths, cache, member := memberFixture(t)
 			now := time.Now().UTC().Truncate(time.Second)
-			failedAt := now.Add(-time.Minute)
+			failedAt := now.Add(-30 * time.Second)
 			path := filepath.Join(cache, "observed", "codex-account.json")
 			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 				t.Fatal(err)
@@ -48,13 +47,13 @@ func TestCodexMemberRefreshOneMinuteAfterATransientFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !c.started {
-				if result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || !result.NotBefore.Equal(failedAt.Add(30*time.Minute)) {
-					t.Fatalf("a sign-in failure skipped its back-off: %+v", result)
+				if result.Outcome == wire.MemberRefreshStarted || result.NotBefore == nil || !result.NotBefore.Equal(failedAt.Add(5*time.Minute)) {
+					t.Fatalf("a rate limit was bypassed: %+v", result)
 				}
 				return
 			}
 			if result.Outcome != wire.MemberRefreshStarted {
-				t.Fatalf("refresh one minute after a transient failure: %+v", result)
+				t.Fatalf("refresh at the manual deadline: %+v", result)
 			}
 			select {
 			case m := <-manual:

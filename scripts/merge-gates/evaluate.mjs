@@ -17,7 +17,7 @@ import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
-import { readCodex } from "./codex.mjs";
+import { readCodex, resolverRule } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
 import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
@@ -253,7 +253,9 @@ function decisionTestsApply(headSha) {
 
 // WP4b: the official Codex review of one head (codex.mjs readCodex). Any failed read leaves the Codex result pending (never a
 // pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
-const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, log });
+// V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (codex.mjs resolverRule; vars.CODEX_LOOP_MODE).
+const codexRule = resolverRule(env.CODEX_LOOP_MODE);
+const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, log });
 
 async function prResult(number, { strictGui = false } = {}) {
   const pr = await gh.get(`/pulls/${number}`);

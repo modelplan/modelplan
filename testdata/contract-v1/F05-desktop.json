@@ -184,7 +184,7 @@
   "accounts": [
     {
       "source": "codex",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "harness": {
@@ -237,7 +237,7 @@
     },
     {
       "source": "codex",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "harness": {

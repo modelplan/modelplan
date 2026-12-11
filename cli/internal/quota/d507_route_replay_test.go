@@ -222,9 +222,21 @@ func replayZCode(t *testing.T, c replayCase, clock time.Time) map[string]replayO
 	}
 	body, _ := json.Marshal(in.Upstream.Body)
 	var calls, status atomic.Int32
+	var requestRoute atomic.Pointer[string]
+	_, key, _, _ := zcodeProviderKey(providerFile)
 	status.Store(200)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		route := "unexpected"
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + zcodeAccountCanary:
+			route = "zcode.signin"
+		case key:
+			if key != "" {
+				route = "zcode.provider_file_key"
+			}
+		}
+		requestRoute.Store(&route)
 		code := int(status.Load())
 		w.WriteHeader(code)
 		if code == 200 {
@@ -273,7 +285,11 @@ func replayZCode(t *testing.T, c replayCase, clock time.Time) map[string]replayO
 		}
 		r := ReadPermitted(paths(), show)
 		src, _ := zaiSource(r)
-		seen[s.ID] = replayObservation{actionErr: actionErr, report: r, source: src, account: replayAccount(r, "native:zai"),
+		route := ""
+		if latest := requestRoute.Load(); latest != nil {
+			route = *latest
+		}
+		seen[s.ID] = replayObservation{actionErr: actionErr, report: r, source: src, account: replayAccount(r, "native:zai"), route: route,
 			row: replayRow(t, r, "zai", show), requests: int(calls.Load()), cache: cache}
 	}
 	return seen

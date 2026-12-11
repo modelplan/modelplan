@@ -58,7 +58,8 @@ class FakeMac:
     """Scripted stand-in for the macOS tools. A code file is MAGIC + b'CODE:' + body + b'|SIG:' + signature."""
 
     def __init__(self, app=None, *, team=TEAM, identities=None, notary='Accepted', spctl_source='Notarized Developer ID',
-                 alter_helper_code=False, entitlements=b''):
+                 alter_helper_code=False, entitlements=b'', fail_import=None, openssl=None):
+        self.fail_import, self.openssl = fail_import, openssl or Result()
         self.app, self.team, self.notary, self.spctl_source = app, team, notary, spctl_source
         self.identities = identities if identities is not None else [
             f'  1) {IDENTITY} "Developer ID Application: Synthetic Owner ({TEAM})"', '     1 valid identities found']
@@ -66,11 +67,13 @@ class FakeMac:
         self.calls, self.signed, self.keychains, self.search_list = [], [], set(), ['/Users/runner/Library/Keychains/login.keychain-db']
         self.snapshots = {}
 
-    def __call__(self, args, *, input=None, check=True):
+    def __call__(self, args, *, input=None, check=True, env=None):
         args = [str(a) for a in args]
         self.calls.append(args)
         result = self.dispatch(args, input)
         if check and result.returncode:
+            if args[0] == 'security':
+                raise devid.StageError(f'security {args[1]} failed (exit {result.returncode}): {result.stderr}')
             raise devid.StageError(f'{Path(args[0]).name} failed')
         return result
 
@@ -79,6 +82,8 @@ class FakeMac:
 
     def dispatch(self, args, input):
         tool = args[0]
+        if tool == 'openssl':
+            return self.openssl
         if tool == 'codesign':
             if '--remove-signature' in args:
                 path = self.code_path(args); data = path.read_bytes()
@@ -127,6 +132,8 @@ class FakeMac:
             elif command == 'find-identity':
                 return Result(stdout='\n'.join(self.identities) + '\n')
             elif command == 'import':
+                if self.fail_import and Path(args[2]).name.endswith('.p12'):
+                    return Result(returncode=1, stderr=self.fail_import)
                 if Path(args[2]).name.endswith('.p12'):
                     self.snapshots['p12'] = Path(args[2]).read_bytes()
             return Result()
@@ -231,13 +238,34 @@ class RunnerHygiene(unittest.TestCase):
         self.assertNotIn('SYNTHKEY01', str(caught.exception))
         self.assertIn('sh failed', str(caught.exception))
 
-    def test_security_output_is_never_shown(self):
+    def test_security_failure_names_the_subcommand_and_shows_stderr_not_stdout(self):
         runner = devid.Runner(trusted_env(PATH=os.environ.get('PATH', '')))
         with tempfile.TemporaryDirectory() as directory:
-            tool = Path(directory) / 'security'; tool.write_text('#!/bin/sh\necho private-detail\nexit 1\n'); tool.chmod(0o700)
+            tool = Path(directory) / 'security'
+            tool.write_text('#!/bin/sh\necho keychain-item-detail\necho "MAC verification failed during PKCS12 import" >&2\nexit 1\n')
+            tool.chmod(0o700)
             with self.assertRaises(devid.StageError) as caught:
                 runner([str(tool), 'import'])
-            self.assertNotIn('private-detail', str(caught.exception))
+            text = str(caught.exception)
+            self.assertIn('security import failed (exit 1)', text)
+            self.assertIn('MAC verification failed during PKCS12 import', text)
+            self.assertNotIn('keychain-item-detail', text)
+
+    def test_security_stderr_is_scrubbed_of_secrets_and_key_like_runs(self):
+        canary = 'CANARY-keychain-password-0123456789'
+        blob = 'QUJD' * 20
+        runner = devid.Runner(trusted_env(PATH=os.environ.get('PATH', '')))
+        runner.hide(canary)
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory) / 'security'
+            tool.write_text(f'#!/bin/sh\necho "bad {canary} {SECRETS["MACOS_CERTIFICATE_PASSWORD"]} {SECRETS["MACOS_CERTIFICATE_P12_BASE64"]} {blob}" >&2\nexit 1\n')
+            tool.chmod(0o700)
+            with self.assertRaises(devid.StageError) as caught:
+                runner([str(tool), 'import'])
+            text = str(caught.exception)
+            for value in (canary, SECRETS['MACOS_CERTIFICATE_PASSWORD'], SECRETS['MACOS_CERTIFICATE_P12_BASE64'], blob):
+                self.assertNotIn(value, text)
+            self.assertIn('security import failed', text)
 
 
 class Keychain(unittest.TestCase):
@@ -259,6 +287,47 @@ class Keychain(unittest.TestCase):
         self.assertTrue(all('-A' not in c for c in imports))
         self.assertIn('/usr/bin/codesign', imports[0])
         self.assertEqual(oct(state.stat().st_mode & 0o777), '0o700')
+
+    def refusal(self, **mac):
+        root = Path(tempfile.mkdtemp(dir=self.root)); canary = 'CANARY-p12-password-9876543210'
+        env = trusted_env(MACOS_CERTIFICATE_PASSWORD=canary)
+        with self.assertRaises(devid.StageError) as caught:
+            devid.setup_keychain(env, root, FakeMac(**mac), fetch_ca=self.ca)
+        text = str(caught.exception)
+        self.assertNotIn(canary, text)
+        self.assertNotIn(SECRETS['MACOS_CERTIFICATE_P12_BASE64'], text)
+        self.assertFalse(any(path.suffix == '.p12' for path in root.rglob('*')))
+        return text
+
+    def test_import_failure_names_subcommand_and_reports_safe_p12_facts(self):
+        text = self.refusal(fail_import='MAC verification failed during PKCS12 import (wrong password?)', identities=[],
+                            openssl=Result(returncode=1, stderr='Error outputting keys and certificates\nmac verify failure\n'))
+        self.assertIn('security import failed (exit 1)', text)
+        self.assertIn('MAC verification failed', text)
+        self.assertIn('decoded P12 non-empty', text)
+        self.assertIn('PKCS#12 parse FAIL (mac verify failure)', text)
+        self.assertIn('Developer ID Application identities in the temporary keychain: 0', text)
+        self.assertNotIn(devid.RE_EXPORT_HINT, text)
+
+    def test_modern_p12_encryption_gets_the_re_export_hint(self):
+        text = self.refusal(fail_import='MAC verification failed during PKCS12 import (wrong password?)',
+                            openssl=Result(returncode=0, stderr='MAC: sha256, Iteration 2048\nPKCS7 Encrypted data: PBES2, PBKDF2, AES-256-CBC\n'))
+        self.assertIn('PKCS#12 parse OK', text)
+        self.assertIn('cannot import', text)
+        self.assertIn('re-export the certificate from Keychain Access as .p12', text)
+
+    def test_unsupported_algorithm_and_garbage_are_classified(self):
+        text = self.refusal(fail_import='x', openssl=Result(returncode=1, stderr='unsupported algorithm: RC2-40-CBC\n'))
+        self.assertIn('(unsupported algorithm)', text)
+        self.assertIn(devid.RE_EXPORT_HINT, text)
+        text = self.refusal(fail_import='x', openssl=Result(returncode=1, stderr='asn1 encoding routines:wrong tag\n'))
+        self.assertIn('(not a PKCS#12 file (asn1 error))', text)
+
+    def test_identity_count_is_reported_when_import_succeeds_but_no_identity_matches(self):
+        text = self.refusal(identities=[f'  1) {IDENTITY} "Apple Development: Synthetic Owner ({TEAM})"'],
+                            openssl=Result())
+        self.assertIn('Expected exactly one valid Developer ID Application identity', text)
+        self.assertIn('Developer ID Application identities in the temporary keychain: 0', text)
 
     def test_wrong_team_or_ambiguous_identity_is_refused(self):
         for identities in ([f'  1) {IDENTITY} "Developer ID Application: Other (OTHERTEAM1)"'],

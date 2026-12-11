@@ -549,3 +549,53 @@ func TestD692_PreviewRespectsTheByteCap(t *testing.T) {
 		t.Fatalf("folder %d bytes after a refused preview", size)
 	}
 }
+
+func TestD692_TogglesWaitForTheRingLock(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		on   bool
+		run  func(string) error
+	}{
+		{"enable", false, Enable},
+		{"disable", true, Disable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := t.TempDir()
+			if err := os.MkdirAll(Dir(cache), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.on {
+				if err := Enable(cache); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unlock, ok := lockRing(cache)
+			if !ok {
+				t.Fatal("could not hold the ring lock")
+			}
+			started, done := make(chan struct{}), make(chan error, 1)
+			go func() {
+				close(started)
+				done <- tc.run(cache)
+			}()
+			<-started
+			select {
+			case err := <-done:
+				unlock()
+				t.Fatalf("toggle returned under the writer's lock: %v", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			if Enabled(cache) != tc.on {
+				unlock()
+				t.Fatal("toggle changed the session under the writer's lock")
+			}
+			unlock()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if Enabled(cache) == tc.on {
+				t.Fatal("toggle did not complete after the writer released the lock")
+			}
+		})
+	}
+}
