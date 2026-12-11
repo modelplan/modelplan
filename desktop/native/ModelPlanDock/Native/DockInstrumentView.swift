@@ -477,7 +477,8 @@ enum DockGripInk {
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
                               deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
                               tapeTime: Date? = nil, hoveredID: String? = nil,
-                              font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil) throws {
+                              font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
+                              notices: [String: DockNotice] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
@@ -486,8 +487,13 @@ enum DockGripInk {
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
                                 font: font, hoveredID: hoveredID, deckOpen: deckOpen)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
+        self.notices = notices.filter { readings[$0.key] != nil }
+        #if DEBUG
+        officialPaintsForChecks += 1
+        #endif
     }
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
+    @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }
         face.deckOpen = value

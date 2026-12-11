@@ -248,17 +248,19 @@ import ModelPlanWire
 
         let shown = dock.dockView.presentedReadingsForChecks
         XCTAssertFalse(shown.isEmpty, "the unchanged readings are still presented")
+        let anchors = shown.keys.map { dock.dockView.interactionAnchor($0) }
+        XCTAssertTrue(anchors.allSatisfy { $0 != nil })
         try await deliver(try HostPairedProjectionTests.rows(weekly: 40, secondWeekly: 12, sequence: 9))
         XCTAssertGreaterThan(dock.officialFacePaintsForChecks, paints, "a quota change repaints")
         XCTAssertEqual(T2ProductionAppearance.preparationsTotalForChecks, preparations, "with the same layout")
         XCTAssertEqual(T2ProductionAppearance.materialRendersTotalForChecks, materials, "and the same static material")
         XCTAssertNotEqual(dock.dockView.presentedReadingsForChecks, shown, "the new reading is presented")
+        XCTAssertEqual(shown.keys.map { dock.dockView.interactionAnchor($0) }, anchors, "the tiles keep their hit targets")
 
-        // Control: a privacy withdrawal still clears every value and evicts the prepared layout.
-        let evictions = T2ProductionAppearance.preparedEvictionsTotalForChecks
+        // Control: a privacy withdrawal clears both the readings and their hit targets.
         await composition.store.consume(.clearPrivateViews(.init(revision: 2, reason: .generationAdvanced, previous: context, nextFloor: nil)))
         XCTAssertTrue(composition.presentedContent.snapshot.inputs.isEmpty, "nothing private stays after a clear")
         XCTAssertTrue(dock.dockView.presentedReadingsForChecks.isEmpty, "the face no longer shows the old values")
-        XCTAssertGreaterThan(T2ProductionAppearance.preparedEvictionsTotalForChecks, evictions, "the prepared layout is evicted")
+        XCTAssertTrue(shown.keys.allSatisfy { dock.dockView.interactionAnchor($0) == nil })
     }
 }

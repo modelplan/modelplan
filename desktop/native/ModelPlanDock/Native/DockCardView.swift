@@ -626,6 +626,14 @@ import CryptoKit
             rule.setAccessibilityElement(false)
             addSubview(rule)
         }
+        func wrap(_ label: NSTextField) {
+            let width = label.frame.width
+            guard label.intrinsicContentSize.width > width else { return }
+            setWraps(label, true)
+            label.preferredMaxLayoutWidth = width
+            label.frame.size.height = ceil(label.cell?.cellSize(forBounds:
+                CGRect(x: 0, y: 0, width: width, height: 500)).height ?? label.frame.height)
+        }
         var titleX = left
         if let brandImage {
             let mark = NSImageView(image: brandImage)
@@ -644,20 +652,18 @@ import CryptoKit
         }
         line(48)
         var y: CGFloat = 55
+        let basis = value.rows.first { $0.id == "te.basis" }?.value
         for (id, size, weight, colour) in [("te.conclusion", CGFloat(14), NSFont.Weight.bold, style.ink),
                                            ("te.basis", CGFloat(11), NSFont.Weight.medium, style.muted)] {
             if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
-                let label = field(id, text, x: left, y: y, width: right - left, size: size, weight: weight, colour: colour)
-                setWraps(label, true)
-                label.preferredMaxLayoutWidth = right - left
-                let height = ceil(label.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: right - left, height: 500)).height ?? label.frame.height)
-                label.frame.size.height = height
-                y += height + 2
+                let fieldID = text == value.sourceAndAge ? "source" : id
+                let label = field(fieldID, text, x: left, y: y, width: right - left, size: size, weight: weight, colour: colour)
+                wrap(label)
+                y += label.frame.height + 2
             }
         }
         y += 4
         let readingRows = value.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
-        let basis = value.rows.first { $0.id == "te.basis" }?.value
         for row in readingRows {
             let group = DockCardRowView(frame: CGRect(x: left, y: y, width: right - left, height: 16))
             rowViews["row." + row.id] = group
@@ -681,22 +687,72 @@ import CryptoKit
                 ? String(row.detail.components(separatedBy: " · ").last ?? row.detail) : row.detail
             let unit = field(row.id + ".detail", detail, x: 112, y: 0, width: right - left - 112,
                              colour: ink, align: .right, parent: group)
-            let width = unit.frame.width
-            if unit.intrinsicContentSize.width > width {
-                setWraps(unit, true)
-                unit.preferredMaxLayoutWidth = width
-                unit.frame.size.height = ceil(unit.cell?.cellSize(forBounds:
-                    CGRect(x: 0, y: 0, width: width, height: 500)).height ?? unit.frame.height)
-            }
+            wrap(unit)
             group.frame.size.height = max(16, unit.frame.height)
             for child in group.subviews { child.setAccessibilityElement(false) }
             y += group.frame.height
         }
-        for row in value.rows where row.kind == .reserve {
-            let text = [row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · ")
-            _ = field(row.id, text, x: left, y: y, width: right - left, colour: style.muted)
-            y += 16
+        if !value.sourceAndAge.isEmpty, labels["source"] == nil {
+            let age = field("source", value.sourceAndAge, x: left, y: y + 2, width: right - left,
+                            size: 9, colour: style.muted, align: .right)
+            wrap(age)
+            y += age.frame.height + 4
         }
+        for row in value.rows where row.kind == .reserve || row.kind == .notice {
+            let rowID = "row." + row.id
+            let width = right - left
+            let group = DockCardRowView(frame: CGRect(x: left, y: y + 3, width: width, height: 0))
+            rowViews[rowID] = group
+            addSubview(group)
+            let state = row.pill
+            group.setAccessibilityElement(true)
+            group.setAccessibilityRole(.group)
+            group.setAccessibilityLabel([row.label, state, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+            let title = field(rowID + ".label", row.label, x: 0, y: 0, width: width, colour: style.ink, parent: group)
+            let valueX: CGFloat = row.kind == .reserve ? min(70, ceil(title.intrinsicContentSize.width) + 8) : 0
+            if row.kind == .reserve { title.frame.size.width = valueX - 4 }
+            wrap(title)
+            let valueY = row.kind == .reserve ? 0 : title.frame.maxY + 1
+            let body = field(rowID + ".value", row.value, x: valueX, y: valueY, width: width - valueX,
+                             colour: style.ink, parent: group)
+            wrap(body)
+            var height = max(title.frame.maxY, body.frame.maxY)
+            for (id, text) in [("detail", row.detail), ("pill", state)] where !text.isEmpty {
+                let note = field(rowID + "." + id, text, x: valueX, y: height + 1, width: width - valueX,
+                                 colour: style.muted, parent: group)
+                wrap(note)
+                height = note.frame.maxY
+            }
+            group.frame.size.height = height
+            group.subviews.forEach { $0.setAccessibilityElement(false) }
+            y = group.frame.maxY
+        }
+        var linkX = left, linkHeight: CGFloat = 0
+        for (index, link) in value.links.enumerated() {
+            let button = DockCardButton(link.label) { [weak self] in
+                guard let self, self.current(value, token: token) else { return }
+                self.onOpenURL?(link.url)
+            }
+            let id = "link.\(index)"
+            button.setAccessibilityIdentifier("dock.card." + id)
+            button.focusChanged = { [weak self] in self?.onFocusChange?() }
+            button.isBordered = false
+            button.bezelStyle = .inline
+            button.attributedTitle = NSAttributedString(string: link.label, attributes: [.font: font(11, .medium), .foregroundColor: style.muted])
+            let size = button.fittingSize
+            let width = min(ceil(size.width), right - left)
+            if linkX + width > right {
+                y += linkHeight
+                linkX = left
+                linkHeight = 0
+            }
+            button.frame = CGRect(x: linkX, y: y + 2, width: width, height: ceil(size.height))
+            linkX = button.frame.maxX + 8
+            linkHeight = max(linkHeight, button.frame.height + 2)
+            buttons[id] = button
+            addSubview(button)
+        }
+        y += linkHeight
         if !value.actionLabel.isEmpty {
             let button = DockCardButton(value.actionLabel) { [weak self] in
                 guard let self, self.current(value, token: token) else { return }

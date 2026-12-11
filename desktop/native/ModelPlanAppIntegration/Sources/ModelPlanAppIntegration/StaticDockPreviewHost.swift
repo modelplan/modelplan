@@ -1761,12 +1761,24 @@ struct DockHelpInteraction: Equatable {
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
                                    deckOpen: teWindowOpen, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                                   tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont)
+                                   tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
             try result.registerSliver(hullBounds: layout.body, expandedSize: layout.body.size,
                                        edge: oriented.dockEdge, parameters: sliverParameters, scale: scale)
+            let length = horizontal ? layout.body.width : layout.body.height
+            for (index, reading) in samples.enumerated() {
+                let tileIndex = min(index, layout.tiles.count - 1)
+                let tile = layout.tiles[tileIndex]
+                let station = samples[tileIndex].subscriptionID
+                let start = (horizontal ? tile.minX : tile.minY) / length
+                let end = (horizontal ? tile.maxX : tile.maxY) / length
+                result.noticeStationBySubscription[reading.subscriptionID] = station
+                result.noticeStationPositions[station] = (start + end) / 2
+                result.quotaPitchRanges[reading.subscriptionID] = Double(start)...Double(end)
+                result.quotaPitchSpans[reading.subscriptionID] = Double(start)...Double(end)
+            }
             return result
         }
         var appearanceFallback = false
@@ -2441,7 +2453,14 @@ struct DockHelpInteraction: Equatable {
             if let supplied = view.quotaInk(for:role) { return supplied }
             let fallback:NSColor
             switch role { case .warning: fallback = UIToken.warn; case .critical: fallback = UIToken.crit; case .normal,.unknown: fallback = .secondaryLabelColor }
-            guard let rgb=fallback.usingColorSpace(.sRGB) else { return DockInk(0.5,0.5,0.5) }
+            var rgb: NSColor?
+            if usesTEWidget, let metalAppearance = NSAppearance(named: .darkAqua) {
+                // The neutral strip is dark metal in both TE finishes.
+                metalAppearance.performAsCurrentDrawingAppearance { rgb = fallback.usingColorSpace(.sRGB) }
+            } else {
+                rgb = fallback.usingColorSpace(.sRGB)
+            }
+            guard let rgb else { return DockInk(0.5,0.5,0.5) }
             return DockInk(Double(rgb.redComponent),Double(rgb.greenComponent),Double(rgb.blueComponent),Double(rgb.alphaComponent))
         }
         let now = currentDate()
@@ -2840,11 +2859,16 @@ struct DockHelpInteraction: Equatable {
         }
         var details = [String: String]()
         if !loading {
-            for window in shown.windows where DockInstrumentProjection.admittedRemaining(window, in: shown, now: at) != nil {
-                details[window.id] = TEWidgetTime.after(until: window.resetsAt, now: at, chinese: !english)
+            for window in shown.windows {
+                // The reported reset is a separate fact from the quota value. In the tape preview
+                // use the simulated cycle, including the deliberate absence of a proven next reset.
+                let deadline = tape == nil ? (row.resetTimes[window.id] ?? window.resetsAt) : window.resetsAt
+                details[window.id] = TEWidgetTime.after(until: deadline, now: at, chinese: !english)
             }
         }
-        var footer = loading || failed ? [] : row.cardAdditionalRows(at: now, english: english).filter { $0.kind == .reserve }
+        var footer = loading || failed ? [] : row.cardAdditionalRows(at: now, english: english).filter {
+            $0.kind == .reserve || ($0.kind == .notice && $0.id.hasPrefix("reset-event:"))
+        }
         if !stale, !loading, !failed, let reset, reset > at, let remaining = reading.remainingPercent {
             func extent(_ until: Date) -> Int { Int(ceil(min(1, until.timeIntervalSince(at) / (7 * 86_400)) * 12)) }
             let end = extent(reset)
@@ -2909,10 +2933,9 @@ struct DockHelpInteraction: Equatable {
         value.unavailableReason = model.presentationRows[input.id]?.reason
         if let signal = workingSignals[input.id] { value.working = signal }
         guard let reading = try? DockInstrumentProjection.evaluate(value, now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow),
-              (try? dockView.replaceReading(reading)) == true else { return false }
+              usesTEWidget || (try? dockView.replaceReading(reading)) == true else { return false }
         var inputs = model.inputs; inputs[index] = input
-        // macrevb-1220-1: the face now shows this ring, so the last pass's key does too; an identical delivery that
-        // follows is still a kept replacement (D397).
+        // Keep the sample current for the card and replacement key even when TE has no resource tile.
         if var key = lastPassKey, let i = key.rows.firstIndex(where: { $0.subscriptionID == reading.subscriptionID }) {
             key.rows[i] = reading; lastPassKey = key
         }
@@ -2920,7 +2943,7 @@ struct DockHelpInteraction: Equatable {
                                            unavailableReason: model.unavailableReason, readerDiagnostics: model.readerDiagnostics,
                                            emptyDiagnostic: model.emptyDiagnostic)
         #if DEBUG
-        ringOnlyRefreshesForChecks += 1
+        if !usesTEWidget { ringOnlyRefreshesForChecks += 1 }
         #endif
         return true
     }
