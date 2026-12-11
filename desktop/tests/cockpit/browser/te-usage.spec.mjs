@@ -136,6 +136,12 @@ test('All Usage keeps the same total when its subscription rows page past four',
   await expect(top.getByText('antigravity', { exact: true })).toHaveCount(0);
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
+  const positions = await page.locator('.te-screen-title').evaluate(title => {
+    const range = title.querySelector('[data-role=te-usage-header-range]')?.getBoundingClientRect();
+    const bank = title.querySelector('[data-role=page-index]')?.getBoundingClientRect();
+    return range && bank && range.right < bank.left;
+  });
+  expect(positions).toBe(true);
   await expect(top.getByText('antigravity', { exact: true })).toBeVisible();
   await expect(chart).toContainText('15M');
   await page.locator('[data-role=te-subscription]').first().click();
@@ -251,6 +257,7 @@ test('MP1705-4: confirmed peaks hatch only buckets in the visible bank and selec
 
 test('D712 design 1–8: Usage shows observed row trends, tier, range, missing readings and the selected heading', async ({ page }) => {
   const data = usageSample();
+  data.details.peaks = [{ rowId: 'codex', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z', status: 'confirmed' }];
   const costs = data.history.cost.models;
   const slot = (size, amount) => Array.from({ length: size }, (_, index) => index === 0 ? amount : 0);
   costs.today = costs.today.map(model => ({ ...model, trend: slot(24, model.pricedTokens + model.unpricedTokens) }));
@@ -276,11 +283,19 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   await page.getByRole('button', { name: '7天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(7);
   await expect(row('Alpha').locator('[data-role=te-usage-range]')).toHaveText(['7天', '7天']);
+  await expect(row('Alpha').locator('.te-usage-price b')).toHaveCSS('font-size', '11px');
+  await expect(page.locator('[data-role=te-usage-header-range]')).toHaveText('7天');
   await expect(title).toContainText('7天 · 每天');
   await expect(title).toHaveCSS('font-weight', '700');
   await page.getByRole('button', { name: '30天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(30);
   await expect(page.getByText('本周', { exact: true })).toBeVisible();
+  const clearLegend = await page.locator('[data-role=te-usage-chart]').evaluate(chart => {
+    const labels = chart.querySelector('.te-usage-bars').getBoundingClientRect();
+    const legend = chart.querySelector('.te-usage-peak').getBoundingClientRect();
+    return labels.bottom <= legend.top;
+  });
+  expect(clearLegend).toBe(true);
 
   const pending = data.projection.rows[1];
   pending.consent = 'unset'; pending.state = 'needs_consent'; pending.accounts = [];
