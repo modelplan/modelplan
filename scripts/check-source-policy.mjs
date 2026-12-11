@@ -1,4 +1,4 @@
-import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, trustedMacPinProblems, workflowProblems } from "./workflow-policy.mjs";
+import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, trustedMacCaptureProblems, trustedMacPinProblems, workflowProblems } from "./workflow-policy.mjs";
 import assert from "node:assert/strict";
 import { verifyPortholePack } from "./check-porthole-pack.mjs";
 import { readFile } from "node:fs/promises";
@@ -202,8 +202,8 @@ for (const p of tracked.filter(isWorkflowFile)) {
 {
   const files = {};
   for (const p of tracked.filter(isWorkflowFile)) files[p] = (await read(p)).toString();
-  const problems = trustedMacPinProblems(files);
-  assert.deepEqual(problems, [], "trusted-mac pin (D715): " + problems.join(", "));
+  const problems = [...trustedMacCaptureProblems(files[".github/workflows/trusted-mac.yml"]), ...trustedMacPinProblems(files)];
+  assert.deepEqual(problems, [], "trusted-mac capture and pin (D715): " + problems.join(", "));
 }
 {
   const problems = guiGuardProblems((await read(".github/workflows/trusted-mac.yml")).toString());

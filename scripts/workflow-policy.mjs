@@ -1082,9 +1082,7 @@ export function workflowProblems(text, path = "") {
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
-  if (path === DESKTOP_PATH) for (const p of desktopOwnerTestProblems(text)) problems.add(p);
-  if (path === TRUSTED_MAC_PATH) for (const p of trustedMacCaptureProblems(text)) problems.add(p);
-  for (const p of macosReleaseProblems(text, path)) problems.add(p);
+  if (path === DESKTOP_PATH) for (const p of desktopOwnerTestProblems(text)) problems.add(p);  for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
