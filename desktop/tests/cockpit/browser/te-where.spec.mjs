@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from 'node:fs';
+import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
@@ -282,4 +284,84 @@ test('MP1707-4 Where labels the selected project subtotal from capped legacy ses
   await expect(projects.locator('li b')).toHaveText('Shared workshop');
   await expect(projects.locator('li strong')).toHaveText('1K');
   await expect(projects.getByText('From the listed sessions', { exact: false })).toBeVisible();
+});
+
+const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
+
+function projectProvenanceData(current, capped, noProject) {
+  const data = usageData();
+  const today = data.history.usage.today;
+  const [claude, codex] = today.sessions;
+  const shared = today.projects[0];
+  const codexTotal = capped ? 12_000 : codex.tokens.total;
+  const sharedTotal = claude.tokens.total + codexTotal;
+  today.sessions = capped ? [claude] : [claude, codex];
+  if (capped) today.otherSessions = { ...other, count: 3, tokens: tokens(codexTotal) };
+  today.projects = [{ ...shared, tokens: tokens(sharedTotal), sessions: capped ? 4 : 2 }];
+  const independent = independentCost.requests.outputOnly;
+  const bucket = { kind: 'none', label: null, tokens: independent.totalTokens, sessions: 1 };
+  if (noProject) {
+    today.sessions.push({ ...claude, sessionRef: '00000000000000a3', title: 'No project work', projectRef: null,
+      projectKind: 'none', projectState: 'none', projectLabel: null, running: false,
+      tokens: { ...tokens(bucket.tokens), input: independent.input, output: independent.output },
+      costUsd: independent.expectedUsd, costState: 'priced' });
+    today.projects.push({ ...shared, ref: 'unattributed', kind: bucket.kind, label: null,
+      tokens: tokens(bucket.tokens), sessions: 1, subscriptionRefs: [claude.subscriptionRef], sources: ['claude'] });
+  }
+  today.projectCount = today.projects.length;
+  today.sessionCount = today.sessions.length + today.otherSessions.count;
+  today.tokens = tokens(sharedTotal + (noProject ? bucket.tokens : 0));
+  if (current) today.subscriptionProjects = [
+    { subscriptionRef: codex.subscriptionRef, sessionCount: capped ? 3 : 1, otherProjects: 0,
+      projects: [{ kind: 'repo', label: shared.label, sessions: capped ? 3 : 1, tokens: codexTotal }] },
+    { subscriptionRef: claude.subscriptionRef, sessionCount: noProject ? 2 : 1, otherProjects: 0,
+      projects: [{ kind: 'repo', label: shared.label, sessions: 1, tokens: claude.tokens.total }, ...(noProject ? [bucket] : [])] },
+  ];
+  return data;
+}
+
+test('MP1707-5 every Where subtotal identifies the listed-session fallback', async ({ page }) => {
+  const cases = [
+    { current: false, capped: false }, { current: false, capped: true },
+    { current: true, capped: false }, { current: true, capped: true },
+  ];
+  const { receive, projects } = await openWhere(page, projectProvenanceData(false, false, false));
+  const label = projects.getByText('From the listed sessions', { exact: false });
+  const row = name => projects.locator('li').filter({ hasText: name }).locator('strong');
+  const independentTokens = `${independentCost.requests.outputOnly.totalTokens / 1000}K`;
+  for (const { current, capped } of cases) {
+    await test.step(`${current ? 'current' : 'older'} engine with ${capped ? 'capped' : 'uncapped'} sessions`, async () => {
+      await page.getByRole('button', { name: 'All', exact: true }).click();
+      expect(await receive('display', { data: projectProvenanceData(current, capped, false) })).toBe(true);
+      await expect(row('Shared workshop')).toHaveText(capped ? '21K' : '10K');
+      await expect(label).toHaveCount(0);
+
+      expect(await receive('display', { data: projectProvenanceData(current, capped, true) })).toBe(true);
+      await expect(row('Shared workshop')).toHaveText(capped ? '9K' : '10K');
+      await expect(row('No project')).toHaveText(independentTokens);
+      await expect.soft(label).toBeVisible({ timeout: 750 });
+      if (capped) {
+        const positions = await projects.locator('li').evaluateAll(rows => rows.map(row => ({
+          id: row.querySelector('b').textContent, pos: row.getBoundingClientRect().top,
+        })));
+        assertChartOrder(positions, ['No project', 'Shared workshop'], 'Where listed-session project order');
+      }
+
+      await page.getByRole('button', { name: '1 · Codex' }).click();
+      if (!current && capped) {
+        await expect(projects).toContainText('Project totals unavailable');
+        await expect(projects.locator('li')).toHaveCount(0);
+      } else {
+        await expect(row('Shared workshop')).toHaveText(current && capped ? '12K' : '1K');
+      }
+      if (!current && !capped) await expect.soft(label).toBeVisible({ timeout: 750 });
+      else await expect(label).toHaveCount(0);
+
+      await page.getByRole('button', { name: '2 · Claude Code' }).click();
+      await expect(row('Shared workshop')).toHaveText('9K');
+      await expect(row('No project')).toHaveText(independentTokens);
+      if (current) await expect(label).toHaveCount(0);
+      else await expect.soft(label).toBeVisible({ timeout: 750 });
+    });
+  }
 });

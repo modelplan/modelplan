@@ -93,15 +93,15 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
-  const listedSubtotal = legacyCapped && projects.length > 0;
+  const listedSubtotal = partial && projects.length > 0;
   const summary = teRangeNames[appearance.locale][range] + words.countSeparator + count(sessionCount) +
-    (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '') +
-    (listedSubtotal ? words.countSeparator + words.listed : '');
+    (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
+  const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
   return {
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions.join('') || (otherSessions ? '' : `<p class="te-muted">${words.noSessions}</p>`)}
       ${otherSessions ? `<p class="te-muted">${words.moreSessions}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${partial && !listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}</small></h2>
+      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : words.noProjects}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
