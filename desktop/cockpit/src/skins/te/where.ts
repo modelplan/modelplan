@@ -42,7 +42,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
     project.subscriptionRefs.every(belongs) && !selected;
   const projectRows = new Map((usage?.projects ?? []).filter(project => covered(project) && project.tokens.total > 0)
     .map(project => [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions }]));
-  const partial = !scopedRanking && !legacyCapped && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
+  const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
   if (partial) projectRows.clear();
   const scoped = new Map<string, { name: string; tokens: number; sessions: number }>();
   for (const session of partial ? sessionList : []) {
@@ -93,13 +93,15 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
+  const listedSubtotal = legacyCapped && projects.length > 0;
   const summary = teRangeNames[appearance.locale][range] + words.countSeparator + count(sessionCount) +
-    (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
+    (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '') +
+    (listedSubtotal ? words.countSeparator + words.listed : '');
   return {
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions.join('') || (otherSessions ? '' : `<p class="te-muted">${words.noSessions}</p>`)}
       ${otherSessions ? `<p class="te-muted">${words.moreSessions}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${partial ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}</small></h2>
+      <h2${partial && !listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : words.noProjects}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,

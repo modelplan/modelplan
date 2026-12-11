@@ -266,3 +266,20 @@ test('MP-07 Where shows subscription project totals even when its sessions were 
   await expect(projects).toContainText('Project totals unavailable');
   await expect(projects.locator('li')).toHaveCount(0);
 });
+
+test('MP1707-4 Where labels the selected project subtotal from capped legacy sessions', async ({ page }) => {
+  const data = usageData();
+  const today = data.history.usage.today;
+  today.sessionCount = 4;
+  today.otherSessions = { ...other, count: 2, tokens: tokens(20_000) };
+  today.projects = [{ ...today.projects[0], tokens: tokens(30_000), sessions: 4 }];
+  today.tokens = tokens(30_000);
+  const { sessions, projects } = await openWhere(page, data);
+  await expect(projects.locator('li strong')).toHaveText('30K');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(sessions.getByRole('row')).toHaveCount(1);
+  await expect(sessions).toContainText('Codex work');
+  await expect(projects.locator('li b')).toHaveText('Shared workshop');
+  await expect(projects.locator('li strong')).toHaveText('1K');
+  await expect(projects.getByText('From the listed sessions', { exact: false })).toBeVisible();
+});
