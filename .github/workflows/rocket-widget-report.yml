@@ -18,24 +18,44 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the pinned cockpit bundles and synthetic-test CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix desktop/cockpit --ignore-scripts
+          npm run build --prefix desktop/cockpit
+          npm run build:official --prefix desktop/cockpit
+          python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+          cd cli
+          go build -o "$RUNNER_TEMP/rocket-widget-cli" ./cmd/modelplan
       - name: Run the frozen Rocket tests
         continue-on-error: true
         timeout-minutes: 17
         shell: bash
+        env:
+          MODELPLAN_U11_TEST_CLI: ${{ runner.temp }}/rocket-widget-cli
         run: |
           set -euo pipefail
           # D709: the exclusion list comes from main, never from the PR under test.
           git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
-          package=desktop/native/ModelPlanAppIntegration
           scratch="$RUNNER_TEMP/rocket-widget"
-          swift test list --package-path "$package" --scratch-path "$scratch" --jobs 2 > "$RUNNER_TEMP/rocket-widget-list.txt"
+          swift test list --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$scratch" --jobs 2 \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI > "$RUNNER_TEMP/rocket-widget-list.txt"
+          grep -q '^ModelPlanAppIntegrationTests\.FrozenRocketCockpitTests/' "$RUNNER_TEMP/rocket-widget-list.txt"
           python3 desktop/native/tools/ci/native_test_partition.py plan --package app-integration --leg rocket-report --rocket-frozen-ref origin/main \
             --list "$RUNNER_TEMP/rocket-widget-list.txt" --args "$RUNNER_TEMP/rocket-widget-args.txt" >> "$GITHUB_STEP_SUMMARY"
           selection=()
           while IFS= read -r argument; do selection+=("$argument"); done < "$RUNNER_TEMP/rocket-widget-args.txt"
-          if [ "${#selection[@]}" -gt 0 ]; then
-            swift test --package-path "$package" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/rocket-widget.log"
-          fi
+          # The named SPI suite runs in this report even when a branch is tested before its manifest entry lands.
+          swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$scratch" --jobs 2 --skip-build \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter FrozenRocketCockpitTests "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/rocket-widget.log"
       - name: Keep the Rocket test log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
