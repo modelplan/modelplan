@@ -278,6 +278,19 @@ func (s *readerState) earlyNext(cache, provider string) (time.Time, bool) {
 	return next.UTC(), true
 }
 
+// manualRetryAt advances a recorded Claude failure to the existing floor
+// and any provider Retry-After.
+func (s *readerState) manualRetryAt(cache, provider string) (time.Time, bool) {
+	if provider == "claude" && s.Failures > 0 {
+		for _, entry := range s.Entries {
+			if entry.AttemptedAt.Equal(s.AttemptedAt) && entry.LastFailure != nil && localReaderFailure(entry.LastFailure.Code) {
+				return s.earlyNext(cache, provider)
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
 // earlyEligible is retryEarly without the five-minute floor, so the desktop scheduler can plan
 // the read at the floor instead of at the failure deadline (G3-103, #911).
 func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) bool {
@@ -400,6 +413,10 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	due := !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	if !due && !early && IsManualRefresh(ctx) {
+		at, ok := s.manualRetryAt(p.Cache, provider)
+		early = ok && !at.After(now)
+	}
 	if !due && !early && !localBackoffSpent {
 		round.Skip("not_due")
 		round.Cache("unchanged", "")
