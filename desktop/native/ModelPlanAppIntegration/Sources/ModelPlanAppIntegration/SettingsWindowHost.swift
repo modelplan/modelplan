@@ -99,7 +99,11 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 "appearance": p.te.appearance.rawValue, "motion": p.motion.rawValue, "contrast": p.te.contrast || current.increaseContrast,
                 "channel": p.updateChannel.rawValue, "canUpdate": editor.context.capabilities.updateServiceAvailable,
                 "keySounds": p.te.keySounds, "haptics": p.te.haptics, "selfTest": p.te.selfTest,
-                "appVersion": editor.context.about.appVersion]
+                "appVersion": editor.context.about.version]
+        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+           build.count <= 32, build.range(of: #"^\d+(?:\.\d+){0,2}$"#, options: .regularExpression) != nil {
+            result["appBuild"] = build
+        }
         if let teSubscriptions { result.merge(teSubscriptions.snapshot()) { _, value in value } }
         return result
     }
