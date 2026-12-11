@@ -21,24 +21,13 @@ import { teTourWords } from '../../strings/te.js';
 import { mountTETour } from './tour.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
-const brandMarks: Readonly<Record<string, string>> = {
-  codex: 'openai-white.svg', openai: 'openai-white.svg', claude: 'claude.svg',
-  zai: 'zai-white.svg', zcode: 'zai-white.svg', glm: 'zai-white.svg', kimi: 'kimi-white.svg',
-  deepseek: 'deepseek.svg', antigravity: 'antigravity.png', gemini: 'gemini.svg', cursor: 'cursor.svg',
-  copilot: 'copilot.svg', opencode: 'opencode.svg', minimax: 'minimax.svg', qwen: 'qwen.svg',
-};
+import { brand, brandMarks } from './brand.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
   'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', 'M5.5 2.5h3v9h-3z'];
 const icon = (index: number) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
   <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/></svg>`;
-const brand = (id: string, name: string) => {
-  const file = Object.hasOwn(brandMarks, id) ? brandMarks[id] : undefined;
-  return file ? `<img class="te-vendor" alt="" src="assets/brands/${file}">` :
-    `<span class="te-vendor" aria-hidden="true">${html(name.slice(0, 2))}</span>`;
-};
-
 function paint(root: HTMLElement, actions: CockpitActions) {
   const abort = new AbortController();
   const keyClick = createTEKeyClick();
