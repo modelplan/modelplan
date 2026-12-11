@@ -107,7 +107,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  const publication = data.details?.publication?.models ?? data.details?.publishedModels ?? [];
+  const publication = [...data.details?.publishedModels ?? [], ...data.details?.publication?.models ?? []];
   const byID = new Map(publication.map(model => [model.id, model]));
   const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number; position: number }>();
   const today = new Date(now);

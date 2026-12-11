@@ -17,6 +17,11 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
     { sessionRef: '00000000000000a2', subscriptionRef: ref, source: 'codex', model: bravo.id,
       effort: 'high', projectLabel: null, lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: 3000 },
   ];
+  data.details.publishedModels = ['Charlie', 'Delta'].map((name, index) => ({ ...bravo, id: 'extra-' + index, name }));
+  for (const [index, model] of data.details.publishedModels.entries()) {
+    data.details.recentSessions.push({ ...data.details.recentSessions[1], sessionRef: '00000000000000b' + index,
+      model: model.id, totalTokens: 2000 - index * 1000 });
+  }
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -35,7 +40,7 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await key.click();
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map).toHaveAttribute('data-view', 'ladder');
-  await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(2);
+  await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(3);
   await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible();
   await expect(page.locator('[data-role=te-model-key]').first()).toContainText('Alpha');
   await key.click();
@@ -48,5 +53,8 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More +1' })).toBeEnabled();
+  await page.getByRole('button', { name: 'More +1' }).click();
+  await expect(page.getByRole('button', { name: 'Delta' })).toBeVisible();
   expect(await page.evaluate(from => window.sent.slice(from).filter(message => message.type === 'action'), messageCount)).toEqual([]);
 });
