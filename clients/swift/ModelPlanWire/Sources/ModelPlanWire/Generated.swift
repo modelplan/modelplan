@@ -2948,6 +2948,7 @@ public struct WireCockpitHistorySums: Codable, Sendable {
 }
 
 public struct WireCockpitModelCost: Codable, Sendable {
+    public let `trend`: [Int64]?
     public let `model`: String
     public let `source`: String
     public let `estimatedUsd`: Double?
@@ -2955,6 +2956,7 @@ public struct WireCockpitModelCost: Codable, Sendable {
     public let `unpricedTokens`: Int64
     public let `approximate`: Bool?
     private enum CodingKeys: String, CodingKey {
+        case `trend`
         case `model`
         case `source`
         case `estimatedUsd`
@@ -2962,7 +2964,8 @@ public struct WireCockpitModelCost: Codable, Sendable {
         case `unpricedTokens`
         case `approximate`
     }
-    public init(`model`: String, `source`: String, `estimatedUsd`: Double? = nil, `pricedTokens`: Int64, `unpricedTokens`: Int64, `approximate`: Bool? = nil) throws {
+    public init(`trend`: [Int64]? = nil, `model`: String, `source`: String, `estimatedUsd`: Double? = nil, `pricedTokens`: Int64, `unpricedTokens`: Int64, `approximate`: Bool? = nil) throws {
+        self.`trend` = `trend`
         self.`model` = `model`
         self.`source` = `source`
         self.`estimatedUsd` = `estimatedUsd`
@@ -2973,6 +2976,8 @@ public struct WireCockpitModelCost: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`trend`), try c.decodeNil(forKey: .`trend`) { throw WireDecodeError.invalidIdentity }
+        self.`trend` = try c.decodeIfPresent([Int64].self, forKey: .`trend`)
         self.`model` = try c.decode(String.self, forKey: .`model`)
         self.`source` = try c.decode(String.self, forKey: .`source`)
         self.`estimatedUsd` = try c.decodeIfPresent(Double.self, forKey: .`estimatedUsd`)
@@ -2985,6 +2990,7 @@ public struct WireCockpitModelCost: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`trend`, forKey: .`trend`)
         try c.encode(`model`, forKey: .`model`)
         try c.encode(`source`, forKey: .`source`)
         try c.encode(`estimatedUsd`, forKey: .`estimatedUsd`)

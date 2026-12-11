@@ -130,9 +130,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-lower p { margin:4px 0 }
 .te-deck .te-top[data-usage=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-usage=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-usage-labels, .te-deck .te-usage-row { display:grid; grid-template-columns:minmax(0,1fr) 84px 72px; gap:2px }
+.te-deck .te-usage-labels, .te-deck .te-usage-row { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 72px; gap:8px }
 .te-deck .te-usage-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck .te-usage-labels small { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-usage-labels small span { display:block; text-align:right }
 .te-deck .te-usage-row { align-items:start; min-height:48px; padding-top:4px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-usage-name { position:relative; min-width:0; white-space:nowrap; padding-right:4px }
 .te-deck .te-usage-name .te-vendor { position:absolute; top:1px; left:-22px }
@@ -140,10 +141,14 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-usage-row small, .te-deck .te-usage-row .te-muted {
   display:block; white-space:nowrap; color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-name small { margin-top:6px }
-.te-deck .te-usage-row > small { padding-top:6px; padding-left:2px }
+.te-deck .te-usage-row .te-usage-price b { color:var(--te-ink); font:700 19px/24px 'DM Sans',system-ui,sans-serif }
+.te-deck .te-usage-row .te-muted { padding-top:6px }
+.te-deck .te-usage-name .star { color:var(--te-accent); font-style:normal }
+.te-deck [data-role=te-usage-trend] { display:block; width:min(100%,96px); height:20px; margin-top:3px; fill:var(--te-rule) }
+.te-deck [data-role=te-usage-trend] :is([data-current=true],[data-last=true]) { fill:var(--te-ink) }
 .te-deck .te-usage-row .te-value { color:var(--te-ink) }
 .te-deck .te-usage-row.stale .te-value { color:var(--te-muted) }
-.te-deck .te-usage-chart h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap }
+.te-deck .te-usage-chart h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-peak { position:absolute; right:5px; bottom:1px; color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-bars { display:flex; white-space:nowrap }
 .te-deck .te-usage-slot { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
@@ -260,7 +265,11 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-where-session b { display:block; color:var(--te-ink); font:700 14px/20px 'DM Sans',system-ui,sans-serif }
 .te-deck .te-where-session small, .te-deck .te-where-labels small, .te-deck .te-where-projects li small {
   color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-where-session > span small { display:block; margin-top:4px }
+.te-deck .te-where-session .te-where-tool { display:flex; align-items:center; gap:5px; margin-top:3px }
+.te-deck .te-where-tool .te-vendor { width:16px; height:16px }
+.te-deck .te-where-status span { display:block; margin-top:4px; padding-left:8px }
+.te-deck .te-where-model .star { color:var(--te-accent); font-style:normal }
+.te-deck .te-where-session sup, .te-deck .te-where-projects sup { color:var(--te-muted); font:500 11px/1 'DM Sans',system-ui,sans-serif; vertical-align:baseline }
 .te-deck .te-where-session > span, .te-deck .te-where-session > small { white-space:nowrap; min-width:0; overflow:auto }
 .te-deck .te-where-session strong { color:var(--te-ink); font:700 19px/20px 'DM Sans',system-ui,sans-serif; text-align:right }
 .te-deck .te-where-status i { display:inline-block; width:4px; height:4px; margin-right:4px; border-radius:50%; background:var(--te-ink) }
@@ -277,10 +286,17 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 .te-deck .te-effort-map .guide { stroke:var(--te-rule) }
 .te-deck .te-effort-map .focus { color:var(--te-ink) }
-.te-deck .te-effort-map .secondary { color:#5a5a57 }
+.te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
 .te-deck .te-effort-map circle { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1 }
 .te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px 'DM Sans',system-ui,sans-serif }
 .te-deck .te-effort-map text.model-name { fill:var(--te-ink); font-weight:700 }
 .te-deck .te-effort-map text.star { fill:var(--te-accent); font-weight:700 }
+
+.te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
+.te-deck .te-effort-map .secondary text.model-name { fill:var(--te-muted) }
+.te-deck .te-effort-map .focus [data-role=te-tier-label] { fill:var(--te-ink) }
+.te-deck .te-map-header { display:grid; gap:2px; text-align:right }
+.te-deck .te-map-header small { color:var(--te-muted); font:500 10px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-comparison .star, .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }

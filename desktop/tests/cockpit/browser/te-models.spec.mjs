@@ -40,8 +40,8 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await key.click();
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map).toHaveAttribute('data-view', 'ladder');
-  await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(3);
-  await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible();
+  await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
   await expect(page.locator('[data-role=te-model-key]').first()).toContainText('Alpha');
   await key.click();
   await expect(map).toHaveAttribute('data-view', 'wireframe');
@@ -52,9 +52,93 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'More +1' })).toBeEnabled();
   await page.getByRole('button', { name: 'More +1' }).click();
   await expect(page.getByRole('button', { name: 'Delta' })).toBeVisible();
   expect(await page.evaluate(from => window.sent.slice(from).filter(message => message.type === 'action'), messageCount)).toEqual([]);
+});
+
+test('TE-03: failed quota keeps the current comparison and its read-only preview', async ({ page }) => {
+  const data = sampleWithDetails();
+  const row = data.projection.rows[0];
+  const [alpha] = data.details.publication.models;
+  alpha.efforts[0].time = 60;
+  alpha.efforts[1].time = 120;
+  const account = row.accounts[0];
+  row.state = 'failed';
+  Object.assign(account, { valueState: 'retained',
+    lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
+  data.details.recentSessions = [{
+    sessionRef: '00000000000000a1', subscriptionRef: account.subscriptionRef, source: 'codex', model: alpha.id,
+    effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T12:25:00Z', totalTokens: 4000,
+  }];
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const retry = page.getByRole('button', { name: /Retry now/ });
+  await expect(retry).toBeVisible();
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const comparison = page.locator('[data-role=comparison-value]');
+  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible({ timeout: 2000 });
+  await expect(comparison).toHaveText(['+0%', '1.00×', '1.00×']);
+  const before = await page.evaluate(() => window.sent.length);
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
+  await expect(comparison).toHaveText(['−25%', '0.50×', '2.00×']);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
+  await expect(comparison).toHaveText(['+0%', '1.00×', '1.00×']);
+  expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), before)).toEqual([]);
+  await page.getByRole('button', { name: 'Quota', exact: true }).click();
+  await expect(retry).toBeVisible();
+});
+
+test('D712 Models names each tier and shows one recommendation, one current ring and a complete 3D view', async ({ page }) => {
+  const data = sampleWithDetails();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const [alpha, bravo] = data.details.publication.models;
+  alpha.efforts[0].time = 60; alpha.efforts[1].time = 120;
+  alpha.efforts[0].ability = 50; alpha.efforts[1].ability = 60;
+  bravo.efforts[0].time = 90; bravo.efforts[0].ability = 70;
+  data.details.recentSessions = [alpha, bravo].map((model, i) => ({
+    sessionRef: '00000000000000a' + i, subscriptionRef: ref, source: 'codex', model: model.id,
+    effort: model.recommended, projectLabel: null, lastObservedAt: '2026-11-04T12:25:00Z', totalTokens: 4000 - i * 1000,
+  }));
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  const key = page.getByRole('button', { name: 'Models', exact: true });
+  await key.click();
+  const map = page.locator('[data-role=te-effort-map]');
+  await expect(map.locator('[data-role=te-tier-label]')).toHaveText(['L', '★M', 'H'], { timeout: 2000 });
+  await expect(map.locator('circle.current')).toHaveCount(1);
+  await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
+  await expect(map.locator('[data-role=te-cost-tick]')).toHaveText(['×0.5', '×1', '×2', '×4', '×8']);
+  await expect(map.locator('[data-role=te-ability-tick]')).toContainText(['50', '60', '70']);
+  await expect(map.locator('[data-role=te-frontier]')).toHaveCount(1);
+  await expect(page.locator('.te-comparison').locator('..').getByRole('heading')).toContainText('Current ★M');
+  await key.click();
+  await expect(map).toHaveAttribute('data-view', 'wireframe');
+  await expect(map.locator('[data-role=te-tier-drop]')).toHaveCount(3);
+  await expect(page.locator('.te-screen-title')).toContainText('Models · 3D');
+
+  for (const model of [alpha, bravo]) for (const effort of model.efforts) effort.time = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(map).toHaveAttribute('data-view', 'ladder');
+  await expect(page.locator('.te-screen-title')).toContainText('No published speed');
 });
