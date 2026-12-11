@@ -816,8 +816,9 @@ extension P1ExactPlacementTests {
     func testARowWithoutAVendorKeyShowsTheMarkForItsToolID() async throws {
         let rows = try synthetic([Station(id: "gemini", vendorKey: "", name: "Gemini CLI", accounts: 1)])
         let (app, view) = try await launch(rows, size: .medium, percentages: false, stations: 1, tag: "nokey")
-        XCTAssertEqual(view.presentedReadingsForChecks.values.first?.vendorResourceKey, "gemini")
-        XCTAssertFalse(view.presentedTextMetricsForChecks.contains { $0.text == "Ge" }, "the mark is drawn, not the fallback")
+        let reading = try XCTUnwrap(view.presentedReadingsForChecks.values.first)
+        XCTAssertEqual(reading.vendorResourceKey, "gemini")
+        try assertTEWidgetMark("logo-gemini", for: reading.subscriptionID, in: view)
         await app.stopLifecycle(); app.composition.dock.close()
     }
 
