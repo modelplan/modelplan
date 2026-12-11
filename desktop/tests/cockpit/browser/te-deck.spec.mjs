@@ -170,8 +170,8 @@ test('TE-03: detection alone offers a keyboard handoff to Subscriptions without 
   const before = await page.evaluate(() => window.sent.length);
   await review.focus();
   await page.keyboard.press('Enter');
-  expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))
-    .toEqual(['openSettingsSubscriptions']);
+  expect(await page.evaluate(start => window.sent.slice(start).map(({ action, key }) => ({ action, key })), before))
+    .toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
 });
 

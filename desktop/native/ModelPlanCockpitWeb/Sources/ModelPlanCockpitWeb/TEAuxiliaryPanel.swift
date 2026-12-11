@@ -16,7 +16,7 @@ import WebKit
 
 /// Host for the signed-off TE Settings and About layouts in the same verified static bundle as the Deck.
 @MainActor public final class TEAuxiliaryPanel: NSObject, WKNavigationDelegate, NSWindowDelegate {
-    public enum Kind: String { case settings, about }
+    public enum Kind: String { case settings, about, subscriptions }
     public enum Setting: String { case appearance, motion, contrast, channel, keySounds, haptics, selfTest }
     public enum Link: String {
         case website, source, privacy, license
@@ -30,7 +30,7 @@ import WebKit
         }
     }
     public enum Intent {
-        case set(Setting, String), subscriptions, link(Link)
+        case set(Setting, String), subscriptions, link(Link), manage(tool: String, action: String)
     }
     private struct Request: Decodable {
         let action: String
@@ -40,7 +40,7 @@ import WebKit
     private let bundle: VerifiedCockpitBundle
     private var browser: WKWebView?
     private var page: URL?
-    private var kind: Kind?
+    public private(set) var kind: Kind?
     private var loaded = false
     private var state: [String: Any] = [:]
     public private(set) var window: NSPanel?
@@ -56,7 +56,12 @@ import WebKit
             return
         }
         close()
-        let size = kind == .settings ? NSSize(width: 456, height: 416) : NSSize(width: 360, height: 332)
+        let size: NSSize
+        switch kind {
+        case .settings: size = NSSize(width: 456, height: 416)
+        case .about: size = NSSize(width: 360, height: 332)
+        case .subscriptions: size = NSSize(width: 536, height: 448)
+        }
         let frame = NSRect(origin: .zero, size: size)
         let destination = URL(string: "modelplan-cockpit://bundle/index.html?skin=te&panel=\(kind.rawValue)&pageId=\(UUID())")!
         let configuration = WKWebViewConfiguration()
@@ -76,7 +81,11 @@ import WebKit
         window.backgroundColor = .clear
         window.hasShadow = true
         window.isMovableByWindowBackground = true
-        window.title = kind == .settings ? "ModelPlan Settings" : "About ModelPlan"
+        switch kind {
+        case .settings: window.title = "ModelPlan Settings"
+        case .about: window.title = "About ModelPlan"
+        case .subscriptions: window.title = "ModelPlan Subscriptions"
+        }
         window.delegate = self
         window.contentView = browser
         window.center()
@@ -133,6 +142,10 @@ import WebKit
         case "subscriptions" where kind == .settings && request.key == nil && request.value == nil: onIntent?(.subscriptions)
         case "link" where kind == .about && request.value == nil:
             if let key = request.key.flatMap(Link.init(rawValue:)) { onIntent?(.link(key)) }
+        case "manage" where kind == .subscriptions:
+            if let tool = request.key, let action = request.value {
+                onIntent?(.manage(tool: tool, action: action))
+            }
         case "set" where kind == .settings:
             if let key = request.key.flatMap(Setting.init(rawValue:)), let value = request.value { onIntent?(.set(key, value)) }
         default: break

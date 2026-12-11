@@ -533,7 +533,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       alerts = !alerts; preview = null; more = false;
     }
     else if (action === 'dial') preview = null;
-    else if (action === 'subscriptions') actions.action('openSettingsSubscriptions');
+    else if (action === 'subscriptions') {
+      const tool = consentTool()?.id ?? selected?.row.id;
+      if (tool && detected.some(item => item.id === tool && item.detected)) actions.action('openSettingsRow', tool);
+      else actions.action('openSettingsSubscriptions');
+    }
     else if (action.startsWith('consent-review:')) {
       const id = action.slice('consent-review:'.length);
       if (!pendingTools().some(tool => tool.id === id)) return;

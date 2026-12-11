@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanSettings
+import ModelPlanWire
+
+/// Presents only accepted engine facts. Scope IDs and typed credentials stay native.
+@MainActor final class TEManagedSubscriptions {
+    private struct Row {
+        let id: String, name: String, plan: String, status: String, location: String
+        let attached: Bool
+        let routes: [String], actions: [String]
+        var wire: [String: Any] {
+            ["id": id, "name": name, "plan": plan, "status": status, "location": location, "last": "",
+             "attached": attached, "routes": routes, "actions": actions]
+        }
+    }
+    private struct Pending {
+        let tool: String, action: String, confirmation: UUID
+    }
+    private let entry: ScopeConsentEntry
+    private let editor: SettingsEditor
+    private let focus: String?
+    private var pending: Pending?
+    var refresh: (() -> Void)?
+    var openOriginal: ((String) -> Void)?
+    var checkForUpdates: (() -> Void)?
+
+    init(entry: ScopeConsentEntry, editor: SettingsEditor, focus: String?) {
+        self.entry = entry
+        self.editor = editor
+        self.focus = focus
+    }
+
+    private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
+    private func scopes(_ tool: String) -> [WireConsentScope] {
+        entry.controller.facts?.scopes.filter { $0.tool == tool && !$0.retired } ?? []
+    }
+    private func admittedScopes(_ tool: String) -> [WireConsentScope] {
+        scopes(tool).filter { entry.controller.isReading($0.scope) }
+    }
+    private func toolTitle(_ tool: String) -> String {
+        let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
+                     "kimi": "Kimi", "gemini": "Gemini CLI", "deepseek": "DeepSeek", "opencodego": "OpenCode Go"]
+        return names[tool] ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
+    }
+    private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
+    private func localSource(_ tool: String) -> String {
+        let controller = entry.controller
+        let names = controller.deckQuotaSources(forTool: tool)
+        if !names.isEmpty {
+            return names.map { $0 == "runtime" ? text("Local runtime interface", "本机运行时接口") :
+                text("The tool’s status-line readings", "工具的状态栏读数") }.joined(separator: " · ")
+        }
+        return text("Review this tool’s available paths in the native consent details",
+                    "在原生授权说明里查看这家的读取位置")
+    }
+
+    private func rows() -> [Row] {
+        let controller = entry.controller
+        let members = editor.context.subscriptions
+        let providers = Set(ReaderKeyProvider.allCases.map(\.rawValue))
+        let byTool = Dictionary(grouping: members, by: \.tool)
+        return controller.settingsTools.prefix(32).map { tool in
+            let found = byTool[tool.tool]?.first
+            let reading = controller.isToolReading(tool.tool) || !admittedScopes(tool.tool).isEmpty
+            let attached = found != nil || reading || (focus == tool.tool && tool.detected)
+            let key = entry.readerKeys != nil && providers.contains(tool.tool)
+            let local = tool.detected && !tool.routes.filter { $0 != .apiKeyApi }.isEmpty
+            var routes: [String] = []
+            if local { routes.append("local") }
+            if key { routes.append("key") }
+            let status: String
+            let cause = found?.causeCode ?? ""
+            if tool.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
+            else if found?.source == .unavailable && !cause.isEmpty { status = "failed" }
+            else if reading { status = "reading" }
+            else if tool.detected { status = "waiting" }
+            else { status = "not-found" }
+            var actions: [String] = []
+            if controller.canMutate {
+                if !reading && local { actions.append("allow") }
+                if key && !reading { actions.append("key") }
+                if reading && (tool.canRead || admittedScopes(tool.tool).count == 1) { actions.append("revoke") }
+                if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
+            }
+            if status == "signed-out" || status == "failed" {
+                if cause == "file_unreadable" { actions.append("permissions") }
+                else if ["schema_changed", "parse_error", "update_required"].contains(cause) && editor.context.capabilities.updateServiceAvailable {
+                    actions.append("update")
+                } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
+            }
+            return Row(id: tool.tool, name: found?.name.value(language) ?? toolTitle(tool.tool), plan: found?.plan ?? "",
+                       status: status, location: localSource(tool.tool), attached: attached, routes: routes, actions: actions)
+        }
+    }
+
+    func snapshot() -> [String: Any] {
+        var result: [String: Any] = ["subscriptionTools": rows().map(\.wire)]
+        if let focus { result["subscriptionFocus"] = focus }
+        if let pending { result["subscriptionPending"] = ["id": pending.tool, "action": pending.action] }
+        return result
+    }
+
+    func cancel() {
+        if pending != nil { entry.controller.cancelConfirmation() }
+        pending = nil
+    }
+
+    func factsChanged() {
+        if let pending {
+            if case .confirmation(let value) = entry.controller.phase, value.id == pending.confirmation {} else { self.pending = nil }
+        }
+        refresh?()
+    }
+
+    func perform(tool: String, action: String, window: NSWindow) {
+        guard let row = rows().first(where: { $0.id == tool }) else { return }
+        let controller = entry.controller
+        if action == "confirm" {
+            guard let pending, pending.tool == tool, row.actions.contains(pending.action) else { return }
+            self.pending = nil
+            Task { [weak window] in
+                guard window?.isKeyWindow == true else { return }
+                _ = await controller.confirm(pending.confirmation)
+                self.refresh?()
+            }
+            return
+        }
+        guard row.actions.contains(action) else { return }
+        cancel()
+        switch action {
+        case "allow":
+            let eligible = Set(controller.deckQuotaSources(forTool: tool))
+            guard !eligible.isEmpty else { openOriginal?(tool); return }
+            let prompt = NSAlert()
+            prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
+            prompt.informativeText = row.location + "\n" + text("Quota windows, remaining amounts, and reset times stay on this Mac.",
+                                                               "只在这台 Mac 上保留额度窗口、余量和重置时间")
+            prompt.addButton(withTitle: text("Allow and read", "同意并读取"))
+            prompt.addButton(withTitle: text("Cancel", "取消"))
+            prompt.beginSheetModal(for: window) { [weak window] reply in
+                guard reply == .alertFirstButtonReturn else { return }
+                Task { @MainActor in
+                    guard window?.isVisible == true else { return }
+                    await controller.allowDeckQuota(forTool: tool, disclosedSources: eligible)
+                }
+            }
+        case "revoke":
+            let admitted = admittedScopes(tool)
+            let confirmation = controller.requestToolChoice(tool, on: false) ??
+                (admitted.count == 1 ? controller.requestRevoke(admitted[0].scope) : nil)
+            if let confirmation { pending = .init(tool: tool, action: action, confirmation: confirmation.id) }
+        case "remove":
+            let all = scopes(tool)
+            if all.count == 1, let confirmation = controller.requestForget(all[0].scope) {
+                pending = .init(tool: tool, action: action, confirmation: confirmation.id)
+            }
+        case "key":
+            guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
+            showKeyEntry(provider, backend: backend, window: window)
+        case "permissions":
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+        case "retry": controller.onRetryTool?(tool)
+        case "update": checkForUpdates?()
+        default: break
+        }
+        refresh?()
+    }
+
+    private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
+        let alert = NSAlert()
+        alert.messageText = provider.title.value(language)
+        alert.informativeText = provider.help.value(language)
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.frame = NSRect(x: 0, y: 0, width: 280, height: provider.hasRegion ? 54 : 24)
+        let field = NSSecureTextField()
+        field.placeholderString = text("API key", "API 密钥")
+        field.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        stack.addArrangedSubview(field)
+        let region = NSPopUpButton(frame: .zero, pullsDown: false)
+        if provider.hasRegion {
+            region.addItems(withTitles: ReaderKeyRegion.allCases.map { $0.title.value(language) })
+            stack.addArrangedSubview(region)
+        }
+        alert.accessoryView = stack
+        alert.addButton(withTitle: text("Test and add", "测试并接入"))
+        alert.addButton(withTitle: text("Cancel", "取消"))
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+            let typed = field.stringValue
+            field.stringValue = ""
+            guard reply == .alertFirstButtonReturn, let self,
+                  self.entry.readerKeys === backend, window?.isVisible == true,
+                  !typed.isEmpty, typed.utf8.count <= 2048 else { return }
+            Task { @MainActor in
+                guard self.entry.readerKeys === backend, window?.isVisible == true else { return }
+                let key = ReaderKeyEntry(provider: provider, backend: backend)
+                if provider.hasRegion, ReaderKeyRegion.allCases.indices.contains(region.indexOfSelectedItem) {
+                    key.region = ReaderKeyRegion.allCases[region.indexOfSelectedItem]
+                }
+                key.setTyped(typed)
+                if key.canSave { await key.save() }
+                let message = key.message
+                key.dismiss()
+                if let message, let window, window.isVisible {
+                    let result = NSAlert()
+                    result.messageText = message.value(self.language)
+                    result.beginSheetModal(for: window)
+                }
+                self.refresh?()
+            }
+        }
+    }
+}

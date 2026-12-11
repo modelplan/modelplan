@@ -322,3 +322,30 @@ export const tePanelWords = {
     website: '网站', source: '源码', privacy: '隐私', license: '许可',
   },
 } as const;
+
+export const teSubscriptionWords = {
+  en: {
+    title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
+    allow: 'Allow reading', allowRead: 'Allow and read', enterKey: 'Continue to secure entry',
+    revoke: 'Revoke consent', remove: 'Remove', confirmRevoke: 'Confirm revocation', confirmRemove: 'Confirm removal',
+    retry: 'Retry now', permissions: 'Open System Settings', update: 'Check for updates', empty: 'No subscriptions here',
+    reading: 'Reading', waiting: 'Waiting for consent', failed: 'Can’t read', 'signed-out': 'Signed out', 'not-found': 'No local sign-in found',
+    secure: 'Enter the key in the native secure field. It is used to read this tool’s usage.',
+    signIn: 'Sign in on this Mac to use this route',
+    disclosure: 'Reads quota windows, remaining amounts, and reset times.',
+    storage: 'Only the access and data disclosed here are used for quota reads.',
+    footer: 'Quota reads only · saved on this Mac · no uploads or changes to your tools',
+  },
+  'zh-CN': {
+    title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
+    allow: '允许读取', allowRead: '同意并读取', enterKey: '继续到安全输入',
+    revoke: '撤销同意', remove: '移除', confirmRevoke: '确定撤销？再按一次', confirmRemove: '确定移除？再按一次',
+    retry: '现在重试', permissions: '打开系统设置', update: '检查更新', empty: '这里还没有订阅',
+    reading: '读取中', waiting: '等你同意', failed: '读不到', 'signed-out': '登录过期', 'not-found': '未找到本机登录',
+    secure: '在系统安全输入框里填写密钥，只用它读取这家的用量',
+    signIn: '先在这台 Mac 上登录，才能用这条读法',
+    disclosure: '读取额度窗口、余量和重置时间',
+    storage: '只用这里披露的权限和数据读取额度',
+    footer: '只读额度 · 数据只保存在这台 Mac · 不上传 · 不改工具设置',
+  },
+} as const;

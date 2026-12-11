@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { pageId } from '../fixture.mjs';
+
+test('D25: TE subscription management discloses one route at a time and waits for the host to confirm removal', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  await expect(page.getByRole('heading', { name: 'Subscriptions', exact: true })).toBeVisible({ timeout: 2500 });
+  const snapshot = {
+    version: 1, locale: 'en', theme: 'day', reduceMotion: false, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: true, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: [
+      { id: 'codex', name: 'Codex', plan: 'Pro', status: 'waiting', attached: true, routes: ['local'],
+        location: 'Local runtime interface', last: '', actions: ['allow', 'remove'] },
+      { id: 'zai', name: 'ZCode', plan: '', status: 'waiting', attached: false, routes: ['local', 'key'],
+        location: '~/.zcode/config.json', last: '', actions: ['allow', 'key'] },
+    ],
+  };
+  const receive = payload => page.evaluate(value => window.modelPlanTEPanel.receive(value), payload);
+  expect(await receive(snapshot)).toBe(true);
+  await page.getByRole('button', { name: 'Allow reading' }).click();
+  await expect(page.getByText('Local runtime interface')).toBeVisible();
+  expect(await page.evaluate(() => window.sent)).toHaveLength(0);
+  await page.getByRole('button', { name: 'Allow and read' }).click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'allow' });
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'remove' });
+  expect(await receive({ ...snapshot, subscriptionPending: { id: 'codex', action: 'remove' } })).toBe(true);
+  await page.getByRole('button', { name: 'Confirm removal' }).click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'confirm' });
+
+  await page.getByRole('button', { name: 'Add…' }).click();
+  await page.getByRole('button', { name: /ZCode/ }).click();
+  await page.getByRole('button', { name: 'Paste an API key' }).click();
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Continue to secure entry' }).click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
+});

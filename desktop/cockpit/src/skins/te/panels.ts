@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { escapeHTML as html } from './tape.js';
-import { tePanelWords } from '../../strings/te.js';
+import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
+import { tePanelWords, teSubscriptionWords } from '../../strings/te.js';
 
-export type TEPanelKind = 'settings' | 'about';
+export type TEPanelKind = 'settings' | 'about' | 'subscriptions';
 type Appearance = 'system' | 'day' | 'night';
 type Motion = 'system' | 'on' | 'off';
 type Channel = 'stable' | 'beta';
-type Snapshot = {
+type Snapshot = TESubscriptionSnapshot & {
   version: 1; locale: 'en' | 'zh-CN'; theme: 'day' | 'night'; reduceMotion: boolean;
   appearance: Appearance; motion: Motion; contrast: boolean; channel: Channel; canUpdate: boolean;
   keySounds: boolean; haptics: boolean; selfTest: boolean; appVersion: string;
@@ -20,7 +21,7 @@ const links = ['website', 'source', 'privacy', 'license'] as const;
 function snapshot(value: unknown): value is Snapshot {
   if (!value || typeof value !== 'object') return false;
   const state = value as Record<string, unknown>;
-  return state.version === 1 && (state.locale === 'en' || state.locale === 'zh-CN') &&
+  return validSubscriptions(state) && state.version === 1 && (state.locale === 'en' || state.locale === 'zh-CN') &&
     (state.theme === 'day' || state.theme === 'night') &&
     typeof state.appearance === 'string' && (choices.appearance as readonly string[]).includes(state.appearance) &&
     typeof state.motion === 'string' && (choices.motion as readonly string[]).includes(state.motion) &&
@@ -34,6 +35,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   root.dataset.role = 'te-panel';
   root.dataset.panel = kind;
   let current: Snapshot | null = null;
+  const subscriptions = kind === 'subscriptions' ? subscriptionPanel(post) : null;
   let fade: Animation | undefined;
   const close = () => post(JSON.stringify({ action: 'close' }));
   const render = (state: Snapshot | null) => {
@@ -48,8 +50,10 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     root.dataset.finish = state?.theme === 'night' ? 'black' : 'silver';
     root.dataset.contrast = String(!!state?.contrast);
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
-    root.innerHTML = `<header><h1>${words[kind]}</h1><button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button></header>` +
-      (!state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
+    const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
+    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
+    root.innerHTML = `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button></header>` +
+      (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
         ${toggle('keySounds')}${toggle('haptics')}${toggle('selfTest')}
         ${row('motion', [words.system, words.on, words.off])}${row('contrast', [words.standard, words.more])}
         ${row('appearance', [words.system, words.day, words.night])}
@@ -68,6 +72,11 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (!event.isTrusted || !button) return;
     if (button.dataset.action === 'close') { close(); return; }
     if (!current) return;
+    if (subscriptions && button.dataset.subAction) {
+      subscriptions.click(button);
+      render(current);
+      return;
+    }
     const { action, setting, choice, link } = button.dataset;
     if (kind === 'settings' && action === 'subscriptions') post(JSON.stringify({ action }));
     if (kind === 'settings' && setting && choice && Object.hasOwn(choices, setting) &&

@@ -85,6 +85,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     var openTEPublicLink: ((URL) -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var teObserver: UUID?
+    private var teConsentObserver: UUID?
+    private var teSubscriptions: TEManagedSubscriptions?
 
     private func teSnapshot() -> [String: Any]? {
         let editor = application.editor
@@ -92,12 +94,14 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         let p = snapshot.preferences
         let current = environment()
         let dark = p.te.appearance == .night || (p.te.appearance == .system && current.darkAppearance)
-        return ["version": 1, "locale": p.language.rawValue, "theme": dark ? "night" : "day",
+        var result: [String: Any] = ["version": 1, "locale": p.language.rawValue, "theme": dark ? "night" : "day",
                 "reduceMotion": p.motion == .on || (p.motion == .system && current.reduceMotion),
                 "appearance": p.te.appearance.rawValue, "motion": p.motion.rawValue, "contrast": p.te.contrast || current.increaseContrast,
                 "channel": p.updateChannel.rawValue, "canUpdate": editor.context.capabilities.updateServiceAvailable,
                 "keySounds": p.te.keySounds, "haptics": p.te.haptics, "selfTest": p.te.selfTest,
                 "appVersion": editor.context.about.appVersion]
+        if let teSubscriptions { result.merge(teSubscriptions.snapshot()) { _, value in value } }
+        return result
     }
 
     private func updateTE(_ intent: TEAuxiliaryPanel.Intent) {
@@ -106,6 +110,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         case .link(let link): openTEPublicLink?(link.url)
         case .subscriptions:
             Task { await present(paneID: "subscriptions", origin: .userInitiated) }
+        case .manage(let tool, let action):
+            if let window = teWindow?.window { teSubscriptions?.perform(tool: tool, action: action, window: window) }
         case .set(let key, let value):
             Task { [weak self] in
                 guard let self, self.canPresent(), self.teWindow?.window?.isKeyWindow == true else { return }
@@ -191,21 +197,49 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         }
     }
 
-    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic, teAbout: Bool = false) async {
+    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic, teAbout: Bool = false,
+                        teSubscriptionsAllowed: Bool = true, subscriptionFocus: String? = nil) async {
         request &+= 1
         let current = request
         guard canPresent() else { return }
         application.update(environment: environment())
         await application.reload()
         guard current == request, canPresent() else { return }
-        if (paneID == nil || teAbout), let makeTEWindow, let snapshot = teSnapshot() {
+        let showsSubscriptions = paneID == "subscriptions" && teSubscriptionsAllowed && scopeConsentEntry != nil
+        if (paneID == nil || teAbout || showsSubscriptions), let makeTEWindow {
             let panel: TEAuxiliaryPanel?
             if let teWindow { panel = teWindow } else { panel = await makeTEWindow() }
             guard current == request, canPresent() else { return }
             if let panel {
+                let pane: TEAuxiliaryPanel.Kind = showsSubscriptions ? .subscriptions : teAbout ? .about : .settings
+                if panel.kind != pane { panel.close() }
                 teWindow = panel
                 panel.onIntent = { [weak self] in self?.updateTE($0) }
-                panel.onClose = { [weak self] in self?.presence.apply(closing: $0) }
+                panel.onClose = { [weak self] window in
+                    self?.teSubscriptions?.cancel()
+                    self?.teSubscriptions = nil
+                    self?.presence.apply(closing: window)
+                }
+                if showsSubscriptions, let entry = scopeConsentEntry {
+                    let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: subscriptionFocus)
+                    management.refresh = { [weak self] in
+                        if let self, let state = self.teSnapshot() { self.teWindow?.update(state) }
+                    }
+                    management.openOriginal = { [weak self] tool in
+                        Task { await self?.present(paneID: "subscriptions", origin: .userInitiated,
+                                                   teSubscriptionsAllowed: false, subscriptionFocus: tool) }
+                    }
+                    management.checkForUpdates = { [weak self] in
+                        Task { await self?.present(paneID: "about", origin: .userInitiated) }
+                    }
+                    teSubscriptions = management
+                    if teConsentObserver == nil {
+                        teConsentObserver = entry.controller.observe { [weak self] in self?.teSubscriptions?.factsChanged() }
+                    }
+                } else {
+                    teSubscriptions?.cancel()
+                    teSubscriptions = nil
+                }
                 if teObserver == nil {
                     teObserver = application.editor.observeChanges { [weak self] in
                         if let self, let state = self.teSnapshot() { self.teWindow?.update(state) }
@@ -213,7 +247,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 }
                 surface?.hide()
                 if case .userInitiated = origin { activate() }
-                panel.show(teAbout ? .about : .settings, state: snapshot)
+                panel.show(pane, state: teSnapshot() ?? [:])
                 if let window = panel.window { presence.track(window); presence.apply() }
                 return
             }
@@ -229,6 +263,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         if case .userInitiated = origin { activate() }
         guard current == request, canPresent() else { return }
         surface.show(paneID: paneID)
+        if let subscriptionFocus {
+            scopeConsentEntry?.view.revealConnectTarget(subscriptionFocus)
+        }
         // The first activation ran while the app was still an accessory; once Settings has made it a regular app
         // (menu bar, Dock icon) activate again on the next turn so the menu bar and window really come forward.
         if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
