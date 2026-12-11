@@ -91,6 +91,8 @@ public struct ShortcutChord: Codable, Equatable, Sendable {
 }
 
 public struct TESurfacePreferences: Codable, Equatable, Sendable {
+    public init() {}
+
     public var appearance: SettingsTheme = .system
     public var contrast = false
     public var keySounds = false

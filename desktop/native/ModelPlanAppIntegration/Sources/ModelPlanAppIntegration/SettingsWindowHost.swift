@@ -135,8 +135,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                     guard let window = self.teWindow?.window else { return }
                     let alert = NSAlert()
                     alert.messageText = editor.snapshot?.preferences.language == .chinese ? "无法保存设置" : "Could not save the setting"
-                    alert.beginSheetModal(for: window)
-
+                    _ = await alert.beginSheetModal(for: window)
                 }
             }
         }
