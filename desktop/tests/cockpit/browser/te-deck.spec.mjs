@@ -578,6 +578,43 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
+for (const [locale, abbreviated] of [
+  ['en', 'Available: 5 subscriptions, DeepSeek (PAYG)'],
+  ['zh-CN', '能用：5 家、DeepSeek（按量）'],
+]) {
+  test(`SOL-1715-1 abbreviation keeps the paid API provider and all tape lanes visible (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const data = readings();
+    const seed = data.projection.rows[0];
+    const regular = structuredClone(seed);
+    regular.id = 'kimi';
+    Object.assign(regular.accounts[0], { subscriptionRef: null, accountLocator: null });
+    data.projection.rows.push(regular);
+    for (const [i, row] of data.projection.rows.entries()) {
+      const name = ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI', 'Kimi'][i] + ' Extended Workspace Plus';
+      row.name = { en: name, zh: name };
+    }
+    const deepseek = structuredClone(seed);
+    const ref = '0123456789abcde0';
+    Object.assign(deepseek, { id: 'deepseek', vendorKey: 'deepseek', name: { en: 'DeepSeek', zh: 'DeepSeek' } });
+    Object.assign(deepseek.accounts[0], { kind: 'api', route: 'api_key_api', subscriptionRef: ref, accountLocator: ref,
+      windows: [], credits: { balance: 20, unit: 'money', currency: 'USD' } });
+    data.projection.rows.push(deepseek);
+    data.subscriptions.push({ subscriptionRef: ref, accounts: [{ tool: deepseek.id, account: deepseek.accounts[0] }] });
+
+    expect(await receive('display', { data })).toBe(true);
+    const conclusion = page.locator('.te-quota-conclusion');
+    await expect(conclusion).toHaveText(abbreviated);
+    expect(await conclusion.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 22)).toBe(true);
+    const lanes = page.locator('[data-role=tape-lane]');
+    await expect(lanes).toHaveCount(4);
+    expect(await lanes.evaluateAll(items => items.every(el => {
+      const lane = el.getBoundingClientRect(), panel = el.closest('.te-lower').getBoundingClientRect();
+      return lane.height > 0 && lane.top >= panel.top && lane.bottom <= panel.bottom;
+    }))).toBe(true);
+  });
+}
+
 for (const [locale, heading] of [
   ['zh-CN', '能用：Codex、Claude Code、DeepSeek（按量）'],
   ['en', 'Available: Codex, Claude Code, DeepSeek (PAYG)'],

@@ -328,7 +328,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-    const names = !selected && labels.length ? ` data-available-names="${html(JSON.stringify(labels))}"` : '';
+    const meteredTail = available.at(-1)?.account?.kind === 'api' ? ' data-metered-tail' : '';
+    const names = !selected && labels.length ? ` data-available-names="${html(JSON.stringify(labels))}"${meteredTail}` : '';
     return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
       (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }
@@ -341,14 +342,20 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!heading.dataset.availableNames) return;
     const names: string[] = JSON.parse(heading.dataset.availableNames);
     const words = teEdgeWords[appearance.locale];
+    const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;
+    const separator = text('listSeparator');
+    const prefix = text('available');
+    const overflows = () => heading.scrollWidth > heading.clientWidth;
+    const show = (summary: string) => {
+      heading.textContent = prefix + [summary, paid].filter(Boolean).join(separator);
+    };
     heading.textContent = heading.title;
-    for (let shown = names.length - 1; shown > 0 && heading.scrollWidth > heading.clientWidth; shown--) {
+    for (let shown = names.length - 1; shown > 0 && overflows(); shown--) {
       const suffix = words.availableMore.replace('{total}', String(names.length)).replace('{remaining}', String(names.length - shown));
-      heading.textContent = text('available') + names.slice(0, shown).join(text('listSeparator')) + suffix;
+      show(names.slice(0, shown).join(separator) + suffix);
     }
-    if (heading.scrollWidth > heading.clientWidth) {
-      heading.textContent = text('available') + words.availableCount.replace('{total}', String(names.length));
-    }
+    if (overflows()) show(names.length ? words.availableCount.replace('{total}', String(names.length)) : '');
+    if (paid && overflows()) show('');
   }
 
   function refresh() {
