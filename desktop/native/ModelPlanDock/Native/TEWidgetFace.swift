@@ -139,9 +139,15 @@ import AppKit
             NSBezierPath(ovalIn: lamp).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
-        let value: String
-        if used, let restore = TEWidgetTime.after(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) { value = restore }
-        else { value = row.readout == "--" ? "—" : accessibilityReadout(row) }
+        let restore: String?
+        if !used {
+            restore = nil
+        } else if chinese {
+            restore = TEWidgetTime.after(until: row.selectedResetAt, now: now, chinese: true, compact: true)
+        } else {
+            restore = TEWidgetTime.duration(until: row.selectedResetAt, now: now, chinese: false, compact: true)
+        }
+        let value = row.readout == "--" ? "—" : accessibilityReadout(row)
         let readout = readoutRect(in: tile)
         switch state {
         case .failed:
@@ -169,7 +175,14 @@ import AppKit
             }
         case .ready, .consent, .stale:
             if showsPercentages {
-                drawValue(value, at: readout, size: value.count > 4 ? type - 5 : type, unitSize: side > 56 ? 12 : 11, ink: ink)
+                let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
+                if let restore, let unit = restore.firstIndex(where: { !$0.isNumber }) {
+                    drawValue(String(restore[..<unit]), suffix: String(restore[unit...]),
+                              at: readout, size: type, unitSize: unitSize, ink: ink)
+                } else {
+                    drawValue(value, at: readout, size: value.count > 4 ? type - 5 : type,
+                              unitSize: max(unitSize, 11), ink: ink)
+                }
             }
         }
         let barY = tile.maxY - (overage ? 4 : side > 56 ? 12 : 7)
@@ -257,8 +270,12 @@ import AppKit
             label(value, at: rect, size: size, ink: ink, weight: .bold, alignment: .left)
             return
         }
-        let text = NSMutableAttributedString(string: String(value.dropLast()), attributes: [.font: typeface(size, .bold), .foregroundColor: ink])
-        text.append(NSAttributedString(string: " %", attributes: [.font: typeface(unitSize, .medium), .foregroundColor: muted]))
+        drawValue(String(value.dropLast()), suffix: "%", at: rect, size: size, unitSize: unitSize, ink: ink)
+    }
+
+    private func drawValue(_ value: String, suffix: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor) {
+        let text = NSMutableAttributedString(string: value, attributes: [.font: typeface(size, .bold), .foregroundColor: ink])
+        text.append(NSAttributedString(string: " " + suffix, attributes: [.font: typeface(unitSize, .medium), .foregroundColor: muted]))
         text.draw(in: rect)
     }
 

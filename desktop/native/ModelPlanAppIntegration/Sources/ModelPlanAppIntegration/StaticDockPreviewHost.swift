@@ -1161,6 +1161,8 @@ struct DockHelpInteraction: Equatable {
         if isPluginCard(id) { return Self.pluginCardMark }
         let view = interactionView
         guard let reading = view.presentedReadingsForChecks[id] else { return nil }
+        if usesTEWidget, let key = reading.vendorResourceKey,
+           let mark = Self.teVendorMark(key, zaiMarkEnabled: view.zaiMarkEnabled) { return mark }
         // macrev2-1348-2 (b8-owner-11): the card shows what the ring shows: the vendor's white mark, else the same white
         // monogram (DockVendorFallback) in the standard mark box, never an empty slot.
         if let key = reading.vendorResourceKey,

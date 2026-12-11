@@ -109,6 +109,9 @@ import ModelPlanWire
         let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(fields.first { $0.stringValue == content.name })
         XCTAssertTrue(title.font?.familyName?.hasPrefix("DM Sans") == true)
+        let actualMark = try XCTUnwrap(host.card.subviews.compactMap { ($0 as? NSImageView)?.image }.first)
+        let expectedMark = try XCTUnwrap(StaticDockPreviewHost.teVendorMark("openai", zaiMarkEnabled: false))
+        XCTAssertEqual(try XCTUnwrap(actualMark.tiffRepresentation), try XCTUnwrap(expectedMark.tiffRepresentation))
         let quotas = content.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
         XCTAssertFalse(quotas.isEmpty)
         XCTAssertTrue(quotas.contains { $0.detail.contains("时") })
