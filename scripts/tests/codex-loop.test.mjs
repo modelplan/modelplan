@@ -691,11 +691,11 @@ test("V3-4 acceptance: an unrelated account's or a stale approval never stands i
   const r = await reviewerAppClient({ gh: app }).approve(job);
   assert.equal(r.commit_id, A);
   await assert.rejects(reviewerAppClient({ gh: appApi(w, { as: ME }) }).approve(job), /not the App's/);
-  // Unarmed by default: the workflow runs shadow only and the CLI refuses "on"; the gate keeps the legacy rule unless "on".
+  // Unarmed by default: no job runs without the variable; shadow and on are separate jobs (the App key lives only in worker-on,
+  // see codex-loop-arming.test.mjs); the gate keeps the legacy rule unless "on".
   const wf = readFileSync(root + ".github/workflows/codex-loop.yml", "utf8");
-  assert.ok(!/CODEX_LOOP_MODE == 'on'/.test(wf) && /vars\.CODEX_LOOP_MODE == 'shadow'/.test(wf));
-  assert.ok(!/REVIEWER_APP_PRIVATE_KEY|create-github-app-token/.test(wf), "no App key in the loop workflow yet");
-  assert.match(readFileSync(root + "scripts/pr-review/codex-loop-run.mjs", "utf8"), /if \(mode === "on"\) \{ say\("CODEX_LOOP_MODE=on is not armed/);
+  assert.ok(/vars\.CODEX_LOOP_MODE == 'shadow'/.test(wf) && /vars\.CODEX_LOOP_MODE == 'on'/.test(wf));
+  assert.ok(!/CODEX_LOOP_MODE: (?!\$\{\{ vars\.CODEX_LOOP_MODE \}\})/.test(wf), "the variable is only read, never set, by the workflow");
 });
 
 function fakeApi(w, { headAfterRead = null, graphqlFails = false, onPost = null, issueVisibleAfter = 0 } = {}) {

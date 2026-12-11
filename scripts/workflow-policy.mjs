@@ -297,6 +297,75 @@ export function trainOkAppProblems(text) {
   if (jobs.some((j) => !j.lines.includes("    environment: merge-gates"))) problems.push("train-ok.yml mints the gates App token only in the merge-gates environment");
   return problems;
 }
+// WP4 arming (D711): codex-loop.yml's worker-on job is the only place besides pr-review-sol.yml that may name the reviewer App's
+// key. It runs only when vars.CODEX_LOOP_MODE is exactly "on" (and main-only, pr-review environment); plan and the shadow worker
+// hold no secret, no App and no environment. Inside worker-on: one SHA-pinned mint step (the same inputs as pr-review-sol.yml),
+// its token read once by the loop step, which also holds the comment token and runs only codex-loop-run.mjs.
+export const CODEX_LOOP_PATH = ".github/workflows/codex-loop.yml";
+export const CODEX_LOOP_ON_JOB = "worker-on";
+export const CODEX_LOOP_RUN = "run: node scripts/pr-review/codex-loop-run.mjs";
+function withoutJob(text, name) {
+  const lines = text.split("\n");
+  const i = lines.indexOf("  " + name + ":");
+  if (i < 0) return text;
+  let j = lines.findIndex((l, k) => k > i && /^\S|^ {2}\S/.test(l));
+  if (j < 0) j = lines.length;
+  return [...lines.slice(0, i), ...lines.slice(j)].join("\n");
+}
+export function codexLoopProblems(text) {
+  const problems = [];
+  const jobs = jobBlocks(text);
+  const on = jobs.filter((j) => j.name === CODEX_LOOP_ON_JOB);
+  if (on.length !== 1) return [`codex-loop.yml has exactly one ${CODEX_LOOP_ON_JOB} job`];
+  const j = on[0];
+  const ifOf = (job) => {
+    const i = job.lines.findIndex((l) => /^ {4}if:/.test(l));
+    if (i < 0) return "";
+    const out = [job.lines[i]];
+    for (const l of job.lines.slice(i + 1)) { if (/^ {0,4}\S/.test(l)) break; out.push(l); }
+    return out.map((l) => l.trim()).join(" ");
+  };
+  const has = (job, term) => (topConjuncts(ifOf(job)) ?? []).includes(term);
+  if (!has(j, "vars.CODEX_LOOP_MODE == 'on'")) problems.push(`the ${CODEX_LOOP_ON_JOB} job runs only when vars.CODEX_LOOP_MODE == 'on' (a top-level conjunct)`);
+  if (!requiresMainGate(ifOf(j))) problems.push(`the ${CODEX_LOOP_ON_JOB} job requires the main-only gate (${MAIN_GATE})`);
+  if (!j.lines.includes("    environment: pr-review")) problems.push(`the ${CODEX_LOOP_ON_JOB} job uses the pr-review environment`);
+  const worker = jobs.find((x) => x.name === "worker");
+  if (!worker || !has(worker, "vars.CODEX_LOOP_MODE == 'shadow'")) problems.push("the shadow worker runs only when vars.CODEX_LOOP_MODE == 'shadow'");
+  // Everything outside worker-on is credential-free.
+  const rest = withoutJob(text, CODEX_LOOP_ON_JOB);
+  if ([rest, decodedVariant(rest)].some((t) => /\bsecrets(?:\.|\s*\[)|REVIEWER_APP_|create-github-app-token|environment\s*:|steps\.reviewer-app|REVIEWER_APP_TOKEN/i.test(t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"))))
+    problems.push(`the reviewer App, secrets and environments appear only in the ${CODEX_LOOP_ON_JOB} job`);
+  const body = j.lines.join("\n");
+  const named = [...body.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).sort().join(",");
+  if (named !== "PR_REVIEW_COMMENT_TOKEN,REVIEWER_APP_PRIVATE_KEY") problems.push(`${CODEX_LOOP_ON_JOB} names exactly PR_REVIEW_COMMENT_TOKEN and REVIEWER_APP_PRIVATE_KEY, once each`);
+  const steps = stepBlocks(j.lines);
+  const mintAt = steps.findIndex((s2) => s2.some((l) => l.includes("create-github-app-token")));
+  if ((body.match(/create-github-app-token/g) ?? []).length !== 1 || mintAt < 0) return [...problems, `${CODEX_LOOP_ON_JOB} has exactly one reviewer App mint step`];
+  const mint = steps[mintAt];
+  const line = (st, re) => st.map((l) => l.trim().replace(/^-\s+/, "")).filter((l) => re.test(l));
+  if (line(mint, /^uses:/).join("\n") !== APP_TOKEN_USES) problems.push("the reviewer App mint step uses the pinned create-github-app-token");
+  if (line(mint, /^id:/).join("\n") !== "id: reviewer-app") problems.push("the reviewer App mint step has id reviewer-app");
+  if (line(mint, /^if:/).length) problems.push("the reviewer App mint step has no condition of its own (the job's gate decides)");
+  const withLines = mint.slice(mint.findIndex((l) => /^\s+with:\s*$/.test(l)) + 1).map((l) => l.trim()).filter(Boolean);
+  if (withLines.join("\n") !== APP_TOKEN_WITH.join("\n")) problems.push("the reviewer App mint step's inputs are exactly the App ID, key, one repository and pull_requests: write");
+  if ((body.match(/vars\.REVIEWER_APP_ID/g) ?? []).length !== 1) problems.push("vars.REVIEWER_APP_ID only in the mint step");
+  if (mint.filter((l) => /secrets\./.test(l)).join("\n").trim() !== "private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}") problems.push("secrets.REVIEWER_APP_PRIVATE_KEY only as the mint step's private-key");
+  const use = steps[mintAt + 1] ?? [];
+  const refs = (body.match(/steps\.reviewer-app\.outputs/g) ?? []).length;
+  if (refs !== 1 || !use.some((l) => l.trim() === "REVIEWER_APP_TOKEN: ${{ steps.reviewer-app.outputs.token }}")) problems.push("the reviewer App token is read once, by the step after the mint step");
+  if (line(use, /^(run|uses):/).join("\n") !== CODEX_LOOP_RUN) problems.push(`the reviewer App token step runs only ${CODEX_LOOP_RUN.slice(5)}`);
+  if (line(use, /^if:/).length) problems.push("the loop step has no condition of its own");
+  const holders = steps.filter((st) => st.some((l) => l.includes("secrets.PR_REVIEW_COMMENT_TOKEN")));
+  if (holders.length !== 1 || holders[0] !== use || !use.some((l) => l.trim() === "GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}")) problems.push("secrets.PR_REVIEW_COMMENT_TOKEN only as GH_TOKEN of the loop step");
+  if (/^ {4}outputs:/m.test(body)) problems.push(`${CODEX_LOOP_ON_JOB} exposes no job output`);
+  if (/upload-artifact|ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG|set -x|skip-token-revoke/i.test(text)) problems.push("codex-loop.yml uploads nothing and turns on no tracing or token keep-alive");
+  if (/\bsteps\s*\[|\bsecrets\s*\[|tojson\(\s*(?:steps|secrets)\b/i.test(text)) problems.push("codex-loop.yml reads steps and secrets only by name");
+  // The App mint input permission-pull-requests is the App token's scope; no job token gets any write.
+  if (/^\s+(?!permission-pull-requests:)[a-z-]+:\s*write\b/m.test(text)) problems.push("codex-loop.yml asks for no write permission (the comment token and the App token write)");
+  if (/self-hosted|pull_request_target/.test(text)) problems.push("codex-loop.yml runs only on GitHub-hosted runners");
+  return problems;
+}
+
 export function reviewerCredentialProblems(text, path = "") {
   const problems = new Set();
   const dec = decodedVariant(text);
@@ -304,8 +373,11 @@ export function reviewerCredentialProblems(text, path = "") {
   // train-ok.yml (D587 WP2) mints the same gates App token to write the publisher-only branch green, under trainOkAppProblems.
   const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
   if (path === TRAIN_OK_WORKFLOW_PATH) for (const p of trainOkAppProblems(text)) problems.add(p);
-  if (path !== PR_REVIEW_SOL_PATH && [text, dec].some((t) => credRe.test(t)))
-    problems.add("the reviewer App credentials outside pr-review-sol.yml");
+  if (path === CODEX_LOOP_PATH) for (const p of codexLoopProblems(text)) problems.add(p);
+  // pr-review-sol.yml and codex-loop.yml's worker-on job (checked above) are the only places the reviewer App is named.
+  const scan = path === CODEX_LOOP_PATH ? withoutJob(text, CODEX_LOOP_ON_JOB) : text;
+  if (path !== PR_REVIEW_SOL_PATH && [scan, decodedVariant(scan)].some((t) => credRe.test(t)))
+    problems.add(path === CODEX_LOOP_PATH ? "the reviewer App credentials outside the codex-loop worker-on job" : "the reviewer App credentials outside pr-review-sol.yml");
   let names = [text, dec].some((t) => PR_REVIEW_ENV_LINE.test(t));
   const parsed = /environment/i.test(dec) ? parseWorkflowYaml(text) : null;
   if (parsed?.doc?.jobs && typeof parsed.doc.jobs === "object") for (const job of Object.values(parsed.doc.jobs)) {
