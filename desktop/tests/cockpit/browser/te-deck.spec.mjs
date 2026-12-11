@@ -338,6 +338,31 @@ test('TE-08: first-run All links to individual disclosures and never grants in b
   await expect(page.getByRole('button', { name: 'Subscriptions', exact: true })).toBeVisible();
 });
 
+for (const key of ['Enter', 'Space']) {
+  test(`TE-09: holding Enter on the disclosure heading cannot grant; ${key} on Allow and read can`, async ({ page }) => {
+    const { receive } = await open(page);
+    expect(await receive('detected', { tools: [
+      { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
+    ] })).toBe(true);
+    const grants = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckConsent')
+      .map(({ key, sources }) => ({ key, sources })));
+    await page.getByRole('button', { name: '1 · Codex', exact: true }).press('Enter');
+    const heading = page.getByRole('heading', { name: /Codex/ });
+    await expect(heading).toBeFocused();
+    await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
+
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(await grants()).toEqual([]);
+
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: /Allow and read/ })).toBeFocused();
+    await page.keyboard.press(key);
+    expect(await grants()).toEqual([{ key: 'codex', sources: ['runtime'] }]);
+  });
+}
+
 test('D703: only verified recent activity lights a steady lamp in Reduce Motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const { receive } = await open(page, 'day');

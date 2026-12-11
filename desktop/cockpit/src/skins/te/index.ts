@@ -529,10 +529,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       refresh();
     } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
       if (preview) act('dial');
-      else {
+      else if (screen.dataset.consent !== 'true') {
         const primary = lower.querySelector<HTMLButtonElement>('[data-primary]');
         if (!primary?.dataset.act) return;
-        act(primary.dataset.act, primary);
+        act(primary.dataset.act);
       }
     } else if (key === 'arrowleft' || key === 'arrowright') {
       const direction = key === 'arrowright' ? 1 : -1;
