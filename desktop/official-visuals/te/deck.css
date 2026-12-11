@@ -320,3 +320,46 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-sub-disclosure { padding:4px 0 8px; border-bottom:1px solid var(--te-rule) }
 .te-sub-route, .te-sub-disclosure .te-key + .te-key { margin-left:4px }
 .te-sub-panel-note { text-align:center; margin:8px 0 0 }
+
+.te-tour {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: inherit;
+  display: grid;
+  place-items: center;
+}
+.te-tour > i {
+  position: absolute;
+  border: 1px solid #e39241;
+  border-radius: 6px;
+  box-shadow: 0 0 0 800px rgb(4 7 8 / .76);
+  pointer-events: none;
+  z-index: -1;
+}
+.te-tour[data-step="0"] > i { inset: 0; border: 0; background: rgb(4 7 8 / .76); }
+.te-tour-card {
+  width: 315px;
+  padding: 15px 18px 13px;
+  border: 1px solid #7c5b39;
+  border-radius: 6px;
+  background: #171a1b;
+  color: #f4eee1;
+}
+.te-tour-card h2 { margin: 0 0 9px; font-size: 14px; color: #f1a252; outline: none; }
+.te-tour-card p { margin: 0 0 8px; font-size: 12px; line-height: 1.45; }
+.te-tour-controls { display: flex; justify-content: end; gap: 6px; margin-top: 10px; }
+.te-tour-controls button {
+  background: #2b2926;
+  color: inherit;
+  border: 1px solid #777168;
+  border-radius: 3px;
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.te-tour-controls [data-tour="next"] { color: #f1a252; border-color: #b8773b; }
+.te-tour-controls button:focus-visible { outline: 2px solid #fff8eb; outline-offset: 2px; }
+.te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }

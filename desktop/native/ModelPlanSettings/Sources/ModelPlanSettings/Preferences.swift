@@ -96,6 +96,7 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var keySounds = false
     public var haptics = true
     public var selfTest = true
+    public var tourSeen: Bool?
 }
 
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.

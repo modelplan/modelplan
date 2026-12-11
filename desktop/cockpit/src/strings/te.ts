@@ -349,3 +349,28 @@ export const teSubscriptionWords = {
     footer: '只读额度 · 数据只保存在这台 Mac · 不上传 · 不改工具设置',
   },
 } as const;
+
+export const teTourWords = {
+  en: {
+    start: 'Start', back: 'Back', next: 'Next', skip: 'Skip', finish: 'Finish', replay: 'Replay tour',
+    steps: [
+      ['Meet the Deck', 'Six steps, one minute. Skip with Esc and replay from Settings.', 'The Deck reads quota and leaves your tool settings alone.'],
+      ['Number keys pick a subscription', 'Press 1–4 to select a subscription, All for the overview, and Page for the next four.', 'An orange lamp marks your selection. A breathing white lamp marks a running tool.'],
+      ['Page keys switch the view', 'Quota, Usage, Projects, and Models. Press Models again for 3D.', 'Keyboard shortcuts are ⌘1–⌘4.'],
+      ['The knob compares tiers', 'Turn it to compare ability, cost, and speed with the current effort.', 'Press to return. Hold to see the current effort.'],
+      ['The time tape looks ahead', 'Drag or scroll the tape, or focus it and use Left and Right to see another time.', 'Choose a diamond to see the reset source.'],
+      ['Glance and the Deck', 'Use the menu-bar icon for Glance. Its menu and the widget open the Deck.', 'Switch between the two with ⌘↩. Close or press ⌘W to dismiss.'],
+    ],
+  },
+  'zh-CN': {
+    start: '开始', back: '上一步', next: '下一步', skip: '跳过', finish: '完成', replay: '重放引导',
+    steps: [
+      ['认识操控台', '六步，一分钟。按 Esc 跳过，也可以在设置里重放。', '操控台只读额度，保留各工具的原有设置。'],
+      ['编号键选择订阅', '按 1–4 选订阅，「全部」回总览，「翻页」换下一组四颗键。', '橙灯表示当前选择，白灯呼吸表示工具正在运行。'],
+      ['页面键切换内容', '额度、用量、去向、模型。再按一次「模型」进入立体视图。', '键盘快捷键为 ⌘1–⌘4。'],
+      ['旋钮比较档位', '转动旋钮，看新档位和当前档位的能力、成本、速度对比。', '轻按回到当前档，按住查看当前档。'],
+      ['时间带查看未来', '在时间带上拖动或滚动，也可聚焦后按左右方向键查看对应时刻。', '点 ◇ 查看重置的来源。'],
+      ['速览和操控台', '点菜单栏图标进入速览，用菜单或挂件打开操控台。', '按 ⌘↩ 在两者之间切换。点「收起」或按 ⌘W 关闭。'],
+    ],
+  },
+} as const;

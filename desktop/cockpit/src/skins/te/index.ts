@@ -17,6 +17,7 @@ import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slo
 import { usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
 import { modelMap } from './models.js';
+import { mountTETour } from './tour.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 const brandMarks: Readonly<Record<string, string>> = {
@@ -88,6 +89,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     <output class="te-dot" data-grid data-role="te-dot"></output>
     <svg class="te-dial-scale" width="112" height="112" aria-hidden="true">${dialLabels}</svg>
     <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>`;
+  const tour = mountTETour(root, () => actions.action('teTourDone'), abort.signal);
   const get = <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!;
   const buttons = (role: string) => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)];
   const screen = get('te-screen');
@@ -434,6 +436,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
     }
     paintTapeCursor();
+    tour.show(active && !!model, appearance.teTour === true, appearance.locale);
   }
 
   function after(owner: Element, duration: number, callback: () => void) {
@@ -800,6 +803,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       active = value; root.inert = !value; root.dataset.active = String(value);
       if (!changed) return;
       if (value) {
+        refresh();
         moveForm(true);
         if (appearance?.teSelfTest && !selfTestDone && root.dataset.reduceMotion !== 'true') {
           selfTestDone = true;
