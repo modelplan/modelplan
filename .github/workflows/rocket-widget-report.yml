@@ -1,13 +1,8 @@
 # SPDX-License-Identifier: MIT
 name: Rocket widget report
+# D709: manual only for now. A pull_request trigger is added by a follow-up PR once main's ci-ok knows this workflow is ignored
+# (scripts/ci-ok/checks.json); until then nothing from this workflow can reach linux-ok or mac-ok.
 on:
-  pull_request:
-    paths:
-      - 'desktop/native/**'
-      - 'desktop/tests/cockpit/rocket-frozen.json'
-      - '.github/workflows/rocket-widget-report.yml'
-      - '!**/*.md'
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
