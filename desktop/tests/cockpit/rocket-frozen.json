@@ -1,5 +1,5 @@
 {
-  "$comment": "D700. Whole browser specs move only when all their cases are rocket-specific. Mixed suites stay in behaviour. Native classes listed here are outside the path-based PR GUI selection and still run in the full native suite.",
+  "$comment": "D700/D709. Rocket-only cases are report-only. Mixed suites retain their behaviour checks. Trusted gates read this file from the base ref (main), never from the PR head: a new entry takes effect after its PR merges.",
   "browserSpecs": [
     "b13-hull-taper.spec.mjs",
     "b7-closed-cap-inset.spec.mjs",
@@ -41,6 +41,7 @@
   ],
   "nativeGuiClasses": [
     "app-integration:G390RingTimeDotTests",
+    "app-integration:G3CardMarkAndGapTests",
     "app-integration:G3_125RingClosureTests"
   ],
   "walkthroughSteps": [
@@ -76,5 +77,10 @@
       "workflow": ".github/workflows/official-dock.yml",
       "policy": "Existing geometry check; scheduling is outside steps 1 and 2"
     }
+  },
+  "nativeGuiReasons": {
+    "app-integration:G390RingTimeDotTests": "D709: checks the Rocket quota ring time dot, which the TE widget replaces.",
+    "app-integration:G3CardMarkAndGapTests": "D709: checks the Rocket card mark, magnified ring, gap and arrow, which the TE widget card replaces.",
+    "app-integration:G3_125RingClosureTests": "D709: checks the Rocket ring closure artwork, which the TE widget replaces."
   }
 }

@@ -14,6 +14,7 @@
 //   it never runs whole. It builds its tests and runs only the classes declared in the test files the PR itself
 //   touches, and at most APP_INTEGRATION_MAX_CLASSES of them (more than that, or none, means build-tests only). The
 //   full suite is the GUI and headless legs' job (desktop.yml, native-test-partition.json).
+// Rocket-only classes and cases listed in rocket-frozen.json at <base> (never at <head>) stay out of the required run (D709).
 // Usage: node scripts/mac-compile/plan.mjs <base> <head> (base: the merge base of main and the PR head), in a clone
 // that has both commits. Prints one TSV row per package:
 // dir, scratch name, mode (filter | skip | build-tests), filter pattern, skip pattern, extra swiftc flags (- for none).
@@ -50,7 +51,7 @@ export function testClasses(source) {
 }
 
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
-export function plan(changed, files, read) {
+export function plan(changed, files, read, rocket = {}) {
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
   const touched = new Set();
   const touchedFiles = new Map();
@@ -63,16 +64,22 @@ export function plan(changed, files, read) {
     touchedFiles.get(pkg).push(f);
   }
   const skip = NEVER_RUN.join("|");
+  const prefix = "app-integration:";
+  const frozenClasses = (rocket.nativeGuiClasses ?? []).filter((name) => /^app-integration:\w+$/.test(name))
+    .map((name) => name.slice(prefix.length));
+  const frozenCases = Object.keys(rocket.nativeGuiCases ?? {}).filter((name) => /^app-integration:\w+\/test\w+$/.test(name))
+    .map((name) => name.slice(prefix.length) + "$");
   return [...touched].sort().map((dir) => {
     if (path.posix.basename(dir) === LIMITED_PACKAGE) {
       const own = new Set();
       for (const f of touchedFiles.get(dir)) {
         if (!files.includes(f)) continue; // deleted at the head
-        for (const c of testClasses(read(f))) if (!NEVER_RUN.includes(c)) own.add(c);
+        for (const c of testClasses(read(f))) if (!NEVER_RUN.includes(c) && !frozenClasses.includes(c)) own.add(c);
       }
       const names = [...own].sort();
       const mode = names.length && names.length <= APP_INTEGRATION_MAX_CLASSES ? "filter" : "build-tests";
-      return { dir, scratch: dir.replaceAll("/", "_"), mode, filter: mode === "filter" ? names.join("|") : "", skip };
+      return { dir, scratch: dir.replaceAll("/", "_"), mode, filter: mode === "filter" ? names.join("|") : "",
+        skip: [skip, ...frozenClasses, ...frozenCases].join("|") };
     }
     const classes = new Set();
     for (const f of files) {
@@ -211,7 +218,12 @@ function main(argv) {
   const files = list("ls-tree", "-r", "-z", "--name-only", head, "--", ...TREES);
   // PR files are only read as text (git show), never checked out or run here.
   const read = (f) => git("show", `${head}:${f}`);
-  const owner = withTestTargets(plan(changed, files, read), files, changed, read);
+  // The Rocket-only exclusions come from the trusted base (the merge base with main), never from the PR head: a PR that
+  // adds entries cannot exempt its own tests; the entries take effect after it merges.
+  const rocketPath = "desktop/tests/cockpit/rocket-frozen.json";
+  const rocket = list("ls-tree", "-z", "--name-only", base, "--", rocketPath).includes(rocketPath)
+    ? JSON.parse(git("show", `${base}:${rocketPath}`)) : {};
+  const owner = withTestTargets(plan(changed, files, read, rocket), files, changed, read);
   const rows = hosted ? forHosted(owner) : owner;
   process.stdout.write(rows.length ? toTsv(rows) + "\n" : "");
 }

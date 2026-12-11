@@ -31,12 +31,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("native-test-partition.json")
-LEGS = ("gui", "headless", "hosted-gui", "owner-gui")
+LEGS = ("gui", "headless", "hosted-gui", "owner-gui", "rocket-report")
 # D62: the GUI share splits further into "hosted-gui" (a hosted Mac's real WindowServer session) and
 # "owner-gui" (the manifest's ownerGui classes, which need the owner's GUI Mac). gui = hosted-gui + owner-gui.
 CLASS_RE = re.compile(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b")
@@ -64,6 +66,45 @@ def load_manifest(path: Path = MANIFEST) -> dict:
     if manifest.get("schemaVersion") != 1:
         raise PartitionError("unsupported partition manifest schemaVersion")
     return manifest
+
+
+FROZEN_PATH = "desktop/tests/cockpit/rocket-frozen.json"
+DEFAULT_FROZEN_REF = "origin/main"
+
+
+def trusted_frozen(root: Path, ref: str | None = None) -> dict:
+    """The Rocket-only exclusions, read from the trusted base ref and never from the checkout under test.
+
+    A PR that adds an entry to rocket-frozen.json must not exempt its own tests: the entry takes effect only after it
+    merges. The ref is --rocket-frozen-ref, else ROCKET_FROZEN_BASE_REF, else origin/main. When the ref cannot be read
+    nothing is excluded, so every test stays required (never the other way round).
+    """
+    ref = ref or os.environ.get("ROCKET_FROZEN_BASE_REF") or DEFAULT_FROZEN_REF
+    shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{FROZEN_PATH}"], capture_output=True, text=True)
+    return json.loads(shown.stdout) if shown.returncode == 0 else {}
+
+
+def load_rocket_report(manifest: dict, frozen: dict, require_reasons: bool = False) -> None:
+    """Reasons are enforced where an entry is written (check, on the checkout); the trusted base is only trusted for its names."""
+    reasons = frozen.get("nativeGuiReasons", {})
+    for key, pkg in manifest["packages"].items():
+        prefix = key + ":"
+        classes = [name.removeprefix(prefix) for name in frozen.get("nativeGuiClasses", []) if name.startswith(prefix)]
+        cases = {name.removeprefix(prefix): reason for name, reason in frozen.get("nativeGuiCases", {}).items()
+                 if name.startswith(prefix)}
+        for name in classes:
+            if not re.fullmatch(r"\w+", name) or (require_reasons and not reasons.get(prefix + name, "").strip()):
+                raise PartitionError(f"invalid Rocket report class or missing reason: {name}")
+        for name, reason in cases.items():
+            if not re.fullmatch(r"\w+/test\w+", name) or (require_reasons and not reason.strip()):
+                raise PartitionError(f"invalid Rocket report test or missing reason: {name}")
+        pkg["rocketReport"] = classes + sorted(cases)
+
+
+def rocket_report_filters(pkg: dict) -> list[str]:
+    module = re.escape(pkg["testModule"])
+    return ["^" + module + r"\." + re.escape(name) + ("$" if "/" in name else "/")
+            for name in pkg.get("rocketReport", [])]
 
 
 def package(manifest: dict, key: str) -> dict:
@@ -134,6 +175,12 @@ def check(root: Path, manifest: dict) -> list[str]:
             if re.search(r"^\s*#if\b", text, flags=re.M):
                 errors.append(f"{key}: headless class {name} is conditionally compiled; it would vanish from the listed suite")
             errors += [f"{key}: {name} ({file.relative_to(root)}): {p}" for p in file_problems(text, manifest)]
+        for selector in pkg.get("rocketReport", []):
+            name, _, case = selector.partition("/")
+            if name not in classes or (not case and name in headless):
+                errors.append(f"{key}: Rocket report entry {selector} must name a declared case or a GUI class")
+            elif case and not re.search(r"\bfunc\s+" + re.escape(case) + r"\s*\(", classes[name].read_text()):
+                errors.append(f"{key}: Rocket report entry {selector} must name a declared test")
         owner = pkg.get("ownerGui", [])
         if owner != sorted(owner) or len(set(owner)) != len(owner):
             errors.append(f"{key}: keep the ownerGui list sorted and unique")
@@ -210,7 +257,7 @@ def static_ids(root: Path, pkg: dict) -> list[str]:
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:
         raise PartitionError("test methods declared twice: " + ", ".join(duplicates))
-    return ids
+    return [i for i in ids if not any(re.search(pattern, i) for pattern in rocket_report_filters(pkg))]
 
 
 def plan_static(pkg: dict, listed: list[str], leg: str) -> tuple[list[str], list[str], dict]:
@@ -227,7 +274,7 @@ def plan_static(pkg: dict, listed: list[str], leg: str) -> tuple[list[str], list
     missing = [n for n in headless if f"{module}.{n}" not in present]
     if missing:
         raise PartitionError("headless classes absent from the static list: " + ", ".join(missing))
-    args = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)] + ["--filter", selector]
+    args = [a for s in pkg.get("preexistingSkip", []) + rocket_report_filters(pkg) for a in ("--skip", s)] + ["--filter", selector]
     return args, suite, {"suite": len(suite), "headless": len(suite), "list": "static"}
 
 
@@ -273,7 +320,7 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     summary = {**summary, "selected": len(keep), "selectedClasses": len(names)}
     if not keep:
         return [], [], summary
-    narrowed = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    narrowed = [a for s in pkg.get("preexistingSkip", []) + rocket_report_filters(pkg) for a in ("--skip", s)]
     if summary.get("hostedOnlyUnrun"):
         narrowed += hosted_only_skips(pkg)
     if names:
@@ -293,7 +340,12 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
-    suite = [i for i in listed if not any(re.search(s, i) for s in pkg.get("preexistingSkip", []))]
+    report_filters = rocket_report_filters(pkg)
+    if leg == "rocket-report":
+        report = [i for i in listed if any(re.search(pattern, i) for pattern in report_filters)]
+        return [a for pattern in report_filters for a in ("--filter", pattern)], report, {"suite": len(report)}
+    skips = pkg.get("preexistingSkip", []) + report_filters
+    suite = [i for i in listed if not any(re.search(pattern, i) for pattern in skips)]
     present = {i.split("/")[0] for i in suite}
     missing = [n for n in headless if f"{module}.{n}" not in present]
     if missing:
@@ -305,7 +357,7 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
     assert not set(expected_headless) & set(expected_gui)
     if not expected_headless or not expected_gui:
         raise PartitionError("both legs must run at least one test")
-    args = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    args = [a for pattern in skips for a in ("--skip", pattern)]
     summary = {"suite": len(suite), "gui": len(expected_gui), "headless": len(expected_headless)}
     if leg in ("headless", "gui"):
         args += ["--filter", selector] if leg == "headless" else ["--skip", selector]
@@ -383,9 +435,18 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--log", required=True, type=Path, help="the leg's swift test output")
         p.add_argument("--only", help="D169: full (default), none, or comma-separated classes of the test module")
         p.add_argument("--static", action="store_true", help="--list is static-list output (headless leg only)")
+    for p in sub.choices.values():
+        p.add_argument("--rocket-frozen-ref", help="git ref to read rocket-frozen.json from (default origin/main), never the checkout")
     ns = parser.parse_args(argv)
     try:
         manifest = load_manifest()
+        repo = ns.root if ns.command in ("check", "static-list") else Path(__file__).resolve().parents[4]
+        if ns.command == "check":
+            # Static rules look at the checkout's own file, so a malformed or dangling entry fails its PR.
+            head = repo / FROZEN_PATH
+            load_rocket_report(manifest, json.loads(head.read_text()) if head.exists() else {}, require_reasons=True)
+        else:
+            load_rocket_report(manifest, trusted_frozen(repo, ns.rocket_frozen_ref))
         if ns.command == "check":
             errors = check(ns.root, manifest)
             if errors:

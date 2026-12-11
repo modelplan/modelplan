@@ -193,3 +193,51 @@ test("D480: the workflow passes --hosted to the plan only when the pool is hoste
   assert.equal((yml.match(/--hosted/g) ?? []).length, 1, "one place, behind the pool test");
   assert.doesNotMatch(yml, /plan\.mjs --seed[^\n]*--hosted/);
 });
+
+// D709 / R11 CI-1: the PR head never decides which of its own tests the required Mac leg omits.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const planScript = resolve(dirname(fileURLToPath(import.meta.url)), "../mac-compile/plan.mjs");
+const frozenPath = "desktop/tests/cockpit/rocket-frozen.json";
+const TRUSTED_AI = "desktop/native/ModelPlanAppIntegration";
+
+function planFromRepo(baseFrozen, headFrozen) {
+  const dir = mkdtempSync(join(tmpdir(), "plan-trusted-"));
+  try {
+    const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    const put = (f, text) => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); };
+    git("init", "-q", "-b", "main");
+    put("desktop/native/Package.swift", "");
+    put(`${TRUSTED_AI}/Package.swift`, "");
+    put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase {}");
+    put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase {}");
+    put(frozenPath, JSON.stringify(baseFrozen));
+    git("add", "-A"); git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD").trim();
+    put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase { func testX() {} }");
+    put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase { func testY() {} }");
+    put(frozenPath, JSON.stringify(headFrozen));
+    git("add", "-A"); git("commit", "-qm", "head");
+    const out = execFileSync("node", [planScript, base, git("rev-parse", "HEAD").trim()], { cwd: dir, encoding: "utf8" });
+    return out.split("\n").map((l) => l.split("\t")).find((c) => c[0] === TRUSTED_AI);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("D709: a class listed only in the PR head's rocket-frozen.json still runs in the required leg", () => {
+  const row = planFromRepo({}, { nativeGuiClasses: ["app-integration:SkinNeutralTests"] });
+  assert.equal(row[2], "filter");
+  assert.equal(row[3], "RocketOnlyTests|SkinNeutralTests");
+  assert.ok(!row[4].includes("SkinNeutralTests"), "the head's own exclusion never reaches the skip pattern");
+});
+
+test("D709: a class listed in the trusted base is skipped from the required leg", () => {
+  const frozen = { nativeGuiClasses: ["app-integration:RocketOnlyTests"], nativeGuiCases: { "app-integration:SkinNeutralTests/testX": "r" } };
+  const row = planFromRepo(frozen, {});
+  assert.equal(row[3], "SkinNeutralTests");
+  assert.ok(row[4].split("|").includes("RocketOnlyTests"));
+  assert.ok(row[4].split("|").includes("SkinNeutralTests/testX$"));
+});

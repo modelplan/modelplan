@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,6 +26,14 @@ def log(cases):
 
 
 class PlanTests(unittest.TestCase):
+    def test_d709_frozen_tests_are_reported_without_disabling_their_behaviour_neighbours(self):
+        pkg = {**PKG, "rocketReport": ["FastLater", "Window/testC"]}
+        _, required, _ = partition.plan(pkg, LISTED, "gui")
+        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
+        self.assertEqual(required, ["Mod.Window/testHostedOnly"])
+        self.assertEqual(report, ["Mod.FastLater/testB", "Mod.Window/testC"])
+        self.assertEqual(args, ["--filter", r"^Mod\.FastLater/", "--filter", r"^Mod\.Window/testC$"])
+
     def test_legs_partition_the_listed_suite_exactly(self):
         _, gui, summary = partition.plan(PKG, LISTED, "gui")
         _, headless, _ = partition.plan(PKG, LISTED, "headless")
@@ -329,3 +339,60 @@ class StaticListTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0, partition.main(["verify", "--package", "app-integration", "--leg", "headless", "--static",
                                                     "--list", str(listing), "--log", str(test_log)]))
+
+
+class TrustedRocketExclusionTests(unittest.TestCase):
+    """D709 / R11 CI-1: the PR under test never decides which of its own tests are exempt."""
+
+    FROZEN_PATH = partition.FROZEN_PATH
+
+    def repo(self, base_frozen, head_frozen):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        target = root / self.FROZEN_PATH
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(base_frozen))
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        target.write_text(json.dumps(head_frozen))  # the PR head's own edit, uncommitted is enough: it is the checkout
+        return root
+
+    def frozen(self, *classes):
+        return {"nativeGuiClasses": [f"pkg:{c}" for c in classes], "nativeGuiReasons": {f"pkg:{c}": "D709 rocket-only" for c in classes}}
+
+    def packages(self, frozen, require_reasons=False):
+        manifest = {"packages": {"pkg": {}}}
+        partition.load_rocket_report(manifest, frozen, require_reasons)
+        return manifest["packages"]["pkg"]
+
+    def test_entry_listed_only_in_the_pr_head_still_runs_and_fails_the_required_leg(self):
+        root = self.repo({}, self.frozen("Window"))
+        pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
+        self.assertEqual(pkg.get("rocketReport", []), [])
+        args, expected, _ = partition.plan(pkg, LISTED, "gui")
+        self.assertIn("Mod.Window/testC", expected)
+        self.assertNotIn(r"^Mod\.Window/", args)
+        errors = partition.verify(pkg, expected, log([("Mod.Window/testC", "failed"), ("Mod.FastLater/testB", "passed"),
+                                                       ("Mod.Window/testHostedOnly", "skipped")]), "gui")
+        self.assertIn("failed: Mod.Window/testC", errors)
+
+    def test_an_approved_exclusion_leaves_the_required_leg_and_runs_in_the_report_leg(self):
+        root = self.repo(self.frozen("Window"), self.frozen("Window"))
+        pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
+        _, required, _ = partition.plan(pkg, LISTED, "gui")
+        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
+        self.assertEqual(required, ["Mod.FastLater/testB"])
+        self.assertEqual(report, ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+        self.assertEqual(args, ["--filter", r"^Mod\.Window/"])
+
+    def test_an_exclusion_removed_in_the_head_is_still_excluded_until_it_merges_and_a_missing_base_excludes_nothing(self):
+        root = self.repo(self.frozen("Window"), {})
+        self.assertEqual(partition.trusted_frozen(root)["nativeGuiClasses"], ["pkg:Window"])
+        self.assertEqual(partition.trusted_frozen(root, "refs/remotes/origin/nowhere"), {})
+
+    def test_an_exclusion_without_a_reason_is_rejected(self):
+        with self.assertRaisesRegex(partition.PartitionError, "missing reason"):
+            self.packages({"nativeGuiClasses": ["pkg:Window"]}, require_reasons=True)

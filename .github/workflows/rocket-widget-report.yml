@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MIT
+name: Rocket widget report
+on:
+  pull_request:
+    paths:
+      - 'desktop/native/**'
+      - 'desktop/tests/cockpit/rocket-frozen.json'
+      - '.github/workflows/rocket-widget-report.yml'
+      - '!**/*.md'
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rocket-widget-report-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  native-report:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the frozen Rocket tests
+        continue-on-error: true
+        timeout-minutes: 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          # D709: the exclusion list comes from main, never from the PR under test.
+          git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+          package=desktop/native/ModelPlanAppIntegration
+          scratch="$RUNNER_TEMP/rocket-widget"
+          swift test list --package-path "$package" --scratch-path "$scratch" --jobs 2 > "$RUNNER_TEMP/rocket-widget-list.txt"
+          python3 desktop/native/tools/ci/native_test_partition.py plan --package app-integration --leg rocket-report --rocket-frozen-ref origin/main \
+            --list "$RUNNER_TEMP/rocket-widget-list.txt" --args "$RUNNER_TEMP/rocket-widget-args.txt" >> "$GITHUB_STEP_SUMMARY"
+          selection=()
+          while IFS= read -r argument; do selection+=("$argument"); done < "$RUNNER_TEMP/rocket-widget-args.txt"
+          if [ "${#selection[@]}" -gt 0 ]; then
+            swift test --package-path "$package" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/rocket-widget.log"
+          fi
+      - name: Keep the Rocket test log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rocket-widget-report
+          path: ${{ runner.temp }}/rocket-widget.log
+          if-no-files-found: ignore
