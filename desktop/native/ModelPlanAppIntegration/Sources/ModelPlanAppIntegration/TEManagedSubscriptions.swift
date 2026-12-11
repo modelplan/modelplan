@@ -94,7 +94,7 @@ import ModelPlanWire
             let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                 tool.routes.first(where: Self.localQuotaRoutes.contains)
             if tool.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
-            else if found?.source == .unavailable && !cause.isEmpty { status = "failed" }
+            else if !cause.isEmpty && (found?.source == .unavailable || found?.source == .stale) { status = "failed" }
             else if reading { status = "reading" }
             else if tool.detected { status = "waiting" }
             else { status = "not-found" }
@@ -109,8 +109,8 @@ import ModelPlanWire
                 if controller.onRetryTool != nil { actions.append("retry") }
             } else if status == "failed" {
                 if cause == "file_unreadable" { actions.append("permissions") }
-                else if ["schema_changed", "parse_error", "update_required"].contains(cause) && editor.context.capabilities.updateServiceAvailable {
-                    actions.append("update")
+                else if ["schema_changed", "parse_error", "update_required"].contains(cause) {
+                    if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                 } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
             }
             let observed = found?.observedAt
