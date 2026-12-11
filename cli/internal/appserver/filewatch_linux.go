@@ -43,9 +43,13 @@ func (w *inotifyFileWatch) sync(paths map[string]struct{}, consentDir string) bo
 	next := make(map[int]struct{}, len(paths))
 	consentWatched := false
 	for path := range paths {
-		wd, err := unix.InotifyAddWatch(w.fd, path,
-			unix.IN_CREATE|unix.IN_DELETE|unix.IN_DELETE_SELF|unix.IN_MODIFY|unix.IN_ATTRIB|
-				unix.IN_MOVE|unix.IN_MOVE_SELF|unix.IN_DONT_FOLLOW)
+		mask := uint32(unix.IN_CREATE | unix.IN_DELETE | unix.IN_DELETE_SELF | unix.IN_MODIFY | unix.IN_ATTRIB |
+			unix.IN_MOVE | unix.IN_MOVE_SELF | unix.IN_DONT_FOLLOW)
+		if path == consentDir {
+			// Watching a symlink inode cannot report creation in its target directory.
+			mask |= unix.IN_ONLYDIR
+		}
+		wd, err := unix.InotifyAddWatch(w.fd, path, mask)
 		if err == nil {
 			next[wd] = struct{}{}
 			consentWatched = consentWatched || path == consentDir
