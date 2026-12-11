@@ -241,3 +241,22 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-dial i { position:absolute; top:12px; left:35px; width:2px; height:12px; background:var(--te-ink); border-radius:1px;
   transform-origin:1px 24px; transform:rotate(var(--te-detent, -100deg)); transition:transform 140ms cubic-bezier(.3,1.35,.5,1) }
 .te-deck[data-reduce-motion=true] .te-dial i { transition:none }
+.te-deck .te-top[data-where=true] .te-screen-title { height:40px }
+.te-deck .te-top[data-where=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(130px,1fr) 88px 100px 66px; gap:4px }
+.te-deck .te-where-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
+.te-deck .te-where-session { min-height:48px; padding-top:4px; align-items:baseline; border-bottom:1px solid var(--te-empty) }
+.te-deck .te-where-session b { display:block; color:var(--te-ink); font:700 14px/20px 'DM Sans',system-ui,sans-serif }
+.te-deck .te-where-session small, .te-deck .te-where-labels small, .te-deck .te-where-projects li small {
+  color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-where-session > span small { display:block; margin-top:4px }
+.te-deck .te-where-session > span, .te-deck .te-where-session > small { white-space:nowrap; min-width:0; overflow:auto }
+.te-deck .te-where-session strong { color:var(--te-ink); font:700 19px/20px 'DM Sans',system-ui,sans-serif; text-align:right }
+.te-deck .te-where-status i { display:inline-block; width:4px; height:4px; margin-right:4px; border-radius:50%; background:var(--te-ink) }
+.te-deck .te-where-projects ul { padding:0; margin:5px 0 0; list-style:none }
+.te-deck .te-where-projects li { display:grid; grid-template-columns:minmax(0,1fr) 80px 64px; gap:6px; line-height:16px }
+.te-deck .te-where-projects li b, .te-deck .te-where-projects li strong {
+  color:var(--te-ink); font:700 11px/16px 'DM Sans',system-ui,sans-serif; white-space:nowrap; overflow:auto }
+.te-deck .te-where-projects li strong, .te-deck .te-where-labels small:last-child { text-align:right }
+.te-deck .te-top:has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
+.te-deck .te-where-session .te-reading-clip { justify-content:flex-end }
