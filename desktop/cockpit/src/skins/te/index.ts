@@ -41,8 +41,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let active = false, page = 0, scope = 'all', alerts = false, more = false;
   let hostScope = 'all', hostScopeRevision = 0;
   let modelID = '', preview: string | null = null, holdingDial = false;
-  let tapeOffset = 0, tapeHover: number | null = null, tapeTimer: ReturnType<typeof setTimeout> | undefined;
-  let note = '', noteTimer: ReturnType<typeof setTimeout> | undefined;
+  let tapeOffset = 0, tapeHover: number | null = null, tapeTimer: Animation | undefined;
+  let note = '', noteTimer: Animation | undefined;
   const numbers = new Map<string, { text: string; remaining: number; reset: number }>();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const review = (key: keyof typeof teReviewWords.en) => teReviewWords[appearance.locale][key];
@@ -366,6 +366,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     });
   }
 
+  function after(owner: Element, duration: number, callback: () => void) {
+    const animation = owner.animate([], { duration });
+    animation.addEventListener('finish', callback, { once: true, signal: abort.signal });
+    return animation;
+  }
+
   function animateReadings() {
     const seen = new Set<string>();
     for (const value of top.querySelectorAll<HTMLElement>('[data-reading]')) {
@@ -378,20 +384,17 @@ function paint(root: HTMLElement, actions: CockpitActions) {
         if (previous.remaining === 0 && next.remaining > 0 && next.reset > previous.reset && root.dataset.reduceMotion !== 'true') {
           [...value.querySelectorAll('.te-bar .lit')].forEach((segment, index) =>
             segment.animate([{opacity: 0}, {opacity: 1}], {duration: 60, delay: index * 30, fill: 'backwards'}));
-          const start = performance.now();
           const digits = number.firstChild;
-          const step = (time: number) => {
-            if (!number.isConnected || !digits) return;
-            const progress = Math.min(1, (time - start) / 390);
-            if (progress < 1) {
-              digits.textContent = String(Math.round((showUsed ? 100 - next.remaining : next.remaining) * progress));
-              requestAnimationFrame(step);
-            } else digits.textContent = next.text.replace(/%$/, '');
-          };
-          if (/^\d+%$/.test(next.text)) requestAnimationFrame(step);
+          if (digits && /^\d+%$/.test(next.text)) {
+            for (let step = 1; step <= 12; step++) {
+              after(number, step * 32, () => {
+                digits.textContent = String(Math.round((showUsed ? 100 - next.remaining : next.remaining) * step / 12));
+              });
+            }
+          }
           const dot = get('te-dot'), original = dot.innerHTML;
           dot.textContent = '100 FULL';
-          setTimeout(() => { if (dot.textContent === '100 FULL') dot.innerHTML = original; }, 1000);
+          after(dot, 1000, () => { if (dot.textContent === '100 FULL') dot.innerHTML = original; });
         }
       }
       if (!tapeOffset) numbers.set(id, next);
@@ -459,8 +462,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
     if (!keyPress.has(button)) { pressKey(button); releaseKey(button); }
     if (button.dataset.act === 'tape-note') {
-      clearTimeout(noteTimer); note = button.dataset.tip ?? '';
-      noteTimer = setTimeout(() => { note = ''; refresh(); }, 6000);
+      noteTimer?.cancel(); note = button.dataset.tip ?? '';
+      noteTimer = after(screen, 6000, () => { note = ''; refresh(); });
       refresh();
     } else act(button.dataset.act);
   }, { signal: abort.signal });
@@ -547,15 +550,15 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   }
 
   function resetTape() {
-    clearTimeout(tapeTimer);
+    tapeTimer?.cancel();
     tapeOffset = 0; tapeHover = null;
   }
 
   function scrub(value: number) {
     tapeOffset = Math.min(tapeSpan(range), Math.max(0, value));
     tapeHover = tapeOffset / tapeSpan(range);
-    clearTimeout(tapeTimer);
-    tapeTimer = setTimeout(() => { resetTape(); refresh(); }, 4000);
+    tapeTimer?.cancel();
+    tapeTimer = after(screen, 4000, () => { resetTape(); refresh(); });
     refresh();
   }
 
@@ -609,11 +612,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     event.preventDefault();
   }, { passive: false, signal: abort.signal });
 
-  const keyPress = new WeakMap<HTMLButtonElement, { start: number; timer?: ReturnType<typeof setTimeout> }>();
+  const keyPress = new WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>();
   function pressKey(button: HTMLButtonElement) {
     if (!button.classList.contains('te-key') || button.disabled) return;
     const press = keyPress.get(button);
-    if (press?.timer) clearTimeout(press.timer);
+    press?.timer?.cancel();
     keyPress.set(button, { start: performance.now() });
     button.dataset.down = 'true';
   }
@@ -621,8 +624,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   function releaseKey(button: HTMLButtonElement) {
     const press = keyPress.get(button);
     if (!press || press.timer) return;
-    press.timer = setTimeout(() => { button.dataset.down = 'false'; keyPress.delete(button); },
-      Math.max(0, 80 - (performance.now() - press.start)));
+    press.timer = after(button, Math.max(0, 80 - (performance.now() - press.start)), () => {
+      button.dataset.down = 'false'; keyPress.delete(button);
+    });
   }
   root.addEventListener('pointerdown', event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('button.te-key');
@@ -663,11 +667,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       detected = tools; refresh();
     },
     clear() {
-      resetTape(); numbers.clear(); clearTimeout(noteTimer); note = '';
+      resetTape(); numbers.clear(); noteTimer?.cancel(); note = '';
       model = null; detected = []; page = 0; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
       refresh();
     },
-    dispose() { formMotion?.cancel(); resetTape(); clearTimeout(noteTimer); abort.abort(); root.replaceChildren(); model = null; detected = []; },
+    dispose() { formMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
   return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
 }

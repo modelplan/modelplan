@@ -39,7 +39,9 @@ test('both editions have reproducible bounded manifests; community excludes rese
       // b7-owner-11i: the flipbook moves the strip layer (::before) with translate and runs while the page is visible, not only while it is the key window.
       const flipBefore='\nhtml:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame::before{animation:cockpit-flame-flip var(--fp,.44s) steps(1,end) var(--fo,0s) infinite!important}';
       if(name==='cockpit.css'){assert.equal(css.split(cursor).length-1,1,'one scoped running-cursor animation');assert.equal(css.split(flicker).length-1,1,'one gated porthole flicker');assert.equal(css.split(breathe).length-1,1,'one gated working-light breathing');assert.equal(css.split(burn).length-1,1,'one gated landing-burn flutter');}
-      assert.doesNotMatch(css.replace(cursor,'').replace(flicker,'').replace(breathe,'').replace(burn,'').replace(flip,'').replace(flipBefore,''),/\binfinite\b/i,name);
+      const teBreathe='@media (prefers-reduced-motion:no-preference) {\n  #cockpit.te-deck[data-active=true][data-reduce-motion=false] .te-sub[data-running=true] .te-running-lamp { animation:te-breathe 2.8s ease-in-out infinite }\n}';
+      if(name==='cockpit.css')assert.equal(css.split(teBreathe).length-1,edition==='official'?1:0,'only the active TE working lamp breathes');
+      assert.doesNotMatch(css.replace(teBreathe,'').replace(cursor,'').replace(flicker,'').replace(breathe,'').replace(burn,'').replace(flip,'').replace(flipBefore,''),/\binfinite\b/i,name);
     }
     const html=readFileSync(root+'index.html','utf8');
     for(const rule of ["connect-src 'none'","frame-src 'none'","object-src 'none'","base-uri 'none'","form-action 'none'"])assert.ok(html.includes(rule));
