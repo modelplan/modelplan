@@ -147,3 +147,33 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(1);
   await expect(list).not.toContainText('没有未读提醒');
 });
+
+test('Alerts preserves the weekly and other columns when only the five-hour reading is missing', async ({ page }) => {
+  const data = reminderFixture();
+  const row = data.projection.rows[1];
+  const account = row.accounts[0];
+  const week = { ...data.projection.rows[0].accounts[0].windows[0], remainingPercent: 71 };
+  const month = { ...week, id: 'other', role: 'monthly', durationSeconds: 2592000,
+    remainingPercent: 64, label: { en: 'Month', zh: '月' } };
+  row.name.en = 'Claude Code Enterprise';
+  Object.assign(row, { state: 'fresh', expiresAt: null, consent: 'allowed' });
+  Object.assign(account, { valueState: 'current', observedAt: now.toISOString(), freshUntil: week.validUntil,
+    windows: [week, month] });
+  await openReminders(page, data);
+  const readings = page.getByRole('row').filter({ hasText: 'Claude Code Enterprise' }).locator('[data-role=quota-value]');
+  const headings = page.locator('.te-column-labels small');
+  const key = page.locator('[data-role=te-alert]');
+
+  for (const open of [false, true]) {
+    await expect(key).toHaveAttribute('aria-pressed', String(open));
+    await expect(readings).toHaveCount(2);
+    for (const [index, text] of ['71%', '64%'].entries()) {
+      const reading = readings.nth(index);
+      await expect(reading.locator('[data-role=reading-number]')).toHaveText(text);
+      const label = await headings.nth(index + 1).boundingBox();
+      const value = await reading.boundingBox();
+      expect(value.x).toBeCloseTo(label.x, 0);
+    }
+    if (!open) await key.press('Enter');
+  }
+});
