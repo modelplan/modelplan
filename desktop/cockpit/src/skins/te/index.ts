@@ -16,6 +16,7 @@ import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slo
 import { usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
 import { modelMap } from './models.js';
+import { reminderRows } from './reminders.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 const brandMarks: Readonly<Record<string, string>> = {
@@ -389,17 +390,13 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
       <span>${review("signInFound")} · ${review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') : '';
-    const newest = reminderMemory.peek();
-    const lowerHTML = alerts ? `<section data-role="te-reminder-list"><h2>${text('alerts')}
-      <small>${html(unreadLabel)}</small></h2>${reminders.length ?
-      `<ul class="te-reminders">${reminders.map(item =>
-        `<li data-level="${item.level}" data-newest="${item.stable === newest}">
-          <i aria-hidden="true">${item.level === 'blue' ? '◇' : item.level === 'grey' ? '?' : '!'}</i>
-          <span>${html(local(item.text).replace(/。$/, ''))}</span></li>`).join('')}</ul>` :
-      `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
+    const lowerHTML = alerts ? `<section data-role="te-reminder-list">${reminders.length ?
+      `<h2>${text('alerts')}${unreadCount ? ` <span class="te-unread-count">${html(unreadLabel)}</span>` : ''}
+        <small>${reminderWords.hide}</small></h2>${reminderRows(reminders, reminderMemory, appearance.locale, now)}` :
+      `<h2><span>${review("noReminders")}</span><small>${reminderWords.hide}</small></h2>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      pageView && !selected?.failed && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
+      pageView && (pageView !== where || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);
