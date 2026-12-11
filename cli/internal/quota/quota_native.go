@@ -505,13 +505,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			due = err == nil && !now.Before(auto)
 		}
 		runtimeBudget := x.Provider == "kiro" || x.Provider == "copilot" || x.Provider == "antigravity"
-		if runtimeBudget && (due || IsManualRefresh(ctx)) && !retry {
-			at, manual, err := runtimeRefreshDeadlines(p, x.Provider, previous[x.Provider])
+		if runtimeBudget && IsManualRefresh(ctx) && !retry {
+			_, at, err := runtimeRefreshDeadlines(p, x.Provider, previous[x.Provider])
 			if err != nil {
 				return err
-			}
-			if IsManualRefresh(ctx) {
-				at = manual
 			}
 			due = n.budgetDue(p.Cache, now) && !now.Before(at)
 		}

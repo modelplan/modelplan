@@ -109,7 +109,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 			return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 		}
 	}
-	at, reason := s.pacingDeadline(key, true)
+	at, reason := s.pacingDeadlineForPlan(key, true, plan)
 	if providerAt := plan.Deadline(true); providerAt.After(at) {
 		at = providerAt
 		if at.After(now) {

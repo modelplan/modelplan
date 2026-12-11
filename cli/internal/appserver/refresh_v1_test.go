@@ -4,6 +4,7 @@ package appserver
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -92,6 +93,7 @@ func TestD702V1AutomaticPlansAllSourcesFromOneView(t *testing.T) {
 		for _, scope := range scopes {
 			state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
 		}
+		state.Scopes[consent.ScopeCodexLocalHistory] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -99,19 +101,17 @@ func TestD702V1AutomaticPlansAllSourcesFromOneView(t *testing.T) {
 	base.view.Stamp = stampOfFence(consent.Capture().Fence())
 	base.view.Scopes = scopes
 	backend := &countedRefreshBackend{memoryBackend: base}
-	type dispatch struct {
-		scope string
-		views int32
-	}
-	runs := make(chan dispatch, len(scopes)+1)
+	var firstPlan sync.Map
+	runs := make(chan string, len(scopes)+1)
 	s := NewRefreshScheduler(context.Background(), RefreshConfig{
 		Backend: backend, Paths: paths,
-		Plan: func(_ quota.Paths, _ string, now time.Time) (quota.ScopeRefreshPlan, error) {
+		Plan: func(_ quota.Paths, scope string, now time.Time) (quota.ScopeRefreshPlan, error) {
+			firstPlan.LoadOrStore(scope, backend.reads.Load())
 			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now}, nil
 		},
 		Run: func(ctx context.Context, _ quota.Paths, scope string, _ time.Time) error {
 			select {
-			case runs <- dispatch{scope, backend.reads.Load()}:
+			case runs <- scope:
 			case <-ctx.Done():
 			}
 			return nil
@@ -121,16 +121,13 @@ func TestD702V1AutomaticPlansAllSourcesFromOneView(t *testing.T) {
 	s.StartAutomatic()
 	deadline := time.After(3 * time.Second)
 	seen := make(map[string]bool, len(scopes))
-	for i := range scopes {
+	for range scopes {
 		select {
-		case run := <-runs:
-			if i == len(scopes)-1 && run.views != 1 {
-				t.Fatalf("six dispatches used %d views", run.views)
+		case scope := <-runs:
+			if seen[scope] {
+				t.Fatalf("duplicate dispatch of %s", scope)
 			}
-			if seen[run.scope] {
-				t.Fatalf("duplicate dispatch of %s", run.scope)
-			}
-			seen[run.scope] = true
+			seen[scope] = true
 		case <-deadline:
 			t.Fatalf("only dispatched %v", seen)
 		}
@@ -138,6 +135,9 @@ func TestD702V1AutomaticPlansAllSourcesFromOneView(t *testing.T) {
 	for _, scope := range scopes {
 		if !seen[scope] {
 			t.Fatalf("missing dispatch of %s", scope)
+		}
+		if reads, ok := firstPlan.Load(scope); !ok || reads != int32(1) {
+			t.Fatalf("first plan for %s used %v views", scope, reads)
 		}
 	}
 }

@@ -256,7 +256,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 				s.resetPacing(stamp)
 				at := plan.Deadline(!automatic)
 				if unifiedReader(key) {
-					until, _ := s.pacingDeadline(key, !automatic)
+					until, _ := s.pacingDeadlineForPlan(key, !automatic, plan)
 					if until.After(at) {
 						at = until
 					}
@@ -350,7 +350,7 @@ func (s *RefreshScheduler) replanQueued(admission consent.Admission, ticket logi
 	}
 	at := plan.Deadline(!job.automatic)
 	if unifiedReader(key) {
-		until, _ := s.pacingDeadline(key, !job.automatic)
+		until, _ := s.pacingDeadlineForPlan(key, !job.automatic, plan)
 		if until.After(at) {
 			at = until
 		}
@@ -411,12 +411,21 @@ func (s *RefreshScheduler) work() {
 	var previous Stamp
 	first := true
 	var timer *time.Timer
+	var running <-chan struct{}
 	defer func() {
 		if timer != nil {
 			timer.Stop()
 		}
+		if running != nil {
+			<-running
+		}
 	}()
 	for s.ctx.Err() == nil {
+		select {
+		case <-running:
+			running = nil
+		default:
+		}
 		select {
 		case <-s.autoWake:
 			autoAt = time.Time{}
@@ -426,16 +435,23 @@ func (s *RefreshScheduler) work() {
 		s.mu.Lock()
 		var next refreshJob
 		found := false
-		for _, job := range s.scheduled {
-			if !found || earlierRefresh(job, next, now) {
-				next, found = job, true
+		if running == nil {
+			for _, job := range s.scheduled {
+				if !found || earlierRefresh(job, next, now) {
+					next, found = job, true
+				}
 			}
-		}
-		if found && !next.at.After(now) {
-			delete(s.scheduled, next.key)
-			s.mu.Unlock()
-			s.run(next)
-			continue
+			if found && !next.at.After(now) {
+				delete(s.scheduled, next.key)
+				s.mu.Unlock()
+				done := make(chan struct{})
+				running = done
+				go func(job refreshJob) {
+					defer close(done)
+					s.run(job)
+				}(next)
+				continue
+			}
 		}
 		automatic := s.autoStarted
 		s.mu.Unlock()
@@ -465,6 +481,8 @@ func (s *RefreshScheduler) work() {
 		case <-s.wake:
 		case <-s.autoWake:
 			autoAt = time.Time{}
+		case <-running:
+			running = nil
 		case <-elapsed:
 		}
 		if elapsed != nil {
@@ -504,6 +522,18 @@ func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time
 			if floor.Before(at) {
 				return floor, wire.MemberRefreshFloor
 			}
+		}
+	}
+	return at, reason
+}
+
+func (s *RefreshScheduler) pacingDeadlineForPlan(source string, manual bool, plan quota.ScopeRefreshPlan) (time.Time, wire.MemberRefreshReason) {
+	at, reason := s.pacingDeadline(source, manual)
+	if manual && s.autoReason[source] == wire.MemberRefreshFloor &&
+		plan.ManualAt != nil && plan.ManualAt.Before(plan.At) {
+		floor := s.autoLast[source].Add(30 * time.Second)
+		if floor.Before(at) {
+			at = floor
 		}
 	}
 	return at, reason
@@ -603,7 +633,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	manual := !job.automatic
 	at := plan.Deadline(manual)
 	if unifiedReader(job.key) {
-		until, _ := s.pacingDeadline(job.key, manual)
+		until, _ := s.pacingDeadlineForPlan(job.key, manual, plan)
 		if until.After(at) {
 			at = until
 		}
