@@ -300,10 +300,15 @@ test('TE-08: first-run All links to individual disclosures and never grants in b
   await expect(page.getByRole('heading', { name: /Codex/ })).toBeVisible();
   await expect(page.getByText('Quota windows', { exact: true })).toBeVisible();
   await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
-  await page.getByRole('button', { name: /Not now/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('row').getByRole('button', { name: 'Codex', exact: true })).toBeFocused();
   expect(await grants()).toEqual([]);
-  await page.getByRole('row').filter({ hasText: 'Claude Code' }).getByRole('button', { name: 'Claude Code', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: 'Claude Code' }).getByRole('button', { name: 'Claude Code', exact: true }).focus();
+  await page.keyboard.down('Enter');
   await expect(page.getByText('The tool’s status-line readings')).toBeVisible();
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await grants()).toEqual([]);
   await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
   expect(await grants()).toEqual([]);
   await page.getByRole('button', { name: /Allow and read/ }).press('Enter');

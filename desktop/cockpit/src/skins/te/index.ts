@@ -208,7 +208,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${review("allowRead")}</button>` :
       '';
     const later = `<button type="button" class="te-outline" data-act="all">${text('notNow')} Esc</button>`;
-    return `<h2>${html(tool.name)} · ${text('consentTitle')}</h2><dl class="te-consent">
+    return `<h2 data-role="consent-title" tabindex="-1">${html(tool.name)} · ${text('consentTitle')}</h2><dl class="te-consent">
       <dt>${review("reads")}</dt><dd>${[review("quotaWindows"), review("remainingAmounts"), review("resetTimes")].map(item =>
         `<div>${item}</div>`).join('')}</dd>
       <dt>${review("from")}</dt><dd>${sourceDescription(tool.id)}</dd>
@@ -354,14 +354,16 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       animateReadings();
     }
     if (lower.dataset.html !== lowerHTML) {
-      const focused = document.activeElement?.matches('[data-role=quota-tape]');
+      const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
       lower.innerHTML = lowerHTML;
       for (const marker of lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
         marker.style.left = marker.dataset.tapeLeft!;
         if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
       }
       lower.dataset.html = lowerHTML;
-      if (focused) lower.querySelector<HTMLElement>('[data-role=quota-tape]')?.focus({ preventScroll: true });
+      if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
+        lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
+      }
     }
     paintTapeCursor();
   }
@@ -423,8 +425,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     }
     const row = rows[position];
     if (!row) return;
+    if (row.consent) { act('consent-review:' + row.row.id); return; }
     scope = row.id;
-    if (!row.consent) actions.action('scopeSelect', scope);
+    actions.action('scopeSelect', scope);
     preview = null; more = false; alerts = false; modelID = ''; resetTape();
     refresh();
   }
@@ -443,6 +446,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   function act(action: string, button?: HTMLButtonElement) {
     if (!active) return;
     const selected = rows.find(row => row.id === scope);
+    const dismissed = action === 'all' ? consentTool() : undefined;
     if (/^[0-3]$/.test(action)) { select(Number(action)); return; }
     if (action === 'close') {
       moveForm(false);
@@ -483,6 +487,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       if (entry) { modelID = entry.model.id; more = false; preview = null; }
     }
     refresh();
+    if (action.startsWith('consent-review:')) {
+      lower.querySelector<HTMLElement>('[data-role=consent-title]')?.focus({ preventScroll: true });
+    } else if (dismissed) {
+      const link = '[data-act="consent-review:' + CSS.escape(dismissed.id) + '"]';
+      (top.querySelector<HTMLElement>(link) ?? get('te-all')).focus({ preventScroll: true });
+    }
   }
 
   root.addEventListener('click', event => {
@@ -503,6 +513,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       return;
     }
     const key = event.key.toLowerCase();
+    if (key === 'enter' && event.repeat) { event.preventDefault(); return; }
     const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3',
       t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
