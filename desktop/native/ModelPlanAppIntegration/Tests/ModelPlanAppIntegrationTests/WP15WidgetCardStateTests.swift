@@ -55,7 +55,8 @@ enum WP15Rows {
     }
     static let session = "session:18000:main:main", weekly = "weekly:604800:main:main"
 
-    static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true) throws -> WireRowsSnapshot {
+    static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
+                         sessionForecastKnown: Bool = true) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -102,7 +103,7 @@ enum WP15Rows {
                 account["resetCards"] = ["state": "complete", "count": 1, "earliestExpiresAt": card,
                                          "items": [["id": String(repeating: "a", count: 64), "expiresAt": card]], "truncated": false,
                                          "sources": [["source": "codex-account", "observedAt": stamp(observed)]]]
-                if !overage {
+                if !overage && sessionForecastKnown {
                     forecasts.append(["source": member.rawValue.lowercased(), "subscriptionRef": member.ref, "windowId": Self.session,
                                       "runsOutAt": stamp(base.addingTimeInterval(40 * 60)), "pace": "tight", "basis": "recent-rate",
                                       "observedAt": stamp(observed)])
@@ -193,12 +194,13 @@ actor WP15Engine: EngineClient {
     private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english,
-                        sessionResetKnown: Bool = true) async throws -> (EngineDockMenuApplication, WP15Engine?) {
+                        sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true) async throws -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         _ = try await settings.update { $0.language = language }
-        let rows = try WP15Rows.snapshot(members, base: base, sessionResetKnown: sessionResetKnown)
+        let rows = try WP15Rows.snapshot(members, base: base, sessionResetKnown: sessionResetKnown,
+                                         sessionForecastKnown: sessionForecastKnown)
         let wall = base
         var engine: WP15Engine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
@@ -277,7 +279,7 @@ actor WP15Engine: EngineClient {
             let order = content.rows.map(\.id)
             XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "reserve")), try XCTUnwrap(order.firstIndex(of: "te.availability")))
             let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
-            XCTAssertEqual(band.usableThrough, 40.0 / (7 * 24 * 60), accuracy: 0.0001)
+            XCTAssertEqual(try XCTUnwrap(band.usableThrough), 40.0 / (7 * 24 * 60), accuracy: 0.0001)
             XCTAssertEqual(try XCTUnwrap(band.restoresAt), 2.0 / (7 * 24), accuracy: 0.0001)
             XCTAssertEqual(content.rows.first { $0.id == "reserve" }?.detail,
                            en ? "exp in 30h" : "1天6时后到期")
@@ -295,6 +297,21 @@ actor WP15Engine: EngineClient {
         XCTAssertNil(session.resetsAt)
         XCTAssertEqual(session.runOutAt, base.addingTimeInterval(40 * 60))
         XCTAssertEqual(try card(app, .tight).rows.first?.value, "Estimated to run out in 40m")
+    }
+
+    func testTECardShowsCurrentQuotaAndResetWithoutInventingAForecast() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let (app, _) = try await launch([.tight], language: language, sessionForecastKnown: false)
+            let en = language == .english
+            let content = try card(app, .tight)
+            XCTAssertEqual(content.rows.first?.value, en ? "Quota available" : "当前额度可用")
+            let session = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
+            XCTAssertEqual(session.value, "9%")
+            XCTAssertEqual(session.detail, en ? "in 2h" : "2时后")
+            let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
+            XCTAssertNil(band.usableThrough)
+            XCTAssertEqual(try XCTUnwrap(band.restoresAt), 2.0 / (7 * 24), accuracy: 0.0001)
+        }
     }
 
     /// D678 keeps the retained value muted and gives its reading age under the conclusion.

@@ -124,7 +124,7 @@ import CryptoKit
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.levelIndicator)
-        setAccessibilityValue(NSNumber(value: availability.usableThrough * 100))
+        setAccessibilityValue(availability.usableThrough.map { NSNumber(value: $0 * 100) })
         setAccessibilityMinValue(0)
         setAccessibilityMaxValue(100)
     }
@@ -133,19 +133,21 @@ import CryptoKit
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let bar = bounds.insetBy(dx: 0.6, dy: 2)
         func x(_ position: Double) -> CGFloat { bar.minX + bar.width * CGFloat(position) }
-        let available = x(availability.usableThrough)
         let end = x(availability.restoresAt ?? 1)
         track.setFill()
         bar.fill()
-        ink.setFill()
-        CGRect(x: bar.minX, y: bar.minY, width: available - bar.minX, height: bar.height).fill()
-        if end - available >= 1 {
-            context.saveGState()
-            context.setStrokeColor(ink.withAlphaComponent(0.6).cgColor)
-            context.setLineWidth(0.75)
-            context.setLineDash(phase: 0, lengths: [1.5, 1.5])
-            context.stroke(CGRect(x: available, y: bar.minY + 0.5, width: end - available, height: bar.height - 1))
-            context.restoreGState()
+        if let usableThrough = availability.usableThrough {
+            let available = x(usableThrough)
+            ink.setFill()
+            CGRect(x: bar.minX, y: bar.minY, width: available - bar.minX, height: bar.height).fill()
+            if end - available >= 1 {
+                context.saveGState()
+                context.setStrokeColor(ink.withAlphaComponent(0.6).cgColor)
+                context.setLineWidth(0.75)
+                context.setLineDash(phase: 0, lengths: [1.5, 1.5])
+                context.stroke(CGRect(x: available, y: bar.minY + 0.5, width: end - available, height: bar.height - 1))
+                context.restoreGState()
+            }
         }
         for peak in availability.peaks {
             let left = x(peak.lowerBound), right = x(peak.upperBound)

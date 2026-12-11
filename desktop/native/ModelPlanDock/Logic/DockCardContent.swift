@@ -3,10 +3,11 @@ import Foundation
 
 /// Positions in the card's seven-day band. Beyond a known reset the current window makes no forecast.
 public struct DockCardAvailability: Equatable, Sendable {
-    public let usableThrough: Double
+    /// `nil` when the current reading has no forecast for how long it will last.
+    public let usableThrough: Double?
     public let restoresAt: Double?
     public let peaks: [Range<Double>]
-    public init(usableThrough: Double, restoresAt: Double?, peaks: [Range<Double>]) {
+    public init(usableThrough: Double?, restoresAt: Double?, peaks: [Range<Double>]) {
         self.usableThrough = usableThrough
         self.restoresAt = restoresAt
         self.peaks = peaks
@@ -88,7 +89,7 @@ public struct DockCardContent:Equatable,Sendable {
             if let time = row.timeLeftFraction, !(0...1).contains(time) { throw DockLogicError.invalidCatalogue }
             if let band = row.availability {
                 let end = band.restoresAt ?? 1
-                guard (0...1).contains(end), (0...end).contains(band.usableThrough),
+                guard (0...1).contains(end), band.usableThrough.map({ (0...end).contains($0) }) ?? true,
                       band.peaks.allSatisfy({ $0.lowerBound >= 0 && $0.upperBound <= 1 }) else {
                     throw DockLogicError.invalidCatalogue
                 }

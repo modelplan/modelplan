@@ -2839,11 +2839,7 @@ struct DockHelpInteraction: Equatable {
             conclusion = english ? "Estimated to run out in \(duration)" : "预计\(duration)后用完"
             reason = english ? "Estimate at the recent pace" : "按近期速度估算"
         } else if reading.remainingPercent != nil {
-            if reset != nil {
-                conclusion = english ? "Lasts to the reset" : "照现在的速度撑得到恢复"
-            } else {
-                conclusion = english ? "Quota available" : "当前额度可用"
-            }
+            conclusion = english ? "Quota available" : "当前额度可用"
             reason = window.map {
                 let label: String
                 switch $0.period {
@@ -2873,7 +2869,14 @@ struct DockHelpInteraction: Equatable {
             let horizon: TimeInterval = 7 * 86_400
             func position(_ date: Date) -> Double { max(0, min(1, date.timeIntervalSince(at) / horizon)) }
             let end = position(reset)
-            let available = overage ? end : remaining > 0 ? position(runOut ?? reset) : 0
+            let available: Double?
+            if overage {
+                available = end
+            } else if remaining == 0 {
+                available = 0
+            } else {
+                available = runOut.map(position)
+            }
             let peaks = row.peaks.compactMap { peak -> Range<Double>? in
                 guard !peak.tentative, let until = peak.to else { return nil }
                 let start = position(peak.from), end = position(until)
