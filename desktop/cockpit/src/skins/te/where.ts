@@ -6,6 +6,7 @@ import { teDuration, teRangeNames, teWhereWords } from '../../strings/te.js';
 import { effortMark } from './dot.js';
 import { STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
+import { sameLocalDay } from './usage.js';
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const tokenHTML = (total: number) => formatTokens.formatToParts(total).map(part =>
@@ -14,10 +15,12 @@ const largest = (a: { tokens: number }, b: { tokens: number }) => b.tokens - a.t
 const windowKey = { today: 'today', '7d': 'recent7d', '30d': 'recent30d' } as const;
 
 export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], selected: QuotaRow | undefined, range: CockpitRange,
-  appearance: Appearance, now: number, brand: (row: QuotaRow) => string) {
+  appearance: Appearance, now: number, deliveredAt: number, brand: (row: QuotaRow) => string) {
   const words = teWhereWords[appearance.locale];
   const history = data?.history;
-  const usage = history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ? history.usage[windowKey[range]] : null;
+  const currentDay = range !== 'today' || sameLocalDay(new Date(now), new Date(deliveredAt));
+  const usage = currentDay && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
+    history.usage[windowKey[range]] : null;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
   const members = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
     .map(row => [row.id, row]));

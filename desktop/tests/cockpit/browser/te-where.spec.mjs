@@ -135,3 +135,36 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   await expect(projects.locator('h2')).toContainText('Today · 1 session');
   await expect(projects.locator('li small')).toHaveText('1 session');
 });
+
+test('MP1707-2: the Where midnight tick clears both Today lists until the next delivery', async ({ page }) => {
+  const beforeMidnight = new Date('2026-11-04T23:59:00Z');
+  const midnight = new Date('2026-11-05T00:00:00Z');
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(beforeMidnight);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data: usageData() })).toBe(true);
+  await page.getByRole('button', { name: 'Where' }).press('Enter');
+  const sessions = page.locator('[data-role=te-where-sessions]');
+  const projects = page.locator('[data-role=te-where-projects]');
+  await expect(sessions).toContainText('Codex work');
+  await expect(projects).toContainText('Shared workshop');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
+
+  expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
+  await expect(sessions).toContainText('No sessions recorded');
+  await expect(projects).toContainText('No projects recorded');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
+
+  const fresh = usageData();
+  fresh.history.usage.today.sessions[1].title = 'New day work';
+  fresh.history.usage.today.projects[0].label = 'New day project';
+  await page.clock.setFixedTime(midnight);
+  expect(await receive('display', { data: fresh })).toBe(true);
+  await expect(sessions).toContainText('New day work');
+  await expect(projects).toContainText('New day project');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
+});
