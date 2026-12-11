@@ -59,7 +59,8 @@ type Window struct {
 	Origin string `json:"-"`
 	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
 	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
-	savedLogin bool
+	savedLogin         bool
+	scopedCodexRuntime bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -725,6 +726,8 @@ func (w Window) Provenance() string {
 	switch {
 	case w.savedLogin:
 		return ProvenanceSavedLogin
+	case w.scopedCodexRuntime:
+		return ProvenanceCodexRuntime
 	case w.Origin == "runtime" || w.Origin == "local_history":
 		return w.Origin
 	}
@@ -732,8 +735,9 @@ func (w Window) Provenance() string {
 }
 
 const (
-	ProvenanceSavedLogin = "saved_login"
-	ProvenanceOther      = "other"
+	ProvenanceSavedLogin   = "saved_login"
+	ProvenanceCodexRuntime = "codex_runtime"
+	ProvenanceOther        = "other"
 	// ProvenanceUnknown marks a cycle that was begun before the ledgers tracked provenance.
 	ProvenanceUnknown = "unknown"
 )
