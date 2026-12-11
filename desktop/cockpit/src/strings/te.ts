@@ -298,3 +298,8 @@ export const teModelWords = {
     current: "当前 ", switchView: "再按「模型」切换视图",
   },
 } as const;
+
+export const teReminderWords = {
+  en: { unread: "{n} unread", none: "No unread reminders", close: "Press again to mark as read" },
+  "zh-CN": { unread: "{n} 条未读", none: "没有未读提醒", close: "再按一次标为已读" },
+} as const;

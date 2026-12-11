@@ -5,10 +5,13 @@ import type { DetectedTool } from '../../first-run-detection.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } from '../../range.js';
 import { cardFacts } from '../../calendar-data.js';
+import { createCautionMemory } from '../../caution-ack.js';
+import { cautionItems, readWindows } from '../../caution.js';
+import type { RedBelow } from '../../threshold.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
-import { teCopy, teDuration, teModelWords, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
+import { teCopy, teDuration, teModelWords, tePageNames, teRangeNames, teReminderWords, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 import { usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
@@ -37,6 +40,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const abort = new AbortController();
   let appearance: Appearance;
   let showUsed = false;
+  let redBelow: RedBelow = 15, yellowBelow: number | undefined;
+  const reminderMemory = createCautionMemory(actions.acknowledge);
   let range: CockpitRange = INITIAL_RANGE;
   let model: DeckModel | null = null;
   let detected: readonly DetectedTool[] = [];
@@ -300,8 +305,15 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const pageKey = get<HTMLButtonElement>('te-next');
     pageKey.disabled = maxPage === 0;
     pageKey.innerHTML = icon(5) + text('next');
-    get('te-alert').innerHTML = icon(6) + text('alerts');
-    get('te-alert').setAttribute('aria-pressed', String(alerts));
+    const reminders = model ? cautionItems(model.data, now, redBelow, yellowBelow).filter(item => item.topic !== 'advice') : [];
+    reminderMemory.update(reminders, model ? readWindows(model.data, now) : new Map(), false);
+    const unreadCount = reminderMemory.unread(), reminderKey = get('te-alert');
+    const reminderWords = teReminderWords[appearance.locale];
+    const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
+    reminderKey.innerHTML = icon(6) + text('alerts') + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+    reminderKey.dataset.unread = String(unreadCount);
+    reminderKey.setAttribute('aria-pressed', String(alerts));
+    reminderKey.title = alerts ? reminderWords.close : unreadLabel;
     buttons('te-range-key').forEach((button, index) => {
       const value = COCKPIT_RANGES[index];
       button.textContent = teRangeNames[appearance.locale][value];
@@ -377,10 +389,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
       <span>${review("signInFound")} · ${review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') : '';
-    const reminders = modalReminders(now);
-    const lowerHTML = alerts ? `<h2>${text('alerts')}</h2>${reminders.length ?
-      `<ul class="te-reminders">${reminders.map(entry => `<li>${html(entry)}</li>`).join('')}</ul>` :
-      `<p class="te-muted">${review("noReminders")}</p>`}` :
+    const newest = reminderMemory.peek();
+    const lowerHTML = alerts ? `<section data-role="te-reminder-list"><h2>${text('alerts')}
+      <small>${html(unreadLabel)}</small></h2>${reminders.length ?
+      `<ul class="te-reminders">${reminders.map(item =>
+        `<li data-level="${item.level}" data-newest="${item.stable === newest}">
+          <i aria-hidden="true">${item.level === 'blue' ? '◇' : item.level === 'grey' ? '?' : '!'}</i>
+          <span>${html(local(item.text).replace(/。$/, ''))}</span></li>`).join('')}</ul>` :
+      `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
       pageView && !selected?.failed && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
@@ -415,17 +431,6 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
     }
     paintTapeCursor();
-  }
-
-  function modalReminders(now: number): string[] {
-    const available = availableRows(now), alerts = model?.data.details?.alerts ?? [];
-    return rows.flatMap(row => {
-      const name = local(row.row.name);
-      if (row.failed || row.stale || row.consent) return [name + ' · ' + (row.consent ? text('waiting') : observe(row, now))];
-      return row.windows.flatMap(window => window.runOut ? [warning(row, window, now, available)] :
-        window.remaining !== null && !window.full && alerts.some(alert => alert.subscriptionRef === row.account?.subscriptionRef &&
-          alert.source === row.row.id && alert.windowId === window.wire.id) ? [name + ' · ' + local(window.wire.label) + ' ' + window.remaining + '%'] : []);
-    });
   }
 
   function after(owner: Element, duration: number, callback: () => void) {
@@ -520,7 +525,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       wireframe = screenPage === 3 && action === 'page3' ? !wireframe : false;
       screenPage = Number(action.slice(-1));
       resetTape(); preview = null; more = false; alerts = false;
-    } else if (action === 'alerts') { alerts = !alerts; preview = null; more = false; }
+    } else if (action === 'alerts') {
+      if (alerts) reminderMemory.acknowledge();
+      alerts = !alerts; preview = null; more = false;
+    }
     else if (action === 'dial') preview = null;
     else if (action === 'subscriptions') actions.action('openSettingsSubscriptions');
     else if (action.startsWith('consent-review:')) {
@@ -761,14 +769,16 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     window.addEventListener(type, () => root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(releaseKey), { signal: abort.signal });
   }
 
-  const configure: CockpitView['configure'] = (value, _threshold, used, _models, order = [], hidden = []) => {
-    appearance = value; showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); refresh();
+  const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
+    appearance = value; redBelow = threshold; yellowBelow = caution; showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); refresh();
   };
   const view: Omit<CockpitView, 'render'> = {
     configure,
-    updateAppearance(value, now, threshold, used, all, order, hidden) {
+    restoreAcked(ids) { reminderMemory.restore(ids); },
+    forgetAcked() { reminderMemory.forget(); },
+    updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
       if (model) model = { ...model, now };
-      configure(value, threshold, used, all, order, hidden);
+      configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
       range = value.range ?? INITIAL_RANGE;
