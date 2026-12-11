@@ -93,7 +93,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
 .te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:42px; pointer-events:none }
-.te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:86px repeat(3, minmax(0,1fr)); gap:3px; align-items:center }
+.te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:100px repeat(3, minmax(0,1fr)); gap:8px; align-items:center }
 .te-deck .te-column-labels small { font:inherit }
 .te-deck .te-top:has([data-role=page-index]) .te-column-labels { right:31px }
 .te-deck .te-reading { min-height:48px; position:relative }
@@ -105,9 +105,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-window-label small { display:block; margin-top:3px }
 .te-deck .te-reading strong, .te-deck .te-value, .te-deck .te-reading small { min-width:0 }
 .te-deck .te-reading strong { display:flex; align-items:flex-start; gap:6px; font-size:14px; line-height:1.12 }
-.te-deck .te-reading strong > span:last-child { min-width:0; overflow-wrap:anywhere }
+.te-deck .te-reading strong > span:last-child { min-width:0 }
 .te-deck .te-reading strong .te-vendor { margin-left:-18px }
-.te-deck .te-reading strong small { display:block; margin-top:5px; font:500 11px/1.18 'DM Sans',system-ui,sans-serif; white-space:nowrap }
+.te-deck .te-reading-name, .te-deck .te-reading strong small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-reading strong small { margin-top:5px; font:500 11px/1.18 'DM Sans',system-ui,sans-serif }
 .te-deck .te-reading > span:not(.te-value):not(.te-missing) { grid-column:2 / -1 }
 .te-deck .te-reading small, .te-deck .te-reading sup { color:var(--te-muted) }
 .te-deck .te-value { display:grid; gap:2px; padding:2px 0 }
@@ -227,11 +228,13 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-dot svg { display:block; width:100%; height:100%; fill:var(--te-ink); font-weight:700 }
 .te-deck .te-dot .bg { fill:var(--te-glass) }
 .te-deck .te-dot .name { font-weight:500 }
+.te-deck .te-dot .note { fill:var(--te-muted) }
 .te-deck .te-dot .off { fill:#1e1e1d }
 .te-deck .te-dot .slot { fill:none; stroke:#5a5a57; stroke-width:.8 }
 .te-deck .te-dot .cur { fill:var(--te-accent) }
 .te-deck .te-dot .preview .bg { fill:#ecece8 }
 .te-deck .te-dot .preview .on, .te-deck .te-dot .preview .name { fill:#111 }
+.te-deck .te-dot .preview .note { fill:#5a5a57 }
 .te-deck .te-dot .preview .off { fill:#cfcfca }
 .te-deck .te-dot .preview .slot { stroke:#b9b9b4 }
 .te-deck .te-dot .preview circle.star { fill:#111 }
