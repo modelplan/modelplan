@@ -1114,8 +1114,7 @@ func zaiTransientFailure(code string) bool {
 // readingSurvivesFailure (D506, after Pulse UsageCache): one retention rule for every legacy reader. A
 // failed read keeps the last good reading, marked stale, unless its code is a definite state that says the
 // account is gone or may no longer be read: signed out, consent or privacy withdrawn, the key, plan or
-// runtime gone, or a sign-in kind the reader does not support (Copilot reports that one as schema_changed,
-// and a signed-out Copilot as unsupported_login). A rejected or expired credential (D507) keeps the reading,
+// runtime gone, or a sign-in kind the reader does not support. A rejected or expired credential (D507) keeps the reading,
 // stale, with the re-auth reason: the account is unresolved, not gone. An account switch is caught
 // separately (the key's subscription reference or the login generation differs) and never borrows the
 // reading. Windows whose reset has passed still drop.
