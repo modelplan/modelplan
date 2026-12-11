@@ -514,18 +514,19 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	e := out.Entry
 	if round != nil {
-		var before, after []Window
-		if previous.Account != nil {
-			before = previous.Account.Windows
-		}
+		var windows int
 		if e.Account != nil {
-			after = e.Account.Windows
+			windows = len(e.Account.Windows)
 		}
-		round.Result(e.ErrorCode, e.Status == "ok" && len(after) == 0, len(after))
-		if e.Status != "ok" && !out.Invalidate {
-			after = before
+		code := ""
+		if e.Status != "ok" {
+			code = e.ErrorCode
+			if code == "" {
+				code = readerAttemptCode(e)
+			}
+			code = ReaderErrorCode(code)
 		}
-		blackboxCache(round, e.Status == "ok", before, after, now)
+		round.Result(code, e.Status == "ok" && windows == 0, windows)
 	}
 	if e.Status == "ok" && e.Account != nil {
 		e.Admission = admitted
@@ -629,9 +630,53 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		err = publish()
 	}
 	if err == nil && round != nil {
-		round.Card(nativeProjectedCard(p, provider, now))
+		managedBlackboxCache(round, previous, e, now)
+		round.Card(managedProjectedCard(p, provider, now))
 	}
 	return err
+}
+
+// managedBlackboxCache describes the committed entry, including amount-only facts.
+func managedBlackboxCache(round *blackbox.Round, previous, published readerEntry, now time.Time) {
+	if published.Account != nil {
+		account := *published.Account
+		pruneReaderWindows(&account, now)
+		if len(account.Windows) > 0 {
+			if published.Status == "ok" {
+				round.Cache("replaced", "fresh_read")
+			} else {
+				round.Cache("kept_last_good", "failure_kept")
+			}
+			return
+		}
+	}
+	if published.LoginChanged || published.GenerationChanged {
+		round.Cache("dropped", "key_changed")
+	} else if previous.Account != nil && len(previous.Account.Windows) > 0 {
+		round.Cache("cleared", "reset")
+	} else {
+		round.Cache("none", "no_previous")
+	}
+}
+
+// managedProjectedCard uses the same consent-checked saved-login projection as
+// the reader report. Local statusline readings belong to their own scope.
+func managedProjectedCard(p Paths, provider string, now time.Time) (string, int) {
+	var r Report
+	applyManaged(&r, p, provider, now)
+	for _, a := range r.Accounts {
+		if len(a.Windows) == 0 {
+			continue
+		}
+		if a.retained || now.Sub(a.ObservedAt) > staleAfter {
+			return "stale", len(a.Windows)
+		}
+		return "fresh", len(a.Windows)
+	}
+	if len(r.Accounts) > 0 {
+		return "no_usage_windows", 0
+	}
+	return "unreadable", 0
 }
 
 // readerAttemptCode is a bounded input code, not the rows classifier. Preserve

@@ -41,7 +41,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 )
 
@@ -327,8 +326,6 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 		}
 		return fail(code)
 	}
-	blackbox.From(ctx).Route("cli")
-	blackboxAnswer(ctx, "antigravity.quota", 0, "application/json", out)
 	e, turn := parseAntigravityAgy(out, now)
 	if turn {
 		antigravityAgyMu.Lock()

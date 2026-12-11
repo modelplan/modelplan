@@ -15,8 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Kiro: its own CLI answers over the Agent Client Protocol. A short-lived `kiro-cli acp` is
@@ -27,18 +25,6 @@ import (
 // 8410d08), which validated the route with Kiro CLI 2.22.1.
 
 var kiroReader = &nativeReader{Regions: []string{"local"}, Fetch: fetchKiro}
-
-type kiroAdapter struct{}
-
-func init() { registerReaderAdapter(kiroAdapter{}) }
-
-func (kiroAdapter) Detect(context.Context) adapterTarget { return adapterTarget{runtime: kiroBin()} }
-func (kiroAdapter) ConsentScope() string                 { return consent.ScopeKiroRuntimeUsage }
-func (kiroAdapter) DiagnosticRoute() string              { return "acp" }
-func (kiroAdapter) Read() *nativeReader                  { return kiroReader }
-func (kiroAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
-	return parseKiro(raw, now)
-}
 
 const kiroTimeout = 20 * time.Second
 
@@ -59,8 +45,7 @@ var kiroBin = func() string {
 
 func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	adapter := kiroAdapter{}
-	bin := adapter.Detect(ctx).runtime
+	bin := kiroBin()
 	if bin == "" {
 		e.Error = kiroInstall
 		e.ErrorCode = "runtime_missing"
@@ -79,8 +64,7 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 		}
 		return e
 	}
-	blackboxAnswer(ctx, "kiro.usage", 0, "application/json", raw)
-	return adapter.ParseWindows(raw, now)
+	return parseKiro(raw, now)
 }
 
 // kiroArgs are the options asked for first; kiroBareArgs is the one retry. A newer kiro-cli may drop or

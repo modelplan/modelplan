@@ -38,15 +38,15 @@ const (
 )
 
 var (
-	providers = set("zai", "codex", "claude", "antigravity", "kiro", "copilot")
-	routes    = set("saved-login", "pasted-key", "provider-file", "detected-key", "oauth", "app-server", "loopback", "cli", "acp", "stdio", "none")
+	providers = set("zai", "codex", "claude")
+	routes    = set("saved-login", "pasted-key", "provider-file", "detected-key", "oauth", "app-server", "none")
 	triggers  = set(TriggerAuto, TriggerManual, TriggerDesktop)
 	skips     = set("not_due", "busy", "consent", "too_soon", "route_moved", "key_changed", "off", "reader_gate")
 	caches    = set("replaced", "kept_last_good", "cleared", "unchanged", "dropped", "none")
 	whys      = set("definite_failure", "key_changed", "no_previous", "failure_kept", "fresh_read", "reset")
 	cards     = set("fresh", "stale", "no_usage_windows", "unreadable", "none")
 	anomalies = set("empty", "parse", "window_change", "baseline")
-	labels    = set("zai.quota_limit", "codex.usage", "codex.reset_credits", "codex.rpc_rate_limits", "claude.usage", "antigravity.quota", "kiro.usage", "copilot.quota")
+	labels    = set("zai.quota_limit", "codex.usage", "codex.reset_credits", "codex.rpc_rate_limits", "claude.usage")
 )
 
 func set(words ...string) map[string]bool {
@@ -301,20 +301,10 @@ func (r *Round) Result(code string, empty bool, windows int) {
 		return
 	}
 	r.mu.Lock()
-	r.rec.Code, r.rec.Empty = code, empty || r.rec.Empty
+	r.rec.Code, r.rec.Empty = code, empty
 	w := windows
 	r.rec.Windows = &w
 	r.mu.Unlock()
-}
-
-// MarkEmpty records a structurally valid windowless answer before fallback or cache reconciliation.
-func (r *Round) MarkEmpty() {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.rec.Empty = true
 }
 
 // Cache records what happened to the last good reading and why.

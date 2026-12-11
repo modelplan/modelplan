@@ -1,1 +1,1 @@
-Route Claude Code, Copilot, Antigravity and Kiro quota reads through a shared adapter contract and extend local reader diagnostics to these tools.
+Introduce the shared quota adapter contract with Claude Code and extend local reader diagnostics to its saved-login route.

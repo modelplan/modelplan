@@ -22,8 +22,6 @@ type readerAdapter interface {
 
 type adapterTarget struct {
 	profiles []ReaderProfile
-	runtime  string
-	servers  []AntigravityServer
 }
 
 var readerAdapters = map[string]readerAdapter{}

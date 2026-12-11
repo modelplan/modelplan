@@ -53,40 +53,38 @@ func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
 }
 
 func TestD730_AdapterBlackboxRecordsThePublishedCard(t *testing.T) {
-	for _, tc := range []struct {
-		tool, route, scope string
-		setup              func(*testing.T) lcDriver
-	}{
-		{"claude", "saved-login", consent.ScopeClaudeAccountUsageSavedLogin, lcManaged("claude")},
-		{"copilot", "stdio", consent.ScopeCopilotRuntimeUsage, lcCopilot},
-		{"antigravity", "loopback", consent.ScopeAntigravityRuntimeUsage, lcAntigravityFlags("")},
-		{"kiro", "acp", consent.ScopeKiroRuntimeUsage, lcKiro},
-	} {
-		t.Run(tc.tool, func(t *testing.T) {
-			d := tc.setup(t)
-			cache := t.TempDir()
-			if err := blackbox.Enable(cache); err != nil {
-				t.Fatal(err)
-			}
-			if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), tc.scope, d.at); err != nil {
-				t.Fatal(err)
-			}
-			record := lastRecord(t, cache)
-			card := lcObserveAt(lcPaths(cache), tc.tool, d.source, d.at)
-			if card.account == nil || record.Route != tc.route || record.Card != "fresh" || record.CardWindows != len(card.account.Windows) {
-				t.Fatalf("round does not describe the card: %+v", record)
-			}
-			if len(record.Responses) == 0 || record.Responses[len(record.Responses)-1].Shape == nil {
-				t.Fatalf("round has no scrubbed response shape: %+v", record)
-			}
-			productionConsent(t, tc.tool, false)
-			if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), tc.scope, d.at.Add(time.Hour)); err == nil {
-				t.Fatal("revoked route admitted a read")
-			}
-			if got := lcObserveAt(lcPaths(cache), tc.tool, d.source, d.at.Add(time.Hour)); got.account != nil {
-				t.Fatalf("the revoked account is still displayed: %+v", got.account)
-			}
-			assertRingClean(t, cache, "synthetic-access-token")
-		})
+	const tool = "claude"
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	d := lcManaged(tool)(t)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
 	}
+	verify := func(at time.Time, state, decision, code string) blackbox.Record {
+		t.Helper()
+		if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), scope, at); err != nil {
+			t.Fatal(err)
+		}
+		record := lastRecord(t, cache)
+		card := lcObserveAt(lcPaths(cache), tool, d.source, at)
+		if card.account == nil || record.Route != "saved-login" || record.Card != state || record.CardWindows != len(card.account.Windows) ||
+			record.Cache != decision || record.Code != code {
+			t.Fatalf("round does not describe the card: %+v", record)
+		}
+		return record
+	}
+	record := verify(d.at, "fresh", "replaced", "")
+	if len(record.Responses) == 0 || record.Responses[len(record.Responses)-1].Shape == nil {
+		t.Fatalf("round has no scrubbed response shape: %+v", record)
+	}
+	d.fault(lcHTTP401)
+	verify(d.at.Add(5*time.Minute), "stale", "kept_last_good", "http_401")
+	productionConsent(t, tool, false)
+	if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), scope, d.at.Add(time.Hour)); err == nil {
+		t.Fatal("revoked route admitted a read")
+	}
+	if got := lcObserveAt(lcPaths(cache), tool, d.source, d.at.Add(time.Hour)); got.account != nil {
+		t.Fatalf("the revoked account is still displayed: %+v", got.account)
+	}
+	assertRingClean(t, cache, "synthetic-access-token")
 }
