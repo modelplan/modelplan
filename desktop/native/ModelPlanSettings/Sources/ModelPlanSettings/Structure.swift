@@ -33,12 +33,14 @@ public struct SettingsStructure: Equatable, Sendable {
     public let panes: [SettingsPaneDefinition]
     public init(panes: [SettingsPaneDefinition]) throws {
         let keys = panes.flatMap { $0.groups.flatMap(\.keys) }
+        // D709 retains the legacy preference on disk without requiring a settings control.
+        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin])
         guard !panes.isEmpty, panes.count <= 32, Set(panes.map(\.id)).count == panes.count,
               panes.allSatisfy({ pane in
                   validSettingsIdentifier(pane.id) && !pane.title.english.isEmpty && !pane.title.chinese.isEmpty &&
                   Set(pane.groups.map(\.id)).count == pane.groups.count &&
                   pane.groups.allSatisfy { validSettingsIdentifier($0.id) && !$0.keys.isEmpty }
-              }), keys.count == Set(keys).count, Set(keys) == Set(SettingKey.allCases) else { throw SettingsError.invalidCatalogue }
+              }), keys.count == Set(keys).count, requiredKeys.isSubset(of: Set(keys)) else { throw SettingsError.invalidCatalogue }
         self.panes = panes
     }
     private init(provisional panes: [SettingsPaneDefinition]) { self.panes = panes }
@@ -59,7 +61,7 @@ public struct SettingsStructure: Equatable, Sendable {
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.
     /// Current content only, not a final page/visual freeze. Regrouping changes this input table alone.
     public static let provisional = SettingsStructure(provisional: [
-        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "main", keys: [.skin,.theme,.size,.motion,.transparency])]),
+        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "main", keys: [.theme,.size,.motion,.transparency])]),
         .init(id: "rings", title: .init("Rings and numbers", "圈和数字"), groups: [.init(id: "main", keys: [.percentageMode,.showPercentages,.percentagePin,.redBelow,.yellowBelow,.sliverAlert,.showAllModels])]),
         .init(id: "position", title: .init("Position and behavior", "位置和行为"), groups: [.init(id: "main", keys: [.showDock,.autoHide,.reveal,.magnification,.fullscreen,.captureHiding,.activeDisplay,.dockDisplay,.dockEdge,.dockPosition,.order])]),
         .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "main", keys: [.login,.automaticUpdates,.menuDisplay,.openShortcut,.dockShortcut,.language,.cockpitSize,.opening,.countdown,.resetHints,.loginSystemSettings])]),

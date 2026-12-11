@@ -200,6 +200,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var occlusionReported = false
   private var layout: CockpitShellLayout?
   private var scope = "all"
+  private var scopeRevision: Int?
   /// CKP-SHELL-50: the app's range; not private data, so a privacy clear keeps it.
   private var range: CockpitRange = .initial
   private var outsideMonitor: Any?, localMonitor: Any?, switchMonitor: Any?
@@ -262,6 +263,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var porthole: PortholeLiveHost?
   private let portholeProxy = PortholeMessageProxy()
   private var observers: [NSObjectProtocol] = []
+  private var systemAppearanceObservation: NSKeyValueObservation?
   private var freshnessObservers: [(NotificationCenter, NSObjectProtocol)] = []
   /// Spec item 2: the app's one wake/unlock/clock/display source; nil keeps this page's own observers.
   private let systemSignals: CockpitSystemSignalSource?
@@ -735,8 +737,18 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var configureVerification: ((WKWebViewConfiguration) -> Void)?
   #endif
   public var queryTicket: CockpitQueryTicket? { bridge.queryTicket }
+  private var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
+  private func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
+    guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
+    switch value.skin {
+    case .teSilver: return .day
+    case .teBlack: return .night
+    default: return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .day
+    }
+  }
   var pageURL: URL {
-    URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)")!
+    let skin = usesTE ? "&skin=te" : ""
+    return URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)\(skin)")!
   }
 
   public init(
@@ -941,14 +953,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     proxy.owner = self
     config.userContentController.add(proxy, name: "cockpit")
     // D644: the porthole's own channel carries only public scene data (porthole-live.ts); it never reaches the bridge.
-    let bundle = self.bundle
-    let portholeHost = PortholeLiveHost(
-      fleet: { try? bundle.resource(path: "runtime/porthole-3d/porthole-fleet.bin") },
-      atlas: { try? bundle.resource(path: "assets/art/rockets/\($0.atlas)-256.webp") },
-      backplate: { try? bundle.resource(path: $0) })
-    porthole?.discard(); porthole = portholeHost
-    portholeProxy.owner = self
-    config.userContentController.add(portholeProxy, name: "porthole")
+    if !usesTE {
+      let bundle = self.bundle
+      let portholeHost = PortholeLiveHost(
+        fleet: { try? bundle.resource(path: "runtime/porthole-3d/porthole-fleet.bin") },
+        atlas: { try? bundle.resource(path: "assets/art/rockets/\($0.atlas)-256.webp") },
+        backplate: { try? bundle.resource(path: $0) })
+      porthole?.discard(); porthole = portholeHost
+      portholeProxy.owner = self
+      config.userContentController.add(portholeProxy, name: "porthole")
+    }
     #if MODELPLAN_TEST_ONLY_SPI
       configureVerification?(config)
     #endif
@@ -994,7 +1008,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
     root.addSubview(drag); dragRegion = drag
-    portholeHost.attach(web: view, root: root)
+    porthole?.attach(web: view, root: root)
     panel.contentView = root
     self.window = panel
     web = view
@@ -1040,6 +1054,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     observers.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.menuTracking(began: false) }
     })
+    if usesTE {
+      systemAppearanceObservation = NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+        Task { @MainActor in
+          guard let self, self.appearance.skin == .teSystem, self.displayTheme(self.appearance) != self.appearance.theme else { return }
+          self.updateAppearance(self.appearance)
+        }
+      }
+    }
     if let systemSignals {
       cancelSystemSignals = systemSignals { [weak self] signal in self?.systemSignal(signal) }
       applyLayout()
@@ -1865,6 +1887,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard key != scope, CockpitMemberScopes.isValidKey(key) else { return }
     scope=key; publishAppearance()
   }
+  public func selectScopeFromApp(_ key: String) {
+    guard usesTE else { updateScope(key); return }
+    guard CockpitMemberScopes.isValidKey(key) else { return }
+    scope = key
+    scopeRevision = (scopeRevision ?? 0) + 1
+    publishAppearance()
+  }
   /// CKP-SHELL-50: before the load this only sets what the load's shell carries, so the first render has it.
   public func updateRange(_ value: CockpitRange) {
     guard value != range else { return }
@@ -1873,7 +1902,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public func updateAppearance(_ value: CockpitAppearance) {
     let resized = value.size != appearance.size
     if value.hiddenMembers.contains(scope) { scope = "all" }
-    appearance = CockpitAppearance(theme: CockpitDayPolicy.resolve(value.theme), locale: value.locale, profile: appearance.profile,
+    appearance = CockpitAppearance(theme: displayTheme(value), locale: value.locale, profile: appearance.profile,
       reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin)
     applyPresentationTraits()
     if value.reduceMotion {
@@ -1920,7 +1949,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
     }
     #endif
-    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
+    return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
+                              busy: engineBusy, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -2030,7 +2060,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let icon = requested.map { display.frame.intersects($0) ? $0 : CockpitShellLayout.hiddenIconAnchor(usable: display.visibleFrame) }
         ?? CockpitShellLayout.menuBarEdgeAnchor(screen: display)
       guard let fit = CockpitShellLayout.fit(usable: display.visibleFrame, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size,
-                                             screenWidth: display.frame.width, basis: sizeBasis()),
+                                             screenWidth: display.frame.width, basis: sizeBasis(), usesTE: usesTE),
             let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame),
             let landed = CockpitScreenSelection.overlapping(replayed, in: displays), landed.frame == display.frame else { continue }
       return display
@@ -2047,13 +2077,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     shellSession.detached = false; defer { shellSession.detached = detached }
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size,
-                                           screenWidth: screenWidth(usable), basis: sizeBasis(), keepingScale: shutterScale) else { return nil }
+                                           screenWidth: screenWidth(usable), basis: sizeBasis(), keepingScale: shutterScale, usesTE: usesTE) else { return nil }
     return (fit, usable, icon)
   }
   /// CKP-SHELL-33: the menu bar icon the rack hangs from, only while it is a real icon on the attached cockpit's display.
   /// D378: with no visible icon, the menu bar's edge right of the notch the attached cockpit anchors to.
   func rackIcon() -> CGRect? {
-    guard let (_, usable, icon) = attachedFit(), icon.width > 0, icon.height > 0,
+    guard !usesTE, let (_, usable, icon) = attachedFit(), icon.width > 0, icon.height > 0,
           [icon.minX, icon.minY, icon.width, icon.height].allSatisfy(\.isFinite) else { return nil }
     if let requested = anchor(), icon == requested { return icon }
     guard let screen = screens().first(where: { $0.visibleFrame == usable }),
@@ -2079,7 +2109,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: appearance.size, screenWidth: screenWidth(usable),
-                                           basis: sizeBasis(), keepingScale: keepingScale) else { return nil }
+                                           basis: sizeBasis(), keepingScale: keepingScale, usesTE: usesTE) else { return nil }
     guard shellSession.detached else { return (fit, fit.frame) }
     #if MODELPLAN_TEST_ONLY_SPI
     if verificationPlacement != nil { return (fit, fit.clamping(origin: detachedOrigin ?? fit.frame.origin, usable: usable)) }
@@ -2100,7 +2130,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     shutterScale = shutter ? fit.scale : nil
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
-    appearance = .init(theme: CockpitDayPolicy.resolve(appearance.theme), locale: appearance.locale, profile: fit.profile,
+    appearance = .init(theme: displayTheme(appearance), locale: appearance.locale, profile: fit.profile,
       reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin)
     // G3-108: the web view keeps the open canvas on the window's bottom edge and the page keeps the body at one place on
     // it, open or closed. So the page's own relayout, whenever its message lands, never moves the body; only the window
@@ -2924,7 +2954,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// Places and draws the rack for the current state: hidden inside the cockpit below its shoulder line (the attached
   /// frame while the open or close runs), so nothing of it shows through the window (D175).
   private func refreshRack() {
-    guard let window, !ending else { return }
+    guard !usesTE, let window, !ending else { return }
     var hidden: CGRect?, outline: [CGPoint]?
     if let layout {
       let frame = rackHidesInHome ? layout.frame : window.frame
@@ -3018,6 +3048,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelSystemSignals?(); cancelSystemSignals = nil
+    systemAppearanceObservation?.invalidate(); systemAppearanceObservation = nil
     ending = true
     warmPaintEnd?.cancel(); warmPaintEnd = nil; warmPainting = false
     freshnessDriver.retire(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil

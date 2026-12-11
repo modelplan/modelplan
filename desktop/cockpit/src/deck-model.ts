@@ -28,7 +28,7 @@ export interface CockpitGeometry {
 }
 
 export interface CockpitActions {
-  readonly action: (action: PageAction, tool?: string) => void;
+  readonly action: (action: PageAction, tool?: string, sources?: readonly string[]) => void;
   readonly acknowledge: (ids: string[]) => void;
   readonly pin: (ids: string[]) => void;
   readonly plugins: PluginReports;
