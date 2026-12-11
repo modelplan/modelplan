@@ -45,6 +45,8 @@ test('TE About shows the app version and sends a fixed link identifier', async (
   await expect(page.getByRole('button', { name: 'Privacy' })).toHaveAccessibleDescription('Reads local sign-ins, uploads nothing');
   expect(await receive({ ...state, locale: 'zh-CN', channel: 'beta' })).toBe(true);
   await expect(page.getByText('版本 1.2.3（42）· 测试通道', { exact: true })).toBeVisible();
+  const license = page.getByRole('button', { name: '许可' });
+  await expect(license).toBeInViewport({ ratio: 1 });
   await page.getByRole('button', { name: '隐私' }).click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'link', key: 'privacy' });
 });

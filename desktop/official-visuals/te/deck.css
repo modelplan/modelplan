@@ -282,7 +282,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-effort-map text.star { fill:var(--te-accent); font-weight:700 }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }
-.te-panel > header { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; height:24px }
+.te-panel > header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; height:24px }
 .te-panel h1 { margin:0; font:700 13px/24px 'DM Sans',system-ui,sans-serif }
 .te-panel .te-panel-close { height:24px }
 .te-panel .te-panel-rows { display:grid; gap:8px }
@@ -295,12 +295,13 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   border-radius:3px; font:500 11px 'DM Sans',system-ui,sans-serif; padding:0; white-space:nowrap; width:72px; height:24px }
 .te-panel .te-panel-rocker button[aria-pressed=true] { background:var(--te-lever); color:#f2f2ee;
   box-shadow:inset 0 -1px rgb(0 0 0 / .25), 0 .5px 1px rgb(0 0 0 / .25) }
-.te-panel .te-panel-about { display:grid; justify-items:center; gap:10px; padding-top:12px }
+.te-panel[data-panel=about] > header { margin-bottom:0 }
+.te-panel .te-panel-about { display:grid; justify-items:center; gap:4px; padding-top:4px }
 .te-panel .te-panel-about p { margin:0; font:500 11px 'DM Sans',system-ui,sans-serif }
-.te-panel .te-panel-about strong { font:700 19px 'DM Sans',system-ui,sans-serif }
+.te-panel .te-panel-about strong { font:500 15px 'DM Sans',system-ui,sans-serif }
 .te-panel .te-panel-mark { display:block; width:64px; height:64px; background:var(--te-mark) center / contain no-repeat }
 .te-panel .te-panel-about nav { display:grid; gap:4px; width:100%; margin-top:2px }
-.te-panel .te-panel-about nav > div { display:flex; gap:12px; align-items:center }
+.te-panel .te-panel-about nav > div { display:flex; gap:12px; align-items:center; justify-content:space-between }
 .te-panel .te-panel-about nav span { white-space:nowrap }
 .te-panel .te-panel-about nav button { height:24px }
 .te-deck[data-self-test=true] .te-key::after { content:''; position:absolute; width:3px; height:3px; top:6px; right:6px;
