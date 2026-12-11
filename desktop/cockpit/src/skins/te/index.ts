@@ -411,9 +411,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
     const bank = maxPage && !selected ? `${page + 1}/${maxPage + 1}` : '';
     const pageMarker = bank ? `<small data-role="page-index">${bank}</small>` : '';
-    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${usage ?
+    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${map ?
+      `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>` : usage ?
       `<span class="te-usage-header-meta"><small data-role="te-usage-header-range">${usage.rangeLabel}</small>${pageMarker}</span>` :
-      map ? `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>` : pageMarker}</header>
+      pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
     if (top.dataset.html !== topHTML) {

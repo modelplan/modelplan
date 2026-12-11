@@ -36,13 +36,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const available = ladders.flatMap(group => group.points);
   const focused = ladders.find(group => group.key === chosen);
   const withSpeed = available.filter(point => point.speed !== null);
+  const focusedSpeeds = focused?.points.filter(point => point.speed !== null).length ?? 0;
   const wireframe = wantWireframe && withSpeed.length > 0 &&
-    (!focused || focused.points.some(point => point.speed !== null));
+    (!focused || (focusedSpeeds > 0 && focusedSpeeds === focused.points.length));
   const view = wireframe ? 'wireframe' : 'ladder';
   const fallback = wantWireframe && !wireframe;
   const metadata = {
     wireframe,
-    legend: fallback ? words.noSpeed : wireframe ? words.wireframeLegend : words.ladderLegend,
+    legend: fallback ? (focusedSpeeds ? words.partialSpeed : words.noSpeed) : wireframe ? words.wireframeLegend : words.ladderLegend,
     hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
   };
   if (!available.length) return { ...metadata,
@@ -67,7 +68,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const at = (point: Point, height = ability(point.ability)) =>
     project(cost(relative(point)), wireframe ? speed(point.speed!) : 0, height);
   const guide = 'class="guide"';
-  const axes = path([project(0, 0, 1), project(0, 0, 0), project(1, 0, 0)]);
+  const axisLabel = 'data-role="te-axis-label"';
+  const axes = path([project(0, 0, 1), project(0, 0, 0), project(1, 0, 0)]) +
+    (wireframe ? label(40, 55, words.ability, axisLabel) +
+      label(164, 169, words.costAxis, axisLabel + ' text-anchor="middle"') +
+      label(380, 107, words.speed, axisLabel + ' text-anchor="end"') :
+      label(42, 17, words.ability, axisLabel));
   const grid = wireframe ? Array.from({ length: 5 }, (_, i) => {
     const v = i / 4;
     return path([project(v, 0, 0), project(v, 1, 0)], guide) + path([project(0, v, 0), project(1, v, 0)], guide);
@@ -95,13 +101,21 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const seriesData = ladders.map(({ key, points }) => ({ key, shown: wireframe ? points.filter(p => p.speed !== null) : points }))
     .filter(group => group.shown.length > 0)
     .sort((a, b) => Number(b.key === chosen) - Number(a.key === chosen));
-  const occupied: Bounds[] = wireframe ? [] : [{ left: 280, right: 413, top: 0, bottom: 22 }];
+  const occupied: Bounds[] = wireframe ? [
+    { left: 37, right: 96, top: 44, bottom: 58 },
+    { left: 129, right: 198, top: 158, bottom: 172 },
+    { left: 332, right: 386, top: 97, bottom: 111 },
+  ] : [
+    { left: 39, right: 98, top: 6, bottom: 20 },
+    { left: 280, right: 413, top: 0, bottom: 22 },
+  ];
   for (const point of points) {
     const [x, y] = at(point);
-    occupied.push({ left: x - 5, right: x + 5, top: y - 5, bottom: y + 5 });
+    const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
+    occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
   }
   function place(text: string, [x, y]: Position, name = false): Annotation {
-    const width = [...text].reduce((total, char) => total + (char.charCodeAt(0) > 127 ? 9 : 6), 0);
+    const width = [...text].reduce((total, char) => total + (char.charCodeAt(0) > 127 ? 11 : 6.5), 2);
     const middle = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: 'middle' });
     const side = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: dx < 0 ? 'end' : 'start' });
     const horizontal = [side(8, 3), side(-8, 3)];
@@ -109,9 +123,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const candidates = [...(name ? [...horizontal, ...vertical] : [...vertical, ...horizontal]),
       side(8, -7), side(-8, -7), side(8, 15), side(-8, 15),
       middle(0, -21), middle(0, 28), side(15, -19), side(-15, -19), side(15, 25), side(-15, 25)];
+    if (name) for (const distance of [24, 36, 48]) {
+      candidates.push(side(distance, 3), side(-distance, 3), side(distance, -12), side(-distance, -12),
+        side(distance, 19), side(-distance, 19));
+    }
     for (const candidate of candidates) {
       const left = candidate.x - (candidate.anchor === 'end' ? width : candidate.anchor === 'middle' ? width / 2 : 0);
-      const box = { left, right: left + width, top: candidate.y - 9, bottom: candidate.y + 3 };
+      const box = { left, right: left + width, top: candidate.y - 11, bottom: candidate.y + 3 };
       const fits = box.left >= 4 && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 172 : 151);
       if (fits && !occupied.some(other =>
         box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) {
@@ -133,11 +151,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const layout = place((recommended ? '★' : '') + effortMark(point.effort), [x, y]);
       const annotation = label(layout.x, layout.y, caption, 'text-anchor="' + layout.anchor + '" data-role="te-tier-label"');
       return `<g><title>${html(detail)}</title>${wireframe ? path([at(point), at(point, 0)], 'class="guide" data-role="te-tier-drop"') : ''}
-        <circle cx="${number(x)}" cy="${number(y)}" r="${current || previewed ? 4.5 : 2.7}"
+        <circle cx="${number(x)}" cy="${number(y)}" r="${current || previewed ? 6.5 : 2.7}"
           class="${current ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
-    const position = place(key.model.name, at(shown[shown.length - 1]), true);
+    const current = wireframe ? shown.find(point => point.effort === key.current) : undefined;
+    const position = place(key.model.name, at(current ?? shown[shown.length - 1]), true);
     const name = label(position.x, position.y, html(key.model.name),
       'class="model-name" text-anchor="' + position.anchor + '"');
     return `<g class="${focus ? 'focus' : 'secondary'}">${path(shown.map(point => at(point)))}${nodes}${name}</g>`;
