@@ -192,6 +192,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-comparison .te-bar { grid-column:1 / -1; width:100%; height:6px }
 .te-deck .te-comparison .needle::after { width:100%; height:100%; inset:0; background:none; outline:1px solid var(--te-accent) }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
+.te-deck .te-unread-count { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr); align-items:baseline; gap:5px;
   margin-bottom:6px; color:var(--te-ink); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-reminders li i { text-align:center; color:var(--te-glass); background:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }

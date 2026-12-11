@@ -403,16 +403,17 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       <span>${review("signInFound")}${tourFirst ? '' : ' · ' + review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') +
       (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[appearance.locale].addHint}</p>` : '') : '';
     const newest = reminderMemory.peek();
-    const lowerHTML = alerts ? `<section data-role="te-reminder-list"><h2>${text('alerts')}
-      <small>${html(unreadLabel)}</small></h2>${reminders.length || pending.length ?
-      `<ul class="te-reminders">${reminders.map(item => {
+    const lowerHTML = alerts ? `<section data-role="te-reminder-list">${reminders.length || pending.length ?
+      `<h2>${alertsLabel} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
+        <small>${reminderWords.hide}</small></h2>
+      <ul class="te-reminders">${reminders.map(item => {
         const followup = item.settings ? `<button type="button" data-act="reminder-settings" class="te-reminder-settings">${review('subscriptions')}</button>` :
           item.detail ? `<small>${html(local(item.detail))}</small>` : '';
         return `<li data-level="${item.level}" data-newest="${item.stable === newest}"${item.tip ? ` title="${html(local(item.tip))}"` : ''}>
           <i aria-hidden="true">${item.level === 'blue' ? '◇' : item.level === 'grey' ? '?' : '!'}</i>
           <span>${html(local(item.text).replace(/。$/, ''))}${followup}</span></li>`;
       }).join('')}${pending.map(tool => `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${text('waiting')}</span></li>`).join('')}</ul>` :
-      `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
+      `<h2><span>${review("noReminders")}</span><small>${reminderWords.hide}</small></h2>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
       pageView && !selected?.failed && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
@@ -425,7 +426,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
       `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
-      ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
+      ${detectedHTML || rowsHTML || (rows.length ? `<p>${text('noReadings')}</p>` : '')}`;
     if (top.dataset.html !== topHTML) {
       top.innerHTML = topHTML;
       top.dataset.html = topHTML;

@@ -148,3 +148,24 @@ test('ghglm-1709-7: the Alerts key announces the unread count', async ({ page })
   await key.press('Enter');
   await expect(key).toHaveAccessibleName('Alerts');
 });
+
+test('D712 round 2: Alerts labels an all-read list and keeps empty quota readings blank', async ({ page }) => {
+  const data = reminderFixture();
+  const receive = await openReminders(page, data);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  const key = reminderKey(page);
+  const list = page.locator('[data-role=te-reminder-list]');
+  const title = list.getByRole('heading');
+
+  await key.press('Enter');
+  await expect.soft(title).toContainText('提醒 1 未读', { timeout: 1500 });
+  await key.press('Enter');
+  await key.press('Enter');
+  await expect.soft(title).toContainText('提醒 全部已读', { timeout: 1500 });
+  await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(0);
+
+  expect(await receive('display', { data: { ...data, subscriptions: [],
+    projection: { ...data.projection, rows: [] } } })).toBe(true);
+  await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(1);
+  await expect(page.locator('.te-top > p')).toHaveCount(0, { timeout: 1500 });
+});
