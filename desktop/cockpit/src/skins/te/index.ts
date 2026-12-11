@@ -8,10 +8,11 @@ import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
-import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
+import { teCopy, teDuration, teModelWords, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 import { usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
+import { modelMap } from './models.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 const brandMarks: Readonly<Record<string, string>> = {
@@ -42,6 +43,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let formMotion: Animation | undefined;
   let screenMotion: Animation | undefined;
   let screenPage = 0;
+  let wireframe = false;
   let active = false, page = 0, scope = 'all', alerts = false, more = false;
   let hostScope = 'all', hostScopeRevision = 0;
   let modelID = '', preview: string | null = null, holdingDial = false;
@@ -134,7 +136,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   }
 
   function compare(key: ModelKey) {
-    const level = key.model.efforts.find(effort => effort.effort === preview);
+    const showing = preview && !holdingDial;
+    const level = key.model.efforts.find(effort => effort.effort === (showing ? preview : key.current));
     const current = key.model.efforts.find(effort => effort.effort === key.current);
     if (!level || !current) return '';
     const speed = (time: number | null) => time !== null && time > 0 ? 1 / time : null;
@@ -148,7 +151,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const ratio = a / b, change = Math.round((ratio - 1) * 100);
       return ability ? (change < 0 ? '−' : '+') + Math.abs(change) + '%' : ratio.toFixed(2) + '×';
     };
-    return `<h2><span class="te-badge">${review("previewBadge")}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
+    return `<h2><span class="te-badge">${showing ? review("previewBadge") : teModelWords[appearance.locale].current}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, a, b, ability]) => {
         const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
         const shown = a === null || scale <= 0 ? 0 : a / scale;
@@ -318,7 +321,6 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     });
     buttons('te-page-key').forEach((button, index) => {
       button.innerHTML = icon(index) + tePageNames[appearance.locale][index];
-      button.disabled = index > 2;
       button.setAttribute('aria-pressed', String(index === screenPage));
     });
     modelButtons.forEach((button, index) => {
@@ -345,7 +347,13 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       selected, now, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const where = screenPage === 2 && !firstRun && !focusedTool ?
       whereHTML(model?.data, rows, selected, range, appearance, now) : undefined;
-    const pageView = usage ?? where;
+    const modelsPage = screenPage === 3 && !firstRun && !focusedTool;
+    const modelView = modelsPage ? {
+      top: modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale),
+      lower: (key ? compare(key) : '') + `<p class="te-muted">${teModelWords[appearance.locale].switchView}</p>`,
+      labels: '',
+    } : undefined;
+    const pageView = usage ?? where ?? modelView;
     const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
       selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
@@ -380,6 +388,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);
     top.dataset.where = String(!!where);
+    top.dataset.models = String(modelsPage);
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
     const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
       `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
@@ -493,7 +502,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       if (screenPage !== 0 && scope !== previous && !scope.startsWith('consent:')) wipePage();
       return;
     }
-    const previousPage = screenPage, previousScope = scope, previousRange = range;
+    const previousPage = screenPage, previousScope = scope, previousRange = range, previousWireframe = wireframe;
     if (action === 'close') {
       moveForm(false);
       return;
@@ -507,7 +516,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
     } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
       resetTape(); range = action as CockpitRange; actions.action('rangeSelect', range); preview = null;
-    } else if (/^page[0-2]$/.test(action)) {
+    } else if (/^page[0-3]$/.test(action)) {
+      wireframe = screenPage === 3 && action === 'page3' ? !wireframe : false;
       screenPage = Number(action.slice(-1));
       resetTape(); preview = null; more = false; alerts = false;
     } else if (action === 'alerts') { alerts = !alerts; preview = null; more = false; }
@@ -530,14 +540,18 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     else if (action === 'tape-now') resetTape();
     else if (action === 'update') actions.action('openSettingsUpdate');
     else if (action === 'retry' && selected) actions.action('refreshMember', selected.id);
-    else if (action === 'model3') { more = !more; preview = null; alerts = false; }
+    else if (action === 'model3' && models.length > 3) {
+      more = screenPage !== 3 || !more;
+      if (screenPage !== 3) wireframe = false;
+      screenPage = 3; preview = null; alerts = false; resetTape();
+    }
     else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
       const entry = models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
       if (entry) { modelID = entry.model.id; more = false; preview = null; }
     }
     refresh();
     if ((previousPage !== 0 || screenPage !== 0) &&
-      (screenPage !== previousPage || range !== previousRange || scope !== previousScope) &&
+      (screenPage !== previousPage || range !== previousRange || scope !== previousScope || wireframe !== previousWireframe) &&
       screen.dataset.consent !== 'true') wipePage();
     if (action.startsWith('consent-review:')) {
       lower.querySelector<HTMLElement>('[data-role=consent-title]')?.focus({ preventScroll: true });
@@ -779,7 +793,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     clear() {
       resetTape(); numbers.clear(); noteTimer?.cancel(); screenMotion?.cancel(); note = '';
-      model = null; detected = []; page = 0; screenPage = 0; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
+      model = null; detected = []; page = 0; screenPage = 0; wireframe = false; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
       refresh();
     },
     dispose() { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },

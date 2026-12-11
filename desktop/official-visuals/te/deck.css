@@ -260,3 +260,16 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-where-projects li strong, .te-deck .te-where-labels small:last-child { text-align:right }
 .te-deck .te-top:has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
 .te-deck .te-where-session .te-reading-clip { justify-content:flex-end }
+.te-deck .te-top[data-models=true] .te-screen-title { height:40px }
+.te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-effort-map { display:block; width:100%; max-height:192px; color:var(--te-muted) }
+.te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
+.te-deck .te-effort-map .guide { stroke:var(--te-rule) }
+.te-deck .te-effort-map .focus { color:var(--te-ink) }
+.te-deck .te-effort-map .secondary { color:#5a5a57 }
+.te-deck .te-effort-map circle { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1 }
+.te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
+.te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
+.te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px 'DM Sans',system-ui,sans-serif }
+.te-deck .te-effort-map text.model-name { fill:var(--te-ink); font-weight:700 }
+.te-deck .te-effort-map text.star { fill:var(--te-accent); font-weight:700 }

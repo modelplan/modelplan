@@ -285,3 +285,16 @@ export const teWhereWords = {
     moreSessions: "还有会话未列出", moreProjects: "还有项目未列出",
   },
 } as const;
+
+export const teModelWords = {
+  en: {
+    ladder: "Effort ladder", wireframe: "3D effort ladder", relativeCost: "Relative cost →", ability: "Ability ↑",
+    speed: "Speed ↗", noSpeed: "No published speeds for these tiers", empty: "No published tiers for models used in this range",
+    current: "Current ", switchView: "Press Models again to switch view",
+  },
+  "zh-CN": {
+    ladder: "档位梯子图", wireframe: "立体档位梯子图", relativeCost: "相对成本 →", ability: "能力 ↑",
+    speed: "速度 ↗", noSpeed: "这些档位没有已发布的速度", empty: "这个范围内用过的型号没有已发布的档位",
+    current: "当前 ", switchView: "再按「模型」切换视图",
+  },
+} as const;
