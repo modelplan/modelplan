@@ -18,8 +18,12 @@ enum TEEntry: Equatable {
     case deckToGlance
     /// The Deck's 收起 key or ⌘W in the Deck.
     case deckClose
-    /// A click away from Glance, or Esc at its last layer.
+    /// A click away from Glance (never a click on the mark itself, which is `markClick`), or ⌘W in Glance.
     case glanceDismiss
+    /// Esc in Glance once the page has no layer left to close (spec 3: 预演 → 提醒 → 白线 → 速览).
+    case glanceEscape
+    /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成操控台).
+    case glanceTearOff
 }
 
 /// Where a surface grows from and shrinks back to (spec 4: 从图标下或挂件旁).
@@ -101,7 +105,8 @@ enum TEEntryRouter {
         case .deckToGlance: return deck == .closed ? [] : [.shrinkDeck]
         case .deckClose: return deck == .closed ? [] : [.closeDeck]
         case .menuClose: return (glance.isOpen ? [.closeGlance] : []) + (deck == .closed ? [] : [.closeDeck])
-        case .glanceDismiss: return glance.isOpen ? [.closeGlance] : []
+        case .glanceDismiss, .glanceEscape: return glance.isOpen ? [.closeGlance] : []
+        case .glanceTearOff: return glance.isOpen ? deckEntry(.mark, scope: nil, deck: deck, glance: glance) : []
         }
     }
 

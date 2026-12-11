@@ -30,6 +30,8 @@ import ModelPlanWire
   var cockpitFrame: CGRect? { get }
   /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
   var isVisibleToUser: Bool { get }
+  /// D695: flash the window's edge (the Deck is already visible where the user asked for it).
+  func flashEdge()
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
   var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
@@ -94,6 +96,7 @@ public extension CockpitPageSurface {
   func refreshTourAnchors() {}
   var cockpitFrame: CGRect? { nil }
   var isVisibleToUser: Bool { true }
+  func flashEdge() {}
   var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
@@ -411,6 +414,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
   /// D695: the presented page's window can be seen by the user.
   public var isVisibleToUser: Bool { presented ? page?.isVisibleToUser ?? false : false }
+  /// D695: the presented page's edge flash.
+  public func flashEdge() { if presented { page?.flashEdge() } }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
   public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
 

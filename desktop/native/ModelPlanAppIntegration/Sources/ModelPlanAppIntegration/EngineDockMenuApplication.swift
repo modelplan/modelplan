@@ -52,9 +52,12 @@ struct StatusNoticePresentation {
         didSet {
             teEntry.glanceAvailable = teGlance != nil
             teGlance?.onClosed = { [weak self] in self?.teEntry.glanceDidClose(); self?.refreshStatusTooltip() }
-            renderMenu()
+            if !syncingTEGlance { renderMenu() }
         }
     }
+    private var syncingTEGlance = false
+    /// The mark as the last click on it saw it (Glance opens under that copy).
+    private var teMarkRect: CGRect?
     /// D695: the Deck selection a widget tile or the widget's top key asks for, attached with the TE Deck's scope channel.
     var selectTEDeckScope: ((TEDeckScope) -> Void)?
     private(set) var liveStatusMenu: NSMenu?
@@ -1590,7 +1593,10 @@ struct StatusNoticePresentation {
             let press = statusPress; statusPress = nil
             if onStatusItem {
                 if setupActive { Task { await reopenSetup() } }
-                else if usesTEMenuBar { teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point) }
+                else if usesTEMenuBar {
+                    if let press { teMarkRect = press.rect }
+                    teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
+                }
                 else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
                     if let press { statusClickAnchor = press }
@@ -1627,6 +1633,51 @@ struct StatusNoticePresentation {
     /// The display of the status item copy AppKit reports (the menu opened from it).
     private var teStatusDisplay: CGRect? {
         teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+    }
+    /// The TE skin has a Glance; any other skin has none (and an open one goes away at once).
+    private func syncTEGlance() {
+        let wanted = usesTEMenuBar && !terminating
+        guard wanted != (teGlance != nil) else { return }
+        syncingTEGlance = true
+        defer { syncingTEGlance = false }
+        if wanted { teGlance = makeTEGlance() }
+        else { teGlance?.handOffToDeck(); teGlance = nil; teEntry.glanceDidClose() }
+    }
+    private func makeTEGlance() -> TEGlanceWindow {
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { [weak self] in self?.composition.latestSettings?.effective.reduceMotion ?? false }
+        environment.finish = { [weak self] in
+            switch self?.composition.latestSettings?.effective.skin.rawValue {
+            case "teBlack": return .black
+            case "teSilver": return .silver
+            default: return NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .silver
+            }
+        }
+        environment.anchor = { [weak self] origin, display in self?.teGlanceAnchor(origin: origin, display: display) }
+        environment.visibleFrame = { display in
+            (NSScreen.screens.first { screen in display.map { screen.frame == $0 } ?? false } ?? NSScreen.main)?.visibleFrame
+        }
+        environment.isMarkPress = { [weak self] event in
+            guard let number = self?.status?.button?.window?.windowNumber else { return false }
+            return event.windowNumber == number
+        }
+        environment.route = { [weak self] entry in
+            guard let self else { return }
+            let glance = (self.teGlance as? TEGlanceWindow)?.placement?.frame
+            self.teEntry.handle(entry, display: self.teDisplay(at: glance.map { CGPoint(x: $0.midX, y: $0.midY) }))
+        }
+        return TEGlanceWindow(environment: environment)
+    }
+    /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
+    /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
+    private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
+        guard origin == .mark else { return nil }
+        let reported = status?.button?.window.map(\.frame)
+        for rect in [teMarkRect, reported].compactMap({ $0 }) {
+            if let display, !display.contains(CGPoint(x: rect.midX, y: rect.midY)) { continue }
+            return rect
+        }
+        return nil
     }
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = TEEntryCoordinator.Performers()
@@ -1686,6 +1737,7 @@ struct StatusNoticePresentation {
         statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; cockpitActed = nil; launchActed = nil
         statusSightings.expire()
         noticeIndicator.removeFromSuperview(); usedUpDot.removeFromSuperview()
+        teGlance?.handOffToDeck(); teEntry.glanceDidClose()
         status.menu = nil
         NSStatusBar.system.removeStatusItem(status)
     }
@@ -1722,6 +1774,7 @@ struct StatusNoticePresentation {
     }
     func renderMenu() {
         guard !terminating else { return }
+        syncTEGlance()
         let language = composition.latestSettings?.effective.language ?? .fallback
         let component: DockStatusMenu
         if let current = statusMenuComponent { component = current }

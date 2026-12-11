@@ -497,6 +497,17 @@
         ]
       },
       "curated": true
+    },
+    {
+      "area": "te-glance",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "TEGlanceWindowTests"
+        ]
+      }
     }
   ]
 }

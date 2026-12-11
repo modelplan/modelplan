@@ -95,6 +95,14 @@ import XCTest
         XCTAssertEqual(TEEntryRouter.route(.deckClose, deck: .visibleHere, glance: .closed), [.closeDeck])
         XCTAssertEqual(TEEntryRouter.route(.glanceDismiss, deck: .closed, glance: .open(origin: .mark, offersDeck: false)), [.closeGlance])
         XCTAssertEqual(TEEntryRouter.route(.glanceDismiss, deck: .closed, glance: .closed), [])
+        // Esc and the tear-off drag (designer review of #1697): the same machine as every other entry.
+        XCTAssertEqual(TEEntryRouter.route(.glanceEscape, deck: .closed, glance: .open(origin: .mark, offersDeck: false)), [.closeGlance])
+        XCTAssertEqual(TEEntryRouter.route(.glanceEscape, deck: .closed, glance: .closed), [])
+        XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .closed, glance: .open(origin: .mark, offersDeck: false)),
+                       [.expandGlance(scope: nil)])
+        XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
+                       [.closeGlance, .revealDeck(scope: nil)])
+        XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .closed, glance: .closed), [])
     }
     func testD695SightClassification() {
         XCTAssertEqual(TEDeckSight.classify(showing: false, visibleToUser: true, deckDisplay: left, entryDisplay: left, pendingHere: true), .closed)
@@ -198,7 +206,8 @@ import XCTest
     /// Every entry from every reachable state keeps one TE surface per display.
     func testD695InvariantHoldsForEveryEntryFromEveryState() {
         let entries: [TEEntry] = [.markClick, .menuOpenDeck, .menuOpenGlance, .menuClose, .widgetTile("a"), .widgetTopKey,
-                                  .glanceToDeck, .deckToGlance, .deckClose, .glanceDismiss]
+                                  .glanceToDeck, .deckToGlance, .deckClose, .glanceDismiss,
+                                  .glanceEscape, .glanceTearOff]
         for first in entries { for second in entries { for third in entries {
             let world = World(); world.deckDisplay = left
             let entry = coordinator(world)
