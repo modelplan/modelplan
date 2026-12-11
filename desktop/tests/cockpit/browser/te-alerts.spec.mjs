@@ -94,6 +94,17 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   await expect(name).toHaveText('Claude Code');
   await expect(name).toHaveCSS('white-space', 'nowrap');
   expect(await name.evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
+  claude.name.zh = 'Claude Code Enterprise';
+  Object.assign(claude.accounts[0], { valueState: 'current', observedAt: now.toISOString(),
+    freshUntil: '2026-11-04T13:00:00Z', plan: { ...claude.accounts[0].plan, name: { en: 'Enterprise', zh: 'Enterprise 周额 · 储备 2 次' } } });
+  expect(await receive('display', { data })).toBe(true);
+  const plan = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('strong small');
+  await expect(name).toHaveText('Claude Code Enterprise');
+  await expect(plan).toHaveText('Enterprise 周额 · 储备 2 次');
+  for (const label of [name, plan]) {
+    await expect(label).toHaveCSS('white-space', 'nowrap');
+    expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
   await key.press('Enter'); await key.press('Enter');
   await expect(list.locator('li[data-unread=true]')).toHaveCount(0);
   data.details.peaks = []; data.details.forecasts = []; account.windows[0].remainingPercent = 90;

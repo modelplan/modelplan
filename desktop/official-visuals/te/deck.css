@@ -99,6 +99,8 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-reading { min-height:48px; position:relative }
 .te-deck .te-top[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
 .te-deck .te-reading.te-window-list { display:block }
+.te-deck .te-reading:has(> strong + .te-missing) > strong { grid-column:1 / 3 }
+.te-deck .te-reading > strong + .te-missing { display:none }
 .te-deck .te-window-row { display:grid; grid-template-columns:86px 116px minmax(0,1fr); gap:8px; min-height:46px; align-items:center }
 .te-deck .te-window-label { overflow-wrap:anywhere }
 .te-deck .te-window-label b { font-size:14px }
