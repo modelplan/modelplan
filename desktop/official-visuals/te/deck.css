@@ -100,12 +100,12 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-top[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
 .te-deck .te-reading.te-window-list { display:block }
 .te-deck .te-window-row { display:grid; grid-template-columns:86px 116px minmax(0,1fr); gap:8px; min-height:46px; align-items:center }
-.te-deck .te-window-label { overflow-wrap:anywhere }
+.te-deck .te-window-label { white-space:nowrap }
 .te-deck .te-window-label b { font-size:14px }
 .te-deck .te-window-label small { display:block; margin-top:3px }
 .te-deck .te-reading strong, .te-deck .te-value, .te-deck .te-reading small { min-width:0 }
 .te-deck .te-reading strong { display:flex; align-items:flex-start; gap:6px; font-size:14px; line-height:1.12 }
-.te-deck .te-reading strong > span:last-child { min-width:0; overflow-wrap:anywhere }
+.te-deck .te-reading strong > span:last-child { min-width:0; white-space:nowrap }
 .te-deck .te-reading strong .te-vendor { margin-left:-18px }
 .te-deck .te-reading strong small { display:block; margin-top:5px; font:500 11px/1.18 'DM Sans',system-ui,sans-serif; white-space:nowrap }
 .te-deck .te-reading > span:not(.te-value):not(.te-missing) { grid-column:2 / -1 }
