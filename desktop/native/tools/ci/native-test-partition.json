@@ -112,6 +112,7 @@
         "StaticDockPresentationTests",
         "SubscriptionCatalogueOwnershipTests",
         "T2MaterialSeamTests",
+        "TEDetentGateTests",
         "TEEntryRouterTests",
         "U8ConsentJourneyTests",
         "WP15WidgetCardStateTests"

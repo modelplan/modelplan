@@ -58,6 +58,16 @@ jobs:
       with:
         persist-credentials: false
         ref: ${{ github.sha }}
+    - name: Fetch main for the trusted exclusions
+      # The partition reads rocket-frozen.json through origin/main (native_test_partition.py --rocket-frozen-ref origin/main),
+      # never from the PR or merge-queue commit. The checkout above keeps no credentials, so the fetch passes the job token once.
+      shell: bash
+      timeout-minutes: 5
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+        git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin main
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
@@ -228,7 +238,7 @@ jobs:
       if: ${{ !cancelled() && inputs.task != 'native-owner-gui' }}
       run: swift run --package-path desktop/native --skip-build ModelPlanDockInstrumentChecks "$RUNNER_TEMP/dock-instrument-checks"
     - name: Archive offscreen Dock visual probes
-      if: ${{ always() && inputs.task != 'native-owner-gui' }}
+      if: ${{ always() }}
       id: evidence
       uses: actions/upload-artifact@v4
       with:
@@ -315,6 +325,16 @@ jobs:
       with:
         persist-credentials: false
         ref: ${{ github.sha }}
+    - name: Fetch main for the trusted exclusions
+      # The partition reads rocket-frozen.json through origin/main (native_test_partition.py --rocket-frozen-ref origin/main),
+      # never from the PR or merge-queue commit. The checkout above keeps no credentials, so the fetch passes the job token once.
+      shell: bash
+      timeout-minutes: 5
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+        git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin main
     - uses: actions/setup-node@v4
       with:
         node-version: '24'

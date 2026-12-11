@@ -19,6 +19,7 @@ enum SettingsWords {
         case "teSilver": pair = ("TE · Silver", "机械面板 · 银")
         case "teBlack": pair = ("TE · Black", "机械面板 · 黑")
         case "on": pair = ("On", "开启")
+        case "off": pair = ("Off", "关闭")
         case "remaining": pair = ("Remaining", "剩余")
         case "used": pair = ("Used", "已用")
         case "auto": pair = ("Auto (tightest)", "自动（最紧的）")

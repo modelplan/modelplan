@@ -68,6 +68,7 @@ test('D712: Usage changes granularity and keeps model shares within the selected
 
   const chart = page.locator('[data-role=te-usage-chart]');
   const ticks = chart.locator('[data-role=te-usage-bar]');
+  await expect(page.locator('.te-screen-title b')).toHaveText('Usage · All');
   await expect(ticks).toHaveCount(24);
   await expect(ticks.nth(12)).toHaveAttribute('data-current', 'true');
   await expect(ticks.nth(13)).toHaveAttribute('data-future', 'true');
@@ -108,11 +109,11 @@ test('Usage clears the previous tool history on a new display without its bindin
   await expect(page.getByText('No recorded usage')).toBeVisible();
 });
 
-test('All Usage keeps the same total when its subscription rows page past four', async ({ page }) => {
+function pagedUsageSample(sources, amounts, hours) {
   const data = usageSample();
   const seed = data.projection.rows[0];
   const primary = data.history.subscriptions[0];
-  for (const [index, id] of ['cursor', 'gemini', 'antigravity'].entries()) {
+  for (const [index, id] of sources.slice(2).entries()) {
     const subscriptionRef = '000000000000003' + index;
     const row = structuredClone(data.projection.rows.find(row => row.id === id) ?? seed);
     row.id = id; row.name = { en: id, zh: id }; row.state = 'fresh'; row.expiresAt = null;
@@ -124,10 +125,29 @@ test('All Usage keeps the same total when its subscription rows page past four',
     data.history.subscriptions.push({ ...primary, subscriptionRef,
       sources: [{ ...primary.sources[0], source: id }] });
   }
-  const amounts = [1, 2, 3, 4, 5];
-  const sources = ['codex', 'claude', 'cursor', 'gemini', 'antigravity'];
   data.history.cost.daily = sources.map((source, index) => bucket('2026-11-04', source, amounts[index] * 1_000_000));
-  data.history.cost.hourly = sources.map((source, index) => bucket('2026-11-04T10:00:00Z', source, amounts[index] * 1_000_000));
+  data.history.cost.hourly = sources.map((source, index) =>
+    bucket(`2026-11-04T${hours?.[index] ?? '10'}:00:00Z`, source, amounts[index] * 1_000_000));
+  return data;
+}
+
+function sixSubscriptionUsageSample() {
+  const data = pagedUsageSample(['codex', 'claude', 'cursor', 'gemini', 'antigravity', 'kimi'],
+    [1, 1, 1, 1, 4, 4], ['07', '08', '09', '10', '11', '12']);
+  data.details.recentSessions = [
+    { sessionRef: '00000000000000a1', subscriptionRef: data.subscriptions[0].subscriptionRef,
+      source: 'codex', model: 'model-a', effort: 'medium', projectLabel: null,
+      lastObservedAt: '2026-11-04T12:15:00Z', totalTokens: 1_000_000 },
+    { sessionRef: '00000000000000a2', subscriptionRef: data.subscriptions[5].subscriptionRef,
+      source: 'kimi', model: 'model-b', effort: 'high', projectLabel: null,
+      lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: 4_000_000 },
+  ];
+  data.details.peaks = [{ rowId: 'kimi', startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T13:00:00Z', status: 'confirmed' }];
+  return data;
+}
+
+test('All Usage keeps the same total when its subscription rows page past four', async ({ page }) => {
+  const data = pagedUsageSample(['codex', 'claude', 'cursor', 'gemini', 'antigravity'], [1, 2, 3, 4, 5]);
   await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const chart = page.locator('[data-role=te-usage-chart]');
@@ -136,12 +156,48 @@ test('All Usage keeps the same total when its subscription rows page past four',
   await expect(top.getByText('antigravity', { exact: true })).toHaveCount(0);
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
+  const positions = await page.locator('.te-screen-title').evaluate(title => {
+    const range = title.querySelector('[data-role=te-usage-header-range]')?.getBoundingClientRect();
+    const bank = title.querySelector('[data-role=page-index]')?.getBoundingClientRect();
+    return range && bank && range.right < bank.left;
+  });
+  expect(positions).toBe(true);
   await expect(top.getByText('antigravity', { exact: true })).toBeVisible();
   await expect(chart).toContainText('15M');
   await page.locator('[data-role=te-subscription]').first().click();
   await expect(chart.locator('h2 small')).toContainText('5M');
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
+});
+
+test('D712: Usage page one labels and counts all six subscriptions', async ({ page }) => {
+  const receive = await openUsage(page, sixSubscriptionUsageSample());
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const title = page.locator('.te-screen-title b');
+  const index = page.locator('[data-role=page-index]');
+  const rows = page.locator('[data-role=te-usage-rows] .te-usage-row');
+  const chart = page.locator('[data-role=te-usage-chart]');
+  const total = chart.locator('h2 small');
+  await expect(title).toHaveText('Usage · All 6', { timeout: 2000 });
+  await expect(index).toHaveText('1/2');
+  await expect(rows).toHaveCount(4);
+  await expect(page.locator('[data-role=te-model-key]').first()).toHaveAttribute('title', 'Bravo');
+  await expect(total).toHaveText('All 6 · 12M tokens · ≈$12 est.');
+  await expect(chart.getByTitle('11:00 · 4M tokens')).toBeVisible();
+  await expect(chart.getByTitle('12:00 · 4M tokens')).toBeVisible();
+  await expect(chart.locator('.te-usage-slot[data-peak=true]')).toHaveCount(1);
+
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(title).toHaveText('用量 · 全部 6 家');
+  await expect(total).toHaveText('6 家合计 · 12M token · ≈$12 估算');
+  await page.locator('[data-role=te-next]').click();
+  await expect(index).toHaveText('2/2');
+  await expect(rows).toHaveCount(2);
+  await expect(total).toHaveText('6 家合计 · 12M token · ≈$12 估算');
+
+  await page.locator('[data-role=te-subscription]').first().click();
+  await expect(title).toHaveText('用量 · antigravity');
+  await expect(total).toHaveText('4M token · ≈$4 估算');
 });
 
 test('MP1705-2: Usage keeps the chart and model shares after the quota reader fails', async ({ page }) => {
@@ -214,7 +270,7 @@ test.describe('Local time outside UTC', () => {
   });
 });
 
-test('MP1705-4: confirmed peaks hatch only buckets in the visible bank and selected scope', async ({ page }) => {
+test('MP1705-4 and D712: confirmed peaks follow All Usage or the selected subscription', async ({ page }) => {
   const data = usageSample();
   const seed = data.projection.rows[0];
   for (const id of ['antigravity', 'copilot']) {
@@ -235,7 +291,8 @@ test('MP1705-4: confirmed peaks hatch only buckets in the visible bank and selec
   await expect(hatched).toHaveCount(1);
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
-  await expect(hatched).toHaveCount(0);
+  await expect(slots.nth(10)).toHaveAttribute('data-peak', 'true');
+  await expect(hatched).toHaveCount(1);
   await page.locator('[data-role=te-next]').click();
   await page.getByRole('button', { name: '2 · Claude Code' }).click();
   await expect(hatched).toHaveCount(0);
@@ -251,6 +308,7 @@ test('MP1705-4: confirmed peaks hatch only buckets in the visible bank and selec
 
 test('D712 design 1–8: Usage shows observed row trends, tier, range, missing readings and the selected heading', async ({ page }) => {
   const data = usageSample();
+  data.details.peaks = [{ rowId: 'codex', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z', status: 'confirmed' }];
   const costs = data.history.cost.models;
   const slot = (size, amount) => Array.from({ length: size }, (_, index) => index === 0 ? amount : 0);
   costs.today = costs.today.map(model => ({ ...model, trend: slot(24, model.pricedTokens + model.unpricedTokens) }));
@@ -276,11 +334,19 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   await page.getByRole('button', { name: '7天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(7);
   await expect(row('Alpha').locator('[data-role=te-usage-range]')).toHaveText(['7天', '7天']);
+  await expect(row('Alpha').locator('.te-usage-price b')).toHaveCSS('font-size', '11px');
+  await expect(page.locator('[data-role=te-usage-header-range]')).toHaveText('7天');
   await expect(title).toContainText('7天 · 每天');
   await expect(title).toHaveCSS('font-weight', '700');
   await page.getByRole('button', { name: '30天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(30);
   await expect(page.getByText('本周', { exact: true })).toBeVisible();
+  const clearLegend = await page.locator('[data-role=te-usage-chart]').evaluate(chart => {
+    const labels = chart.querySelector('.te-usage-bars').getBoundingClientRect();
+    const legend = chart.querySelector('.te-usage-peak').getBoundingClientRect();
+    return labels.bottom <= legend.top;
+  });
+  expect(clearLegend).toBe(true);
 
   const pending = data.projection.rows[1];
   pending.consent = 'unset'; pending.state = 'needs_consent'; pending.accounts = [];

@@ -261,6 +261,7 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
 export const teUsageWords = {
   en: {
     today: "Today · hourly", "7d": "7 days · daily", "30d": "30 days · weekly", now: "Today",
+    allCount: "All {count}", allTotal: "All {count}",
     weeksAgo: "{n}w ago", lastWeek: "This week", share: "Share ", estimate: "est.",
     hourly: "Hourly", daily: "Daily", noRecord: "No record",
     tokens: "tokens", output: "output tokens", empty: "No recorded usage", noModels: "No model breakdown",
@@ -268,6 +269,7 @@ export const teUsageWords = {
   },
   "zh-CN": {
     today: "今天 · 每小时", "7d": "7天 · 每天", "30d": "30天 · 每周", now: "今",
+    allCount: "全部 {count} 家", allTotal: "{count} 家合计",
     weeksAgo: "{n} 周前", lastWeek: "本周", share: "占 ", estimate: "估算",
     hourly: "每小时", daily: "每天", noRecord: "没有记录",
     tokens: "token", output: "输出 token", empty: "没有用量记录", noModels: "没有型号明细",
@@ -289,5 +291,85 @@ export const teWhereWords = {
     hidden: "项目名已隐藏", running: "运行中", last: "最近 {at}前", count: "{n} 个会话", oneSession: "1 个会话", countSeparator: " ", activeCount: "运行中 {n} 个",
     listed: "按列表中的会话统计", noSessions: "没有会话记录", noProjects: "没有项目记录",
     moreSessions: "还有会话未列出", moreProjects: "还有项目未列出",
+  },
+} as const;
+
+export const teModelWords = {
+  en: {
+    ladder: "Effort ladder", wireframe: "3D effort ladder", relativeCost: "Relative cost →", ability: "Ability ↑",
+    speed: "Speed ↗", noSpeed: "No published speeds for these tiers", empty: "No published tiers for models used in this range",
+    current: "Current ", switchView: "Press Models again to switch view",
+  },
+  "zh-CN": {
+    ladder: "档位梯子图", wireframe: "立体档位梯子图", relativeCost: "相对成本 →", ability: "能力 ↑",
+    speed: "速度 ↗", noSpeed: "这些档位没有已发布的速度", empty: "这个范围内用过的型号没有已发布的档位",
+    current: "当前 ", switchView: "再按「模型」切换视图",
+  },
+} as const;
+
+export const teReminderWords = {
+  en: { unread: "{n} unread", none: "No unread reminders", close: "Press again to mark as read" },
+  "zh-CN": { unread: "{n} 条未读", none: "没有未读提醒", close: "再按一次标为已读" },
+} as const;
+
+export const tePanelWords = {
+  en: {
+    settings: 'Settings', about: 'About ModelPlan', close: 'Close', subscriptions: 'Subscriptions', manage: 'Manage…',
+    keySounds: 'Key sounds', haptics: 'Haptics', selfTest: 'Launch self-test', motion: 'Reduce motion', contrast: 'Contrast',
+    appearance: 'Appearance', channel: 'Update channel', off: 'Off', on: 'On', system: 'System',
+    day: 'Silver', night: 'Black', standard: 'Standard', more: 'Enhanced', stable: 'Stable', beta: 'Beta',
+    version: 'Version {version}{build} · {channel}', build: ' ({n})', stableChannel: 'Stable channel', betaChannel: 'Beta channel',
+    info: 'A small instrument for seeing quota and comparing tiers',
+    website: 'Website', source: 'Source', privacy: 'Privacy', license: 'License',
+    privacyNote: 'Reads local sign-ins, uploads nothing', licenseNote: 'Font and vendor mark licenses',
+  },
+  'zh-CN': {
+    settings: '设置', about: '关于 ModelPlan', close: '关闭', subscriptions: '订阅', manage: '管理…',
+    keySounds: '按键声音', haptics: '触感', selfTest: '启动自检', motion: '减少动态', contrast: '对比度',
+    appearance: '外观', channel: '更新通道', off: '关', on: '开', system: '跟随系统',
+    day: '银 · 日', night: '黑 · 夜', standard: '标准', more: '增强', stable: '正式', beta: '测试',
+    version: '版本 {version}{build}· {channel}', build: '（{n}）', stableChannel: '正式通道', betaChannel: '测试通道',
+    info: '一台看得见额度、转得动档位的小仪器',
+    website: '网站', source: '源码', privacy: '隐私', license: '许可',
+    privacyNote: '只读本机登录，不上传', licenseNote: '字体与厂商标志许可',
+  },
+} as const;
+
+export const teSubscriptionWords = {
+  en: {
+    title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
+    localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider', connect: 'Add {name}',
+    chooseRoute: 'Choose how to read', added: 'Added', countOne: '{n} subscription', countMany: '{n} subscriptions',
+    details: 'Click a row for details', noRoute: 'No quota route yet',
+    allow: 'Allow reading', allowRead: 'Agree and connect', enterKey: 'Continue to secure entry',
+    revoke: 'Revoke consent', remove: 'Remove', confirmRevoke: 'Confirm revocation', confirmRemove: 'Confirm removal',
+    retry: 'Retry now', retryLogin: 'Retry', relogin: 'Sign in from Terminal first', permissions: 'Open System Settings', update: 'Check for updates',
+    empty: 'No subscriptions yet', emptyHint: 'Use Add… above to connect one',
+    reading: 'Reading', waiting: 'Waiting for consent', failed: 'Can’t read', 'signed-out': 'Sign-in expired', 'not-found': 'No local sign-in found',
+    fileUnreadable: 'No permission to read', network: 'Can’t reach the service', changed: 'The provider changed its interface',
+    reads: 'Reads', keeps: 'Keeps', last: 'Last read', never: 'Does not do', dash: '—', metered: 'Pay as you go',
+    secure: 'The API key you enter in the secure system field, kept in a restricted local file and used only for quota',
+    signIn: 'See the native consent details for this tool’s reading locations',
+    storage: 'Windows, remaining amounts, reset times (without identity information)',
+    limits: 'No upload of quota history or changes to your tool settings',
+    footer: 'Reads quota interfaces only · Keeps windows, remaining amounts and reset times on this Mac only · No uploads or tool settings changes',
+  },
+  'zh-CN': {
+    title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
+    localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家', connect: '接入 {name}',
+    chooseRoute: '选一种读法', added: '已接入', countOne: '{n} 个订阅', countMany: '{n} 个订阅',
+    details: '点一行看详情', noRoute: '暂无额度读法',
+    allow: '允许读取', allowRead: '同意并接入', enterKey: '继续到安全输入',
+    revoke: '撤销同意', remove: '移除', confirmRevoke: '确定撤销？再按一次', confirmRemove: '确定移除？再按一次',
+    retry: '现在重试', retryLogin: '重试', relogin: '先去终端登录', permissions: '打开系统设置', update: '检查更新',
+    empty: '还没有订阅', emptyHint: '按右上「接入…」加一家',
+    reading: '读取中', waiting: '等你同意', failed: '读不到', 'signed-out': '登录过期', 'not-found': '未找到本机登录',
+    fileUnreadable: '没有读取权限', network: '连不上服务', changed: '接口变了',
+    reads: '读什么', keeps: '存什么', last: '上次读到', never: '不做什么', dash: '—', metered: '按量付费',
+    secure: '系统安全输入的 API 密钥，存于本机受限文件，只用来问额度',
+    signIn: '在原生授权说明里查看这家的读取位置',
+    storage: '窗口、余量、重置时间（去掉身份信息）',
+    limits: '不上传额度历史，不改任何工具的设置',
+    footer: '只读额度相关的接口 · 只在这台 Mac 上存窗口、余量、重置时间 · 不上传 · 不改任何工具的设置',
   },
 } as const;

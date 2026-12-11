@@ -2,13 +2,17 @@
 import { CockpitBridge,type BridgeSource } from './bridge.js';
 import { deckModel } from './deck-model.js';
 import { createTESkin } from './skins/te/index.js';
+import { mountTEPanel } from './skins/te/panels.js';
 import { createRocketSkin } from './skins/rocket/index.js';
 import { newsClock } from './news-clock.js';
 declare global {interface Window {modelPlanCockpit?:{receive(raw:string):boolean;clear(raw:string):boolean;state(pageId?:string):string;reject():string};webkit?:{messageHandlers?:{cockpit?:{postMessage(message:string):void}}}}}
 const url=new URL(location.href),pageId=url.searchParams.get('pageId');
 const origin=url.protocol==='modelplan-cockpit:'&&url.hostname==='bundle'?'modelplan-cockpit://bundle':url.protocol==='http:'&&url.hostname==='127.0.0.1'?url.origin:null;
-const root=document.getElementById('cockpit');
-if(pageId&&origin&&root&&window.top===window) {
+const root=document.getElementById('cockpit'),panel=url.searchParams.get('panel');
+if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te'&&(panel==='settings'||panel==='about'||panel==='subscriptions')) {
+  const host = window.webkit as { messageHandlers?: { tePanel?: { postMessage(message: string): void } } } | undefined;
+  Object.defineProperty(window, 'modelPlanTEPanel', { value: mountTEPanel(root,panel,message=>host?.messageHandlers?.tePanel?.postMessage(message)) });
+} else if(pageId&&origin&&root&&window.top===window) {
   let bridge:CockpitBridge;
   const skin=url.searchParams.get('skin')==='te'?createTESkin():createRocketSkin();
   const mounted=skin.mount(root,{
