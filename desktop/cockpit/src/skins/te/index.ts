@@ -274,6 +274,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const selected = rows.find(row => row.id === scope);
     const pending = pendingTools();
     const detectionList = pending.length > 0 && rows.every(row => row.consent);
+    const allQuotaTitle = !detectionList && rows.length > PAGE_SIZE ?
+      text('quotaAllCount').replace('{n}', String(rows.length)) : text('quotaAll');
     const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : rows.length) / PAGE_SIZE) - 1);
     page = Math.min(maxPage, page);
     if (selected && !detectionList) page = Math.floor(rows.indexOf(selected) / PAGE_SIZE);
@@ -368,7 +370,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     } : undefined;
     const pageView = usage ?? where ?? modelView;
     const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
-      selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
+      selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : allQuotaTitle;
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
