@@ -1706,7 +1706,8 @@ struct DockHelpInteraction: Equatable {
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: CockpitEntryGlyph.image, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: now,
-                                   deckOpen: ignitionCockpitState != .closed, showsPercentages: oriented.showPercentages)
+                                   deckOpen: ignitionCockpitState != .closed, showsPercentages: oriented.showPercentages,
+                                   reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium

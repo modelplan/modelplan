@@ -127,23 +127,29 @@ import ModelPlanWire
         widget.presentationBackingScale = 1
         for (finish, dark) in [("silver", false), ("black", true)] {
             for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
-                for state in ["normal", "pending", "cant-read", "used-up", "overage", "peak-hatch", "many"] {
-                    let readings = try ids.prefix(state == "many" ? 6 : 4).enumerated().map { index, id in
-                        let unavailable = index == 1 && (state == "pending" || state == "cant-read")
+                for state in ["normal", "pending", "cant-read", "stale", "consent", "empty", "english",
+                              "used-up", "overage", "peak-hatch", "many"] {
+                    let count = state == "empty" ? 0 : state == "many" ? 6 : 4
+                    let readings = try ids.prefix(count).enumerated().map { index, id in
+                        let unavailable = index == 1 && ["pending", "cant-read", "consent"].contains(state)
+                        let stale = index == 1 && state == "stale"
                         let overage = index == 1 && state == "overage"
                         let remaining = overage || (index == 1 && state == "used-up") ? 0 : 85 - 13 * index
-                        let window = DockQuotaWindowInput(id: "week", period: .week, label: "周",
-                            remainingPercent: Double(remaining), resetsAt: base.addingTimeInterval(overage ? 3_600 : 5 * 86_400),
+                        let reset = base.addingTimeInterval(overage ? 3_600 : 5 * 86_400)
+                        var window = DockQuotaWindowInput(id: "week", period: .week, label: state == "english" ? "Weekly" : "周",
+                            remainingPercent: Double(remaining), resetsAt: reset,
                             durationSeconds: 604_800)
+                        if stale { window.validity = .retained(observedAt: base.addingTimeInterval(-3_900), until: reset) }
                         var input = DockInstrumentInput(id: id, name: names[index], windows: unavailable ? [] : [window])
-                        input.dataState = unavailable ? .unavailable : .fresh
+                        input.dataState = unavailable ? .unavailable : stale ? .stale : .fresh
                         if overage { input.fullWindowIDs = [window.id] }
                         return try DockInstrumentProjection.evaluate(input, now: base)
                     }
                     try widget.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),
-                        dark: dark, locale: "zh", marks: marks, topMark: CockpitEntryGlyph.image,
+                        dark: dark, locale: state == "english" ? "en" : "zh", marks: marks, topMark: CockpitEntryGlyph.image,
                         peakIDs: state == "peak-hatch" ? ["zai"] : [], failedIDs: state == "cant-read" ? ["zai"] : [],
-                        consentIDs: [], waitingIDs: state == "pending" ? ["zai"] : [], now: base, deckOpen: false)
+                        consentIDs: state == "consent" ? ["zai"] : [], waitingIDs: state == "pending" ? ["zai"] : [],
+                        now: base, deckOpen: false)
                     try write(widgetImage(widget), "d710/\(finish)-\(side)-\(state).png")
                 }
                 try await captureTEHover(finish: finish, dark: dark, size: size)
@@ -156,10 +162,14 @@ import ModelPlanWire
         let (app, view) = try await launch([.tight, .keptRecent, .keptOld, .unread], size: size, appearance: appearance)
         let host = app.composition.dock
         let id = WP15Rows.Member.tight.ref
+        try host.setWorkingSignals([.init(subscriptionID: id, bindingVerified: true, fresh: true,
+                                          observedOutput: true, expiresAt: base.addingTimeInterval(240))])
+        XCTAssertEqual(view.presentedReadingsForChecks[id]?.isWorking, true)
         let anchor = try XCTUnwrap(view.interactionAnchor(id))
         let content = try XCTUnwrap(host.cardContent(for: id, at: base))
         var hovered = false
         var opened = false
+        var brightLamp: NSColor?
         var time: TimeInterval = 0
         let clock = { time }
         let controller = DockInteractionController(clock: clock, scheduler: DockCommonModeScheduler(clock: clock)) {
@@ -192,7 +202,24 @@ import ModelPlanWire
                 host.card.cacheDisplay(in: bounds, to: bitmap)
                 panel = try XCTUnwrap(bitmap.cgImage)
             }
+            view.teActivityTimeForChecks = time
             let widget = try widgetImage(view)
+            if size == .medium && (frame == 0 || frame == 42) {
+                let lamp = try XCTUnwrap(NSBitmapImageRep(cgImage: widget)
+                    .colorAt(x: Int(anchor.maxX - 6), y: Int(anchor.minY + 6))?.usingColorSpace(.sRGB))
+                if frame == 0 {
+                    brightLamp = lamp
+                } else {
+                    XCTAssertGreaterThan(try XCTUnwrap(brightLamp).redComponent, lamp.redComponent + 0.3,
+                                         "The working lamp breathes from peak to floor over 1.4 seconds")
+                }
+                let crop = try XCTUnwrap(widget.cropping(to: CGRect(x: anchor.maxX - 16, y: anchor.minY - 2, width: 16, height: 16)))
+                let detail = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8,
+                    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                detail.interpolationQuality = .none
+                detail.draw(crop, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+                try write(XCTUnwrap(detail.makeImage()), "d710/\(finish)-lamp-\(frame == 0 ? "peak" : "floor")-4x.png")
+            }
             let context = try XCTUnwrap(CGContext(data: nil, width: 320, height: 360, bitsPerComponent: 8,
                 bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.setFillColor(CGColor(gray: 0.19, alpha: 1))

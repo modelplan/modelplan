@@ -468,13 +468,13 @@ enum DockGripInk {
     public func applyTEWidget(_ rows: [DockInstrumentReading], layout: TEWidgetLayout, dark: Bool,
                               locale: String, marks: [String: NSImage], topMark: NSImage?, peakIDs: Set<String>,
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
-                              deckOpen: Bool, showsPercentages: Bool = true) throws {
+                              deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
-                                showsPercentages: showsPercentages, deckOpen: deckOpen)
+                                showsPercentages: showsPercentages, reduceMotion: reduceMotion, deckOpen: deckOpen)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
     }
     public func setTEWidgetDeckOpen(_ value: Bool) {
@@ -499,6 +499,7 @@ enum DockGripInk {
         appliedGeometryScale = 1
         frame.size = face?.layout.body.size ?? CGSize(width: 240 * communityRowHeight / 44,
             height: max(communityRowHeight, CGFloat(rows.count) * communityRowHeight))
+        updateTEActivityTimer()
         refreshNodes(); needsDisplay = true
     }
     #if DEBUG
@@ -627,7 +628,7 @@ enum DockGripInk {
         needsDisplay = true
     }
     public func dispose(){teFace=nil;ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;onEmptyAction=nil;permitsEmptyAction=nil;onEmptyHover=nil;emptyHovered=false;onVisualReset=nil}
-    private func resetVisuals(keepingWorkingEffects:Bool=false){hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[]
+    private func resetVisuals(keepingWorkingEffects:Bool=false){teActivityTimer?.invalidate();teActivityTimer=nil;hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[]
         guard !keepingWorkingEffects else{return}
         onVisualReset?();for parent in workingLayerParents.values{parent.sublayers?.forEach{$0.removeFromSuperlayer()}}}
 
@@ -792,6 +793,26 @@ enum DockGripInk {
     }
     public override func viewWillMove(toWindow newWindow:NSWindow?){if newWindow==nil{readoutHolds=[:];refreshSweepRing=nil;resetVisuals()};super.viewWillMove(toWindow:newWindow)}
     public override func viewDidHide(){readoutHolds=[:];refreshSweepRing=nil;clearFocusedHelpExplanation();focusedGripIndex=nil;focusedNoticeID=nil;resetVisuals();super.viewDidHide()}
+    public override func viewDidUnhide() { super.viewDidUnhide(); updateTEActivityTimer() }
+
+    @_spi(DockResourceChecks) public var teActivityTimeForChecks: TimeInterval?
+    private var teActivityTimer: Timer?
+
+    private func updateTEActivityTimer() {
+        teActivityTimer?.invalidate()
+        teActivityTimer = nil
+        guard window?.occlusionState.contains(.visible) == true, !isHiddenOrHasHiddenAncestor,
+              let rects = teFace?.activityLampRects(order: orderedIDs, readings: readings), !rects.isEmpty else { return }
+        let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                for rect in rects { self.setNeedsDisplay(rect) }
+            }
+        }
+        teActivityTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     private func clearObservers(){
         windowObservers.forEach{NotificationCenter.default.removeObserver($0)};windowObservers=[]
         if let workspaceObserver{NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver);self.workspaceObserver=nil}
@@ -800,7 +821,7 @@ enum DockGripInk {
         super.viewDidMoveToWindow();clearObservers()
         if let window {
             windowObservers.append(NotificationCenter.default.addObserver(forName:NSWindow.didChangeOcclusionStateNotification,object:window,queue:.main){[weak self] _ in
-                MainActor.assumeIsolated {guard let self else{return};if self.window?.occlusionState.contains(.visible)==true{self.onNeedsFreshPresentation?()}else{self.resetVisuals()}}
+                MainActor.assumeIsolated {guard let self else{return};if self.window?.occlusionState.contains(.visible)==true{self.onNeedsFreshPresentation?();self.updateTEActivityTimer()}else{self.resetVisuals()}}
             })
             for name in [NSWindow.didChangeScreenNotification,NSWindow.didChangeBackingPropertiesNotification] {
                 windowObservers.append(NotificationCenter.default.addObserver(forName:name,object:window,queue:.main){[weak self] _ in
@@ -811,7 +832,7 @@ enum DockGripInk {
                 MainActor.assumeIsolated {self?.invalidatePresentation()}
             }
         }
-        if window != nil{onNeedsFreshPresentation?()}
+        if window != nil{onNeedsFreshPresentation?();updateTEActivityTimer()}
     }
     private func invalidatePresentation(){resetVisuals();onNeedsFreshPresentation?()}
     public func communityRowText(_ id:String) -> String? {
@@ -830,7 +851,7 @@ enum DockGripInk {
     public override func draw(_ dirtyRect:NSRect){
         if !failed, let teFace {
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
-            teFace.draw(order: orderedIDs, readings: readings)
+            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? ProcessInfo.processInfo.systemUptime)
             return
         }
         if let image {

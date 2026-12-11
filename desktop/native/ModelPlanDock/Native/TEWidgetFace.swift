@@ -14,13 +14,14 @@ import AppKit
     let overflowIDs: Set<String>
     let now: Date
     let showsPercentages: Bool
+    let reduceMotion: Bool
     var deckOpen: Bool
 
     private let light = NSColor(white: 0.94, alpha: 1)
     private let muted = NSColor(white: 0.60, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
 
-    func draw(order: [String], readings: [String: DockInstrumentReading]) {
+    func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval) {
         NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
         NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
         NSColor(white: dark ? 0.26 : 0.40, alpha: 1).setFill()
@@ -35,7 +36,7 @@ import AppKit
             if index == layout.tiles.count - 1, layout.hidden > 0 {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if order.indices.contains(index), let reading = readings[order[index]] {
-                draw(reading, tile: tile)
+                draw(reading, tile: tile, activityTime: activityTime)
             } else {
                 label("—", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: muted, weight: .medium)
             }
@@ -68,7 +69,23 @@ import AppKit
         state(row) == .ready && row.atOverageLimit ? "0%" : row.readout
     }
 
-    private func draw(_ row: DockInstrumentReading, tile: CGRect) {
+    func activityLampRects(order: [String], readings: [String: DockInstrumentReading]) -> [CGRect] {
+        guard !reduceMotion else { return [] }
+        return zip(order, layout.tiles).compactMap { id, tile in
+            guard let row = readings[id], showsActivity(row) else { return nil }
+            return lampRect(in: tile).insetBy(dx: -5, dy: -5).intersection(tile)
+        }
+    }
+
+    private func showsActivity(_ row: DockInstrumentReading) -> Bool {
+        row.isWorking && state(row) == .ready
+    }
+
+    private func lampRect(in tile: CGRect) -> CGRect {
+        CGRect(x: tile.maxX - 7.5, y: tile.minY + 4.5, width: 3, height: 3)
+    }
+
+    private func draw(_ row: DockInstrumentReading, tile: CGRect, activityTime: TimeInterval) {
         let side = tile.width
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
         let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
@@ -79,10 +96,23 @@ import AppKit
         let ink = state == .ready ? light : muted
         let markBox = CGRect(x: tile.midX - markSide / 2, y: tile.minY + 3, width: markSide, height: markSide)
         if let mark = marks[row.subscriptionID] {
-            mark.draw(in: markBox, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            mark.draw(in: markBox, from: .zero, operation: .sourceOver,
+                      fraction: used || state == .failed ? 0.45 : 1, respectFlipped: true, hints: nil)
         } else {
             label(String((row.alias ?? row.name).prefix(2)), at: markBox.insetBy(dx: -5, dy: 0), size: markSide - 1,
                   ink: ink, weight: .semibold)
+        }
+        if showsActivity(row) {
+            let alpha = CGFloat(reduceMotion ? 1 : 0.675 + 0.325 * cos(activityTime * 2 * .pi / 2.8))
+            let lamp = lampRect(in: tile)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = light.withAlphaComponent(0.55 * alpha)
+            shadow.shadowBlurRadius = dark ? 5 : 4
+            shadow.set()
+            light.withAlphaComponent(alpha).setFill()
+            NSBezierPath(ovalIn: lamp).fill()
+            NSGraphicsContext.restoreGraphicsState()
         }
         let value: String
         if used, let reset = row.selectedResetAt, let restore = DockRestoreText.text(until: reset, now: now, chinese: chinese) { value = restore }
@@ -157,6 +187,11 @@ import AppKit
                 context.addLine(to: CGPoint(x: x + 3, y: bar.minY))
             }
             context.strokePath(); context.restoreGState()
+        }
+        if state == .ready, let timeLeft = row.timeLeftFraction {
+            let x = bar.minX + bar.width * CGFloat(timeLeft)
+            light.setFill()
+            CGRect(x: x - 0.75, y: bar.minY - 1, width: 1.5, height: bar.height + 2).fill()
         }
     }
 
