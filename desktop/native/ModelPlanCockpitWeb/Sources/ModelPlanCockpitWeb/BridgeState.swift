@@ -74,8 +74,14 @@ public struct CockpitAppearance: Equatable, Sendable {
   /// Subscription visibility from Settings; session data remains available to the tape.
   public let hiddenMembers: [String]
   public let skin: Skin
-  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite) {
+  public let teContrast: Bool, teKeySounds: Bool, teSelfTest: Bool, teMotionOff: Bool
+  fileprivate var teFields: [String: Bool] {
+    guard skin.usesTE else { return [:] }
+    return ["teContrast": teContrast, "teKeySounds": teKeySounds, "teSelfTest": teSelfTest, "teMotionOff": teMotionOff]
+  }
+  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite, teContrast: Bool = false, teKeySounds: Bool = false, teSelfTest: Bool = false, teMotionOff: Bool = false) {
     self.skin = skin
+    self.teContrast = teContrast; self.teKeySounds = teKeySounds; self.teSelfTest = teSelfTest; self.teMotionOff = teMotionOff
     self.showProjectNames = showProjectNames; self.showUsedPercent = showUsedPercent; self.showAllModels = showAllModels; self.size = size
     var seen = Set<String>()
     self.memberOrder = Array(memberOrder.filter { $0 != "all" && CockpitMemberScopes.isValidKey($0) && seen.insert($0).inserted }.prefix(256))
@@ -496,13 +502,14 @@ public final class CockpitBridgeState {
     guard !loaded else { throw CockpitBridgeError.unavailable }
     guard CockpitMemberScopes.isValidKey(shell.scope) else { throw CockpitBridgeError.invalidMessage }
     loaded = true
-    var extra: [String: Any] = [
-      "appearance": [
+    var presentation: [String: Any] = [
         "theme": appearance.theme.rawValue, "locale": appearance.locale.rawValue,
         "reduceMotion": appearance.reduceMotion, "reduceTransparency": appearance.reduceTransparency,
         "showProjectNames": appearance.showProjectNames,
-      ],
-      "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
+    ]
+    for (key, value) in appearance.teFields { presentation[key] = value }
+    var extra: [String: Any] = [
+      "appearance": presentation, "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
     // G3-56: sent only when there is something to restore, so a page that has none sees the unchanged contract.
     if CockpitCautionIdentities.valid(ackedCautions), !ackedCautions.isEmpty { extra["ackedCautions"] = ackedCautions }
@@ -522,6 +529,7 @@ public final class CockpitBridgeState {
       "reduceMotion": appearance.reduceMotion, "reduceTransparency": appearance.reduceTransparency,
       "showProjectNames": appearance.showProjectNames, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
+    for (key, value) in appearance.teFields { extra[key] = value }
     // D244: absent means the default order, so a reset in Settings reaches an open page too.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }
