@@ -978,6 +978,50 @@ export function desktopOwnerTestProblems(text) {
   return problems;
 }
 
+// D715: the pinned trusted-mac.yml archives the Dock visual probes for every task (owner-gui included) and fetches origin/main
+// before the partition reads rocket-frozen.json, so the train and merge queue read exclusions from main, never from the PR.
+export const TRUSTED_MAC_PATH = ".github/workflows/trusted-mac.yml";
+export function trustedMacCaptureProblems(text) {
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) return [`trusted-mac.yml must parse as YAML: ${parsed.error}`];
+  if (!parsed.doc) return [];
+  const problems = [];
+  const jobs = parsed.doc.jobs && typeof parsed.doc.jobs === "object" ? parsed.doc.jobs : {};
+  const native = jobs.native;
+  const probe = stepList(native).find((s) => s.uses && /^actions\/upload-artifact@/.test(s.uses) && /^dock-visual-/.test(String(s.with?.name ?? "")));
+  if (!probe) problems.push("trusted-mac.yml: the native job has no dock-visual upload");
+  else {
+    const cond = String(probe.if ?? "");
+    if (/native-owner-gui/.test(cond) || !/\balways\(\)/.test(cond)) problems.push("trusted-mac.yml: the dock-visual upload must run always(), owner-gui task included");
+    if (!/dock-instrument-checks\/dock-visual\//.test(String(probe.with?.path ?? ""))) problems.push("trusted-mac.yml: the dock-visual upload must read dock-instrument-checks/dock-visual/");
+    if (String(probe.with?.["retention-days"]) !== "3") problems.push("trusted-mac.yml: the dock-visual upload keeps 3 days");
+  }
+  for (const [id, job] of Object.entries(jobs)) {
+    const steps = stepList(job);
+    const first = steps.findIndex((s) => typeof s.run === "string" && /native_test_partition\.py/.test(s.run));
+    if (first === -1) continue;
+    const fetched = steps.findIndex((s) => typeof s.run === "string" && /git[^\n]*\bfetch\b[^\n]*--no-tags[^\n]*--depth=1[^\n]*\borigin main\b/.test(s.run));
+    if (fetched === -1 || fetched > first) problems.push(`trusted-mac.yml: job ${id} must fetch origin main before it runs native_test_partition.py`);
+  }
+  return problems;
+}
+
+// Every caller pins trusted-mac.yml to one and the same full commit SHA. files: { path: text } of the workflows.
+export function trustedMacPinProblems(files) {
+  const pins = new Map();
+  for (const [p, text] of Object.entries(files)) {
+    if (p === TRUSTED_MAC_PATH) continue;
+    for (const m of text.matchAll(/uses:\s*modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@(\S+)/g)) {
+      if (!pins.has(m[1])) pins.set(m[1], []);
+      pins.get(m[1]).push(p);
+    }
+  }
+  const problems = [];
+  for (const [ref, paths] of pins) if (!/^[0-9a-f]{40}$/.test(ref)) problems.push(`trusted-mac.yml is pinned to ${ref} (not a full commit SHA) in ${[...new Set(paths)].join(", ")}`);
+  if (pins.size > 1) problems.push(`callers pin trusted-mac.yml to ${pins.size} different refs: ${[...pins.keys()].join(", ")}`);
+  return problems;
+}
+
 // GitHub runs top-level .yml and .yaml files under .github/workflows/.
 export function isWorkflowFile(path) {
   return /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path);
@@ -1039,6 +1083,7 @@ export function workflowProblems(text, path = "") {
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
   if (path === DESKTOP_PATH) for (const p of desktopOwnerTestProblems(text)) problems.add(p);
+  if (path === TRUSTED_MAC_PATH) for (const p of trustedMacCaptureProblems(text)) problems.add(p);
   for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
