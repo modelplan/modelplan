@@ -78,10 +78,21 @@ import ModelPlanWire
         XCTAssertFalse(rowsInSettings.contains { $0.key == .skin })
     }
 
-    func testD678PendingAndFailedRowsHaveDifferentTECaptions() async throws {
+    func testD678PendingAndFailedRowsPaintDistinctReadoutsAtEveryTESize() async throws {
+        for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
+            try await checkTEReadStates(size: size, side: side)
+        }
+    }
+
+    private func checkTEReadStates(size: SettingsSize, side: Int) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-state-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update {
+            $0.size = size
+            $0.dockEdge = .right
+            $0.showPercentages = true
+        }
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let rows = try HostPairedProjectionTests.rows(weekly: 75)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
@@ -95,7 +106,9 @@ import ModelPlanWire
 
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
         let dock = app.composition.dock
-        let id = try XCTUnwrap(dock.dockView.presentedReadingsForChecks.keys.first)
+        let view = dock.dockView
+        XCTAssertEqual(view.bounds.width, CGFloat(side))
+        let id = try XCTUnwrap(view.presentedReadingsForChecks.keys.first)
         func deliver(_ state: String, sequence: Int) async throws {
             var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [String: Any])
             object["sequence"] = sequence
@@ -114,17 +127,51 @@ import ModelPlanWire
             await app.composition.store.consume(.rowsChanged(reply, invalidRowCount: 0))
         }
         func help() throws -> String {
-            let nodes = (dock.dockView.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
             return try XCTUnwrap(node.accessibilityHelp())
+        }
+        func readoutPixels() throws -> [[CGFloat]] {
+            let tile = try XCTUnwrap(view.interactionAnchor(id))
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
+                height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: view.bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            view.draw(view.bounds)
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            // Sample the main readout, clear of the vendor mark, bar and M/L caption.
+            return (Int(tile.minY) + 18..<Int(tile.minY) + 31).map { y in
+                (Int(tile.minX) + 3..<Int(tile.maxX) - 3).map { x in
+                    bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
+                }
+            }
         }
 
         try await deliver("pending", sequence: 8)
         XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[id]?.cardReadingState, .loading)
+        XCTAssertEqual(try dock.cardContent(for: id)?.sourceAndAge, WidgetCardText.reading.value(.english))
         XCTAssertTrue(try help().contains("Reading"))
+        XCTAssertNil(view.presentedReadingsForChecks[id]?.remainingPercent)
+        let pending = try readoutPixels()
+        XCTAssertTrue(pending.contains { row in row.filter { (0.35...0.75).contains($0) }.count >= 4 },
+                      "\(size.rawValue) pending paints the muted dash")
+        XCTAssertFalse(pending.joined().contains { $0 > 0.8 }, "\(size.rawValue) pending has no reversed badge")
+
         try await deliver("failed", sequence: 9)
         XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[id]?.cardReadingState, .error)
+        XCTAssertEqual(try dock.cardContent(for: id)?.actionLabel, WidgetCardText.readAgain.value(.english))
         XCTAssertTrue(try help().contains("Could not read"))
+        XCTAssertNil(view.presentedReadingsForChecks[id]?.remainingPercent)
+        let failed = try readoutPixels()
+        XCTAssertTrue(failed.contains { row in
+            guard let left = row.firstIndex(where: { $0 > 0.8 }),
+                  let right = row.lastIndex(where: { $0 > 0.8 }), left < right else { return false }
+            return row[left..<right].contains { $0 < 0.2 }
+        }, "\(size.rawValue) failed paints the dark question mark inside a light badge")
     }
 
     /// macrev2-1201-1 (G3-161): through the official normal entry, a newer rows delivery replaces the admitted content
