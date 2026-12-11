@@ -17,6 +17,7 @@ import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slo
 import { usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
 import { modelMap } from './models.js';
+import { teTourWords } from '../../strings/te.js';
 import { mountTETour } from './tour.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
@@ -89,11 +90,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     <output class="te-dot" data-grid data-role="te-dot"></output>
     <svg class="te-dial-scale" width="112" height="112" aria-hidden="true">${dialLabels}</svg>
     <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>`;
-  const tour = mountTETour(root, () => actions.action('teTourDone'), abort.signal);
   const get = <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!;
   const buttons = (role: string) => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)];
   const screen = get('te-screen');
   screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  const tour = mountTETour(root, screen, () => actions.action('teTourDone'), abort.signal);
   const top = screen.firstElementChild as HTMLElement, lower = screen.lastElementChild as HTMLElement;
   const subKeys = buttons('te-subscription'), modelButtons = buttons('te-model-key');
   const rowBrand = (row: QuotaRow) => brand(row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ?
@@ -371,7 +372,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       labels: '',
     } : undefined;
     const pageView = usage ?? where ?? modelView;
-    const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
+    const heading = firstRun && appearance.teTour ? teTourWords[appearance.locale].firstRun : pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
       selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);

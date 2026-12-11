@@ -25,7 +25,7 @@ test('TE tour shows six accessible steps, finishes once, and can replay after th
   await page.keyboard.press('ArrowLeft');
   await expect(guide).toHaveAttribute('data-step', '4');
   await page.keyboard.press('ArrowRight');
-  await guide.getByRole('button', { name: 'Finish' }).click();
+  await guide.getByRole('button', { name: 'Enter Finish' }).click();
   await expect(guide).toHaveCount(0);
   const completions = () => page.evaluate(() => window.sent.filter(message => message.action === 'teTourDone'));
   expect(await completions()).toHaveLength(1);
@@ -50,4 +50,36 @@ test('TE Settings requests replay from the app', async ({ page }) => {
   }))).toBe(true);
   await page.getByRole('button', { name: 'Replay tour' }).click();
   expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'replayTour' }]);
+});
+
+test('D712: tour copy belongs to the lower display and the dial demonstration remains read-only', async ({ page }) => {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, locale: 'zh-CN' }, shell })).toBe(true);
+  const firstRun = sampleWithDetails();
+  firstRun.projection.rows = [];
+  firstRun.details.recentSessions = [];
+  expect(await receive('display', { data: firstRun })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'claude', name: 'Claude Code', detected: true, quotaSources: [] }] })).toBe(true);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', teTour: true })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  const heading = page.getByRole('heading', { name: '认识操控台' });
+  await expect(heading).toBeVisible();
+  const [titleBox, screenBox] = await Promise.all([heading.boundingBox(), page.locator('[data-role=te-screen]').boundingBox()]);
+  expect(titleBox.y).toBeGreaterThanOrEqual(screenBox.y + screenBox.height / 2);
+  await expect(page.locator('.te-screen-title')).toContainText('第一次打开');
+  for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('[data-role=te-dial]')).toHaveCSS('opacity', '1');
+  await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
+  expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('[data-role=quota-tape]')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByText(/^点菜单栏图标 = 速览/)).toBeVisible();
 });

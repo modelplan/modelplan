@@ -6,8 +6,14 @@ type Locale = keyof typeof teTourWords;
 const highlights = [null, [14, 46, 88, 370], [14, 414, 340, 52],
   [430, 404, 150, 124], [104, 332, 460, 82], [478, 14, 88, 36]] as const;
 
-export function mountTETour(root: HTMLElement, complete: () => void, signal: AbortSignal) {
-  const siblings = [...root.children];
+export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: () => void, signal: AbortSignal) {
+  const masked = [...root.children].filter(node => node !== screen).concat([...screen.children]);
+  const shade = document.createElement('i');
+  const border = document.createElement('i');
+  shade.className = 'te-tour-shade';
+  border.className = 'te-tour-border';
+  shade.setAttribute('aria-hidden', 'true');
+  border.setAttribute('aria-hidden', 'true');
   const guide = document.createElement('section');
   guide.className = 'te-tour';
   guide.setAttribute('role', 'dialog');
@@ -19,17 +25,21 @@ export function mountTETour(root: HTMLElement, complete: () => void, signal: Abo
     const words = teTourWords[locale];
     const [title, line, detail] = words.steps[step];
     const spot = highlights[step];
-    guide.dataset.step = String(step);
+    guide.dataset.step = root.dataset.tourStep = String(step);
     guide.setAttribute('aria-label', words.steps[0][0]);
-    guide.innerHTML = `<i aria-hidden="true"></i><div class="te-tour-card">
-      <h2 tabindex="-1">${step ? `${step} / ${highlights.length - 1} · ` : ''}${html(title)}</h2>
+    const forward = step === 0 ? words.start : step === highlights.length - 1 ? words.finish : words.next;
+    guide.innerHTML = `<h2 tabindex="-1">${step ? `${step} / ${highlights.length - 1} · ` : ''}${html(title)}</h2>
       <p>${html(line)}</p><p>${html(detail)}</p>
-      <div class="te-tour-controls">${step ? `<button type="button" data-tour="back">${words.back}</button>` : ''}
-      <button type="button" data-tour="skip">${words.skip}</button>
-      <button type="button" data-tour="next">${step === 0 ? words.start : step === highlights.length - 1 ? words.finish : words.next}</button></div></div>`;
+      <div class="te-tour-controls">
+        <button type="button" data-tour="next">${step === 0 || step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
+        ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
+        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>
+      </div>`;
+    border.hidden = !spot;
     if (spot) {
-      const highlight = guide.firstElementChild as HTMLElement;
-      [highlight.style.left, highlight.style.top, highlight.style.width, highlight.style.height] = spot.map(value => `${value}px`);
+      for (const node of [shade, border]) {
+        [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);
+      }
     }
     guide.querySelector('h2')?.focus({ preventScroll: true });
   }
@@ -37,7 +47,10 @@ export function mountTETour(root: HTMLElement, complete: () => void, signal: Abo
   function close() {
     if (!guide.isConnected) return;
     guide.remove();
-    siblings.forEach(element => element.removeAttribute('inert'));
+    shade.remove();
+    border.remove();
+    delete root.dataset.tourStep;
+    masked.forEach(element => element.removeAttribute('inert'));
     previous?.focus({ preventScroll: true });
     previous = null;
   }
@@ -86,8 +99,10 @@ export function mountTETour(root: HTMLElement, complete: () => void, signal: Abo
       }
       locale = language; step = 0;
       previous = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : null;
-      siblings.forEach(element => element.setAttribute('inert', ''));
-      root.append(guide); paint();
+      masked.forEach(element => element.setAttribute('inert', ''));
+      root.append(shade, border);
+      screen.append(guide);
+      paint();
     },
   };
 }
