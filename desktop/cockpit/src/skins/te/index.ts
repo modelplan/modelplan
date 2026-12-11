@@ -615,7 +615,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       return;
     }
     const key = event.key.toLowerCase();
-    if (key === 'enter' && event.repeat) { event.preventDefault(); return; }
+    if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
     const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3',
       t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {

@@ -4,7 +4,7 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 
 const now = new Date('2026-11-04T12:30:00Z');
 
-test('TE reminders open in the lower screen and only the second Alerts press acknowledges the current quota cycle', async ({ page }) => {
+function reminderFixture() {
   const data = sampleWithDetails();
   const [row] = data.projection.rows;
   const [account] = row.accounts;
@@ -17,6 +17,10 @@ test('TE reminders open in the lower screen and only the second Alerts press ack
   account.windows = [{ ...account.windows[0], id: 'week', role: 'weekly', durationSeconds: 604_800,
     label: { en: 'Week', zh: '周' }, remainingPercent: 8, full: false, current: true,
     resetsAt: '2026-11-08T12:30:00Z', validUntil: account.freshUntil }];
+  return data;
+}
+
+async function openReminders(page, data) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -30,7 +34,13 @@ test('TE reminders open in the lower screen and only the second Alerts press ack
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+  return receive;
+}
 
+test('TE reminders open in the lower screen and only the second Alerts press acknowledges the current quota cycle', async ({ page }) => {
+  const data = reminderFixture();
+  const receive = await openReminders(page, data);
+  const [account] = data.projection.rows[0].accounts;
   const key = page.getByRole('button', { name: 'Alerts', exact: true });
   await expect(key).toHaveAttribute('data-unread', '1', { timeout: 2500 });
   await key.press('Enter');
@@ -50,6 +60,31 @@ test('TE reminders open in the lower screen and only the second Alerts press ack
   account.windows[0].resetsAt = '2026-11-15T12:30:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '1');
+});
+
+test('B1: holding L never acknowledges until the next physical press', async ({ page }) => {
+  await openReminders(page, reminderFixture());
+  const key = page.locator('[data-role=te-alert]');
+  const acks = () => page.evaluate(() => window.sent.filter(message => message.action === 'cautionAck'));
+  await expect(key).toHaveAttribute('data-unread', '1');
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
+
+  await page.keyboard.down('l');
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  for (let repeat = 0; repeat < 2; repeat++) {
+    await page.keyboard.down('l');
+    await expect(key).toHaveAttribute('aria-pressed', 'true', { timeout: 2000 });
+    await expect(key).toHaveAttribute('data-unread', '1');
+    expect(await acks()).toHaveLength(0);
+  }
+
+  await page.keyboard.up('l');
+  await page.keyboard.press('l');
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
+  await expect(key).toHaveAttribute('data-unread', '0');
+  const sent = await acks();
+  expect(sent).toHaveLength(1);
+  expect(sent[0].ids).toHaveLength(1);
 });
 
 test.use({ timezoneId: 'UTC' });
