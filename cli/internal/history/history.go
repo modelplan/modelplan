@@ -13,9 +13,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -76,8 +78,21 @@ func Path(cache string) string { return filepath.Join(cache, "observed", "cycles
 // Off: the user turned recording off.
 func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
-// Load never fails: a missing or unreadable ledger is empty; one of a newer schema is empty with Newer set.
+// Load returns quota history admitted for the current reader scopes.
 func Load(cache string) Ledger {
+	l := load(cache)
+	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
+		side, _ := loadFeeds(Path(cache))
+		l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
+			return withdrawnCodexHistory(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
+		})
+	}
+	return l
+}
+
+// load reads the entire ledger for a writer. A withdrawal hides history;
+// only a scoped Forget erases it.
+func load(cache string) Ledger {
 	l := Ledger{SchemaVersion: 1}
 	b, err := os.ReadFile(Path(cache))
 	if err != nil || len(b) > 1<<20 {
@@ -109,7 +124,7 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	defer unlock()
-	l := Load(cache)
+	l := load(cache)
 	if l.Newer {
 		return nil // a newer build's ledger: not ours to overwrite
 	}
@@ -152,6 +167,16 @@ func observe(cache string, r quota.Report, now time.Time) error {
 func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
 	entries, status := quota.LoadLedgerFeeds(quota.LedgerFeedsPath(ledger))
 	return entries, status == "" || status == "missing"
+}
+
+func withdrawnCodexHistory(side []quota.LedgerFeed, row quota.LedgerFeed, feeds []string) bool {
+	if row.Source != "codex" {
+		return false
+	}
+	if matched := quota.MatchLedgerFeed(side, row); matched != nil {
+		feeds = matched
+	}
+	return quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
 }
 
 func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time, used float64, readings int) quota.LedgerFeed {
