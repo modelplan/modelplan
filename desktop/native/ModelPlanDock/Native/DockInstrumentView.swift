@@ -983,7 +983,7 @@ enum DockGripInk {
         for id in orderedIDs {guard let reading=readings[id],let rect=stationRect(id) else{continue}
             let stale = reading.dataState == .stale ? (reading.unavailableReason ?? (locale.hasPrefix("zh") ? "部分读数已过期" : "Some readings are stale")) : nil
             // B4f: a plugin ring draws its number alone; VoiceOver still reads what it measures ("内存 77%").
-            let spoken=reading.pluginRing?.accessibilityReadout ?? reading.readout
+            let spoken=reading.pluginRing?.accessibilityReadout ?? teFace?.accessibilityReadout(reading) ?? reading.readout
             // The neutral edition has no separate spoken channel: with percentages hidden no number is exposed at all.
             let shownSpoken:String?=community && !communityShowsPercentages ? nil : spoken
             let status = teFace?.stateDescription(reading) ?? stale

@@ -55,12 +55,17 @@ import AppKit
 
     func stateDescription(_ row: DockInstrumentReading) -> String? {
         switch state(row) {
-        case .ready: return nil
+        case .ready:
+            return row.atOverageLimit ? TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) : nil
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
         case .failed: return chinese ? "读不到" : "Could not read"
         case .stale: return chinese ? "旧读数" : "Stale reading"
         }
+    }
+
+    func accessibilityReadout(_ row: DockInstrumentReading) -> String {
+        state(row) == .ready && row.atOverageLimit ? "0%" : row.readout
     }
 
     private func draw(_ row: DockInstrumentReading, tile: CGRect) {
@@ -69,6 +74,7 @@ import AppKit
         let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
         let plate = NSColor(white: dark ? 0.025 : 0.045, alpha: 1)
         let state = state(row)
+        let overage = state == .ready && row.atOverageLimit
         let used = DockRestoreText.isUsedUp(row)
         let ink = state == .ready ? light : muted
         let markBox = CGRect(x: tile.midX - markSide / 2, y: tile.minY + 3, width: markSide, height: markSide)
@@ -100,13 +106,25 @@ import AppKit
             }
         case .waiting:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
+        case .ready where overage:
+            if showsPercentages {
+                let numeralSize: CGFloat = side <= 48 ? 13 : type
+                let compactReadout = CGRect(x: readout.minX, y: markBox.maxY - 1, width: readout.width, height: numeralSize + 4)
+                label("0%", at: compactReadout, size: numeralSize, ink: ink, weight: .semibold)
+            }
         case .ready, .consent, .stale:
             if showsPercentages {
                 label(value, at: readout, size: value.count > 4 ? type - 5 : type, ink: ink, weight: .semibold)
             }
         }
-        let barY = tile.maxY - (side > 48 ? 15 : 7)
-        if side > 48 {
+        let barY = tile.maxY - (overage ? 4 : side > 48 ? 15 : 7)
+        if overage {
+            let caption = CGRect(x: readout.minX, y: tile.maxY - 22, width: readout.width, height: 10)
+            label(TEWidgetOverage.label(chinese: chinese), at: caption, size: 8, ink: muted, weight: .medium)
+            if let reset = TEWidgetOverage.resetText(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
+                label(reset, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
+            }
+        } else if side > 48 {
             let caption: String
             switch state {
             case .consent: caption = chinese ? "待同意" : "Consent"
@@ -126,7 +144,7 @@ import AppKit
             (CGFloat(i) < round(CGFloat(fraction) * 12) ? ink : NSColor(white: 0.16, alpha: 1)).setFill()
             CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height).fill()
         }
-        if side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
+        if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
            let rest = other.remainingFraction {
             muted.setFill()
             CGRect(x: bar.minX, y: bar.maxY + 1, width: bar.width * CGFloat(max(0, min(1, rest))), height: 1.5).fill()

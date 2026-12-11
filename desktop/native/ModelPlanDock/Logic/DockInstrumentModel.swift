@@ -133,6 +133,8 @@ public struct DockInstrumentReading: Equatable, Sendable {
     /// D667: a used-up ring's centre text, when the window comes back ("1天后" / "in 1d"), drawn in the neutral ink in place
     /// of a red "0%". Set by the view for its locale (DockRestoreText); nil everywhere else.
     public var restoreReadout: String? = nil
+    /// AUD-07: the selected current window has no included quota left and permits paid overage.
+    public var atOverageLimit = false
     /// A transient display frame; the admitted reading and its observation time are never changed.
     /// `shown` keeps the outgoing number on screen while it fades out (G3-98).
     @_spi(DockResourceChecks) public func refreshSweepFrame(progress: Double, readout shown: String? = nil) -> DockInstrumentReading {
@@ -147,7 +149,8 @@ public struct DockInstrumentReading: Equatable, Sendable {
             remainingPercent: remainingPercent, readout: shown ?? readout, status: status, dataState: dataState,
             unavailableReason: unavailableReason, timeLeftFraction: timeLeftFraction,
             isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed,
-            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag, restoreReadout: restoreReadout)
+            pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag, restoreReadout: restoreReadout,
+            atOverageLimit: atOverageLimit)
     }
     /// Gallery-only fixture: the prototype varies level independently of its fixed 75% arc.
     @_spi(DockResourceChecks) public func comparisonFixture(status: DockQuotaStatus) -> DockInstrumentReading {
@@ -156,7 +159,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             duplicateAccountTag:duplicateAccountTag,
             outer: fixtureOuter, inner: inner, selectedWindowID: selectedWindowID, selectedWindowLabel: selectedWindowLabel,
             selectedResetAt: selectedResetAt, remainingPercent: remainingPercent, readout: readout, status: status,
-            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, restoreReadout: restoreReadout)
+            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, restoreReadout: restoreReadout, atOverageLimit: atOverageLimit)
     }
 }
 
@@ -183,6 +186,32 @@ public enum DockRestoreText {
     }
 }
 
+public enum TEWidgetOverage {
+    public static func label(chinese: Bool) -> String { chinese ? "超额按量" : "Overage" }
+
+    public static func resetText(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
+        guard let seconds = reset?.timeIntervalSince(now), seconds.isFinite, seconds > 0,
+              seconds < Double(Int.max / 60) else { return nil }
+        let minutes = Int(ceil(seconds / 60))
+        let days = minutes / 1440, hours = minutes / 60 % 24, rest = minutes % 60
+        let duration: String
+        if days > 0 {
+            duration = (chinese ? "\(days)天" : "\(days)d") + (compact || hours == 0 ? "" : (chinese ? "\(hours)时" : " \(hours)h"))
+        } else if hours > 0 {
+            duration = (chinese ? "\(hours)时" : "\(hours)h") + (compact || rest == 0 ? "" : (chinese ? "\(rest)分" : " \(rest)m"))
+        } else {
+            duration = chinese ? (compact ? "\(minutes)分" : "\(minutes) 分钟") : "\(minutes)m"
+        }
+        return chinese ? "\(duration)后恢复" : "\(compact ? "in" : "resets in") \(duration)"
+    }
+
+    public static func detail(until reset: Date?, now: Date, chinese: Bool) -> String {
+        let title = label(chinese: chinese)
+        guard let resetText = resetText(until: reset, now: now, chinese: chinese) else { return title }
+        return title + " · " + resetText
+    }
+}
+
 /// Truth/identity projection only. Fixed artwork/ring geometry belongs to the injected appearance source.
 public enum DockInstrumentProjection {
     /// The one rule for whether a window's number may be shown now: every surface reads it through here.
@@ -204,6 +233,9 @@ public enum DockInstrumentProjection {
         guard w.resetsAt.map({$0 > now}) ?? true,
               let r=w.remainingPercent, r.isFinite, (0...100).contains(r) else {return nil}
         return r
+    }
+    public static func isAtOverageLimit(_ window: DockQuotaWindowInput, in input: DockInstrumentInput, now: Date) -> Bool {
+        input.dataState == .fresh && input.fullWindowIDs.contains(window.id) && admittedRemaining(window, in: input, now: now) == 0
     }
     /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
     public static let apiBalanceWindowID = "balance"
@@ -283,6 +315,7 @@ public enum DockInstrumentProjection {
             outer:arc(outer),inner:arc(inner),selectedWindowID:selected?.id,selectedWindowLabel:selected?.label,
             selectedResetAt:selected.flatMap { value($0) == nil ? nil : $0.resetsAt },
             remainingPercent:remaining,readout:text,status:selectedStatus,dataState:input.dataState,
-            unavailableReason:(remaining == nil || input.dataState == .stale) ? input.unavailableReason : nil,timeLeftFraction:time,isWorking:working,jetEligible:working && remaining != nil,clockShowsElapsed:input.showUsedPercent,readoutDimmed:dimmed(selected),windowTag:windowTag)
+            unavailableReason:(remaining == nil || input.dataState == .stale) ? input.unavailableReason : nil,timeLeftFraction:time,isWorking:working,jetEligible:working && remaining != nil,clockShowsElapsed:input.showUsedPercent,readoutDimmed:dimmed(selected),windowTag:windowTag,
+            atOverageLimit: selected.map { isAtOverageLimit($0, in: input, now: now) } ?? false)
     }
 }

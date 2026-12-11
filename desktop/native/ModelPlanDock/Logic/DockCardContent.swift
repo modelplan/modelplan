@@ -74,7 +74,7 @@ public struct DockCardContent:Equatable,Sendable {
 
 public enum DockCardProjection {
     /// Reuse the canonical Dock quota truth/readout rules. Other facts/copy come from the validated owner.
-    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],leadingRows:[DockCardRow]=[],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=Double(QuotaColour.defaultRed),yellowBelow:Double=Double(QuotaColour.defaultYellow),at now:Date)throws->DockCardContent{
+    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],leadingRows:[DockCardRow]=[],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=Double(QuotaColour.defaultRed),yellowBelow:Double=Double(QuotaColour.defaultYellow),teOverageCopy:Bool=false,at now:Date)throws->DockCardContent{
         _=try DockInstrumentProjection.evaluate(input,now:now,redBelow:redBelow,yellowBelow:yellowBelow)
         if let ring=input.pluginRing{
             // A plugin card: its own rows, then its footer line; never quota windows.
@@ -87,7 +87,13 @@ public enum DockCardProjection {
             var scoped=input,cardWindow=window;cardWindow.isGeneral=true
             scoped.windows=[cardWindow];scoped.selectedWindowID=window.id
             let reading=try DockInstrumentProjection.evaluate(scoped,now:now,redBelow:redBelow,yellowBelow:yellowBelow)
-            var row=DockCardRow(id:"quota:"+window.id,kind:window.isGeneral && (window.period == .fiveHour || window.period == .week || window.period == .month) ? .quota:.extraQuota,label:window.label,value:reading.readout,detail:windowDetails[window.id] ?? "",remainingFraction:reading.remainingPercent.map{$0/100},fillFraction:.some(reading.outer?.fraction),tone:reading.status,emphasised:window.id == selectedWindowID)
+            let overage = teOverageCopy && reading.atOverageLimit
+            let detail = overage ? TEWidgetOverage.detail(until: reading.selectedResetAt, now: now, chinese: !input.englishLabels)
+                : windowDetails[window.id] ?? ""
+            var row=DockCardRow(id:"quota:"+window.id,kind:window.isGeneral && (window.period == .fiveHour || window.period == .week || window.period == .month) ? .quota:.extraQuota,
+                label:window.label,value:overage ? "0%" : reading.readout,detail:detail,
+                remainingFraction:reading.remainingPercent.map{$0/100},fillFraction:.some(overage ? 0 : reading.outer?.fraction),
+                tone:reading.status,emphasised:window.id == selectedWindowID)
             // Decision 1 / 2 (D474), D514: the run-out estimate is always the one run-out red (`RunOutWording.tone`); used up is red; "lasts" has no line (D522).
             if let second=windowSecondLines[window.id], reading.remainingPercent != nil {
                 row.secondLine=second.text

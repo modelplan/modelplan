@@ -88,7 +88,11 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-overage-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["zh-CN"])
-        _ = try await settings.update { $0.language = .chinese; $0.showPercentages = true }
+        _ = try await settings.update {
+            $0.language = .chinese
+            $0.showPercentages = true
+            $0.percentageMode = .used
+        }
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let rows = try HostPairedProjectionTests.rows(weekly: 0, weeklyDeadline: "2026-12-02T01:00:00Z",
             includeSession: false, weeklyFull: true, weeklyObservedAt: "2026-12-02T00:00:00Z")

@@ -649,11 +649,12 @@ public enum EngineDeadlineFacts {
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
     }
-    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    /// AUD-07: the row can carry an overage fact directly. Older producers supply a subscription-scoped forecast.
     private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
-        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+        guard member.account.valueState == .current,
               member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
-        var result = Set<String>()
+        var result = Set(member.account.windows.filter { $0.current && $0.full == true }.map(\.id))
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref else { return result }
         for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
             if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
         }

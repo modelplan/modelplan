@@ -127,15 +127,17 @@ import ModelPlanWire
         widget.presentationBackingScale = 1
         for (finish, dark) in [("silver", false), ("black", true)] {
             for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
-                for state in ["normal", "pending", "cant-read", "used-up", "peak-hatch", "many"] {
+                for state in ["normal", "pending", "cant-read", "used-up", "overage", "peak-hatch", "many"] {
                     let readings = try ids.prefix(state == "many" ? 6 : 4).enumerated().map { index, id in
                         let unavailable = index == 1 && (state == "pending" || state == "cant-read")
-                        let remaining = index == 1 && state == "used-up" ? 0 : 85 - 13 * index
+                        let overage = index == 1 && state == "overage"
+                        let remaining = overage || (index == 1 && state == "used-up") ? 0 : 85 - 13 * index
                         let window = DockQuotaWindowInput(id: "week", period: .week, label: "周",
-                            remainingPercent: Double(remaining), resetsAt: base.addingTimeInterval(5 * 86_400),
+                            remainingPercent: Double(remaining), resetsAt: base.addingTimeInterval(overage ? 3_600 : 5 * 86_400),
                             durationSeconds: 604_800)
                         var input = DockInstrumentInput(id: id, name: names[index], windows: unavailable ? [] : [window])
                         input.dataState = unavailable ? .unavailable : .fresh
+                        if overage { input.fullWindowIDs = [window.id] }
                         return try DockInstrumentProjection.evaluate(input, now: base)
                     }
                     try widget.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),

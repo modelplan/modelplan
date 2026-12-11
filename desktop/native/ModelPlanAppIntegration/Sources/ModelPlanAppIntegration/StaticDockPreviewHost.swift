@@ -2688,21 +2688,31 @@ struct DockHelpInteraction: Equatable {
         // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
         var leading: [DockCardRow] = []
         let teAge = row.cardObservedAt(selectedWindowID: selected).map { now.timeIntervalSince($0) >= 600 } ?? false
+        let showsTEOverage = usesTEWidget && !loading && !unreadable && !kept && !teAge
         if usesTEWidget, !loading, !unreadable {
             let reading = try DockInstrumentProjection.evaluate(projected, now: now)
             if kept || teAge {
                 let stale = english ? "Last reading" : "上次读数"
                 leading.append(.init(id: "te.conclusion", kind: .event, label: "", value: stale))
             } else if let remaining = reading.remainingPercent {
-                let conclusion = remaining > 0 ? (english ? "Available" : "现在能用") : (english ? "Used up" : "额度用完")
+                let available = remaining > 0 || reading.atOverageLimit
+                let overage = available && projected.windows.contains { window in
+                    window.isGeneral && DockInstrumentProjection.isAtOverageLimit(window, in: projected, now: now)
+                }
+                let conclusion: String
+                if overage {
+                    conclusion = english ? "Available: \(projected.name) (PAYG)" : "现在能用：\(projected.name)（按量）"
+                } else {
+                    conclusion = available ? (english ? "Available" : "现在能用") : (english ? "Used up" : "额度用完")
+                }
                 leading.append(.init(id: "te.conclusion", kind: .event, label: "", value: conclusion))
                 if let reset = reading.selectedResetAt,
                    reset > now,
                    let selected = reading.selectedWindowID {
-                    let estimate = row.runOutTimes[selected].flatMap { $0 > now && $0 < reset ? $0 : nil }
+                    let estimate = overage ? nil : row.runOutTimes[selected].flatMap { $0 > now && $0 < reset ? $0 : nil }
                     let horizon = 7.0 * 86_400
                     let availableUntil = estimate ?? reset
-                    let count = remaining > 0 ? Int(ceil(min(1, availableUntil.timeIntervalSince(now) / horizon) * 12)) : 0
+                    let count = available ? Int(ceil(min(1, availableUntil.timeIntervalSince(now) / horizon) * 12)) : 0
                     let gapEnd = Int(ceil(min(1, reset.timeIntervalSince(now) / horizon) * 12))
                     let band = (0..<12).map { $0 < count ? "■" : $0 < gapEnd ? "▧" : "·" }.joined()
                     let title = english ? (estimate == nil ? "7-day availability" : "7-day availability estimate") :
@@ -2728,7 +2738,7 @@ struct DockHelpInteraction: Equatable {
                 links: currentCardSourceLinks(for: id, at: now),
                 enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: action,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
-                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
+                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: showsTEOverage, at: now)
         content.sourceAndAgeDimmed = !loading && (usesTEWidget ? teAge : row.cardAgeOverAnHour(at: now, selectedWindowID: selected))
         guard loading else { return content }
         // DOCK-3.8-53 loading: the window names with dark placeholder blocks (empty bars), no numbers and no "--".
