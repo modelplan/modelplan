@@ -164,6 +164,10 @@ func loadNative(cache string) *nativeSnap {
 	if status != "" {
 		return nil
 	}
+	return decodeNativeSnapshot(b)
+}
+
+func decodeNativeSnapshot(b []byte) *nativeSnap {
 	var s nativeSnap
 	if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return nil
@@ -192,6 +196,8 @@ func rememberNative(cache string, s *nativeSnap) {
 	}
 }
 
+var readKeptNativeSnapshot = readBounded
+
 // loadNativeKept is loadNative for a round that rewrites native.json: a snapshot that could not be read
 // (a transient error, a half-seen file) must not read as "nothing was cached", or the round would publish a
 // snapshot that forgot every provider's last good reading. It retries once, then falls back to the
@@ -201,13 +207,12 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 		return nil, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		b, status := readBounded(nativePath(cache), 256<<10)
+		b, status := readKeptNativeSnapshot(nativePath(cache), 256<<10)
 		switch status {
 		case "":
-			var s nativeSnap
-			if json.Unmarshal(b, &s) == nil && s.SchemaVersion == 1 {
-				rememberNative(cache, &s)
-				return &s, nil
+			if s := decodeNativeSnapshot(b); s != nil {
+				rememberNative(cache, s)
+				return s, nil
 			}
 		case "unreadable":
 		default:
@@ -223,7 +228,13 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 			return m.(nativeMemo).snap, nil
 		}
 	}
-	if _, status := readBounded(nativePath(cache), 256<<10); status == "unreadable" {
+	b, status := readKeptNativeSnapshot(nativePath(cache), 256<<10)
+	if status == "" {
+		s := decodeNativeSnapshot(b)
+		rememberNative(cache, s)
+		return s, nil
+	}
+	if status == "unreadable" {
 		// An existing snapshot that cannot be read right now (b12-owner-1, audit MP-08): a cold engine
 		// has no memory of it, and replacing it would erase every provider's last good reading. The
 		// round waits; a corrupt file (parsed badly) is the one case that is rewritten.
@@ -504,6 +515,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			due = err == nil && !now.Before(auto)
 		}
+		runtimeBudget := x.Provider == "kiro" || x.Provider == "copilot" || x.Provider == "antigravity"
+		if runtimeBudget && IsManualRefresh(ctx) && !retry {
+			_, at, err := runtimeRefreshDeadlines(p, x.Provider, previous[x.Provider])
+			if err != nil {
+				return err
+			}
+			due = n.budgetDue(p.Cache, now) && !now.Before(at)
+		}
 		if !due {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
@@ -527,7 +546,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		attemptCtx := roundCtx
 		var reserveErr error
-		if x.Provider == "zai" {
+		if x.Provider == "zai" || runtimeBudget {
 			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
 		} else {
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
@@ -728,7 +747,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		var finishErr error
-		if x.Provider == "zai" {
+		if x.Provider == "zai" || runtimeBudget {
 			finishErr = finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
 		} else {
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
