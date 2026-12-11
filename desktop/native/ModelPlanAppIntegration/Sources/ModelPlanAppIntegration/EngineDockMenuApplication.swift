@@ -591,8 +591,8 @@ struct StatusNoticePresentation {
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
     public func presentSettingsRow(_ key: String) async {
-        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
-        scopeConsentEntry.view.revealConnectTarget(key)
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
+                                   teSubscriptionsAllowed: key != "supported" && key != "detected", subscriptionFocus: key)
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
@@ -2314,7 +2314,7 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
+    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
     @objc private func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {

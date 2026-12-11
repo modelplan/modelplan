@@ -9,7 +9,7 @@ public enum SettingsError: Error, Equatable {
 public enum SettingsTheme: String, Codable, CaseIterable, Sendable { case system, day, night }
 /// D604 (owner 2026-12-07): the night cockpit's colourway. Deep graphite is the default; grey is the original side-frame grey.
 /// Settings > Appearance; the quota widget is unchanged by it.
-public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey }
+public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey, teSystem, teSilver, teBlack }
 public enum SettingsSize: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
     public var nozzleDiameter: CGFloat {
@@ -17,7 +17,7 @@ public enum SettingsSize: String, Codable, CaseIterable, Sendable {
         switch self { case .small: return table.small; case .medium: return table.medium; case .large: return table.large }
     }
 }
-public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on }
+public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on, off }
 public enum PercentageMode: String, Codable, CaseIterable, Sendable { case remaining, used }
 public enum PercentagePin: String, Codable, CaseIterable, Sendable { case auto, fiveHour = "5h", week }
 public enum HoverMagnification: String, Codable, CaseIterable, Sendable { case none, subtle, strong }
@@ -90,6 +90,16 @@ public struct ShortcutChord: Codable, Equatable, Sendable {
     }
 }
 
+public struct TESurfacePreferences: Codable, Equatable, Sendable {
+    public init() {}
+
+    public var appearance: SettingsTheme = .system
+    public var contrast = false
+    public var keySounds = false
+    public var haptics = true
+    public var selfTest = true
+}
+
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
 /// The file is separate from Core's CommunityPreferences (locale/favourites); neither store overwrites the other.
 public struct SettingsPreferences: Codable, Sendable {
@@ -110,6 +120,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public var showAllModels = false
     /// D604: the cockpit colourway; a missing key in a saved file means graphite.
     public var skin: SettingsSkin = .graphite
+    public var te = TESurfacePreferences()
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved
     /// file without this key, shows the widget expanded. A saved value, either way, is kept as it is.
@@ -152,7 +163,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin
+        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin, te
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
@@ -169,7 +180,7 @@ public struct SettingsPreferences: Codable, Sendable {
         percentageMode = try value(.percentageMode, percentageMode); showPercentages = try value(.showPercentages, showPercentages)
         redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
-        skin = try value(.skin, skin)
+        skin = try value(.skin, skin); te = try value(.te, te)
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)

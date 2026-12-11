@@ -184,7 +184,30 @@ def classify_pkcs12_error(text):
     return 'other error'
 
 
-def diagnose_keychain_failure(p12, password, keychain, run):
+def identity_count(run, keychain):
+    """How many Developer ID Application identities the keychain lists, or None when it cannot be listed."""
+    found = run(['security', 'find-identity', '-v', '-p', 'codesigning', keychain], check=False)
+    return None if found.returncode else len(re.findall(r'"Developer ID Application: ', found.stdout))
+
+
+def import_item(run, args, keychain):
+    """One security import. "already exists" counts as done only when the keychain then lists exactly one Developer ID
+    Application identity (the item came in with the earlier import); any other failure still fails."""
+    try:
+        run(args)
+    except StageError as error:
+        if 'already exists' in str(error).lower() and identity_count(run, keychain) == 1:
+            return
+        raise
+
+
+def ca_present(run, keychain):
+    """Whether the pinned intermediate is already in the keychain (the P12 usually carries its chain)."""
+    found = run(['security', 'find-certificate', '-a', '-Z', keychain], check=False)
+    return not found.returncode and CA_SHA256.upper() in found.stdout.upper()
+
+
+def diagnose_keychain_failure(p12, password, keychain, run, imported=False):
     """Safe facts about why the identity import failed: whether the decoded P12 is non-empty and parses as PKCS#12
     (OK or FAIL and the error class only), whether its encryption is one macOS security cannot import, and how many
     Developer ID Application identities the temporary keychain lists (a count only). Never prints a value."""
@@ -201,7 +224,8 @@ def diagnose_keychain_failure(p12, password, keychain, run):
                 modern = bool(re.search(r'PBES2|PBKDF2|AES-256-CBC', text))
                 if result.returncode:
                     kind = classify_pkcs12_error(text)
-                    parts.append(f'PKCS#12 parse FAIL ({kind})')
+                    parts.append(f'PKCS#12 parse FAIL ({kind})'
+                                 + ('; informational only: this runner\'s openssl cannot read it, but security imported it' if imported else ''))
                     if kind == 'mac verify failure':
                         parts.append('the MACOS_CERTIFICATE_PASSWORD does not open this P12, or its MAC uses an unsupported algorithm')
                     modern = modern or kind == 'unsupported algorithm'
@@ -209,7 +233,7 @@ def diagnose_keychain_failure(p12, password, keychain, run):
                     parts.append('PKCS#12 parse OK')
             except OSError:
                 parts.append('PKCS#12 parse not checked (openssl unavailable)')
-        if modern:
+        if modern and not imported:
             parts.append('the P12 is encrypted with an algorithm macOS security cannot import (for example OpenSSL 3 '
                          f'AES-256-CBC/PBKDF2); {RE_EXPORT_HINT}')
         found = run(['security', 'find-identity', '-v', '-p', 'codesigning', keychain], check=False)
@@ -235,6 +259,7 @@ def setup_keychain(env, root, run, fetch_ca=fetch_ca):
     p12 = state / 'identity.p12'
     password = secrets.token_hex(32)
     # Recorded first, so cleanup can restore the search list even when a later step fails.
+    imported = False
     original = keychain_list(run(['security', 'list-keychains', '-d', 'user']).stdout)
     (state / 'original-keychains.json').write_text(json.dumps(original) + '\n')
     if hasattr(run, 'hide'):
@@ -244,9 +269,12 @@ def setup_keychain(env, root, run, fetch_ca=fetch_ca):
         run(['security', 'create-keychain', '-p', password, keychain])
         run(['security', 'set-keychain-settings', '-lut', '21600', keychain])
         run(['security', 'unlock-keychain', '-p', password, keychain])
-        run(['security', 'import', p12, '-k', keychain, '-f', 'pkcs12', '-P', values['MACOS_CERTIFICATE_PASSWORD'],
-             '-T', '/usr/bin/codesign'])
-        run(['security', 'import', ca_path, '-k', keychain, '-t', 'cert'])
+        import_item(run, ['security', 'import', p12, '-k', keychain, '-f', 'pkcs12', '-P', values['MACOS_CERTIFICATE_PASSWORD'],
+                          '-T', '/usr/bin/codesign'], keychain)
+        imported = True
+        # The P12 normally already carries the intermediate; importing it again is what failed with "already exists".
+        if not ca_present(run, keychain):
+            import_item(run, ['security', 'import', ca_path, '-k', keychain, '-t', 'cert'], keychain)
         run(['security', 'set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychain])
         run(['security', 'list-keychains', '-d', 'user', '-s', keychain, *original])
         identity = one_identity(run(['security', 'find-identity', '-v', '-p', 'codesigning', keychain]).stdout,
@@ -254,7 +282,7 @@ def setup_keychain(env, root, run, fetch_ca=fetch_ca):
     except StageError as error:
         # The failing step is named by the runner; add safe facts while the P12 still exists.
         raise StageError(f'{error}; diagnostics: '
-                         + diagnose_keychain_failure(p12, values['MACOS_CERTIFICATE_PASSWORD'], keychain, run)) from None
+                         + diagnose_keychain_failure(p12, values['MACOS_CERTIFICATE_PASSWORD'], keychain, run, imported)) from None
     finally:
         p12.unlink(missing_ok=True)
     (state / 'identity.json').write_text(json.dumps({'sha1': identity, 'teamID': values['MACOS_TEAM_ID']}) + '\n')

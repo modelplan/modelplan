@@ -1,7 +1,7 @@
 {
   "schema": "modelplan-route-registry/1",
   "decision": "D507",
-  "note": "One entry per native reader route. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly.",
+  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly.",
   "routes": [
     {
       "id": "zcode.provider_file_key",
@@ -138,6 +138,23 @@
         "runtime": "node",
         "io": "parseZaiUsage(quotaBody, subscriptionBody) is a pure exported function of the two response bodies",
         "note": "differential test under Node 24 on the replay bodies; the provider-file discovery has no upstream and stays ours"
+      },
+      "contract": {
+        "symbol": "parseZaiUsage",
+        "inputs": [
+          "cli/internal/quota/testdata/replay/zcode.provider_file_key/g3-21-zcode-provider-key.json"
+        ],
+        "allowedDifferences": [
+          "ModelPlan chooses the active provider file rule under its own consent scope."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestD507RouteReplays",
+          "subtest": "zcode.provider_file_key"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:zai|zaiconfig|zaiconfig_state|zcode_provider_revision)\\.go$"
+        ]
       }
     },
     {
@@ -275,6 +292,23 @@
         "runtime": "node",
         "io": "discoverZcodeConnection(options, deps) takes readFileSync, env, homeDir and zcodeDir as injected dependencies; decrypt is node:crypto with the injected secret",
         "note": "run on the replay fixture folder with the test secret (never a real store); the Go port stays the shipped reader"
+      },
+      "contract": {
+        "symbol": "discoverZcodeConnection",
+        "inputs": [
+          "cli/internal/quota/testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"
+        ],
+        "allowedDifferences": [
+          "Saved sign-in requires scoped consent and the app's Keychain agent; no credential renewal."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestD507RouteReplays",
+          "subtest": "zcode.signin"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:zcode_login|zcode_reset|zcode_billing|zai|zaiconfig_state)\\.go$"
+        ]
       }
     },
     {
@@ -403,6 +437,23 @@
         "runtime": "node",
         "io": "quotaSummaryWindows(payload) is pure and exported as _quotaSummaryWindows; descriptor and socket checks read files and launch lsof, so they are ported, never run",
         "note": "differential test on the replay summary body; CodexBar's parseQuotaSummaryResponse(Data) is pure Swift and could be a second oracle on macOS CI only"
+      },
+      "contract": {
+        "symbol": "quotaSummaryWindows",
+        "inputs": [
+          "cli/internal/quota/testdata/replay/antigravity.hub/b8-owner-1-antigravity-weekly-groups.json"
+        ],
+        "allowedDifferences": [
+          "The request is admitted only after the loopback listener owner is checked."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestD507RouteReplays",
+          "subtest": "antigravity.hub"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:antigravity|antigravity_hub|antigravity_state)\\.go$"
+        ]
       }
     },
     {
@@ -427,6 +478,22 @@
             "path": "src/shared/providers/antigravity/cliQuota.js",
             "covers": "findAgy, runAgy, readAntigravityCliQuota (version gate, usage --json), parseCliUsage (SUCCESS, num_turns 0, no conversation id)"
           }
+        ]
+      },
+      "contract": {
+        "symbol": "parseCliUsage",
+        "inputs": [
+          "cli/internal/quota/antigravity_agy_test.go"
+        ],
+        "allowedDifferences": [
+          "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestCollectAsksAgyWhenNoLanguageServerRuns"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:antigravity|antigravity_agy|antigravity_state)\\.go$"
         ]
       }
     },
@@ -537,6 +604,25 @@
         "runtime": "node",
         "io": "poolForModel and collapsePools are pure and exported (_poolForModel, _collapsePools); callLs does network I/O and is ported",
         "note": "ccusage normalize_antigravity_model is pub(super) Rust inside the adapter crate: port the one function (MIT), as #1352 does"
+      },
+      "contract": {
+        "symbol": "groupedQuotaFromCandidates",
+        "inputs": [
+          "cli/internal/quota/testdata/replay/antigravity.language_server/b8-owner-15-antigravity-model-labels.json",
+          "cli/internal/quota/testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-a.json",
+          "cli/internal/quota/testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-b.json"
+        ],
+        "allowedDifferences": [
+          "ModelPlan requires a verified loopback listener and retains per-model limits."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestD507RouteReplays",
+          "subtest": "antigravity.language_server"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:antigravity|antigravity_state)\\.go$"
+        ]
       }
     },
     {
@@ -604,6 +690,25 @@
         "verdict": "port",
         "runtime": "swift",
         "io": "strategy selection is a Swift pipeline over app types; ported as Go (#1493), checked by the replays and route-selectors.mjs"
+      },
+      "contract": {
+        "symbol": "resolveStrategies",
+        "inputs": [
+          "cli/internal/quota/testdata/replay/codex.oauth/b9-owner-105-alpha-rpc.json",
+          "cli/internal/quota/testdata/replay/codex.oauth/oauth-outage-no-runtime.json",
+          "cli/internal/quota/testdata/replay/codex.oauth/oauth-refused-uses-runtime.json"
+        ],
+        "allowedDifferences": [
+          "Only the saved-login OAuth quota scope is consulted; no token renewal."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestD507RouteReplays",
+          "subtest": "codex.oauth"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:codexaccount|codexoauth|codex_oauth)\\.go$"
+        ]
       }
     },
     {
@@ -628,6 +733,22 @@
             "covers": "CodexCLIUsageStrategy: app-server rate limits"
           }
         ]
+      },
+      "contract": {
+        "symbol": "CodexCLIUsageStrategy.fetch",
+        "inputs": [
+          "cli/internal/quota/codexaccount_test.go"
+        ],
+        "allowedDifferences": [
+          "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestRefreshReadsTheAccountWithoutIdsAndNeverConsumes"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:codexaccount|codex.*runtime)\\.go$"
+        ]
       }
     },
     {
@@ -639,7 +760,35 @@
         "Tokei",
         "ccusage"
       ],
-      "note": "D35: session-log windows are the local layer, shown only while the live reading is unavailable; Tokei does the same (behaviour only, no licence)"
+      "note": "D35: session-log windows are the local layer, shown only while the live reading is unavailable; Tokei does the same (behaviour only, no licence)",
+      "authority": {
+        "app": "Tokei",
+        "repo": "cclank/tokei",
+        "commit": "22da325244048e53b9e28aca2c65329e2c6e8d23",
+        "licence": "behavior-only",
+        "files": [
+          {
+            "path": "Tokei/Sources/Tokei/SubscriptionQuotaState.swift",
+            "covers": "quota window and stale semantics"
+          }
+        ]
+      },
+      "contract": {
+        "symbol": "resolve",
+        "inputs": [
+          "cli/internal/quota/g3_158_codex_older_logs_test.go"
+        ],
+        "allowedDifferences": [
+          "Tokei is a behaviour reference only; ModelPlan gives retained runtime readings precedence over older logs."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestG3158RetainedRuntimeReadingBeatsOlderSessionLogs"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:codexaccount|codexsession|codex.*log|quota|sources)\\.go$"
+        ]
+      }
     },
     {
       "id": "zai.env_key",
@@ -665,6 +814,22 @@
             "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
           }
         ]
+      },
+      "contract": {
+        "symbol": "parseZaiUsage",
+        "inputs": [
+          "cli/internal/quota/native_test.go"
+        ],
+        "allowedDifferences": [
+          "Only the documented environment variable is read with the route's consent."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestNativeZaiRefresh"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:zai|zaiconfig|zaiconfig_state)\\.go$"
+        ]
       }
     },
     {
@@ -686,6 +851,22 @@
             "path": "src/shared/providers/zai/limits.js",
             "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
           }
+        ]
+      },
+      "contract": {
+        "symbol": "parseZaiUsage",
+        "inputs": [
+          "cli/internal/quota/zaiconfig_test.go"
+        ],
+        "allowedDifferences": [
+          "The key comes from selected Claude settings after consent, a ModelPlan credential route."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestZaiConfigConsentPassiveCadenceAndRedaction"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:zai|zaiconfig|zaiconfig_state)\\.go$"
         ]
       }
     },
@@ -711,6 +892,22 @@
             "covers": "fetchZaiLimits and parseZaiUsage: quota/limit request and windows (table: ZCode key quota)"
           }
         ]
+      },
+      "contract": {
+        "symbol": "parseZaiUsage",
+        "inputs": [
+          "cli/internal/quota/manualkey_test.go"
+        ],
+        "allowedDifferences": [
+          "A saved pasted key is explicitly scoped and region-bound."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestManualKeyZaiRegionRouting"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:zai|quota_native|manualkey|manualkey_fs)\\.go$"
+        ]
       }
     },
     {
@@ -734,6 +931,22 @@
             "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
             "covers": "usage limits, scoped weekly windows, profile"
           }
+        ]
+      },
+      "contract": {
+        "symbol": "fetchOverHTTP",
+        "inputs": [
+          "cli/internal/quota/claude_scoped_weekly_test.go"
+        ],
+        "allowedDifferences": [
+          "The app's own credential agent handles Keychain consent without writing or renewing tokens."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestClaudeScopedWeeklyShapes"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:claudeaccount|claude_credential_agent|claude_statusline)\\.go$"
         ]
       }
     },
@@ -759,6 +972,22 @@
             "covers": "quota endpoint, refresh policy, consumer-tier migration"
           }
         ]
+      },
+      "contract": {
+        "symbol": "parseAPIResponse",
+        "inputs": [
+          "cli/internal/quota/gemini_test.go"
+        ],
+        "allowedDifferences": [
+          "Refresh requires separate consent and runs in memory; no unknown-project fallback."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestGeminiBudgetMetadataCreditsAndCache"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:gemini|gemini_state)\\.go$"
+        ]
       }
     },
     {
@@ -781,6 +1010,22 @@
             "path": "Sources/Pulse/Providers/GrokUsageService.swift",
             "covers": "billing credits request and parse"
           }
+        ]
+      },
+      "contract": {
+        "symbol": "fetch",
+        "inputs": [
+          "cli/internal/quota/grok_test.go"
+        ],
+        "allowedDifferences": [
+          "Only the local eligible saved login under its own scope is used."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestGrokSingleReadIncludedWalletAndReadOnlyCredential"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:grok|grok_state)\\.go$"
         ]
       }
     },
@@ -806,6 +1051,22 @@
             "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
           }
         ]
+      },
+      "contract": {
+        "symbol": "fetchCodeAPIUsage",
+        "inputs": [
+          "cli/internal/quota/kimi_login_test.go"
+        ],
+        "allowedDifferences": [
+          "The saved-login route has separate consent and a fixed China host."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestKimiLoginChinaBudgetCacheAndPrivacy"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:kimi|kimi_login|kimi_state)\\.go$"
+        ]
       }
     },
     {
@@ -828,6 +1089,22 @@
             "path": "Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift",
             "covers": "fetchCodeAPIUsage: GET coding/v1/usages"
           }
+        ]
+      },
+      "contract": {
+        "symbol": "fetchCodeAPIUsage",
+        "inputs": [
+          "cli/internal/quota/kimi_test.go"
+        ],
+        "allowedDifferences": [
+          "Explicit region and consent gate apply to pasted keys."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestKimiOptInRegionsCacheAndPrivacy"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:kimi|kimi_state)\\.go$"
         ]
       }
     },
@@ -853,6 +1130,22 @@
             "covers": "get-plan-info and current-period requests"
           }
         ]
+      },
+      "contract": {
+        "symbol": "fetch",
+        "inputs": [
+          "cli/internal/quota/cursor_admission_test.go"
+        ],
+        "allowedDifferences": [
+          "Only the admitted local desktop sign-in is used, with no browser scan or forwarding."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestCursorAdmittedReadBudgetIdentityAndCacheOnly"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:cursor|cursor_state)\\.go$"
+        ]
       }
     },
     {
@@ -876,6 +1169,22 @@
             "path": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxUsageFetcher.swift",
             "covers": "token_plan/remains request, region, legacy fallback"
           }
+        ]
+      },
+      "contract": {
+        "symbol": "fetchAPIUsageOnce",
+        "inputs": [
+          "cli/internal/quota/minimax_test.go"
+        ],
+        "allowedDifferences": [
+          "Explicit key scope and regional pins take precedence over discovery."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestMiniMaxConsentRegionsBindingAndPrivacy"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:minimax|minimax_state|manualkey)\\.go$"
         ]
       }
     },
@@ -903,6 +1212,22 @@
             "covers": "since-top-up baseline"
           }
         ]
+      },
+      "contract": {
+        "symbol": "fetch",
+        "inputs": [
+          "cli/internal/quota/deepseek_test.go"
+        ],
+        "allowedDifferences": [
+          "ModelPlan displays only a scoped balance when an explicit key is admitted."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestDeepSeekBalanceGrantedAndToppedUp"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:deepseek|deepseek_state|manualkey)\\.go$"
+        ]
       }
     },
     {
@@ -927,6 +1252,22 @@
             "covers": "fetchAPIUsage: zen/go usage request and parse"
           }
         ]
+      },
+      "contract": {
+        "symbol": "fetchAPIUsage",
+        "inputs": [
+          "cli/internal/quota/native_test.go"
+        ],
+        "allowedDifferences": [
+          "Explicit key admission and fixed request targets for the Go plan."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestNativeOpenCodeGoRefresh"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:opencodego|opencodego_state|manualkey)\\.go$"
+        ]
       }
     },
     {
@@ -939,7 +1280,36 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route"
+      "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route",
+      "authority": {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "files": [
+          {
+            "path": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoLocalUsageReader.swift",
+            "covers": "read-only credential selection"
+          }
+        ]
+      },
+      "contract": {
+        "symbol": "loadCLICredential",
+        "inputs": [
+          "cli/internal/quota/d529_opencode_store_test.go"
+        ],
+        "allowedDifferences": [
+          "The local store has its own opt-in and is tried after the user's explicit keys."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestD529OpenCodeStoreKeyIsReadOnlyWithItsScopeAndLast"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:opencodego|opencodego_state|opencodego_store|manualkey)\\.go$",
+          "^cli/internal/detect/opencodego[^/]*\\.go$"
+        ]
+      }
     },
     {
       "id": "kiro.runtime",
@@ -963,6 +1333,22 @@
             "covers": "kiro-cli acp getUsage client (our port source)"
           }
         ]
+      },
+      "contract": {
+        "symbol": "usage",
+        "inputs": [
+          "cli/internal/quota/kiro_test.go"
+        ],
+        "allowedDifferences": [
+          "Only the admitted Kiro CLI ACP capability is invoked; no login or renewal."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestKiroUsageOverACP"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:kiro|kiro_state)\\.go$"
+        ]
       }
     },
     {
@@ -975,7 +1361,35 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it"
+      "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
+      "authority": {
+        "app": "Pulse",
+        "repo": "qunqin24/Pulse",
+        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+        "licence": "Apache-2.0",
+        "files": [
+          {
+            "path": "Sources/Pulse/Providers/CopilotUsageService.swift",
+            "covers": "select and interpret quota fields"
+          }
+        ]
+      },
+      "contract": {
+        "symbol": "quotaAmounts",
+        "inputs": [
+          "cli/internal/quota/copilot_test.go"
+        ],
+        "allowedDifferences": [
+          "Pulse is the field-semantics reference; the GitHub SDK remains the transport authority."
+        ],
+        "test": {
+          "package": "./internal/quota",
+          "name": "TestCopilotRuntimeOptInAndCache"
+        },
+        "paths": [
+          "^cli/internal/quota/(?:copilot|copilot_state)\\.go$"
+        ]
+      }
     },
     {
       "id": "antigravity.local_history",
@@ -1091,6 +1505,19 @@
         "runtime": "none",
         "io": "SQLite files read through modernc read-only; ccusage's Rust parser is ported, never run",
         "note": "fixtures are handwritten protobuf blobs shaped like ccusage's test_support.rs"
+      },
+      "contract": {
+        "symbol": "parse_sqlite_file",
+        "inputs": [
+          "cli/internal/localusage/antigravity_usage_test.go"
+        ],
+        "allowedDifferences": [
+          "ModelPlan gates discovery on local-history consent and applies its own provider-name labels."
+        ],
+        "test": {
+          "package": "./internal/localusage",
+          "name": "TestAntigravityLoadsBucketsAndCarriesModelForward"
+        }
       }
     }
   ],
