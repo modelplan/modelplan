@@ -35,11 +35,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const groupingKey = (session: WireCockpitUsageSession) => session.projectRef ?? 'kind:' + session.projectKind;
   const sessionList = (usage?.sessions ?? []).filter(session => belongs(session.subscriptionRef) && session.tokens.total > 0)
     .sort((a, b) => b.tokens.total - a.tokens.total || Date.parse(b.lastObservedAt) - Date.parse(a.lastObservedAt));
+  const scopedRanking = selected ? usage?.subscriptionProjects : undefined;
+  const selection = selected && members.has(selected.id) ? scopedRanking?.find(scope => scope.subscriptionRef === selected.id) : undefined;
+  const legacyCapped = !!selected && !scopedRanking && !!usage?.otherSessions.count;
   const covered = (project: WireCockpitUsageProject) => project.subscriptionRefs.length > 0 &&
     project.subscriptionRefs.every(belongs) && !selected;
   const projectRows = new Map((usage?.projects ?? []).filter(project => covered(project) && project.tokens.total > 0)
     .map(project => [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions }]));
-  const partial = !!selected || sessionList.some(session => !projectRows.has(groupingKey(session)));
+  const partial = !scopedRanking && !legacyCapped && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
   if (partial) projectRows.clear();
   const scoped = new Map<string, { name: string; tokens: number; sessions: number }>();
   for (const session of partial ? sessionList : []) {
@@ -81,20 +84,24 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}"><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
   });
-  const projects = [...projectRows.values(), ...scoped.values()].sort(largest).map(project =>
+  const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
+    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions,
+  })) : [...projectRows.values(), ...scoped.values()];
+  const projects = projectReadings.sort(largest).map(project =>
     `<li><b title="${html(project.name)}">${html(project.name)}</b><small>${html(count(project.sessions))}</small>
       <strong>${tokenHTML(project.tokens)}</strong></li>`);
-  const otherSessions = usage?.otherSessions.count ?? 0;
-  const otherProjects = usage?.otherProjects.count ?? 0;
-  const summary = teRangeNames[appearance.locale][range] + words.countSeparator + count(sessionList.length) +
+  const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
+  const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
+  const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
+  const summary = teRangeNames[appearance.locale][range] + words.countSeparator + count(sessionCount) +
     (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
   return {
-    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions.join('') ||
-      `<p class="te-muted">${words.noSessions}</p>`}
+    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions.join('') || (otherSessions ? '' : `<p class="te-muted">${words.noSessions}</p>`)}
       ${otherSessions ? `<p class="te-muted">${words.moreSessions}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${partial ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}</small></h2>
-      ${projects.length ? `<ul>${projects.join('')}</ul>` : `<p class="te-muted">${words.noProjects}</p>`}
+      ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
+        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : words.noProjects}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
   };

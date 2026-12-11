@@ -213,3 +213,56 @@ test('MP1707-2: the Where midnight tick clears both Today lists until the next d
   await expect(projects).toContainText('New day project');
   await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
 });
+
+async function openWhere(page, data, instant = now) {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(instant);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where' }).click();
+  return {
+    receive,
+    sessions: page.locator('[data-role=te-where-sessions]'),
+    projects: page.locator('[data-role=te-where-projects]'),
+  };
+}
+
+test('MP-07 Where shows subscription project totals even when its sessions were all capped', async ({ page }) => {
+  const data = usageData();
+  const ref1 = data.subscriptions[0].subscriptionRef;
+  const today = data.history.usage.today;
+  today.sessions = [today.sessions[0]];
+  today.sessionCount = 4;
+  today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
+  today.projects = [{ ...today.projects[0], tokens: tokens(21_000), sessions: 4 }];
+  today.tokens = tokens(21_000);
+  today.subscriptionProjects = [
+    { subscriptionRef: ref1, sessionCount: 3, otherProjects: 0,
+      projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 12_000, sessions: 3 }] },
+    { subscriptionRef: ref2, sessionCount: 1, otherProjects: 0,
+      projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 9_000, sessions: 1 }] },
+  ];
+  const { receive, sessions, projects } = await openWhere(page, data);
+  await expect(projects.locator('li strong')).toHaveText('21K');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(sessions.getByRole('row')).toHaveCount(0);
+  await expect(sessions).toContainText('More sessions fall outside this list');
+  await expect(sessions).not.toContainText('No sessions recorded');
+  await expect(projects.locator('li b')).toHaveText('Shared workshop');
+  await expect(projects.locator('li strong')).toHaveText('12K');
+  await expect(projects.locator('li small')).toHaveText('3 sessions');
+  await expect(projects.locator('h2')).toContainText('Today · 3 sessions');
+  await expect(projects.locator('h2')).not.toHaveAttribute('aria-description', 'From the listed sessions');
+  expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
+  await expect(projects.locator('li b')).toHaveText('Project name hidden');
+  await expect(projects.locator('li strong')).toHaveText('12K');
+
+  delete today.subscriptionProjects;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(projects).toContainText('Project totals unavailable');
+  await expect(projects.locator('li')).toHaveCount(0);
+});
