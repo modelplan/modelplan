@@ -205,7 +205,8 @@ test('All Usage keeps the same total when its subscription rows page past four',
 });
 
 test('D712: Usage page one labels and counts all six subscriptions', async ({ page }) => {
-  const receive = await openUsage(page, sixSubscriptionUsageSample());
+  const data = sixSubscriptionUsageSample();
+  const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const title = page.locator('.te-screen-title b');
   const index = page.locator('[data-role=page-index]');
@@ -221,7 +222,15 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   await expect(chart.getByTitle('12:00 · 4M tokens')).toBeVisible();
   await expect(chart.locator('.te-usage-slot[data-peak=true]')).toHaveCount(1);
 
+  const empty = { ...data, history: null };
+  expect(await receive('display', { data: empty })).toBe(true);
+  await expect(total).toHaveText('All 6 · tokens');
+  await expect(chart).toContainText('No recorded usage');
+  await expect(index).toHaveText('1/2');
+  await expect(rows).toHaveCount(4);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(total).toHaveText('6 家合计 · token');
+  expect(await receive('display', { data })).toBe(true);
   await expect(title).toHaveText('用量 · 全部 6 家');
   await expect(total).toHaveText('6 家合计 · 12M token · ≈$12 估算');
   await page.locator('[data-role=te-next]').click();
@@ -303,7 +312,7 @@ test.describe('Local time outside UTC', () => {
     await expect(chart.locator('h2')).toContainText('7K');
   });
 
-  test('TE-04: scoped 7- and 30-day model breakdown stays available across local midnight', async ({ page }) => {
+  test('MP1705-5 / TE-04: scoped 7- and 30-day model breakdown stays available across local midnight', async ({ page }) => {
     const data = usageSample();
     const beforeMidnight = new Date('2026-11-05T07:59:00Z');
     const midnight = new Date('2026-11-05T08:00:00Z');
@@ -329,6 +338,10 @@ test.describe('Local time outside UTC', () => {
       await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 40%');
       await expect(chart.locator('h2')).toContainText('1K tokens');
       await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+      const caption = rows.getByRole('row').filter({ hasText: 'Alpha' }).locator('.te-usage-caption');
+      const share = await caption.getByText('Share 60%', { exact: true }).boundingBox();
+      const column = await caption.boundingBox();
+      expect(share.x + share.width).toBeLessThanOrEqual(column.x + column.width);
     }
 
     await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');
@@ -348,7 +361,7 @@ test.describe('Local time outside UTC', () => {
     await expect(chart.getByText(/As of Nov 4, 2026/)).toHaveCount(0);
   });
 
-  test('TE-04: retained model shares use the dated total when the oldest day would roll off', async ({ page }) => {
+  test('MP1705-5 / TE-04: retained model shares use the dated total when the oldest day would roll off', async ({ page }) => {
     const data = usageSample();
     const beforeMidnight = new Date('2026-11-05T07:59:00Z');
     const midnight = new Date('2026-11-05T08:00:00Z');
