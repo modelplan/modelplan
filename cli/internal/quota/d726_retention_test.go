@@ -237,4 +237,17 @@ func TestD726ClaudeWindowlessSuccessIsNotAFailure(t *testing.T) {
 	if len(report.Accounts) != 1 || !report.Accounts[0].retained || !report.Accounts[0].ObservedAt.Equal(claudeTestNow) {
 		t.Fatalf("windowless reply renewed the retained account: %+v", report.Accounts)
 	}
+
+	expired := claudeTestNow.Add(QuotaWindowKeep)
+	if err := RefreshNative(context.Background(), p, expired); err != nil {
+		t.Fatal(err)
+	}
+	state, err = loadReaderState(p.Cache, "claude")
+	if err != nil || len(state.Entries) != 1 {
+		t.Fatalf("Claude cache after expiry: %+v, %v", state, err)
+	}
+	entry = state.Entries[0]
+	if entry.Account == nil || len(entry.Account.Windows) != 0 || !entry.Account.ObservedAt.Equal(expired) {
+		t.Fatalf("successful windowless response lost its observation clock after expiry: %+v", entry)
+	}
 }

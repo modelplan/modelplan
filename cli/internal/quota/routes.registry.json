@@ -912,6 +912,7 @@
     },
     {
       "id": "claude.saved_login",
+      "adapter": "claude",
       "reader": "claude",
       "scope": "claude.account_usage.saved_login",
       "status": "unmigrated",
@@ -1353,6 +1354,7 @@
     },
     {
       "id": "copilot.runtime",
+      "adapter": "copilot",
       "reader": "copilot",
       "scope": "copilot.runtime_usage",
       "status": "unmigrated",
