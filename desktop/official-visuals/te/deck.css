@@ -293,3 +293,6 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   gap:2px 12px; padding-left:12px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 10px/1.2 'DM Sans',system-ui,sans-serif; white-space:nowrap }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
+.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div { grid-template-columns:1fr; gap:3px }
+.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div > span:first-child { color:var(--te-muted) }
+.te-deck .te-top[data-models=true] + .te-lower [data-role=comparison-value] { font:700 19px/20px 'DM Sans',system-ui,sans-serif }

@@ -134,6 +134,7 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await expect(map.locator('[data-role=te-ability-tick]')).toContainText(['50', '60', '70']);
   await expect(map.locator('[data-role=te-frontier]')).toHaveCount(1);
   await expect(page.locator('.te-comparison').locator('..').getByRole('heading')).toContainText('Current ★M');
+  await expect(page.locator('[data-role=comparison-value]').first()).toHaveCSS('font-size', '19px');
   await key.click();
   await expect(map).toHaveAttribute('data-view', 'wireframe');
   await expect(map.locator('[data-role=te-tier-drop]')).toHaveCount(3);
