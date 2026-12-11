@@ -41,7 +41,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   const close = () => post(JSON.stringify({ action: 'close' }));
   const render = (state: Snapshot | null) => {
     const words = tePanelWords[state?.locale ?? 'en'];
-    const build = !state?.appBuild ? '' : state.locale === 'zh-CN' ? `（${state.appBuild}）` : ` (${state.appBuild})`;
+    const build = state?.appBuild ? words.build.replace('{n}', state.appBuild) : '';
     const version = words.version.replace('{build}', build)
       .replace('{channel}', state?.channel === 'beta' ? words.betaChannel : words.stableChannel)
       .replace('{version}', () => state?.appVersion ?? '');
