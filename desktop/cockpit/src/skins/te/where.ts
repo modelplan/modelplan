@@ -2,7 +2,7 @@
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
-import { teWhereWords } from '../../strings/te.js';
+import { teRangeNames, teWhereWords } from '../../strings/te.js';
 import { STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
@@ -11,10 +11,16 @@ const largest = (a: { tokens: number }, b: { tokens: number }) => b.tokens - a.t
 const windowKey = { today: 'today', '7d': 'recent7d', '30d': 'recent30d' } as const;
 
 export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], selected: QuotaRow | undefined, range: CockpitRange,
-  appearance: Appearance, now: number) {
+  appearance: Appearance, now: number, deliveredAt: number) {
   const words = teWhereWords[appearance.locale];
   const history = data?.history;
-  const usage = history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ? history.usage[windowKey[range]] : null;
+  const delivery = new Date(deliveredAt);
+  const startOfDeliveryDay = +new Date(delivery.getFullYear(), delivery.getMonth(), delivery.getDate());
+  const endOfDeliveryDay = +new Date(delivery.getFullYear(), delivery.getMonth(), delivery.getDate() + 1);
+  const currentDay = range !== 'today' || (startOfDeliveryDay <= now && now < endOfDeliveryDay);
+  const usage = currentDay && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
+    history.usage[windowKey[range]] : null;
+  let nextDeadline = usage && range === 'today' ? endOfDeliveryDay : Infinity;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
   const names = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
     .map(row => [row.id, appearance.locale === 'en' ? row.row.name.en : row.row.name.zh]));
@@ -29,11 +35,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const groupingKey = (session: WireCockpitUsageSession) => session.projectRef ?? 'kind:' + session.projectKind;
   const sessionList = (usage?.sessions ?? []).filter(session => belongs(session.subscriptionRef) && session.tokens.total > 0)
     .sort((a, b) => b.tokens.total - a.tokens.total || Date.parse(b.lastObservedAt) - Date.parse(a.lastObservedAt));
+  const scopedRanking = selected ? usage?.subscriptionProjects : undefined;
+  const selection = selected && names.has(selected.id) ? scopedRanking?.find(scope => scope.subscriptionRef === selected.id) : undefined;
+  const legacyCapped = !!selected && !scopedRanking && !!usage?.otherSessions.count;
   const covered = (project: WireCockpitUsageProject) => project.subscriptionRefs.length > 0 &&
     project.subscriptionRefs.every(belongs) && !selected;
   const projectRows = new Map((usage?.projects ?? []).filter(project => covered(project) && project.tokens.total > 0)
     .map(project => [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions }]));
-  const partial = !!selected || sessionList.some(session => !projectRows.has(groupingKey(session)));
+  const partial = !scopedRanking && !legacyCapped && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
   if (partial) projectRows.clear();
   const scoped = new Map<string, { name: string; tokens: number; sessions: number }>();
   for (const session of partial ? sessionList : []) {
@@ -46,11 +55,18 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
     scoped.set(key, entry);
   }
   const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
+  let active = 0;
+  const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
   const sessions = sessionList.map(session => {
     const tool = names.get(session.subscriptionRef!)!;
     const local = recent.get(session.sessionRef);
-    const running = local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' :
-      session.running && now - STALE_MS <= Date.parse(session.lastObservedAt) && Date.parse(session.lastObservedAt) <= now;
+    const observedAt = Date.parse(session.lastObservedAt);
+    const historyExpiresAt = observedAt + STALE_MS;
+    const runningFromHistory = local?.subscriptionRef !== session.subscriptionRef &&
+      session.running && observedAt <= now && now < historyExpiresAt;
+    if (runningFromHistory) nextDeadline = Math.min(nextDeadline, historyExpiresAt);
+    const running = local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' : runningFromHistory;
+    if (running) active++;
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const status = running ? words.running : words.last.replace('{at}', new Date(session.lastObservedAt)
@@ -62,18 +78,26 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
       <small role="cell">${html(model)}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}"><span data-role="reading-number">${formatTokens.format(session.tokens.total)}</span></strong></div>`;
   });
-  const projects = [...projectRows.values(), ...scoped.values()].sort(largest).map(project =>
-    `<li><b title="${html(project.name)}">${html(project.name)}</b><small>${html(words.count.replace('{n}', String(project.sessions)))}</small>
+  const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
+    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions,
+  })) : [...projectRows.values(), ...scoped.values()];
+  const projects = projectReadings.sort(largest).map(project =>
+    `<li><b title="${html(project.name)}">${html(project.name)}</b><small>${html(count(project.sessions))}</small>
       <strong>${formatTokens.format(project.tokens)}</strong></li>`);
-  const otherSessions = usage?.otherSessions.count ?? 0;
-  const otherProjects = usage?.otherProjects.count ?? 0;
+  const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
+  const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
+  const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
+  const summary = teRangeNames[appearance.locale][range] + words.countSeparator + count(sessionCount) +
+    (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
   return {
-    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions.join('') ||
-      `<p class="te-muted">${words.noSessions}</p>`}
+    nextDeadline,
+    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">
+      ${sessions.join('') || (otherSessions ? '' : `<p class="te-muted">${words.noSessions}</p>`)}
       ${otherSessions ? `<p class="te-muted">${words.moreSessions}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2>${words.projects}<small>${partial ? words.listed : words.tokens}</small></h2>
-      ${projects.length ? `<ul>${projects.join('')}</ul>` : `<p class="te-muted">${words.noProjects}</p>`}
+      <h2${partial ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}</small></h2>
+      ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
+        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : words.noProjects}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
   };

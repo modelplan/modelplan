@@ -1816,6 +1816,36 @@
       ]
     },
     {
+      "file": "WireCockpitUsageProjectScope.json",
+      "type": "WireCockpitUsageProjectScope",
+      "optional": [],
+      "required": [
+        "subscriptionRef",
+        "sessionCount",
+        "projects",
+        "otherProjects"
+      ]
+    },
+    {
+      "file": "WireCockpitUsageScopedProject.json",
+      "type": "WireCockpitUsageScopedProject",
+      "optional": [
+        {
+          "field": "label",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "kind",
+        "tokens",
+        "sessions"
+      ]
+    },
+    {
       "file": "WireCockpitUsageSession.json",
       "type": "WireCockpitUsageSession",
       "optional": [
@@ -1922,6 +1952,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "subscriptionProjects",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [

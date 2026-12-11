@@ -47,6 +47,7 @@ export function withoutProjectNames(data:WireCockpitData):WireCockpitData {
   ...(data.details.recentSessions?{recentSessions:data.details.recentSessions.map(unname)}:{})}:data.details;
  const hide=<T extends {label:string|null}>(rows:readonly T[])=>rows.map(p=>p.label===null?p:{...p,label:null});
  const usageWindow=(w:NonNullable<NonNullable<WireCockpitData['history']>['usage']>['today'])=>({...w,projects:hide(w.projects),
+  ...(w.subscriptionProjects?{subscriptionProjects:w.subscriptionProjects.map(scope=>({...scope,projects:hide(scope.projects)}))}:{}),
   sessions:w.sessions.map(x=>({...x,title:null,projectLabel:null,projectState:x.projectState==='none'?x.projectState:'hidden' as const}))});
  // namesHidden tells the page a missing project name is withheld, not unknown (it reads 项目名已隐藏, not 未命名项目).
  const usage=data.history?.usage?{...data.history.usage,namesHidden:true,today:usageWindow(data.history.usage.today),recent7d:usageWindow(data.history.usage.recent7d),recent30d:usageWindow(data.history.usage.recent30d)}:undefined;

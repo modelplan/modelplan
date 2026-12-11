@@ -329,7 +329,22 @@
         "model": "synthetic",
         "modelApprox": false,
         "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-      }
+      },
+      "subscriptionProjects": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "sessionCount": 1,
+          "projects": [
+            {
+              "kind": "repo",
+              "label": "synthetic",
+              "tokens": 1,
+              "sessions": 1
+            }
+          ],
+          "otherProjects": 1
+        }
+      ]
     },
     "recent7d": {
       "tokens": {
@@ -448,7 +463,22 @@
         "model": "synthetic",
         "modelApprox": false,
         "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-      }
+      },
+      "subscriptionProjects": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "sessionCount": 1,
+          "projects": [
+            {
+              "kind": "repo",
+              "label": "synthetic",
+              "tokens": 1,
+              "sessions": 1
+            }
+          ],
+          "otherProjects": 1
+        }
+      ]
     },
     "recent30d": {
       "tokens": {
@@ -567,7 +597,22 @@
         "model": "synthetic",
         "modelApprox": false,
         "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-      }
+      },
+      "subscriptionProjects": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "sessionCount": 1,
+          "projects": [
+            {
+              "kind": "repo",
+              "label": "synthetic",
+              "tokens": 1,
+              "sessions": 1
+            }
+          ],
+          "otherProjects": 1
+        }
+      ]
     }
   }
 }
