@@ -135,7 +135,7 @@ class PerfReportTests(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(bad, "perf-summary.json")))
 
 
-    def test_d714_te_numbers_are_optional_and_listed_as_not_measured_when_absent(self):
+    def test_D714_te_numbers_are_optional_and_listed_as_not_measured_when_absent(self):
         result = perf_report.build(self.directory(), cores=10)
         self.assertEqual(result["problems"], [])
         text = perf_report.markdown(result)
@@ -143,7 +143,7 @@ class PerfReportTests(unittest.TestCase):
         self.assertIn("TE: Deck open and idle, CPU %", text)
         self.assertFalse([c for c in result["budgetCheck"] if c["name"].startswith("TE ")])
 
-    def test_d714_te_numbers_are_summarized_and_held_to_their_budgets(self):
+    def test_D714_te_numbers_are_summarized_and_held_to_their_budgets(self):
         d = self.directory()
         with open(os.path.join(d, "te-motion.txt"), "w") as handle:
             handle.write("".join(f"glance-open {190 + i}\nglance-close {300}\nwidget-redraw 1.5\n" for i in range(10)))
@@ -161,7 +161,7 @@ class PerfReportTests(unittest.TestCase):
         self.assertNotIn("TE: Glance open, animation complete (ms)", text)
         self.assertIn("TE: Deck open, animation complete (ms)", text)
 
-    def test_d714_too_few_te_samples_is_a_measurement_problem(self):
+    def test_D714_too_few_te_samples_is_a_measurement_problem(self):
         d = self.directory()
         with open(os.path.join(d, "te-motion.txt"), "w") as handle:
             handle.write("glance-open 190\n")
