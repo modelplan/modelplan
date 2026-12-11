@@ -43,6 +43,8 @@ import ModelPlanResources
     public static var verificationCockpitTrace: ((String) -> Void)?
     /// False measures the open without a prewarmed page, as before CKP-SHELL-20.
     static var verificationPrewarm = true
+    /// D709 report fixtures use the archived Rocket page in the pinned official bundle.
+    static var verificationFrozenRocket = false
     /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
     static var verificationResourcePlugin = false
     /// The resource journey's synthetic reader (the installed app reads this Mac with SystemResourceReader).
@@ -317,7 +319,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     init(bundle: URL, settingsStore: SettingsStore) {
         self.bundle = bundle; self.settingsStore = settingsStore
         let ownerTest = Bundle(url: bundle)?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
-        let skin: CockpitAppearance.Skin? = ownerTest ? .teSystem : nil
+        var skin: CockpitAppearance.Skin? = ownerTest ? .teSystem : nil
+        #if MODELPLAN_TEST_ONLY_SPI
+        if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
+        #endif
         ownerDeckSkin = skin
         appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin ?? .graphite)
     }
