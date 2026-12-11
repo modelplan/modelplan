@@ -15,7 +15,7 @@ import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } 
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, teEdgeWords, teModelWords, tePageNames, teRangeNames, teReminderWords, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { canUseQuotaReading, limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
-import { usageHTML } from './usage.js';
+import { nextUsageDeadline, usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
 import { modelMap } from './models.js';
 import { mountTETour } from './tour.js';
@@ -38,6 +38,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const reminderMemory = createCautionMemory(actions.acknowledge);
   let range: CockpitRange = INITIAL_RANGE;
   let model: DeckModel | null = null;
+  let usageDeliveryAt = 0;
   let detected: readonly DetectedTool[] = [];
   let formMotion: Animation | undefined;
   let screenMotion: Animation | undefined;
@@ -150,7 +151,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
   }
 
-  function compare(key: ModelKey) {
+  function compare(key: ModelKey, markCurrent = false) {
     const showing = preview && !holdingDial;
     const level = key.model.efforts.find(effort => effort.effort === (showing ? preview : key.current));
     const current = key.model.efforts.find(effort => effort.effort === key.current);
@@ -169,7 +170,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const sign = change === 0 ? '±' : change < 0 ? '−' : '+';
       return `${sign}${Math.abs(change)}%`;
     };
-    return `<h2><span class="te-badge">${showing ? review("previewBadge") : teModelWords[appearance.locale].current}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
+    const star = markCurrent && !showing && level.effort === key.model.recommended ? '<i class="star">★</i>' : '';
+    return `<h2><span class="te-badge">${showing ? review("previewBadge") : teModelWords[appearance.locale].current}${star}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, a, b, ability]) => {
         const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
         const shown = a === null || scale <= 0 ? 0 : a / scale;
@@ -439,18 +441,17 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const firstRun = scope === 'all' && detectionList;
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
-      selected, now, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
+      selected, models, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const where = screenPage === 2 && !firstRun && !focusedTool ?
-      whereHTML(model?.data, rows, selected, range, appearance, now) : undefined;
+      whereHTML(model?.data, rows, selected, range, appearance, now, rowBrand) : undefined;
     const modelsPage = screenPage === 3 && !firstRun && !focusedTool;
-    const modelView = modelsPage ? {
-      top: modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale),
-      lower: (key ? compare(key) : '') + `<p class="te-muted">${teModelWords[appearance.locale].switchView}</p>`,
-      labels: '',
-    } : undefined;
+    const map = modelsPage ? modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale) : undefined;
+    const modelView = map ? { top: map.html, lower: key ? compare(key, true) : '', labels: '' } : undefined;
     const pageView = usage ?? where ?? modelView;
-    const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
-      selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
+    const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (map?.wireframe ?
+      teModelWords[appearance.locale].view3D : selected ? local(selected.row.name) : text('all')) :
+      focusedTool ? tePageNames[appearance.locale][screenPage] + ' · ' + focusedTool.name :
+      selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
@@ -484,15 +485,19 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      pageView && !selected?.failed && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
+      pageView && (pageView !== where || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);
     top.dataset.where = String(!!where);
     top.dataset.models = String(modelsPage);
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
-    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
-      `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
+    const bank = maxPage && !selected ? `${page + 1}/${maxPage + 1}` : '';
+    const pageMarker = bank ? `<small data-role="page-index">${bank}</small>` : '';
+    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${map ?
+      `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>` : usage ?
+      `<span class="te-usage-header-meta"><small data-role="te-usage-header-range">${usage.rangeLabel}</small>${pageMarker}</span>` :
+      pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || (rows.length ? `<p>${text('noReadings')}</p>` : '')}`;
     if (top.dataset.html !== topHTML) {
@@ -664,6 +669,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       if (entry) { modelID = entry.model.id; more = false; preview = null; }
     }
     refresh();
+    if ((previousPage === 1 || screenPage === 1) && (screenPage !== previousPage || range !== previousRange)) {
+      root.dispatchEvent(new Event('cockpit-deadline'));
+    }
     if ((previousPage !== 0 || screenPage !== 0) &&
       (screenPage !== previousPage || range !== previousRange || scope !== previousScope || wireframe !== previousWireframe) &&
       screen.dataset.consent !== 'true') wipePage();
@@ -913,7 +921,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     nextDeadline() {
       if (!model) return null;
-      const next = Math.min(quotaDeadline(rows, model.now) ?? Infinity, nextSessionActivityDeadline(model.received, model.now));
+      const usage = model.data.history?.coverage === 'local-history' ?
+        nextUsageDeadline(model.now, screenPage === 1 ? range : '30d') : Infinity;
+      const next = Math.min(quotaDeadline(rows, model.now) ?? Infinity, nextSessionActivityDeadline(model.received, model.now), usage);
       return Number.isFinite(next) ? next : null;
     },
     tick(now) { if (model) { model = deckModel(model.received, now); refresh(); } },
@@ -929,7 +939,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     dispose() { keyClick.dispose(); formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
-  return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
+  return { view, render(value: DeckModel) { model = value; usageDeliveryAt = value.now; refresh(); }, dispose() { abort.abort(); } };
 }
 
 export function createTESkin(): CockpitSkin {

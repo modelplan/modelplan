@@ -706,6 +706,9 @@ public final class CockpitBridgeState {
   /// b8-owner-55: the tool ids the host last sent as detected.
   public private(set) var detectedToolIDs: Set<String> = []
   private var deckQuotaSources: [String: Set<String>] = [:]
+  func stillDisclosesDeckQuota(forTool tool: String, sources: Set<String>) -> Bool {
+    ready && !blocked && !disposed && !sources.isEmpty && deckQuotaSources[tool] == sources
+  }
   /// Plugin columns: one reading for a running plugin. Only after `plugins`, and only to a visible, unoccluded page.
   public func pluginData(id: String, data: [String: Any]) throws -> String {
     guard ready, !blocked, pluginsSent, visibility.visible, !visibility.occluded else { throw CockpitBridgeError.unavailable }
@@ -772,7 +775,7 @@ public final class CockpitBridgeState {
     else { return nil }
     return n
   }
-  public func accept(_ raw: String, source: CockpitMessageSource) throws -> CockpitReceipt {
+  public func accept(_ raw: String, source: CockpitMessageSource, admitsDeckConsent: Bool = false) throws -> CockpitReceipt {
     guard !disposed, source.mainFrame, source.origin == "modelplan-cockpit://bundle" else {
       throw CockpitBridgeError.invalidMessage
     }
@@ -864,11 +867,11 @@ public final class CockpitBridgeState {
       case "teTourDone": intent = .teTourDone
       case "teCheckUpdates": intent = .teCheckUpdates
       case "deckConsent":
-        guard let key = m["key"] as? String, key != "all",
+        guard admitsDeckConsent, let key = m["key"] as? String, key != "all",
           let sources = m["sources"] as? [String], !sources.isEmpty, sources.count <= 2,
-          let disclosed = deckQuotaSources[key], sources.count == disclosed.count, Set(sources) == disclosed
+          Set(sources).count == sources.count, stillDisclosesDeckQuota(forTool: key, sources: Set(sources))
         else { throw CockpitBridgeError.invalidMessage }
-        intent = .deckConsent(tool: key, sources: disclosed)
+        intent = .deckConsent(tool: key, sources: Set(sources))
       case "scopeSelect":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }
