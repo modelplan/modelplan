@@ -28,6 +28,8 @@ import ModelPlanWire
   func refreshTourAnchors()
   /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
   var cockpitFrame: CGRect? { get }
+  /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
+  var isVisibleToUser: Bool { get }
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
   var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
@@ -92,6 +94,7 @@ public extension CockpitPageSurface {
   var tourAnchorFrames: [String: CGRect] { [:] }
   func refreshTourAnchors() {}
   var cockpitFrame: CGRect? { nil }
+  var isVisibleToUser: Bool { true }
   var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
@@ -408,6 +411,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func refreshTourAnchors() { if presented { page?.refreshTourAnchors() } }
   /// G3-80: the presented page's window frame.
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
+  /// D695: the presented page's window can be seen by the user.
+  public var isVisibleToUser: Bool { presented ? page?.isVisibleToUser ?? false : false }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
   public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
 

@@ -81,8 +81,9 @@ type Model struct {
 	HarnessEvidence *HarnessEvidence    `json:"harnessEvidence"`
 	Efforts         []Effort            `json:"efforts"`
 	// Price and Evaluation are read by price.go (client-v1.6), never by the struct decoder.
-	Price      *Price `json:"-"`
-	Evaluation string `json:"-"`
+	Price            *Price            `json:"-"`
+	PricesByProvider map[string]*Price `json:"-"`
+	Evaluation       string            `json:"-"`
 }
 
 type Units struct {

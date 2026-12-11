@@ -15,9 +15,8 @@
             "kind": "declared",
             "order": 1000,
             "name": {
-              "en": "team",
-              "zh": "team",
-              "userAuthored": true
+              "en": "Team",
+              "zh": "团队"
             },
             "vendorKey": null,
             "surfaces": [
