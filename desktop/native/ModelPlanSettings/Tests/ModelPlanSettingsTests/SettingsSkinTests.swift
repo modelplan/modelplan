@@ -30,8 +30,8 @@ final class SettingsSkinTests: XCTestCase {
         for bad in ["", "Grey", "slate", "true"] { XCTAssertThrowsError(try SettingsB20Edit(key: .skin, value: bad), bad) }
     }
 
-    func testTheAppearancePaneOffersTheChoiceFirstAndTheEffectivePolicyCarriesIt() throws {
-        XCTAssertEqual(Settings65Homes.appearance.keys.first, .skin)
+    func testD709TheAppearancePaneOmitsSkinButDecodesExistingPreferences() throws {
+        XCTAssertFalse(Settings65Homes.appearance.keys.contains(.skin))
         XCTAssertTrue(Settings65Homes.appearance.keys.contains(.motion))
         var p = SettingsPreferences()
         XCTAssertEqual(EffectiveSettings(p, environment: SettingsEnvironment()).skin, .graphite)
@@ -51,7 +51,7 @@ final class SettingsSkinTests: XCTestCase {
         }
     }
 
-    @MainActor func testCommunitySkinPickerAndEditorRejectTEEvenWithASavedTEPreference() async throws {
+    @MainActor func testD709SettingsDoesNotExposeASkinPickerEvenWithASavedTEPreference() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try SettingsStore(url: directory.appendingPathComponent("settings.json"))
@@ -59,7 +59,7 @@ final class SettingsSkinTests: XCTestCase {
         let editor = SettingsEditor(store: store)
         await editor.reload()
         let rows = try SettingsCatalogue.rows(preferences: saved.preferences, context: editor.context, pane: .appearance)
-        XCTAssertEqual(rows.first { $0.key == .skin }?.value, .choice("graphite", options: ["graphite", "grey"]))
+        XCTAssertFalse(rows.contains { $0.key == .skin })
         do {
             _ = try await editor.commit(.skin(.teBlack))
             XCTFail("An unavailable finish was accepted by the community editor")
