@@ -5,7 +5,7 @@ import { pageId } from '../fixture.mjs';
 const state = {
   version: 1, locale: 'en', theme: 'day', reduceMotion: false, appearance: 'system',
   motion: 'system', contrast: false, channel: 'stable', canUpdate: true,
-  keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+  keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', appBuild: '42',
 };
 
 async function openPanel(page, panel) {
@@ -24,7 +24,7 @@ test('TE Settings sends a typed preference request and applies the finish only w
   expect(await receive(state)).toBe(true);
   const chrome = page.locator('[data-role=te-panel]');
   await expect(chrome).toHaveAttribute('data-finish', 'silver');
-  const night = page.getByRole('button', { name: 'Black · night' });
+  const night = page.getByRole('button', { name: 'Black', exact: true });
   await night.click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'set', key: 'appearance', value: 'night' });
   await expect(chrome).toHaveAttribute('data-finish', 'silver');
@@ -41,8 +41,11 @@ test('TE Settings sends a typed preference request and applies the finish only w
 test('TE About shows the app version and sends a fixed link identifier', async ({ page }) => {
   const receive = await openPanel(page, 'about');
   expect(await receive(state)).toBe(true);
-  await expect(page.getByText('1.2.3 · Stable')).toBeVisible();
-  await page.getByRole('button', { name: 'Privacy' }).click();
+  await expect(page.getByText('Version 1.2.3 (42) · Stable channel', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Privacy' })).toHaveAccessibleDescription('Reads local sign-ins, uploads nothing');
+  expect(await receive({ ...state, locale: 'zh-CN', channel: 'beta' })).toBe(true);
+  await expect(page.getByText('版本 1.2.3（42）· 测试通道', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '隐私' }).click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'link', key: 'privacy' });
 });
 
@@ -71,4 +74,21 @@ test('D696: TE does not make key sounds until the app enables them on the live p
   expect(await receive('appearance', { ...appearance, teKeySounds: true })).toBe(true);
   await page.getByRole('button', { name: 'Quota', exact: true }).click();
   expect(await page.evaluate(() => window.audioStarts)).toBe(1);
+});
+
+test('D712: every English rocker label stays on a single line at 1×', async ({ page }) => {
+  const receive = await openPanel(page, 'settings');
+  for (const theme of ['day', 'night']) {
+    expect(await receive({ ...state, theme })).toBe(true);
+    const lines = await page.locator('.te-panel-rocker button').evaluateAll(async buttons => {
+      await document.fonts.ready;
+      return buttons.map(button => {
+        const text = document.createRange();
+        text.selectNodeContents(button);
+        return Array.from(text.getClientRects()).filter(rect => rect.width > 0).length;
+      });
+    });
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every(count => count === 1)).toBe(true);
+  }
 });
