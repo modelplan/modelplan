@@ -67,7 +67,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const at = (point: Point, height = ability(point.ability)) =>
     project(cost(relative(point)), wireframe ? speed(point.speed!) : 0, height);
   const guide = 'class="guide"';
-  const axes = path([project(0, 0, 1), project(0, 0, 0), project(1, 0, 0)]);
+  const axisLabel = 'data-role="te-axis-label"';
+  const axes = path([project(0, 0, 1), project(0, 0, 0), project(1, 0, 0)]) +
+    (wireframe ? label(40, 55, words.ability, axisLabel) +
+      label(164, 169, words.costAxis, axisLabel + ' text-anchor="middle"') +
+      label(380, 107, words.speed, axisLabel + ' text-anchor="end"') :
+      label(42, 17, words.ability, axisLabel));
   const grid = wireframe ? Array.from({ length: 5 }, (_, i) => {
     const v = i / 4;
     return path([project(v, 0, 0), project(v, 1, 0)], guide) + path([project(0, v, 0), project(1, v, 0)], guide);
@@ -95,7 +100,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const seriesData = ladders.map(({ key, points }) => ({ key, shown: wireframe ? points.filter(p => p.speed !== null) : points }))
     .filter(group => group.shown.length > 0)
     .sort((a, b) => Number(b.key === chosen) - Number(a.key === chosen));
-  const occupied: Bounds[] = wireframe ? [] : [{ left: 280, right: 413, top: 0, bottom: 22 }];
+  const occupied: Bounds[] = wireframe ? [
+    { left: 37, right: 96, top: 44, bottom: 58 },
+    { left: 129, right: 198, top: 158, bottom: 172 },
+    { left: 332, right: 386, top: 97, bottom: 111 },
+  ] : [
+    { left: 39, right: 98, top: 6, bottom: 20 },
+    { left: 280, right: 413, top: 0, bottom: 22 },
+  ];
   for (const point of points) {
     const [x, y] = at(point);
     occupied.push({ left: x - 5, right: x + 5, top: y - 5, bottom: y + 5 });

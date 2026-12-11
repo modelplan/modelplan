@@ -137,7 +137,9 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await key.click();
   await expect(map).toHaveAttribute('data-view', 'wireframe');
   await expect(map.locator('[data-role=te-tier-drop]')).toHaveCount(3);
+  await expect(map.locator('[data-role=te-axis-label]')).toHaveText(['Ability ↑', 'Cost →', 'Speed ↗']);
   await expect(page.locator('.te-screen-title')).toContainText('Models · 3D');
+  await expect(page.locator('.te-screen-title b')).toHaveCSS('white-space', 'nowrap');
 
   for (const model of [alpha, bravo]) for (const effort of model.efforts) effort.time = null;
   expect(await receive('display', { data })).toBe(true);
