@@ -258,7 +258,8 @@ func Build(in Input) Snapshot {
 		// names here; the report keeps the ids its history and advice are keyed on.
 		s.Accounts = append(make([]quota.Account, 0, len(s.Accounts)), s.Accounts...)
 		for i := range s.Accounts {
-			s.Accounts[i].Plan = rows.PlanLabel(s.Accounts[i].Source, s.Accounts[i].Plan)
+			a := &s.Accounts[i]
+			a.Plan = rows.PlanDisplayLabel(a.Source, a.Plan, a.DeclaredPlanName, true)
 		}
 	}
 	if s.Sources == nil {

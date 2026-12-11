@@ -52,6 +52,11 @@ type TimedPricer interface {
 	TimeSensitive(source, model string) bool
 }
 
+// ProviderPricer prices a bucket whose requests all name the same verified endpoint.
+type ProviderPricer interface {
+	AggregateForProvider(source, model, provider string, b tokenacct.Buckets) (usd float64, ok, approximate bool)
+}
+
 func requestAt(p Pricer, source, model, tier string, at time.Time, b tokenacct.Buckets) (float64, bool) {
 	if t, ok := p.(TimedPricer); ok {
 		return t.RequestAt(source, model, tier, at, b)
@@ -107,6 +112,8 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 	type slotHour struct{ source, model, hour string }
 	slotHours := map[slotHour]tokenacct.Buckets{} // what the rows' time slots already priced, per hour (the hourly rows hold it too)
 	perResponse := map[string]bool{}              // sources whose hours come from their responses
+	endpointPricer, endpointPricing := p.(ProviderPricer)
+	timedPricer, timedPricing := p.(TimedPricer)
 	for _, r := range v.Ledger.UsageRows {
 		perResponse[r.Source] = true
 	}
@@ -126,16 +133,22 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 			continue
 		}
 		b, known := rowBuckets(r)
-		if tp, ok := p.(TimedPricer); ok && len(r.Slots) != 0 && tp.TimeSensitive(r.Source, r.Model) {
-			// A04: the requests that kept their time are priced at it (DeepSeek's off-peak hours); the rest of the row as a day sum.
+		if len(r.Slots) != 0 && (endpointPricing && r.Source == "zcode" || timedPricing && timedPricer.TimeSensitive(r.Source, r.Model)) {
+			// Apply endpoint prices or time rules only to usage whose slots retained that evidence.
 			sum := slotsSum(r.Slots)
 			for _, s := range r.Slots {
 				at, sb := slotTime(s), s.buckets()
-				usd, ok := requestAt(p, r.Source, r.Model, "", at, sb)
-				add(key{r.Day, "", r.Source, r.Model, r.Origin, false}, usd, sb.Sum(), ok, false)
+				var usd float64
+				var ok, approximate bool
+				if s.Provider != "" && endpointPricing {
+					usd, ok, approximate = endpointPricer.AggregateForProvider(r.Source, r.Model, s.Provider, sb)
+				} else {
+					usd, ok = requestAt(p, r.Source, r.Model, "", at, sb)
+				}
+				add(key{r.Day, "", r.Source, r.Model, r.Origin, false}, usd, sb.Sum(), ok, approximate)
 				// The same use, by its hour, for the hourly view; the hourly rows below hold it again and give it up.
-				if hs := hourStart(at); hs.After(v.Now.Add(-costHours)) && !hs.After(v.Now) {
-					add(key{day(hs), localHour(at), r.Source, r.Model, "", true}, usd, sb.Sum(), ok, false)
+				if hs := hourStart(at); r.Origin != OriginImport && hs.After(v.Now.Add(-costHours)) && !hs.After(v.Now) {
+					add(key{day(hs), localHour(at), r.Source, r.Model, "", true}, usd, sb.Sum(), ok, approximate)
 					h := slotHour{r.Source, r.Model, localHour(at)}
 					x := slotHours[h]
 					x.Input, x.CacheRead, x.CacheWrite, x.Output = sat(x.Input, sb.Input), sat(x.CacheRead, sb.CacheRead), sat(x.CacheWrite, sb.CacheWrite), sat(x.Output, sb.Output)

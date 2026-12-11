@@ -13,12 +13,13 @@ import (
 // runs GLM on the user's Zhipu plan, not on Claude's), as the user declared it in local.json,
 // with how the publication says that plan counts use (client-v1.3 planMetering).
 type Plan struct {
-	ID           string `json:"planId"`
-	Generation   string `json:"generation,omitempty"`
-	Region       string `json:"region,omitempty"`
-	Basis        string `json:"basis"`
-	BasisAssumed bool   `json:"basisAssumed,omitempty"`
-	Unit         string `json:"unit,omitempty"`
+	ID               string `json:"planId"`
+	Generation       string `json:"generation,omitempty"`
+	Region           string `json:"region,omitempty"`
+	Basis            string `json:"basis"`
+	BasisAssumed     bool   `json:"basisAssumed,omitempty"`
+	Unit             string `json:"unit,omitempty"`
+	DeclaredPlanName string `json:"-"`
 
 	m     *digest.MeteredPlan
 	d     *digest.Digest
@@ -31,8 +32,8 @@ var vendorReading = map[string]string{"zhipuai": "zai"}
 
 // Link resolves the plan behind a harness account whose model needs a custom endpoint: the one
 // declared plan (local.json) that meters that model. The returned account is the session with
-// that plan's windows when the session reports none (Z.ai's endpoint passes no usage to Claude
-// Code): the declared plan's own windows, else the vendor's reading (native or through CodexBar). Without
+// that plan's windows when the session reports none and the subscription match
+// is verified. Without
 // exactly one such plan the account comes back unchanged and the plan is nil: never a guess.
 func Link(a *quota.Account, r quota.Report, d *digest.Digest) (quota.Account, *Plan) {
 	cfg := current(a, d)
@@ -54,33 +55,57 @@ func Link(a *quota.Account, r quota.Report, d *digest.Digest) (quota.Account, *P
 		if p != nil {
 			return *a, nil // two declared plans meter this model: which one pays is not known
 		}
-		p, from = newPlan(u.Plan, m, d), u
-		p.Region = u.Region
+		p, from = newPlan(u, m, d), u
 	}
 	if p == nil {
 		return *a, nil
 	}
 	eff := *a
-	eff.Plan = p.ID
+	eff.Plan, eff.DeclaredPlanName = p.ID, p.DeclaredPlanName
 	if len(a.Windows) == 0 {
-		src := from
-		if len(from.Windows) == 0 {
-			src = nil
-			for i := range r.Accounts {
-				if p := vendorReading[cfg.model.DeveloperID]; p != "" && (r.Accounts[i].Source == "codexbar:"+p || r.Accounts[i].Source == "native:"+p) {
-					src = &r.Accounts[i]
-				}
-			}
-		}
-		if src != nil {
+		if src := linkedReading(a, from, r.Accounts, vendorReading[cfg.model.DeveloperID]); src != nil {
 			eff.Windows, eff.Headroom, eff.Deciding, eff.Stale, eff.Pool = src.Windows, src.Headroom, src.Deciding, src.Stale, src.Pool
 		}
 	}
 	return eff, p
 }
 
-func newPlan(id string, m *digest.MeteredPlan, d *digest.Digest) *Plan {
-	p := &Plan{ID: id, Generation: m.Generation, Basis: m.Basis, BasisAssumed: m.BasisAssumed, Unit: m.Unit, m: m, d: d, rules: map[string]bool{}}
+func linkedReading(session, declared *quota.Account, accounts []quota.Account, provider string) *quota.Account {
+	verifiedRef := func(a *quota.Account) string {
+		if a.Subscription != nil && a.Subscription.Status == "verified" {
+			return a.Subscription.Ref
+		}
+		return ""
+	}
+	ref, declaredRef := verifiedRef(session), verifiedRef(declared)
+	if ref == "" {
+		ref = declaredRef
+	}
+	if ref == "" || declaredRef != "" && declaredRef != ref {
+		return nil
+	}
+	if declaredRef == ref && len(declared.Windows) != 0 {
+		return declared
+	}
+	if provider == "" {
+		return nil
+	}
+	var match *quota.Account
+	for i := range accounts {
+		a := &accounts[i]
+		if (a.Source != "codexbar:"+provider && a.Source != "native:"+provider) || verifiedRef(a) != ref || len(a.Windows) == 0 {
+			continue
+		}
+		if match != nil {
+			return nil
+		}
+		match = a
+	}
+	return match
+}
+
+func newPlan(a *quota.Account, m *digest.MeteredPlan, d *digest.Digest) *Plan {
+	p := &Plan{ID: a.Plan, Generation: m.Generation, Region: a.Region, DeclaredPlanName: a.DeclaredPlanName, Basis: m.Basis, BasisAssumed: m.BasisAssumed, Unit: m.Unit, m: m, d: d, rules: map[string]bool{}}
 	for _, r := range m.TimeRules {
 		p.rules[r] = true
 	}
@@ -235,9 +260,7 @@ func planOf(a *quota.Account, d *digest.Digest) *Plan {
 		return nil
 	}
 	if m := d.Metering(a.Plan, a.Generation); m != nil {
-		p := newPlan(a.Plan, m, d)
-		p.Region = a.Region
-		return p
+		return newPlan(a, m, d)
 	}
 	return nil
 }

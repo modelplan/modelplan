@@ -886,6 +886,7 @@ func readLocal(path string, now time.Time) ([]Account, SourceStatus) {
 		SchemaVersion int `json:"schemaVersion"`
 		Plans         []struct {
 			PlanID     string `json:"planId"`
+			Name       string `json:"name"`
 			Generation string `json:"generation"`
 			Region     string `json:"region"`
 		} `json:"plans"`
@@ -932,6 +933,7 @@ func readLocal(path string, now time.Time) ([]Account, SourceStatus) {
 		}
 		acct(p.PlanID).Generation = p.Generation
 		acct(p.PlanID).Region = clip(p.Region)
+		acct(p.PlanID).DeclaredPlanName = label(p.Name)
 	}
 	for _, c := range raw.ResetCards {
 		if !ident.MatchString(c.PlanID) {

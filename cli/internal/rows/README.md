@@ -14,8 +14,8 @@ captures follow those merges. `quota --json` remains a separate unchanged path.
 
 `Projection` holds the four additive desktop-v1 fields. Nullable wire members
 are pointers serialized as explicit null; optional action timing/disable fields
-and the unknown plan's name are omitted. `Name.userAuthored` marks declared text
-at the localized name; compiled titles and message texts are not user-authored.
+and a missing plan name are omitted. An unrecognized plan ID renders as Unknown plan.
+`Name.userAuthored` marks an explicit display name from a declaration.
 The expiry latch has only state, reason and nextStep, never another row.
 
 Adapters populate one `Input` and then stop mutating it until projection finishes.
@@ -37,6 +37,8 @@ adapter facts accidentally becoming a desktop DTO.
   channels and independent admission vetoes for the single mapping table.
 - `DeclaredPlanIDs`: the union of stable keys in local.json plans, windows and
   resetCards, including plans without a reading; never array positions.
+- `DeclaredPlanNames`: optional display text from each local.json plan's `name`.
+  `planId` continues to match the catalogue and local measurements.
 - `KeychainBlocks`: the actual credential-read-blocked fact and its status.
   A saved Keychain choice alone does not establish a block.
 

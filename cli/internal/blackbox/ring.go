@@ -250,10 +250,16 @@ func Maintain(cache string, at time.Time) {
 	}
 	if unlock, ok := lockRing(cache); ok {
 		defer unlock()
-		if Enabled(cache) {
-			prune(cache, at, 0)
+		if session := Session(cache); session != "" {
+			maintainLocked(cache, session, at)
 		}
 	}
+}
+
+// maintainLocked finalizes diagnostics for the active session under the ring lock.
+func maintainLocked(cache, session string, at time.Time) {
+	prune(cache, at, 0)
+	maintainDailyHealth(cache, session, at)
 }
 
 // encodeLine is the one canonical spelling of a line; Records accepts only lines spelled exactly so.
@@ -264,6 +270,14 @@ func encodeLine(rec Record) ([]byte, error) {
 // appendRecord writes one line for session, after pruning the ring to make room. It writes nothing
 // when the session ended while the round ran.
 func appendRecord(cache, session string, rec Record, at time.Time) error {
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return errors.New("black box busy")
+	}
+	defer unlock()
+	if Session(cache) != session {
+		return nil
+	}
 	line, err := encodeLine(rec)
 	if err != nil {
 		return err
@@ -275,14 +289,6 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 		}
 	}
 	line = append(line, '\n')
-	unlock, ok := lockRing(cache)
-	if !ok {
-		return errors.New("black box busy")
-	}
-	defer unlock()
-	if Session(cache) != session {
-		return nil
-	}
 	prune(cache, at, len(line))
 	f, err := os.OpenFile(dayPath(cache, at), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -290,6 +296,9 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 	}
 	_, werr := f.Write(line)
 	cerr := f.Close()
+	if werr == nil && cerr == nil {
+		maintainDailyHealth(cache, session, at)
+	}
 	return errors.Join(werr, cerr)
 }
 

@@ -17,7 +17,7 @@ final class StructureTests: XCTestCase {
         let p = SettingsPreferences()
         var context = SettingsPageContext(); context.refreshHistory = [] // Include every connected row in this regrouping test.
         let original = try SettingsCatalogue.rows(preferences: p, context: context)
-        let keys = Array(SettingKey.allCases.reversed())
+        let keys = SettingKey.allCases.reversed().filter { $0 != .skin }
         let structure = try SettingsStructure(panes: [
             .init(id: "synthetic-first", title: .init("Synthetic first", "合成第一组"), groups: [
                 .init(id: "top", title: .init("Synthetic top", "合成上组"), keys: Array(keys.prefix(3))),

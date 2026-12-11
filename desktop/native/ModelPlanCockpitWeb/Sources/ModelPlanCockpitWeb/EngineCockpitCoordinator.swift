@@ -28,6 +28,8 @@ import ModelPlanWire
   func refreshTourAnchors()
   /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
   var cockpitFrame: CGRect? { get }
+  /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
+  var isVisibleToUser: Bool { get }
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
   var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
@@ -38,6 +40,7 @@ import ModelPlanWire
   func requestClose()
   func updateAppearance(_ appearance: CockpitAppearance)
   func updateScope(_ key:String)
+  func selectScopeFromApp(_ key: String)
   /// CKP-SHELL-50: the app's range; before the page loads it only sets what the load carries (no repaint, no flicker).
   func updateRange(_ value: CockpitRange)
   /// WP-22 (macrevb-1062-3): the enlarged field's selection by public model id; nil clears it.
@@ -91,12 +94,14 @@ public extension CockpitPageSurface {
   var tourAnchorFrames: [String: CGRect] { [:] }
   func refreshTourAnchors() {}
   var cockpitFrame: CGRect? { nil }
+  var isVisibleToUser: Bool { true }
   var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
   func requestClose() { discard() }
   func updateAppearance(_ appearance: CockpitAppearance) {}
   func updateScope(_ key:String) {}
+  func selectScopeFromApp(_ key: String) { updateScope(key) }
   func updateRange(_ value: CockpitRange) {}
   func selectModel(_ id:String?) {}
   func fieldClosed() {}
@@ -209,7 +214,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func selectScope(_ key: String) {
     guard CockpitMemberScopes.isValidKey(key), !CockpitMemberScopes.isIndexedFallback(key), !hiddenMembers.contains(key),
       scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
-    selectedScope = key; page?.updateScope(key)
+    selectedScope = key; page?.selectScopeFromApp(key)
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.
@@ -406,6 +411,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func refreshTourAnchors() { if presented { page?.refreshTourAnchors() } }
   /// G3-80: the presented page's window frame.
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
+  /// D695: the presented page's window can be seen by the user.
+  public var isVisibleToUser: Bool { presented ? page?.isVisibleToUser ?? false : false }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
   public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
 
@@ -706,11 +713,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     onIntent?(intent)
   }
+  private var lastAppearance: CockpitAppearance?
   public func updateAppearance(_ appearance: CockpitAppearance) {
     hiddenMembers = Set(appearance.hiddenMembers)
     if hiddenMembers.contains(selectedScope) {
       selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all")
     }
+    if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
+    lastAppearance = appearance
     page?.updateAppearance(appearance)
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).

@@ -168,6 +168,12 @@ b9-owner-105 showed that pinning a reference's transport and parser is not enoug
 - Replays: a selection change that the owner can see goes through `TestD507RouteReplays` at the displayed row (Codex: `testdata/replay/codex.oauth/`, including b9-owner-105).
 - Owner-Mac freshness: `scripts/freshness/install.sh --out <dir>` installs two launchd agents on the Mac it runs on (nightly, and after a vendor app or CLI changes); `node scripts/freshness/evaluate.mjs <dir>` (Linux) names every admitted reader whose reading is not fresh, tagged when a vendor upgrade preceded it. The agent records only `modelplan doctor readers --json`, vendor bundle versions and CLI size/mtime; it opens no credential file and starts no vendor tool itself.
 
+### 3c. Offline route contracts (D702)
+
+Each route in `cli/internal/quota/routes.registry.json` names an authority at a full commit, its function, the local samples, and the allowed differences. The test package, name and optional subtest tell the runner which replay must actually pass. An inline sample points to the Go test that constructs it.
+
+`node scripts/merge-gates/route-contracts.mjs --base origin/main` runs the same selection as local preflight and the required hosted CLI check. Shared reader, scheduling and projection paths select all applicable route contracts. The hosted check uses the queue's comparison base when it tests a combined tree. A reference citation alone supplies no replay result.
+
 ## 4. Decision procedure
 
 To add or repair a reader:

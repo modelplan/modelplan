@@ -92,7 +92,7 @@ func (s Style) who(e advise.Event) string {
 	q := s.qt()
 	src := q.Source[e.Source]
 	if (e.Source == "user" || e.Basis != "") && e.Plan != "" {
-		src = rows.PlanLabel(e.Source, e.Plan) // a session linked to a declared plan draws on that plan
+		src = rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN)
 	}
 	kind := q.Kinds[e.Window]
 	if kind == "" {
@@ -172,7 +172,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 	case advise.WindowPace:
 		tool := s.qt().Source[e.Source]
 		if tool == "" {
-			tool = e.Plan
+			tool = rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN)
 		}
 		kind := s.qt().Kinds[e.Window]
 		if s.T == EN {
@@ -300,13 +300,13 @@ func (s Style) AdviceLine(e advise.Event) string {
 		if e.Type == advise.OffpeakStartsSoon {
 			f = t.Offpeak
 		}
-		return fmt.Sprintf(f, e.Plan, s.dur(e.InMinutes), r.Model, rateX(r.From, t.Unknown), rateX(r.To, t.Unknown), tent)
+		return fmt.Sprintf(f, rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN), s.dur(e.InMinutes), r.Model, rateX(r.From, t.Unknown), rateX(r.To, t.Unknown), tent)
 	case advise.CardsExpiring:
 		n := 0
 		if e.Count != nil {
 			n = *e.Count
 		}
-		return fmt.Sprintf(t.CardsExpire, rows.PlanLabel(e.Source, e.Plan), n, s.qt().Kinds[e.Window], s.dur(e.InMinutes))
+		return fmt.Sprintf(t.CardsExpire, rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN), n, s.qt().Kinds[e.Window], s.dur(e.InMinutes))
 	case advise.PublicReset:
 		msg, ok := t.Public[e.Public.EventType]
 		if !ok {
@@ -430,7 +430,7 @@ func contains(xs []string, x string) bool {
 
 // planLine: which declared plan pays for the session and how it counts use, in one line.
 func planLine(p *advise.Plan, rates []advise.PlanRate) string {
-	id := p.ID
+	id := rows.PlanDisplayLabel("user", p.ID, p.DeclaredPlanName, false)
 	if p.Generation != "" {
 		id += " (" + p.Generation + ")"
 	}

@@ -43,12 +43,20 @@ struct StatusNoticePresentation {
         guard edition == .official, let skin = composition.latestSettings?.effective.skin.rawValue else { return false }
         return skin == "teSystem" || skin == "teSilver" || skin == "teBlack"
     }
-    /// The Glance owner provides its toggle and display arbitration when that surface ships.
-    var toggleTEGlance: ((StatusItemAnchor?) -> Void)? {
-        didSet { renderMenu() }
+    /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
+    /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
+    private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
+    /// The Glance surface (TE phase 3, part 2). Until one is attached the mark's left click is consumed and Open Glance
+    /// is disabled.
+    var teGlance: TEGlanceSurface? {
+        didSet {
+            teEntry.glanceAvailable = teGlance != nil
+            teGlance?.onClosed = { [weak self] in self?.teEntry.glanceDidClose(); self?.refreshStatusTooltip() }
+            renderMenu()
+        }
     }
-    var closeTEGlance: (() -> Bool)?
-    var isTEGlanceShowing: (() -> Bool)?
+    /// D695: the Deck selection a widget tile or the widget's top key asks for, attached with the TE Deck's scope channel.
+    var selectTEDeckScope: ((TEDeckScope) -> Void)?
     private(set) var liveStatusMenu: NSMenu?
     /// CKP-SHELL-50 / MENU-52 (WP-09): the app's one range, kept across restarts. The status menu's selector, the
     /// cockpit's title bar and its big-screen keys show it and ask to change it; the cockpit factory hands it to the page.
@@ -580,8 +588,8 @@ struct StatusNoticePresentation {
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
     public func presentSettingsRow(_ key: String) async {
-        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
-        scopeConsentEntry.view.revealConnectTarget(key)
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
+                                   teSubscriptionsAllowed: key != "supported" && key != "detected", subscriptionFocus: key)
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
@@ -1582,7 +1590,7 @@ struct StatusNoticePresentation {
             let press = statusPress; statusPress = nil
             if onStatusItem {
                 if setupActive { Task { await reopenSetup() } }
-                else if usesTEMenuBar { toggleTEGlance?(press) }
+                else if usesTEMenuBar { teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point) }
                 else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
                     if let press { statusClickAnchor = press }
@@ -1601,6 +1609,66 @@ struct StatusNoticePresentation {
             }
         }
         return true
+    }
+
+    /// D695: the widget's entries; a tile names its subscription, the top key passes nil (the Deck on 全部).
+    public func teWidgetEntry(subscriptionID: String?, at point: CGPoint) {
+        guard usesTEMenuBar, cockpitEntryEnabled, !terminating, !lifecyclePaused || inLaunchPause else { return }
+        teEntry.handle(subscriptionID.map(TEEntry.widgetTile) ?? .widgetTopKey, display: teDisplay(at: point), point: point)
+    }
+    /// D695: ⌘↩ and 收起 / ⌘W from the TE Deck, and Glance's own keys.
+    func teDeckKey(_ entry: TEEntry) {
+        guard usesTEMenuBar, !terminating else { return }
+        teEntry.handle(entry, display: teDisplay(at: console?.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+    }
+    private func teDisplay(at point: CGPoint?) -> CGRect? {
+        point.flatMap { StatusItemAnchor.display(at: $0, in: statusDisplays())?.frame }
+    }
+    /// The display of the status item copy AppKit reports (the menu opened from it).
+    private var teStatusDisplay: CGRect? {
+        teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+    }
+    private func makeTEEntry() -> TEEntryCoordinator {
+        var performers = TEEntryCoordinator.Performers()
+        performers.showGlance = { [weak self] origin, offers, display in
+            self?.teGlance?.show(origin: origin, offersDeck: offers, display: display); self?.refreshStatusTooltip() }
+        performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
+        performers.expandGlance = { [weak self] scope in
+            guard let self else { return }
+            self.teGlance?.handOffToDeck()
+            self.showConsole()
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.openDeck = { [weak self] origin, scope, point in
+            guard let self else { return }
+            if origin == .widget, let point { self.showConsole(openPoint: point) } else { self.showConsole() }
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.revealDeck = { [weak self] scope in
+            guard let self else { return }
+            // D204: brought forward where it is (minimised: restored; another Space: onto this one); never moved to
+            // the entry's display.
+            self.showConsole()
+            self.console?.flashEdge()
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.flashDeck = { [weak self] scope in
+            guard let self else { return }
+            self.console?.flashEdge()
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.shrinkDeck = { [weak self] display in
+            guard let self else { return }
+            self.console?.requestClose()
+            self.teGlance?.show(origin: .mark, offersDeck: false, display: display)
+            self.refreshStatusTooltip()
+        }
+        performers.closeDeck = { [weak self] in self?.console?.requestClose(); self?.refreshStatusTooltip() }
+        return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers, deckFacts: { [weak self] in
+            guard let self, let console = self.console, console.isShowing else { return .closed }
+            return .init(showing: true, visibleToUser: console.isVisibleToUser,
+                         display: self.teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+        }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
     }
 
     /// D44: opening the running app again from Spotlight or Launchpad opens the cockpit.
@@ -1815,14 +1883,18 @@ struct StatusNoticePresentation {
         }
         if usesTEMenuBar && !setupActive {
             statusRangeSelector = nil
-            let visible = console?.isShowing == true || isTEGlanceShowing?() == true
             menuItems = Self.teStatusMenu(language: language,
-                deck: available && cockpitEntryEnabled ? { [weak self] in self?.showConsole() } : nil,
-                glance: available && toggleTEGlance != nil ? { [weak self] in self?.toggleTEGlance?(nil) } : nil,
-                close: visible ? { [weak self] in
-                    guard let self, self.closeTEGlance?() != true else { return }
-                    self.console?.requestClose()
-                    self.refreshStatusTooltip()
+                deck: available && cockpitEntryEnabled ? { [weak self] in
+                    guard let self else { return }
+                    self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
+                } : nil,
+                glance: available && teGlance != nil ? { [weak self] in
+                    guard let self else { return }
+                    self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
+                } : nil,
+                close: teEntry.canHandle(.menuClose) ? { [weak self] in
+                    self?.teEntry.handle(.menuClose)
+                    self?.refreshStatusTooltip()
                 } : nil,
                 settings: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil,
                 about: { [weak self] in self?.showAbout() })
@@ -2189,7 +2261,7 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
+    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
     @objc private func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {
