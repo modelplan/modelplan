@@ -57,6 +57,7 @@ func TestFieldSpecificValidationAndMutationCanaries(t *testing.T) {
 func TestDeclarationIdentityOffAndCooldown(t *testing.T) {
 	in := sampleInput()
 	in.DeclaredPlanIDs = []string{"second plan", "first/plan"}
+	in.DeclaredPlanNames = map[string]string{"second plan": "Second plan", "first/plan": "First plan"}
 	one := Build(in)
 	in.DeclaredPlanIDs = []string{"first/plan", "second plan"}
 	two := Build(in)

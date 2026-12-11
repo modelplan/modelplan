@@ -177,7 +177,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	f.Retired = f.Retired || c.consent.State == ConsentRetired
 	if c.declared != "" {
 		row.Kind = KindDeclared
-		row.Name = Name{EN: c.declared, ZH: c.declared, UserAuthored: true}
+		row.Name = *declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared]).Name
 		row.VendorKey = nil
 		row.Order = 1000
 		f.Declared = true

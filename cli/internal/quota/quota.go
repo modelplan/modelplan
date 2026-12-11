@@ -245,14 +245,15 @@ type Account struct {
 	ResetCards *rows.ResetCards `json:"-"`
 	// ReportedModels (D98): model ids the tool itself lists for this account (Codex model/list), native ids as
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
-	ReportedModels []string  `json:"-"`
-	Beta           bool      `json:"beta,omitempty"` // reader has not completed real-account verification
-	Source         string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
-	Plan           string    `json:"plan,omitempty"`
-	Region         string    `json:"region,omitempty"`
-	Generation     string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
-	ObservedAt     time.Time `json:"observedAt"`
-	Stale          bool      `json:"stale"`
+	ReportedModels   []string  `json:"-"`
+	Beta             bool      `json:"beta,omitempty"` // reader has not completed real-account verification
+	Source           string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
+	Plan             string    `json:"plan,omitempty"`
+	DeclaredPlanName string    `json:"-"` // optional local.json display text, never a matching key
+	Region           string    `json:"region,omitempty"`
+	Generation       string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
+	ObservedAt       time.Time `json:"observedAt"`
+	Stale            bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
 	retained bool
 	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
