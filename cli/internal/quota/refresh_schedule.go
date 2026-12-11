@@ -107,17 +107,24 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	if !plan.Admitted {
 		return plan, nil
 	}
-	if definition.Tool == "zai" {
+	switch provider := definition.Tool; provider {
+	case "zai", "kiro", "copilot", "antigravity":
 		var previous codexbarEntry
 		if capture := loadNative(p.Cache); capture != nil {
 			for _, entry := range capture.Providers {
-				if entry.Provider == "zai" {
+				if entry.Provider == provider {
 					previous = entry
 					break
 				}
 			}
 		}
-		auto, manual, err := zaiRefreshDeadlines(p, previous)
+		var auto, manual time.Time
+		var err error
+		if provider == "zai" {
+			auto, manual, err = zaiRefreshDeadlines(p, previous)
+		} else {
+			auto, manual, err = runtimeRefreshDeadlines(p, provider, previous)
+		}
 		plan.BudgetKnown = err == nil
 		plan.At = laterRefreshTime(now, auto)
 		manual = laterRefreshTime(now, manual)
@@ -134,6 +141,10 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 				return plan, nil
 			}
 			next = state.NextAttemptAt
+			if at, ok := state.manualRetryAt(p.Cache, definition.Tool); ok {
+				manual := laterRefreshTime(now, at)
+				plan.ManualAt = &manual
+			}
 			// G3-103 (#911): a new sign-in or grant ends a failure back-off. The desktop plans the
 			// read at the five-minute floor, any provider Retry-After and the reader-attempt gate,
 			// behind the shared gates, as the locked read admits it (macrev2-942-1).
@@ -159,17 +170,6 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 				}
 				next = laterRefreshTime(next, legacy)
 			}
-		}
-	}
-	if definition.Tool == "antigravity" && antigravityRetryDue(p) {
-		next = time.Time{} // Settings Retry: the read is due now
-	}
-	switch definition.Tool {
-	case "copilot":
-		next = laterRefreshTime(next, loadCopilotState(p.Cache).NextAt)
-	case "antigravity":
-		if !antigravityRetryDue(p) {
-			next = laterRefreshTime(next, loadAntigravityState(p.Cache).NextAt)
 		}
 	}
 	plan.At = laterRefreshTime(now, next)
@@ -206,4 +206,67 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Tim
 		}
 	}
 	return budget.deadline(local, last, code, false), budget.deadline(local, last, code, true), nil
+}
+
+// runtimeRefreshDeadlines combines the outer reservation and typed runtime
+// deadline. A manual retry can replace only its own completed local failure.
+// Old reservations without an attempt timestamp still carry their full hold.
+func runtimeRefreshDeadlines(p Paths, provider string, previous codexbarEntry) (auto, manual time.Time, err error) {
+	auto, err = legacyNativeNext(p.Cache, provider, previous)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	var typedAttempt time.Time
+	switch provider {
+	case "copilot":
+		s := loadCopilotState(p.Cache)
+		auto = laterRefreshTime(auto, s.NextAt)
+		typedAttempt = s.AttemptAt
+	case "antigravity":
+		if antigravityRetryDue(p) {
+			return time.Time{}, time.Time{}, nil
+		}
+		s := loadAntigravityState(p.Cache)
+		auto = laterRefreshTime(auto, s.NextAt)
+		typedAttempt = s.AttemptAt
+	}
+	budget, err := readReaderAttempt(p.Cache, provider)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	manual = auto
+	if budget.AttemptAt != nil && budget.LocalFailure &&
+		(provider == "kiro" || budget.AttemptAt.Equal(typedAttempt)) {
+		manual = minDeadline(auto, budget.AttemptAt.Add(5*time.Minute))
+	}
+	if budget.ServerUntil != nil {
+		auto = laterRefreshTime(auto, *budget.ServerUntil)
+		manual = laterRefreshTime(manual, *budget.ServerUntil)
+	}
+	return auto, manual, nil
+}
+
+func runtimeRetryDeadline(next, last time.Time, code string) time.Time {
+	if !last.IsZero() && localReaderFailure(code) {
+		return minDeadline(next, last.Add(5*time.Minute))
+	}
+	return next
+}
+
+func minDeadline(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// Only identified transport, local-data or parsing failures admit the
+// exception. Authentication failures, upstream holds and unknown outcomes
+// continue to use the provider's deadline.
+func localReaderFailure(code string) bool {
+	switch code {
+	case "file_missing", "file_unreadable", "parse_error", "schema_changed", "runtime_missing", "network", "timeout":
+		return true
+	}
+	return false
 }

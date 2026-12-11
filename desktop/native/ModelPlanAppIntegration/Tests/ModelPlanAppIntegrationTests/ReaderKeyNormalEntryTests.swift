@@ -83,10 +83,97 @@ private actor KeyEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
+@MainActor private final class TEConsentKeyWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
 @MainActor final class ReaderKeyNormalEntryTests: XCTestCase {
     private func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
     private func find<T: NSView>(_ root: NSView, _ id: String, as: T.Type) -> T? {
         descendants(root).first { $0.accessibilityIdentifier() == id } as? T
+    }
+
+    private func zcodeFacts(key: WireConsentState, history: WireConsentState) throws -> WireConsentFacts {
+        try .init(consentTextVersion: 17, scopes: [
+            .init(scope: "zai.local_history", tool: "zai", route: .localLog, detected: true, retired: false,
+                  state: history, defaultCheck: false, cleanupPending: false),
+            .init(scope: zaiScope, tool: "zai", route: .apiKeyApi, detected: true, retired: false,
+                  state: key, defaultCheck: false, cleanupPending: false),
+        ])
+    }
+
+    private func teSubscriptions(facts: WireConsentFacts, root: URL) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
+        _ = NSApplication.shared
+        let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: captures.appendingPathComponent("WireRowsSnapshot.json")))
+        let store = EngineStore()
+        let client = KeyEngine(store: store, facts: facts, rows: rows, rowsWithZai: rows)
+        let entry = ScopeConsentEntry(client: client, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic-key", expectGeneration: 1,
+                      consentTextVersion: facts.consentTextVersion, allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
+        })
+        entry.readerKeys = AppServerReaderKeyBackend(client: client, store: store, allow: { _ in false })
+        entry.acceptedFacts(facts)
+        let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("settings.json")))
+        return (TEManagedSubscriptions(entry: entry, editor: editor, focus: "zai"), entry, client)
+    }
+
+    private func zcodeRow(_ manager: TEManagedSubscriptions) throws -> [String: Any] {
+        let tools = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+        return try XCTUnwrap(tools.first { ($0["id"] as? String) == "zai" })
+    }
+
+    func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-key-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, _, client) = try teSubscriptions(facts: zcodeFacts(key: .unset, history: .allowed), root: root)
+        let row = try zcodeRow(manager)
+        XCTAssertEqual(row["status"] as? String, "reading")
+        XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("key"))
+        let grants = await client.recordedGrants()
+        XCTAssertTrue(grants.isEmpty)
+    }
+
+    func testTESubscriptionsAsksToAllowOnlyTheUndecidedZCodeHistoryScope() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-history-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, entry, client) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .unset), root: root)
+        let row = try zcodeRow(manager)
+        XCTAssertEqual(row["status"] as? String, "reading")
+        XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("history"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        manager.perform(tool: "zai", action: "history", window: window)
+        XCTAssertEqual(manager.snapshot()["subscriptionPending"] as? [String: String], ["id": "zai", "action": "history"])
+        guard case .confirmation(let confirmation) = entry.controller.phase else { return XCTFail("expected separate history confirmation") }
+        XCTAssertEqual(confirmation.intent.allowIDs, ["zai.local_history"])
+        XCTAssertTrue(confirmation.intent.denyIDs.isEmpty)
+        let stagedGrants = await client.recordedGrants()
+        XCTAssertTrue(stagedGrants.isEmpty, "disclosing the history grant does not send it")
+
+        manager.perform(tool: "zai", action: "confirm", window: window)
+        XCTAssertNotNil(manager.snapshot()["subscriptionPending"], "a confirmation from another action cannot grant history")
+
+        entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .denied))
+        manager.factsChanged()
+        XCTAssertNil(manager.snapshot()["subscriptionPending"])
+        let denied = try zcodeRow(manager)
+        XCTAssertFalse(try XCTUnwrap(denied["actions"] as? [String]).contains("history"))
+        manager.perform(tool: "zai", action: "confirm-history", window: window)
+        let grants = await client.recordedGrants()
+        XCTAssertTrue(grants.isEmpty)
+
+        entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .unset))
+        let keyWindow = TEConsentKeyWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        manager.perform(tool: "zai", action: "history", window: keyWindow)
+        manager.perform(tool: "zai", action: "confirm-history", window: keyWindow)
+        for _ in 0..<200 {
+            if !(await client.recordedGrants()).isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let confirmed = await client.recordedGrants()
+        XCTAssertEqual(confirmed, [["zai.local_history"]])
     }
 
     /// Normal entry: the app is built the way production builds it; the key area is not there until
