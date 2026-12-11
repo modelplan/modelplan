@@ -174,6 +174,27 @@ final class V2BridgeContractTests: XCTestCase {
             XCTAssertThrowsError(try value.accept(encode(object), source: source))
         }
     }
+    func testDeckConsentAdmitsOnlyTheQuotaToolsDisclosedByTheHost() throws {
+        let value = try state()
+        let load = try value.load(.init(theme: .night, locale: .en, profile: .full),
+                                  shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+        _ = try value.accept(encode(receipt(load)), source: source)
+        _ = try value.setVisibility(.init(visible: true, occluded: false, key: true))
+        _ = try value.detected([
+            .init(id: "codex", name: "Codex", detected: true, quotaSources: ["runtime"]),
+            .init(id: "claude", name: "Claude Code", detected: true),
+        ])
+        var action = try receipt(load, version: nil, capabilities: nil)
+        action["type"] = "action"
+        action["action"] = "deckConsent"
+        action["key"] = "claude"
+        action["sequence"] = "2"
+        action["requestId"] = UUID().uuidString
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        action["key"] = "all"
+        XCTAssertEqual(try value.accept(encode(action), source: source), .action(.deckConsent(["codex"])))
+    }
+
     /// D63: a click on a still rocket opens the field focused on it, named by its published display name (1–64 characters).
     func testOpenFieldMayNameTheClickedRocket() throws {
         for (key, expected) in [("Synthetic 5.5", CockpitIntent.openFieldAt("Synthetic 5.5")), ("", nil), ("   ", nil), (String(repeating: "x", count: 65), nil)] as [(String, CockpitIntent?)] {

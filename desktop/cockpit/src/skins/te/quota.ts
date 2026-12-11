@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers } from '../../members.js';
+import { cockpitMembers, memberOrder } from '../../members.js';
 import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
+import { accountWorkingUntil } from '../../session-activity.js';
 
 export const PAGE_SIZE = 4;
 export const STALE_MS = 10 * 60_000;
@@ -23,6 +24,7 @@ export interface QuotaRow {
   failed: boolean;
   stale: boolean;
   observed: number;
+  workingUntil: number | null;
   windows: QuotaWindow[];
 }
 
@@ -32,7 +34,14 @@ const needsConsent = (row: WireRow) => row.state === 'needs_consent' || row.cons
 export function quotaRows(data: WireCockpitData, now: number): QuotaRow[] {
   const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
   const consentRows = data.projection.rows.filter(row => needsConsent(row) && !rows.some(member => member.row === row));
-  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now))];
+  const order = memberOrder();
+  const positions = new Map(data.projection.rows.map((row, index) => [row.id, index]));
+  const rank = (row: QuotaRow) => {
+    const index = order.indexOf(row.id);
+    return index < 0 ? order.length + (positions.get(row.row.id) ?? 0) : index;
+  };
+  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now))]
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number): QuotaRow {
@@ -45,22 +54,32 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     (Number.isFinite(observed) && now - observed >= STALE_MS);
   const windows = !account || consent ? [] : account.windows.map(wire => {
     const reset = time(wire.resetsAt);
-    const retained = account.valueState === 'retained' && !(reset <= now);
+    const retained = account.valueState === 'retained';
     const current = !failed && row.state === 'fresh' &&
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
     const remaining = retained || current ? wire.remainingPercent : null;
-    const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now);
+    const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, true);
     return { wire, remaining, reset, runOut: minutes === null ? null : now + minutes * 60_000,
       full: current && windowIsFull(data, row.id, account, wire, now) };
   });
-  return { id, row, account: consent ? undefined : account, consent, failed, stale, observed, windows };
+  const workingUntil = !account || consent ? null : accountWorkingUntil({
+    ...account,
+    activity: account.activity?.filter(activity => {
+      const record = time(activity.recordAt);
+      return record <= now && now < record + STALE_MS;
+    }),
+  }, now, row);
+  const signalDeadline = Math.max(...(account?.activity ?? []).filter(activity => activity.bindingVerified &&
+    activity.subscriptionRef === account?.subscriptionRef && time(activity.recordAt) <= now)
+    .map(activity => time(activity.recordAt) + STALE_MS));
+  return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent ? undefined : account, consent, failed, stale, observed, windows };
 }
 
 export function slots(windows: QuotaWindow[]): (QuotaWindow | undefined)[] {
   const primary = (role: WireWindow['role'], duration: number) =>
     windows.find(window => window.wire.role === role && window.wire.durationSeconds === duration && planWide(window));
   const session = primary('session', 18_000), week = primary('weekly', 604_800);
-  const other = windows.filter(window => window !== session && window !== week)
+  const other = windows.filter(window => window !== session && window !== week && window.remaining !== null)
     .sort((a, b) => (a.remaining ?? Infinity) - (b.remaining ?? Infinity))[0];
   return [session, week, other];
 }
@@ -74,7 +93,7 @@ export function limiting(windows: QuotaWindow[]): QuotaWindow | undefined {
 }
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
-  const next = Math.min(...rows.flatMap(row => [row.observed + STALE_MS, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
+  const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
     [window.reset, time(window.wire.validUntil), window.runOut ?? NaN])]).filter(value => value > now));
   return Number.isFinite(next) ? next : null;
 }
@@ -85,8 +104,9 @@ export interface ModelKey {
 }
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number): ModelKey[] {
+  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const positions = new Map(rows.flatMap((row, index) =>
-    row.account?.subscriptionRef && row.account.subscriptionRef === row.id ? [[row.id, index] as const] : []));
+    row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
   const publication = data.details?.publication?.models ?? data.details?.publishedModels ?? [];
   const byID = new Map(publication.map(model => [model.id, model]));
   const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number; position: number }>();

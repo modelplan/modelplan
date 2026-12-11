@@ -4,18 +4,30 @@ import type { CockpitActions, CockpitSkin, DeckModel } from '../../deck-model.js
 import type { DetectedTool } from '../../first-run-detection.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } from '../../range.js';
+import { cardFacts } from '../../calendar-data.js';
+import { dotMatrix, effortMark } from './dot.js';
+import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, tePageNames, teRangeNames } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
-const html = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 const brandMarks: Readonly<Record<string, string>> = {
   codex: 'openai-white.svg', openai: 'openai-white.svg', claude: 'claude.svg',
   zai: 'zai-white.svg', glm: 'zai-white.svg', kimi: 'kimi-white.svg',
   deepseek: 'deepseek.svg', antigravity: 'antigravity.png', gemini: 'gemini.svg', cursor: 'cursor.svg',
   copilot: 'copilot.svg', opencode: 'opencode.svg', minimax: 'minimax.svg', qwen: 'qwen.svg',
+};
+
+const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
+  'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
+  'M2 3l5 5 5-5M2 11h10'];
+const icon = (index: number) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+  <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/></svg>`;
+const brand = (id: string, name: string) => {
+  const file = Object.hasOwn(brandMarks, id) ? brandMarks[id] : undefined;
+  return file ? `<img class="te-vendor" alt="" src="assets/brands/${file}">` :
+    `<span class="te-vendor" aria-hidden="true">${html(name.slice(0, 2))}</span>`;
 };
 
 function paint(root: HTMLElement, actions: CockpitActions) {
@@ -25,9 +37,15 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let range: CockpitRange = INITIAL_RANGE;
   let model: DeckModel | null = null;
   let detected: readonly DetectedTool[] = [];
+  let formMotion: Animation | undefined;
   let active = false, page = 0, scope = 'all', alerts = false, more = false;
   let hostScope = 'all', hostScopeRevision = 0;
   let modelID = '', preview: string | null = null, holdingDial = false;
+  let tapeOffset = 0, tapeHover: number | null = null, tapeTimer: ReturnType<typeof setTimeout> | undefined;
+  let note = '', noteTimer: ReturnType<typeof setTimeout> | undefined;
+  const numbers = new Map<string, { text: string; remaining: number; reset: number }>();
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const tr = (en: string, zh: string) => appearance.locale === 'zh-CN' ? zh : en;
   const text = (key: keyof typeof teCopy.en) => teCopy[appearance.locale][key];
   const local = (value: { en: string; zh: string }) => value[appearance.locale === 'zh-CN' ? 'zh' : 'en'];
   const shortTime = (at: number) => new Date(at).toLocaleTimeString(appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -38,10 +56,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const detents = [['L', -100], ['M', -50], ['H', 0], ['XH', 50], ['MAX', 100]] as const;
   const dialLabels = detents.map(([label, degrees]) => {
     const angle = degrees * Math.PI / 180;
-    return `<text data-role="te-detent" x="${56 + 51 * Math.sin(angle)}" y="${60 - 51 * Math.cos(angle)}">${label}</text>`;
+    return `<text data-role="te-detent" x="${56 + 51 * Math.sin(angle)}" y="${56 - 51 * Math.cos(angle)}">${label}</text><circle cx="${56 + 42 * Math.sin(angle)}" cy="${56 - 42 * Math.cos(angle)}" r="1.5"></circle>
+      <text class="te-recommended-star" x="${62 + 51 * Math.sin(angle)}" y="${56 - 51 * Math.cos(angle)}">★</text>`;
   }).join('');
   root.className = 'te-deck private-content';
   root.dataset.role = 'te-deck';
+  root.style.transformOrigin = '50% 0';
   root.innerHTML = `<i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
     <div class="te-range" data-grid role="group">${COCKPIT_RANGES.map(key => button('te-range-key', key)).join('')}</div>
@@ -57,6 +77,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const get = <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!;
   const buttons = (role: string) => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)];
   const screen = get('te-screen');
+  screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  const top = screen.firstElementChild as HTMLElement, lower = screen.lastElementChild as HTMLElement;
   const subKeys = buttons('te-subscription'), modelButtons = buttons('te-model-key');
   let rows: QuotaRow[] = [], models: ModelKey[] = [];
 
@@ -66,90 +88,148 @@ function paint(root: HTMLElement, actions: CockpitActions) {
 
   function observe(row: QuotaRow, now: number): string {
     if (!Number.isFinite(row.observed)) return row.failed ? text('cannotRead') : '';
-    if (row.failed) {
-      const earlier = new Date(now), observation = new Date(row.observed);
-      const sameDay = earlier.toDateString() === observation.toDateString();
-      const previous = new Date(now); previous.setDate(previous.getDate() - 1);
-      const when = sameDay ? shortTime(row.observed) : previous.toDateString() === observation.toDateString() ?
-        text('yesterday') : observation.toLocaleDateString(appearance.locale);
-      return text('failed') + when;
-    }
-    return row.stale ? text('last') + shortTime(row.observed) + ' · ' +
-      since((now - row.observed) / 60_000) + text('ago') : '';
+    if (row.failed) return text('failed') + (now - row.observed >= 86_400_000 ? text('yesterday') : shortTime(row.observed));
+    if (!row.stale) return '';
+    const minutes = (now - row.observed) / 60_000;
+    return minutes < 60 ? since(minutes) + text('ago') : text('last') + shortTime(row.observed);
   }
 
-  function value(window: QuotaWindow | undefined, primary: boolean, now: number, showLabel = false): string {
-    if (!window || window.remaining === null) return '<span class="te-missing">—</span>';
-    const amount = showUsed ? 100 - window.remaining : window.remaining;
-    const number = window.full ? text('full') : !showUsed && amount === 0 ? text('used') : Math.round(amount) + '%';
-    const reset = Number.isFinite(window.reset) && window.reset > now ? since((window.reset - now) / 60_000) : '';
+  function value(window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean): string {
+    if (!window || window.remaining === null) return '<span class="te-missing"></span>';
+    const remaining = projectedRemaining(window, now + tapeOffset, now)!;
+    const amount = showUsed ? 100 - remaining : remaining;
+    const number = window.full ? text('full') : !showUsed && amount === 0 ? text('used') : String(Math.round(amount));
+    const until = window.reset - now - tapeOffset;
+    const reset = until > 0 ? since(until / 60_000) : '';
     const seconds = window.wire.durationSeconds;
-    const needle = reset && seconds ? Math.round(percent((window.reset - now) / (seconds * 10)) / 100 * 11) : undefined;
-    return `<span class="te-value${primary ? ' te-limit' : ''}" data-role="quota-value">
-      ${showLabel ? `<small>${html(local(window.wire.label))}</small>` : ''}
-      <b${window.runOut ? ' class="te-warning"' : ''}>${html(number)}${window.runOut ? ' !' : ''}</b>
+    const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
+    const description = reset ? tr(remaining === 0 ? 'Resets in ' + reset : 'In ' + reset,
+      reset + (remaining === 0 ? '后恢复' : '后')) : '';
+    const label = showLabel ? local(window.wire.label) : '';
+    const unit = /^\d+$/.test(number) ? '%' : '';
+    return `<span class="te-value" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
+      data-remaining="${remaining}" data-reset="${window.reset}">
+      <span class="te-reading-clip"><b><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>
+      ${window.runOut && !tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${reset ? `<small>${html(text('reset') + reset)}</small>` : ''}</span>`;
-  }
-
-  function timeline(windows: QuotaWindow[], now: number) {
-    const span = range === 'today' ? 86_400_000 : range === '7d' ? 604_800_000 : 2_592_000_000;
-    const visible = windows.filter(window => window.remaining !== null && (Number.isFinite(window.reset) || !!window.runOut)).slice(0, 4);
-    if (!visible.length) return '';
-    return `<div class="te-time"><small>${text('availability')}</small>${visible.map(window => {
-      const known = Number.isFinite(window.reset);
-      const reset = known ? Math.min(12, Math.ceil((window.reset - now) / span * 12)) : 12;
-      const forecast = window.runOut === null ? reset : Math.min(reset, Math.ceil((window.runOut - now) / span * 12));
-      return `<div class="te-time-row"><span>${html(local(window.wire.label))}</span><span class="te-bar">${Array.from({length: 12}, (_, index) =>
-        `<i class="${index === reset ? ' needle' : (window.remaining && index < forecast) ? 'lit' : ''}"></i>`).join('')}</span></div>`;
-    }).join('')}</div>`;
+      ${label || description ? `<small>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
   }
 
   function compare(key: ModelKey) {
     const level = key.model.efforts.find(effort => effort.effort === preview);
     const current = key.model.efforts.find(effort => effort.effort === key.current);
     if (!level || !current) return '';
-    const ratio = (a: number | null, b: number | null) => a !== null && b !== null && b > 0 ? a / b : null;
     const measures = [
-      [text('ability'), ratio(level.ability, current.ability)],
-      [text('cost'), ratio(level.cost, current.cost)],
-      [text('speed'), ratio(current.time, level.time)],
+      [text('ability'), level.ability, current.ability, false, true],
+      [text('cost'), level.cost, current.cost, false, false],
+      [text('speed'), level.time, current.time, true, false],
     ] as const;
-    return `<h2>${html(key.model.name)} · ${html(level.label)}</h2><div class="te-comparison">${measures.map(([label, amount]) =>
-      `<div>${label} ${amount === null ? '—' : amount.toFixed(2) + '×'}${amount === null ? '' : bar(amount * 50)}</div>`).join('')}</div>
-      <p>${text('compare')}${html(current.label)}</p>`;
+    const result = (a: number | null, b: number | null, speed: boolean, ability: boolean) => {
+      if (a === null || b === null || !(b > 0) || speed && !(a > 0)) return '—';
+      const ratio = speed ? b / a : a / b;
+      const change = Math.round((ratio - 1) * 100);
+      return ability ? (change < 0 ? '−' : '+') + Math.abs(change) + '%' : ratio.toFixed(2) + '×';
+    };
+    return `<h2><span class="te-badge">${tr('Preview ', '预演 ')}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
+      <div class="te-comparison">${measures.map(([label, a, b, speed, ability]) => {
+        const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
+        const shown = a === null || scale <= 0 ? 0 : (speed && b ? b / a * Math.min(a, b) : a) / scale;
+        return `<div><span>${label}</span><strong data-role="comparison-value">${result(a, b, speed, ability)}</strong>
+          ${bar(shown * 100, 12, b === null || scale <= 0 ? undefined : Math.max(0, Math.round(b / scale * 12) - 1))}</div>`;
+      }).join('')}</div>
+      <p>${text('compare')}${html(current.label)}${tr(' · same benchmark task · API list price', ' · 同一基准任务 · API 公开标价')}</p>`;
   }
 
-  function conclusions(selected: QuotaRow | undefined, now: number, waitingForConsent: boolean) {
+  function availableRows(now: number) {
+    const usable = (row: QuotaRow) => row.windows.filter(planWide).filter(window => window.remaining !== null);
+    const metered = (row: QuotaRow) => row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
+    const horizon = (row: QuotaRow) => Math.min(...usable(row).map(window => window.runOut ?? Infinity));
+    const strength = (row: QuotaRow) => Math.min(...usable(row).map(window => window.full ? 100 : window.remaining!));
+    return rows.filter(row => {
+      const windows = usable(row);
+      return !row.failed && !row.consent && (metered(row) || windows.length > 0 &&
+        windows.every(window => window.full || (projectedRemaining(window, now + tapeOffset, now) ?? 0) > 0));
+    }).sort((a, b) => Number(metered(a)) - Number(metered(b)) || horizon(b) - horizon(a) || strength(b) - strength(a));
+  }
+
+  function warning(row: QuotaRow, window: QuotaWindow, now: number, available: QuotaRow[]): string {
+    const name = local(row.row.name), label = local(window.wire.label), when = since((window.runOut! - now) / 60_000);
+    const alternative = available.find(entry => entry !== row), next = alternative && local(alternative.row.name);
+    const metered = alternative?.account?.kind === 'api';
+    return tr(`${name} ${label} out in ${when}${next ? metered ? ` — then ${next} (PAYG)` : ` — use ${next} first` : ''}`,
+      `${name} ${label}额约 ${when}后用完${next ? metered ? `，之后用 ${next}（按量）` : `，先用 ${next}` : ''}`);
+  }
+
+  function unread(selected: QuotaRow) {
+    const code = selected.account?.lastFailure?.code ?? selected.row.reason.code;
+    const permission = ['keychain_denied', 'privacy_blocked', 'file_unreadable'].includes(code);
+    const format = ['schema_changed', 'parse_error', 'update_required'].includes(code);
+    const signedOut = ['login_expired', 'not_signed_in', 'http_401'].includes(code);
+    const label = permission ? text('permissions') : format ? text('vendorFormat') : signedOut ? text('signedOut') : text('network');
+    const action = permission ? 'permission' : format ? 'update' : 'retry';
+    const hint = permission ? tr('System Settings › Privacy & Security › Full Disk Access › Enable ModelPlan', '系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan') :
+      format ? tr('Check for a newer ModelPlan version, then read again.', '查看 ModelPlan 更新，再读取一次。') :
+      signedOut ? tr('Sign back in to this tool, then retry.', '在该工具重新登录后重试。') :
+      tr('Check the connection and retry now.', '检查网络连接后重试。');
+    const last = Number.isFinite(selected.observed) ? tr('Last successful read ', '上次成功 ') + shortTime(selected.observed) : '';
+    return `<h2><span class="te-badge">?</span> ${label}<small>${html(last)}</small></h2>
+      <p class="te-muted">${last ? tr('The grey readings are from then. New readings replace them automatically.', '上面是那时读到的数，已经变灰；读到新的会自动换掉。') :
+        tr('There is no previous reading for this subscription.', '这项订阅还没有成功读取的额度。')}</p>
+      <p>${hint}</p><button type="button" data-primary data-act="${action}">${permission ? tr('Open System Settings', '打开系统设置') :
+        format ? text('checkUpdates') : text('retry')} ⏎</button>
+      <button type="button" class="te-outline" data-act="subscriptions">${tr('Subscriptions', '订阅管理')}</button>`;
+  }
+
+  function pendingTools() {
+    const list = rows.filter(row => row.consent).map(row => ({
+      id: row.row.id, name: local(row.row.name), detected: true,
+    }));
+    return [...list, ...detected.filter(tool => tool.detected && !rows.some(row => row.row.id === tool.id))];
+  }
+
+  function consentPanel(selected: QuotaRow | undefined) {
+    const id = selected?.row.id ?? (scope.startsWith('consent:') ? scope.slice(8) : undefined);
+    const manage = `<button type="button" class="te-outline" data-act="subscriptions">${tr('Subscriptions', '订阅管理')}</button>`;
+    const sources = detected.find(tool => tool.id === id)?.quotaSources ?? [];
+    const supported = id ? sources.length > 0 : pendingTools().every(tool =>
+      detected.some(entry => entry.id === tool.id && !!entry.quotaSources?.length));
+    const confirm = `<button type="button" data-primary data-act="${supported ? 'consent' : 'subscriptions'}">${supported ?
+      id ? tr('Allow and read ⏎', '同意并读取 ⏎') : tr('Allow all listed paths ⏎', '全部同意 ⏎') : text('consentReview')}</button>`;
+    const later = `<button type="button" class="te-outline" data-act="all">${text('notNow')} Esc</button>`;
+    if (!id) return `<h2>${text('consentTitle')}</h2><p>${tr('Or press a numbered key to review one at a time.', '或按编号键逐个看。')}</p>
+      ${confirm}${manage}`;
+    return `<h2>${text('consentTitle')}</h2><dl class="te-consent">
+      <dt>${tr('Reads', '要读')}</dt><dd>${[tr('Quota windows', '额度窗口'), tr('Remaining amounts', '余量'), tr('Reset times', '重置时间')].map(item =>
+        `<div>${item}</div>`).join('')}</dd>
+      <dt>${tr('From', '位置')}</dt><dd>${sources.length ? sources.map(source => source === 'runtime' ?
+        tr('The tool’s local runtime interface', '该工具的本机运行时接口') :
+        tr('The tool’s status-line readings', '该工具的本机状态栏读数')).join(' · ') :
+        tr('Review the reader path in Subscriptions.', '具体读取路径见订阅管理。')}</dd>
+      <dt>${tr('Keeps', '保存')}</dt><dd>${tr('Sanitized readings on this Mac', '本机保存去掉身份信息的读数')}</dd>
+      <dt>${tr('Never', '不做')}</dt><dd>${tr('Uploads, token storage, or tool settings changes', '不上传、不存令牌、不改工具设置')}</dd>
+      </dl>${confirm}${later}${manage}`;
+  }
+
+  function conclusions(selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
     const key = models.find(entry => entry.model.id === modelID);
     if (preview && key && !holdingDial) return compare(key);
-    if (selected?.consent || waitingForConsent) return `<h2>${text('consentTitle')}</h2>
-      <p>${text('consentScope')}</p>
-      <button type="button" data-act="consent">${text('consentReview')}</button>
-      ${selected ? `<button type="button" data-act="all">${text('notNow')}</button>` : ''}`;
-    if (selected?.failed) {
-      const code = selected.account?.lastFailure?.code ?? selected.row.reason.code;
-      const action = ['keychain_denied', 'privacy_blocked', 'file_unreadable'].includes(code) ? 'permission' :
-        ['schema_changed', 'parse_error', 'update_required'].includes(code) ? 'update' : 'retry';
-      const label = action === 'permission' ? text('permissions') : action === 'update' ?
-        text('vendorFormat') : ['login_expired', 'not_signed_in', 'http_401'].includes(code) ?
-          text('signedOut') : text('network');
-      return `<h2>${html(label)}</h2><p>${html(observe(selected, now))}</p>
-        <button type="button" data-act="${action}">${action === 'update' ? text('checkUpdates') :
-          action === 'permission' ? text('readerSettings') : text('retry')}</button>`;
-    }
-    if (selected) return `<h2>${html(local(selected.row.name))}${selected.account?.plan.name ?
-      ' · ' + html(local(selected.account.plan.name)) : ''}</h2><p>${html(observe(selected, now))}</p>${timeline(selected.windows, now)}`;
-    const available = rows.filter(row => !row.stale && !row.consent && row.windows.some(window => planWide(window) && (window.full || (window.remaining ?? 0) > 0)) &&
-      (limiting(row.windows)?.remaining ?? 1) > 0).sort((a, b) =>
-      (limiting(b.windows)?.runOut ?? Infinity) - (limiting(a.windows)?.runOut ?? Infinity));
-    const urgent = available.flatMap(row => row.windows.filter(window => planWide(window) && window.runOut).map(window => ({ row, window })))
-      .sort((a, b) => a.window.runOut! - b.window.runOut!)[0];
-    return `<h2>${available.length ? text('available') + available.map(row => html(local(row.row.name))).join(text('listSeparator')) :
-      text('noneAvailable')}</h2>${urgent ?
-      `<p>! ${html(local(urgent.row.row.name))} · ${html(local(urgent.window.wire.label))} ·
-        ${text('estimated')}${since((urgent.window.runOut! - now) / 60_000)}${text('untilUsed')}</p>` : '<p></p>'}
-      ${timeline(available.flatMap(row => limiting(row.windows) ?? row.windows.find(window => planWide(window) && window.full) ?? []), now)}`;
+    if (selected?.consent || waiting || scope.startsWith('consent:')) return consentPanel(selected);
+    if (selected?.failed) return unread(selected);
+    const available = availableRows(now);
+    const name = (row: QuotaRow) => local(row.row.name);
+    const affected = (selected ? [selected] : rows).flatMap(row => row.windows.filter(window => planWide(window) && window.runOut)
+      .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
+    const urgent = affected[0];
+    const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + local(selected.account.plan.name) : '') :
+      rows.length && rows.every(row => row.failed) ? tr("Can't read the latest quota · the greyed numbers are the last read", '读不到最新额度 · 下面是上次读到的数（已变灰）') :
+      available.length ? text('available') + available.map(name).join(text('listSeparator')) : text('noneAvailable');
+    const previewPlate = tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${tr('Preview ', '预演 ')}${html(new Date(now + tapeOffset).toLocaleString(appearance.locale,
+      { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
+      <button type="button" class="te-outline" data-act="tape-now">${tr('Back to now', '回到现在')}</button></div>` : '';
+    const detail = note || (tapeOffset ? tr('Estimate · only reset times are certain', '估算 · 只有恢复时间是确定的') :
+      urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
+    return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${html(detail)}</p>` +
+      (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }
 
   function refresh() {
@@ -159,6 +239,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const maxPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
     page = Math.min(maxPage, page);
     const selected = rows.find(row => row.id === scope);
+    const pending = pendingTools();
     if (selected) page = Math.floor(rows.indexOf(selected) / PAGE_SIZE);
     const visible = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     models = model ? modelKeys(model.data, selected ? [selected] : rows, range, now) : [];
@@ -167,17 +248,23 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const dial = get<HTMLButtonElement>('te-dial');
     dial.disabled = !key?.current || !key.model.efforts.some(effort => effort.effort === key.current);
     dial.setAttribute('aria-label', text('preview'));
-    const currentLevel = key?.model.efforts.findIndex(effort => effort.effort === (preview ?? key.current)) ?? 0;
-    dial.dataset.detent = String(Math.min(5, Math.max(0, currentLevel)));
+    const displayedEffort = (!holdingDial ? preview : null) ?? key?.current ?? null;
+    const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
+    dial.style.setProperty('--te-detent', (detents[detent]?.[1] ?? -100) + 'deg');
+    root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
+      label.classList.toggle('current', index === detent);
+      label.classList.toggle('recommended', detents[index][0] === effortMark(key?.model.recommended));
+    });
     root.dataset.finish = appearance.theme === 'day' ? 'silver' : 'black';
     root.dataset.contrast = String(matchMedia('(prefers-contrast: more)').matches);
     document.documentElement.lang = appearance.locale;
-    get('te-close').textContent = text('close');
+    root.dataset.reduceMotion = String(appearance.reduceMotion || reduced.matches);
+    get('te-close').innerHTML = icon(4) + text('close');
     get('te-all').textContent = text('all');
     get('te-all').setAttribute('aria-pressed', String(!selected));
     const pageKey = get<HTMLButtonElement>('te-next');
     pageKey.disabled = maxPage === 0;
-    pageKey.textContent = maxPage ? `${page + 1}/${maxPage + 1} ›` : text('next');
+    pageKey.textContent = text('next');
     get('te-alert').textContent = text('alerts');
     get('te-alert').setAttribute('aria-pressed', String(alerts));
     buttons('te-range-key').forEach((button, index) => {
@@ -186,17 +273,19 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       button.setAttribute('aria-pressed', String(value === range));
     });
     subKeys.forEach((button, index) => {
-      const row = visible[index], brandKey = row && (row.row.vendorKey ?? row.row.id);
-      const mark = brandKey && Object.hasOwn(brandMarks, brandKey) ? brandMarks[brandKey] : null;
-      const name = row ? local(row.row.name) : '';
-      button.disabled = !row;
-      button.setAttribute('aria-pressed', String(!!row && row === selected));
+      const row = visible[index];
+      const detectedOnly = !rows.length ? pending[index] : undefined;
+      const name = row ? local(row.row.name) : detectedOnly?.name ?? '';
+      button.disabled = !row && !detectedOnly;
+      button.dataset.running = String(!!row?.workingUntil);
+      button.dataset.exhausted = String(!!row && limiting(row.windows)?.remaining === 0);
+      button.setAttribute('aria-pressed', String((!!row && row === selected) || scope === "consent:" + detectedOnly?.id));
       button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
-      button.innerHTML = `<b>${index + 1}</b>${mark ? `<img alt="" src="assets/brands/${mark}">` : html(name.slice(0, 2))}`;
+      const content = `<b>${index + 1}</b>${row ? brand(row.row.vendorKey ?? row.row.id, name) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
+      if (button.innerHTML !== content) button.innerHTML = content;
     });
     buttons('te-page-key').forEach((button, index) => {
-      const glyph = ['▤', '▂▅█', '⑂', '⌁'][index];
-      button.innerHTML = `<span aria-hidden="true">${glyph}</span> ${tePageNames[appearance.locale][index]}`;
+      button.innerHTML = icon(index) + tePageNames[appearance.locale][index];
       button.disabled = index !== 0;
       button.setAttribute('aria-pressed', String(index === 0));
     });
@@ -204,40 +293,125 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const entry = models[index];
       button.disabled = index === 3 ? models.length <= 3 : !entry;
       button.setAttribute('aria-pressed', String(index === 3 ? more : !!entry && entry.model.id === modelID));
-      button.innerHTML = index === 3 ? text('more') : entry ?
-        `<span class="te-model-window">${html(entry.model.name)}<br><b class="${entry.current === entry.model.recommended ? 'star' : ''}">${entry.current === entry.model.recommended ? '★ ' : ''}${html(entry.current ?? '—')}</b></span>` : '';
+      const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
+      button.innerHTML = index === 3 ? `<span class="te-model-window">${text('more')}${models.length > 3 ? ' +' + (models.length - 3) : ''}</span>` :
+        entry ? `<span class="te-model-window"><span>${html(parts?.[1] ?? entry.model.name)}</span>
+        <span class="te-model-bottom"><span>${html(parts?.[2] ?? '')}</span><b>${entry.current === entry.model.recommended ?
+          '<i class="star">★</i>' : ''}${effortMark(entry.current)}</b></span></span>` : '';
       button.title = index === 3 ? text('moreModels') : entry?.model.name ?? '';
     });
     const dot = get('te-dot');
-    dot.textContent = key ? `${key.model.name}\n${preview ?? key.current ?? '—'}` : '—';
-    const heading = selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
+    const showingPreview = !!preview && !holdingDial;
+    const label = `${showingPreview ? tr('Preview ', '预演 ') : ''}${key?.model.name ?? ''} ${effortMark(displayedEffort)}`.trim();
+    if (dot.getAttribute('aria-label') !== label) {
+      dot.setAttribute('aria-label', label);
+      dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, tr('PREVIEW', '预演'));
+    }
+    const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
+    const heading = selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
+    const waiting = pendingTools();
+    const firstRun = !selected && scope === 'all' && !!waiting.length && (!rows.length || rows.every(row => row.consent));
     const rowsHTML = (selected ? [selected] : visible).map(row => {
-      const limit = limiting(row.windows);
-      const fields = selected ? row.windows.slice(0, 12) : slots(row.windows);
+      const fields = selected ? row.windows : slots(row.windows);
+      const name = local(row.row.name);
+      const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
+      const reserve = model && row.account ? cardFacts(model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
+      const status = observe(row, now) || [plan, reserve ? tr(`Reserve ${reserve}`, `储备 ${reserve} 次`) : ''].filter(Boolean).join(' · ');
       return `<div role="row" class="te-reading${row.stale ? ' stale' : ''}">
-        <strong>${html(local(row.row.name))}<small>${html(observe(row, now) || (row.account?.plan.name ? local(row.account.plan.name) : ''))}</small></strong>
+        <strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>
         ${row.consent ? `<span>${text('consentHint')}</span>` :
-          fields.map(window => value(window, window === limit, now, !!selected)).join('')}</div>`;
+          fields.map((window, index) => value(window, row, now, !!selected || index === 2)).join('')}</div>`;
     }).join('');
-    const waiting = detected.filter(tool => tool.detected).map(tool => `<div role="row">${html(tool.name)} ·
-      ${text('signedIn')}</div>`).join('');
-    const lower = alerts ? `<h2>${text('alerts')}</h2><ul>${rows.filter(row => row.failed || row.stale || row.consent ||
-      row.windows.some(window => window.runOut)).map(row => `<li>${html(local(row.row.name))} · ${html(row.consent ?
-      text('waiting') : observe(row, now) || text('runOut'))}</li>`).join('')}</ul>` :
+    const detectedHTML = firstRun ? waiting.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
+      <strong>${html(tool.name)}</strong> <span>${tr('Sign-in found · waiting for consent', '找到登录 · 等你同意')}
+      ${detected.find(entry => entry.id === tool.id)?.quotaSources?.length ? tr(' · Local reader', ' · 本机读取器') : ''}</span></div>`).join('') : '';
+    const reminders = modalReminders(now);
+    const lowerHTML = alerts ? `<h2>${text('alerts')}</h2>${reminders.length ?
+      `<ul class="te-reminders">${reminders.map(entry => `<li>${html(entry)}</li>`).join('')}</ul>` :
+      `<p class="te-muted">${tr('No reminders', '没有提醒')}</p>`}` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      conclusions(selected, now, !rows.length && !!waiting);
-    screen.innerHTML = `<div class="te-top" role="table" aria-label="${html(heading)}">
-      <header>${html(heading)}${selected ? '' : `<small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small>`}</header>
-      ${rowsHTML || waiting || `<p>${text('noReadings')}</p>`}</div><div class="te-lower">${lower}</div>`;
+      conclusions(selected, visible, now, firstRun);
+    top.setAttribute('aria-label', heading);
+    top.dataset.single = String(!!selected || !!focusedTool);
+    screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
+    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
+      `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
+      ${!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : ''}
+      ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
+    if (top.dataset.html !== topHTML) {
+      top.innerHTML = topHTML;
+      top.dataset.html = topHTML;
+      animateReadings();
+    }
+    if (lower.dataset.html !== lowerHTML) {
+      const focused = document.activeElement?.matches('[data-role=quota-tape]');
+      lower.innerHTML = lowerHTML;
+      for (const marker of lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
+        marker.style.left = marker.dataset.tapeLeft!;
+        if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
+      }
+      lower.dataset.html = lowerHTML;
+      if (focused) lower.querySelector<HTMLElement>('[data-role=quota-tape]')?.focus({ preventScroll: true });
+    }
+    paintTapeCursor();
+  }
+
+  function modalReminders(now: number): string[] {
+    const available = availableRows(now), alerts = model?.data.details?.alerts ?? [];
+    return rows.flatMap(row => {
+      const name = local(row.row.name);
+      if (row.failed || row.stale || row.consent) return [name + ' · ' + (row.consent ? text('waiting') : observe(row, now))];
+      return row.windows.flatMap(window => window.runOut ? [warning(row, window, now, available)] :
+        window.remaining !== null && !window.full && alerts.some(alert => alert.subscriptionRef === row.account?.subscriptionRef &&
+          alert.source === row.row.id && alert.windowId === window.wire.id) ? [name + ' · ' + local(window.wire.label) + ' ' + window.remaining + '%'] : []);
+    });
+  }
+
+  function animateReadings() {
+    const seen = new Set<string>();
+    for (const value of top.querySelectorAll<HTMLElement>('[data-reading]')) {
+      const id = value.dataset.reading!, number = value.querySelector<HTMLElement>('[data-role=reading-number]')!;
+      const next = { text: number.textContent ?? '', remaining: Number(value.dataset.remaining), reset: Number(value.dataset.reset) };
+      const previous = numbers.get(id);
+      if (active && previous && previous.text !== next.text && !tapeOffset) {
+        number.animate(root.dataset.reduceMotion === 'true' ? [{opacity: 0}, {opacity: 1}] :
+          [{transform: 'translateY(100%)'}, {transform: 'translateY(0)'}], {duration: 150, easing: 'cubic-bezier(.2,.8,.2,1)'});
+        if (previous.remaining === 0 && next.remaining > 0 && next.reset > previous.reset && root.dataset.reduceMotion !== 'true') {
+          [...value.querySelectorAll('.te-bar .lit')].forEach((segment, index) =>
+            segment.animate([{opacity: 0}, {opacity: 1}], {duration: 60, delay: index * 30, fill: 'backwards'}));
+          const start = performance.now();
+          const digits = number.firstChild;
+          const step = (time: number) => {
+            if (!number.isConnected || !digits) return;
+            const progress = Math.min(1, (time - start) / 390);
+            if (progress < 1) {
+              digits.textContent = String(Math.round((showUsed ? 100 - next.remaining : next.remaining) * progress));
+              requestAnimationFrame(step);
+            } else digits.textContent = next.text.replace(/%$/, '');
+          };
+          if (/^\d+%$/.test(next.text)) requestAnimationFrame(step);
+          const dot = get('te-dot'), original = dot.innerHTML;
+          dot.textContent = '100 FULL';
+          setTimeout(() => { if (dot.textContent === '100 FULL') dot.innerHTML = original; }, 1000);
+        }
+      }
+      if (!tapeOffset) numbers.set(id, next);
+      seen.add(id);
+    }
+    for (const id of numbers.keys()) if (!seen.has(id)) numbers.delete(id);
   }
 
   function select(index: number) {
     const row = rows[page * PAGE_SIZE + index];
-    if (!row) return;
+    if (!row) {
+      const tool = pendingTools()[index];
+      if (tool) { scope = 'consent:' + tool.id; refresh(); }
+      return;
+    }
     scope = row.id;
     if (!row.consent) actions.action('scopeSelect', scope);
-    preview = null; more = false; alerts = false; modelID = '';
+    preview = null; more = false; alerts = false; modelID = ''; resetTape();
     refresh();
   }
   function stepDial(step: number) {
@@ -247,6 +421,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const current = levels.findIndex(effort => effort.effort === (preview ?? key.current));
     if (current < 0) return;
     const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
+    if (next && next !== (preview ?? key.current) && !appearance.reduceMotion && !reduced.matches) actions.action('deckDetent');
     preview = next && next !== key.current ? next : null;
     alerts = false; more = false;
     refresh();
@@ -255,15 +430,22 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!active) return;
     const selected = rows.find(row => row.id === scope);
     if (/^[0-3]$/.test(action)) { select(Number(action)); return; }
-    if (action === 'close') actions.action('close');
+    if (action === 'close') {
+      moveForm(false);
+      return;
+    }
     else if (action === 'all' || action === 'next') {
+      resetTape();
       scope = 'all'; actions.action('scopeSelect', 'all'); preview = null; more = false; alerts = false; modelID = '';
       if (action === 'next') page = (page + 1) % Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
-      range = action as CockpitRange; actions.action('rangeSelect', range); preview = null;
+      resetTape(); range = action as CockpitRange; actions.action('rangeSelect', range); preview = null;
     } else if (action === 'alerts') { alerts = !alerts; preview = null; more = false; }
     else if (action === 'dial') preview = null;
-    else if (action === 'consent' || action === 'permission') actions.action('openSettingsSubscriptions');
+    else if (action === 'subscriptions') actions.action('openSettingsSubscriptions');
+    else if (action === 'consent') actions.action('deckConsent', selected?.consent ? selected.row.id : scope.startsWith('consent:') ? scope.slice(8) : 'all');
+    else if (action === 'permission') actions.action('openReaderPermissions');
+    else if (action === 'tape-now') resetTape();
     else if (action === 'update') actions.action('openSettingsUpdate');
     else if (action === 'retry' && selected) actions.action('refreshMember', selected.id);
     else if (action === 'model3') { more = !more; preview = null; alerts = false; }
@@ -276,25 +458,51 @@ function paint(root: HTMLElement, actions: CockpitActions) {
 
   root.addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-act]');
-    if (event.isTrusted && !button?.disabled && button?.dataset.act) act(button.dataset.act);
+    if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
+    if (!keyPress.has(button)) { pressKey(button); releaseKey(button); }
+    if (button.dataset.act === 'tape-note') {
+      clearTimeout(noteTimer); note = button.dataset.tip ?? '';
+      noteTimer = setTimeout(() => { note = ''; refresh(); }, 6000);
+      refresh();
+    } else act(button.dataset.act);
   }, { signal: abort.signal });
   root.addEventListener('keydown', event => {
-    if (!active || !event.isTrusted || event.ctrlKey || event.metaKey || event.key === 'Tab') return;
+    if (!active || !event.isTrusted || event.ctrlKey || event.key === 'Tab') return;
+    if (event.metaKey) {
+      if (event.key.toLowerCase() === 'w') { event.preventDefault(); act('close'); }
+      else if (/^[1-4]$/.test(event.key)) event.preventDefault();
+      return;
+    }
     const key = event.key.toLowerCase();
     const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3',
       t: nextCockpitRange(range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
       if (preview) preview = null;
       else if (alerts) alerts = false;
+      else if (tapeOffset || tapeHover !== null) resetTape();
+      else if (scope.startsWith('consent:')) { act('all'); event.preventDefault(); return; }
       else if (more) more = false;
       else return;
       refresh();
-    } else if (key === 'arrowleft' || key === 'arrowright') stepDial(key === 'arrowright' ? 1 : -1);
+    } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
+      if (preview) act('dial');
+      else if (lower.querySelector<HTMLButtonElement>('[data-primary]')?.dataset.act) act(lower.querySelector<HTMLButtonElement>('[data-primary]')!.dataset.act!);
+      else return;
+    } else if (key === 'arrowleft' || key === 'arrowright') {
+      const direction = key === 'arrowright' ? 1 : -1;
+      if ((event.target as Element).closest('[data-role=quota-tape]')) scrub(tapeOffset + direction * tapeStep(range) * (event.shiftKey ? 4 : 1));
+      else stepDial(direction);
+    }
     else if (event.altKey && key === 'arrowdown') act('next');
     else if (key === 'arrowdown' || key === 'arrowup') {
       const index = rows.findIndex(row => row.id === scope) - page * PAGE_SIZE;
       select(Math.max(0, Math.min(PAGE_SIZE - 1, index + (key === 'arrowdown' ? 1 : -1))));
-    } else if (actionsByKey[key]) act(actionsByKey[key]);
+    } else if (actionsByKey[key]) {
+      const action = actionsByKey[key];
+      const button = root.querySelector<HTMLButtonElement>(`.te-key[data-act="${action}"]`);
+      if (button) { pressKey(button); releaseKey(button); }
+      act(action);
+    }
     else return;
     event.preventDefault();
   }, { signal: abort.signal });
@@ -324,6 +532,108 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     dialMoved = false; event.stopPropagation();
   }, { signal: abort.signal });
 
+  function moveForm(open: boolean) {
+    formMotion?.cancel();
+    const reduce = root.dataset.reduceMotion === 'true';
+    const small = { opacity: 0, transform: reduce ? 'none' : 'scale(.9)' };
+    const full = { opacity: 1, transform: 'none' };
+    const animation = root.animate(open ? [small, full] : [full, small], {
+      duration: reduce ? 150 : open ? 180 : 160,
+      easing: open ? 'cubic-bezier(.2,.8,.2,1)' : 'cubic-bezier(.4,0,1,1)',
+      fill: open ? 'none' : 'forwards',
+    });
+    formMotion = animation;
+    if (!open) animation.addEventListener('finish', () => {
+      if (active && formMotion === animation) actions.action('close');
+    }, { once: true, signal: abort.signal });
+  }
+
+  function resetTape() {
+    clearTimeout(tapeTimer);
+    tapeOffset = 0; tapeHover = null;
+  }
+
+  function scrub(value: number) {
+    tapeOffset = Math.min(tapeSpan(range), Math.max(0, value));
+    tapeHover = tapeOffset / tapeSpan(range);
+    clearTimeout(tapeTimer);
+    tapeTimer = setTimeout(() => { resetTape(); refresh(); }, 4000);
+    refresh();
+  }
+
+  function paintTapeCursor() {
+    const handle = lower.querySelector<HTMLElement>('[data-role=tape-handle]');
+    if (!handle) return;
+    const position = tapeOffset ? tapeOffset / tapeSpan(range) : tapeHover;
+    handle.hidden = position === null;
+    if (position !== null) handle.style.left = position * 100 + '%';
+  }
+
+  function insideTape(event: Event) {
+    return (event.target as Element).closest<HTMLElement>('[data-role=quota-tape]');
+  }
+  function tapePosition(event: PointerEvent) {
+    const view = lower.querySelector('.te-tape-overlay')?.getBoundingClientRect();
+    return view ? Math.max(0, Math.min(1, (event.clientX - view.left) / view.width)) : 0;
+  }
+  let tapeDrag: number | null = null;
+  let tapeLearned = false;
+  screen.addEventListener('pointerdown', event => {
+    if (!active || !event.isTrusted || event.button !== 0 || !insideTape(event) || (event.target as Element).closest('button')) return;
+    tapeDrag = event.pointerId;
+    tapeLearned = true;
+    screen.setPointerCapture(event.pointerId);
+    scrub(tapePosition(event) * tapeSpan(range));
+  }, { signal: abort.signal });
+  screen.addEventListener('pointermove', event => {
+    if (tapeDrag === event.pointerId) { scrub(tapePosition(event) * tapeSpan(range)); return; }
+    const tape = insideTape(event);
+    tapeHover = tape ? tapePosition(event) : null;
+    paintTapeCursor();
+    const tip = lower.querySelector<HTMLOutputElement>('.te-tape-tip');
+    if (!tip) return;
+    const label = tape ? (event.target as Element).closest<HTMLElement>('[data-tip]')?.dataset.tip ||
+      (tapeLearned ? '' : tr('Drag to see ahead', '拖动看以后')) : '';
+    tip.hidden = !label;
+    tip.textContent = label;
+  }, { signal: abort.signal });
+  screen.addEventListener('pointerleave', () => {
+    tapeHover = null; paintTapeCursor();
+    const tip = lower.querySelector<HTMLOutputElement>('.te-tape-tip');
+    if (tip) tip.hidden = true;
+  }, { signal: abort.signal });
+  screen.addEventListener('lostpointercapture', () => { tapeDrag = null; }, { signal: abort.signal });
+  screen.addEventListener('wheel', event => {
+    if (!active || !event.isTrusted || !insideTape(event)) return;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    scrub(tapeOffset + Math.sign(delta) * tapeStep(range));
+    event.preventDefault();
+  }, { passive: false, signal: abort.signal });
+
+  const keyPress = new WeakMap<HTMLButtonElement, { start: number; timer?: ReturnType<typeof setTimeout> }>();
+  function pressKey(button: HTMLButtonElement) {
+    if (!button.classList.contains('te-key') || button.disabled) return;
+    const press = keyPress.get(button);
+    if (press?.timer) clearTimeout(press.timer);
+    keyPress.set(button, { start: performance.now() });
+    button.dataset.down = 'true';
+  }
+
+  function releaseKey(button: HTMLButtonElement) {
+    const press = keyPress.get(button);
+    if (!press || press.timer) return;
+    press.timer = setTimeout(() => { button.dataset.down = 'false'; keyPress.delete(button); },
+      Math.max(0, 80 - (performance.now() - press.start)));
+  }
+  root.addEventListener('pointerdown', event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button.te-key');
+    if (event.isTrusted && event.button === 0 && button) pressKey(button);
+  }, { signal: abort.signal });
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(releaseKey), { signal: abort.signal });
+  }
+
   const configure: CockpitView['configure'] = (value, _threshold, used, _models, order = [], hidden = []) => {
     appearance = value; showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); refresh();
   };
@@ -340,15 +650,26 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       hostScope = value.scope; hostScopeRevision = revision;
       refresh();
     },
-    active(value) { active = value; root.inert = !value; },
+    active(value) {
+      const changed = active !== value;
+      active = value; root.inert = !value;
+      if (!changed) return;
+      if (value) moveForm(true);
+      else { formMotion?.cancel(); resetTape(); refresh(); }
+    },
     nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
     tick(now) { if (model) { model = { ...model, now }; refresh(); } },
-    detected(tools) { detected = tools; refresh(); },
+    detected(tools) {
+      const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
+      if (selected && detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) scope = 'all';
+      detected = tools; refresh();
+    },
     clear() {
+      resetTape(); numbers.clear(); clearTimeout(noteTimer); note = '';
       model = null; detected = []; page = 0; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
       refresh();
     },
-    dispose() { abort.abort(); root.replaceChildren(); model = null; detected = []; },
+    dispose() { formMotion?.cancel(); resetTape(); clearTimeout(noteTimer); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
   return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
 }

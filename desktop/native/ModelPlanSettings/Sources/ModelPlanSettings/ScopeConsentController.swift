@@ -405,6 +405,28 @@ public struct FirstRunReading: Sendable, Equatable {
         selectedIDs = Set(facts?.scopes.filter { $0.route != .browserSession && !Self.separateOptInScopes.contains($0.scope) && canChoose($0.scope) }.map(\.scope) ?? [])
         phase = .idle; changed()
     }
+    /// Only paths the Deck can describe precisely. Credential, Keychain, history and
+    /// separate opt-in choices keep their existing Settings confirmations.
+    private func deckQuotaScopes(forTool tool: String) -> [WireConsentScope] {
+        facts?.scopes.filter { scope in
+            scope.tool == tool && canChoose(scope.scope) && scope.state == .unset &&
+            (scope.route == .runtimeRpc || scope.route == .statusLine) &&
+            scope.keychain == nil && !Self.separateOptInScopes.contains(scope.scope)
+        } ?? []
+    }
+
+    public func deckQuotaSources(forTool tool: String) -> [String] {
+        Array(Set(deckQuotaScopes(forTool: tool).map { $0.route == .runtimeRpc ? "runtime" : "status" })).sorted()
+    }
+
+    public func allowDeckQuota(forTools tools: Set<String>) async {
+        let scopes = tools.flatMap { deckQuotaScopes(forTool: $0).map(\.scope) }.sorted()
+        guard !scopes.isEmpty else { return }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: scopes, keychain: [])))
+        phase = .confirmation(value); changed()
+        await confirm(value.id)
+    }
+
     @discardableResult public func requestAllow() -> ScopeConsentConfirmation? {
         let eligible = selectedIDs.filter { canChoose($0) }.sorted()
         guard canMutate, !eligible.isEmpty else { return nil }

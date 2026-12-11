@@ -58,6 +58,7 @@ for (const theme of ['day', 'night']) {
     const { receive } = await open(page, theme);
     expect(await receive('display', { data: readings() })).toBe(true);
     const deck = page.locator('[data-role=te-deck]');
+    await deck.evaluate(root => Promise.all(root.getAnimations().map(animation => animation.finished)));
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();
@@ -79,8 +80,8 @@ for (const theme of ['day', 'night']) {
     expect(alert.y + alert.height).toBe(screen.y + screen.height);
     const dial = await bbox('te-dial');
     const labels = await deck.locator('[data-role=te-detent]').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
-      const rect = node.getBoundingClientRect();
-      return [node.textContent, [rect.x + rect.width / 2, rect.y + rect.height / 2]];
+      const svg = node.ownerSVGElement.getBoundingClientRect();
+      return [node.textContent, [svg.x + node.x.baseVal.getItem(0).value, svg.y + node.y.baseVal.getItem(0).value]];
     })));
     expect(Object.keys(labels)).toEqual(['L', 'M', 'H', 'XH', 'MAX']);
     const cx = dial.x + dial.width / 2, cy = dial.y + dial.height / 2;
@@ -89,7 +90,8 @@ for (const theme of ['day', 'night']) {
       expect(labels[left][0] + labels[right][0]).toBeCloseTo(2 * cx, 0);
       expect(labels[left][1]).toBeCloseTo(labels[right][1], 0);
     }
-    await expect(deck).toContainText('Available: Codex, Claude Code, Cursor, Gemini CLI');
+    const availability = await deck.getByRole('heading', { name: /^Available:/ }).innerText();
+    for (const name of ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI']) expect(availability).toContain(name);
     await deck.screenshot({ path: testInfo.outputPath(`te-deck-${theme}-1x.png`), scale: 'css' });
   });
 }
@@ -148,13 +150,13 @@ test('TE-02: model pools cannot occupy the plan-wide five-hour or weekly columns
   await expect(row.locator(':scope > span').nth(1)).toContainText('60%');
   account.windows = pools;
   expect(await receive('display', { data })).toBe(true);
-  for (const column of [0, 1]) await expect(row.locator(':scope > span').nth(column)).toHaveText('—');
+  for (const column of [0, 1]) await expect(row.locator(':scope > span').nth(column)).toBeEmpty();
 });
 
 test('TE-03: detection alone offers a keyboard handoff to Subscriptions without a read', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
-  await expect(page.getByRole('row')).toContainText('Codex · Sign-in found · waiting for consent');
+  await expect(page.getByRole('row')).toContainText(/Codex\s*Sign-in found · waiting for consent/);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
   await page.locator('[data-role=te-deck]').screenshot({ path: testInfo.outputPath('te-detection-1x.png'), scale: 'css' });
   const review = page.getByRole('button', { name: 'Review in Subscriptions' });
@@ -206,7 +208,7 @@ test('TE-05: saved percentage basis changes both the quota value and bar on load
   await assertBasis(20, 2);
 });
 
-test('D697: knob preview compares efforts without posting an intent', async ({ page }) => {
+test('D697: knob preview posts haptic feedback and changes no reader setting', async ({ page }) => {
   const { receive } = await open(page);
   expect(await receive('display', { data: readings() })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
@@ -214,8 +216,96 @@ test('D697: knob preview compares efforts without posting an intent', async ({ p
   const before = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
   await expect(page.getByText(/Compare only, nothing changes/)).toBeVisible();
-  await expect(page.getByText('Alpha · Low')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
   await dial.press('Escape');
   await expect(page.getByText(/Compare only, nothing changes/)).toHaveCount(0);
-  expect(await page.evaluate(() => window.sent.length)).toBe(before);
+  expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))
+    .toEqual(['deckDetent']);
+});
+
+test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed back to now', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows.push({ ...data.projection.rows[0], id: 'test-consent', vendorKey: null, consent: 'unset',
+    state: 'needs_consent', accounts: [], name: { en: 'Pending Test', zh: '待同意测试' } });
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('[data-role=tape-lane]')).toHaveCount(4);
+  await expect(page.locator('[data-role=tape-day]').first()).toBeVisible();
+  const width = await page.locator('.te-tape-available').first().evaluate(node => node.getBoundingClientRect().width);
+  expect(width).toBeGreaterThan(5);
+  await expect(page.locator('[data-role=te-screen]')).toHaveCSS('font-family', /DM Sans/);
+  const tape = page.locator('[data-role=quota-tape]');
+  await tape.hover({ position: { x: 150, y: 24 } });
+  await expect(page.locator('[data-role=tape-handle]')).toBeVisible();
+  await tape.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'Back to now' })).toBeVisible();
+  await tape.press('Escape');
+  await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.locator('[data-role=tape-lane]')).toHaveText('Pending Test');
+  await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('button', { name: /^1 · Codex/ }).click();
+  await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
+});
+
+test('D703: stale values keep their place; unread values explain remediation', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const [codex, claude] = data.projection.rows;
+  codex.accounts[0].observedAt = '2026-11-04T11:35:00Z';
+  const account = claude.accounts[0];
+  Object.assign(account, { valueState: 'retained', lastFailure: { code: 'privacy_blocked', at: '2026-11-04T11:58:00Z' } });
+  claude.state = 'failed';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('row').filter({ hasText: 'Codex' })).toContainText('25m ago');
+  await expect(page.getByRole('heading', { name: /Available: .*Codex/ })).toBeVisible();
+  await page.getByRole('button', { name: /Claude Code/ }).click();
+  await expect(page.getByRole('heading', { name: 'No permission to read' })).toBeVisible();
+  await expect(page.getByText(/Full Disk Access/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Subscriptions', exact: true })).toBeVisible();
+});
+
+test('D703: comparison uses signed ability, cost and speed, and a dot display', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  for (const [i, effort] of data.details.publication.models[0].efforts.entries()) effort.time = 5 + i * 5;
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('[data-role=te-dial]').press('ArrowLeft');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
+  await expect(page.locator('[data-role=te-dot] svg')).toBeVisible();
+  await expect(page.locator('[data-role=te-dot]')).toHaveAccessibleName(/Preview/);
+});
+
+test('D703: only host-disclosed quota sources show an in-place grant', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('detected', { tools: [
+    { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
+    { id: 'claude', name: 'Claude Code', detected: true },
+  ] })).toBe(true);
+  await page.getByRole('button', { name: /1 · Codex/ }).click();
+  await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
+  const before = await page.evaluate(() => window.sent.length);
+  await page.getByRole('button', { name: /Allow and read/ }).press('Enter');
+  expect(await page.evaluate(start => window.sent.slice(start).map(message => [message.action, message.key]), before))
+    .toEqual([['deckConsent', 'codex']]);
+  await page.getByRole('button', { name: /2 · Claude Code/ }).click();
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Subscriptions', exact: true })).toBeVisible();
+});
+
+test('D703: only verified recent activity lights a steady lamp in Reduce Motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, 'day');
+  const data = readings();
+  const account = data.projection.rows[0].accounts[0];
+  account.activity = [{ subscriptionRef: account.subscriptionRef, sessionRef: '00000000000000a1',
+    bindingVerified: true, phase: 'model', recordAt: '2026-11-04T11:58:00Z', expiresAt: '2026-11-04T12:09:00Z' }];
+  expect(await receive('display', { data })).toBe(true);
+  const key = page.getByRole('button', { name: /1 · Codex/ });
+  await expect(key).toHaveAttribute('data-running', 'true');
+  expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('te-breathe');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await receive('appearance', { ...appearance, reduceMotion: true })).toBe(true);
+  expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('none');
 });

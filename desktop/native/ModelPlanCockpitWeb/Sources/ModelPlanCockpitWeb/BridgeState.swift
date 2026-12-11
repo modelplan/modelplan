@@ -143,6 +143,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
+  case deckConsent(Set<String>), deckDetent, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
@@ -681,15 +682,21 @@ public final class CockpitBridgeState {
   public func detected(_ tools: [CockpitDetectedTool], idle: Bool = false) throws -> String {
     guard ready, !blocked else { throw CockpitBridgeError.unavailable }
     guard tools.count <= 32, Set(tools.map(\.id)).count == tools.count, tools.allSatisfy(\.isValid) else { throw CockpitBridgeError.invalidMessage }
-    var extra: [String: Any] = ["tools": tools.map { ["id": $0.id, "name": $0.name, "detected": $0.detected] as [String: Any] }]
+    var extra: [String: Any] = ["tools": tools.map { tool in
+      var item: [String: Any] = ["id": tool.id, "name": tool.name, "detected": tool.detected]
+      if !tool.quotaSources.isEmpty { item["quotaSources"] = tool.quotaSources }
+      return item
+    }]
     // macrevb-1463-1: no reading path is allowed, so the engine will not answer; the page shows the guide, not "Reading".
     if idle { extra["idle"] = true }
     let raw = try envelope("detected", extra: extra)
     detectedToolIDs = Set(tools.filter(\.detected).map(\.id))
+    deckQuotaToolIDs = Set(tools.filter { $0.detected && !$0.quotaSources.isEmpty }.map(\.id))
     return raw
   }
   /// b8-owner-55: the tool ids the host last sent as detected.
   public private(set) var detectedToolIDs: Set<String> = []
+  private var deckQuotaToolIDs: Set<String> = []
   /// Plugin columns: one reading for a running plugin. Only after `plugins`, and only to a visible, unoccluded page.
   public func pluginData(id: String, data: [String: Any]) throws -> String {
     guard ready, !blocked, pluginsSent, visibility.visible, !visibility.occluded else { throw CockpitBridgeError.unavailable }
@@ -728,6 +735,7 @@ public final class CockpitBridgeState {
     blocked = true
     historyTools.removeAll()
     scopeMembers.removeAll()
+    deckQuotaToolIDs.removeAll()
     latestDisplayRequest = nil; cancelDeadlineReports()
     pending.removeAll()
     return try envelope("clear", receipt: "cleared")
@@ -825,7 +833,7 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckConsent", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
@@ -842,6 +850,13 @@ public final class CockpitBridgeState {
       case "openSettingsSubscriptions": intent = .openSettingsSubscriptions
       // D532 option B: the gear with the update lamp opens Settings on About; it carries nothing.
       case "openSettingsUpdate": intent = .openSettingsUpdate
+      case "openReaderPermissions": intent = .openReaderPermissions
+      case "deckDetent": intent = .deckDetent
+      case "deckConsent":
+        guard let key = m["key"] as? String else { throw CockpitBridgeError.invalidMessage }
+        let tools = key == "all" ? deckQuotaToolIDs : deckQuotaToolIDs.intersection([key])
+        guard !tools.isEmpty else { throw CockpitBridgeError.invalidMessage }
+        intent = .deckConsent(tools)
       case "scopeSelect":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }
@@ -966,7 +981,10 @@ public struct CockpitDetectedTool: Equatable, Sendable {
   public let id: String
   public let name: String
   public let detected: Bool
-  public init(id: String, name: String, detected: Bool) { self.id = id; self.name = name; self.detected = detected }
+  public let quotaSources: [String]
+  public init(id: String, name: String, detected: Bool, quotaSources: [String] = []) {
+    self.id = id; self.name = name; self.detected = detected; self.quotaSources = quotaSources
+  }
   /// The page's own check (src/first-run-detection.ts); the host drops a tool that would fail it.
   public var isValidForPage: Bool { isValid }
   var isValid: Bool {
@@ -975,6 +993,7 @@ public struct CockpitDetectedTool: Equatable, Sendable {
       (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || (index > 0 && (c == "_" || c == "-"))
     }
     let trimmed = name.trimmingCharacters(in: .whitespaces)
-    return idOK && !trimmed.isEmpty && name.count <= 48 && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
+    return quotaSources.count <= 2 && Set(quotaSources).count == quotaSources.count &&
+      quotaSources.allSatisfy { $0 == "runtime" || $0 == "status" } && idOK && !trimmed.isEmpty && name.count <= 48 && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
   }
 }

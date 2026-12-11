@@ -146,6 +146,12 @@ import ModelPlanResources
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
+        owner.deckConsent = { [weak application] tools in
+            Task { @MainActor in
+                guard let application else { return }
+                await application.scopeConsentEntry.controller.allowDeckQuota(forTools: tools)
+            }
+        }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -248,6 +254,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
+    var deckConsent: ((Set<String>) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
     var currentSize: (() -> SettingsSize?)?
@@ -667,6 +674,18 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .deckConsent(let key):
+            if owner.appearance.skin == .teSystem || owner.appearance.skin == .teSilver || owner.appearance.skin == .teBlack {
+                owner.deckConsent?(key)
+            }
+        case .deckDetent:
+            if !owner.appearance.reduceMotion {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        case .openReaderPermissions:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                NSWorkspace.shared.open(url)
+            }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:

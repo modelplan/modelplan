@@ -42,7 +42,10 @@ import ModelPlanSettings
             coordinator?.detectedIdle = false
             return
         }
-        coordinator?.detectedTools = tools
+        coordinator?.detectedTools = tools.map { tool in
+            CockpitDetectedTool(id: tool.id, name: tool.name, detected: tool.detected,
+                                quotaSources: tool.detected ? controller.deckQuotaSources(forTool: tool.id) : [])
+        }
         coordinator?.detectedIdle = Self.isIdle(settingsTools: entries.map(\.tool), isReading: { [controller] in controller.isToolReading($0) })
     }
 }
