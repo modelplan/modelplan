@@ -195,6 +195,8 @@ final class V2BridgeContractTests: XCTestCase {
         XCTAssertThrowsError(try value.accept(encode(action), source: source))
         action["key"] = "claude"
         XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        action["sources"] = ["status", "runtime", "status"]
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
         action["sources"] = ["status", "status"]
         XCTAssertThrowsError(try value.accept(encode(action), source: source))
         action["sources"] = ["runtime"]

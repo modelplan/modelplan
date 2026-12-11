@@ -330,9 +330,9 @@ enum FlatReply {
         try nested(1)
         nestedItemLimit = nestedItems
         guard i - start <= nestedBytes else { throw CockpitBridgeError.limit }
-      } else if key == "capabilities" || key == "ids", i < a.count, a[i] == 91 {
-        // Flat arrays of strings only: the ready capabilities and the cautionAck identities (G3-56).
-        let limit = key == "ids" ? CockpitCautionIdentities.maxCount : 3
+      } else if ["capabilities", "ids", "sources"].contains(key), i < a.count, a[i] == 91 {
+        // Ready capabilities, action identities and the disclosed Deck sources are flat string arrays.
+        let limit = key == "ids" ? CockpitCautionIdentities.maxCount : key == "sources" ? 2 : 3
         i += 1; white()
         var count = 0
         while i < a.count, a[i] != 93 {
