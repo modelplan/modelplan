@@ -130,7 +130,7 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   await expect(row.locator('[data-role=quota-value]')).toHaveCount(0);
   await expect(page.locator('[data-role=quota-value]').first()).toBeVisible();
   await expect(page.locator('.te-reading .te-bar .lit').first()).toBeVisible();
-  await page.locator('[data-role=te-dial]').press('ArrowRight');
+  await page.locator('[data-role=te-dial]').press('ArrowLeft');
   await expect(page.locator('[data-role=comparison-value]').first()).toBeVisible();
   const raw = send('clear', { generation: '51', viewRevision: '5' });
   expect(await page.evaluate(value => window.modelPlanCockpit.clear(value), raw)).toBe(true);
