@@ -27,10 +27,10 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 	switch definition.Tool {
 	case "copilot":
 		s := loadCopilotState(p.Cache)
-		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, s.Failures, at)
+		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, at)
 	case "antigravity":
 		s := loadAntigravityState(p.Cache)
-		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, s.Failures, at)
+		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, at)
 	}
 	if state, err := loadReaderState(p.Cache, definition.Tool); err == nil && state.AttemptedAt.Equal(at) {
 		for _, entry := range state.Entries {
@@ -64,12 +64,14 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 	return "not_attempted"
 }
 
-func runtimeRefreshOutcome(last time.Time, availability string, failures int, at time.Time) string {
+func runtimeRefreshOutcome(last time.Time, availability string, at time.Time) string {
 	if last.Equal(at) {
-		if availability == "ok" {
+		switch availability {
+		case "ok":
 			return "succeeded"
-		}
-		if failures > 0 {
+		case "":
+			return "not_attempted"
+		default:
 			return "failed"
 		}
 	}
