@@ -7,11 +7,16 @@ import ModelPlanWire
 @MainActor final class TEManagedSubscriptions {
     private struct Row {
         let id: String, name: String, plan: String, status: String, location: String
+        let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?
+        let metered: Bool
         let attached: Bool
         let routes: [String], actions: [String]
         var wire: [String: Any] {
-            ["id": id, "name": name, "plan": plan, "status": status, "location": location, "last": "",
-             "attached": attached, "routes": routes, "actions": actions]
+            var result: [String: Any] = ["id": id, "name": name, "plan": plan, "status": status, "location": location,
+                "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
+                "attached": attached, "routes": routes, "actions": actions]
+            if let activeRoute { result["activeRoute"] = activeRoute }
+            return result
         }
     }
     private struct Pending {
@@ -44,15 +49,29 @@ import ModelPlanWire
         return names[tool] ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
     }
     private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
-    private func localSource(_ tool: String) -> String {
-        let controller = entry.controller
-        let names = controller.deckQuotaSources(forTool: tool)
-        if !names.isEmpty {
-            return names.map { $0 == "runtime" ? text("Local runtime interface", "本机运行时接口") :
+    private static let localQuotaRoutes: [RowsRoute] = [.runtimeRpc, .statusLine, .savedLoginApi]
+
+    // Fixed reader locations. Never return a configured home, user identity, credential, or engine path.
+    private func localSource(_ tool: String, route: RowsRoute?) -> String {
+        let eligible = entry.controller.deckQuotaSources(forTool: tool)
+        if !eligible.isEmpty && route != .savedLoginApi {
+            return eligible.map { $0 == "runtime" ? text("Local runtime interface", "本机运行时接口") :
                 text("The tool’s status-line readings", "工具的状态栏读数") }.joined(separator: " · ")
         }
-        return text("Review this tool’s available paths in the native consent details",
-                    "在原生授权说明里查看这家的读取位置")
+        switch (tool, route) {
+        case ("codex", .savedLoginApi): return "~/.codex/auth.json"
+        case ("zai", .savedLoginApi):
+            return text("~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
+                        "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串")
+        case ("claude", .savedLoginApi):
+            return text("Claude login in the macOS Keychain or .credentials.json in the Claude profile",
+                        "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json")
+        case ("gemini", .savedLoginApi): return "~/.gemini/oauth_creds.json"
+        case (_, .runtimeRpc): return text("Local runtime interface", "本机运行时接口")
+        case (_, .statusLine): return text("The tool’s status-line readings", "工具的状态栏读数")
+        default: return text("See the native consent details for this tool’s reading locations",
+                             "在原生授权说明里查看这家的读取位置")
+        }
     }
 
     private func rows() -> [Row] {
@@ -65,12 +84,15 @@ import ModelPlanWire
             let reading = controller.isToolReading(tool.tool) || !admittedScopes(tool.tool).isEmpty
             let attached = found != nil || reading || (focus == tool.tool && tool.detected)
             let key = entry.readerKeys != nil && providers.contains(tool.tool)
-            let local = tool.detected && !tool.routes.filter { $0 != .apiKeyApi }.isEmpty
+            let local = tool.detected && tool.routes.contains(where: Self.localQuotaRoutes.contains)
             var routes: [String] = []
             if local { routes.append("local") }
             if key { routes.append("key") }
             let status: String
             let cause = found?.causeCode ?? ""
+            let readRoute = found?.readRoute
+            let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
+                tool.routes.first(where: Self.localQuotaRoutes.contains)
             if tool.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
             else if found?.source == .unavailable && !cause.isEmpty { status = "failed" }
             else if reading { status = "reading" }
@@ -83,14 +105,25 @@ import ModelPlanWire
                 if reading && (tool.canRead || admittedScopes(tool.tool).count == 1) { actions.append("revoke") }
                 if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
             }
-            if status == "signed-out" || status == "failed" {
+            if status == "signed-out" {
+                if controller.onRetryTool != nil { actions.append("retry") }
+            } else if status == "failed" {
                 if cause == "file_unreadable" { actions.append("permissions") }
                 else if ["schema_changed", "parse_error", "update_required"].contains(cause) && editor.context.capabilities.updateServiceAvailable {
                     actions.append("update")
                 } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
             }
+            let observed = found?.observedAt
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            let label = ReaderCauseTable.entry(code: cause, tool: tool.tool)?.reason.value(language) ?? ""
+            let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
             return Row(id: tool.tool, name: found?.name.value(language) ?? toolTitle(tool.tool), plan: found?.plan ?? "",
-                       status: status, location: localSource(tool.tool), attached: attached, routes: routes, actions: actions)
+                       status: status, location: localSource(tool.tool, route: source),
+                       last: observed.map(formatter.string(from:)) ?? "",
+                       age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
+                       reason: cause, reasonLabel: label, activeRoute: activeRoute, metered: found?.payAsYouGo == true,
+                       attached: attached, routes: routes, actions: actions)
         }
     }
 
