@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import ModelPlanAppIntegration
 
@@ -137,5 +139,105 @@ import XCTest
         XCTAssertEqual(glance.phase, .closing)
         XCTAssertFalse(entry.glance.isOpen)
         waitFor(.hidden, glance)
+    }
+
+    // MARK: D703 review frames
+
+    /// Stills at 0 / 60 / 120 / 180 ms of the open and 0 / 60 / 120 / 160 ms of the close, silver and black, plus
+    /// 60 fps GIF recordings at 1x and 3x and the Reduce Motion fade. Drawn from the same motion functions and body
+    /// plate the window uses, on a 432 × 456 canvas: the menu bar strip on top, the origin under the mark marked.
+    func testD703WritesTheGlanceReviewFrames() throws {
+        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory
+        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/te-glance", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var written = 0
+        for finish in [TEGlanceFinish.silver, .black] {
+            for (opening, stills) in [(true, [0, 60, 120, 180]), (false, [0, 60, 120, 160])] {
+                let move = opening ? "open" : "close"
+                for ms in stills {
+                    try png(frame(finish: finish, opening: opening, ms: Double(ms), reduce: false, slow: 1),
+                            out.appendingPathComponent("\(finish.rawValue)-\(move)-\(ms)ms.png")); written += 1
+                }
+                for (slow, label) in [(1.0, "1x"), (3.0, "3x")] {
+                    try gif(finish: finish, opening: opening, reduce: false, slow: slow,
+                            to: out.appendingPathComponent("\(finish.rawValue)-\(move)-\(label).gif")); written += 1
+                }
+                try gif(finish: finish, opening: opening, reduce: true, slow: 1,
+                        to: out.appendingPathComponent("\(finish.rawValue)-\(move)-reduce-motion.gif")); written += 1
+            }
+        }
+        XCTAssertEqual(written, 2 * 2 * (4 + 3))
+    }
+
+    private static let canvas = CGSize(width: 432, height: 456)
+    private static let menuBar: CGFloat = 24
+    private func frame(finish: TEGlanceFinish, opening: Bool, ms: Double, reduce: Bool, slow: Double) throws -> CGImage {
+        let size = Self.canvas
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // Desktop and menu bar (neutral greys), the mark's position as a small dark square.
+        context.setFillColor(CGColor(gray: finish == .silver ? 0.62 : 0.18, alpha: 1)); context.fill(CGRect(origin: .zero, size: size))
+        context.setFillColor(CGColor(gray: finish == .silver ? 0.93 : 0.12, alpha: 1))
+        context.fill(CGRect(x: 0, y: size.height - Self.menuBar, width: size.width, height: Self.menuBar))
+        let visible = CGRect(x: 0, y: 0, width: size.width, height: size.height - Self.menuBar)
+        let mark = CGRect(x: 280, y: size.height - Self.menuBar + 4, width: 16, height: 16)
+        context.setFillColor(CGColor(gray: finish == .silver ? 0.1 : 0.9, alpha: 1)); context.fill(mark)
+        let place = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: mark, visible: visible.insetBy(dx: -8, dy: 0)))
+        let p = TEGlanceMotion.progress(opening: opening, from: opening ? 0 : 1, at: ms / 1000, reduceMotion: reduce, slow: slow)
+        let state = TEGlanceMotion.frame(progress: p, reduceMotion: reduce)
+        context.saveGState()
+        context.setAlpha(state.opacity)
+        context.translateBy(x: place.frame.minX + place.grow.x, y: place.frame.minY + place.grow.y)
+        context.scaleBy(x: state.scale, y: state.scale)
+        context.translateBy(x: -place.grow.x, y: -place.grow.y)
+        TEGlancePlate.draw(in: context, size: place.frame.size, finish: finish)
+        context.restoreGState()
+        return try XCTUnwrap(context.makeImage())
+    }
+    private func png(_ image: CGImage, _ url: URL) throws {
+        let target = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(target, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(target))
+    }
+    /// A 60 fps recording with 300 ms held at each end.
+    private func gif(finish: TEGlanceFinish, opening: Bool, reduce: Bool, slow: Double, to url: URL) throws {
+        let length = TEGlanceMotion.duration(opening: opening, from: opening ? 0 : 1, reduceMotion: reduce, slow: slow)
+        let steps = Int((length * 60).rounded(.up))
+        let times = [-0.3] + (0...steps).map { Double($0) / 60 } + [length + 0.3]
+        let target = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, times.count, nil))
+        CGImageDestinationSetProperties(target, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for (index, t) in times.enumerated() {
+            let hold = index == 0 || index == times.count - 1
+            let image = try frame(finish: finish, opening: opening, ms: max(0, min(t, length)) * 1000, reduce: reduce, slow: slow)
+            CGImageDestinationAddImage(target, image, [kCGImagePropertyGIFDictionary:
+                [kCGImagePropertyGIFUnclampedDelayTime: hold ? 0.3 : 1.0 / 60]] as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(target))
+    }
+
+    /// The real panel's body at 1x in both finishes (the plate the window draws; the page's Glance form comes later).
+    func testD703WritesTheRealPanelAtOneX() throws {
+        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory
+        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/te-glance", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for finish in [TEGlanceFinish.silver, .black] {
+            var environment = TEGlanceWindow.Environment()
+            environment.finish = { finish }
+            let area = visibleArea
+            environment.visibleFrame = { _ in area }
+            let glance = TEGlanceWindow(environment: environment)
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            waitFor(.open, glance)
+            let view = try XCTUnwrap(glance.panel?.contentView)
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width), pixelsHigh: Int(view.bounds.height),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            rep.size = view.bounds.size
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try data.write(to: out.appendingPathComponent("\(finish.rawValue)-panel-1x.png"))
+            glance.handOffToDeck()
+        }
     }
 }
