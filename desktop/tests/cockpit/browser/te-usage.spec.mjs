@@ -304,6 +304,10 @@ test.describe('Local time outside UTC', () => {
       await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 40%');
       await expect(chart.locator('h2')).toContainText('1K tokens');
       await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+      const caption = rows.getByRole('row').filter({ hasText: 'Alpha' }).locator('.te-usage-caption');
+      const share = await caption.getByText('Share 60%', { exact: true }).boundingBox();
+      const column = await caption.boundingBox();
+      expect(share.x + share.width).toBeLessThanOrEqual(column.x + column.width);
     }
 
     await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');

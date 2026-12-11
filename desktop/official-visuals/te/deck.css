@@ -132,6 +132,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-top[data-usage=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-usage=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-labels, .te-deck .te-usage-row { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
+.te-deck:lang(en) :is(.te-usage-labels,.te-usage-row) { grid-template-columns:88px minmax(0,1fr) 108px 80px }
 .te-deck .te-usage-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck .te-usage-labels small { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-header-meta { display:flex; gap:8px; align-items:baseline; white-space:nowrap }
