@@ -18,7 +18,7 @@ const pitch = 3.6, left = 5.2, top = 21;
 export const effortMark = (effort?: string | null) =>
   ({ low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'MAX' })[effort ?? ''] ?? '—';
 
-export function dotMatrix(entry: ModelKey | undefined, effort: string | null, preview: boolean, previewLabel: string) {
+export function dotMatrix(entry: ModelKey | undefined, effort: string | null, preview: boolean, caption: string, currentCaption: string) {
   const mark = effortMark(effort), recommended = effort !== null && effort === entry?.model.recommended;
   const levels = entry?.model.efforts ?? [];
   const count = levels.findIndex(level => level.effort === effort) + 1;
@@ -46,7 +46,9 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
   }).join('');
   return `<svg viewBox="0 0 68 80" aria-hidden="true"${preview ? ' class="preview"' : ''}>
     <rect class="bg" width="68" height="80"/>
-    <text class="name" x="5" y="13">${escapeHTML(preview ? previewLabel : entry?.model.name ?? '—')}</text>${cells}
+    <text class="name${entry ? '' : ' note'}" x="5" y="13">${escapeHTML(caption)}</text>
+    ${currentCaption ? `<text class="name note" x="63" y="13" text-anchor="end"${entry?.current === 'max' ?
+      ' textLength="36" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(currentCaption)}</text>` : ''}${cells}
     ${right ? `<text class="name" x="63" y="56" text-anchor="end">${right}</text>` : ''}${ladder}
   </svg>`;
 }

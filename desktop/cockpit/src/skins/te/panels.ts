@@ -10,7 +10,7 @@ type Channel = 'stable' | 'beta';
 type Snapshot = TESubscriptionSnapshot & {
   version: 1; locale: 'en' | 'zh-CN'; theme: 'day' | 'night'; reduceMotion: boolean;
   appearance: Appearance; motion: Motion; contrast: boolean; channel: Channel; canUpdate: boolean;
-  keySounds: boolean; haptics: boolean; selfTest: boolean; appVersion: string;
+  keySounds: boolean; haptics: boolean; selfTest: boolean; appVersion: string; appBuild?: string;
 };
 type Setting = 'appearance' | 'motion' | 'contrast' | 'channel' | 'keySounds' | 'haptics' | 'selfTest';
 const choices = {
@@ -27,6 +27,7 @@ function snapshot(value: unknown): value is Snapshot {
     typeof state.motion === 'string' && (choices.motion as readonly string[]).includes(state.motion) &&
     typeof state.channel === 'string' && (choices.channel as readonly string[]).includes(state.channel) &&
     typeof state.appVersion === 'string' && state.appVersion.length <= 64 &&
+    (state.appBuild === undefined || typeof state.appBuild === 'string' && /^\d+(?:\.\d+){0,2}$/.test(state.appBuild) && state.appBuild.length <= 32) &&
     ['reduceMotion', 'contrast', 'canUpdate', 'keySounds', 'haptics', 'selfTest'].every(key => typeof state[key] === 'boolean');
 }
 
@@ -40,6 +41,12 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   const close = () => post(JSON.stringify({ action: 'close' }));
   const render = (state: Snapshot | null) => {
     const words = tePanelWords[state?.locale ?? 'en'];
+    const build = state?.appBuild ? words.build.replace('{n}', state.appBuild) : '';
+    const version = words.version.replace('{build}', build)
+      .replace('{channel}', state?.channel === 'beta' ? words.betaChannel : words.stableChannel)
+      .replace('{version}', () => state?.appVersion ?? '');
+    const destinations = { website: 'modelplan.ai', source: 'github.com/modelplan/modelplan',
+      privacy: words.privacyNote, license: words.licenseNote };
     const row = (key: Setting, labels: readonly string[]) => `<div class="te-panel-row">
       <span id="te-setting-${key}">${words[key]}</span><div class="te-panel-rocker" role="group" aria-labelledby="te-setting-${key}">
       ${choices[key].map((value, index) => `<button type="button" data-setting="${key}" data-choice="${value}"
@@ -61,8 +68,9 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
         <div class="te-panel-row"><span>${words.subscriptions}</span><button type="button" class="te-key" data-action="subscriptions">${words.manage}</button></div>
         <div class="te-panel-row"><span>${teTourWords[state.locale].steps[0][0]}</span><button type="button" class="te-key" data-action="replayTour">${teTourWords[state.locale].replay}</button></div></div>` :
         `<div class="te-panel-about"><i class="te-panel-mark" aria-hidden="true"></i>
-          <strong>ModelPlan</strong><p>${html(state.appVersion)} · ${words[state.channel]}</p><p>${words.info}</p>
-          <nav>${links.map(key => `<button type="button" class="te-key" data-link="${key}">${words[key]}</button>`).join('')}</nav></div>`);
+          <strong>ModelPlan</strong><p>${html(version)}</p><p>${words.info}</p>
+          <nav>${links.map(key => `<div><button type="button" class="te-key" data-link="${key}"
+            aria-describedby="te-about-${key}">${words[key]}</button><span id="te-about-${key}">${destinations[key]}</span></div>`).join('')}</nav></div>`);
     if (focused?.setting && focused.choice) {
       root.querySelector<HTMLButtonElement>(`[data-setting="${CSS.escape(focused.setting)}"][data-choice="${CSS.escape(focused.choice)}"]`)?.focus();
     }
