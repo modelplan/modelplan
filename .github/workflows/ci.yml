@@ -97,11 +97,31 @@ jobs:
     needs: queue-reuse
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # The merge gate already requires this CLI job on the PR and on the combined tree
+      # (or verified tree-equal reuse). Keep the offline route tests in that required job.
+      - name: Reader route contracts
+        env:
+          ROUTE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$ROUTE_BASE" =~ ^[0-9a-f]{40}$ && ! "$ROUTE_BASE" =~ ^0+$ ]]; then
+            node scripts/merge-gates/route-contracts.mjs --base "$ROUTE_BASE"
+          else
+            node scripts/merge-gates/route-contracts.mjs cli/internal/quota/routes.registry.json
+          fi
       - name: CLI tests
         working-directory: cli
         run: go vet ./... && go test ./...

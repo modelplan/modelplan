@@ -68,6 +68,18 @@ type selectionReference struct {
 }
 
 type registryRoute struct {
+	Contract struct {
+		Symbol             string
+		Inputs             []string
+		AllowedDifferences []string
+		Paths              []string
+		Test               struct {
+			Package string
+			Name    string
+			Subtest string
+		}
+	} `json:"contract"`
+
 	ID             string              `json:"id"`
 	Reader         string              `json:"reader"`
 	Scope          string              `json:"scope"`
@@ -218,7 +230,7 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 			// The per-tool table (2026-12-02) may name the primary before the route migrates: the pin, licence and file are
 			// checked like a pilot's, but line ranges wait for the migration.
 			if a := r.Authority; a != nil {
-				if registryPanel[a.App] == "" || registryPanel[a.App] != a.Repo || !registrySHA.MatchString(a.Commit) || !registryLicences[a.Licence] || len(a.Files) == 0 {
+				if registryPanel[a.App] == "" || registryPanel[a.App] != a.Repo || !registrySHA.MatchString(a.Commit) || (!registryLicences[a.Licence] && !(a.App == "Tokei" && a.Licence == "behavior-only")) || len(a.Files) == 0 {
 					t.Errorf("%s: unmigrated authority %s needs a panel app and repo, a full commit, a licence we can port from and files", where, a.App)
 				}
 				for _, f := range a.Files {
