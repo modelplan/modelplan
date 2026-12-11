@@ -92,7 +92,10 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	}
 	key := definition.Tool
 	s.mu.Lock()
-	s.resetPacing(stamp)
+	if !s.resetPacing(stamp) {
+		s.mu.Unlock()
+		return wire.MemberRefreshResult{}, stamp, ProtocolError{wire.CodeConsentChanged}
+	}
 	started := false
 	defer func() {
 		s.mu.Unlock()

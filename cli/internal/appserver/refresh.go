@@ -253,7 +253,10 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 			default:
 				key := refreshSource(scope)
 				s.mu.Lock()
-				s.resetPacing(stamp)
+				if !s.resetPacing(stamp) {
+					s.mu.Unlock()
+					return nil, stamp, ProtocolError{wire.CodeConsentChanged}
+				}
 				at := plan.Deadline(!automatic)
 				if unifiedReader(key) {
 					until, _ := s.pacingDeadlineForPlan(key, !automatic, plan)
@@ -500,13 +503,18 @@ func earlierRefresh(a, b refreshJob, now time.Time) bool {
 
 // resetPacing and pacingDeadline are called under s.mu. Persistent budget
 // checks at plan and dispatch always apply in addition to this process's pace.
-func (s *RefreshScheduler) resetPacing(stamp Stamp) {
-	if s.paceStamp != stamp {
-		s.paceStamp = stamp
-		clear(s.autoNext)
-		clear(s.autoReason)
-		clear(s.autoLast)
+func (s *RefreshScheduler) resetPacing(stamp Stamp) bool {
+	if s.paceStamp == stamp {
+		return true
 	}
+	if !consent.CurrentFence(fenceOf(stamp)) {
+		return false
+	}
+	s.paceStamp = stamp
+	clear(s.autoNext)
+	clear(s.autoReason)
+	clear(s.autoLast)
+	return true
 }
 
 func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time, wire.MemberRefreshReason) {
@@ -564,8 +572,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			// replacement, admitted after a credential wait expired. Its
 			// pending guard belongs to it, not to the completing job.
 			if _, replaced := s.scheduled[job.key]; !replaced {
-				if !attempted && !held && currentFence {
-					s.resetPacing(job.stamp)
+				if !attempted && !held && currentFence && s.paceStamp == job.stamp {
 					s.autoNext[job.key] = now.Add(10 * time.Minute)
 					s.autoReason[job.key] = wire.MemberRefreshBudget
 				}
@@ -661,8 +668,10 @@ func (s *RefreshScheduler) run(job refreshJob) {
 				until = s.now().Add(readerBusyRetry)
 			}
 			s.mu.Lock()
-			s.autoNext[job.key] = until
-			delete(s.autoReason, job.key)
+			if s.paceStamp == job.stamp {
+				s.autoNext[job.key] = until
+				delete(s.autoReason, job.key)
+			}
 			s.mu.Unlock()
 			held = true
 			return
@@ -747,10 +756,11 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	}
 	if stampOfFence(consent.Capture().Fence()) == job.stamp {
 		s.mu.Lock()
-		s.resetPacing(job.stamp)
-		s.autoNext[job.key] = started.Add(wait)
-		s.autoReason[job.key] = pacing
-		s.autoLast[job.key] = started
+		if s.paceStamp == job.stamp {
+			s.autoNext[job.key] = started.Add(wait)
+			s.autoReason[job.key] = pacing
+			s.autoLast[job.key] = started
+		}
 		s.mu.Unlock()
 	}
 }

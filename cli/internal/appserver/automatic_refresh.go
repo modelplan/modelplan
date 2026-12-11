@@ -35,7 +35,10 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 	stamp := stampOfFence(admission.Fence())
 	if stamp != *previous {
 		s.mu.Lock()
-		s.resetPacing(stamp)
+		if !s.resetPacing(stamp) {
+			s.mu.Unlock()
+			return next
+		}
 		for key, job := range s.scheduled {
 			if job.stamp != stamp {
 				delete(s.scheduled, key)
