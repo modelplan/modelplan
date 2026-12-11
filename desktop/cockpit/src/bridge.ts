@@ -13,7 +13,7 @@ import {validDetection,type DetectedTool} from './first-run-detection.js';
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export interface Context { readonly sessionId:string; readonly storeEpoch:string; readonly generation:string; readonly viewRevision:string }
 export interface BridgeSource { readonly origin:string; readonly isMainFrame:boolean }
-export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean }
+export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean; readonly teContrast?:boolean; readonly teKeySounds?:boolean; readonly teSelfTest?:boolean; readonly teMotionOff?:boolean }
 export type LiveAppearance = Appearance;
 /** D604: deep graphite (default) or the original side-frame grey. */
 export type Skin = 'graphite'|'grey';
@@ -29,8 +29,6 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** D696 (TE): the launch self-test, once per app launch; presentation only, no receipt. */
-  {readonly type:'selfTest'} |
   {readonly type:'display'; readonly data:WireCockpitData} |
   {readonly type:'visibility'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean} |
   {readonly type:'tick'; readonly nowUnixMs:string; readonly reason:'deadline'|'show'|'wake'|'unlock'|'clockChange'} |
@@ -67,8 +65,6 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
-  /** D696 (TE): play the launch self-test (every segment 88, lamps and dot matrix lit for 300 ms). */
-  selfTest?():void;
   render(data:WireCockpitData,now:number):void;
   clear():void;
   nextDeadline():number|null;
@@ -126,12 +122,14 @@ export function dataFingerprint(data:unknown):string {
   for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,0x01000193)>>>0;}
   return text.length.toString(36)+':'+hash.toString(36);
 }
+const teAppearanceKeys=['teContrast','teKeySounds','teSelfTest','teMotionOff'] as const;
 function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:unknown)=>void):HostMessage|null {
   if(typeof raw!=='string'||raw.length>MAX_MESSAGE_BYTES||new TextEncoder().encode(raw).length>MAX_MESSAGE_BYTES) return no('msg.size');
   let m:unknown; try {m=parseMessage(raw);} catch {return no('msg.parse');}
   if(!record(m)||m.version!==2||!uuid(m.pageId)||!uuid(m.requestId)||!uint(m.sequence)||!uuid(m.sessionId)||!identity(m.storeEpoch)||['unavailable','legacy'].includes(m.storeEpoch)||!uint(m.generation)||!uint(m.viewRevision)) return no('msg.header');
   const keys=(extra:string[]=[],optional:string[]=[])=>exact(m,[...header,'type',...extra,...optional.filter(key=>Object.hasOwn(m,key))]);
-  const validAppearance=(v:unknown):boolean=>exact(v,['theme','locale','reduceMotion','reduceTransparency','showProjectNames'])&&typeof v.showProjectNames==='boolean'&&['day','night'].includes(v.theme as string)&&['en','zh-CN'].includes(v.locale as string)&&typeof v.reduceMotion==='boolean'&&typeof v.reduceTransparency==='boolean';
+  const validTEAppearance=(v:Record<string,unknown>)=>teAppearanceKeys.every(key=>v[key]===undefined||typeof v[key]==='boolean');
+  const validAppearance=(v:unknown):boolean=>record(v)&&exact(v,['theme','locale','reduceMotion','reduceTransparency','showProjectNames',...teAppearanceKeys.filter(key=>Object.hasOwn(v,key))])&&validTEAppearance(v)&&typeof v.showProjectNames==='boolean'&&['day','night'].includes(v.theme as string)&&['en','zh-CN'].includes(v.locale as string)&&typeof v.reduceMotion==='boolean'&&typeof v.reduceTransparency==='boolean';
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
@@ -147,11 +145,10 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     typeof v.forcedClosed==='boolean' && v.tier==='tall' && validScope(v.scope);
   switch(m.type) {
     case 'load': if(!validSkin(m.skin)||!keys(['appearance','shell'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','ackedCautions','pinnedModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||!validAppearance(m.appearance)||!validShell(m.shell)||(m.ackedCautions!==undefined&&!validAcked(m.ackedCautions))||(m.pinnedModels!==undefined&&!validAcked(m.pinnedModels))) return no('load.keys'); break;
-    case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
+    case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers',...teAppearanceKeys])||!validTEAppearance(m)||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
-    case 'selfTest': if(!keys()) return no('selfTest.keys'); break;
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
     case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
@@ -279,7 +276,7 @@ export class CockpitBridge {
     switch(m.type) {
       case 'appearance':
         // Recovery contract: a view exception is refused, never an unload; the page keeps what it shows.
-        try {this.view.updateAppearance({theme:m.theme,locale:m.locale,reduceMotion:m.reduceMotion,reduceTransparency:m.reduceTransparency,showProjectNames:m.showProjectNames},this.clock(),threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.skin?.(m.skin==='grey'?'grey':'graphite');} catch {return this.no('appearance.view');}
+        try {this.view.updateAppearance({theme:m.theme,locale:m.locale,reduceMotion:m.reduceMotion,reduceTransparency:m.reduceTransparency,showProjectNames:m.showProjectNames,...Object.fromEntries(teAppearanceKeys.flatMap(key=>m[key]===undefined?[]:[[key,m[key]]]))},this.clock(),threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.skin?.(m.skin==='grey'?'grey':'graphite');} catch {return this.no('appearance.view');}
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {
@@ -292,10 +289,6 @@ export class CockpitBridge {
         this.sequence=BigInt(m.sequence);return true;
       case 'fieldClosed':
         try {this.view.fieldClosed?.();} catch {return this.no('fieldClosed.view');}
-        this.sequence=BigInt(m.sequence);return true;
-      case 'selfTest':
-        // Presentation only: a page that cannot play it keeps its readings and is never unloaded for it.
-        try {this.view.selfTest?.();} catch {return this.no('selfTest.view');}
         this.sequence=BigInt(m.sequence);return true;
       case 'select':
         // A selection is presentation only: a view that cannot apply it is refused, never an unload.
@@ -375,11 +368,6 @@ export class CockpitBridge {
     // Not active (for example occluded): keep the latest report and send it when the page is next active.
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
-  }
-  /** D696 (TE): a knob detent or a key press; the host answers with the haptic / key sound its settings allow. */
-  feel(kind:'detent'|'press'):boolean {
-    if(!this.isActive()||(kind!=='detent'&&kind!=='press')) return false;
-    this.emit('action',this.requestId(),{action:'feel',key:kind});return true;
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();

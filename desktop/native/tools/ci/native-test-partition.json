@@ -113,7 +113,6 @@
         "SubscriptionCatalogueOwnershipTests",
         "T2MaterialSeamTests",
         "TEEntryRouterTests",
-        "TEFeedbackTests",
         "U8ConsentJourneyTests",
         "WP15WidgetCardStateTests"
       ],

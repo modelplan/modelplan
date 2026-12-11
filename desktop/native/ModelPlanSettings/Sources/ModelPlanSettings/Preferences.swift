@@ -17,7 +17,7 @@ public enum SettingsSize: String, Codable, CaseIterable, Sendable {
         switch self { case .small: return table.small; case .medium: return table.medium; case .large: return table.large }
     }
 }
-public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on }
+public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on, off }
 public enum PercentageMode: String, Codable, CaseIterable, Sendable { case remaining, used }
 public enum PercentagePin: String, Codable, CaseIterable, Sendable { case auto, fiveHour = "5h", week }
 public enum HoverMagnification: String, Codable, CaseIterable, Sendable { case none, subtle, strong }
@@ -90,6 +90,16 @@ public struct ShortcutChord: Codable, Equatable, Sendable {
     }
 }
 
+public struct TESurfacePreferences: Codable, Equatable, Sendable {
+    public init() {}
+
+    public var appearance: SettingsTheme = .system
+    public var contrast = false
+    public var keySounds = false
+    public var haptics = true
+    public var selfTest = true
+}
+
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
 /// The file is separate from Core's CommunityPreferences (locale/favourites); neither store overwrites the other.
 public struct SettingsPreferences: Codable, Sendable {
@@ -110,6 +120,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public var showAllModels = false
     /// D604: the cockpit colourway; a missing key in a saved file means graphite.
     public var skin: SettingsSkin = .graphite
+    public var te = TESurfacePreferences()
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved
     /// file without this key, shows the widget expanded. A saved value, either way, is kept as it is.
@@ -144,12 +155,6 @@ public struct SettingsPreferences: Codable, Sendable {
     public var cockpitSize: SettingsCockpitSize = .automatic
     public var beatMilliseconds = 250
     public var showProjectNames = true
-    /// D696 (TE, spec 1.6 按键声音): the key and knob-detent sound ("嗒"). Off by default.
-    public var keySound = false
-    /// D696 (TE, spec 1.6 触感): the system haptic on each knob detent, on a Mac that has one. On by default.
-    public var haptics = true
-    /// D696 (TE, spec 1.6 启动自检): the self-test at app launch (every segment 88, lamps and dot matrix lit for 300 ms).
-    public var launchSelfTest = true
     public var notifications = NotificationPreferences()
     /// Reuse the dock's single ordering/visibility contract, including missing-ID reconnect behavior.
     public var subscriptions = DockSubscriptionPreferences()
@@ -158,10 +163,9 @@ public struct SettingsPreferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin
+        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin, te
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
-        case keySound, haptics, launchSelfTest
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
     }
     /// Missing v1 choices adopt defaults; malformed preferences fail closed. Progress recovery is flow-owned.
@@ -176,7 +180,7 @@ public struct SettingsPreferences: Codable, Sendable {
         percentageMode = try value(.percentageMode, percentageMode); showPercentages = try value(.showPercentages, showPercentages)
         redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
-        skin = try value(.skin, skin)
+        skin = try value(.skin, skin); te = try value(.te, te)
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)
@@ -190,7 +194,6 @@ public struct SettingsPreferences: Codable, Sendable {
         language = try value(.language, SettingsLanguage.storedWithoutKey(followsSystem: followsSystemLanguage))
         opening = try value(.opening, opening); cockpitSize = try value(.cockpitSize, cockpitSize); beatMilliseconds = try value(.beatMilliseconds, beatMilliseconds)
         showProjectNames = try value(.showProjectNames, showProjectNames); notifications = try value(.notifications, notifications)
-        keySound = try value(.keySound, keySound); haptics = try value(.haptics, haptics); launchSelfTest = try value(.launchSelfTest, launchSelfTest)
         subscriptions = try value(.subscriptions, subscriptions); subscriptionSettings = try value(.subscriptionSettings, subscriptionSettings)
         onboarding = try value(.onboarding, onboarding)
         dockEdge = try value(.dockEdge, dockEdge); readerConsent = try value(.readerConsent, readerConsent)

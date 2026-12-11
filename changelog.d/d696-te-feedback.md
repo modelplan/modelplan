@@ -1,1 +1,1 @@
-Answer the TE page's knob detents with the system haptic and, when the key sound is on, a tick; key presses get the key sound only (off by default). Play the TE launch self-test once per surface, only right after the app starts, and keep the TE perf numbers in the WP-17 report.
+Keep the TE perf numbers in the WP-17 report: Glance and Deck open/close, widget redraw (4 ms budget) and TE Deck idle CPU, listed as not measured until their writers land.

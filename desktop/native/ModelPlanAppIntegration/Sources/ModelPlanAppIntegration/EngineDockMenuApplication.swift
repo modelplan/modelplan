@@ -46,25 +46,6 @@ struct StatusNoticePresentation {
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
-    /// D696 (TE): the system haptic and the optional key sound for the page's knob detents and key presses.
-    private(set) lazy var teFeedback = TEFeedback(enabled: { [weak self] in
-        guard let self else { return false }
-        return self.usesTEMenuBar && !self.terminating
-    }, policy: { [weak self] in
-        let preferences = self?.settings.editor.snapshot?.preferences ?? SettingsPreferences()
-        return TEFeedbackPolicy(haptics: preferences.haptics, keySound: preferences.keySound)
-    })
-    /// D696 (TE): the launch self-test gate, started with the app.
-    private var teSelfTest = TELaunchSelfTest(launchedAtMs: DispatchTime.now().uptimeNanoseconds / 1_000_000)
-    /// D696 (TE): whether this surface's first presentation plays the launch self-test (the widget asks with .widget).
-    func teSelfTestDue(_ surface: TELaunchSelfTest.Surface) -> Bool {
-        guard usesTEMenuBar, !terminating else { return false }
-        let preferences = settings.editor.snapshot?.preferences
-        return teSelfTest.shouldPlay(surface, atMs: DispatchTime.now().uptimeNanoseconds / 1_000_000,
-                                     enabled: preferences?.launchSelfTest ?? false,
-                                     reduceMotion: composition.latestSettings?.effective.reduceMotion ?? true,
-                                     onboarded: preferences?.onboarding.completed == true)
-    }
     /// The Glance surface (TE phase 3, part 2). Until one is attached the mark's left click is consumed and Open Glance
     /// is disabled.
     var teGlance: TEGlanceSurface? {
@@ -607,8 +588,8 @@ struct StatusNoticePresentation {
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
     public func presentSettingsRow(_ key: String) async {
-        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
-        scopeConsentEntry.view.revealConnectTarget(key)
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
+                                   teSubscriptionsAllowed: key != "supported" && key != "detected", subscriptionFocus: key)
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
@@ -2280,7 +2261,7 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
+    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
     @objc private func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {

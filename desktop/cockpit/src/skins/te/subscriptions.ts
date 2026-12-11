@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT
+import { teSubscriptionWords } from '../../strings/te.js';
+import { brand } from './brand.js';
+import { escapeHTML as html } from './tape.js';
+
+type Locale = keyof typeof teSubscriptionWords;
+const routes = ['local', 'key'] as const;
+const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'revoke', 'remove'] as const;
+const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found'] as const;
+type Route = typeof routes[number];
+type Action = typeof actions[number];
+type Tool = {
+  id: string; name: string; plan: string; last: string; location: string; attached: boolean;
+  status: typeof states[number]; routes: Route[]; actions: Action[];
+  activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
+};
+export type TESubscriptionSnapshot = {
+  subscriptionTools?: Tool[];
+  subscriptionFocus?: string;
+  subscriptionPending?: { id: string; action: 'remove' | 'revoke' };
+};
+
+export function validSubscriptions(value: Record<string, unknown>) {
+  const bounded = (value: unknown, size: number) => typeof value === 'string' && value.length <= size;
+  const oneOf = (value: unknown, allowed: readonly string[]) => typeof value === 'string' && allowed.includes(value);
+  const tools = value.subscriptionTools;
+  if (tools !== undefined) {
+    if (!Array.isArray(tools) || tools.length > 32 || !tools.every(tool => tool && typeof tool === 'object' &&
+      bounded(tool.id, 64) && /^[a-z][a-z0-9-]{0,63}$/.test(tool.id) && bounded(tool.name, 128) && bounded(tool.plan, 128) &&
+      bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
+      (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
+      (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
+      (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
+      Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
+      Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions)))) return false;
+    if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
+  }
+  if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 64)) return false;
+  const pending = value.subscriptionPending;
+  return pending === undefined || !!pending && typeof pending === 'object' &&
+    'id' in pending && bounded(pending.id, 64) && 'action' in pending && oneOf(pending.action, ['revoke', 'remove']);
+}
+
+export function subscriptionPanel(post: (message: string) => void) {
+  let adding = false, selecting = '', route: Route = 'local', expanded = '', seenFocus = '';
+  let tools: Tool[] = [], pending: TESubscriptionSnapshot['subscriptionPending'];
+  const button = (name: string, action: string, id = '', style = 'te-sub-primary') =>
+    `<button type="button" class="${style}" data-sub-action="${action}" data-sub-id="${html(id)}">${html(name)}</button>`;
+  const send = (key: string, value: string) => post(JSON.stringify({ action: 'manage', key, value }));
+
+  function render(state: TESubscriptionSnapshot, locale: Locale) {
+    const words = teSubscriptionWords[locale];
+    tools = state.subscriptionTools ?? [];
+    pending = state.subscriptionPending;
+    if (state.subscriptionFocus && state.subscriptionFocus !== seenFocus) {
+      expanded = state.subscriptionFocus;
+      seenFocus = expanded;
+    }
+    const tool = tools.find(entry => entry.id === selecting);
+    const attached = tools.filter(entry => entry.attached);
+    const available = tools.filter(entry => entry.routes.length);
+    const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
+    const routeDetails = (tool: Tool, mode: Route | undefined) =>
+      mode === 'key' ? words.secure : tool.location || words.signIn;
+    const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
+    const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
+    const failure = (tool: Tool) => {
+      if (tool.reason === 'file_unreadable') return words.fileUnreadable;
+      if (['network', 'rpc_error', 'http_5xx', 'timeout'].includes(tool.reason ?? '')) return words.network;
+      if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
+      return tool.reasonLabel || words.failed;
+    };
+    const actionFor = (tool: Tool) => {
+      if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
+      if (tool.status === 'failed') return tool.actions.find(action => action === 'retry' || action === 'permissions' || action === 'update');
+      return tool.actions.find(action => action === 'allow' || action === 'key');
+    };
+    const empty = (message: string, tip = '') => `<div class="te-sub-empty"><b>${message}</b><small>${tip}</small></div>`;
+    const choice = tool && adding ? heading(words.connect.replace('{name}', () => tool.name), words.chooseRoute) + `
+      <div class="te-sub-route">${tool.routes.map(mode => `<button type="button" class="${mode === route ? 'te-sub-primary' : 'te-sub-outline'}"
+        data-sub-action="route" data-sub-id="${mode}" aria-pressed="${mode === route}">${words[mode]}</button>`).join('')}</div>
+      <div class="te-sub-disclosure"><dl>${definition(words.reads, routeDetails(tool, route))}
+      ${definition(words.never, words.limits)}</dl>
+      ${route === 'key' && tool.actions.includes('key') ? button(words.enterKey + ' ⏎', 'submit', tool.id) :
+        route === 'local' && tool.actions.includes('allow') ? button(words.allowRead + ' ⏎', 'submit', tool.id) : ''}</div>` : '';
+    const add = heading(words.addTitle, words.pickOne) + `<div class="te-sub-grid">${available.map(tool =>
+      `<button type="button" data-sub-action="pick" data-sub-id="${html(tool.id)}" ${tool.attached ? 'disabled' : ''}>
+        ${brand(tool.id, tool.name)}<b>${html(tool.name)}</b>
+        <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ')}</small></button>`).join('')}</div>`;
+    const list = heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), words.details) +
+      (attached.length ? attached.map(tool => {
+        const primary = actionFor(tool);
+        const selected = expanded === tool.id || pending?.id === tool.id;
+        const signIn = tool.status === 'signed-out';
+        const status = tool.status === 'failed' ? failure(tool) : tool.status !== 'reading' ? words[tool.status] :
+          [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
+        const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' ? '·' : '?'}</i>`;
+        const currentRoute = tool.activeRoute ?? tool.routes[0];
+        const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
+          ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
+          ${definition(words.last, tool.last || words.dash)}</dl>
+          ${tool.actions.filter(action => action === 'revoke' || action === 'remove').map(action =>
+            pending?.id === tool.id && pending.action === action ? button(words[action === 'revoke' ? 'confirmRevoke' : 'confirmRemove'], 'confirm', tool.id, 'te-sub-outline') :
+              button(words[action], action, tool.id, 'te-sub-outline')).join('')}</div>` : '';
+        return `<div class="te-sub-manage-row" data-expanded="${selected}">
+          <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
+            aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
+            ${brand(tool.id, tool.name)}<b>${html(tool.name)}</b>
+            <small>${html([tool.plan, currentRoute ? routeName(currentRoute) : words.noRoute].filter(Boolean).join(' · '))}</small>
+          </button>
+          <span class="te-sub-status" data-state="${tool.status}">${plate}${html(status)}</span>
+          <div class="te-sub-row-action">${primary ? button(signIn ? words.retryLogin : words[primary],
+            primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id) : ''}
+            ${signIn ? `<small>${words.relogin}</small>` : ''}</div></div>${disclosure}`;
+      }).join('') : empty(words.empty, words.emptyHint));
+    return {
+      add: button(adding ? words.back : words.add, adding ? 'back' : 'add', '', 'te-key'),
+      body: `<div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>
+        <p class="te-sub-panel-note">${words.footer}</p>`,
+    };
+  }
+
+  return {
+    render,
+    click(button: HTMLButtonElement) {
+      const action = button.dataset.subAction ?? '', id = button.dataset.subId ?? '';
+      const tool = tools.find(entry => entry.id === id);
+      switch (action) {
+      case 'add': adding = true; selecting = ''; return;
+      case 'back': if (selecting) selecting = ''; else adding = false; return;
+      case 'pick':
+        if (tool && tool.routes.length) { adding = true; selecting = tool.id; route = tool.routes.includes('local') ? 'local' : 'key'; }
+        return;
+      case 'expand': if (tool) expanded = expanded === id ? '' : id; return;
+      case 'route':
+        if (tools.find(entry => entry.id === selecting)?.routes.includes(id as Route)) route = id as Route;
+        return;
+      case 'submit':
+        if (tool && selecting === id && tool.actions.includes(route === 'local' ? 'allow' : 'key')) {
+          send(id, route === 'local' ? 'allow' : 'key'); selecting = ''; adding = false; expanded = id;
+        }
+        return;
+      case 'confirm': if (pending?.id === id) send(id, 'confirm'); return;
+      default: if (tool?.actions.includes(action as Action)) send(id, action);
+      }
+    },
+  };
+}

@@ -28,17 +28,6 @@ final class PreferencesTests: XCTestCase {
             XCTAssertThrowsError(try JSONDecoder().decode(SettingsPreferences.self, from: Data(bad.utf8)), bad)
         }
     }
-    /// D696 (TE, spec 1.6): the key sound starts off, the haptic and the launch self-test on; saved choices are kept and
-    /// a file without the keys reads the defaults.
-    func testD696TEFeedbackPreferencesDefaultsAndRoundTrip() throws {
-        let missing = try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
-        XCTAssertFalse(missing.keySound); XCTAssertTrue(missing.haptics); XCTAssertTrue(missing.launchSelfTest)
-        var chosen = SettingsPreferences()
-        chosen.keySound = true; chosen.haptics = false; chosen.launchSelfTest = false
-        let restored = try JSONDecoder().decode(SettingsPreferences.self, from: JSONEncoder().encode(chosen))
-        XCTAssertTrue(restored.keySound); XCTAssertFalse(restored.haptics); XCTAssertFalse(restored.launchSelfTest)
-        XCTAssertThrowsError(try JSONDecoder().decode(SettingsPreferences.self, from: Data(#"{"keySound":"on"}"#.utf8)))
-    }
     /// D114 (owner 2026-11-10, supersedes D56): a fresh install starts expanded; a saved choice either
     /// way is kept, including a saved "on" written while D56 made auto-collapse the default.
     func testD114AutoCollapseDefaultsOffAndSavedChoicesAreKept() async throws {

@@ -107,23 +107,25 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  const publication = data.details?.publication?.models ?? data.details?.publishedModels ?? [];
+  const publication = [...data.details?.publishedModels ?? [], ...data.details?.publication?.models ?? []];
   const byID = new Map(publication.map(model => [model.id, model]));
   const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number; position: number }>();
-  const interval = range === 'today' ? 86_400_000 : range === '7d' ? 604_800_000 : 2_592_000_000;
   const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  const since = range === 'today' ? today.getTime() : now - interval;
+  const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
+  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
   for (const session of [...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
     const position = session.subscriptionRef ? positions.get(session.subscriptionRef) : undefined;
     if (position === undefined || ('modelApprox' in session && session.modelApprox) || !byID.has(session.model)) continue;
     const { lastObservedAt, model, effort } = session;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
-    const tokens = ('observedTotalTokens' in session ? session.observedTotalTokens :
-      'totalTokens' in session ? session.totalTokens : undefined) ?? 0;
-    const previous = sessions.get(session.sessionRef);
-    if (!previous || previous.at <= at) sessions.set(session.sessionRef, { model, effort, at, tokens: tokens || previous?.tokens || 0, position });
+    const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
+    const id = position + ':' + session.sessionRef;
+    const previous = sessions.get(id);
+    if (!previous || previous.at <= at) {
+      const same = previous?.model === model ? previous : undefined;
+      sessions.set(id, { model, effort: effort ?? same?.effort ?? null, at, tokens: tokens ?? same?.tokens ?? 0, position });
+    }
   }
   const usages = new Map<string, { current: string | null; at: number; tokens: number; position: number }>();
   for (const session of sessions.values()) {

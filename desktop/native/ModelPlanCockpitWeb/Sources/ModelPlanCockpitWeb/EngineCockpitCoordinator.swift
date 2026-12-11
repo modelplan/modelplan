@@ -47,8 +47,6 @@ import ModelPlanWire
   func selectModel(_ id:String?)
   /// Owner 11-19 (#1062): the enlarged field closed.
   func fieldClosed()
-  /// D696 (TE): the launch self-test.
-  func playSelfTest()
   /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
   func setAttached(_ attached: Bool)
   /// D635: Center and Move to <display> (the display's frame; nil = where it is) from the Window menu and the menu bar menu.
@@ -107,7 +105,6 @@ public extension CockpitPageSurface {
   func updateRange(_ value: CockpitRange) {}
   func selectModel(_ id:String?) {}
   func fieldClosed() {}
-  func playSelfTest() {}
   func setAttached(_ attached: Bool) {}
   func centerCockpit(onDisplay displayFrame: CGRect?) {}
   func bringCockpitBack() {}
@@ -199,8 +196,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   /// D466: announcements the open cockpit drew for the first time; the app records them (`recordNewsLook`).
   public var onNewsLook: (([CockpitNewsLookEvent]) -> Void)?
-  /// D696 (TE): a knob detent or a key press on the page; the host plays the haptic / key sound its settings allow.
-  public var onFeel: ((CockpitFeel) -> Void)?
   private func reportPluginsRunning(_ ids: [String]) {
     guard ids != pluginsRunning else { return }
     pluginsRunning = ids; onPluginsRunning?(ids)
@@ -698,9 +693,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
-    if case .feel(let kind) = intent { onFeel?(kind); return }
-    // #1685's knob detent and `feel detent` are one moment: both get the haptic / tick the settings allow, rate-limited.
-    if case .deckDetent = intent, let onFeel { onFeel(.detent); return }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
     if case .cautionAck(let ids)=intent {
       guard CockpitCautionIdentities.valid(ids) else { return }
@@ -735,8 +727,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func selectModel(_ id: String?) { page?.selectModel(id) }
   /// Owner 11-19 (#1062): the enlarged field closed; the page guards its porthole against the close's bounce.
   public func fieldClosed() { page?.fieldClosed() }
-  /// D696 (TE): the launch self-test on the presented page.
-  public func playSelfTest() { if presented { page?.playSelfTest() } }
   /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
   public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
   public func centerCockpit(onDisplay displayFrame: CGRect?) { guard presented else { return }; page?.centerCockpit(onDisplay: displayFrame) }
