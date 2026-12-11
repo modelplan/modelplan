@@ -91,13 +91,13 @@ test('TE-03: failed quota keeps the current comparison and its read-only preview
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const comparison = page.locator('[data-role=comparison-value]');
   await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible({ timeout: 2000 });
-  await expect(comparison).toHaveText(['+0%', '1.00×', '1.00×']);
+  await expect(comparison).toHaveText(['±0%', '1.00×', '1.00×']);
   const before = await page.evaluate(() => window.sent.length);
   await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
   await expect(comparison).toHaveText(['−25%', '0.50×', '2.00×']);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
-  await expect(comparison).toHaveText(['+0%', '1.00×', '1.00×']);
+  await expect(comparison).toHaveText(['±0%', '1.00×', '1.00×']);
   expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), before)).toEqual([]);
   await page.getByRole('button', { name: 'Quota', exact: true }).click();
   await expect(retry).toBeVisible();
