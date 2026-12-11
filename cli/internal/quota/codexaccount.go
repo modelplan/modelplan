@@ -88,6 +88,8 @@ type accountSnap struct {
 	Error         string                `json:"error,omitempty"`
 	Plan          string                `json:"plan,omitempty"`
 	Windows       []Window              `json:"windows,omitempty"`
+	// ScopedWindows means these windows were reconciled only within one grant.
+	ScopedWindows bool `json:"scopedWindows,omitempty"`
 	// LoginChangedAt fences unbound session-log windows as well as the snapshot.
 	LoginGeneration      string     `json:"loginGeneration,omitempty"`
 	LoginChangedAt       *time.Time `json:"loginChangedAt,omitempty"`
@@ -167,21 +169,41 @@ func codexStampAllowed(state consent.State, stamp *consent.CaptureStamp) bool {
 // snapshot when it is a saved-sign-in reading, or the retained saved-sign-in reading inside a later
 // failed one. Runtime readings stay. The caller holds the reader lock.
 func forgetCodexSavedLoginReading(cache string) error {
-	s := loadAccount(cache)
+	s := readAccountSnapshot(cache)
 	if s == nil {
 		return nil
 	}
-	own := codexSavedLoginSnap
-	switch {
-	case own(s):
+	if codexSavedLoginSnap(s) {
 		if err := os.Remove(accountPath(cache)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-	case own(s.Good):
+		return nil
+	}
+	changed := discardAmbiguousCodexWindows(s)
+	if codexSavedLoginSnap(s.Good) {
 		s.Good = nil
+		changed = true
+	} else {
+		changed = discardAmbiguousCodexWindows(s.Good) || changed
+	}
+	if changed {
 		return save(cache, s)
 	}
 	return nil
+}
+
+// Older snapshots stamped all retained windows with the destination route.
+// Only the windows observed in the snapshot's own read prove that route.
+// Keep pre-saved-login snapshots with no route, which could not mix scopes.
+func discardAmbiguousCodexWindows(s *accountSnap) bool {
+	if s == nil || s.ScopedWindows || s.Route == "" {
+		return false
+	}
+	before := len(s.Windows)
+	s.Windows = slices.DeleteFunc(s.Windows, func(w Window) bool {
+		return w.ObservedAt.IsZero() || !w.ObservedAt.Equal(s.ObservedAt)
+	})
+	return len(s.Windows) != before
 }
 
 // codexSavedLoginSnap: the reading came by the saved sign-in, under its scope.
@@ -348,9 +370,13 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 	if freshWindows {
 		attempt.AwaitingLoginWindows = false
 	}
+	// A successful or incomplete response can carry an earlier window only
+	// under the grant that already produced it.
+	scopeChanged := good != nil && codexSavedLoginSnap(good) != codexSavedLoginSnap(attempt)
+	attempt.ScopedWindows = true
 	reading := decideDisplay(prior, displayAttempt{
 		ok: attempt.Status == "ok", code: attempt.ErrorCode, observedAt: attempt.ObservedAt, windows: attempt.Windows,
-	}, now, displayBoundary{accountChanged: switched || !oldAllowed})
+	}, now, displayBoundary{accountChanged: switched || scopeChanged || !oldAllowed})
 	if attempt.Status == "ok" && len(attempt.Windows) > 0 {
 		if len(reading.windows) == 0 {
 			// A shaped answer can describe cycles that have already ended.
@@ -545,6 +571,15 @@ func loadCurrentAccount(cache string, state consent.State) *accountSnap {
 func accountPath(cache string) string { return filepath.Join(cache, "observed", "codex-account.json") }
 
 func loadAccount(cache string) *accountSnap {
+	s := readAccountSnapshot(cache)
+	if s != nil {
+		discardAmbiguousCodexWindows(s)
+		discardAmbiguousCodexWindows(s.Good)
+	}
+	return s
+}
+
+func readAccountSnapshot(cache string) *accountSnap {
 	if cache == "" {
 		return nil
 	}
@@ -1598,6 +1633,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 			break
 		}
 		w.Origin, w.savedLogin = "runtime", codexSavedLoginSnap(s)
+		w.scopedCodexRuntime = !w.savedLogin
 		found := false
 		for i := range a.Windows {
 			x := &a.Windows[i]

@@ -681,6 +681,7 @@ func loadOwn(s *store.Store, st store.State, displayed bool) (*digest.Digest, er
 		return nil, err
 	}
 	d.PublicationID, d.PublishedAt = m.PublicationID, m.PublishedAt
+	d.CheckedAt = st.CheckedAt
 	return d, nil
 }
 
