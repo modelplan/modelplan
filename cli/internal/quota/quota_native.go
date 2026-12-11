@@ -504,6 +504,17 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			due = err == nil && !now.Before(auto)
 		}
+		runtimeBudget := x.Provider == "kiro" || x.Provider == "copilot" || x.Provider == "antigravity"
+		if runtimeBudget && (due || IsManualRefresh(ctx)) && !retry {
+			at, manual, err := runtimeRefreshDeadlines(p, x.Provider, previous[x.Provider])
+			if err != nil {
+				return err
+			}
+			if IsManualRefresh(ctx) {
+				at = manual
+			}
+			due = n.budgetDue(p.Cache, now) && !now.Before(at)
+		}
 		if !due {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
@@ -527,7 +538,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		attemptCtx := roundCtx
 		var reserveErr error
-		if x.Provider == "zai" {
+		if x.Provider == "zai" || runtimeBudget {
 			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
 		} else {
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
@@ -728,7 +739,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		var finishErr error
-		if x.Provider == "zai" {
+		if x.Provider == "zai" || runtimeBudget {
 			finishErr = finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
 		} else {
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
