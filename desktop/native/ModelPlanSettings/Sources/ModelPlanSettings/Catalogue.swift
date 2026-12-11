@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 public struct SettingsText: Equatable, Sendable {
     public let english: String, chinese: String
@@ -54,15 +55,20 @@ public struct SettingsSubscription: Sendable {
     /// The engine's tool id for this subscription's row (`codex`, `zai`, `opencodego`, ...). `vendor` is the
     /// row's vendor key (`openai`, `glm`, `opencode`, ...) and is not a tool id (macrev2-803-2).
     public let tool: String
+    public let readRoute: RowsRoute?
+    public let observedAt: Date?
+    public let payAsYouGo: Bool
     public var persistenceDisabledReason: SettingsText? {
         isUnstable ? .init("Unverified account — changes can't be saved yet", "未验证账号，暂不能保存设置") : nil
     }
     public init(id: String, name: SettingsText, plan: String = "", vendor: String = "",
                 modelNames: [String] = [], toolNames: [String] = [], source: SubscriptionSourceState = .unavailable,
-                isUnstable: Bool = false, causeCode: String? = nil, tool: String = "") {
+                isUnstable: Bool = false, causeCode: String? = nil, tool: String = "",
+                readRoute: RowsRoute? = nil, observedAt: Date? = nil, payAsYouGo: Bool = false) {
         self.id = id; self.name = name; self.plan = plan; self.vendor = vendor
         self.modelNames = modelNames; self.toolNames = toolNames; self.source = source; self.isUnstable = isUnstable
         self.causeCode = causeCode
+        self.readRoute = readRoute; self.observedAt = observedAt; self.payAsYouGo = payAsYouGo
         self.tool = tool.isEmpty ? SubscriptionRowModel.toolID(vendor: vendor) : tool
     }
 }
@@ -413,7 +419,7 @@ public enum SettingsCatalogue {
         case .theme: return choices(p.theme)
         case .size: return choices(p.size)
         case .motion: return choices(p.motion)
-        case .transparency: return choices(p.transparency)
+        case .transparency: return .choice(p.transparency.rawValue, options: ["system", "on"])
         case .percentageMode: return choices(p.percentageMode)
         case .showPercentages: return .toggle(p.showPercentages)
         case .percentagePin: return perSub(options: PercentagePin.allCases.map(\.rawValue)) { (p.subscriptionSettings[$0.id]?.percentagePin ?? .auto).rawValue }

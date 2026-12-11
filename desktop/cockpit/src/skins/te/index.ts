@@ -10,6 +10,7 @@ import { createCautionMemory } from '../../caution-ack.js';
 import { cautionItems, readWindows } from '../../caution.js';
 import type { RedBelow } from '../../threshold.js';
 import { dotMatrix, effortMark } from './dot.js';
+import { createTEKeyClick } from './key-click.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, teModelWords, tePageNames, teRangeNames, teReminderWords, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
@@ -20,26 +21,17 @@ import { modelMap } from './models.js';
 import { reminderRows } from './reminders.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
-const brandMarks: Readonly<Record<string, string>> = {
-  codex: 'openai-white.svg', openai: 'openai-white.svg', claude: 'claude.svg',
-  zai: 'zai-white.svg', zcode: 'zai-white.svg', glm: 'zai-white.svg', kimi: 'kimi-white.svg',
-  deepseek: 'deepseek.svg', antigravity: 'antigravity.png', gemini: 'gemini.svg', cursor: 'cursor.svg',
-  copilot: 'copilot.svg', opencode: 'opencode.svg', minimax: 'minimax.svg', qwen: 'qwen.svg',
-};
+import { brand, brandMarks } from './brand.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
   'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', 'M5.5 2.5h3v9h-3z'];
 const icon = (index: number) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
   <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/></svg>`;
-const brand = (id: string, name: string) => {
-  const file = Object.hasOwn(brandMarks, id) ? brandMarks[id] : undefined;
-  return file ? `<img class="te-vendor" alt="" src="assets/brands/${file}">` :
-    `<span class="te-vendor" aria-hidden="true">${html(name.slice(0, 2))}</span>`;
-};
-
 function paint(root: HTMLElement, actions: CockpitActions) {
   const abort = new AbortController();
+  const keyClick = createTEKeyClick();
+  let selfTestDone = false;
   let appearance: Appearance;
   let showUsed = false;
   let redBelow: RedBelow = 15, yellowBelow: number | undefined;
@@ -305,9 +297,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       label.classList.toggle('recommended', detents[index][0] === effortMark(key?.model.recommended));
     });
     root.dataset.finish = appearance.theme === 'day' ? 'silver' : 'black';
-    root.dataset.contrast = String(matchMedia('(prefers-contrast: more)').matches);
+    root.dataset.contrast = String(!!appearance.teContrast || matchMedia('(prefers-contrast: more)').matches);
     document.documentElement.lang = appearance.locale;
-    root.dataset.reduceMotion = String(appearance.reduceMotion || reduced.matches);
+    root.dataset.reduceMotion = String(appearance.reduceMotion || (!appearance.teMotionOff && reduced.matches));
     get('te-close').innerHTML = icon(4) + text('close');
     get('te-all').textContent = text('all');
     get('te-all').setAttribute('aria-pressed', String(!selected));
@@ -376,9 +368,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const map = modelsPage ? modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale) : undefined;
     const modelView = map ? { top: map.html, lower: key ? compare(key, true) : '', labels: '' } : undefined;
     const pageView = usage ?? where ?? modelView;
-    const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (map?.wireframe ?
-      teModelWords[appearance.locale].view3D : selected ? local(selected.row.name) : text('all')) :
-      focusedTool ? tePageNames[appearance.locale][screenPage] + ' · ' + focusedTool.name :
+    const pagePrefix = tePageNames[appearance.locale][screenPage] + ' · ';
+    const heading = pageView ? pagePrefix + (map?.wireframe ? teModelWords[appearance.locale].view3D :
+      usage?.scopeLabel ?? (selected ? local(selected.row.name) : text('all'))) :
+      focusedTool ? pagePrefix + focusedTool.name :
       selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
@@ -416,9 +409,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     top.dataset.where = String(!!where);
     top.dataset.models = String(modelsPage);
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
-    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${map ?
-      `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>` : maxPage && !selected ?
-      `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
+    const bank = maxPage && !selected ? `${page + 1}/${maxPage + 1}` : '';
+    const pageMarker = bank ? `<small data-role="page-index">${bank}</small>` : '';
+    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${usage ?
+      `<span class="te-usage-header-meta"><small data-role="te-usage-header-range">${usage.rangeLabel}</small>${pageMarker}</span>` :
+      map ? `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>` : pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
     if (top.dataset.html !== topHTML) {
@@ -503,7 +498,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const current = levels.findIndex(effort => effort.effort === (preview ?? key.current));
     if (current < 0) return;
     const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
-    if (next && next !== (preview ?? key.current) && !appearance.reduceMotion && !reduced.matches) actions.action('deckDetent');
+    if (next && next !== (preview ?? key.current) && !appearance.reduceMotion && (appearance.teMotionOff || !reduced.matches)) actions.action('deckDetent');
     preview = next && next !== key.current ? next : null;
     alerts = false; more = false;
     refresh();
@@ -541,7 +536,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       alerts = !alerts; preview = null; more = false;
     }
     else if (action === 'dial') preview = null;
-    else if (action === 'subscriptions') actions.action('openSettingsSubscriptions');
+    else if (action === 'subscriptions') {
+      const tool = consentTool()?.id ?? selected?.row.id;
+      if (tool && detected.some(item => item.id === tool && item.detected)) actions.action('openSettingsRow', tool);
+      else actions.action('openSettingsSubscriptions');
+    }
     else if (action.startsWith('consent-review:')) {
       const id = action.slice('consent-review:'.length);
       if (!pendingTools().some(tool => tool.id === id)) return;
@@ -762,6 +761,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const keyPress = new WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>();
   function pressKey(button: HTMLButtonElement) {
     if (!button.classList.contains('te-key') || button.disabled) return;
+    keyClick.play(appearance.teKeySounds === true);
     const press = keyPress.get(button);
     press?.timer?.cancel();
     keyPress.set(button, { start: performance.now() });
@@ -805,7 +805,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const changed = active !== value;
       active = value; root.inert = !value; root.dataset.active = String(value);
       if (!changed) return;
-      if (value) moveForm(true);
+      if (value) {
+        moveForm(true);
+        if (appearance?.teSelfTest && !selfTestDone && root.dataset.reduceMotion !== 'true') {
+          selfTestDone = true;
+          root.dataset.selfTest = 'true';
+          after(root, 300, () => { delete root.dataset.selfTest; });
+        }
+      }
       else { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); refresh(); }
     },
     nextDeadline() {
@@ -826,7 +833,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       model = null; detected = []; page = 0; screenPage = 0; wireframe = false; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
       refresh();
     },
-    dispose() { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
+    dispose() { keyClick.dispose(); formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
   return { view, render(value: DeckModel) { model = value; usageDeliveryAt = value.now; refresh(); }, dispose() { abort.abort(); } };
 }

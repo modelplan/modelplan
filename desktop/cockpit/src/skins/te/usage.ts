@@ -2,9 +2,9 @@
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
-import { teRangeNames, teUsageWords } from '../../strings/te.js';
+import { teCopy, teRangeNames, teUsageWords } from '../../strings/te.js';
 import { effortMark } from './dot.js';
-import type { ModelKey, QuotaRow } from './quota.js';
+import { PAGE_SIZE, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teUsageWords;
@@ -63,6 +63,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   deliveredAt: number, range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
   shareBar: (value: number) => string) {
   const words = teUsageWords[locale], now = new Date(instant), slots = usageSlots(now, range, locale);
+  const pagedAll = !selected && rows.length > PAGE_SIZE;
+  const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
+    pagedAll ? words.allCount.replace('{count}', String(rows.length)) : teCopy[locale].all;
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
   const cost = history?.cost?.basis === 'api-list-price' && history.cost.currency === 'USD' ? history.cost : null;
   const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
@@ -188,15 +191,16 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
-  const visibleTools = new Set((selected ? [selected] : visible)
+  const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));
   const peaks = (data?.details?.peaks ?? [])
-    .filter(peak => visibleTools.has(peak.rowId) && peak.status === 'confirmed')
+    .filter(peak => chartTools.has(peak.rowId) && peak.status === 'confirmed')
     .map(peak => [Date.parse(peak.startsAt ?? ''), Date.parse(peak.endsAt ?? '')])
     .filter(([from, to]) => from < to);
   const overlapsPeak = (slot: Slot) => peaks.some(([from, to]) => from < slot.endsAt && to > slot.startsAt);
+  const hasPeak = slots.some(overlapsPeak);
   const chart = slots.map((slot, index) => {
-    const bar = bars[index], height = Math.round(bar.tokens * 66 / maximum);
+    const bar = bars[index], height = Math.round(bar.tokens * (hasPeak ? 52 : 66) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
@@ -205,14 +209,18 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   }).join('');
   const price = currency(total);
   const unit = cost ? words.tokens : words.output;
+  const allTotalPrefix = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) + ' · ' : '';
+  const totalLabel = totals.size ? allTotalPrefix + amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') : unit;
   return {
+    scopeLabel,
+    rangeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
-      <small>${totals.size ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}<span>${rangeLabel}</span></small></div>`,
+      <small>${totals.size ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}</small></div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
-    lower: `<section class="te-usage-chart" data-role="te-usage-chart">
-      <h2>${words[range]}<small>${totals.size ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') : unit}</small></h2>
+    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
+      <h2>${words[range]}<small>${totalLabel}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${slots.some(overlapsPeak) ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
   };
 }

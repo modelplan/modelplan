@@ -41,6 +41,7 @@
   ],
   "nativeGuiClasses": [
     "app-integration:DockWorkingHostInjectionTests",
+    "app-integration:FrozenRocketCockpitTests",
     "app-integration:G390RingTimeDotTests",
     "app-integration:G3CardMarkAndGapTests",
     "app-integration:G3_125RingClosureTests"
@@ -80,6 +81,7 @@
     }
   },
   "nativeGuiReasons": {
+    "app-integration:FrozenRocketCockpitTests": "D709: probes the archived Rocket hull, shutter, faders, alert lamp and plugin columns through the official test bundle.",
     "app-integration:G390RingTimeDotTests": "D709: checks the Rocket quota ring time dot, which the TE widget replaces.",
     "app-integration:G3CardMarkAndGapTests": "D709: checks the Rocket card mark, magnified ring, gap and arrow, which the TE widget card replaces.",
     "app-integration:G3_125RingClosureTests": "D709: checks the Rocket ring closure artwork, which the TE widget replaces.",
