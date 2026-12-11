@@ -578,6 +578,24 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
+for (const [locale, heading] of [
+  ['zh-CN', '能用：Codex、Claude Code、DeepSeek（按量）'],
+  ['en', 'Available: Codex, Claude Code, DeepSeek (PAYG)'],
+]) {
+  test(`TE D712 lists verified pay-as-you-go last with its billing label (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale } });
+    const data = readings();
+    const [codex, claude] = data.projection.rows;
+    const deepseek = structuredClone(codex);
+    Object.assign(deepseek, { id: 'deepseek', vendorKey: 'deepseek', name: { en: 'DeepSeek', zh: 'DeepSeek' } });
+    Object.assign(deepseek.accounts[0], { kind: 'api', route: 'api_key_api', subscriptionRef: null,
+      accountLocator: null, windows: [], credits: { balance: 20, unit: 'money', currency: 'USD' } });
+    data.projection.rows = [deepseek, codex, claude];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+  });
+}
+
 test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();

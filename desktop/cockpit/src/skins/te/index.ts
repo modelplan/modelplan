@@ -311,20 +311,22 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (gapView) return gapView;
     const available = availableRows(now);
     const name = (row: QuotaRow) => local(row.row.name);
+    const words = teEdgeWords[appearance.locale];
+    const labels = available.map(row => name(row) + (row.account?.kind === 'api' ? words.meteredSuffix : ''));
     const affected = (selected ? [selected] : rows).flatMap(row => row.windows.filter(window => planWide(window) && window.runOut)
       .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
     const urgent = affected[0];
     const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + local(selected.account.plan.name) : '') :
       rows.length && rows.every(row => row.failed) ? review("failedAll") :
-      available.length ? text('available') + available.map(name).join(text('listSeparator')) :
-      rows.some(row => row.stale && !row.failed) ? teEdgeWords[appearance.locale].freshness : text('noneAvailable');
+      labels.length ? text('available') + labels.join(text('listSeparator')) :
+      rows.some(row => row.stale && !row.failed) ? words.freshness : text('noneAvailable');
     const previewPlate = tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${review("previewBadge")}${html(new Date(now + tapeOffset).toLocaleString(appearance.locale,
       { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${review("backToNow")}</button></div>` : '';
     const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-    const names = !selected && available.length ? ` data-available-names="${html(JSON.stringify(available.map(name)))}"` : '';
+    const names = !selected && labels.length ? ` data-available-names="${html(JSON.stringify(labels))}"` : '';
     return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
       (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }
