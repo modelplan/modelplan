@@ -406,7 +406,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      pageView && (usage || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
+      pageView && (usage || where || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);

@@ -34,6 +34,46 @@ function usageData() {
   return data;
 }
 
+test('MP1707-1 / B2: failed quota preserves scoped Where and Usage history while Quota offers Retry', async ({ page }) => {
+  const data = usageData();
+  const row = data.projection.rows[0];
+  const subscriptionRef = row.accounts[0].subscriptionRef;
+  const sums = { inputTokens: null, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null,
+    eligibleRequests: 0, observedRequests: 0, generationTps: null, cacheHitRatio: null };
+  data.history.subscriptions = [{ subscriptionRef, sources: [{ source: 'codex',
+    bindingBasis: 'source-wide-current-binding', recent7d: sums, recent30d: sums }] }];
+  data.history.cost = { basis: 'api-list-price', currency: 'USD', pricesAsOf: null,
+    models: { today: [], recent7d: [], recent30d: [] }, daily: [], hourly: [{ at: '2026-11-04T12:00:00Z',
+      source: 'codex', pricedTokens: 1000, unpricedTokens: 0, estimatedUsd: 0.01 }] };
+  row.state = 'failed';
+  Object.assign(row.accounts[0], { valueState: 'retained',
+    lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where', exact: true }).click();
+  const sessions = page.locator('[data-role=te-where-sessions]');
+  const projects = page.locator('[data-role=te-where-projects]');
+  await expect(projects.locator('li strong')).toHaveText('10K');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(sessions).toContainText('Codex work');
+  await expect(sessions).not.toContainText('Claude work');
+  await expect(projects.locator('li')).toHaveCount(1);
+  await expect(projects.locator('li')).toContainText('Shared workshop');
+  await expect(projects.locator('li strong')).toHaveText('1K');
+  await expect(projects).not.toContainText('10K');
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await expect(page.locator('[data-role=te-usage-chart]')).toContainText('1K');
+  await expect(page.locator('[data-role=te-usage-bar]')).toHaveCount(24);
+  await page.getByRole('button', { name: 'Quota', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Retry/ })).toBeVisible();
+});
+
 test('TE Where shows sessions above projects and never gives the selected subscription the combined project total', async ({ page }) => {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
