@@ -250,8 +250,8 @@ actor WP15Engine: EngineClient {
         }
     }
 
-    /// DOCK-3.8-50, -51, -52 (board-3 "快用完，而且有储备"), English and Chinese.
-    func testTightCardHasAgeHeaderRunOutRowTodayHalvesBrightReserveAndTheAlertSentence() async throws {
+    /// D678 card20 leads with the estimate and gives each window its own reset time.
+    func testTECardLeadsWithTheEstimateAndKeepsBothWindowsAndTheAvailabilityBand() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let (app, _) = try await launch([.tight], language: language)
             let en = language == .english
@@ -260,43 +260,37 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.sourceAndAge, en ? "Updated 2 min ago" : "2 分钟前更新", "the header is only the age")
             XCTAssertEqual(content.stateLabel, "")
             let five = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
-            // Master spec decision 1 (D474): line 1 the real reset, line 2 the estimate (red at the red line).
-            XCTAssertEqual(five.value, "9%"); XCTAssertEqual(five.detail, en ? "resets in 2h00" : "2h00 后重置")
-            XCTAssertEqual(five.secondLine, en ? "est. out in 40m" : "预计 40m 后用完"); XCTAssertEqual(five.secondLineTone, RunOutWording.tone, "D514: the one run-out red")
+            let conclusion = en ? "Estimated to run out in 40m" : "预计40 分钟后用完"
+            XCTAssertEqual(content.rows.first?.id, "te.conclusion")
+            XCTAssertEqual(content.rows.first?.value, conclusion)
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "Estimate at the recent pace" : "按近期速度估算")
+            XCTAssertEqual(five.value, "9%"); XCTAssertEqual(five.detail, en ? "in 2h" : "2时后")
+            XCTAssertEqual(five.secondLine, "")
             XCTAssertTrue(five.emphasised, "the tightest row is lit"); XCTAssertEqual(five.tone, .critical)
             let week = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.weekly })
-            XCTAssertEqual(week.value, "42%"); XCTAssertEqual(week.detail, en ? "resets in 2d10h" : "2d10h 后重置"); XCTAssertFalse(week.emphasised)
-            XCTAssertEqual(week.secondLine, "", "D522: a window that lasts to its reset says nothing on line 2"); XCTAssertEqual(week.secondLineTone, .unknown)
-            XCTAssertFalse(content.rows.contains { [$0.value, $0.detail, $0.secondLine].contains { $0.contains("够用到重置") || $0.contains("lasts to reset") } }, "D522 guard: the card never says it lasts")
-            let today = try XCTUnwrap(content.rows.first { $0.id == "today" })
-            XCTAssertEqual(today.label, en ? "Today" : "今天", "C23: 今天 everywhere")
-            XCTAssertEqual(today.value, "6.8M", "no ≈$ until WP-06"); XCTAssertEqual(today.detail, en ? "● 2 running" : "● 2 个运行中")
-            let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
-            XCTAssertTrue(reserve.emphasised, "a usable reset brightens the reserve line under an alert")
+            XCTAssertEqual(week.value, "42%"); XCTAssertEqual(week.detail, en ? "in 2d 10h" : "2天10时后"); XCTAssertFalse(week.emphasised)
+            XCTAssertEqual(week.secondLine, "")
+            XCTAssertNil(content.rows.first { $0.id == "today" })
             let order = content.rows.map(\.id)
-            XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "today")), try XCTUnwrap(order.firstIndex(of: "reserve")), "quota, today, reserve")
-            // D514: the card has no bottom alert sentence; the run-out is said once (line 2 of the quota row, red) and the
-            // clock-time form under 接下来 is the calendar's, never a second relative sentence.
-            XCTAssertFalse(content.rows.contains { $0.kind == .alert }, "D514: the card's bottom alert line is removed")
-            XCTAssertFalse(content.rows.filter { $0.id.hasPrefix("next.") }.contains { $0.tone == RunOutWording.tone || $0.value.contains("用完") || $0.value.contains("run-out") }, "D519: 接下来 does not repeat the run-out")
-            let estimateWords = content.rows.filter { $0.secondLine == five.secondLine || $0.value == five.secondLine || $0.detail == five.secondLine }
-            XCTAssertEqual(estimateWords.count, 1, "the relative run-out estimate appears exactly once on the card")
-            XCTAssertFalse(content.rows.contains { $0.value.contains("预" + "估") || $0.value.contains("est. out " + "in") || $0.secondLine.contains("预" + "估") })
+            XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "reserve")), try XCTUnwrap(order.firstIndex(of: "te.availability")))
+            XCTAssertFalse(content.rows.contains { $0.kind == .alert || $0.id.hasPrefix("next.") })
+            XCTAssertEqual(content.rows.filter { [$0.value, $0.detail, $0.secondLine].contains(conclusion) }.count, 1)
             XCTAssertEqual(content.actionLabel, "")
             XCTAssertNoThrow(try content.validate())
         }
     }
 
-    /// DOCK-3.8-50 / V1-FINAL §12 (board-3 "读数旧了"): values as normal, the age on the right, a quiet cause, no badge, no alert.
+    /// D678 keeps the retained value muted and gives its reading age under the conclusion.
     func testKeptCardsShowTheirNumbersAndAgeWithoutBadgeOrAlert() async throws {
         let (app, _) = try await launch([.keptRecent, .keptOld, .keptReset], language: .chinese)
         let recent = try card(app, .keptRecent)
         XCTAssertEqual(recent.sourceAndAge, "30 分钟前更新"); XCTAssertEqual(recent.stateLabel, "")
         let week = try XCTUnwrap(recent.rows.first { $0.id == "quota:" + WP15Rows.weekly })
-        XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5d5h 后重置")
+        XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5天5时后")
         XCTAssertEqual(week.secondLine, "", "a kept reading makes no claim on line 2")
         XCTAssertFalse(recent.rows.contains { $0.kind == .alert }, "a kept reading never alerts")
-        XCTAssertEqual(recent.rows.first { $0.id == "kept-cause" }?.kind, .footnote)
+        XCTAssertEqual(recent.rows.first?.value, "上次读数")
+        XCTAssertEqual(recent.rows.first { $0.id == "te.basis" }?.value, "30 分钟前更新")
         XCTAssertNil(recent.rows.first { $0.id == "today" }, "no today half: no today row, never -- · -- t/s")
         XCTAssertEqual(recent.actionLabel, "")
         let old = try card(app, .keptOld)
@@ -316,9 +310,9 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(ring.readout, "--"); XCTAssertEqual(ring.status, .unknown)
         let content = try card(app, .unread)
         // Master spec §3.4 (D474): one reading ladder: the rung, then the one step.
-        XCTAssertEqual(content.rows.first { $0.id == "cause" }?.value, "读不到 · 需要登录")
-        XCTAssertEqual(content.rows.first { $0.id == "cause" }?.kind, .event)
-        XCTAssertEqual(content.rows.first { $0.id == "cause-step" }?.value, "打开 Unread")
+        XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, "读不到 · 需要登录")
+        XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.kind, .event)
+        XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, "打开 Unread")
         XCTAssertEqual(content.actionLabel, "重新读取")
         XCTAssertEqual(content.sourceAndAge, "未读取"); XCTAssertEqual(content.stateLabel, "")
         XCTAssertFalse(content.rows.contains { $0.kind == .alert })
@@ -333,15 +327,16 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(count, 1, "重新读取 is one foreground refresh")
     }
 
-    /// DOCK-3.8-53 (board-3 "正在读"): only the row names and empty bars; no number, no "--", no today or reserve.
-    func testLoadingCardIsRowNamesAndPlaceholderBlocksOnly() async throws {
+    /// The loading conclusion and empty bars distinguish a pending read from an exhausted quota.
+    func testLoadingCardShowsItsStateAndWindowPlaceholders() async throws {
         let (app, _) = try await launch([.loading])
         let content = try card(app, .loading)
         XCTAssertEqual(content.sourceAndAge, "Reading…")
         let rows = content.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
         XCTAssertFalse(rows.isEmpty)
         XCTAssertTrue(rows.allSatisfy { $0.value.isEmpty && $0.detail.isEmpty && $0.fillFraction == nil && !$0.label.isEmpty })
-        XCTAssertEqual(content.rows.count, rows.count, "nothing but the window rows")
+        XCTAssertEqual(content.rows.first?.value, "Reading…")
+        XCTAssertEqual(content.rows.count, rows.count + 1, "the loading state and the window placeholders")
         XCTAssertEqual(content.actionLabel, "")
     }
 
@@ -358,7 +353,8 @@ actor WP15Engine: EngineClient {
     /// macrevb-1051-2: under an alert, a positive but expired reserve is labelled expired and is not the lit action.
     func testExpiredReserveIsNotBrightenedUnderAnAlert() async throws {
         let (app, _) = try await launch([.tight, .tightExpiredReserve])
-        XCTAssertEqual(try card(app, .tight).rows.first { $0.id == "reserve" }?.emphasised, true, "a usable reset is lit")
+        let available = try XCTUnwrap(try card(app, .tight).rows.first { $0.id == "reserve" })
+        XCTAssertFalse(available.detail.contains("expired"))
         let content = try card(app, .tightExpiredReserve)
         XCTAssertFalse(content.rows.contains { $0.kind == .alert }, "D514: the bottom alert line is gone")
         let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })

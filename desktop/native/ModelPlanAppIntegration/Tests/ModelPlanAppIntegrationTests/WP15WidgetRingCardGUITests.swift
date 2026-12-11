@@ -24,7 +24,7 @@ import ModelPlanWire
 
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .chinese,
                         size: SettingsSize = .medium, appearance: NSAppearance? = nil,
-                        overage: Bool = false) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
+                        overage: Bool = false, at date: Date? = nil) async throws -> (EngineDockMenuApplication, DockInstrumentView) {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-gui-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -32,8 +32,8 @@ import ModelPlanWire
             p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = size; p.showPercentages = true; p.language = language
             for _ in 0..<16 { p.onboarding.next() }
         }
-        let snapshot = try WP15Rows.snapshot(members, base: base, overage: overage)
-        let wall = base
+        let wall = date ?? base
+        let snapshot = try WP15Rows.snapshot(members, base: wall, overage: overage)
         let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"),
             dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
@@ -204,6 +204,31 @@ import ModelPlanWire
                 try await captureTEHover(finish: finish, dark: dark, size: size)
                 try await captureTEHover(finish: finish, dark: dark, size: size, overage: true)
             }
+            try await captureTETape(finish: finish, dark: dark, at: tape)
+        }
+    }
+
+    private func captureTETape(finish: String, dark: Bool, at tape: Date) async throws {
+        let now = tape.addingTimeInterval(-4.3 * 3600)
+        let (app, view) = try await launch([.tight, .keptOld],
+            appearance: NSAppearance(named: dark ? .darkAqua : .aqua), at: now)
+        let host = app.composition.dock
+        let live = view.presentedReadingsForChecks
+        let before = try widgetImage(view)
+        host.setTETapePreview(now.addingTimeInterval(3600))
+        let moving = try widgetImage(view)
+        host.setTETapePreview(tape)
+        XCTAssertEqual(view.teTapeTimeForChecks, tape)
+        XCTAssertEqual(view.presentedReadingsForChecks[WP15Rows.Member.tight.ref]?.remainingPercent, 42)
+        let preview = try widgetImage(view)
+        host.setTETapePreview(nil)
+        XCTAssertNil(view.teTapeTimeForChecks)
+        XCTAssertEqual(view.presentedReadingsForChecks, live)
+        let returned = try widgetImage(view)
+        // Match the Deck's four-second return, verified independently with a real WebKit key event.
+        for frame in 0..<150 {
+            let image = frame < 6 ? before : frame < 15 ? moving : frame < 135 ? preview : returned
+            try write(image, "d710/tape-\(finish)/\(String(format: "%04d", frame)).png")
         }
     }
 
@@ -288,6 +313,11 @@ import ModelPlanWire
             }
             let frameImage = try XCTUnwrap(context.makeImage())
             if panel != nil && !opened {
+                if overage {
+                    let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+                    let paid = try XCTUnwrap(fields.first { $0.stringValue == "超额按量 · 1时后恢复" })
+                    XCTAssertLessThanOrEqual(paid.intrinsicContentSize.width, paid.frame.width)
+                }
                 try write(frameImage, "d710/\(finish)-\(widget.width)-\(overage ? "overage-hover" : "hover").png")
                 opened = true
                 if overage || size != .medium { break }
@@ -316,32 +346,27 @@ import ModelPlanWire
         try write(widgetImage(view), "after-widget-tile-states-M.png")
     }
 
-    /// DOCK-3.8-50…53: hovering a ring presents the v1 final card; the unreadable card carries "重新读取".
-    func testHoverPresentsTheV1FinalCardForTightKeptAndUnreadable() async throws {
+    /// D678: the native hover card presents a forecast, a retained reading or the reader action.
+    func testHoverPresentsTheTECardForTightKeptAndUnreadable() async throws {
         let (app, _) = try await launch([.tight, .keptOld, .unread])
         let host = app.composition.dock
-        var style = StaticDockPreviewHost.prototypeCardStyle; style.showsActions = false
         for (member, file) in [(WP15Rows.Member.tight, "after-card-tight-zh.png"), (.keptOld, "after-card-kept-3h-zh.png"), (.unread, "after-card-unread-zh.png")] {
             try presentSyntheticHostCard(host, id: member.ref)
-            let content = try XCTUnwrap(host.cardContent(for: member.ref, at: base))
-            let view = DockCardView(frame: .zero)
-            try view.apply(content, style: style)
-            let texts = view.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
+            let texts = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
             switch member {
             case .tight:
-                XCTAssertTrue(texts.contains("2 分钟前更新")); XCTAssertTrue(texts.contains("预计 40m 后用完"))
-                XCTAssertFalse(texts.contains { $0.contains("Tight 5小时 9%") }, "D514: no bottom alert sentence is painted")
+                XCTAssertTrue(texts.contains("预计40 分钟后用完"))
+                XCTAssertTrue(texts.contains("按近期速度估算"))
+                XCTAssertTrue(texts.contains("2时后"))
             case .keptOld:
                 XCTAssertTrue(texts.contains("3 小时前更新")); XCTAssertTrue(texts.contains("63%"))
             default:
-                // Master spec §3.4 (D474): one reading ladder, the rung then the one step (as WP15WidgetCardStateTests).
                 XCTAssertTrue(texts.contains("读不到 · 需要登录"), "\(texts)"); XCTAssertTrue(texts.contains("打开 Unread"), "\(texts)")
-                let buttons = view.subviews.compactMap { $0 as? NSButton }.map(\.title)
+                let buttons = host.card.subviews.compactMap { $0 as? NSButton }.map(\.title)
                 XCTAssertEqual(buttons, ["重新读取"])
             }
             XCTAssertFalse(texts.contains { $0.contains("-- · -- t/s") })
-            try write(card: view, file)
-            view.dispose()
+            try write(card: host.card, file)
         }
     }
 

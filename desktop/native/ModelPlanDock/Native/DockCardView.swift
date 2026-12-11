@@ -657,6 +657,7 @@ import CryptoKit
         }
         y += 4
         let readingRows = value.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
+        let basis = value.rows.first { $0.id == "te.basis" }?.value
         for row in readingRows {
             let group = DockCardRowView(frame: CGRect(x: left, y: y, width: right - left, height: 16))
             rowViews["row." + row.id] = group
@@ -675,10 +676,21 @@ import CryptoKit
             bar.frame = CGRect(x: 66, y: 6, width: 40, height: 4)
             bar.setAccessibilityElement(false)
             group.addSubview(bar)
-            _ = field(row.id + ".detail", row.detail, x: 112, y: 0, width: right - left - 112,
-                      colour: ink, align: .right, parent: group)
+            // The full paid-overage line is already visible directly under the conclusion.
+            let detail = basis == row.detail && row.value == "0%"
+                ? String(row.detail.components(separatedBy: " · ").last ?? row.detail) : row.detail
+            let unit = field(row.id + ".detail", detail, x: 112, y: 0, width: right - left - 112,
+                             colour: ink, align: .right, parent: group)
+            let width = unit.frame.width
+            if unit.intrinsicContentSize.width > width {
+                setWraps(unit, true)
+                unit.preferredMaxLayoutWidth = width
+                unit.frame.size.height = ceil(unit.cell?.cellSize(forBounds:
+                    CGRect(x: 0, y: 0, width: width, height: 500)).height ?? unit.frame.height)
+            }
+            group.frame.size.height = max(16, unit.frame.height)
             for child in group.subviews { child.setAccessibilityElement(false) }
-            y += 16
+            y += group.frame.height
         }
         for row in value.rows where row.kind == .reserve {
             let text = [row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · ")

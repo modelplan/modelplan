@@ -2755,7 +2755,10 @@ struct DockHelpInteraction: Equatable {
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         content.sourceAndAgeDimmed = !loading && row.cardAgeOverAnHour(at: now, selectedWindowID: selected)
-        guard loading else { return content }
+        return loading ? Self.withCardWindowPlaceholders(content) : content
+    }
+
+    private static func withCardWindowPlaceholders(_ content: DockCardContent) -> DockCardContent {
         // DOCK-3.8-53 loading: the window names with dark placeholder blocks (empty bars), no numbers and no "--".
         let placeholders = content.rows.map { r -> DockCardRow in
             guard r.kind == .quota || r.kind == .extraQuota else { return r }
@@ -2785,8 +2788,11 @@ struct DockHelpInteraction: Equatable {
         }
         let reading = try DockInstrumentProjection.evaluate(shown, now: at)
         let window = shown.windows.first { $0.id == reading.selectedWindowID }
+        let paidWindow = shown.windows.first {
+            $0.isGeneral && DockInstrumentProjection.isAtOverageLimit($0, in: shown, now: at)
+        }
         let overage = !stale && !loading && !failed && ((reading.remainingPercent ?? 0) > 0 || reading.atOverageLimit)
-            && shown.windows.contains { $0.isGeneral && DockInstrumentProjection.isAtOverageLimit($0, in: shown, now: at) }
+            && paidWindow != nil
         let reset = reading.selectedResetAt
         let runOut = window.flatMap(\.runOutAt).flatMap { date in
             date > at && (reset.map { date < $0 } ?? false) ? date : nil
@@ -2804,7 +2810,7 @@ struct DockHelpInteraction: Equatable {
             reason = row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID)
         } else if overage {
             conclusion = english ? "Available: \(shown.name) (PAYG)" : "现在能用：\(shown.name)（按量）"
-            reason = TEWidgetOverage.detail(until: reset, now: at, chinese: !english)
+            reason = TEWidgetOverage.detail(until: paidWindow?.resetsAt, now: at, chinese: !english)
         } else if reading.remainingPercent == 0 {
             conclusion = english ? "Used up" : "额度用完"
             reason = TEWidgetTime.after(until: reset, now: at, chinese: !english) ?? ""
@@ -2845,18 +2851,21 @@ struct DockHelpInteraction: Equatable {
         }
         let readAgain = WidgetCardText.readAgain.value(preferences.language)
         let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel
-        return try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
+        let leading = [
+            DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
+        ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
+        let content = try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
             revision: application?.snapshot.revision ?? 0, plan: row.plan,
             sourceAndAge: loading ? WidgetCardText.reading.value(preferences.language)
                 : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID),
             windowDetails: details,
-            leadingRows: [.init(id: "te.conclusion", kind: .event, label: "", value: conclusion),
-                          .init(id: "te.basis", kind: .footnote, label: "", value: reason)],
+            leadingRows: leading,
             additionalRows: footer, links: currentCardSourceLinks(for: shown.id, at: now),
             enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
             dismissLabel: EngineRowsText.contextClose.value(preferences.language),
             actionLabel: !failed && action == readAgain ? "" : action,
             redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed, at: at)
+        return loading ? Self.withCardWindowPlaceholders(content) : content
     }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.

@@ -219,7 +219,7 @@ final class V2BridgeContractTests: XCTestCase {
         }
     }
 
-    func testD678TapePreviewCarriesOnlyTheTimeAndRequiresAnActivePage() throws {
+    func testD678TapePreviewRequiresAnActivePageAndResetsOnDeactivation() throws {
         let value = try state()
         let load = try value.load(.init(theme: .night, locale: .en, profile: .full),
                                   shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
@@ -241,6 +241,8 @@ final class V2BridgeContractTests: XCTestCase {
         XCTAssertEqual(try value.accept(encode(action), source: source), .action(.deckTape(Date(timeIntervalSince1970: 1_793_804_400))))
         action["sequence"] = "3"
         action["requestId"] = UUID().uuidString
+        _ = try value.setVisibility(.init(visible: true, occluded: false, key: false))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
         action["key"] = "now"
         XCTAssertEqual(try value.accept(encode(action), source: source), .action(.deckTape(nil)))
     }

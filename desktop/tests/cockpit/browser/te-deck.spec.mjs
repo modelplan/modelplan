@@ -264,6 +264,11 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await tape.press('ArrowRight');
   await expect.poll(widgetTimes, { timeout: 6000 }).toEqual([preview, 'now', preview, 'now']);
   await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
+  await tape.press('ArrowRight');
+  await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now', preview]);
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now', preview, 'now']);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.locator('[data-role=tape-lane]')).toHaveText('Pending Test');
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');

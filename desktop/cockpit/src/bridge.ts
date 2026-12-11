@@ -370,7 +370,8 @@ export class CockpitBridge {
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
-    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember','deckConsent','deckDetent','deckTape','openReaderPermissions'].includes(action)) return false;
+    const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
+    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember','deckConsent','deckDetent','deckTape','openReaderPermissions'].includes(action)) return false;
     if (action === 'deckTape') {
       if (!this.hasDisplay || !tool || !(tool === 'now' || /^[0-9]{13}$/.test(tool))) return false;
       this.emit('action', this.requestId(), { action, key: tool });
