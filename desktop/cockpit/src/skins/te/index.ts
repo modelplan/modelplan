@@ -14,7 +14,7 @@ import { createTEKeyClick } from './key-click.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, teEdgeWords, teModelWords, tePageNames, teRangeNames, teReminderWords, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
-import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
+import { canUseQuotaReading, limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 import { usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
 import { modelMap } from './models.js';
@@ -186,7 +186,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const strength = (row: QuotaRow) => Math.min(...usable(row).map(window => window.full ? 100 : window.remaining!));
     return rows.filter(row => {
       const windows = usable(row);
-      return !row.stale && !row.consent && (metered(row) || windows.length > 0 &&
+      return canUseQuotaReading(row, now) && (metered(row) || windows.length > 0 &&
         windows.every(window => window.full || (projectedRemaining(window, now + tapeOffset, now) ?? 0) > 0));
     }).sort((a, b) => Number(metered(a)) - Number(metered(b)) || horizon(b) - horizon(a) || strength(b) - strength(a));
   }
@@ -198,7 +198,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     return teEarlyRunOut(appearance.locale, name, label, when, next, metered);
   }
 
-  function gapDetails(now: number) {
+  function gapDetails(now: number, visible: QuotaRow[], selected: QuotaRow | undefined) {
     const row = rows.find(row => row.id === gap?.row);
     const window = row?.windows.find(window => window.wire.id === gap?.window);
     if (!row || !window) return '';
@@ -211,17 +211,28 @@ function paint(root: HTMLElement, actions: CockpitActions) {
         .every(candidate => candidate.remaining !== null &&
           (candidate.full || candidate.runOut !== null && candidate.runOut >= window.reset)));
     const detail = alternatives.map(other => local(other.row.name)).join(text('listSeparator'));
-    const estimated = window.remaining !== 0;
+    if (window.remaining === 0 && model) {
+      const captionParts = { name: local(row.row.name), window: local(window.wire.label), reset: shortTime(window.reset) };
+      const caption = words.exhausted.replace(/\{(name|window|reset)\}/g,
+        (_, part: keyof typeof captionParts) => captionParts[part]);
+      const cover = detail ? words.covered + ' · ' + detail : words.noCover;
+      return `<section data-role="te-quota-gap">
+        <h2 class="te-gap-caption"><span title="${html(caption)}">${html(caption)}</span>
+          <small>${words.gap} ${since((window.reset - now) / 60_000)}</small></h2>
+        <p class="te-tape-note te-muted">${html(cover)}</p>
+        ${tapeHTML(model.data, visible, selected, now, range, appearance.locale, local, { row, window })}
+      </section>`;
+    }
     return `<section data-role="te-quota-gap">
       <h2>${html(local(row.row.name) + ' · ' + local(window.wire.label))}<small>${words.gap} ${since((window.reset - start) / 60_000)}</small></h2>
-      <p>${html(detail ? words.covered + ' · ' + detail : words.noCover)}${estimated ? ' · ' + words.estimate : ''}</p>
+      <p>${html(detail ? words.covered + ' · ' + detail : words.noCover)} · ${words.estimate}</p>
       <div class="te-gap-track">
-        ${estimated ? `<i class="te-gap-run" data-tape-right="${100 - percent}%"></i>
-          <i class="te-gap-dot" data-tape-left="${percent}%" title="${words.expected} · ${html(shortTime(start))}"></i>` : ''}
+        <i class="te-gap-run" data-tape-right="${100 - percent}%"></i>
+        <i class="te-gap-dot" data-tape-left="${percent}%" title="${words.expected} · ${html(shortTime(start))}"></i>
         <i class="te-gap-band" data-tape-left="${percent}%" title="${words.gap}"></i>
         <i class="te-gap-reset" data-role="te-gap-reset" title="${review('tapeRecovery')} · ${html(shortTime(window.reset))}"></i>
       </div>
-      <p class="te-muted">${estimated ? words.expected + ' ' + shortTime(start) : words.exhausted} · ${review('tapeRecovery')} ${shortTime(window.reset)}</p>
+      <p class="te-muted">${words.expected} ${shortTime(start)} · ${review('tapeRecovery')} ${shortTime(window.reset)}</p>
     </section>`;
   }
 
@@ -294,9 +305,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (preview && key && !holdingDial) return compare(key);
     if (selected?.consent || waiting || scope.startsWith('consent:')) return consentPanel();
     if (selected?.failed) return unread(selected);
-    if (!rows.length) return `<h2>${text('noReadings')}</h2><p class="te-muted">${teEdgeWords[appearance.locale].empty}</p>
+    if (!rows.length) return `<h2>${teEdgeWords[appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[appearance.locale].empty}</p>
       <button type="button" data-primary data-act="subscriptions">${review('subscriptions')}</button>`;
-    const gapView = gap && !tapeOffset ? gapDetails(now) : '';
+    const gapView = gap && !tapeOffset ? gapDetails(now, visible, selected) : '';
     if (gapView) return gapView;
     const available = availableRows(now);
     const name = (row: QuotaRow) => local(row.row.name);
@@ -313,8 +324,27 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-    return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
+    const names = !selected && available.length ? ` data-available-names="${html(JSON.stringify(available.map(name)))}"` : '';
+    return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
       (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
+  }
+
+  function fitQuotaConclusion() {
+    const heading = lower.querySelector<HTMLElement>('.te-quota-conclusion');
+    if (!heading) return;
+    const preview = lower.querySelector<HTMLElement>('.te-tape-preview');
+    heading.style.marginInlineEnd = preview ? `${preview.offsetWidth + 5}px` : '';
+    if (!heading.dataset.availableNames) return;
+    const names: string[] = JSON.parse(heading.dataset.availableNames);
+    const words = teEdgeWords[appearance.locale];
+    heading.textContent = heading.title;
+    for (let shown = names.length - 1; shown > 0 && heading.scrollWidth > heading.clientWidth; shown--) {
+      const suffix = words.availableMore.replace('{total}', String(names.length)).replace('{remaining}', String(names.length - shown));
+      heading.textContent = text('available') + names.slice(0, shown).join(text('listSeparator')) + suffix;
+    }
+    if (heading.scrollWidth > heading.clientWidth) {
+      heading.textContent = text('available') + words.availableCount.replace('{total}', String(names.length));
+    }
   }
 
   function refresh() {
@@ -462,7 +492,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
       `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
-      ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
+      ${detectedHTML || rowsHTML || (rows.length ? `<p>${text('noReadings')}</p>` : '')}`;
     if (top.dataset.html !== topHTML) {
       const focusedGap = document.activeElement instanceof HTMLButtonElement && top.contains(document.activeElement)
         ? document.activeElement.dataset : undefined;
@@ -477,6 +507,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (lower.dataset.html !== lowerHTML) {
       const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
       lower.innerHTML = lowerHTML;
+      fitQuotaConclusion();
+      if (document.fonts.status === 'loading') void document.fonts.ready.then(fitQuotaConclusion);
       for (const marker of lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
         marker.style.left = marker.dataset.tapeLeft!;
         if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;

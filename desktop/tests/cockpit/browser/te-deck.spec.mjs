@@ -313,7 +313,7 @@ test('D703: stale values keep their place; unread values explain remediation', a
   claude.state = 'failed';
   expect(await receive('display', { data })).toBe(true);
   await expect(page.getByRole('row').filter({ hasText: 'Codex' })).toContainText('25m ago');
-  await expect(page.getByRole('heading', { name: /Available: .*Codex/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /Available: .*Codex/ })).toBeVisible();
   await page.getByRole('button', { name: /Claude Code/ }).click();
   await expect(page.getByRole('heading', { name: 'No permission to read' })).toBeVisible();
   await expect(page.getByText(/Full Disk Access/)).toBeVisible();
@@ -510,9 +510,10 @@ test('TE D712 a retained reading remains available through one hour and never af
 });
 
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {
-  const { receive } = await open(page);
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
   const data = readings();
-  const [codex] = data.projection.rows;
+  const [codex, , , gemini] = data.projection.rows;
+  Object.assign(gemini.accounts[0].windows[0], { full: false, remainingPercent: 22 });
   codex.accounts[0].windows[0].remainingPercent = 0;
   codex.accounts[0].windows[0].resetsAt = '2026-11-04T15:00:00Z';
   expect(await receive('display', { data })).toBe(true);
@@ -524,7 +525,9 @@ test('TE an exhausted window opens its gap without switching the subscription', 
   const gap = page.locator('[data-role=te-quota-gap]');
   await expect(gap).toContainText('Gap');
   await expect(gap).toContainText('Codex');
-  await expect(gap.locator('h2')).toContainText('Codex · 5 hours used up · resets at 15:00');
+  const resetTime = await page.evaluate(() => new Date('2026-11-04T15:00:00Z')
+    .toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }));
+  await expect(gap.locator('h2')).toContainText(`Codex · 5 hours used up · resets at ${resetTime}`);
   await expect(gap.locator('h2 small')).toHaveText('Gap 3h');
   await expect(gap).toContainText('No subscription can cover the entire gap');
   const lanes = gap.locator('[data-role=tape-lane]');

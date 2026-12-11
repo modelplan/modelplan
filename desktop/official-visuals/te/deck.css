@@ -128,6 +128,9 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-lower { position:relative; height:120px; padding-top:5px }
 .te-deck .te-lower h2 { display:flex; align-items:center; gap:5px; font:700 14px/1.15 'DM Sans',system-ui,sans-serif; margin:2px 0 4px }
 .te-deck .te-lower h2 small { margin-left:auto; color:var(--te-muted); font-size:11px; font-weight:500 }
+.te-deck .te-lower .te-quota-conclusion { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-gap-caption > span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-gap-caption > small { flex:none; white-space:nowrap }
 .te-deck .te-lower p { margin:4px 0 }
 .te-deck .te-top[data-usage=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-usage=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
@@ -174,6 +177,8 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-tape-track .te-tape-available { height:6px; background:var(--te-ink) }
 .te-deck .te-tape-track .te-tape-unavailable { height:6px; border:1px dashed var(--te-rule) }
 .te-deck .te-tape-track .te-tape-peak { height:6px; background:repeating-linear-gradient(135deg,transparent 0 2px,#959592 2px 3px,transparent 3px 5px); opacity:.55 }
+.te-deck .te-tape-track .te-tape-gap { height:6px; border:1px solid var(--te-rule);
+  background:repeating-linear-gradient(135deg,transparent 0 3px,var(--te-muted) 3px 4px,transparent 4px 7px) }
 .te-deck .te-tape-track .te-tape-reset { width:5px; height:6px; margin-left:-2px; top:6px; border-left:1px solid var(--te-muted) }
 .te-deck .te-lower button.te-tape-announced { background:var(--te-glass); width:8px; height:8px; padding:0; margin:0;
   position:absolute; top:-1px; transform:translateX(-50%) rotate(45deg) }
