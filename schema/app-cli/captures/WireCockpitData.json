@@ -396,6 +396,7 @@
       "basis": "synthetic",
       "currency": "USD",
       "pricesAsOf": "synthetic",
+      "publicationStale": false,
       "daily": [
         {
           "at": "synthetic",

@@ -135,6 +135,8 @@ type CockpitCost struct {
 	Currency string `json:"currency"` // USD
 	// PricesAsOf is the newest asOf date among the prices used, null when none was used.
 	PricesAsOf *string `json:"pricesAsOf" null:"coalesced" schema:"maxLength=10"`
+	// PublicationStale describes the check time of the publication used for this estimate.
+	PublicationStale *bool `json:"publicationStale,omitempty" null:"forbidden"`
 	// Daily holds the last 30 local days per source; Hourly the last 48 local hours per source.
 	// A day or hour without usage is not listed.
 	Daily  []CockpitCostBucket `json:"daily" schema:"maxItems=480"`

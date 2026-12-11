@@ -387,6 +387,9 @@
             }
           ],
           "maxLength": 10
+        },
+        "publicationStale": {
+          "type": "boolean"
         }
       },
       "required": [
