@@ -55,7 +55,7 @@ enum WP15Rows {
     }
     static let session = "session:18000:main:main", weekly = "weekly:604800:main:main"
 
-    static func snapshot(_ members: [Member], base: Date, overage: Bool = false) throws -> WireRowsSnapshot {
+    static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -92,6 +92,7 @@ enum WP15Rows {
                 account["valueState"] = "current"; account["freshUntil"] = "2099-01-01T00:00:00Z"; account["observedAt"] = stamp(observed)
                 var session = window(Self.session, remaining: overage ? 0 : 9,
                                      resets: base.addingTimeInterval(overage ? 3600 : 7200), observed: observed, current: true)
+                if !sessionResetKnown { session.removeValue(forKey: "resetsAt") }
                 if overage { session["full"] = true }
                 account["windows"] = [session,
                                       window(Self.weekly, remaining: 42, resets: base.addingTimeInterval(2 * 86_400 + 10 * 3600), observed: observed, current: true)]
@@ -191,12 +192,13 @@ actor WP15Engine: EngineClient {
 @MainActor final class WP15WidgetCardStateTests: XCTestCase {
     private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
-    private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english) async throws -> (EngineDockMenuApplication, WP15Engine?) {
+    private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english,
+                        sessionResetKnown: Bool = true) async throws -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         _ = try await settings.update { $0.language = language }
-        let rows = try WP15Rows.snapshot(members, base: base)
+        let rows = try WP15Rows.snapshot(members, base: base, sessionResetKnown: sessionResetKnown)
         let wall = base
         var engine: WP15Engine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
@@ -278,6 +280,15 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.actionLabel, "")
             XCTAssertNoThrow(try content.validate())
         }
+    }
+
+    func testTECardKeepsAnAdmittedRunOutForecastWithoutAKnownReset() async throws {
+        let (app, _) = try await launch([.tight], sessionResetKnown: false)
+        let input = try XCTUnwrap(app.composition.presentedContent.snapshot.inputs.first { $0.id == WP15Rows.Member.tight.ref })
+        let session = try XCTUnwrap(input.windows.first { $0.id == WP15Rows.session })
+        XCTAssertNil(session.resetsAt)
+        XCTAssertEqual(session.runOutAt, base.addingTimeInterval(40 * 60))
+        XCTAssertEqual(try card(app, .tight).rows.first?.value, "Estimated to run out in 40m")
     }
 
     /// D678 keeps the retained value muted and gives its reading age under the conclusion.

@@ -2795,7 +2795,7 @@ struct DockHelpInteraction: Equatable {
             && paidWindow != nil
         let reset = reading.selectedResetAt
         let runOut = window.flatMap(\.runOutAt).flatMap { date in
-            date > at && (reset.map { date < $0 } ?? false) ? date : nil
+            date > at && (reset.map { date < $0 } ?? true) ? date : nil
         }
         let conclusion: String
         let reason: String
@@ -2818,7 +2818,11 @@ struct DockHelpInteraction: Equatable {
             conclusion = english ? "Estimated to run out in \(duration)" : "预计\(duration)后用完"
             reason = english ? "Estimate at the recent pace" : "按近期速度估算"
         } else if reading.remainingPercent != nil {
-            conclusion = english ? "Lasts to the reset" : "照现在的速度撑得到恢复"
+            if reset != nil {
+                conclusion = english ? "Lasts to the reset" : "照现在的速度撑得到恢复"
+            } else {
+                conclusion = english ? "Quota available" : "当前额度可用"
+            }
             reason = window.map {
                 let label: String
                 switch $0.period {
