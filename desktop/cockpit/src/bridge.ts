@@ -29,6 +29,8 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
+  /** D696 (TE): the launch self-test, once per app launch; presentation only, no receipt. */
+  {readonly type:'selfTest'} |
   {readonly type:'display'; readonly data:WireCockpitData} |
   {readonly type:'visibility'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean} |
   {readonly type:'tick'; readonly nowUnixMs:string; readonly reason:'deadline'|'show'|'wake'|'unlock'|'clockChange'} |
@@ -65,6 +67,8 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
+  /** D696 (TE): play the launch self-test (every segment 88, lamps and dot matrix lit for 300 ms). */
+  selfTest?():void;
   render(data:WireCockpitData,now:number):void;
   clear():void;
   nextDeadline():number|null;
@@ -138,6 +142,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'shell': if(!keys(['profile','attached','forcedClosed','tier','scope'],['range','refreshing','busy','updateAvailable'])||!validShell({profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(Object.hasOwn(m,'range')?{range:m.range}:{}),...(Object.hasOwn(m,'refreshing')?{refreshing:m.refreshing}:{}),...(Object.hasOwn(m,'busy')?{busy:m.busy}:{}),...(Object.hasOwn(m,'updateAvailable')?{updateAvailable:m.updateAvailable}:{})})) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
+    case 'selfTest': if(!keys()) return no('selfTest.keys'); break;
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
     case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
@@ -279,6 +284,10 @@ export class CockpitBridge {
       case 'fieldClosed':
         try {this.view.fieldClosed?.();} catch {return this.no('fieldClosed.view');}
         this.sequence=BigInt(m.sequence);return true;
+      case 'selfTest':
+        // Presentation only: a page that cannot play it keeps its readings and is never unloaded for it.
+        try {this.view.selfTest?.();} catch {return this.no('selfTest.view');}
+        this.sequence=BigInt(m.sequence);return true;
       case 'select':
         // A selection is presentation only: a view that cannot apply it is refused, never an unload.
         try {this.view.selectModel?.(m.model);} catch {return this.no('select.view');}
@@ -357,6 +366,11 @@ export class CockpitBridge {
     // Not active (for example occluded): keep the latest report and send it when the page is next active.
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
+  }
+  /** D696 (TE): a knob detent or a key press; the host answers with the haptic / key sound its settings allow. */
+  feel(kind:'detent'|'press'):boolean {
+    if(!this.isActive()||(kind!=='detent'&&kind!=='press')) return false;
+    this.emit('action',this.requestId(),{action:'feel',key:kind});return true;
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();

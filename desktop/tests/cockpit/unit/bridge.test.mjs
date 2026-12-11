@@ -429,6 +429,23 @@ test('WP-22 #1062: the host tells the page the enlarged field closed, strictly t
   assert.equal(f.bridge.receive(f.send('fieldClosed',{}),source),false);assert.equal(f.bridge.lastReject,'fieldClosed.view');
   assert.notEqual(f.bridge.state,'unloaded');assert.equal(closed,1);
 });
+test('D696: the launch self-test is strictly typed, presentation only and never unloads on a view error',()=>{
+  const f=fixture();let played=0;f.bridge.view.selfTest=()=>played++;
+  assert.equal(f.bridge.receive(f.send('selfTest',{}),source),true);assert.equal(played,1);
+  assert.equal(f.bridge.receive(f.send('selfTest',{ms:300}),source),false);assert.equal(f.bridge.lastReject,'selfTest.keys');
+  f.bridge.view.selfTest=()=>{throw Error('view');};
+  assert.equal(f.bridge.receive(f.send('selfTest',{}),source),false);assert.equal(f.bridge.lastReject,'selfTest.view');
+  assert.notEqual(f.bridge.state,'unloaded');assert.equal(played,1);
+});
+test('D696: a knob detent or key press crosses only as feel detent|press, and only from the active page',()=>{
+  const f=fixture();
+  assert.equal(f.bridge.feel('detent'),true);assert.equal(f.bridge.feel('press'),true);assert.equal(f.bridge.feel('buzz'),false);
+  const sent=f.events.filter(e=>e.type==='action'&&e.action==='feel');
+  assert.deepEqual(sent.map(e=>e.key),['detent','press']);
+  assert.equal(sent.every(e=>Object.keys(e).filter(k=>!['version','pageId','requestId','sessionId','storeEpoch','generation','viewRevision','sequence','type'].includes(k)).sort().join()==='action,key'),true);
+  f.bridge.receive(f.send('visibility',{visible:true,occluded:true,key:true}),source);
+  assert.equal(f.bridge.feel('detent'),false,'an occluded page has no physical moments to report');
+});
 test('G3-96: reset events as CLI v0.5.59 emits them (kind, confirmedAt, confirmedAtBasis) are displayed, not rejected as data.schema',()=>{
   // Build 14d: the CLI sets kind on every reset event and a confirmation time on a confirmed one. Their schema nodes
   // carried an enum without a type, which the page's bounded validator refuses, so every display with a published

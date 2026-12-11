@@ -106,6 +106,15 @@ final class BridgeTests: XCTestCase {
     XCTAssertEqual(closed["type"] as? String, "fieldClosed")
     XCTAssertEqual(Set(closed.keys), ["version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision", "sequence", "type"])
   }
+  /// D696: the launch self-test goes to the page as a header-only `selfTest` message, never before the page is ready.
+  func testD696SelfTestIsAHeaderOnlyMessage() throws {
+    let state = CockpitBridgeState(context: try context())
+    XCTAssertThrowsError(try state.selfTest())
+    _ = try ready(state)
+    let message = try object(state.selfTest())
+    XCTAssertEqual(message["type"] as? String, "selfTest")
+    XCTAssertEqual(Set(message.keys), ["version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision", "sequence", "type"])
+  }
   func testClearBarrierUnknownFloorAndStaleQueryCannotBeRetagged() throws {
     let state = CockpitBridgeState(context: try context())
     _ = try ready(state)
@@ -543,6 +552,25 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(encode(wrong),source:source))
     _ = try state.setVisibility(.init(visible:true,occluded:true,key:true))
     XCTAssertThrowsError(try state.accept(action("7d"),source:source))
+    state.dispose()
+  }
+  /// D696: a knob detent or key press crosses only as feel detent|press, from an active page, with no other field.
+  func testD696FeelAdmitsOnlyDetentAndPressFromAnActivePage() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    var sequence=1
+    func action(_ key:String) throws -> String {
+      sequence+=1
+      var body=try object(reply(load,"action",sequence,extra:["action":"feel","key":key]))
+      body["requestId"]=UUID().uuidString; return try encode(body)
+    }
+    XCTAssertEqual(try state.accept(action("detent"),source:source),.action(.feel(.detent)))
+    XCTAssertEqual(try state.accept(action("press"),source:source),.action(.feel(.press)))
+    for key in ["buzz","haptic",""] { XCTAssertThrowsError(try state.accept(action(key),source:source),key) }
+    var extra=try object(action("detent"));extra["volume"]=1
+    XCTAssertThrowsError(try state.accept(encode(extra),source:source))
+    _ = try state.setVisibility(.init(visible:true,occluded:true,key:true))
+    XCTAssertThrowsError(try state.accept(action("detent"),source:source))
     state.dispose()
   }
   func testScopeRejectsUnknownKeysWrongFieldAndClearedMembership() throws {

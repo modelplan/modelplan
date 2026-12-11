@@ -120,6 +120,14 @@ import ModelPlanResources
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            // D696 (TE): knob detents and key presses on the page get the haptic / key sound the settings allow, and the
+            // Deck's first open right after launch plays the self-test.
+            coordinator.onFeel = { [weak application] kind in application?.teFeedback.play(kind) }
+            let opened = coordinator.onOpened
+            coordinator.onOpened = { [weak application, weak coordinator] in
+                opened?()
+                if application?.teSelfTestDue(.deck) == true { coordinator?.playSelfTest() }
+            }
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
@@ -662,6 +670,9 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .refreshMember(let key):owner.refreshMember?(key)
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
+        case .feel:
+            // D696: answered by the coordinator's onFeel (haptic / key sound); never a reason to close.
+            break
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.

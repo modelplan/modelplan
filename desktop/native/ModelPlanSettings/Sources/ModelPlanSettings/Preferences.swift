@@ -144,6 +144,12 @@ public struct SettingsPreferences: Codable, Sendable {
     public var cockpitSize: SettingsCockpitSize = .automatic
     public var beatMilliseconds = 250
     public var showProjectNames = true
+    /// D696 (TE, spec 1.6 按键声音): the key and knob-detent sound ("嗒"). Off by default.
+    public var keySound = false
+    /// D696 (TE, spec 1.6 触感): the system haptic on each knob detent, on a Mac that has one. On by default.
+    public var haptics = true
+    /// D696 (TE, spec 1.6 启动自检): the self-test at app launch (every segment 88, lamps and dot matrix lit for 300 ms).
+    public var launchSelfTest = true
     public var notifications = NotificationPreferences()
     /// Reuse the dock's single ordering/visibility contract, including missing-ID reconnect behavior.
     public var subscriptions = DockSubscriptionPreferences()
@@ -155,6 +161,7 @@ public struct SettingsPreferences: Codable, Sendable {
         case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
+        case keySound, haptics, launchSelfTest
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
     }
     /// Missing v1 choices adopt defaults; malformed preferences fail closed. Progress recovery is flow-owned.
@@ -183,6 +190,7 @@ public struct SettingsPreferences: Codable, Sendable {
         language = try value(.language, SettingsLanguage.storedWithoutKey(followsSystem: followsSystemLanguage))
         opening = try value(.opening, opening); cockpitSize = try value(.cockpitSize, cockpitSize); beatMilliseconds = try value(.beatMilliseconds, beatMilliseconds)
         showProjectNames = try value(.showProjectNames, showProjectNames); notifications = try value(.notifications, notifications)
+        keySound = try value(.keySound, keySound); haptics = try value(.haptics, haptics); launchSelfTest = try value(.launchSelfTest, launchSelfTest)
         subscriptions = try value(.subscriptions, subscriptions); subscriptionSettings = try value(.subscriptionSettings, subscriptionSettings)
         onboarding = try value(.onboarding, onboarding)
         dockEdge = try value(.dockEdge, dockEdge); readerConsent = try value(.readerConsent, readerConsent)

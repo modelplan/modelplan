@@ -163,7 +163,12 @@ public enum CockpitIntent: Equatable, Sendable {
   case pluginClose(String)
   /// D466: announcements the open cockpit drew for the first time; the host records them in the shared news clock.
   case newsLook([CockpitNewsLookEvent])
+  /// D696 (TE): a physical moment on the page (a knob detent, a key press) that the host may answer with the system
+  /// haptic and the optional key sound. Nothing else is carried.
+  case feel(CockpitFeel)
 }
+/// D696: the page's physical moments the host answers natively (TE motion table: 旋钮过档 tick + haptic, 按键声音).
+public enum CockpitFeel: String, Equatable, Sendable, CaseIterable { case detent, press }
 /// D466: one announcement's answer from the host's shared news clock (`DockNewsClock`, key `id#status`).
 /// `until` is when it stops being news at the latest; nil means it is no longer news.
 public struct CockpitNewsItem: Equatable, Sendable {
@@ -544,6 +549,12 @@ public final class CockpitBridgeState {
     guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
     return try envelope("fieldClosed")
   }
+  /// D696 (TE): the launch self-test, once per app launch (every segment 88, lamps and dot matrix lit for 300 ms). No
+  /// receipt: a page without it ignores nothing and shows its readings as usual.
+  public func selfTest() throws -> String {
+    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
+    return try envelope("selfTest")
+  }
   static func isPublicModelID(_ id: String) -> Bool {
     !id.isEmpty && id.utf16.count <= 128 && !id.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
   }
@@ -818,10 +829,10 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels", feel = action == "feel"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = history ? ["action","tool"] : scope || focusedField || feel ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // Plugin actions exist only for a host that sent `plugins`. A page stops its plugins when it hides, so
       // `pluginsRunning` is accepted without focus; every other action needs the active page.
       guard Set(m.keys) == base.union(extra), ready, !blocked,
@@ -842,6 +853,9 @@ public final class CockpitBridgeState {
       case "rangeSelect":
         guard let key = m["key"] as? String, let range = CockpitRange(rawValue: key) else { throw CockpitBridgeError.invalidMessage }
         intent = .rangeSelect(range)
+      case "feel":
+        guard let key = m["key"] as? String, let kind = CockpitFeel(rawValue: key) else { throw CockpitBridgeError.invalidMessage }
+        intent = .feel(kind)
       case "openSettingsRow":
         guard let key = m["key"] as? String, key == "supported" || key == "detected" || detectedToolIDs.contains(key) else { throw CockpitBridgeError.invalidMessage }
         intent = .openSettingsRow(key)

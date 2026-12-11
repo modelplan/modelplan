@@ -1852,6 +1852,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// WP-22 (macrevb-1062-3): the enlarged field's selection (a public model id, nil for a clear) selects the same model on
   /// the page's HUD, faders and porthole. Presentation only: a page that cannot show it keeps working.
   /// Owner 11-19 (#1062): tells the page the enlarged field closed, so a click bouncing off the close does not reopen it.
+  /// D696 (TE): play the launch self-test on the page (the host decides it is the launch's first presentation).
+  public func playSelfTest() {
+    guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.selfTest() else { return }
+    send(raw, onRejected: { true })
+  }
   public func fieldClosed() {
     porthole?.setFieldOpen(false)
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.fieldClosed() else { return }
