@@ -25,6 +25,8 @@ import XCTest
     let actual = try markPixels(view, tile: tile)
     let expected = try renderReference([id: mark])
     let fallback = try renderReference([:])
+    XCTAssertTrue(stride(from: 0, to: fallback.count, by: 4).contains { fallback[$0] > 90 },
+                  "The reference with no asset must have visible fallback text", file: file, line: line)
     XCTAssertNotEqual(actual, fallback, "The TE tile must draw its mark instead of the fallback text", file: file, line: line)
     XCTAssertEqual(actual, expected, "The TE tile must draw the approved asset \(resource)", file: file, line: line)
 }
@@ -35,7 +37,8 @@ import XCTest
     let width = Int(region.width) * 2
     let height = Int(region.height) * 2
     let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
     context.scaleBy(x: 2, y: -2)
     context.translateBy(x: -region.minX, y: -region.maxY)
     NSGraphicsContext.saveGraphicsState()

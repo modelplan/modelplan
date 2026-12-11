@@ -1173,6 +1173,15 @@ struct DockHelpInteraction: Equatable {
         let k = side / CGFloat(max(glyph.width, glyph.height))
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))
     }
+    static func teVendorMark(_ vendor: String, zaiMarkEnabled: Bool) -> NSImage? {
+        let resource: String
+        switch vendor {
+        case "glm", "zai", "zhipu": resource = zaiMarkEnabled ? "logo-zai-white" : "logo-zhipu"
+        case "opencode": resource = "logo-opencode-outline"
+        default: resource = "logo-\(vendor)"
+        }
+        return cardMark(resource, zaiMarkEnabled: zaiMarkEnabled)
+    }
     /// The visible mark's longest side: the card title's line height.
     static var cardMarkSize: CGFloat { DockCardStyle.titleMarkSize(nameFontSize: QuotaWidgetCardMaterial.nameFontSize) }
     public let dockView = DockInstrumentView(frame: .zero)
@@ -1690,10 +1699,8 @@ struct DockHelpInteraction: Equatable {
                 return row.subscriptionID
             })
             let marks = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, NSImage)? in
-                let keys = ["openai": "openai.svg", "claude": "claude.svg", "glm": "zai-white.svg", "kimi": "kimi.svg",
-                            "deepseek": "deepseek.svg", "antigravity": "antigravity.png", "gemini": "gemini.svg"]
-                guard let key = row.vendorResourceKey.flatMap({ keys[$0] }),
-                      let mark = Self.cardMark(key, zaiMarkEnabled: view.zaiMarkEnabled) else { return nil }
+                guard let vendor = row.vendorResourceKey,
+                      let mark = Self.teVendorMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled) else { return nil }
                 return (row.subscriptionID, mark)
             })
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,

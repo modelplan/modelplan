@@ -118,9 +118,9 @@ import ModelPlanWire
     func testD710CaptureTEWidgetDesignEvidence() async throws {
         let ids = ["codex", "zai", "antigravity", "claude", "kimi", "gemini"]
         let names = ["Codex", "ZCode", "Antigravity", "Claude", "Kimi", "Gemini"]
-        let markFiles = ["openai.svg", "zai-white.svg", "antigravity.png", "claude.svg", "kimi.svg", "gemini.svg"]
-        let marks = Dictionary(uniqueKeysWithValues: zip(ids, markFiles).compactMap { id, file in
-            StaticDockPreviewHost.cardMark(file, zaiMarkEnabled: true).map { (id, $0) }
+        let vendors = ["openai", "zai", "antigravity", "claude", "kimi", "gemini"]
+        let marks = Dictionary(uniqueKeysWithValues: zip(ids, vendors).compactMap { id, vendor in
+            StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: false).map { (id, $0) }
         })
         let widget = DockInstrumentView(frame: .zero)
         defer { widget.dispose() }
