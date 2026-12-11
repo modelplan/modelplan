@@ -84,6 +84,38 @@ import ModelPlanWire
         }
     }
 
+    func testTEOverageUsesTheWireWindowAndKeepsItsIncludedQuotaEmpty() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-overage-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["zh-CN"])
+        _ = try await settings.update { $0.language = .chinese; $0.showPercentages = true }
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let rows = try HostPairedProjectionTests.rows(weekly: 0, weeklyDeadline: "2026-12-02T01:00:00Z",
+            includeSession: false, weeklyFull: true, weeklyObservedAt: "2026-12-02T00:00:00Z")
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+        await app.prepare()
+        app.allowDockPresentation()
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.composition.start()
+
+        let dock = app.composition.dock
+        let view = dock.dockView
+        let id = try XCTUnwrap(view.presentedReadingsForChecks.keys.first)
+        let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+        let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
+        let copy = "超额按量 · 1时后恢复"
+        XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).contains("0% · \(copy)"))
+        let card = try XCTUnwrap(dock.cardContent(for: id))
+        let quota = try XCTUnwrap(card.rows.first { $0.kind == .quota })
+        XCTAssertEqual(quota.value, "0%")
+        XCTAssertEqual(quota.fillFraction, 0)
+        XCTAssertEqual(quota.detail, copy)
+        XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, "现在能用：合成账户（按量）")
+    }
+
     private func checkTEReadStates(size: SettingsSize, side: Int) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-state-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
