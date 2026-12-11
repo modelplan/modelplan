@@ -664,7 +664,10 @@ export function evidenceState(pr, items, head, tiers = new Map(), { designTouchi
 // naming at least one app allowed for the touched area (scripts/merge-gates/reference-map.json), or "Reference: none (<reason>)". D243 step 3 (owner 2026-11-13): advisory only. A
 // missing or malformed line is reported in the status description ("info:"), drafts too, and never fails.
 const REFERENCE_MAP = referenceMap;
-const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => ({ ...g, re: g.paths.map((p) => new RegExp(p, "i")) }));
+const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => {
+  const paths = g.portGate ? [...g.paths, ...REFERENCE_MAP.routeShared] : g.paths;
+  return { ...g, re: paths.map((p) => new RegExp(p, "i")) };
+});
 const NONE_MIN = REFERENCE_MAP.noneReasonMinLength;
 export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy", zcode: "ZCode", openusage: "OpenUsage" });
 const REFERENCE_LINE = /^\s*\*{0,2}Reference(?::\*{0,2}|\*{0,2}:)\s*/i;
@@ -814,8 +817,8 @@ export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGat
 // matches nothing is a new adapter: its tool needs an entry first. A shared file changed for one tool is attributed with a body line
 // "Tool: <tool>/<aspect>".
 const rx = (list) => (list ?? []).map((p) => new RegExp(p, "i"));
-const TOOL_SCOPE = rx(REFERENCE_MAP.toolScope);
-const TOOL_SHARED = rx(REFERENCE_MAP.shared);
+const TOOL_SCOPE = rx([...REFERENCE_MAP.toolScope, ...REFERENCE_MAP.routeShared]);
+const TOOL_SHARED = rx([...REFERENCE_MAP.shared, ...REFERENCE_MAP.routeShared]);
 const TOOL_ASPECTS = (REFERENCE_MAP.tools ?? []).flatMap((t) => Object.entries(t.aspects).map(([aspect, a]) => ({ tool: t.tool, aspect, re: rx(a.paths), primary: a.primary, secondary: a.secondary ?? null })));
 const TOOL_EXEMPT = /(_test\.go|\.md)$|\/testdata\//;
 export const NEW_ADAPTER = "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)";

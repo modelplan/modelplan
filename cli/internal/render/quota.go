@@ -277,7 +277,7 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 		}
 		head := []string{s.c(bold+";"+hi, sourceName(q, a.Source))}
 		if a.Plan != "" {
-			head = append(head, rows.PlanLabel(a.Source, a.Plan))
+			head = append(head, rows.PlanDisplayLabel(a.Source, a.Plan, a.DeclaredPlanName, s.T != EN))
 		}
 		if h := a.Harness; h != nil {
 			if h.Model != "" {

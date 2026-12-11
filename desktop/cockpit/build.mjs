@@ -169,7 +169,10 @@ if (official) {
   await cp(resolve(assets,'LICENSE.md'),resolve(output,'VISUAL-LICENSE.md'));
   // Fonts are independently public OFL assets; keep their notices beside them.
   await cp(resolve(repo,'desktop/third-party/fonts'),resolve(output,'fonts'),{recursive:true});
-  css="@import url('./fonts/fonts.css');\n"+css;
+  const te=resolve(assets,'te'),teOut=resolve(output,'assets/te');
+  await mkdir(teOut,{recursive:true});
+  for(const mark of ['deck-silver.svg','deck-black.svg'])await cp(resolve(te,mark),resolve(teOut,mark));
+  css="@import url('./fonts/fonts.css');\n"+css+'\n'+await readFile(resolve(te,'deck.css'),'utf8');
   notices.push('Official appearance/artwork: LicenseRef-ModelPlan-Visuals-1.0; see VISUAL-LICENSE.md.','Fonts: OFL-1.1; see fonts/*/OFL.txt and fonts/README.md.','Vendor marks: third-party trademarks, not under our licences; see assets/brands/SOURCES.md.');
 } else {
   notices.push('Community edition excludes reserved artwork.');

@@ -28,7 +28,7 @@ func TestCodexProTiersAreNamedByPrice(t *testing.T) {
 	if got := planValue("claude", "pro", ""); got.Name == nil || got.Name.EN != "Pro" {
 		t.Errorf("claude pro -> %+v", got)
 	}
-	if got := PlanLabel("claude", "pro"); got != "pro" {
+	if got := PlanLabel("claude", "pro"); got != "Pro" {
 		t.Errorf("claude label %q", got)
 	}
 	if got := PlanLabel("zai", "GLM Coding Plan"); got != "GLM Coding Plan" {

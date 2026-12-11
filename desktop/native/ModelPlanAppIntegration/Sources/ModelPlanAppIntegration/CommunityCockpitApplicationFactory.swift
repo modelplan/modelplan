@@ -146,6 +146,12 @@ import ModelPlanResources
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
+        owner.deckConsent = { [weak application] tool, sources in
+            Task { @MainActor in
+                guard let application else { return }
+                await application.scopeConsentEntry.controller.allowDeckQuota(forTool: tool, disclosedSources: sources)
+            }
+        }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -248,6 +254,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
+    var deckConsent: ((String, Set<String>) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
     var currentSize: (() -> SettingsSize?)?
@@ -282,8 +289,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var widgetFrame: (() -> CGRect?)?
     var verifiedBundle: VerifiedCockpitBundle?
     let shell = CockpitShellSession()
-    var appearance=CockpitAppearance(theme:.night,locale:.en,profile:.full)
-    init(bundle: URL,settingsStore: SettingsStore) { self.bundle=bundle;self.settingsStore=settingsStore }
+    var appearance: CockpitAppearance
+    private let ownerDeckSkin: CockpitAppearance.Skin?
+    init(bundle: URL, settingsStore: SettingsStore) {
+        self.bundle = bundle; self.settingsStore = settingsStore
+        let ownerTest = Bundle(url: bundle)?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
+        let skin: CockpitAppearance.Skin? = ownerTest ? .teSystem : nil
+        ownerDeckSkin = skin
+        appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin ?? .graphite)
+    }
     /// G3-42: hashing the helper and every bundle file took the main thread on each click. The app's identity and
     /// bundle are checked once per launch, away from the click; every served file is still checked again as it loads.
     /// WP-17 (CKP-SHELL-54): a click or the prewarm before this finishes waits for it (`awaitPreparedBundle`) instead of
@@ -360,14 +374,14 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         }
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:snapshot.preferences.skin == .grey ? .grey:.graphite)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:ownerDeckSkin ?? (snapshot.preferences.skin == .grey ? .grey : .graphite))
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:e.skin == .grey ? .grey:.graphite)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:ownerDeckSkin ?? (e.skin == .grey ? .grey : .graphite))
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -660,6 +674,18 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .deckConsent(let tool, let sources):
+            if owner.appearance.skin == .teSystem || owner.appearance.skin == .teSilver || owner.appearance.skin == .teBlack {
+                owner.deckConsent?(tool, sources)
+            }
+        case .deckDetent:
+            if !owner.appearance.reduceMotion {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        case .openReaderPermissions:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                NSWorkspace.shared.open(url)
+            }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
@@ -701,6 +727,8 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     }
     var isDetached: Bool { owner.shell.detached }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
+    var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
+    var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }

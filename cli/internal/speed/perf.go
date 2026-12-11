@@ -148,9 +148,8 @@ type PerfRow struct {
 	// Responses: on response-accounting rows only, each counted response in the row, so a
 	// price can be applied per request (cost.go). Never stored; rebuilt from the ledger.
 	Responses []Response `json:"-"`
-	// Slots: the requests of a database-read source (OpenCode) whose five token kinds were all known, summed per half hour
-	// of the request's end, so a price that depends on the time (DeepSeek's off-peak hours) can be applied without the
-	// requests themselves (costslot.go). A row from before they were kept has none: its tokens are priced by the day.
+	// Slots retain known token kinds by half hour of the request's end and, for
+	// ZCode, by verified price provider. Older rows have day totals only.
 	Slots []CostSlot `json:"slots,omitempty"`
 }
 

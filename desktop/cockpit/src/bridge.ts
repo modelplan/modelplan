@@ -19,8 +19,8 @@ export type LiveAppearance = Appearance;
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
-export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember';
+export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember'|'deckConsent'|'deckDetent'|'openReaderPermissions';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -131,11 +131,20 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
-  const validShell=(v:unknown):boolean=>exact(v,['profile','attached','forcedClosed','tier','scope',...(record(v)&&Object.hasOwn(v,'range')?['range']:[]),...(record(v)&&Object.hasOwn(v,'refreshing')?['refreshing']:[]),...(record(v)&&Object.hasOwn(v,'busy')?['busy']:[]),...(record(v)&&Object.hasOwn(v,'updateAvailable')?['updateAvailable']:[])])&&(!record(v)||v.range===undefined||isCockpitRange(v.range))&&(!record(v)||v.refreshing===undefined||typeof v.refreshing==='boolean')&&(!record(v)||v.busy===undefined||typeof v.busy==='boolean')&&(!record(v)||v.updateAvailable===undefined||typeof v.updateAvailable==='boolean')&&['open','closed'].includes(v.profile as string)&&typeof v.attached==='boolean'&&typeof v.forcedClosed==='boolean'&&v.tier==='tall'&&validScope(v.scope);
+  const shellFields = ['profile','attached','forcedClosed','tier','scope'];
+  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision'];
+  const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
+    (v.range===undefined || isCockpitRange(v.range)) &&
+    (v.refreshing===undefined || typeof v.refreshing==='boolean') &&
+    (v.busy===undefined || typeof v.busy==='boolean') &&
+    (v.updateAvailable===undefined || typeof v.updateAvailable==='boolean') &&
+    (v.scopeRevision===undefined || (typeof v.scopeRevision==='number' && Number.isSafeInteger(v.scopeRevision) && v.scopeRevision>0)) &&
+    (v.profile==='open' || v.profile==='closed') && typeof v.attached==='boolean' &&
+    typeof v.forcedClosed==='boolean' && v.tier==='tall' && validScope(v.scope);
   switch(m.type) {
     case 'load': if(!validSkin(m.skin)||!keys(['appearance','shell'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','ackedCautions','pinnedModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||!validAppearance(m.appearance)||!validShell(m.shell)||(m.ackedCautions!==undefined&&!validAcked(m.ackedCautions))||(m.pinnedModels!==undefined&&!validAcked(m.pinnedModels))) return no('load.keys'); break;
     case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
-    case 'shell': if(!keys(['profile','attached','forcedClosed','tier','scope'],['range','refreshing','busy','updateAvailable'])||!validShell({profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(Object.hasOwn(m,'range')?{range:m.range}:{}),...(Object.hasOwn(m,'refreshing')?{refreshing:m.refreshing}:{}),...(Object.hasOwn(m,'busy')?{busy:m.busy}:{}),...(Object.hasOwn(m,'updateAvailable')?{updateAvailable:m.updateAvailable}:{})})) return no('shell.fields'); break;
+    case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
@@ -269,7 +278,7 @@ export class CockpitBridge {
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {
-        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{})};
+        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{})};
         try {this.view.shell(shell);} catch {return this.no('shell.view');}
         this.shellState=shell;this.sequence=BigInt(m.sequence);return true;
       }
@@ -360,12 +369,17 @@ export class CockpitBridge {
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();
-  action(action:PageAction,tool?:string):boolean {
-    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember'].includes(action)) return false;
+  action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
+    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember','deckConsent','deckDetent','openReaderPermissions'].includes(action)) return false;
     // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
     if(action==='openSettingsRow') {
       if(!tool||!(tool==='supported'||tool==='detected'||this.detectedIds.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
+    }
+    if (action === 'deckConsent') {
+      if (!tool || tool === 'all' || !this.detectedIds.has(tool) || !sources?.length) return false;
+      this.emit('action', this.requestId(), { action, key: tool, sources });
+      return true;
     }
     // CKP-SHELL-50: one of the three ranges, by key; the host decides and echoes it in the shell.
     if(action==='rangeSelect') {

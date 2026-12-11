@@ -17,13 +17,14 @@ import (
 // slotSeconds is the length of one CostSlot.
 const slotSeconds = 30 * 60
 
-// CostSlot is the classified tokens of the requests of one row that ended in one half hour.
+// CostSlot is the classified tokens of one row in a half hour, with one price provider when known.
 type CostSlot struct {
-	At         int64 `json:"at"` // unix seconds of the slot's start
-	Input      int64 `json:"in"`
-	CacheRead  int64 `json:"cr"`
-	CacheWrite int64 `json:"cw"`
-	Output     int64 `json:"out"` // output including reasoning, as the row counts it
+	At         int64  `json:"at"` // unix seconds of the slot's start
+	Provider   string `json:"provider,omitempty"`
+	Input      int64  `json:"in"`
+	CacheRead  int64  `json:"cr"`
+	CacheWrite int64  `json:"cw"`
+	Output     int64  `json:"out"` // output including reasoning, as the row counts it
 }
 
 func (s CostSlot) buckets() tokenacct.Buckets {
@@ -40,7 +41,7 @@ func slotOf(q request) (CostSlot, bool) {
 		return CostSlot{}, false
 	}
 	at := q.end.Unix() / slotSeconds * slotSeconds
-	return CostSlot{At: at, Input: *q.InputTokens, CacheRead: *q.CacheReadTokens, CacheWrite: *q.CacheWriteTokens, Output: max(q.out, 0)}, true
+	return CostSlot{At: at, Provider: q.priceProvider, Input: *q.InputTokens, CacheRead: *q.CacheReadTokens, CacheWrite: *q.CacheWriteTokens, Output: max(q.out, 0)}, true
 }
 
 func (r *PerfRow) addSlot(q request) {
@@ -48,15 +49,24 @@ func (r *PerfRow) addSlot(q request) {
 	if !ok {
 		return
 	}
+	r.mergeSlot(s)
+}
+
+func (r *PerfRow) mergeSlot(s CostSlot) {
 	for i := range r.Slots {
 		x := &r.Slots[i]
-		if x.At == s.At {
+		if x.At == s.At && x.Provider == s.Provider {
 			x.Input, x.CacheRead, x.CacheWrite, x.Output = sat(x.Input, s.Input), sat(x.CacheRead, s.CacheRead), sat(x.CacheWrite, s.CacheWrite), sat(x.Output, s.Output)
 			return
 		}
 	}
 	r.Slots = append(r.Slots, s)
-	sort.Slice(r.Slots, func(i, j int) bool { return r.Slots[i].At < r.Slots[j].At })
+	sort.Slice(r.Slots, func(i, j int) bool {
+		if r.Slots[i].At != r.Slots[j].At {
+			return r.Slots[i].At < r.Slots[j].At
+		}
+		return r.Slots[i].Provider < r.Slots[j].Provider
+	})
 }
 
 // subSlot takes one request out of its slot (perf_uncount.go); a slot that cannot cover it is left as it is.
@@ -67,7 +77,7 @@ func (r *PerfRow) subSlot(q request) {
 	}
 	for i := range r.Slots {
 		x := &r.Slots[i]
-		if x.At != s.At || x.Input < s.Input || x.CacheRead < s.CacheRead || x.CacheWrite < s.CacheWrite || x.Output < s.Output {
+		if x.At != s.At || x.Provider != s.Provider || x.Input < s.Input || x.CacheRead < s.CacheRead || x.CacheWrite < s.CacheWrite || x.Output < s.Output {
 			continue
 		}
 		x.Input, x.CacheRead, x.CacheWrite, x.Output = x.Input-s.Input, x.CacheRead-s.CacheRead, x.CacheWrite-s.CacheWrite, x.Output-s.Output

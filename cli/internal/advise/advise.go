@@ -125,6 +125,7 @@ type Event struct {
 	Severity         string     `json:"severity"` // warn | info
 	Source           string     `json:"source"`   // claude-code | codex | user | public
 	Plan             string     `json:"plan,omitempty"`
+	DeclaredPlanName string     `json:"-"`
 	Basis            string     `json:"basis,omitempty"` // the declared plan's billing basis, for a session linked to it
 	Window           string     `json:"window,omitempty"`
 	Limit            string     `json:"limit,omitempty"` // the window's allowance when not the main one (Codex: reserve)
@@ -211,6 +212,7 @@ func Derive(in Input) []Event {
 		if in.State != nil {
 			in.State.arm(es)
 		}
+		start := len(out)
 		out = append(out, es...)
 		if plan == nil && harnessOf(a.Source) != "" {
 			out = append(out, betterEvents(a, in.Digest, now)...)
@@ -218,6 +220,9 @@ func Derive(in Input) []Event {
 		out = append(out, cardEvents(a, now)...)
 		if a.Source == "user" && a.Plan != "" && in.Digest != nil {
 			out = append(out, rateEvents(a, in.Digest, now)...)
+		}
+		for i := start; i < len(out); i++ {
+			out[i].DeclaredPlanName = a.DeclaredPlanName
 		}
 	}
 	if in.State != nil {

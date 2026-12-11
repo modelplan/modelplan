@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 func (s Style) ratePoint(p advise.RatePoint) string {
@@ -39,7 +40,11 @@ func (s Style) Windows(w io.Writer, groups []advise.WindowGroup) {
 		return
 	}
 	for _, g := range groups {
-		plans := strings.Join(g.PlanIDs, ", ")
+		names := make([]string, 0, len(g.PlanIDs))
+		for _, id := range g.PlanIDs {
+			names = append(names, rows.PlanDisplayLabel("user", id, "", s.T != EN))
+		}
+		plans := strings.Join(names, ", ")
 		if plans == "" {
 			if s.T.Pts == "pts" {
 				plans = "all plans"
@@ -110,10 +115,11 @@ func (s Style) BillingSuffix(cs []advise.BillingContext, model string) string {
 		if c.EffectiveCost != nil {
 			effective = fmt.Sprintf("%.3g", *c.EffectiveCost)
 		}
+		name := rows.PlanDisplayLabel("user", c.PlanID, c.DeclaredPlanName, s.T != EN)
 		if s.T.Pts == "pts" {
-			parts = append(parts, fmt.Sprintf("%s: base %s × %s = %s now", c.PlanID, base, strings.TrimPrefix(rate, "×"), effective))
+			parts = append(parts, fmt.Sprintf("%s: base %s × %s = %s now", name, base, strings.TrimPrefix(rate, "×"), effective))
 		} else {
-			parts = append(parts, fmt.Sprintf("%s：基础 %s × %s = 当前 %s", c.PlanID, base, strings.TrimPrefix(rate, "×"), effective))
+			parts = append(parts, fmt.Sprintf("%s：基础 %s × %s = 当前 %s", name, base, strings.TrimPrefix(rate, "×"), effective))
 		}
 	}
 	if len(parts) == 0 {
@@ -135,6 +141,7 @@ func (s Style) BillingHint(w io.Writer, cs []advise.BillingContext) {
 		return
 	}
 	c := first
+	name := rows.PlanDisplayLabel("user", c.PlanID, c.DeclaredPlanName, s.T != EN)
 	when := c.NextCheaperAt.Local().Format("Jan 02 15:04 MST")
 	ratio := *c.NextMultiplier / *c.MultiplierNow
 	unverified := ""
@@ -150,13 +157,13 @@ func (s Style) BillingHint(w io.Writer, cs []advise.BillingContext) {
 		if ratio >= 0.45 && ratio <= 0.55 {
 			price = "≈ half price"
 		}
-		fmt.Fprintf(w, "  %s / %s: %s after %s%s; waiting is an option.\n", c.PlanID, c.Model, price, when, unverified)
+		fmt.Fprintf(w, "  %s / %s: %s after %s%s; waiting is an option.\n", name, c.Model, price, when, unverified)
 	} else {
 		price := fmt.Sprintf("参考成本约为当前的 ×%.2g", ratio)
 		if ratio >= 0.45 && ratio <= 0.55 {
 			price = "约半价"
 		}
-		fmt.Fprintf(w, "  %s / %s：%s 后%s%s；可选择等待。\n", c.PlanID, c.Model, when, price, unverified)
+		fmt.Fprintf(w, "  %s / %s：%s 后%s%s；可选择等待。\n", name, c.Model, when, price, unverified)
 	}
 }
 

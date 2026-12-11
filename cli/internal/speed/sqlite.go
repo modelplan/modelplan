@@ -68,12 +68,13 @@ const (
 
 // dbRow is one request as a database reports it.
 type dbRow struct {
-	rowid      int64
-	key        string // the request's own id, or a fingerprint when it has none
-	session    string
-	model      string
-	start, end int64 // unix ms; end 0 while running
-	out        int64
+	rowid         int64
+	key           string // the request's own id, or a fingerprint when it has none
+	session       string
+	model         string
+	priceProvider string // reviewed publication endpoint, when the request records it
+	start, end    int64  // unix ms; end 0 while running
+	out           int64
 	TokenKinds
 	cwd string
 	np  nativeProject
@@ -428,7 +429,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 // (start to end, the wait included), which is never a generation sample. A database that records
 // no timing (OpenCode) gives neither.
 func dbRequest(r dbRow, cfg config, end time.Time) request {
-	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end, priceProvider: r.priceProvider}
 	if !r.timed {
 		return q
 	}
@@ -452,7 +453,7 @@ func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 	at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, end)
-	q.slot = slotted(source)
+	q.slot = slotted(source) || q.priceProvider != ""
 	t := turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}, cwd: r.cwd, np: r.np}
 	l.add(source, parser, t)
 	if r.session != "" {
