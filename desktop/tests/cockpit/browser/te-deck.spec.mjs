@@ -261,7 +261,7 @@ test('D703: stale values keep their place; unread values explain remediation', a
   const [codex, claude] = data.projection.rows;
   codex.accounts[0].observedAt = '2026-11-04T11:35:00Z';
   const account = claude.accounts[0];
-  Object.assign(account, { valueState: 'retained', lastFailure: { code: 'privacy_blocked', at: '2026-11-04T11:58:00Z' } });
+  Object.assign(account, { valueState: 'retained', lastFailure: { code: 'file_unreadable', at: '2026-11-04T11:58:00Z' } });
   claude.state = 'failed';
   expect(await receive('display', { data })).toBe(true);
   await expect(page.getByRole('row').filter({ hasText: 'Codex' })).toContainText('25m ago');
@@ -270,6 +270,23 @@ test('D703: stale values keep their place; unread values explain remediation', a
   await expect(page.getByRole('heading', { name: 'No permission to read' })).toBeVisible();
   await expect(page.getByText(/Full Disk Access/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Subscriptions', exact: true })).toBeVisible();
+});
+
+test('D703: an unavailable Keychain reading links to its existing consent settings', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const claude = data.projection.rows[1];
+  claude.state = 'failed';
+  claude.accounts[0].valueState = 'retained';
+  claude.accounts[0].lastFailure = { code: 'keychain_denied', at: '2026-11-04T11:58:00Z' };
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: /Claude Code/ }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Keychain access needed' })).toBeVisible();
+  await expect(page.getByText(/Review this tool’s Keychain access in Subscriptions/)).toBeVisible();
+  const before = await page.evaluate(() => window.sent.length);
+  await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+  expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))
+    .toEqual(['openSettingsSubscriptions']);
 });
 
 test('D703: comparison uses signed ability, cost and speed, and a dot display', async ({ page }) => {

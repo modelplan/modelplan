@@ -160,22 +160,25 @@ function paint(root: HTMLElement, actions: CockpitActions) {
 
   function unread(selected: QuotaRow) {
     const code = selected.account?.lastFailure?.code ?? selected.row.reason.code;
-    const permission = ['keychain_denied', 'privacy_blocked', 'file_unreadable'].includes(code);
+    const keychain = code.startsWith('keychain_');
+    const privacy = code === 'privacy_blocked';
+    const permission = code === 'file_unreadable';
     const format = ['schema_changed', 'parse_error', 'update_required'].includes(code);
     const signedOut = ['login_expired', 'not_signed_in', 'http_401'].includes(code);
-    const label = permission ? text('permissions') : format ? text('vendorFormat') : signedOut ? text('signedOut') : text('network');
-    const action = permission ? 'permission' : format ? 'update' : 'retry';
-    const hint = permission ? review("permissionHint") :
-      format ? review("updateHint") :
-      signedOut ? review("signInHint") :
-      review("networkHint");
+    const label = keychain ? review("keychainAccess") : (permission || privacy) ? text('permissions') :
+      format ? text('vendorFormat') : signedOut ? text('signedOut') : text('network');
+    const action = keychain || privacy ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
+    const hint = keychain ? review("keychainHint") : privacy ? review("subscriptionPermissionsHint") :
+      permission ? review("permissionHint") : format ? review("updateHint") :
+      signedOut ? review("signInHint") : review("networkHint");
     const last = Number.isFinite(selected.observed) ? review("lastSuccessful") + shortTime(selected.observed) : '';
     return `<h2><span class="te-badge">?</span> ${label}<small>${html(last)}</small></h2>
       <p class="te-muted">${last ? review("retainedNote") :
         review("noPrevious")}</p>
-      <p>${hint}</p><button type="button" data-primary data-act="${action}">${permission ? review("openSystemSettings") :
-        format ? text('checkUpdates') : text('retry')} ⏎</button>
-      <button type="button" class="te-outline" data-act="subscriptions">${review("subscriptions")}</button>`;
+      <p>${hint}</p><button type="button" data-primary data-act="${action}">${action === 'subscriptions' ?
+        review("subscriptions") : (permission ? review("openSystemSettings") :
+        format ? text('checkUpdates') : text('retry')) + ' ⏎'}</button>
+      ${action === 'subscriptions' ? '' : `<button type="button" class="te-outline" data-act="subscriptions">${review("subscriptions")}</button>`}`;
   }
 
   function pendingTools() {

@@ -121,6 +121,9 @@ export const teReviewWords = {
   en: {
     previewBadge: 'Preview ',
     comparisonBasis: ' · same benchmark task · API list price',
+    keychainAccess: 'Keychain access needed',
+    keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
+    subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
     permissionHint: 'System Settings › Privacy & Security › Full Disk Access › Enable ModelPlan',
     updateHint: 'Check for a newer ModelPlan version, then read again.',
     signInHint: 'Sign back in to this tool, then retry.',
@@ -170,6 +173,9 @@ export const teReviewWords = {
   'zh-CN': {
     previewBadge: '预演 ',
     comparisonBasis: ' · 同一基准任务 · API 公开标价',
+    keychainAccess: '需要钥匙串访问权限',
+    keychainHint: '在订阅管理中查看该工具的钥匙串访问权限。',
+    subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限。',
     permissionHint: '系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan',
     updateHint: '查看 ModelPlan 更新，再读取一次。',
     signInHint: '在该工具重新登录后重试。',
