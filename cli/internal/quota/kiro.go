@@ -278,7 +278,6 @@ func (n *kiroNum) UnmarshalJSON(b []byte) error {
 
 type kiroBreakdown struct {
 	ResourceType string  `json:"resourceType"`
-	DisplayName  string  `json:"displayName"`
 	Used         kiroNum `json:"used"`
 	Limit        kiroNum `json:"limit"`
 	Percentage   kiroNum `json:"percentage"`
@@ -360,11 +359,14 @@ func kiroReset(raw json.RawMessage) *time.Time {
 	return nil
 }
 
-// kiroPoolName: the display name, else the resource type made readable ("AGENTIC_REQUEST" becomes
-// "Agentic request"), else "Usage"; a repeated name gets a number so no two windows are unnamed twins.
+// Known meter types identify the two Kiro pools even when their display names
+// are missing, localized, or give only the period.
 func kiroPoolName(b kiroBreakdown) string {
-	if n := label(b.DisplayName); n != "" {
-		return n
+	switch strings.ToUpper(strings.TrimSpace(b.ResourceType)) {
+	case "CREDIT", "CREDITS":
+		return "Credits"
+	case "AGENTIC_REQUEST", "AGENTIC_REQUESTS":
+		return "Agentic requests"
 	}
 	if r := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(b.ResourceType, "_", " "))); r != "" {
 		if n := label(strings.ToUpper(r[:1]) + r[1:]); n != "" {
