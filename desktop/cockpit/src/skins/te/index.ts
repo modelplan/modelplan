@@ -107,8 +107,9 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     if (!window || window.remaining === null) return '<span class="te-missing"></span>';
     const remaining = projectedRemaining(window, now + tapeOffset, now)!;
     const amount = showUsed ? 100 - remaining : remaining;
-    // Design review #1716 (2): a full window reads 100% like the Deck, with its reset below.
-    const number = window.full ? '100' : !showUsed && amount === 0 ? text('used') : String(Math.round(amount));
+    // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
+    // window the engine calls full may run over (AUD-07), so it is never written as used up.
+    const number = !window.full && !showUsed && amount === 0 ? text('used') : String(Math.round(amount));
     const until = window.reset - now - tapeOffset;
     const reset = until > 0 ? since(until / 60_000) : '';
     const seconds = window.wire.durationSeconds;

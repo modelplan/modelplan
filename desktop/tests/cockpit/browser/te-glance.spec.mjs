@@ -100,8 +100,8 @@ for (const theme of ['day', 'night']) {
     expect(await available.evaluate(node => node.scrollWidth <= node.clientWidth && node.getClientRects().length === 1 &&
       node.getBoundingClientRect().height < 24)).toBe(true);
     expect(await available.innerText()).toMatch(/^Available: (Gemini CLI, Codex, Claude Code, Cursor|.+ \+\d)$/);
-    // Design review #1716 (2): a full window reads 100%, its reset below.
-    await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('100%');
+    // Design review #1716 r2: a full window (may run over, AUD-07) with nothing left reads 0%, never Used; its reset below.
+    await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('0%');
     await glance.evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-1x.png`), scale: 'css' });
   });
@@ -177,7 +177,8 @@ test('Design review #1716 r2: the cell bar follows the actual remaining amount; 
   await expect(row(3).locator('[data-role=reading-number]')).toHaveText('100%');
   await expect(row(3).locator('.te-bar .lit')).toHaveCount(12);
   await expect(row(3).locator('.te-bar .needle')).toHaveCount(1);
-  // A window the engine calls full (it may run over) but with 30% left draws 30%: 4 of 12 cells.
+  // A window the engine calls full (it may run over) but with 30% left reads and draws 30%: 4 of 12 cells.
+  await expect(row(1).locator('[data-role=reading-number]')).toHaveText('30%');
   await expect(row(1).locator('.te-bar .lit')).toHaveCount(4);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-100-1x.png'), scale: 'css' });
