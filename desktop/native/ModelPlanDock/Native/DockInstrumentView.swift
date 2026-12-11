@@ -465,14 +465,11 @@ enum DockGripInk {
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
                               deckOpen: Bool) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
-        try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale)
-        teFace = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
-                              marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
-                              consentIDs: consentIDs, waitingIDs: waitingIDs,
-                              overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now, deckOpen: deckOpen)
-        frame.size = layout.body.size
-        refreshNodes()
-        needsDisplay = true
+        let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
+                                marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
+                                consentIDs: consentIDs, waitingIDs: waitingIDs,
+                                overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now, deckOpen: deckOpen)
+        try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: true, face: face)
     }
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }
@@ -482,14 +479,21 @@ enum DockGripInk {
     }
 
     public func applyCommunity(_ rows:[DockInstrumentReading],locale:String="en",showsPercentages:Bool=true) throws {
+        try applyCommunity(rows, locale: locale, showsPercentages: showsPercentages, face: nil)
+    }
+    private func applyCommunity(_ rows: [DockInstrumentReading], locale: String, showsPercentages: Bool,
+                                face: TEWidgetFace?) throws {
         guard Set(rows.map(\.subscriptionID)).count==rows.count else{throw DockLogicError.invalidCatalogue}
-        teFace = nil
+        // Publish the current face and its accessibility controls as one update.
+        teFace = face
         clearFocusedHelpExplanation();resetVisuals();registerGripRects([]);restingInstrumentImage=nil;hoverViewport=nil;imageUsesHoverViewport=false;officialRenderer=nil;self.locale=locale;community=true;communityShowsPercentages=showsPercentages;failed=false;skin=nil;image=nil;backgroundImage=nil;alphaData=nil;notices=[:];appearanceNotices=[:]
         orderedIDs=rows.map(\.subscriptionID);readings=Dictionary(uniqueKeysWithValues:rows.map{($0.subscriptionID,$0)})
         communityRowHeight = requestedNozzleDiameter ?? 44
         guard communityRowHeight.isFinite, (8...256).contains(communityRowHeight) else { throw DockArtworkError.invalidManifest }
         appliedGeometryScale = 1
-        frame.size=CGSize(width:240 * communityRowHeight / 44,height:max(communityRowHeight,CGFloat(rows.count)*communityRowHeight));refreshNodes();needsDisplay=true
+        frame.size = face?.layout.body.size ?? CGSize(width: 240 * communityRowHeight / 44,
+            height: max(communityRowHeight, CGFloat(rows.count) * communityRowHeight))
+        refreshNodes(); needsDisplay = true
     }
     #if DEBUG
     @_spi(DockResourceChecks) public private(set) var officialPaintsForChecks = 0
