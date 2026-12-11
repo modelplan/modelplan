@@ -261,7 +261,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck[data-reduce-motion=true] .te-dial i { transition:none }
 .te-deck .te-top[data-where=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-where=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(130px,1fr) 88px 100px 66px; gap:4px }
+.te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(124px,1fr) 88px 120px 66px; gap:4px }
 .te-deck .te-where-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck .te-where-session { min-height:48px; padding-top:4px; align-items:baseline; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-where-session b { display:block; color:var(--te-ink); font:700 14px/20px 'DM Sans',system-ui,sans-serif }

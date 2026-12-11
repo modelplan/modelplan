@@ -129,6 +129,11 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   await expect(codex.locator('[role=rowheader] .te-vendor')).toHaveCSS('width', '16px');
   await expect(codex.locator('sup')).toHaveText('K');
   await expect(codex.locator('sup')).toHaveCSS('font-size', '11px');
+  data.details.publication.models[1].name = 'Claude Sonnet 4.6';
+  expect(await receive('display', { data })).toBe(true);
+  const model = claude.locator('.te-where-model');
+  await expect(model).toHaveText('Claude Sonnet 4.6 ★H');
+  expect(await model.evaluate(cell => cell.scrollWidth <= cell.clientWidth)).toBe(true);
   const projects = page.locator('[data-role=te-where-projects]');
   await expect(projects.locator('h2')).toContainText('Today · 2 sessions · 1 running');
   await page.getByRole('button', { name: '1 · Codex' }).click();
