@@ -363,3 +363,14 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-tour-controls [data-tour="next"] { color: #f1a252; border-color: #b8773b; }
 .te-tour-controls button:focus-visible { outline: 2px solid #fff8eb; outline-offset: 2px; }
 .te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }
+
+.te-deck .te-gap-reading { background:none; border:0; padding:0; color:inherit; font:inherit; cursor:pointer }
+.te-deck .te-gap-reading:focus-visible { outline-offset:-2px }
+.te-gap-track { position:relative; height:13px; margin:9px 4px 4px 0; border-left:1px solid var(--te-accent) }
+.te-gap-track i { position:absolute; display:block }
+.te-gap-track .te-gap-run { left:0; top:6px; border-top:2px dashed var(--te-ink) }
+.te-gap-track .te-gap-band { right:0; top:2px; height:9px; border:1px solid var(--te-rule);
+  background:repeating-linear-gradient(135deg,transparent 0 3px,var(--te-muted) 3px 4px,transparent 4px 7px) }
+.te-gap-track .te-gap-dot { top:3px; width:8px; height:8px; margin-left:-4px; border:1px solid var(--te-ink);
+  border-radius:50%; background:var(--te-glass); z-index:1 }
+.te-gap-track .te-gap-reset { right:0; height:13px; border-right:2px solid var(--te-ink) }

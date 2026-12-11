@@ -48,8 +48,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const lanes = (selected ? selected.windows.map(window => ({ row: selected, label: local(window.wire.label), windows: [window] })) :
     rows.map(row => ({ row, label: local(row.row.name), windows: row.windows.filter(planWide) })));
   const html = lanes.map(({ row, label, windows }, index) => {
-    const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
-    const metered = !row.failed && !row.consent && row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
+    const usable = !row.stale && !row.consent && windows.some(window => window.remaining !== null);
+    const metered = !row.stale && !row.consent && row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
     const changes = [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN])
       .filter(at => at > now && at < end)].sort((a, b) => a - b);
     const bands = changes.slice(0, -1).map((start, at) => {

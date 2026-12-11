@@ -358,7 +358,7 @@ export const teTourWords = {
       ['Number keys pick a subscription', 'Press 1–4 to select a subscription, All for the overview, and Page for the next four.', 'An orange lamp marks your selection. A breathing white lamp marks a running tool.'],
       ['Page keys switch the view', 'Quota, Usage, Projects, and Models. Press Models again for 3D.', 'Keyboard shortcuts are ⌘1–⌘4.'],
       ['The knob compares tiers', 'Turn it to compare ability, cost, and speed with the current effort.', 'Press to return. Hold to see the current effort.'],
-      ['The time tape looks ahead', 'Drag or scroll the tape, or focus it and use Left and Right to see another time.', 'Choose a diamond to see the reset source.'],
+      ['The time tape looks ahead', 'Drag or scroll the tape, or focus it and use Left and Right to see another time.', 'Select a reading to inspect its gap and a diamond to see the reset source.'],
       ['Glance and the Deck', 'Use the menu-bar icon for Glance. Its menu and the widget open the Deck.', 'Switch between the two with ⌘↩. Close or press ⌘W to dismiss.'],
     ],
   },
@@ -369,8 +369,29 @@ export const teTourWords = {
       ['编号键选择订阅', '按 1–4 选订阅，「全部」回总览，「翻页」换下一组四颗键。', '橙灯表示当前选择，白灯呼吸表示工具正在运行。'],
       ['页面键切换内容', '额度、用量、去向、模型。再按一次「模型」进入立体视图。', '键盘快捷键为 ⌘1–⌘4。'],
       ['旋钮比较档位', '转动旋钮，看新档位和当前档位的能力、成本、速度对比。', '轻按回到当前档，按住查看当前档。'],
-      ['时间带查看未来', '在时间带上拖动或滚动，也可聚焦后按左右方向键查看对应时刻。', '点 ◇ 查看重置的来源。'],
+      ['时间带查看未来', '在时间带上拖动或滚动，也可聚焦后按左右方向键查看对应时刻。', '点读数查看空档，点 ◇ 查看重置的来源。'],
       ['速览和操控台', '点菜单栏图标进入速览，用菜单或挂件打开操控台。', '按 ⌘↩ 在两者之间切换。点「收起」或按 ⌘W 关闭。'],
     ],
+  },
+} as const;
+
+export const teEdgeWords = {
+  en: {
+    freshness: 'Latest quota needs a fresh reading',
+    empty: 'Add a subscription in Settings',
+    formatSettings: 'Review this reader in Subscriptions',
+    gap: 'Gap', estimate: 'Estimated from recent usage',
+    covered: 'Could cover the gap', noCover: 'No confirmed alternative for the full gap',
+    exhausted: 'Exhausted until reset', expected: 'Expected run-out',
+    inspect: 'View gap',
+  },
+  'zh-CN': {
+    freshness: '等待最新额度读数',
+    empty: '在设置里接入订阅',
+    formatSettings: '在订阅里查看这家的读取方式',
+    gap: '空档', estimate: '按近期速度估算',
+    covered: '空档里能接上', noCover: '还没有能覆盖整个空档的订阅',
+    exhausted: '额度用完，等待恢复', expected: '预计用完',
+    inspect: '查看空档',
   },
 } as const;

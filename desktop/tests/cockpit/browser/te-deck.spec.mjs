@@ -188,11 +188,11 @@ test('TE-04: an app-owned Quota Gauges selection supersedes a local consent sele
   await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
   expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef })).toBe(true);
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Codex/);
-  await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '1 · Codex' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: /Pending Test/ }).press('Enter');
   await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
   expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef, scopeRevision: 1 })).toBe(true);
-  await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '1 · Codex' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('TE-05: saved percentage basis changes both the quota value and bar on load and live', async ({ page }) => {
@@ -313,7 +313,7 @@ test('D703: stale values keep their place; unread values explain remediation', a
   claude.state = 'failed';
   expect(await receive('display', { data })).toBe(true);
   await expect(page.getByRole('row').filter({ hasText: 'Codex' })).toContainText('25m ago');
-  await expect(page.getByRole('heading', { name: /Available: .*Codex/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Available: .*Codex/ })).toHaveCount(0);
   await page.getByRole('button', { name: /Claude Code/ }).click();
   await expect(page.getByRole('heading', { name: 'No permission to read' })).toBeVisible();
   await expect(page.getByText(/Full Disk Access/)).toBeVisible();
@@ -425,4 +425,66 @@ test('D703: only verified recent activity lights a steady lamp in Reduce Motion'
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await receive('appearance', { ...appearance, reduceMotion: true })).toBe(true);
   expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('none');
+});
+
+test('TE empty quota offers the real Subscriptions action', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = [];
+  expect(await receive('display', { data })).toBe(true);
+  const add = page.getByRole('button', { name: 'Subscriptions', exact: true });
+  await expect(add).toBeVisible({ timeout: 1500 });
+  await add.click();
+  expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('openSettingsSubscriptions');
+  await expect(page.locator('[data-role=te-next]')).toBeDisabled();
+});
+
+test('TE an old reading stays visible but drops the current availability claim at ten minutes', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = data.projection.rows.slice(0, 1);
+  const [row] = data.projection.rows;
+  row.accounts[0].observedAt = '2026-11-04T11:50:01Z';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Available: Codex' })).toBeVisible();
+  row.accounts[0].observedAt = '2026-11-04T11:50:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-reading.stale')).toContainText('10m ago');
+  await expect(page.locator('[data-role=quota-value]').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Available: Codex' })).toHaveCount(0, { timeout: 1500 });
+});
+
+test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const [codex] = data.projection.rows;
+  codex.accounts[0].windows[0].remainingPercent = 0;
+  expect(await receive('display', { data })).toBe(true);
+  const reading = page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' });
+  await expect(reading).toBeVisible();
+  await reading.focus();
+  await expect(reading).toBeFocused();
+  await page.keyboard.press('Enter');
+  const gap = page.locator('[data-role=te-quota-gap]');
+  await expect(gap).toContainText('Gap');
+  await expect(gap).toContainText('Codex');
+  await expect(gap.locator('[data-role=te-gap-reset]')).toBeVisible();
+  await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(gap).toHaveCount(0);
+});
+
+test('TE a changed vendor format checks for updates only when the host can do so', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const [row] = data.projection.rows;
+  row.state = 'failed';
+  Object.assign(row.accounts[0], { valueState: 'retained',
+    lastFailure: { code: 'schema_changed', at: '2026-11-04T11:59:00Z' } });
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(page.getByRole('button', { name: /Check for updates/ })).toHaveCount(0, { timeout: 1500 });
+  expect(await receive('appearance', { ...appearance, teCanUpdate: true })).toBe(true);
+  await page.getByRole('button', { name: /Check for updates/ }).click();
+  expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
 });
