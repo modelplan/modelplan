@@ -31,7 +31,6 @@
           "DockPulseDragLogicTests",
           "DockPulseDragPersistenceTests",
           "DockRingReadoutFadeTests",
-          "DockWorkingHostInjectionTests",
           "G1WidgetSettingsJourneys",
           "HostVerifiedWindowAdapterTests",
           "MENU04MenuBarDisplayTests",
@@ -112,7 +111,6 @@
           "DockPulseDragLogicTests",
           "DockPulseDragPersistenceTests",
           "DockPulsePlacementNormalEntryTests",
-          "DockWorkingHostInjectionTests",
           "EngineLifecycleNormalEntryTests",
           "G1CardThemeAndGlowTests",
           "G1WidgetSettingsJourneys",
@@ -139,7 +137,6 @@
       ],
       "classes": {
         "app-integration": [
-          "DockWorkingHostInjectionTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
@@ -428,7 +425,6 @@
           "CommunityPlacementSaveTests",
           "DockBehaviourTests",
           "DockContentProviderTests",
-          "DockWorkingHostInjectionTests",
           "H33DockPresenterTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",

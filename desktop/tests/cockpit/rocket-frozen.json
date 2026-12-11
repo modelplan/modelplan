@@ -40,6 +40,7 @@
     "visual-scenes.spec.mjs"
   ],
   "nativeGuiClasses": [
+    "app-integration:DockWorkingHostInjectionTests",
     "app-integration:G390RingTimeDotTests",
     "app-integration:G3CardMarkAndGapTests",
     "app-integration:G3_125RingClosureTests"
@@ -81,6 +82,21 @@
   "nativeGuiReasons": {
     "app-integration:G390RingTimeDotTests": "D709: checks the Rocket quota ring time dot, which the TE widget replaces.",
     "app-integration:G3CardMarkAndGapTests": "D709: checks the Rocket card mark, magnified ring, gap and arrow, which the TE widget card replaces.",
-    "app-integration:G3_125RingClosureTests": "D709: checks the Rocket ring closure artwork, which the TE widget replaces."
+    "app-integration:G3_125RingClosureTests": "D709: checks the Rocket ring closure artwork, which the TE widget replaces.",
+    "app-integration:DockWorkingHostInjectionTests": "D709: exercises the Rocket flame renderer, nozzle spin layer and their animation lifecycle."
+  },
+  "nativeGuiCases": {
+    "app-integration:D65ZeroQuotaTests/testD667EmptyWindowDrawsDimNeutralTrackShadedFaceDimmedMarkAndRestoreText": "D709: samples Rocket ring track and face pixels for an empty quota window.",
+    "app-integration:HostPairedProjectionTests/testNormalEntryMagnifiesNozzleWithoutMovingItsReadout": "D709: checks the Rocket nozzle magnification and its raster.",
+    "app-integration:HostPairedProjectionTests/testS07NormalEntryDistinguishesPaintedHelpTargetsAndFocus": "D709: hit-tests painted Rocket ring, nozzle, clock and notice help anchors.",
+    "app-integration:P1ExactPlacementTests/testG323DisabledIgnitionShowsTheRedCapWithoutADarkVeil": "D709: measures the red Rocket ignition cap pixels.",
+    "app-integration:P1ExactPlacementTests/testG330FaceColourMatchesThePrototypePerDepthBand": "D709: measures Rocket hull colours by depth band.",
+    "app-integration:P1ExactPlacementTests/testG330RingCentresSitAcrossTheFaceLikeThePrototype": "D709: measures the Rocket prototype ring centres.",
+    "app-integration:P1ExactPlacementTests/testG332NoRingLabelIsClippedForAnyKnownVendor": "D709: checks fallback labels against the Rocket ring face glyph box.",
+    "app-integration:P1ExactPlacementTests/testRendersTheReadingsUsedForThePrototypeComparison": "D709: captures the retired Rocket face for the prototype comparison.",
+    "app-integration:P1ExactPlacementTests/testRingSitsHalfwayAcrossTheFaceByDefault": "D709: measures the Rocket ring position across the face.",
+    "app-integration:WP15WidgetRingCardGUITests/testEmptyWidgetIsAnEmptyRingWithTheRocketMarkAndNoQuestionMark": "D709: checks the Rocket mark ink in the empty ring.",
+    "app-integration:ZaiMarkSwitchTests/testDisabledSwitchDrawsZhipusOwnMark": "D709: renders the Rocket T2 skin station to check its mark artwork.",
+    "app-integration:ZaiMarkSwitchTests/testNoticePulseIsFirstAppearanceOnlyAndHonoursReduceMotion": "D709: counts the Rocket nozzle notice pulse animations."
   }
 }
