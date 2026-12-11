@@ -694,7 +694,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			s.credentialWait[job.key] = true
 			s.pending[job.key] = s.now().Add(wire.RequestTimeout)
 			s.mu.Unlock()
-			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope})
+			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual})
 			keepPending = err == nil
 		}
 		return
@@ -806,8 +806,9 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 		return nil
 	}
 	paths := s.paths(admission, ticket)
-	plan, err := s.plan(paths, need.Scope, s.now())
-	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending || plan.At.After(s.now()) {
+	now := s.now()
+	plan, err := s.plan(paths, need.Scope, now)
+	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending || plan.Deadline(need.manualRefresh).After(now) {
 		return nil
 	}
 	grant, ok := paths.ReaderAccessGrant("claude")
@@ -841,6 +842,9 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	}
 	grant.Credential = func(context.Context) ([]byte, string) { return payload, status }
 	paths.ReaderAccess.Grants["claude"] = grant
+	if need.manualRefresh {
+		ctx = quota.WithManualRefresh(ctx)
+	}
 	err = s.config.Run(ctx, paths, need.Scope, s.now())
 	payload = nil
 	result.AccessToken = nil
