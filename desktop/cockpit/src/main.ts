@@ -14,7 +14,8 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
   Object.defineProperty(window, 'modelPlanTEPanel', { value: mountTEPanel(root,panel,message=>host?.messageHandlers?.tePanel?.postMessage(message)) });
 } else if(pageId&&origin&&root&&window.top===window) {
   let bridge:CockpitBridge;
-  const skin=url.searchParams.get('skin')==='te'?createTESkin():createRocketSkin();
+  // Spec 1.3 / D695: the native Glance window loads the TE page with form=glance (same renderer as the Deck).
+  const skin=url.searchParams.get('skin')==='te'?createTESkin(url.searchParams.get('form')==='glance'?'glance':'deck'):createRocketSkin();
   const mounted=skin.mount(root,{
     action:(action,tool,sources)=>bridge.action(action,tool,sources),
     acknowledge:ids=>bridge.acknowledgeCautions(ids),
