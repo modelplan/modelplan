@@ -15,7 +15,7 @@ import ModelPlanSettings
 /// with a synthetic resource reader in place of this Mac's. One journey: the widget ring and its hover card, the
 /// cockpit column and its big screen, then Settings › Plugins Off clears both surfaces and stops sampling.
 /// It needs the canonical official cockpit and the synthetic-test CLI (as the G3-42 tests) and skips without them.
-extension CommunityCockpitEntryTests {
+extension FrozenRocketCockpitTests {
     private final class JourneyReader: ResourceReader {
         private(set) var reads = 0
         func read(uptime: TimeInterval, unixMs: Int64) -> ResourceSample? {
@@ -39,7 +39,7 @@ extension CommunityCockpitEntryTests {
     }
 
     @MainActor func testResourcePluginInstalledJourneyWidgetCardColumnScreenAndSettingsOff() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -47,11 +47,11 @@ extension CommunityCockpitEntryTests {
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("resource-journey-" + UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
         let helper = app.appendingPathComponent("Contents/Helpers/modelplan")
-        let environment = try await Self.syntheticHome(root, helper: helper)
+        let environment = try await CommunityCockpitEntryTests.syntheticHome(root, helper: helper)
         // The resource column sits beside a subscription column; with none the page shows the CKP-ENG-57 empty engine.
-        try Self.seedCodexSubscription(root)
+        try CommunityCockpitEntryTests.seedCodexSubscription(root)
 
         let reader = JourneyReader()
         let probe = ResourcePageProbe()
@@ -123,7 +123,7 @@ extension CommunityCockpitEntryTests {
         }
         try await waitFor("the click shows the real cockpit page", seconds: 30) { shown() != nil }
         let page = try XCTUnwrap(shown()), web = try XCTUnwrap(page.verificationWebView)
-        try await waitFor("the synthetic Codex subscription draws the engine table") { await self.js(web, "String(\(Self.engineDrawnScript))") == "true" }
+        try await waitFor("the synthetic Codex subscription draws the engine table") { await self.js(web, "String(\(CommunityCockpitEntryTests.engineDrawnScript))") == "true" }
         try await waitFor("the page runs the resource column") { host.visibility.columnShown }
         XCTAssertEqual(ResourceCadence.interval(host.visibility), 2, "column shown: the column setting")
         let key = ".eng-keys .pl-key[data-plugin=\"resources\"]"
