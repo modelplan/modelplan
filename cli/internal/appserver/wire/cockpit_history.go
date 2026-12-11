@@ -165,6 +165,8 @@ type CockpitCostModels struct {
 // CockpitModelCost is one model's use from one source in a range. Model is a published model
 // ID or "unknown". EstimatedUsd is null when none of its tokens had a price.
 type CockpitModelCost struct {
+	// Trend holds observed tokens at hourly (today) or daily (7 and 30 days) resolution.
+	Trend          []int64  `json:"trend,omitempty" null:"forbidden" schema:"maxItems=30"`
 	Model          string   `json:"model" schema:"minLength=1,maxLength=128"`
 	Source         string   `json:"source"`
 	EstimatedUsd   *float64 `json:"estimatedUsd" null:"coalesced" schema:"minimum=0"`

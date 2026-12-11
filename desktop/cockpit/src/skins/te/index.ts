@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 import type { Appearance, CockpitView, ShellState } from '../../bridge.js';
-import type { CockpitActions, CockpitSkin, DeckModel } from '../../deck-model.js';
+import { deckModel, type CockpitActions, type CockpitSkin, type DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } from '../../range.js';
+import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
@@ -348,14 +349,15 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
       selected, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const where = screenPage === 2 && !firstRun && !focusedTool ?
-      whereHTML(model?.data, rows, selected, range, appearance, now) : undefined;
+      whereHTML(model?.data, rows, selected, range, appearance, now, rowBrand) : undefined;
     const modelsPage = screenPage === 3 && !firstRun && !focusedTool;
     const map = modelsPage ? modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale) : undefined;
     const modelView = map ? { top: map.html, lower: key ? compare(key, true) : '', labels: '' } : undefined;
     const pageView = usage ?? where ?? modelView;
     const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (map?.wireframe ?
       teModelWords[appearance.locale].view3D : selected ? local(selected.row.name) : text('all')) :
-      selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
+      focusedTool ? tePageNames[appearance.locale][screenPage] + ' · ' + focusedTool.name :
+      selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
@@ -771,7 +773,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const view: Omit<CockpitView, 'render'> = {
     configure,
     updateAppearance(value, now, threshold, used, all, order, hidden) {
-      if (model) model = { ...model, now };
+      if (model) model = deckModel(model.received, now);
       configure(value, threshold, used, all, order, hidden);
     },
     shell(value: ShellState) {
@@ -790,11 +792,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     nextDeadline() {
       if (!model) return null;
-      const quota = quotaDeadline(rows, model.now);
-      if (model.data.history?.coverage !== 'local-history') return quota;
-      return Math.min(quota ?? Infinity, nextUsageDeadline(model.now, screenPage === 1 ? range : '30d'));
+      const usage = model.data.history?.coverage === 'local-history' ?
+        nextUsageDeadline(model.now, screenPage === 1 ? range : '30d') : Infinity;
+      const next = Math.min(quotaDeadline(rows, model.now) ?? Infinity, nextSessionActivityDeadline(model.received, model.now), usage);
+      return Number.isFinite(next) ? next : null;
     },
-    tick(now) { if (model) { model = { ...model, now }; refresh(); } },
+    tick(now) { if (model) { model = deckModel(model.received, now); refresh(); } },
     detected(tools) {
       const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
       if (selected && detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) scope = 'all';

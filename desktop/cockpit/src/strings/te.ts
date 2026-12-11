@@ -257,13 +257,15 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
 export const teUsageWords = {
   en: {
     today: "Today · hourly", "7d": "7 days · daily", "30d": "30 days · weekly", now: "Today",
-    weeksAgo: "{n}w ago", lastWeek: "Last 7 days", share: "Share ", estimate: "est.",
+    weeksAgo: "{n}w ago", lastWeek: "This week", share: "Share ", estimate: "est.",
+    hourly: "Hourly", daily: "Daily", noRecord: "No record",
     tokens: "tokens", output: "output tokens", empty: "No recorded usage", noModels: "No model breakdown",
     waiting: "Waiting for consent", estimateLabel: "Est.", peak: "Hatch = peak",
   },
   "zh-CN": {
-    today: "今天 · 每小时", "7d": "7 天 · 每天", "30d": "30 天 · 每周", now: "今",
-    weeksAgo: "{n} 周前", lastWeek: "近 7 天", share: "占 ", estimate: "估算",
+    today: "今天 · 每小时", "7d": "7天 · 每天", "30d": "30天 · 每周", now: "今",
+    weeksAgo: "{n} 周前", lastWeek: "本周", share: "占 ", estimate: "估算",
+    hourly: "每小时", daily: "每天", noRecord: "没有记录",
     tokens: "token", output: "输出 token", empty: "没有用量记录", noModels: "没有型号明细",
     waiting: "等你同意", estimateLabel: "估算", peak: "斜线 = 高峰",
   },
@@ -273,14 +275,14 @@ export const teWhereWords = {
   en: {
     sessions: "Sessions", projects: "Projects", tokens: "Tokens", model: "Model",
     independent: "Independent chats", home: "Home folder", noProject: "No project", unnamed: "Unnamed project",
-    hidden: "Project name hidden", running: "Running", last: "Last {at}", count: "{n} sessions",
+    hidden: "Project name hidden", running: "Running", last: "Last seen {at} ago", count: "{n} sessions", oneSession: "1 session", countSeparator: " · ", activeCount: "{n} running",
     listed: "From the listed sessions", noSessions: "No sessions recorded", noProjects: "No projects recorded",
     moreSessions: "More sessions fall outside this list", moreProjects: "More projects fall outside this list",
   },
   "zh-CN": {
     sessions: "会话", projects: "项目", tokens: "token", model: "型号",
     independent: "独立对话", home: "主目录", noProject: "没有项目", unnamed: "未命名项目",
-    hidden: "项目名已隐藏", running: "运行中", last: "最近 {at}", count: "{n} 个会话",
+    hidden: "项目名已隐藏", running: "运行中", last: "最近 {at}前", count: "{n} 个会话", oneSession: "1 个会话", countSeparator: " ", activeCount: "运行中 {n} 个",
     listed: "按列表中的会话统计", noSessions: "没有会话记录", noProjects: "没有项目记录",
     moreSessions: "还有会话未列出", moreProjects: "还有项目未列出",
   },
