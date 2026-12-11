@@ -130,10 +130,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-lower p { margin:4px 0 }
 .te-deck .te-top[data-usage=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-usage=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-usage-labels, .te-deck .te-usage-row { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 72px; gap:8px }
+.te-deck .te-usage-labels, .te-deck .te-usage-row { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
 .te-deck .te-usage-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck .te-usage-labels small { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-usage-labels small span { display:block; text-align:right }
+.te-deck .te-usage-header-meta { display:flex; gap:8px; align-items:baseline; white-space:nowrap }
 .te-deck .te-usage-row { align-items:start; min-height:48px; padding-top:4px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-usage-name { position:relative; min-width:0; white-space:nowrap; padding-right:4px }
 .te-deck .te-usage-name .te-vendor { position:absolute; top:1px; left:-22px }
@@ -141,7 +141,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-usage-row small, .te-deck .te-usage-row .te-muted {
   display:block; white-space:nowrap; color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-name small { margin-top:6px }
-.te-deck .te-usage-row .te-usage-price b { color:var(--te-ink); font:700 19px/24px 'DM Sans',system-ui,sans-serif }
+.te-deck .te-usage-row .te-usage-price b { color:var(--te-muted); font:500 11px/24px 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-caption { display:flex; gap:6px }
 .te-deck .te-usage-row .te-muted { padding-top:6px }
 .te-deck .te-usage-name .star { color:var(--te-accent); font-style:normal }
@@ -150,10 +150,12 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-usage-row .te-value { color:var(--te-ink) }
 .te-deck .te-usage-row.stale .te-value { color:var(--te-muted) }
 .te-deck .te-usage-chart h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-usage-chart[data-peak=true] h2 { margin-bottom:4px }
 .te-deck .te-usage-peak { position:absolute; right:5px; bottom:1px; color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-bars { display:flex; white-space:nowrap }
 .te-deck .te-usage-slot { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
   flex:1 1 0; min-width:0; color:var(--te-muted); font:500 11px/18px 'DM Sans',system-ui,sans-serif }
+.te-deck .te-usage-chart[data-peak=true] .te-usage-slot { grid-template-rows:52px 18px }
 .te-deck .te-usage-slot[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
   background:repeating-linear-gradient(135deg,transparent 0 2.8px,var(--te-rule) 2.8px 4px) }
 .te-deck .te-usage-slot [data-role=te-usage-bar] { align-self:end; position:relative; width:62%;

@@ -195,8 +195,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     .map(peak => [Date.parse(peak.startsAt ?? ''), Date.parse(peak.endsAt ?? '')])
     .filter(([from, to]) => from < to);
   const overlapsPeak = (slot: Slot) => peaks.some(([from, to]) => from < slot.endsAt && to > slot.startsAt);
+  const hasPeak = slots.some(overlapsPeak);
   const chart = slots.map((slot, index) => {
-    const bar = bars[index], height = Math.round(bar.tokens * 66 / maximum);
+    const bar = bars[index], height = Math.round(bar.tokens * (hasPeak ? 52 : 66) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
@@ -206,13 +207,14 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const price = currency(total);
   const unit = cost ? words.tokens : words.output;
   return {
+    rangeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
-      <small>${totals.size ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}<span>${rangeLabel}</span></small></div>`,
+      <small>${totals.size ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}</small></div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
-    lower: `<section class="te-usage-chart" data-role="te-usage-chart">
+    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${totals.size ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') : unit}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${slots.some(overlapsPeak) ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
   };
 }
