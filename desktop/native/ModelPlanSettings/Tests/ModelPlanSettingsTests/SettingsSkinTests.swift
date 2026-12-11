@@ -32,6 +32,7 @@ final class SettingsSkinTests: XCTestCase {
 
     func testD709TheAppearancePaneOmitsSkinButDecodesExistingPreferences() throws {
         XCTAssertFalse(Settings65Homes.appearance.keys.contains(.skin))
+        XCTAssertNoThrow(try SettingsStructure(panes: SettingsStructure.task65.panes))
         XCTAssertTrue(Settings65Homes.appearance.keys.contains(.motion))
         var p = SettingsPreferences()
         XCTAssertEqual(EffectiveSettings(p, environment: SettingsEnvironment()).skin, .graphite)

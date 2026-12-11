@@ -33,12 +33,14 @@ public struct SettingsStructure: Equatable, Sendable {
     public let panes: [SettingsPaneDefinition]
     public init(panes: [SettingsPaneDefinition]) throws {
         let keys = panes.flatMap { $0.groups.flatMap(\.keys) }
+        // D709 retains the legacy preference on disk without requiring a settings control.
+        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin])
         guard !panes.isEmpty, panes.count <= 32, Set(panes.map(\.id)).count == panes.count,
               panes.allSatisfy({ pane in
                   validSettingsIdentifier(pane.id) && !pane.title.english.isEmpty && !pane.title.chinese.isEmpty &&
                   Set(pane.groups.map(\.id)).count == pane.groups.count &&
                   pane.groups.allSatisfy { validSettingsIdentifier($0.id) && !$0.keys.isEmpty }
-              }), keys.count == Set(keys).count, Set(keys) == Set(SettingKey.allCases) else { throw SettingsError.invalidCatalogue }
+              }), keys.count == Set(keys).count, requiredKeys.isSubset(of: Set(keys)) else { throw SettingsError.invalidCatalogue }
         self.panes = panes
     }
     private init(provisional panes: [SettingsPaneDefinition]) { self.panes = panes }
