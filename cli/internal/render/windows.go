@@ -115,7 +115,7 @@ func (s Style) BillingSuffix(cs []advise.BillingContext, model string) string {
 		if c.EffectiveCost != nil {
 			effective = fmt.Sprintf("%.3g", *c.EffectiveCost)
 		}
-		name := rows.PlanDisplayLabel("user", c.PlanID, "", s.T != EN)
+		name := rows.PlanDisplayLabel("user", c.PlanID, c.DeclaredPlanName, s.T != EN)
 		if s.T.Pts == "pts" {
 			parts = append(parts, fmt.Sprintf("%s: base %s × %s = %s now", name, base, strings.TrimPrefix(rate, "×"), effective))
 		} else {
@@ -141,7 +141,7 @@ func (s Style) BillingHint(w io.Writer, cs []advise.BillingContext) {
 		return
 	}
 	c := first
-	name := rows.PlanDisplayLabel("user", c.PlanID, "", s.T != EN)
+	name := rows.PlanDisplayLabel("user", c.PlanID, c.DeclaredPlanName, s.T != EN)
 	when := c.NextCheaperAt.Local().Format("Jan 02 15:04 MST")
 	ratio := *c.NextMultiplier / *c.MultiplierNow
 	unverified := ""

@@ -13,12 +13,13 @@ import (
 // runs GLM on the user's Zhipu plan, not on Claude's), as the user declared it in local.json,
 // with how the publication says that plan counts use (client-v1.3 planMetering).
 type Plan struct {
-	ID           string `json:"planId"`
-	Generation   string `json:"generation,omitempty"`
-	Region       string `json:"region,omitempty"`
-	Basis        string `json:"basis"`
-	BasisAssumed bool   `json:"basisAssumed,omitempty"`
-	Unit         string `json:"unit,omitempty"`
+	ID               string `json:"planId"`
+	Generation       string `json:"generation,omitempty"`
+	Region           string `json:"region,omitempty"`
+	Basis            string `json:"basis"`
+	BasisAssumed     bool   `json:"basisAssumed,omitempty"`
+	Unit             string `json:"unit,omitempty"`
+	DeclaredPlanName string `json:"-"`
 
 	m     *digest.MeteredPlan
 	d     *digest.Digest
@@ -54,14 +55,13 @@ func Link(a *quota.Account, r quota.Report, d *digest.Digest) (quota.Account, *P
 		if p != nil {
 			return *a, nil // two declared plans meter this model: which one pays is not known
 		}
-		p, from = newPlan(u.Plan, m, d), u
-		p.Region = u.Region
+		p, from = newPlan(u, m, d), u
 	}
 	if p == nil {
 		return *a, nil
 	}
 	eff := *a
-	eff.Plan = p.ID
+	eff.Plan, eff.DeclaredPlanName = p.ID, p.DeclaredPlanName
 	if len(a.Windows) == 0 {
 		src := from
 		if len(from.Windows) == 0 {
@@ -79,8 +79,8 @@ func Link(a *quota.Account, r quota.Report, d *digest.Digest) (quota.Account, *P
 	return eff, p
 }
 
-func newPlan(id string, m *digest.MeteredPlan, d *digest.Digest) *Plan {
-	p := &Plan{ID: id, Generation: m.Generation, Basis: m.Basis, BasisAssumed: m.BasisAssumed, Unit: m.Unit, m: m, d: d, rules: map[string]bool{}}
+func newPlan(a *quota.Account, m *digest.MeteredPlan, d *digest.Digest) *Plan {
+	p := &Plan{ID: a.Plan, Generation: m.Generation, Region: a.Region, DeclaredPlanName: a.DeclaredPlanName, Basis: m.Basis, BasisAssumed: m.BasisAssumed, Unit: m.Unit, m: m, d: d, rules: map[string]bool{}}
 	for _, r := range m.TimeRules {
 		p.rules[r] = true
 	}
@@ -235,9 +235,7 @@ func planOf(a *quota.Account, d *digest.Digest) *Plan {
 		return nil
 	}
 	if m := d.Metering(a.Plan, a.Generation); m != nil {
-		p := newPlan(a.Plan, m, d)
-		p.Region = a.Region
-		return p
+		return newPlan(a, m, d)
 	}
 	return nil
 }
