@@ -147,7 +147,7 @@ import ModelPlanResources
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
-                guard let bundle = owner.verifiedBundle else { return nil }
+                guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
                 return TEAuxiliaryPanel(bundle: bundle)
             }
             application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }

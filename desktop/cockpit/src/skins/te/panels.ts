@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { escapeHTML as html } from './tape.js';
+import { tePanelWords } from '../../strings/te.js';
 
 export type TEPanelKind = 'settings' | 'about';
 type Appearance = 'system' | 'day' | 'night';
@@ -16,25 +17,6 @@ const choices = {
   contrast: ['false', 'true'], keySounds: ['false', 'true'], haptics: ['false', 'true'], selfTest: ['false', 'true'],
 } as const;
 const links = ['website', 'source', 'privacy', 'license'] as const;
-const copy = {
-  en: {
-    settings: 'Settings', about: 'About ModelPlan', close: 'Close', subscriptions: 'Subscriptions', manage: 'Manage…',
-    keySounds: 'Key sounds', haptics: 'Haptics', selfTest: 'Launch self-test', motion: 'Reduce motion', contrast: 'Contrast',
-    appearance: 'Appearance', channel: 'Update channel', off: 'Off', on: 'On', system: 'Follow system',
-    day: 'Silver · day', night: 'Black · night', standard: 'Standard', more: 'Enhanced', stable: 'Stable', beta: 'Beta',
-    info: 'Local quota and usage for your AI subscriptions',
-    website: 'Website', source: 'Source', privacy: 'Privacy', license: 'License',
-  },
-  'zh-CN': {
-    settings: '设置', about: '关于 ModelPlan', close: '关闭', subscriptions: '订阅', manage: '管理…',
-    keySounds: '按键声音', haptics: '触感', selfTest: '启动自检', motion: '减少动态', contrast: '对比度',
-    appearance: '外观', channel: '更新通道', off: '关', on: '开', system: '跟随系统',
-    day: '银 · 日', night: '黑 · 夜', standard: '标准', more: '增强', stable: '正式', beta: '测试',
-    info: '查看 AI 订阅的本机额度和用量',
-    website: '网站', source: '源码', privacy: '隐私', license: '许可',
-  },
-} as const;
-
 function snapshot(value: unknown): value is Snapshot {
   if (!value || typeof value !== 'object') return false;
   const state = value as Record<string, unknown>;
@@ -55,7 +37,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   let fade: Animation | undefined;
   const close = () => post(JSON.stringify({ action: 'close' }));
   const render = (state: Snapshot | null) => {
-    const words = copy[state?.locale ?? 'en'];
+    const words = tePanelWords[state?.locale ?? 'en'];
     const row = (key: Setting, labels: readonly string[]) => `<div class="te-panel-row">
       <span id="te-setting-${key}">${words[key]}</span><div class="te-panel-rocker" role="group" aria-labelledby="te-setting-${key}">
       ${choices[key].map((value, index) => `<button type="button" data-setting="${key}" data-choice="${value}"

@@ -303,3 +303,22 @@ export const teReminderWords = {
   en: { unread: "{n} unread", none: "No unread reminders", close: "Press again to mark as read" },
   "zh-CN": { unread: "{n} 条未读", none: "没有未读提醒", close: "再按一次标为已读" },
 } as const;
+
+export const tePanelWords = {
+  en: {
+    settings: 'Settings', about: 'About ModelPlan', close: 'Close', subscriptions: 'Subscriptions', manage: 'Manage…',
+    keySounds: 'Key sounds', haptics: 'Haptics', selfTest: 'Launch self-test', motion: 'Reduce motion', contrast: 'Contrast',
+    appearance: 'Appearance', channel: 'Update channel', off: 'Off', on: 'On', system: 'Follow system',
+    day: 'Silver · day', night: 'Black · night', standard: 'Standard', more: 'Enhanced', stable: 'Stable', beta: 'Beta',
+    info: 'Local quota and usage for your AI subscriptions',
+    website: 'Website', source: 'Source', privacy: 'Privacy', license: 'License',
+  },
+  'zh-CN': {
+    settings: '设置', about: '关于 ModelPlan', close: '关闭', subscriptions: '订阅', manage: '管理…',
+    keySounds: '按键声音', haptics: '触感', selfTest: '启动自检', motion: '减少动态', contrast: '对比度',
+    appearance: '外观', channel: '更新通道', off: '关', on: '开', system: '跟随系统',
+    day: '银 · 日', night: '黑 · 夜', standard: '标准', more: '增强', stable: '正式', beta: '测试',
+    info: '查看 AI 订阅的本机额度和用量',
+    website: '网站', source: '源码', privacy: '隐私', license: '许可',
+  },
+} as const;
