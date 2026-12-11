@@ -193,6 +193,33 @@ test('Design review #1716 r3: a subscription past its limit on overage goes last
   await expect(page.getByRole('heading', { name: /^Available:/ })).toHaveText('Available: Codex, Gemini CLI (PAYG)');
 });
 
+test('Codex review #1716: an exhausted hard limit wins over an overage-enabled window; the subscription is not available', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const gemini = data.projection.rows[3].accounts[0];
+  const seed = gemini.windows[0];
+  gemini.windows = [{ ...seed, id: 'five', full: true, remainingPercent: 0 },
+    { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' }, full: false, remainingPercent: 0 }];
+  data.projection.rows = [data.projection.rows[0], data.projection.rows[3]];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: /^Available:/ })).toHaveText('Available: Codex');
+});
+
+test('Codex review #1716: Glance reads the plan-wide window, never a model-scoped one in its place', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const codex = data.projection.rows[0].accounts[0];
+  const seed = codex.windows[0];
+  codex.windows = [
+    { ...seed, id: 'month', role: 'monthly', durationSeconds: 2_592_000, label: { en: 'Month', zh: '月' }, remainingPercent: 60 },
+    { ...seed, id: 'scoped', poolKey: 'models', durationSeconds: 18_000, label: { en: 'Extra model', zh: '专项型号' }, remainingPercent: 0 },
+  ];
+  expect(await receive('display', { data })).toBe(true);
+  const row = page.locator('.te-glance-row').first();
+  await expect(row.locator('.te-window-name')).toHaveText('30d');
+  await expect(row.locator('[data-role=reading-number]')).toHaveText('60%');
+});
+
 test('D695: keys 1–4 select a subscription in Glance like on the Deck', async ({ page }) => {
   await open(page);
   await page.locator('[data-role=te-subscription]').nth(1).click();

@@ -194,12 +194,15 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
 
   function availableRows(now: number) {
     const usable = (row: QuotaRow) => row.windows.filter(planWide).filter(window => window.remaining !== null);
+    // Admission: API credits, or every plan window has room or may run over (AUD-07). An exhausted hard limit always wins
+    // (Codex review #1716): payAsYouGo only labels and orders what is admitted.
+    const credits = (row: QuotaRow) => row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
     const metered = (row: QuotaRow) => payAsYouGo(row, now);
     const horizon = (row: QuotaRow) => Math.min(...usable(row).map(window => window.runOut ?? Infinity));
     const strength = (row: QuotaRow) => Math.min(...usable(row).map(window => window.full ? 100 : window.remaining!));
     return rows.filter(row => {
       const windows = usable(row);
-      return !row.failed && !row.consent && (metered(row) || windows.length > 0 &&
+      return !row.failed && !row.consent && (credits(row) || windows.length > 0 &&
         windows.every(window => window.full || (projectedRemaining(window, now + tapeOffset, now) ?? 0) > 0));
     }).sort((a, b) => Number(metered(a)) - Number(metered(b)) || horizon(b) - horizon(a) || strength(b) - strength(a));
   }
@@ -419,8 +422,11 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
       }
       const fields = slots(row.windows);
       const tightest = limiting(fields.filter((window): window is QuotaWindow => !!window));
-      // A full window is never the limiting one; the row then shows its first window (Full) like the Deck's columns.
-      const shown = tightest ?? fields.find((window): window is QuotaWindow => !!window);
+      // Glance (Codex review #1716): its one reading comes from all plan-wide windows, not the Deck's lossy column slots,
+      // so a model-scoped window never stands in for the plan. A full window is never the limiting one; then the first
+      // plan-wide window with a reading is shown.
+      const planWindows = row.windows.filter(planWide);
+      const shown = limiting(planWindows) ?? planWindows.find(window => window.remaining !== null) ?? planWindows[0];
       if (glance && !row.consent) {
         // Spec 1.3 / prototype compactSVG: one line per subscription, its tightest window only.
         return `<div role="row" class="${readingClass} te-glance-row">${summary}
