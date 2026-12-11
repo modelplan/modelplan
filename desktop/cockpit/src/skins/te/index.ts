@@ -10,6 +10,7 @@ import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } 
 import { teGeometry } from './geometry.js';
 import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
+import { usageHTML } from './usage.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 const brandMarks: Readonly<Record<string, string>> = {
@@ -38,6 +39,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let model: DeckModel | null = null;
   let detected: readonly DetectedTool[] = [];
   let formMotion: Animation | undefined;
+  let screenMotion: Animation | undefined;
+  let screenPage = 0;
   let active = false, page = 0, scope = 'all', alerts = false, more = false;
   let hostScope = 'all', hostScopeRevision = 0;
   let modelID = '', preview: string | null = null, holdingDial = false;
@@ -80,6 +83,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
   const top = screen.firstElementChild as HTMLElement, lower = screen.lastElementChild as HTMLElement;
   const subKeys = buttons('te-subscription'), modelButtons = buttons('te-model-key');
+  const rowBrand = (row: QuotaRow) => brand(row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ?
+    row.row.vendorKey : row.row.id, local(row.row.name));
   let rows: QuotaRow[] = [], models: ModelKey[] = [];
 
   const bar = (value: number, count = 12, needle?: number) =>
@@ -307,13 +312,13 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       button.dataset.exhausted = String(!!row && limiting(row.windows)?.remaining === 0);
       button.setAttribute('aria-pressed', String((!!row && row === selected) || scope === "consent:" + detectedOnly?.id));
       button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
-      const content = `<b>${index + 1}</b>${row ? brand(row.row.vendorKey ?? row.row.id, name) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
+      const content = `<b>${index + 1}</b>${row ? rowBrand(row) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
       if (button.innerHTML !== content) button.innerHTML = content;
     });
     buttons('te-page-key').forEach((button, index) => {
       button.innerHTML = icon(index) + tePageNames[appearance.locale][index];
-      button.disabled = index !== 0;
-      button.setAttribute('aria-pressed', String(index === 0));
+      button.disabled = index > 1;
+      button.setAttribute('aria-pressed', String(index === screenPage));
     });
     modelButtons.forEach((button, index) => {
       const entry = models[index];
@@ -334,14 +339,17 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, review("previewDisplay"));
     }
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
-    const heading = selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
     const firstRun = scope === 'all' && detectionList;
-    const rowsHTML = (selected ? [selected] : visible).map(row => {
+    const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : visible,
+      selected, now, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
+    const heading = usage ? tePageNames[appearance.locale][1] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
+      selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
+    const rowsHTML = usage?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
       const reserve = model && row.account ? cardFacts(model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
       const status = observe(row, now) || [plan, reserve ? teReserveText(appearance.locale, reserve) : ''].filter(Boolean).join(' · ');
-      const summary = `<strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>`;
+      const summary = `<strong>${rowBrand(row)}<span>${html(name)}<small>${html(status)}</small></span></strong>`;
       const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
       if (selected && !row.consent) {
         return `<div class="${readingClass} te-window-list" role="rowgroup">
@@ -363,13 +371,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       `<p class="te-muted">${review("noReminders")}</p>`}` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      conclusions(selected, visible, now, firstRun);
+      usage && !selected?.failed && !(preview && key && !holdingDial) ? usage.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
+    top.dataset.usage = String(!!usage);
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
     const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
       `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
-      ${!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : ''}
+      ${usage?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
     if (top.dataset.html !== topHTML) {
       top.innerHTML = topHTML;
@@ -382,6 +391,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       for (const marker of lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
         marker.style.left = marker.dataset.tapeLeft!;
         if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
+      }
+      for (const column of lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
+        column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
       }
       lower.dataset.html = lowerHTML;
       if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
@@ -470,7 +482,13 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!active) return;
     const selected = rows.find(row => row.id === scope);
     const dismissed = action === 'all' ? consentTool() : undefined;
-    if (/^[0-3]$/.test(action)) { select(Number(action)); return; }
+    if (/^[0-3]$/.test(action)) {
+      const previous = scope;
+      select(Number(action));
+      if (screenPage === 1 && scope !== previous && !scope.startsWith('consent:')) wipeUsage();
+      return;
+    }
+    const previousPage = screenPage, previousScope = scope, previousRange = range;
     if (action === 'close') {
       moveForm(false);
       return;
@@ -484,6 +502,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
     } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
       resetTape(); range = action as CockpitRange; actions.action('rangeSelect', range); preview = null;
+    } else if (action === 'page0' || action === 'page1') {
+      screenPage = Number(action.slice(-1));
+      resetTape(); preview = null; more = false; alerts = false;
     } else if (action === 'alerts') { alerts = !alerts; preview = null; more = false; }
     else if (action === 'dial') preview = null;
     else if (action === 'subscriptions') actions.action('openSettingsSubscriptions');
@@ -510,12 +531,23 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       if (entry) { modelID = entry.model.id; more = false; preview = null; }
     }
     refresh();
+    if ((previousPage === 1 || screenPage === 1) &&
+      (screenPage !== previousPage || range !== previousRange || scope !== previousScope) &&
+      screen.dataset.consent !== 'true') wipeUsage();
     if (action.startsWith('consent-review:')) {
       lower.querySelector<HTMLElement>('[data-role=consent-title]')?.focus({ preventScroll: true });
     } else if (dismissed) {
       const link = '[data-act="consent-review:' + CSS.escape(dismissed.id) + '"]';
       (top.querySelector<HTMLElement>(link) ?? get('te-all')).focus({ preventScroll: true });
     }
+  }
+
+  function wipeUsage() {
+    screenMotion?.cancel();
+    const fade = root.dataset.reduceMotion === 'true';
+    screenMotion = screen.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] :
+      [{ clipPath: 'inset(0 0 100% 0 round 7px)' }, { clipPath: 'inset(0 round 7px)' }],
+    { duration: fade ? 150 : 160, easing: 'ease-out' });
   }
 
   root.addEventListener('click', event => {
@@ -528,11 +560,18 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       refresh();
     } else act(button.dataset.act, button);
   }, { signal: abort.signal });
-  root.addEventListener('keydown', event => {
-    if (!active || !event.isTrusted || event.ctrlKey || event.key === 'Tab') return;
+  document.addEventListener('keydown', event => {
+    const target = event.target;
+    if (!active || !event.isTrusted || event.ctrlKey || event.key === 'Tab' ||
+      !(target instanceof Element) || (target !== document.body && !root.contains(target))) return;
     if (event.metaKey) {
       if (event.key.toLowerCase() === 'w') { event.preventDefault(); act('close'); }
-      else if (/^[1-4]$/.test(event.key)) event.preventDefault();
+      else if (/^[1-4]$/.test(event.key)) {
+        const button = buttons('te-page-key')[Number(event.key) - 1];
+        event.preventDefault();
+        if (button.disabled) return;
+        pressKey(button); releaseKey(button); act(button.dataset.act!, button);
+      }
       return;
     }
     const key = event.key.toLowerCase();
@@ -724,7 +763,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       active = value; root.inert = !value; root.dataset.active = String(value);
       if (!changed) return;
       if (value) moveForm(true);
-      else { formMotion?.cancel(); resetTape(); refresh(); }
+      else { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); refresh(); }
     },
     nextDeadline() { return model ? quotaDeadline(rows, model.now) : null; },
     tick(now) { if (model) { model = { ...model, now }; refresh(); } },
@@ -734,11 +773,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       detected = tools; refresh();
     },
     clear() {
-      resetTape(); numbers.clear(); noteTimer?.cancel(); note = '';
-      model = null; detected = []; page = 0; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
+      resetTape(); numbers.clear(); noteTimer?.cancel(); screenMotion?.cancel(); note = '';
+      model = null; detected = []; page = 0; screenPage = 0; scope = 'all'; preview = null; alerts = false; more = false; modelID = '';
       refresh();
     },
-    dispose() { formMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
+    dispose() { formMotion?.cancel(); screenMotion?.cancel(); resetTape(); noteTimer?.cancel(); abort.abort(); root.replaceChildren(); model = null; detected = []; },
   };
   return { view, render(value: DeckModel) { model = value; refresh(); }, dispose() { abort.abort(); } };
 }
