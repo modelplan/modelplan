@@ -651,9 +651,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 // managedBlackboxCache describes the committed entry, including amount-only facts.
 func managedBlackboxCache(round *blackbox.Round, previous, published readerEntry, now time.Time) {
 	if published.Account != nil {
-		account := *published.Account
-		pruneReaderWindows(&account, now)
-		if len(account.Windows) > 0 {
+		windows := visibleQuotaWindows(published.Account.Windows, published.Account.ObservedAt, now)
+		if len(windows) > 0 {
 			if !managedReadingRetained(published) {
 				round.Cache("replaced", "fresh_read")
 			} else {
