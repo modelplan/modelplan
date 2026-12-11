@@ -1111,14 +1111,22 @@ private actor LifecycleEngine: EngineClient {
         let node = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             .first { $0.accessibilityIdentifier() == "dock.overflow" })
         XCTAssertEqual(node.accessibilityValue() as? String, "2")
+        dock.refreshDockContent()
+        let updatedNode = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            .first { $0.accessibilityIdentifier() == "dock.overflow" })
+        XCTAssertTrue(updatedNode === node, "The same overflow control keeps its accessibility identity across a repaint")
         let lastTile = try XCTUnwrap(TEWidgetLayout(side: 56, count: 9).tiles.last)
         let local = CGPoint(x: lastTile.midX, y: lastTile.midY)
         let regions = try XCTUnwrap(view.registeredDragRegions(excluding: []))
         XCTAssertFalse(regions.contains(local), "The overflow tile must not start a body drag")
         let placement = try XCTUnwrap(dock.edgePresentation?.placement)
         let global = CGPoint(x: placement.frame.minX + local.x, y: placement.frame.maxY - local.y)
+        topology.pointer = global
         // The production pointer gate waits out the widget's arrival guard.
-        try await wait { view.performPointerDown(atLocal: local, global: global) }
+        try await wait { view.permitsAction?(.overflow, .pointer) == true }
+        XCTAssertTrue(entries(tray).isEmpty)
+        XCTAssertTrue(view.performPointerDown(atLocal: local, global: global))
+        XCTAssertFalse(dock.hasPanelCarry, "A press on the overflow tile cannot start a widget drag")
         view.performPointerUp(atLocal: local, global: global)
         XCTAssertEqual(entries(tray).map { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
         for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
