@@ -688,8 +688,26 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         let value=FieldPayload(language:owner.appearance.locale == .en ? "en":"zh",reduceMotion:owner.appearance.reduceMotion,lowPower:lowPower,models:models,mine:mine,onlyMine:onlyMine,focus:focus,asOf:asOf)
         return (try? JSONEncoder().encode(value)).flatMap { String(data:$0,encoding:.utf8) }
     }
+    /// Designer ruling (#1706 open item): knob detents reach the approved haptic below at most every 40 ms; the resting
+    /// detent always does (`TEDetentGate`).
+    private var detentGate = TEDetentGate()
+    private var detentSettle: CockpitConsoleTimer?
     func handle(_ intent:CockpitIntent) {
         guard wantsVisible else { return }
+        if case .deckDetent = intent, !admitDetent() { return }
+        dispatch(intent)
+    }
+    private func admitDetent() -> Bool {
+        detentSettle?.cancel(); detentSettle = nil
+        if detentGate.detent(atMs: now()) { return true }
+        detentSettle = CockpitConsoleTimer(cancel: schedule(TEDetentGate.minimumMs) { [weak self] in
+            guard let self else { return }
+            self.detentSettle = nil
+            if self.wantsVisible, self.detentGate.settle(atMs: self.now()) { self.dispatch(.deckDetent) }
+        })
+        return false
+    }
+    private func dispatch(_ intent:CockpitIntent) {
         switch intent {
         case .chooseSetup,.openSettings:owner.settings?()
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
