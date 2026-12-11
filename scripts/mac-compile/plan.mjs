@@ -30,6 +30,7 @@ export const NEVER_RUN = Object.freeze(["DockBehaviourTests", "DockClickFocusTes
 // D480 (11-27): hosted macos-15 measures SettingsB5GridTests a consistent +7 px off (it passes on the owner's GUI runner), so the
 // hosted pool (compile-hosted, D486) never runs these classes; the owner pool and the GUI legs still do.
 export const HOSTED_NEVER_RUN = Object.freeze(["SettingsB5GridTests"]);
+const MODULE = "ModelPlanAppIntegrationTests"; // swift test ids read <module>.<class>/<test>
 export const FILTER_MAX = 700;
 export const LIMITED_PACKAGE = "ModelPlanAppIntegration";
 // Past this many touched classes a "targeted" run is just the broad suite again, which overran the 45 minute limit.
@@ -68,7 +69,9 @@ export function plan(changed, files, read, rocket = {}) {
   const frozenClasses = (rocket.nativeGuiClasses ?? []).filter((name) => /^app-integration:\w+$/.test(name))
     .map((name) => name.slice(prefix.length));
   const frozenCases = Object.keys(rocket.nativeGuiCases ?? {}).filter((name) => /^app-integration:\w+\/test\w+$/.test(name))
-    .map((name) => name.slice(prefix.length) + "$");
+    .map((name) => name.slice(prefix.length));
+  // Every selector is anchored to the test module and the class (and case), so "G3CardMarkAndGapTests" cannot also skip "TEG3CardMarkAndGapTests".
+  const anchored = [...frozenClasses.map((c) => `^${MODULE}\\.${c}/`), ...frozenCases.map((c) => `^${MODULE}\\.${c}$`)];
   return [...touched].sort().map((dir) => {
     if (path.posix.basename(dir) === LIMITED_PACKAGE) {
       const own = new Set();
@@ -79,7 +82,7 @@ export function plan(changed, files, read, rocket = {}) {
       const names = [...own].sort();
       const mode = names.length && names.length <= APP_INTEGRATION_MAX_CLASSES ? "filter" : "build-tests";
       return { dir, scratch: dir.replaceAll("/", "_"), mode, filter: mode === "filter" ? names.join("|") : "",
-        skip: [skip, ...frozenClasses, ...frozenCases].join("|") };
+        skip: [skip, ...anchored].join("|") };
     }
     const classes = new Set();
     for (const f of files) {

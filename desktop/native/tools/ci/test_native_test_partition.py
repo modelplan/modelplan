@@ -396,3 +396,46 @@ class TrustedRocketExclusionTests(unittest.TestCase):
     def test_an_exclusion_without_a_reason_is_rejected(self):
         with self.assertRaisesRegex(partition.PartitionError, "missing reason"):
             self.packages({"nativeGuiClasses": ["pkg:Window"]}, require_reasons=True)
+
+
+class UnknownPackageKeyTests(unittest.TestCase):
+    """D709-2: a typo in a package key must fail check and name the key, not silently exclude nothing."""
+
+    def check_cli(self, frozen):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        target = root / partition.FROZEN_PATH
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(frozen))
+        manifest = {"packages": {"app-integration": {}}}
+        with self.assertRaises(partition.PartitionError) as caught:
+            partition.load_rocket_report(manifest, json.loads(target.read_text()), require_reasons=True)
+        return str(caught.exception)
+
+    def test_unknown_package_key_on_a_class_entry_is_named(self):
+        message = self.check_cli({"nativeGuiClasses": ["app-integation:Window"], "nativeGuiReasons": {"app-integation:Window": "r"}})
+        self.assertIn("app-integation", message)
+
+    def test_unknown_package_key_on_a_case_entry_is_named(self):
+        message = self.check_cli({"nativeGuiCases": {"app-integation:Window/testC": "r"}})
+        self.assertIn("app-integation", message)
+
+    def test_check_command_exits_nonzero_for_the_checkout_file(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        (root / "desktop/tests/cockpit").mkdir(parents=True)
+        (root / partition.FROZEN_PATH).write_text(json.dumps({"nativeGuiClasses": ["app-integation:Window"], "nativeGuiReasons": {"app-integation:Window": "r"}}))
+        shown = subprocess.run(["python3", str(Path(partition.__file__)), "check", "--root", str(root)], capture_output=True, text=True)
+        self.assertNotEqual(shown.returncode, 0)
+        self.assertIn("app-integation", shown.stderr)
+
+
+class AnchoredSelectorTests(unittest.TestCase):
+    def test_d709_1_an_approved_class_and_case_never_match_look_alikes(self):
+        import re
+        pkg = {**PKG, "rocketReport": ["Window", "Fast/testA"]}
+        patterns = partition.rocket_report_filters(pkg)
+        matches = lambda i: any(re.search(p, i) for p in patterns)
+        self.assertTrue(matches("Mod.Window/testC") and matches("Mod.Fast/testA"))
+        self.assertFalse(matches("Mod.TEWindow/testC") or matches("Mod.WindowMore/testC"))
+        self.assertFalse(matches("Mod.OtherFast/testA") or matches("Mod.Fast/testAB") or matches("Mod.Fast/testB"))

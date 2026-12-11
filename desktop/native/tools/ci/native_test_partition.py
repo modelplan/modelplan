@@ -87,6 +87,12 @@ def trusted_frozen(root: Path, ref: str | None = None) -> dict:
 def load_rocket_report(manifest: dict, frozen: dict, require_reasons: bool = False) -> None:
     """Reasons are enforced where an entry is written (check, on the checkout); the trusted base is only trusted for its names."""
     reasons = frozen.get("nativeGuiReasons", {})
+    if require_reasons:
+        # A typo in the package key would silently exclude nothing; name it instead.
+        for name in [*frozen.get("nativeGuiClasses", []), *frozen.get("nativeGuiCases", {})]:
+            key = name.partition(":")[0] if ":" in name else ""
+            if key not in manifest["packages"]:
+                raise PartitionError(f"unknown package key {key!r} in rocket-frozen.json entry {name}")
     for key, pkg in manifest["packages"].items():
         prefix = key + ":"
         classes = [name.removeprefix(prefix) for name in frozen.get("nativeGuiClasses", []) if name.startswith(prefix)]
