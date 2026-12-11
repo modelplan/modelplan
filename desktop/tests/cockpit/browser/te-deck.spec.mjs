@@ -170,8 +170,8 @@ test('TE-03: detection alone offers a keyboard handoff to Subscriptions without 
   const before = await page.evaluate(() => window.sent.length);
   await review.focus();
   await page.keyboard.press('Enter');
-  expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))
-    .toEqual(['openSettingsSubscriptions']);
+  expect(await page.evaluate(start => window.sent.slice(start).map(({ action, key }) => ({ action, key })), before))
+    .toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
 });
 
@@ -364,6 +364,47 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   await expect(page.locator('[data-role=te-dot]')).toHaveAccessibleName(/Preview/);
 });
 
+test('D712: the low and medium recommendations clear the labels and lamps', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const publication = data.details.publication.models[0];
+  const label = page.locator('[data-role=te-detent].recommended');
+  const lamp = page.locator('[data-role=te-detent].recommended + circle');
+  const star = page.locator('[data-role=te-detent].recommended + circle + .te-recommended-star');
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    for (const [effort, code] of [['low', 'L'], ['medium', 'M']]) {
+      publication.recommended = effort;
+      for (const tier of publication.efforts) tier.star = tier.effort === effort;
+      expect(await receive('display', { data })).toBe(true);
+      await expect(label).toHaveText(code);
+      await expect(star).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const [starRight, labelLeft, lampLeft] = await Promise.all([
+        star.evaluate(node => { const box = node.getBBox(); return box.x + box.width; }),
+        label.evaluate(node => node.getBBox().x),
+        lamp.evaluate(node => node.getBBox().x),
+      ]);
+      expect(starRight).toBeLessThan(labelLeft);
+      expect(starRight).toBeLessThan(lampLeft);
+    }
+  }
+});
+
+test('D712: the comparison denominator names the current tier code and zero has a neutral sign', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN' } });
+  const data = readings();
+  const [low, medium] = data.details.publication.models[0].efforts;
+  medium.label = 'Med';
+  low.ability = medium.ability;
+  low.time = 5;
+  medium.time = 10;
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('[data-role=te-dial]').press('ArrowLeft');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '0.50×', '2.00×']);
+  await expect(page.getByText(/相对当前档 M · 同一基准任务/)).toBeVisible();
+});
+
 test('TE-08: first-run All links to individual disclosures and never grants in bulk', async ({ page }) => {
   const { receive } = await open(page);
   expect(await receive('detected', { tools: [
@@ -437,4 +478,73 @@ test('D703: only verified recent activity lights a steady lamp in Reduce Motion'
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await receive('appearance', { ...appearance, reduceMotion: true })).toBe(true);
   expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('none');
+});
+
+test('D712: the empty dot matrix shows a muted Model legend with no lit dots', async ({ page }) => {
+  const theme = 'day';
+  const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale: 'zh-CN' } });
+  const dot = page.locator('[data-role=te-dot]');
+  const legend = dot.getByText('型号', { exact: true });
+  await expect(legend).toBeVisible();
+  await expect(legend).toHaveCSS('fill', 'rgb(149, 149, 146)');
+  await expect(dot.locator('circle.on, circle.star, rect.on, rect.cur')).toHaveCount(0);
+  expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] })).toBe(true);
+  await expect(legend).toBeVisible();
+  await expect(dot.locator('circle.on, circle.star, rect.on, rect.cur')).toHaveCount(0);
+  expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'en' })).toBe(true);
+  await expect(dot.getByText('Model', { exact: true })).toBeVisible();
+});
+
+test('D712: the plan is ellipsized with its full text available beside a reading', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const plan = 'Pro 100 · Extended subscription with a long plan name';
+  data.projection.rows[0].accounts[0].plan.name = { en: plan, zh: plan };
+  expect(await receive('display', { data })).toBe(true);
+  const row = page.getByRole('row').filter({ has: page.getByText('Codex', { exact: true }) });
+  const summary = row.getByText(plan, { exact: true });
+  await expect(summary).toHaveAttribute('title', plan);
+  await expect(summary).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(summary).toHaveCSS('white-space', 'nowrap');
+  const [width, scroll] = await summary.evaluate(async node => {
+    await document.fonts.ready;
+    return [node.clientWidth, node.scrollWidth];
+  });
+  expect(width).toBeLessThan(scroll);
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(animation => animation.finished)));
+  const gap = await row.evaluate(node => {
+    const summary = node.querySelector('strong small').getBoundingClientRect();
+    const reading = node.querySelector('.te-value').getBoundingClientRect();
+    return reading.left - summary.right;
+  });
+  expect(gap).toBeGreaterThanOrEqual(8);
+  await expect(row.locator('strong')).toHaveCSS('width', '100px');
+});
+
+test('D712: the preview dot matrix names the current tier and clears the legend at rest', async ({ page }) => {
+  const theme = 'day';
+  const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale: 'zh-CN' } });
+  const data = readings();
+  data.details.publication.models[0].efforts.push({ effort: 'high', label: 'High', star: false, ability: 50, cost: 3, time: 12 },
+    { effort: 'max', label: 'Max', star: false, ability: 60, cost: 5, time: 18 });
+  const current = data.details.recentSessions[0];
+  current.effort = 'high';
+  expect(await receive('display', { data })).toBe(true);
+  const dial = page.locator('[data-role=te-dial]');
+  const dot = page.locator('[data-role=te-dot]');
+  await expect(dot.getByText('当前 H', { exact: true })).toHaveCount(0);
+  await dial.press('ArrowLeft');
+  await expect(dot.getByText('当前 H', { exact: true })).toBeVisible();
+  current.effort = 'max';
+  expect(await receive('display', { data })).toBe(true);
+  const currentLabel = dot.getByText('当前 MAX', { exact: true });
+  await expect(currentLabel).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const [previewRight, currentLeft] = await Promise.all([
+    dot.getByText('预演', { exact: true }).evaluate(node => { const box = node.getBBox(); return box.x + box.width; }),
+    currentLabel.evaluate(node => node.getBBox().x),
+  ]);
+  expect(previewRight).toBeLessThan(currentLeft);
+  await page.keyboard.press('Escape');
+  await expect(currentLabel).toHaveCount(0);
 });

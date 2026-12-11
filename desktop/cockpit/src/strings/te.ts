@@ -162,7 +162,9 @@ export const teReviewWords = {
     failedAll: "Can't read the latest quota · the greyed numbers are the last read",
     backToNow: 'Back to now',
     tapeEstimate: 'Estimate · only reset times are certain',
-    previewDisplay: 'PREVIEW',
+    previewDisplay: 'Try',
+    emptyModelDisplay: 'Model',
+    currentDisplay: 'now',
     signInFound: 'Sign-in found · waiting for consent',
     planUnread: 'Plan pending',
     noReminders: 'No reminders',
@@ -218,6 +220,8 @@ export const teReviewWords = {
     backToNow: '回到现在',
     tapeEstimate: '估算 · 只有恢复时间是确定的',
     previewDisplay: '预演',
+    emptyModelDisplay: '型号',
+    currentDisplay: '当前',
     signInFound: '找到登录 · 等你同意',
     planUnread: '套餐待读取',
     noReminders: '没有提醒',
@@ -253,3 +257,144 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
   return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完${next ? metered ? `，之后用 ${next}（按量）` : `，先用 ${next}` : ''}` :
     `${name} ${window} out in ${duration}${next ? metered ? ` — then ${next} (PAYG)` : ` — use ${next} first` : ''}`;
 }
+
+export const teUsageWords = {
+  en: {
+    today: "Today · hourly", "7d": "7 days · daily", "30d": "30 days · weekly", now: "Today",
+    weeksAgo: "{n}w ago", lastWeek: "Last 7 days", share: "Share ", estimate: "est.",
+    tokens: "tokens", output: "output tokens", empty: "No recorded usage", noModels: "No model breakdown",
+    waiting: "Waiting for consent", estimateLabel: "Est.", peak: "Hatch = peak",
+  },
+  "zh-CN": {
+    today: "今天 · 每小时", "7d": "7 天 · 每天", "30d": "30 天 · 每周", now: "今",
+    weeksAgo: "{n} 周前", lastWeek: "近 7 天", share: "占 ", estimate: "估算",
+    tokens: "token", output: "输出 token", empty: "没有用量记录", noModels: "没有型号明细",
+    waiting: "等你同意", estimateLabel: "估算", peak: "斜线 = 高峰",
+  },
+} as const;
+
+export const teWhereWords = {
+  en: {
+    sessions: "Sessions", projects: "Projects", tokens: "Tokens", model: "Model",
+    independent: "Independent chats", home: "Home folder", noProject: "No project", unnamed: "Unnamed project",
+    hidden: "Project name hidden", running: "Running", last: "Last {at}", count: "{n} sessions",
+    listed: "From the listed sessions", noSessions: "No sessions recorded", noProjects: "No projects recorded",
+    moreSessions: "More sessions fall outside this list", moreProjects: "More projects fall outside this list",
+  },
+  "zh-CN": {
+    sessions: "会话", projects: "项目", tokens: "token", model: "型号",
+    independent: "独立对话", home: "主目录", noProject: "没有项目", unnamed: "未命名项目",
+    hidden: "项目名已隐藏", running: "运行中", last: "最近 {at}", count: "{n} 个会话",
+    listed: "按列表中的会话统计", noSessions: "没有会话记录", noProjects: "没有项目记录",
+    moreSessions: "还有会话未列出", moreProjects: "还有项目未列出",
+  },
+} as const;
+
+export const teModelWords = {
+  en: {
+    ladder: "Effort ladder", wireframe: "3D effort ladder", relativeCost: "Relative cost →", ability: "Ability ↑",
+    speed: "Speed ↗", noSpeed: "No published speeds for these tiers", empty: "No published tiers for models used in this range",
+    current: "Current ", switchView: "Press Models again to switch view",
+  },
+  "zh-CN": {
+    ladder: "档位梯子图", wireframe: "立体档位梯子图", relativeCost: "相对成本 →", ability: "能力 ↑",
+    speed: "速度 ↗", noSpeed: "这些档位没有已发布的速度", empty: "这个范围内用过的型号没有已发布的档位",
+    current: "当前 ", switchView: "再按「模型」切换视图",
+  },
+} as const;
+
+export const teReminderWords = {
+  en: { unread: "{n} unread", none: "No unread reminders", close: "Press again to mark as read" },
+  "zh-CN": { unread: "{n} 条未读", none: "没有未读提醒", close: "再按一次标为已读" },
+} as const;
+
+export const tePanelWords = {
+  en: {
+    settings: 'Settings', about: 'About ModelPlan', close: 'Close', subscriptions: 'Subscriptions', manage: 'Manage…',
+    keySounds: 'Key sounds', haptics: 'Haptics', selfTest: 'Launch self-test', motion: 'Reduce motion', contrast: 'Contrast',
+    appearance: 'Appearance', channel: 'Update channel', off: 'Off', on: 'On', system: 'System',
+    day: 'Silver', night: 'Black', standard: 'Standard', more: 'Enhanced', stable: 'Stable', beta: 'Beta',
+    version: 'Version {version}{build} · {channel}', build: ' ({n})', stableChannel: 'Stable channel', betaChannel: 'Beta channel',
+    info: 'A small instrument for seeing quota and comparing tiers',
+    website: 'Website', source: 'Source', privacy: 'Privacy', license: 'License',
+    privacyNote: 'Reads local sign-ins, uploads nothing', licenseNote: 'Font and vendor mark licenses',
+  },
+  'zh-CN': {
+    settings: '设置', about: '关于 ModelPlan', close: '关闭', subscriptions: '订阅', manage: '管理…',
+    keySounds: '按键声音', haptics: '触感', selfTest: '启动自检', motion: '减少动态', contrast: '对比度',
+    appearance: '外观', channel: '更新通道', off: '关', on: '开', system: '跟随系统',
+    day: '银 · 日', night: '黑 · 夜', standard: '标准', more: '增强', stable: '正式', beta: '测试',
+    version: '版本 {version}{build}· {channel}', build: '（{n}）', stableChannel: '正式通道', betaChannel: '测试通道',
+    info: '一台看得见额度、转得动档位的小仪器',
+    website: '网站', source: '源码', privacy: '隐私', license: '许可',
+    privacyNote: '只读本机登录，不上传', licenseNote: '字体与厂商标志许可',
+  },
+} as const;
+
+export const teSubscriptionWords = {
+  en: {
+    title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
+    localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider', connect: 'Add {name}',
+    chooseRoute: 'Choose how to read', added: 'Added', countOne: '{n} subscription', countMany: '{n} subscriptions',
+    details: 'Click a row for details', noRoute: 'No quota route yet',
+    allow: 'Allow reading', allowRead: 'Agree and connect', enterKey: 'Continue to secure entry',
+    history: 'Also read local history…', confirmHistory: 'Confirm local history access', historySource: 'History',
+    historyDetails: 'Reads local session history on this Mac for Usage and the 7/30-day views',
+    revoke: 'Revoke consent', remove: 'Remove', confirmRevoke: 'Confirm revocation', confirmRemove: 'Confirm removal',
+    retry: 'Retry now', retryLogin: 'Retry', relogin: 'Sign in from Terminal first', permissions: 'Open System Settings', update: 'Check for updates',
+    empty: 'No subscriptions yet', emptyHint: 'Use Add… above to connect one',
+    reading: 'Reading', waiting: 'Waiting for consent', failed: 'Can’t read', 'signed-out': 'Sign-in expired', 'not-found': 'No local sign-in found',
+    fileUnreadable: 'No permission to read', network: 'Can’t reach the service', changed: 'The provider changed its interface',
+    reads: 'Reads', keeps: 'Keeps', last: 'Last read', never: 'Does not do', dash: '—', metered: 'Pay as you go',
+    secure: 'The API key you enter in the secure system field, kept in a restricted local file and used only for quota',
+    signIn: 'See the native consent details for this tool’s reading locations',
+    storage: 'Windows, remaining amounts, reset times (without identity information)',
+    limits: 'No upload of quota history or changes to your tool settings',
+    footer: 'Reads quota interfaces only · Keeps windows, remaining amounts and reset times on this Mac only · No uploads or tool settings changes',
+  },
+  'zh-CN': {
+    title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
+    localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家', connect: '接入 {name}',
+    chooseRoute: '选一种读法', added: '已接入', countOne: '{n} 个订阅', countMany: '{n} 个订阅',
+    details: '点一行看详情', noRoute: '暂无额度读法',
+    allow: '允许读取', allowRead: '同意并接入', enterKey: '继续到安全输入',
+    history: '同时读取本机历史记录…', confirmHistory: '确认读取本机历史记录', historySource: '历史记录',
+    historyDetails: '读取本机的会话历史，用于用量页和 7/30 天视图',
+    revoke: '撤销同意', remove: '移除', confirmRevoke: '确定撤销？再按一次', confirmRemove: '确定移除？再按一次',
+    retry: '现在重试', retryLogin: '重试', relogin: '先去终端登录', permissions: '打开系统设置', update: '检查更新',
+    empty: '还没有订阅', emptyHint: '按右上「接入…」加一家',
+    reading: '读取中', waiting: '等你同意', failed: '读不到', 'signed-out': '登录过期', 'not-found': '未找到本机登录',
+    fileUnreadable: '没有读取权限', network: '连不上服务', changed: '接口变了',
+    reads: '读什么', keeps: '存什么', last: '上次读到', never: '不做什么', dash: '—', metered: '按量付费',
+    secure: '系统安全输入的 API 密钥，存于本机受限文件，只用来问额度',
+    signIn: '在原生授权说明里查看这家的读取位置',
+    storage: '窗口、余量、重置时间（去掉身份信息）',
+    limits: '不上传额度历史，不改任何工具的设置',
+    footer: '只读额度相关的接口 · 只在这台 Mac 上存窗口、余量、重置时间 · 不上传 · 不改任何工具的设置',
+  },
+} as const;
+
+export const teTourWords = {
+  en: {
+    start: 'Start', back: 'Back', next: 'Next', skip: 'Skip', finish: 'Finish', replay: 'Replay tour', firstRun: 'First run', addHint: '+ Add a subscription · Settings › Subscriptions', later: 'For later',
+    steps: [
+      ['Meet the Deck', 'Six steps, one minute. Esc skips; replay from Settings.', 'It only reads quota and never changes a setting.'],
+      ['Number keys = pick a subscription', 'Press 1–4; All goes back; Page flips these four.', 'Orange marks your selection. A breathing white lamp means running.'],
+      ['Page keys = switch the view', 'Quota / Usage / Projects / Models; Models again = 3D.', 'Keys ⌘1–⌘4.'],
+      ['The knob = compare tiers', 'Turn to compare ability, cost and speed with the current tier.', 'Press to return; hold to see the current tier.'],
+      ['Time tape = look ahead', 'Drag, scroll or Tab then ← → on the tape to see that moment.', 'Tap a reading for the gap; tap ◇ for the reset source.'],
+      ['Glance and the Deck', 'Menu-bar icon = Glance; right-click or use a widget tile for the Deck.', '⌘↩ switches between them; Close or ⌘W closes.'],
+    ],
+  },
+  'zh-CN': {
+    start: '开始', back: '上一步', next: '下一步', skip: '跳过', finish: '完成', replay: '重放引导', firstRun: '第一次打开', addHint: '+ 接入订阅 · 在设置 › 订阅里加', later: '以后再说',
+    steps: [
+      ['认识操控台', '六步，一分钟。随时 Esc 跳过，设置里能重放。', '它只读额度，不改任何设置。'],
+      ['编号键 = 选订阅', '按 1–4 选订阅；「全部」回总览；翻页换这四颗。', '橙灯 = 你在哪，白灯呼吸 = 这家正在运行。'],
+      ['页面键 = 换内容', '额度 / 用量 / 去向 / 模型；再按「模型」看立体。', '键盘 ⌘1–⌘4。'],
+      ['旋钮 = 比较档位', '转一下，比能力、成本、速度；只是比较。', '按一下回当前档；按住看当前档。'],
+      ['时间带 = 看以后', '拖、滚轮或 Tab 后 ← →，看那时谁能用。', '点读数看预计空档；点 ◇ 看重置来源。'],
+      ['速览和操控台', '点菜单栏图标 = 速览；右键图标或点挂件一格 = 操控台。', '⌘↩ 在两者之间切换；「收起」或 ⌘W 关掉。'],
+    ],
+  },
+} as const;
