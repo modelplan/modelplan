@@ -8,7 +8,7 @@ import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry, teGlanceGeometry } from './geometry.js';
-import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
+import { teCopy, teShortWindow, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
@@ -125,11 +125,7 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
 
   /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
   function shortWindow(window: QuotaWindow): string {
-    const seconds = window.wire.durationSeconds;
-    if (!seconds) return local(window.wire.label);
-    const hours = Math.round(seconds / 3600), days = Math.round(seconds / 86_400);
-    if (hours < 48) return appearance.locale === 'zh-CN' ? hours + '时' : hours + 'h';
-    return appearance.locale === 'zh-CN' ? (days === 7 ? '周' : days + '天') : days + 'd';
+    return teShortWindow(appearance.locale, window.wire.durationSeconds) ?? local(window.wire.label);
   }
 
   function windowRow(window: QuotaWindow, row: QuotaRow, now: number): string {

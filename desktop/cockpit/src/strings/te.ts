@@ -250,6 +250,13 @@ export function teResetText(locale: keyof typeof teCopy, duration: string, deple
     (depleted ? 'Resets in ' : 'In ') + duration;
 }
 
+/** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
+export function teShortWindow(locale: keyof typeof teCopy, seconds: number | null): string | null {
+  if (!seconds) return null;
+  const hours = Math.round(seconds / 3600), days = Math.round(seconds / 86_400);
+  if (hours < 48) return locale === 'zh-CN' ? hours + '时' : hours + 'h';
+  return locale === 'zh-CN' ? (days === 7 ? '周' : days + '天') : days + 'd';
+}
 export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `储备 ${count} 次` : `Reserve ${count}`;
 }
