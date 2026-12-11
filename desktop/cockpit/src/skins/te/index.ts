@@ -56,8 +56,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const detents = [['L', -100], ['M', -50], ['H', 0], ['XH', 50], ['MAX', 100]] as const;
   const dialLabels = detents.map(([label, degrees]) => {
     const angle = degrees * Math.PI / 180;
-    return `<text data-role="te-detent" x="${56 + 51 * Math.sin(angle)}" y="${56 - 51 * Math.cos(angle)}">${label}</text><circle cx="${56 + 42 * Math.sin(angle)}" cy="${56 - 42 * Math.cos(angle)}" r="1.5"></circle>
-      <text class="te-recommended-star" x="${62 + 51 * Math.sin(angle)}" y="${56 - 51 * Math.cos(angle)}">★</text>`;
+    const x = 56 + 51 * Math.sin(angle), y = 56 - 51 * Math.cos(angle);
+    const starOffset = degrees < 0 ? -10 : 6;
+    return `<text data-role="te-detent" x="${x}" y="${y}">${label}</text><circle cx="${56 + 42 * Math.sin(angle)}" cy="${56 - 42 * Math.cos(angle)}" r="1.5"></circle>
+      <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`;
   }).join('');
   root.className = 'te-deck private-content';
   root.dataset.role = 'te-deck';
@@ -139,8 +141,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     ] as const;
     const result = (a: number | null, b: number | null, ability: boolean) => {
       if (a === null || b === null || !(b > 0)) return '—';
-      const ratio = a / b, change = Math.round((ratio - 1) * 100);
-      return ability ? (change < 0 ? '−' : '+') + Math.abs(change) + '%' : ratio.toFixed(2) + '×';
+      const ratio = a / b;
+      if (!ability) return ratio.toFixed(2) + '×';
+      const change = Math.round((ratio - 1) * 100);
+      const sign = change === 0 ? '±' : change < 0 ? '−' : '+';
+      return `${sign}${Math.abs(change)}%`;
     };
     return `<h2><span class="te-badge">${review("previewBadge")}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, a, b, ability]) => {
@@ -149,7 +154,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
         return `<div><span>${label}</span><strong data-role="comparison-value">${result(a, b, ability)}</strong>
           ${bar(shown * 100, 12, b === null || scale <= 0 ? undefined : Math.max(0, Math.round(b / scale * 12) - 1))}</div>`;
       }).join('')}</div>
-      <p>${text('compare')}${html(current.label)}${review("comparisonBasis")}</p>`;
+      <p>${text('compare')}${effortMark(current.effort)}${review("comparisonBasis")}</p>`;
   }
 
   function availableRows(now: number) {
@@ -328,10 +333,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     });
     const dot = get('te-dot');
     const showingPreview = !!preview && !holdingDial;
-    const label = `${showingPreview ? review("previewBadge") : ''}${key?.model.name ?? ''} ${effortMark(displayedEffort)}`.trim();
-    if (dot.getAttribute('aria-label') !== label) {
-      dot.setAttribute('aria-label', label);
-      dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, review("previewDisplay"));
+    const caption = showingPreview ? review("previewDisplay") : key?.model.name ?? review("emptyModelDisplay");
+    const currentCaption = showingPreview && key?.current ? `${review("currentDisplay")} ${effortMark(key.current)}` : '';
+    const label = key ? `${showingPreview ? review("previewBadge") : ''}${key.model.name} ${effortMark(displayedEffort)}` :
+      review("emptyModelDisplay");
+    const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
+    if (dot.getAttribute('aria-label') !== accessibleLabel) {
+      dot.setAttribute('aria-label', accessibleLabel);
+      dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, currentCaption);
     }
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const heading = selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
@@ -341,7 +350,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
       const reserve = model && row.account ? cardFacts(model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
       const status = observe(row, now) || [plan, reserve ? teReserveText(appearance.locale, reserve) : ''].filter(Boolean).join(' · ');
-      const summary = `<strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>`;
+      const summary = `<strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>
+        <span class="te-reading-name" title="${html(name)}">${html(name)}</span>
+        <small title="${html(status)}">${html(status)}</small></span></strong>`;
       const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
       if (selected && !row.consent) {
         return `<div class="${readingClass} te-window-list" role="rowgroup">
