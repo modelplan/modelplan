@@ -449,6 +449,7 @@ private actor LifecycleEngine: EngineClient {
     /// These journeys exercise an expanded widget. Auto-collapse is off by default since D114, but a new profile still records it off explicitly unless `freshDefaults` asks for
     /// the shipped defaults. A relaunch on an existing profile keeps whatever it saved.
     private func make(_ root: URL, topology: Topology, rows: WireRowsSnapshot? = nil, native: Bool = false, freshDefaults: Bool = false,
+                      isolatedResetNotificationLedger: URL? = nil,
                       beforePrepare: ((EngineDockMenuApplication) -> Void)? = nil, edit: ((inout SettingsPreferences) -> Void)? = nil)
         async throws -> EngineDockMenuApplication {
         let newProfile = !FileManager.default.fileExists(atPath: root.path)
@@ -459,7 +460,8 @@ private actor LifecycleEngine: EngineClient {
             applicationVersion: "test", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: native, bundleURL: root.appendingPathComponent("Synthetic.app"),
             dockEnvironment: topology.read,
-            makeClient: { _, store in LifecycleEngine(store: store, rows: rows) }, activateSettings: {})
+            makeClient: { _, store in LifecycleEngine(store: store, rows: rows) },
+            isolatedResetNotificationLedger: isolatedResetNotificationLedger, activateSettings: {})
         beforePrepare?(app)
         await app.prepare()
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
@@ -1082,7 +1084,9 @@ private actor LifecycleEngine: EngineClient {
     func testD678TEHoverCardOpensInwardWithTheTileGapAndTopAlignment() async throws {
         let topology = Topology()
         let (rows, ids) = try aliasedRows(memberCount: 3)
-        let app = try await make(profile(), topology: topology, rows: rows, native: true) {
+        let root = profile()
+        let app = try await make(root, topology: topology, rows: rows, native: true,
+                                 isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json")) {
             $0.skin = .teSilver
             $0.dockEdge = .right
             $0.size = .medium
