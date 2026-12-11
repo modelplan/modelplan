@@ -65,10 +65,10 @@ export function subscriptionPanel(post: (message: string) => void) {
       (available.length ? available.map(tool => `<div class="te-sub-manage-row">
         ${button(tool.name, 'pick', tool.id)}<small>${tool.routes.map(route=>words[route]).join(' · ')}</small></div>`).join('') : `<p>${words.empty}</p>`) + button(words.back,'back') :
       (attached.length ? attached.map(tool => {
-        const primary = tool.actions.find(action => !['revoke', 'remove', 'key'].includes(action));
+        const primary = tool.actions.find(action => !['revoke', 'remove'].includes(action));
         return `<div class="te-sub-manage-row">
           ${button(tool.name, 'expand', tool.id, expanded === tool.id)}<small>${html([tool.plan, words[tool.status]].filter(Boolean).join(' · '))}</small>
-          ${primary ? button(words[primary], primary === 'allow' ? 'pick' : primary, tool.id) : ''}</div>
+          ${primary ? button(words[primary], primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id) : ''}</div>
           ${expanded === tool.id || pending?.id === tool.id ? `<div class="te-sub-disclosure">
             <p>${html(tool.location || words.signIn)}</p><p>${words.storage}</p>${tool.last ? `<p>${html(tool.last)}</p>` : ''}
             ${tool.actions.filter(action => action === 'revoke' || action === 'remove').map(action =>

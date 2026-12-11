@@ -39,4 +39,11 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   await expect(page.locator('input[type=password]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Continue to secure entry' }).click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
+
+  const keyOnly = { ...snapshot.subscriptionTools[1], attached: true, routes: ['key'], actions: ['key'] };
+  expect(await receive({ ...snapshot, subscriptionTools: [keyOnly], subscriptionFocus: keyOnly.id })).toBe(true);
+  await page.getByRole('button', { name: 'Paste an API key' }).click({ timeout: 2000 });
+  await expect(page.getByRole('heading', { name: 'ZCode' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue to secure entry' }).click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
 });
