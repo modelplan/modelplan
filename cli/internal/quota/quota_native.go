@@ -640,6 +640,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				continue
 			}
 		}
+		if x.Provider == "kiro" && e.Status == "ok" {
+			e.Windows = decideDisplay(displayReading{}, displayAttempt{ok: true, windows: e.Windows, observedAt: e.ObservedAt}, now, displayBoundary{}).windows
+			if len(e.Windows) == 0 {
+				e.Status, e.ErrorCode = "error", "schema_changed"
+				bb.MarkEmpty()
+			}
+		}
 		emptyLimits := e.Status != "ok" && e.ErrorCode == zaiNoLimitsCode
 		attemptOK, attemptWindows := e.Status == "ok", 0
 		if bb != nil && attemptOK {
@@ -666,7 +673,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
 			}
 		}
-		if e.Status == "ok" || (x.Provider == "copilot" || x.Provider == "antigravity") && len(e.Windows) != 0 {
+		if x.Provider == "copilot" || x.Provider == "antigravity" {
+			e = runtimeNativeCapture(p, x.Provider, previous[x.Provider], e)
+		} else if e.Status == "ok" {
 			e.ReadingGeneration = legacyReadingGeneration(p, x.Provider)
 		}
 		if e.Status == "ok" && e.Admission == nil {
@@ -1186,7 +1195,10 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 			}
 		}
 	}
-	if stabilityReader(x.Provider) && len(e.Windows) != 0 && !readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, "") {
+	// Old completed runtime captures can still show under their original grant.
+	// A failed capture needs the current generation to retain its windows.
+	if stabilityReader(x.Provider) && len(e.Windows) != 0 && (e.ReadingGeneration != "" || e.Status != "ok") &&
+		!readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, "") {
 		ok = false
 	}
 	if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
@@ -1331,10 +1343,25 @@ func projectLegacyNativeCache(ctx context.Context, p Paths, provider string, old
 		e.Error = e.ErrorCode
 	}
 	e.Provider, e.Source = old.Provider, old.Source
-	if len(e.Windows) > 0 && (provider == "copilot" || provider == "antigravity") {
-		e.ReadingGeneration = legacyReadingGeneration(p, provider)
+	if provider == "copilot" || provider == "antigravity" {
+		e = runtimeNativeCapture(p, provider, old, e)
 	}
 	return e
+}
+
+// The typed reader already fences its result. Do not upgrade the provenance of
+// an old aggregate on a failed dispatch: its existing generation must match too.
+func runtimeNativeCapture(p Paths, provider string, previous, entry codexbarEntry) codexbarEntry {
+	if entry.Status == "ok" {
+		entry.ReadingGeneration = legacyReadingGeneration(p, provider)
+	} else if len(entry.Windows) != 0 {
+		if readingGenerationAccepted(p, provider, previous.ReadingGeneration, "") && captureAllowed(p, provider, previous.Admission, false) {
+			entry.ReadingGeneration = previous.ReadingGeneration
+		} else {
+			entry.Windows, entry.ReportedModels = nil, nil
+		}
+	}
+	return entry
 }
 
 // KeychainGrantRead runs one foreground read for a saved-login reader right

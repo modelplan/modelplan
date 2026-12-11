@@ -13,11 +13,20 @@ import (
 func TestAntigravityTriesEveryCandidateAndSkipsARefusal(t *testing.T) {
 	isolateHome(t)
 	var refused, answered atomic.Int32
+	refusal := make(chan struct{})
 	first, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		refused.Add(1)
 		http.Error(w, "unauthenticated", 401)
+		close(refusal)
 	})
 	second, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// Let the refusal reach its handler before the first successful reply
+		// cancels any other in-flight candidate.
+		select {
+		case <-refusal:
+		case <-r.Context().Done():
+			return
+		}
 		answered.Add(1)
 		_, _ = w.Write([]byte(antigravityFixture))
 	})
