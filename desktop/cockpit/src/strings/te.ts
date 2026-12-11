@@ -330,7 +330,7 @@ export const tePanelWords = {
 export const teSubscriptionWords = {
   en: {
     title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
-    localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider',
+    localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider', connect: 'Add {name}',
     chooseRoute: 'Choose how to read', added: 'Added', countOne: '{n} subscription', countMany: '{n} subscriptions',
     details: 'Click a row for details', noRoute: 'No quota route yet',
     allow: 'Allow reading', allowRead: 'Agree and connect', enterKey: 'Continue to secure entry',
@@ -348,7 +348,7 @@ export const teSubscriptionWords = {
   },
   'zh-CN': {
     title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
-    localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家',
+    localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家', connect: '接入 {name}',
     chooseRoute: '选一种读法', added: '已接入', countOne: '{n} 个订阅', countMany: '{n} 个订阅',
     details: '点一行看详情', noRoute: '暂无额度读法',
     allow: '允许读取', allowRead: '同意并接入', enterKey: '继续到安全输入',
@@ -358,7 +358,7 @@ export const teSubscriptionWords = {
     reading: '读取中', waiting: '等你同意', failed: '读不到', 'signed-out': '登录过期', 'not-found': '未找到本机登录',
     fileUnreadable: '没有读取权限', network: '连不上服务', changed: '接口变了',
     reads: '读什么', keeps: '存什么', last: '上次读到', never: '不做什么', dash: '—', metered: '按量付费',
-    secure: '你在系统安全输入框里填写的 API 密钥，只保存在本机受限文件中，只用来问额度',
+    secure: '系统安全输入的 API 密钥，存于本机受限文件，只用来问额度',
     signIn: '在原生授权说明里查看这家的读取位置',
     storage: '窗口、余量、重置时间（去掉身份信息）',
     limits: '不上传额度历史，不改任何工具的设置',

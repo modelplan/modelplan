@@ -76,7 +76,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       return tool.actions.find(action => action === 'allow' || action === 'key');
     };
     const empty = (message: string, tip = '') => `<div class="te-sub-empty"><b>${message}</b><small>${tip}</small></div>`;
-    const choice = tool && adding ? heading(tool.name, words.chooseRoute) + `
+    const choice = tool && adding ? heading(words.connect.replace('{name}', () => tool.name), words.chooseRoute) + `
       <div class="te-sub-route">${tool.routes.map(mode => `<button type="button" class="${mode === route ? 'te-sub-primary' : 'te-sub-outline'}"
         data-sub-action="route" data-sub-id="${mode}" aria-pressed="${mode === route}">${words[mode]}</button>`).join('')}</div>
       <div class="te-sub-disclosure"><dl>${definition(words.reads, routeDetails(tool, route))}

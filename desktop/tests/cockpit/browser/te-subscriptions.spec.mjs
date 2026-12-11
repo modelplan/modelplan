@@ -43,7 +43,7 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   const keyOnly = { ...snapshot.subscriptionTools[1], attached: true, routes: ['key'], actions: ['key'] };
   expect(await receive({ ...snapshot, subscriptionTools: [keyOnly], subscriptionFocus: keyOnly.id })).toBe(true);
   await page.getByRole('button', { name: 'Paste an API key' }).click({ timeout: 2000 });
-  await expect(page.getByRole('heading', { name: 'ZCode' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Add ZCode' })).toBeVisible();
   await page.getByRole('button', { name: 'Continue to secure entry' }).click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
 });
@@ -60,7 +60,7 @@ test('D712: subscription rows show the route, failure reason, retry and scoped s
     contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
     subscriptionTools: [
       { id: 'zai', name: 'ZCode', plan: 'GLM Pro', status: 'signed-out', attached: true, routes: ['local', 'key'],
-        activeRoute: 'local', location: '~/.zcode/config.json', last: '14:20', actions: ['retry'] },
+        activeRoute: 'local', location: '~/.zcode/config.json', last: '14:20', actions: ['permissions', 'retry'] },
       { id: 'codex', name: 'Codex', plan: '', status: 'failed', reason: 'file_unreadable', attached: true, routes: ['local'],
         activeRoute: 'local', location: '本机运行时接口', last: '', actions: ['permissions'] },
       { id: 'claude', name: 'Claude Code', plan: '', status: 'waiting', attached: true, routes: ['local'],
@@ -71,6 +71,7 @@ test('D712: subscription rows show the route, failure reason, retry and scoped s
   await expect(page.getByText('GLM Pro · 本机登录')).toBeVisible();
   await expect(page.getByText('没有读取权限')).toBeVisible();
   await expect(page.getByText('先去终端登录')).toBeVisible();
+  await expect(page.getByRole('button', { name: '打开系统设置' })).toHaveCount(1);
   await page.getByRole('button', { name: '重试', exact: true }).click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'retry' });
   await page.getByRole('button', { name: /ZCode/ }).click();
