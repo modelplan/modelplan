@@ -2944,16 +2944,22 @@ struct DockHelpInteraction: Equatable {
         guard let local = id == Self.emptyCardID ? view.emptyStationAnchor : view.cardRingAnchor(id),
               let window = view.window else { dismissCard(); return }
         let anchor = window.convertToScreen(view.convert(local, to: nil))
-        let hull = view.registeredHullBounds.map { window.convertToScreen(view.convert($0, to: nil)) }
         let actualEdge = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
-        guard let frame = HostCardPlacement.place(ring: anchor, hull: hull, unit: preferences.size.nozzleDiameter / 52,
-                                                  size: card.frame.size, available: screen.visibleFrame, edge: actualEdge) else {
-            dismissCard(); return
+        let te = usesTEWidget
+        let placement: CGRect?
+        if te {
+            placement = try? DockCardPlacement.frame(anchor: anchor, size: card.frame.size, edge: actualEdge,
+                                                     usable: screen.visibleFrame, gap: 2, alignTop: true)
+        } else {
+            let hull = view.registeredHullBounds.map { window.convertToScreen(view.convert($0, to: nil)) }
+            placement = HostCardPlacement.place(ring: anchor, hull: hull, unit: preferences.size.nozzleDiameter / 52,
+                                                size: card.frame.size, available: screen.visibleFrame, edge: actualEdge)
         }
+        guard let frame = placement else { dismissCard(); return }
         // The plate plus its pointer arrow toward the ring (prototype card.js place()).
         if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }
         if cardArrow.superview !== cardChrome { cardChrome.addSubview(cardArrow, positioned: .above, relativeTo: card) }
-        let pointer = HostCardPointer.layout(plate: frame, ring: anchor)
+        let pointer = te ? nil : HostCardPointer.layout(plate: frame, ring: anchor)
         let chromeFrame = pointer?.panel ?? frame
         card.setFrameOrigin(CGPoint(x: frame.minX - chromeFrame.minX, y: frame.minY - chromeFrame.minY))
         if let pointer {

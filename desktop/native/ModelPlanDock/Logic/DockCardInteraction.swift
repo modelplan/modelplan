@@ -78,13 +78,14 @@ public struct DockCardInteraction:Sendable {
     }
 }
 public enum DockCardPlacement {
-    public static func frame(anchor:CGRect,size:CGSize,edge:DockEdge,usable:CGRect,gap:CGFloat)throws->CGRect?{
+    public static func frame(anchor:CGRect,size:CGSize,edge:DockEdge,usable:CGRect,gap:CGFloat,alignTop:Bool=false)throws->CGRect?{
         guard [anchor.minX,anchor.minY,anchor.width,anchor.height,size.width,size.height,usable.minX,usable.minY,usable.width,usable.height,gap].allSatisfy({$0.isFinite}),size.width>0,size.height>0,gap>=0 else{throw DockEdgeError.invalidGeometry}
         guard size.width<=usable.width,size.height<=usable.height else{return nil}
+        let sideY = alignTop ? anchor.maxY - size.height : anchor.midY - size.height / 2
         let x:CGFloat,y:CGFloat
         switch edge{
-        case .left:x=anchor.maxX+gap;y=anchor.midY-size.height/2
-        case .right:x=anchor.minX-gap-size.width;y=anchor.midY-size.height/2
+        case .left:x=anchor.maxX+gap;y=sideY
+        case .right:x=anchor.minX-gap-size.width;y=sideY
         case .bottom:x=anchor.midX-size.width/2;y=anchor.maxY+gap
         case .top:x=anchor.midX-size.width/2;y=anchor.minY-gap-size.height
         }

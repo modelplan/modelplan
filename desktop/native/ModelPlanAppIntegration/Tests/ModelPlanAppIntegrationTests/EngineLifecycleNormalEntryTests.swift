@@ -1092,17 +1092,19 @@ private actor LifecycleEngine: EngineClient {
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView
         let id = ids[1]
-        try await wait({ !app.lifecyclePaused && view.window?.isVisible == true && view.interactionAnchor(id) != nil }, seconds: 10)
+        try await wait({
+            !app.lifecyclePaused && view.window?.isVisible == true && view.bounds.width == 56 && view.interactionAnchor(id) != nil
+        }, seconds: 10)
         let window = try XCTUnwrap(view.window)
         XCTAssertTrue(window === dock.nativePanel)
         let local = try XCTUnwrap(view.interactionAnchor(id))
         let tile = window.convertToScreen(view.convert(local, to: nil))
         topology.pointer = CGPoint(x: tile.midX, y: tile.midY)
         try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
-        try await wait {
+        try await wait({
             dock.interactionControllerForChecks?.refresh()
             return dock.cardPlateForChecks != nil
-        }
+        }, seconds: 5)
 
         let plate = try XCTUnwrap(dock.cardPlateForChecks)
         XCTAssertEqual(plate.width, 240, accuracy: 1)
