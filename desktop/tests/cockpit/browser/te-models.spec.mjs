@@ -58,3 +58,47 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await expect(page.getByRole('button', { name: 'Delta' })).toBeVisible();
   expect(await page.evaluate(from => window.sent.slice(from).filter(message => message.type === 'action'), messageCount)).toEqual([]);
 });
+
+test('TE-03: failed quota keeps the current comparison and its read-only preview', async ({ page }) => {
+  const data = sampleWithDetails();
+  const row = data.projection.rows[0];
+  const [alpha] = data.details.publication.models;
+  alpha.efforts[0].time = 60;
+  alpha.efforts[1].time = 120;
+  const account = row.accounts[0];
+  row.state = 'failed';
+  Object.assign(account, { valueState: 'retained',
+    lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
+  data.details.recentSessions = [{
+    sessionRef: '00000000000000a1', subscriptionRef: account.subscriptionRef, source: 'codex', model: alpha.id,
+    effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T12:25:00Z', totalTokens: 4000,
+  }];
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const retry = page.getByRole('button', { name: /Retry now/ });
+  await expect(retry).toBeVisible();
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const comparison = page.locator('[data-role=comparison-value]');
+  await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible({ timeout: 2000 });
+  await expect(comparison).toHaveText(['+0%', '1.00×', '1.00×']);
+  const before = await page.evaluate(() => window.sent.length);
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
+  await expect(comparison).toHaveText(['−25%', '0.50×', '2.00×']);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible();
+  await expect(comparison).toHaveText(['+0%', '1.00×', '1.00×']);
+  expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), before)).toEqual([]);
+  await page.getByRole('button', { name: 'Quota', exact: true }).click();
+  await expect(retry).toBeVisible();
+});
