@@ -362,7 +362,7 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 .te-deck[data-tour-step="0"] .te-tour-shade { inset:0; background:rgb(4 7 8 / .54); box-shadow:none }
 .te-deck[data-tour-step] .te-screen { z-index:16 }
 .te-deck[data-tour-step] .te-lower > * { visibility:hidden }
-.te-deck[data-tour-step="4"] .te-lower .te-time { position:absolute; top:62px; left:30px; right:5px; visibility:visible }
+.te-deck[data-tour-step="4"] .te-lower .te-time { position:absolute; top:58px; left:30px; right:5px; visibility:visible }
 .te-deck[data-tour-step="3"] .te-dial { opacity:1 }
 .te-deck[data-tour-step="3"] .te-dial:disabled { --te-detent:0deg!important }
 .te-tour { position:absolute; top:242px; left:34px; right:9px; color:var(--te-ink) }

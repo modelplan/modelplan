@@ -79,7 +79,10 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('[data-role=quota-tape]')).toBeVisible();
+  const tape = page.locator('[data-role=quota-tape]');
+  await expect(tape).toBeVisible();
+  const [keys, tapeBox] = await Promise.all([page.locator('.te-tour-controls').boundingBox(), tape.boundingBox()]);
+  expect(keys.y + keys.height).toBeLessThanOrEqual(tapeBox.y);
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText(/^点菜单栏图标 = 速览/)).toBeVisible();
 });
