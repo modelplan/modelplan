@@ -63,8 +63,12 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		}
 		timing = append(timing, expr)
 	}
+	provider := "NULL"
+	if hasColumns(db, "model_usage", "provider_id") {
+		provider = "mu.provider_id"
+	}
 	q := `SELECT mu.rowid, CAST(mu.id AS TEXT), COALESCE(mu.session_id, ''), COALESCE(mu.model_id, ''),
-		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `
+		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `, ` + provider + `
 		FROM model_usage mu` + join + ` WHERE mu.rowid > ?` + inRowIDs("mu.rowid", pending) + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
 	rows, err := db.Query(q, after)
 	if err != nil {
@@ -75,11 +79,13 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 	for rows.Next() {
 		var r dbRow
 		var id string
+		var recordedProvider sql.NullString
 		var input, read, write, reported sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported) != nil {
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider) != nil {
 			continue
 		}
 		r.timed = true
+		r.priceProvider = zcodePriceProvider(recordedProvider.String)
 		r.TokenKinds = zcodeKinds(nullCount(input), nullCount(read), nullCount(write))
 		if reported.Valid && reported.Int64 > 0 {
 			// ccusage 941de4c1: a residual in the recorded total never
@@ -97,6 +103,19 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ZCode's provider inventory pins these request-time coding plan identities to
+// api.z.ai and open.bigmodel.cn. User-configurable providers prove neither host.
+func zcodePriceProvider(id string) string {
+	switch id {
+	case "account:zai-individual-coding-plan", "account:zai-team-coding-plan", "builtin:zai-coding-plan":
+		return "zai"
+	case "account:bigmodel-individual-coding-plan", "account:bigmodel-team-coding-plan", "builtin:bigmodel-coding-plan":
+		return "zhipuai"
+	default:
+		return ""
+	}
 }
 
 // zcodeKinds: ZCode's input_tokens includes the cache counters, so the cache is taken out of
