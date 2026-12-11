@@ -1,0 +1,1 @@
+Route every TE entry (menu-bar mark, its menu, widget tiles and top key, Deck and Glance keys) through one state machine, so each entry has one fixed result and two TE surfaces are never visible on one display.
