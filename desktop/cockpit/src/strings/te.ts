@@ -257,6 +257,11 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
   if (hours < 48) return locale === 'zh-CN' ? hours + '时' : hours + 'h';
   return locale === 'zh-CN' ? (days === 7 ? '周' : days + '天') : days + 'd';
 }
+/** Design review #1716 (1): the availability line keeps one line; what does not fit is counted. */
+export function teAvailableSome(locale: keyof typeof teCopy, names: readonly string[], total: number): string {
+  return locale === 'zh-CN' ? `${teCopy[locale].available}${names.join(teCopy[locale].listSeparator)} 等 ${total} 家` :
+    `${teCopy[locale].available}${names.join(teCopy[locale].listSeparator)} +${total - names.length}`;
+}
 export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `储备 ${count} 次` : `Reserve ${count}`;
 }

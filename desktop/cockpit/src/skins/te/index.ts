@@ -8,7 +8,7 @@ import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry, teGlanceGeometry } from './geometry.js';
-import { teCopy, teShortWindow, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
+import { teCopy, teAvailableSome, teShortWindow, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
@@ -107,7 +107,8 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     if (!window || window.remaining === null) return '<span class="te-missing"></span>';
     const remaining = projectedRemaining(window, now + tapeOffset, now)!;
     const amount = showUsed ? 100 - remaining : remaining;
-    const number = window.full ? text('full') : !showUsed && amount === 0 ? text('used') : String(Math.round(amount));
+    // Design review #1716 (2): a full window reads 100% like the Deck, with its reset below.
+    const number = window.full ? '100' : !showUsed && amount === 0 ? text('used') : String(Math.round(amount));
     const until = window.reset - now - tapeOffset;
     const reset = until > 0 ? since(until / 60_000) : '';
     const seconds = window.wire.durationSeconds;
@@ -266,7 +267,8 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-    return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
+    const names = !selected && !(rows.length && rows.every(row => row.failed)) && available.length ? available.map(name) : null;
+    return `<h2${names ? ` data-available="${html(JSON.stringify(names))}"` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
       (model && !glance ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }
 
@@ -411,11 +413,22 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
         if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
       }
       lower.dataset.html = lowerHTML;
+      fitAvailability();
       if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
         lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
       }
     }
     paintTapeCursor();
+  }
+
+  /** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
+  function fitAvailability() {
+    const heading = lower.querySelector<HTMLElement>('h2[data-available]');
+    if (!heading) return;
+    const names = JSON.parse(heading.dataset.available!) as string[];
+    for (let shown = names.length - 1; shown >= 1 && heading.scrollWidth > heading.clientWidth; shown--) {
+      heading.textContent = teAvailableSome(appearance.locale, names.slice(0, shown), names.length);
+    }
   }
 
   function modalReminders(now: number): string[] {

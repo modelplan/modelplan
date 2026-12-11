@@ -94,7 +94,14 @@ for (const theme of ['day', 'night']) {
     // Must-check §2: nothing is cut off. The window column reads 5h, never "5 ho…".
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5h', '5h', '5h', '5h']);
     expect(await page.locator('.te-glance-row .te-window-name').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
-    await expect(page.getByRole('heading', { name: /^Available:/ })).toBeVisible();
+    // Design review #1716 (1): the availability line is one line; names that do not fit are counted ("+N").
+    const available = page.getByRole('heading', { name: /^Available:/ });
+    await expect(available).toBeVisible();
+    expect(await available.evaluate(node => node.scrollWidth <= node.clientWidth && node.getClientRects().length === 1 &&
+      node.getBoundingClientRect().height < 24)).toBe(true);
+    expect(await available.innerText()).toMatch(/^Available: (Gemini CLI, Codex, Claude Code, Cursor|.+ \+\d)$/);
+    // Design review #1716 (2): a full window reads 100%, its reset below.
+    await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('100%');
     await glance.evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-1x.png`), scale: 'css' });
   });
@@ -150,6 +157,10 @@ test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver an
       return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
+    const line = page.getByRole('heading', { name: /^能用：/ });
+    expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height < 24)).toBe(true);
+    expect(await line.innerText()).toMatch(/^能用：(Gemini CLI、Codex、Claude Code、Cursor|.+ 等 4 家)$/);
+    await expect(page.locator('.te-glance-row').nth(3).locator('small').last()).toContainText('后恢复');
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
   }
 });
