@@ -37,6 +37,8 @@ func TestAntigravityLocalRPCAndCache(t *testing.T) {
 	isolateHome(t)
 	calls := 0
 	fail := false
+	reset := now.Add(12 * time.Hour)
+	fixture := strings.Replace(antigravityFixture, "2026-11-01T00:00:00Z", reset.UTC().Format(time.RFC3339), 1)
 	desc, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.Method != "POST" || r.URL.Path != "/exa.language_server_pb.LanguageServerService/GetUserStatus" || r.Header.Get("X-Codeium-Csrf-Token") != "csrf-canary" {
@@ -51,7 +53,7 @@ func TestAntigravityLocalRPCAndCache(t *testing.T) {
 			http.Error(w, "private-error-canary", 500)
 			return
 		}
-		_, _ = w.Write([]byte(antigravityFixture))
+		_, _ = w.Write([]byte(fixture))
 	})
 	ctx := WithAntigravityServer(context.Background(), desc)
 	cache := t.TempDir()
@@ -76,9 +78,13 @@ func TestAntigravityLocalRPCAndCache(t *testing.T) {
 			t.Fatal("private text persisted")
 		}
 	}
-	r = ReadAntigravityCache(ctx, cache, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
-	if len(r.Reading.Windows) != 1 || r.Reading.Windows[0].Limit != "MODEL_GEMINI" {
+	r = ReadAntigravityCache(ctx, cache, reset)
+	if r.Reading == nil || len(r.Reading.Windows) != 1 || r.Reading.Windows[0].Limit != "MODEL_GEMINI" {
 		t.Fatal(r)
+	}
+	r = ReadAntigravityCache(ctx, cache, now.Add(24*time.Hour))
+	if r.Reading != nil && len(r.Reading.Windows) != 0 {
+		t.Fatal("an Antigravity window without a reset outlived the retention ceiling")
 	}
 }
 func TestAntigravityAdmissionAndDiscovery(t *testing.T) {
