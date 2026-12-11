@@ -17,6 +17,7 @@
     ".github/workflows/macos-distribution.yml": "mac",
     ".github/workflows/macos-updater-compile.yml": "mac",
     ".github/workflows/official-dock.yml": "mac",
+    ".github/workflows/rocket-widget-report.yml": "mac",
     ".github/workflows/u10-candidate.yml": "mac",
     ".github/workflows/u11-native.yml": "mac",
     ".github/workflows/u14-engine-drive.yml": "mac",
