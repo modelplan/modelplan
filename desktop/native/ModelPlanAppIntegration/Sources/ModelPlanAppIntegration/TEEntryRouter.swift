@@ -165,6 +165,8 @@ enum TEEntryRouter {
     private let deckFacts: @MainActor () -> DeckFacts
     private let now: @MainActor () -> UInt64
     private(set) var glance: TEGlanceState = .closed
+    /// The display the open Glance is on (the entry's display when it was shown).
+    private(set) var glanceDisplay: CGRect?
     private var pendingDeck: (display: CGRect?, at: UInt64)?
     private var running = false
     private var queued: [(TEEntry, CGRect?, CGPoint?)] = []
@@ -185,7 +187,19 @@ enum TEEntryRouter {
     }
 
     /// Glance closed by itself (its own dismissal finished, or its window went away): the intent follows.
-    func glanceDidClose() { glance = .closed }
+    func glanceDidClose() { glance = .closed; glanceDisplay = nil }
+
+    /// Sol G1 (D695): the Deck just became visible on `display` without a press (a slow open completing, a Space change).
+    /// A Glance on that display closes, so the two are never visible on one display. Nil on either side counts as the same
+    /// display.
+    @discardableResult
+    func deckBecameVisible(display: CGRect?) -> Bool {
+        guard glance.isOpen, glanceDisplay == nil || display == nil || glanceDisplay == display else { return false }
+        if running { queued.append((.glanceDismiss, glanceDisplay, nil)); return true }
+        glance = .closed; glanceDisplay = nil
+        performers.closeGlance()
+        return true
+    }
 
     /// Whether the effect list for `entry` would do anything now (menu item enabling).
     func canHandle(_ entry: TEEntry, display: CGRect? = nil) -> Bool {
@@ -220,10 +234,10 @@ enum TEEntryRouter {
         // The intent first, so a re-entrant entry (queued above) sees where this one is going.
         for effect in effects {
             switch effect {
-            case .showGlance(let origin, let offers): glance = .open(origin: origin, offersDeck: offers)
-            case .closeGlance: glance = .closed
-            case .expandGlance, .openDeck: glance = .closed; pendingDeck = (display, now())
-            case .shrinkDeck: glance = .open(origin: .mark, offersDeck: false); pendingDeck = nil
+            case .showGlance(let origin, let offers): glance = .open(origin: origin, offersDeck: offers); glanceDisplay = display
+            case .closeGlance: glance = .closed; glanceDisplay = nil
+            case .expandGlance, .openDeck: glance = .closed; glanceDisplay = nil; pendingDeck = (display, now())
+            case .shrinkDeck: glance = .open(origin: .mark, offersDeck: false); glanceDisplay = display; pendingDeck = nil
             case .closeDeck: pendingDeck = nil
             case .revealDeck, .flashDeck: break
             }

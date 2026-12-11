@@ -794,7 +794,15 @@ struct StatusNoticePresentation {
     }
     /// D88: the cockpit opened, closed, detached or was put back: the icon highlight and the one-time
     /// detach / put-back hints follow.
+    /// Sol G1 (D695): the Deck became visible without a press (a slow open completing, a Space change); a Glance on its
+    /// display closes. Called from the page's open and every presentation change.
+    func teDeckBecameVisible() {
+        // isShowing, not isVisibleToUser: at the page's open the window server may not have reported it yet.
+        guard usesTEMenuBar, let console, console.isShowing else { return }
+        teEntry.deckBecameVisible(display: teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+    }
     private func cockpitPresentationChanged() {
+        teDeckBecameVisible()
         // The user closed a cockpit opened before the lifecycle started: the ready does not bring it back. A hide by
         // the launch pause itself runs while paused and keeps the open.
         if console?.isShowing != true, !lifecyclePaused { launchOpen = nil }
@@ -1594,8 +1602,11 @@ struct StatusNoticePresentation {
             if onStatusItem {
                 if setupActive { Task { await reopenSetup() } }
                 else if usesTEMenuBar {
-                    if let press { teMarkRect = press.rect }
+                    // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
+                    // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
+                    teMarkRect = press?.rect
                     teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
+                    teMarkRect = nil
                 }
                 else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
@@ -1672,8 +1683,12 @@ struct StatusNoticePresentation {
     /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
     private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
         guard origin == .mark else { return nil }
-        let reported = status?.button?.window.map(\.frame)
-        for rect in [teMarkRect, reported].compactMap({ $0 }) {
+        return Self.glanceMarkAnchor(click: teMarkRect, reported: status?.button?.window.map(\.frame), display: display)
+    }
+    /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
+    /// else the copy AppKit reports now; nil when neither is on that display.
+    static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?) -> CGRect? {
+        for rect in [click, reported].compactMap({ $0 }) {
             if let display, !display.contains(CGPoint(x: rect.midX, y: rect.midY)) { continue }
             return rect
         }

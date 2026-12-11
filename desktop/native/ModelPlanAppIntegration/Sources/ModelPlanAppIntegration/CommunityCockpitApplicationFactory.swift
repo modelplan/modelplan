@@ -120,6 +120,12 @@ import ModelPlanResources
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
+            let openedForGlance = coordinator.onOpened
+            coordinator.onOpened = { [weak application] in
+                openedForGlance?()
+                application?.teDeckBecameVisible()
+            }
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence

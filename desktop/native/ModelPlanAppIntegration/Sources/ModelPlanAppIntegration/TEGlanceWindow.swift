@@ -67,7 +67,7 @@ import QuartzCore
     private var generation = 0
     private var monitors: [Any] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
-    private var drag: (start: CGPoint, dy: CGFloat)?
+    private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
 
     init(environment: Environment) { self.environment = environment }
 
@@ -186,32 +186,35 @@ import QuartzCore
         return false
     }
 
-    /// The tear-off drag (spec 3): Glance follows the pointer down once it is past 24; let go past 72 it becomes the
-    /// Deck (through the entry state machine), otherwise it springs back.
+    /// The tear-off drag (spec 3): Glance follows the pointer down once it is past 24 and back up again (back to rest at or
+    /// above 24, Sol G2). The release position decides: let go past 72 it becomes the Deck (through the entry state
+    /// machine); anything else springs back to rest.
     func dragEvent(_ event: NSEvent) -> Bool {
         guard phase == .open, let panel else { drag = nil; return false }
         let point = panel.convertPoint(toScreen: event.locationInWindow)
         switch event.type {
         case .leftMouseDown:
-            drag = (point, 0)
+            drag = (point, 0, false)
             return false
         case .leftMouseDragged:
             guard var current = drag else { return false }
             current.dy = max(0, current.start.y - point.y)
+            current.lifted = current.lifted || current.dy > Self.tearOffDistance
             drag = current
-            guard current.dy > Self.tearOffDistance, let layer = panel.contentView?.layer else { return false }
+            guard current.lifted, let layer = panel.contentView?.layer else { return false }
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            layer.sublayerTransform = transform(scale: 1, lift: current.dy - Self.tearOffDistance)
+            layer.sublayerTransform = transform(scale: 1, lift: max(0, current.dy - Self.tearOffDistance))
             CATransaction.commit()
             return true
         case .leftMouseUp:
-            guard let current = drag else { return false }
+            guard var current = drag else { return false }
             drag = nil
-            guard current.dy > Self.tearOffDistance else { return false }
+            current.dy = max(0, current.start.y - point.y)
+            guard current.lifted || current.dy > Self.tearOffDistance else { return false }
             if current.dy >= Self.tearOffRelease { environment.route(.glanceTearOff) }
             if phase == .open, let layer = panel.contentView?.layer {
                 let back = CABasicAnimation(keyPath: "sublayerTransform")
-                back.fromValue = NSValue(caTransform3D: layer.sublayerTransform)
+                back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
                 back.toValue = NSValue(caTransform3D: transform(scale: 1))
                 back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor
                 back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)

@@ -217,4 +217,38 @@ import XCTest
             }
         } } }
     }
+
+    // MARK: Sol review of #1704
+
+    /// G1: a Deck whose open completes late (after the 1 s pending window) closes the Glance shown meanwhile on its display.
+    func testD695SlowDeckOpenClosesGlanceOnItsDisplay() {
+        let world = World(); world.settles = false; world.deckDisplay = left
+        let entry = coordinator(world)
+        entry.handle(.menuOpenDeck, display: left)                // engine still connecting: not visible yet
+        world.clock += TEEntryCoordinator.settleMs + 1
+        XCTAssertEqual(entry.handle(.markClick, display: left), [.showGlance(.mark, offersDeck: true)])
+        // The engine connects: the Deck appears on the same display.
+        world.deckVisible = true
+        XCTAssertTrue(entry.deckBecameVisible(display: left))
+        XCTAssertFalse(entry.glance.isOpen)
+        XCTAssertEqual(world.log.last, "closeGlance")
+        assertOneVisiblePerDisplay(world, entry)
+    }
+    func testD695DeckVisibleOnAnotherDisplayLeavesGlanceOpen() {
+        let world = World(); world.deckShowing = true; world.deckVisible = false; world.deckDisplay = right
+        let entry = coordinator(world)
+        entry.handle(.markClick, display: left)
+        XCTAssertFalse(entry.deckBecameVisible(display: right))
+        XCTAssertTrue(entry.glance.isOpen)
+        XCTAssertTrue(entry.deckBecameVisible(display: nil), "an unknown display counts as this one")
+        XCTAssertFalse(entry.glance.isOpen)
+    }
+    /// G3: only the click that opens Glance anchors it; any other entry uses the mark where AppKit reports it now.
+    func testD696GlanceAnchorsToTheRelocatedMarkOutsideTheClick() {
+        let old = CGRect(x: 1200, y: 958, width: 28, height: 24), moved = CGRect(x: 1100, y: 958, width: 28, height: 24)
+        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: left), moved)
+        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: old, reported: moved, display: left), old,
+                       "during the click itself the pressed copy wins")
+        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: right))
+    }
 }

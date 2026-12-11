@@ -122,6 +122,42 @@ import XCTest
         XCTAssertEqual(routed, [.glanceTearOff])
         glance.handOffToDeck()
     }
+    /// Sol G2: dragging past the tear-off distance and back returns the body to rest, with no tear-off.
+    func testD695ReversedTearOffDragReturnsToRest() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        let panel = try XCTUnwrap(glance.panel), layer = try XCTUnwrap(panel.contentView?.layer)
+        let top = CGPoint(x: 176, y: 380)
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: panel.windowNumber)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 330), window: panel.windowNumber)))
+        XCTAssertFalse(CATransform3DIsIdentity(layer.sublayerTransform), "50 pt down: the body follows")
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 370), window: panel.windowNumber)))
+        XCTAssertTrue(CATransform3DIsIdentity(layer.sublayerTransform), "back to 10 pt: the body is at rest again")
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 370), window: panel.windowNumber)))
+        XCTAssertTrue(CATransform3DIsIdentity(layer.sublayerTransform))
+        XCTAssertEqual(routed, [])
+        glance.handOffToDeck()
+    }
+    /// Sol G2: the release position, not the last drag sample, decides the tear-off.
+    func testD695ReleasePositionDecidesTheTearOff() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        let number = try XCTUnwrap(glance.panel).windowNumber
+        let top = CGPoint(x: 176, y: 380)
+        // Last sample past 72, released above it: no Deck.
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 290), window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 330), window: number)))
+        XCTAssertEqual(routed, [])
+        // Last sample short of 72, released past it: the Deck.
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 340), window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 300), window: number)))
+        XCTAssertEqual(routed, [.glanceTearOff])
+        glance.handOffToDeck()
+    }
     func testD695EndToEndMarkClickTwiceOpensAndClosesTheRealPanel() throws {
         let glance = glance()
         let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
