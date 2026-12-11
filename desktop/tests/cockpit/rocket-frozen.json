@@ -40,9 +40,13 @@
     "visual-scenes.spec.mjs"
   ],
   "nativeGuiClasses": [
+    "app-integration:FrozenRocketCockpitTests",
     "app-integration:G390RingTimeDotTests",
     "app-integration:G3_125RingClosureTests"
   ],
+  "nativeGuiReasons": {
+    "app-integration:FrozenRocketCockpitTests": "Probes the archived Rocket hull, shutter, faders, alert lamp and plugin columns through the official test bundle."
+  },
   "walkthroughSteps": [
     "air-1440x900",
     "air-1470x956",
