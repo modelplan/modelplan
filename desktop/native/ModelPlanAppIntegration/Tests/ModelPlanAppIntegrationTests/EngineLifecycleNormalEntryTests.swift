@@ -1087,7 +1087,6 @@ private actor LifecycleEngine: EngineClient {
         let root = profile()
         let app = try await make(root, topology: topology, rows: rows, native: true,
                                  isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json")) {
-            $0.skin = .teSilver
             $0.dockEdge = .right
             $0.size = .medium
             for _ in 0..<16 { $0.onboarding.next() }
@@ -1132,8 +1131,6 @@ private actor LifecycleEngine: EngineClient {
         dock.subscriptionCockpitRequested = { opened.append($0) }
         app.allowDockPresentation()
         await app.composition.start()
-        let editor = app.settingsHost.application.editor
-        _ = try await editor.commit(SettingsB20Edit(key: .skin, value: "teSilver"))
 
         let view = dock.dockView
         let tray = try XCTUnwrap(dock.detachedOverflowForChecks)

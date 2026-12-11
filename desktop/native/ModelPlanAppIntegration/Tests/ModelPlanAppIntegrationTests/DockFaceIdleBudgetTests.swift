@@ -50,7 +50,7 @@ import ModelPlanWire
         XCTAssertEqual(face.materialRendersForChecks, 3, "a scale change needs a new bitmap")
     }
 
-    func testD700AppearanceEditsSelectTEInTheNormalWidgetHost() async throws {
+    func testD709TheNormalWidgetUsesTEWithoutASkinPreference() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-settings-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
@@ -66,19 +66,16 @@ import ModelPlanWire
         await app.composition.start()
 
         let view = app.composition.dock.dockView
-        let editor = app.settingsCoordinatorForChecks.editor
+        let snapshot = await settings.snapshot()
+        XCTAssertEqual(snapshot.preferences.skin, .graphite)
         XCTAssertFalse(view.presentedReadingsForChecks.isEmpty)
-        XCTAssertNotNil(view.presentedSkinForChecks)
-        for name in ["teSilver", "teBlack", "teSystem"] {
-            let saved = try await editor.commit(SettingsB20Edit(key: .skin, value: name))
-            XCTAssertEqual(saved.preferences.skin.rawValue, name)
-            XCTAssertNil(view.presentedSkinForChecks)
-            let ids = Set(view.interactionTargets(edge: .right).map(\.id))
-            XCTAssertFalse(ids.isEmpty)
-            XCTAssertEqual(ids, Set(view.presentedReadingsForChecks.keys))
-        }
-        _ = try await editor.commit(SettingsB20Edit(key: .skin, value: "graphite"))
-        XCTAssertNotNil(view.presentedSkinForChecks)
+        XCTAssertNil(view.presentedSkinForChecks)
+        XCTAssertEqual(view.bounds.width, 56)
+        let ids = Set(view.interactionTargets(edge: .right).map(\.id))
+        XCTAssertFalse(ids.isEmpty)
+        XCTAssertEqual(ids, Set(view.presentedReadingsForChecks.keys))
+        let rowsInSettings = try SettingsCatalogue.rows(preferences: snapshot.preferences, context: .init(), pane: .appearance)
+        XCTAssertFalse(rowsInSettings.contains { $0.key == .skin })
     }
 
     func testD678PendingAndFailedRowsHaveDifferentTECaptions() async throws {
@@ -95,7 +92,6 @@ import ModelPlanWire
         app.allowDockPresentation()
         addTeardownBlock { @MainActor in await app.composition.stop() }
         await app.composition.start()
-        _ = try await app.settingsCoordinatorForChecks.editor.commit(SettingsB20Edit(key: .skin, value: "teSilver"))
 
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
         let dock = app.composition.dock
