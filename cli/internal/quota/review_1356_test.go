@@ -175,8 +175,8 @@ func TestReview1356AntigravityGenerationFence(t *testing.T) {
 	}
 }
 
-// macrevb-1356-4: a 200 whose body ends early keeps the stale reading with a transport cause; GLM's
-// definitive no-plan answer still clears it.
+// A cut-off response keeps the stale reading with a transport cause. D692
+// retains GLM windows on a no-plan result while the admitted key is the same.
 func TestReview1356CutOffBodyIsTransient(t *testing.T) {
 	for _, id := range []string{"zai", "minimax", "opencodego"} {
 		t.Run(id, func(t *testing.T) {
@@ -195,8 +195,8 @@ func TestReview1356CutOffBodyIsTransient(t *testing.T) {
 			}
 			d.fault(lcNoPlan)
 			refresh(10*time.Minute + nativeRetryAfter + time.Minute)
-			if o := observe(10*time.Minute + nativeRetryAfter + 2*time.Minute); o.account != nil {
-				t.Fatalf("no-plan kept the reading (%+v)", o.sources)
+			if o := observe(10*time.Minute + nativeRetryAfter + 2*time.Minute); o.account == nil || !o.account.retained {
+				t.Fatalf("no-plan erased a window for the same key (%+v)", o.sources)
 			}
 		})
 	}

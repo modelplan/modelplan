@@ -410,13 +410,17 @@ func CodexStatusAccount(cache string, now time.Time) *Account {
 }
 
 func readPermittedCodex(r *Report, p Paths, admission consent.Admission, fence uint64, now time.Time) {
+	readPermittedCodexHistory(r, p, admission, fence)
+	if p.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
+		applyAccount(r, p.Cache, now, admission)
+	}
+}
+
+func readPermittedCodexHistory(r *Report, p Paths, admission consent.Admission, fence uint64) {
 	if admission.Allows("codex", consent.Local) && codexHistoryStillAllowed() {
 		accounts, source := readCodexFenced(p, fence)
 		r.Accounts = append(r.Accounts, accounts...)
 		r.Sources = append(r.Sources, source)
-	}
-	if p.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
-		applyAccount(r, p.Cache, now, admission)
 	}
 }
 

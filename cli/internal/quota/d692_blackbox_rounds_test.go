@@ -275,8 +275,7 @@ func TestD692_CodexDecodeErrorBodyShapeIsKept(t *testing.T) {
 }
 
 // D692-7: a detected-key read fails transiently after the last good windows have reset. The refresh
-// keeps those windows (D506) but the projection prunes them, so the card shows none. The recorded card
-// must match the production projection (Read), apart from the cache decision.
+// drops the reset window, and the logged card matches the production projection (Read).
 func TestD692_RecordedCardMatchesTheProjectionAfterReset(t *testing.T) {
 	isolateHome(t)
 	p := nativePaths(t)
@@ -305,8 +304,8 @@ func TestD692_RecordedCardMatchesTheProjectionAfterReset(t *testing.T) {
 	at := t0.Add(5*time.Hour + 30*time.Minute) // past the five-hour reset
 	_ = RefreshNative(context.Background(), p, at)
 	rec := lastRecord(t, p.Cache)
-	if rec.Code != "http_5xx" || rec.Cache != "kept_last_good" {
-		t.Fatalf("not the transient-failure round: %+v", rec)
+	if rec.Code != "http_5xx" || rec.Cache != "cleared" || rec.CacheWhy != "reset" {
+		t.Fatalf("wrong decision after the last window reset: %+v", rec)
 	}
 	shown := 0
 	r := Read(p, at)
@@ -372,5 +371,29 @@ func assertNoBaseline(t *testing.T, cache string) {
 	t.Helper()
 	if b, err := os.ReadFile(filepath.Join(blackbox.Dir(cache), "last.json")); err == nil && len(b) > 2 {
 		t.Fatalf("a withdrawn round seeded the baseline: %s", b)
+	}
+}
+
+func TestD692_CodexBlackboxRecordsDisplayedSessionLogFallback(t *testing.T) {
+	isolateHome(t)
+	home := poolHome(t, true)
+	t.Setenv("CODEX_HOME", home)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	// The runtime returns no windows. The app still has the local log windows.
+	bin, _ := fakeCodex(t, `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"plus"}}}`)
+	if err := RefreshCodexAccount(context.Background(), cache, bin, poolNow); err != nil {
+		t.Fatal(err)
+	}
+	report := ReadPermitted(ProductionWatchPaths(cache), poolNow)
+	if len(report.Accounts) != 1 || report.Accounts[0].Via != "" || len(report.Accounts[0].Windows) < 2 {
+		t.Fatalf("fixture did not produce the session-log card: %+v", report.Accounts)
+	}
+	record := lastRecord(t, cache)
+	if record.Windows == nil || *record.Windows != 0 || record.Card != "fresh" || record.CardWindows != len(report.Accounts[0].Windows) {
+		t.Fatalf("recorded attempt and card = %v, %s/%d; displayed card has %d windows",
+			record.Windows, record.Card, record.CardWindows, len(report.Accounts[0].Windows))
 	}
 }

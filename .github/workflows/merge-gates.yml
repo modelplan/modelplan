@@ -196,3 +196,5 @@ jobs:
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           # D587 WP1: "train" judges merge groups without their macOS and GUI legs (scripts/merge-gates/queue-mac.mjs).
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
+          # V3-4: "on" arms the WP4 review loop and, with it, the qualified-resolver rule for Codex P0/P1 threads (codex.mjs resolverRule).
+          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}

@@ -15,10 +15,11 @@ import (
 
 // Export is what leaves the Mac: the ring's lines exactly as the preview showed them.
 type Export struct {
-	Schema      string    `json:"schema"`
-	GeneratedAt time.Time `json:"generatedAt"`
-	PreviewID   string    `json:"previewId"`
-	Records     []Record  `json:"records"`
+	Schema      string         `json:"schema"`
+	GeneratedAt time.Time      `json:"generatedAt"`
+	PreviewID   string         `json:"previewId"`
+	Records     []Record       `json:"records"`
+	DailyHealth []HealthReport `json:"dailyHealth,omitempty"`
 }
 
 // previewFile is what a preview leaves on disk: no copy of the lines, only which lines and the digest of
@@ -29,6 +30,7 @@ type previewFile struct {
 	GeneratedAt time.Time `json:"generatedAt"`
 	Digest      string    `json:"digest"`
 	RecordIDs   []string  `json:"recordIds"`
+	HealthDays  []string  `json:"healthDays,omitempty"`
 }
 
 // ErrFull: the folder has no room for a preview manifest within MaxBytes.
@@ -60,8 +62,22 @@ func Preview(cache string, at time.Time) (string, []byte, error) {
 	if !Enabled(cache) {
 		return "", nil, errors.New("black box is off")
 	}
-	Maintain(cache, at)
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return "", nil, errors.New("black box busy")
+	}
+	defer unlock()
+	session := Session(cache)
+	if session == "" {
+		return "", nil, errors.New("black box is off")
+	}
+	maintainLocked(cache, session, at)
 	e := Export{Schema: exportSchema, GeneratedAt: at.UTC().Truncate(time.Second), Records: Records(cache, at)}
+	e.DailyHealth = exportedHealth(loadDailyHealth(cache, session).Reports, e.Records)
+	var days []string
+	for _, day := range e.DailyHealth {
+		days = append(days, day.Day)
+	}
 	digest, err := digestOf(e)
 	if err != nil {
 		return "", nil, err
@@ -71,7 +87,7 @@ func Preview(cache string, at time.Time) (string, []byte, error) {
 	for i, r := range e.Records {
 		ids[i] = r.ID
 	}
-	pf, _ := json.Marshal(previewFile{Schema: exportSchema, PreviewID: e.PreviewID, GeneratedAt: e.GeneratedAt, Digest: digest, RecordIDs: ids})
+	pf, _ := json.Marshal(previewFile{Schema: exportSchema, PreviewID: e.PreviewID, GeneratedAt: e.GeneratedAt, Digest: digest, RecordIDs: ids, HealthDays: days})
 	// D692-5: the manifest must fit in the folder's byte cap next to the ring (the previous preview, which
 	// this one replaces, does not count). Refused, not made room for: nothing is deleted to fit it.
 	previews := map[string]bool{}
@@ -120,10 +136,19 @@ func prunePreviews(cache string, at time.Time) {
 // encoding still has the digest the preview recorded. An unknown, expired or changed preview, or a ring
 // line edited or dropped since, is refused, never replaced by other content.
 func Previewed(cache, id string, at time.Time) (json.RawMessage, error) {
-	if !previewIDShape.MatchString(id) {
+	if !previewIDShape.MatchString(id) || !Enabled(cache) {
 		return nil, errors.New("unknown preview")
 	}
-	Maintain(cache, at)
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return nil, errors.New("unknown preview")
+	}
+	defer unlock()
+	session := Session(cache)
+	if session == "" {
+		return nil, errors.New("unknown preview")
+	}
+	maintainLocked(cache, session, at)
 	path := previewPath(cache, id)
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {
@@ -151,6 +176,20 @@ func Previewed(cache, id string, at time.Time) (json.RawMessage, error) {
 			return nil, errors.New("preview no longer matches the black box; preview again")
 		}
 		e.Records = append(e.Records, r)
+	}
+	if len(pf.HealthDays) != 0 {
+		byDay := make(map[string]HealthReport)
+		for _, day := range loadDailyHealth(cache, session).Reports {
+			byDay[day.Day] = day
+		}
+		for _, date := range pf.HealthDays {
+			report, ok := byDay[date]
+			if !ok {
+				return nil, errors.New("preview no longer matches the black box; preview again")
+			}
+			e.DailyHealth = append(e.DailyHealth, report)
+		}
+		e.DailyHealth = exportedHealth(e.DailyHealth, e.Records)
 	}
 	digest, err := digestOf(e)
 	if err != nil || digest != pf.Digest {

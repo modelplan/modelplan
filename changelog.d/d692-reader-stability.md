@@ -1,0 +1,1 @@
+ZCode and Codex keep their last successful quota windows through empty or failed refreshes until each window resets. Manual refresh can retry ahead of local backoff while respecting consent, a 30-second interval and server rate limits.

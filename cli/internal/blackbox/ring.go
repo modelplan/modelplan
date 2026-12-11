@@ -60,6 +60,17 @@ func Enabled(cache string) bool { return Session(cache) != "" }
 
 // Enable turns recording on. Nothing is recorded before. Turning it on while it is on keeps the session.
 func Enable(cache string) error {
+	if cache == "" {
+		return errors.New("no cache")
+	}
+	if err := os.MkdirAll(filepath.Dir(Dir(cache)), 0o700); err != nil {
+		return err
+	}
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return errors.New("black box busy")
+	}
+	defer unlock()
 	if Enabled(cache) {
 		return nil
 	}
@@ -79,6 +90,16 @@ func Disable(cache string) error {
 	if cache == "" {
 		return errors.New("no cache")
 	}
+	if _, err := os.Stat(filepath.Dir(Dir(cache))); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return errors.New("black box busy")
+	}
+	defer unlock()
 	return os.RemoveAll(Dir(cache))
 }
 
@@ -228,9 +249,17 @@ func Maintain(cache string, at time.Time) {
 		return
 	}
 	if unlock, ok := lockRing(cache); ok {
-		prune(cache, at, 0)
-		unlock()
+		defer unlock()
+		if session := Session(cache); session != "" {
+			maintainLocked(cache, session, at)
+		}
 	}
+}
+
+// maintainLocked finalizes diagnostics for the active session under the ring lock.
+func maintainLocked(cache, session string, at time.Time) {
+	prune(cache, at, 0)
+	maintainDailyHealth(cache, session, at)
 }
 
 // encodeLine is the one canonical spelling of a line; Records accepts only lines spelled exactly so.
@@ -241,6 +270,14 @@ func encodeLine(rec Record) ([]byte, error) {
 // appendRecord writes one line for session, after pruning the ring to make room. It writes nothing
 // when the session ended while the round ran.
 func appendRecord(cache, session string, rec Record, at time.Time) error {
+	unlock, ok := lockRing(cache)
+	if !ok {
+		return errors.New("black box busy")
+	}
+	defer unlock()
+	if Session(cache) != session {
+		return nil
+	}
 	line, err := encodeLine(rec)
 	if err != nil {
 		return err
@@ -252,14 +289,6 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 		}
 	}
 	line = append(line, '\n')
-	unlock, ok := lockRing(cache)
-	if !ok {
-		return errors.New("black box busy")
-	}
-	defer unlock()
-	if Session(cache) != session {
-		return nil
-	}
 	prune(cache, at, len(line))
 	f, err := os.OpenFile(dayPath(cache, at), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -267,6 +296,9 @@ func appendRecord(cache, session string, rec Record, at time.Time) error {
 	}
 	_, werr := f.Write(line)
 	cerr := f.Close()
+	if werr == nil && cerr == nil {
+		maintainDailyHealth(cache, session, at)
+	}
 	return errors.Join(werr, cerr)
 }
 
@@ -279,9 +311,10 @@ func stripShapes(in []Response) []Response {
 	return out
 }
 
-// lockRing is a create-exclusive lock file, taken over after 30 s (a writer that died).
+// lockRing uses a create-exclusive file beside the ring. Disable can erase the
+// entire ring while keeping the lock until the toggle completes.
 func lockRing(cache string) (func(), bool) {
-	path := filepath.Join(Dir(cache), "ring.lock")
+	path := filepath.Join(filepath.Dir(Dir(cache)), "blackbox.lock")
 	for i := 0; i < 50; i++ {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
@@ -293,7 +326,7 @@ func lockRing(cache string) (func(), bool) {
 			continue
 		}
 		if os.IsNotExist(err) {
-			return nil, false // the folder is gone: the black box was turned off
+			return nil, false // the observed directory is unavailable
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

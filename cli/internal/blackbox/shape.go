@@ -86,6 +86,10 @@ var hexID = regexp.MustCompile(`^[0-9a-f]{8}$`)
 // Shape reduces one answer to its structure. It never returns a value from body other than a word of a
 // fixed vocabulary, an allow-listed key name, a type name, a count or a time offset in minutes.
 func Shape(label, contentType string, body []byte, at time.Time) json.RawMessage {
+	return responseShape(label, contentType, body, at, nil)
+}
+
+func responseShape(label, contentType string, body []byte, at time.Time, signals *healthSignals) json.RawMessage {
 	media := "other"
 	if mt, _, err := mime.ParseMediaType(contentType); err == nil {
 		switch {
@@ -114,7 +118,7 @@ func Shape(label, contentType string, body []byte, at time.Time) json.RawMessage
 		}
 		return mustJSON(map[string]any{"$nonJSON": k, "$media": media, "$bytes": min(len(body), 999999)})
 	}
-	out := p.walk(v, "", 0, at)
+	out := p.walk(v, "", 0, at, signals)
 	b := mustJSON(out)
 	if !ShapeSafe(b) {
 		return json.RawMessage(`{"$withheld":"guard"}`)
@@ -134,7 +138,7 @@ func isText(b []byte) bool {
 	return true
 }
 
-func (p profile) walk(v any, key string, depth int, at time.Time) any {
+func (p profile) walk(v any, key string, depth int, at time.Time, signals *healthSignals) any {
 	if depth > maxDepth {
 		return "$deep"
 	}
@@ -176,7 +180,7 @@ func (p profile) walk(v any, key string, depth int, at time.Time) any {
 				break
 			}
 			// Array items inherit the array's key, so "limits": [ {...} ] walks each entry the same way.
-			items = append(items, p.walk(item, key, depth+1, at))
+			items = append(items, p.walk(item, key, depth+1, at, signals))
 		}
 		return items
 	case map[string]any:
@@ -195,17 +199,20 @@ func (p profile) walk(v any, key string, depth int, at time.Time) any {
 			child := x[name]
 			switch {
 			case k == idMap && limitIDs[name]:
-				out["#"+name] = p.walk(child, "", depth+1, at)
+				out["#"+name] = p.walk(child, "", depth+1, at, signals)
 			case k == idMap:
 				// D692-1: no other key name under the limit-id map survives, not even one that is also a
 				// field name ("credits", "primary"): positional placeholders #2, #3, ... in sorted order.
 				alias++
-				out[fmt.Sprintf("#%d", alias)] = p.walk(child, "", depth+1, at)
+				out[fmt.Sprintf("#%d", alias)] = p.walk(child, "", depth+1, at, signals)
 			case hasKey(p, name):
-				out[name] = p.walk(child, name, depth+1, at)
+				if signals != nil {
+					signals.observe(name, child)
+				}
+				out[name] = p.walk(child, name, depth+1, at, signals)
 			default:
 				unknown++
-				out[fmt.Sprintf("?%d", unknown)] = p.walk(child, "", depth+1, at)
+				out[fmt.Sprintf("?%d", unknown)] = p.walk(child, "", depth+1, at, signals)
 			}
 		}
 		return out

@@ -31,8 +31,8 @@ var vendorReading = map[string]string{"zhipuai": "zai"}
 
 // Link resolves the plan behind a harness account whose model needs a custom endpoint: the one
 // declared plan (local.json) that meters that model. The returned account is the session with
-// that plan's windows when the session reports none (Z.ai's endpoint passes no usage to Claude
-// Code): the declared plan's own windows, else the vendor's reading (native or through CodexBar). Without
+// that plan's windows when the session reports none and the subscription match
+// is verified. Without
 // exactly one such plan the account comes back unchanged and the plan is nil: never a guess.
 func Link(a *quota.Account, r quota.Report, d *digest.Digest) (quota.Account, *Plan) {
 	cfg := current(a, d)
@@ -63,20 +63,45 @@ func Link(a *quota.Account, r quota.Report, d *digest.Digest) (quota.Account, *P
 	eff := *a
 	eff.Plan = p.ID
 	if len(a.Windows) == 0 {
-		src := from
-		if len(from.Windows) == 0 {
-			src = nil
-			for i := range r.Accounts {
-				if p := vendorReading[cfg.model.DeveloperID]; p != "" && (r.Accounts[i].Source == "codexbar:"+p || r.Accounts[i].Source == "native:"+p) {
-					src = &r.Accounts[i]
-				}
-			}
-		}
-		if src != nil {
+		if src := linkedReading(a, from, r.Accounts, vendorReading[cfg.model.DeveloperID]); src != nil {
 			eff.Windows, eff.Headroom, eff.Deciding, eff.Stale, eff.Pool = src.Windows, src.Headroom, src.Deciding, src.Stale, src.Pool
 		}
 	}
 	return eff, p
+}
+
+func linkedReading(session, declared *quota.Account, accounts []quota.Account, provider string) *quota.Account {
+	verifiedRef := func(a *quota.Account) string {
+		if a.Subscription != nil && a.Subscription.Status == "verified" {
+			return a.Subscription.Ref
+		}
+		return ""
+	}
+	ref, declaredRef := verifiedRef(session), verifiedRef(declared)
+	if ref == "" {
+		ref = declaredRef
+	}
+	if ref == "" || declaredRef != "" && declaredRef != ref {
+		return nil
+	}
+	if declaredRef == ref && len(declared.Windows) != 0 {
+		return declared
+	}
+	if provider == "" {
+		return nil
+	}
+	var match *quota.Account
+	for i := range accounts {
+		a := &accounts[i]
+		if (a.Source != "codexbar:"+provider && a.Source != "native:"+provider) || verifiedRef(a) != ref || len(a.Windows) == 0 {
+			continue
+		}
+		if match != nil {
+			return nil
+		}
+		match = a
+	}
+	return match
 }
 
 func newPlan(id string, m *digest.MeteredPlan, d *digest.Digest) *Plan {

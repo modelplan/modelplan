@@ -93,15 +93,15 @@ func TestCodexTransientFailuresBackOffFromFiveMinutes(t *testing.T) {
 	}
 }
 
-// F2: an explicit refresh may ask again one minute after a transient failure; a login failure
-// keeps its wait, and a refresh inside the minute is still too soon.
-func TestCodexManualRefreshAfterATransientFailure(t *testing.T) {
+// D692: explicit refreshes observe the 30-second floor and upstream rate limits.
+func TestD692CodexManualRefreshHonorsSpacingAndServerHold(t *testing.T) {
 	for _, c := range []struct {
 		name, message string
-		allowed       bool
+		wait          time.Duration
 	}{
-		{"outage", "failed to fetch codex rate limits: request failed: 500", true},
-		{"login", "codex account authentication required to read rate limits", false},
+		{"outage", "failed to fetch codex rate limits: request failed: 500", explicitReaderSpacing},
+		{"login", "codex account authentication required to read rate limits", explicitReaderSpacing},
+		{"rate limited", "failed to fetch codex rate limits: request failed: 429", transientRetries[0]},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			isolateHome(t)
@@ -109,39 +109,22 @@ func TestCodexManualRefreshAfterATransientFailure(t *testing.T) {
 			goodAccount(t, cache, acctNow.Add(-time.Hour))
 			_ = RefreshCodexAccount(context.Background(), cache, rpcErrorCodex(t, c.message), acctNow)
 			good, _ := fakeCodex(t, acctResponse)
-			if r := RefreshAccountNow(context.Background(), cache, good, acctNow.Add(30*time.Second)); r.Status != "too_soon" {
-				t.Fatalf("inside the minute: %+v", r)
+			if r := RefreshAccountNow(context.Background(), cache, good, acctNow.Add(c.wait-time.Second)); r.Status != "too_soon" {
+				t.Fatalf("before the deadline: %+v", r)
 			}
-			// The scheduler's own reads never take the manual shortcut.
-			if err := RefreshCodexAccount(context.Background(), cache, good, acctNow.Add(time.Minute)); err != nil {
+			if err := RefreshCodexAccount(context.Background(), cache, good, acctNow.Add(c.wait-time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			if s := loadAccount(cache); s.Status == "ok" {
 				t.Fatal("an automatic read ignored the back-off")
 			}
-			if _, ok := CodexManualNext(cache, acctNow.Add(time.Minute)); ok != c.allowed {
-				t.Fatalf("member refresh due after a minute = %t, want %t", ok, c.allowed)
+			if at, err := codexRefreshNextFor(cache, true); err != nil || !at.Equal(acctNow.Add(c.wait)) {
+				t.Fatalf("manual deadline = %s (%v), want %s", at, err, acctNow.Add(c.wait))
 			}
-			r := RefreshAccountNow(context.Background(), cache, good, acctNow.Add(time.Minute))
-			if c.allowed && r.Status != "refreshed" || !c.allowed && r.Status != "too_soon" {
-				t.Fatalf("after a minute: %+v", r)
+			if r := RefreshAccountNow(context.Background(), cache, good, acctNow.Add(c.wait)); r.Status != "refreshed" {
+				t.Fatalf("at the deadline: %+v", r)
 			}
 		})
-	}
-}
-
-// A member refresh in the app plans with the manual shortcut: due one minute after a transient
-// failure, not before.
-func TestCodexManualNextIsDueOneMinuteAfterATransientFailure(t *testing.T) {
-	isolateHome(t)
-	cache := t.TempDir()
-	goodAccount(t, cache, acctNow.Add(-time.Hour))
-	_ = RefreshCodexAccount(context.Background(), cache, rpcErrorCodex(t, "failed to fetch codex rate limits: request failed: 500"), acctNow)
-	if at, ok := CodexManualNext(cache, acctNow.Add(time.Minute)); !ok || !at.Equal(acctNow.Add(time.Minute)) {
-		t.Fatalf("manual next = %s %t", at, ok)
-	}
-	if _, ok := CodexManualNext(cache, acctNow.Add(59*time.Second)); ok {
-		t.Fatal("due inside the minute")
 	}
 }
 

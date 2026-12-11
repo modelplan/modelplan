@@ -1,0 +1,1 @@
+The existing reader black-box diagnostics export now includes one health summary per route and local day. It reports field-type, window-count and percentage-range drift, and links consecutive failures or stale-only rounds to a retained sample.
