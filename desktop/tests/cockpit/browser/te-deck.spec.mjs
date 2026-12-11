@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, capture, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:00:00Z');
 
@@ -120,7 +120,7 @@ test('D700: a full window that allows overage leaves the subscription available'
 
 test('D692: a consent state shows no quota and clear erases the previous delivery', async ({ page }) => {
   const { receive, send } = await open(page);
-  const data = capture();
+  const data = readings();
   const pending = { ...data.projection.rows[0], id: 'test-consent', name: { en: 'Pending Test', zh: '待同意测试' },
     consent: 'unset', state: 'needs_consent', accounts: [], vendorKey: null };
   data.projection.rows = [pending, ...data.projection.rows];
@@ -128,9 +128,14 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   const row = page.getByRole('row').filter({ hasText: 'Pending Test' });
   await expect(row).toContainText(/waiting for consent|等你同意/i);
   await expect(row.locator('[data-role=quota-value]')).toHaveCount(0);
+  await expect(page.locator('[data-role=quota-value]').first()).toBeVisible();
+  await expect(page.locator('.te-reading .te-bar .lit').first()).toBeVisible();
+  await page.locator('[data-role=te-dial]').press('ArrowRight');
+  await expect(page.locator('[data-role=comparison-value]').first()).toBeVisible();
   const raw = send('clear', { generation: '51', viewRevision: '5' });
   expect(await page.evaluate(value => window.modelPlanCockpit.clear(value), raw)).toBe(true);
   await expect(page.getByText('Pending Test')).toHaveCount(0);
+  await expect(page.locator('[data-role=quota-value], .te-reading .te-bar .lit, [data-role=comparison-value]')).toHaveCount(0);
 });
 
 
@@ -159,7 +164,8 @@ test('TE-03: detection alone offers a keyboard handoff to Subscriptions without 
   await expect(page.getByRole('row')).toContainText(/Codex\s*Sign-in found · waiting for consent/);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('te-detection-1x.png'), scale: 'css' });
-  const review = page.getByRole('button', { name: 'Review in Subscriptions' });
+  await page.getByRole('row').getByRole('button', { name: 'Codex', exact: true }).press('Enter');
+  const review = page.getByRole('button', { name: 'Subscriptions', exact: true });
   await expect(review).toBeVisible();
   const before = await page.evaluate(() => window.sent.length);
   await review.focus();
@@ -281,19 +287,31 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   await expect(page.locator('[data-role=te-dot]')).toHaveAccessibleName(/Preview/);
 });
 
-test('D703: only host-disclosed quota sources show an in-place grant', async ({ page }) => {
+test('TE-08: first-run All links to individual disclosures and never grants in bulk', async ({ page }) => {
   const { receive } = await open(page);
   expect(await receive('detected', { tools: [
     { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
-    { id: 'claude', name: 'Claude Code', detected: true },
+    { id: 'claude', name: 'Claude Code', detected: true, quotaSources: ['status'] },
   ] })).toBe(true);
-  await page.getByRole('button', { name: /1 · Codex/ }).click();
+  const grants = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckConsent')
+    .map(({ key, sources }) => ({ key, sources })));
+  await expect(page.getByRole('button', { name: /Allow/ })).toHaveCount(0);
+  await page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('button', { name: 'Codex', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Codex/ })).toBeVisible();
+  await expect(page.getByText('Quota windows', { exact: true })).toBeVisible();
   await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
-  const before = await page.evaluate(() => window.sent.length);
+  await page.getByRole('button', { name: /Not now/ }).click();
+  expect(await grants()).toEqual([]);
+  await page.getByRole('row').filter({ hasText: 'Claude Code' }).getByRole('button', { name: 'Claude Code', exact: true }).click();
+  await expect(page.getByText('The tool’s status-line readings')).toBeVisible();
+  await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+  expect(await grants()).toEqual([]);
   await page.getByRole('button', { name: /Allow and read/ }).press('Enter');
-  expect(await page.evaluate(start => window.sent.slice(start).map(message => [message.action, message.key]), before))
-    .toEqual([['deckConsent', 'codex']]);
-  await page.getByRole('button', { name: /2 · Claude Code/ }).click();
+  expect(await grants()).toEqual([{ key: 'claude', sources: ['status'] }]);
+  expect(await receive('detected', { tools: [
+    { id: 'cursor', name: 'Cursor', detected: true },
+  ] })).toBe(true);
+  await page.getByRole('button', { name: /1 · Cursor/ }).click();
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Subscriptions', exact: true })).toBeVisible();
 });

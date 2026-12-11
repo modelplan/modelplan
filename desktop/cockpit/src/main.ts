@@ -12,7 +12,7 @@ if(pageId&&origin&&root&&window.top===window) {
   let bridge:CockpitBridge;
   const skin=url.searchParams.get('skin')==='te'?createTESkin():createRocketSkin();
   const mounted=skin.mount(root,{
-    action:(action,tool)=>bridge.action(action,tool),
+    action:(action,tool,sources)=>bridge.action(action,tool,sources),
     acknowledge:ids=>bridge.acknowledgeCautions(ids),
     pin:ids=>bridge.pinModels(ids),
     plugins:{state:state=>bridge.pluginsEdit(state),running:ids=>bridge.pluginsRunning(ids),close:id=>bridge.pluginClose(id)},

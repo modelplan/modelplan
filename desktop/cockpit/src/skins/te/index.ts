@@ -185,24 +185,33 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     return [...list, ...detected.filter(tool => tool.detected && !rows.some(row => row.row.id === tool.id))];
   }
 
-  function consentPanel(selected: QuotaRow | undefined) {
-    const id = selected?.row.id ?? (scope.startsWith('consent:') ? scope.slice(8) : undefined);
+  function consentTool() {
+    return pendingTools().find(tool => scope === 'consent:' + tool.id);
+  }
+
+  function consentSources(tool: string) {
+    return detected.find(entry => entry.id === tool && entry.detected)?.quotaSources ?? [];
+  }
+
+  function sourceDescription(tool: string) {
+    const sources = consentSources(tool);
+    return sources.length ? sources.map(source => source === 'runtime' ? review("runtimeSource") :
+      review("statusSource")).join(' · ') : review("readerPath");
+  }
+
+  function consentPanel() {
+    const tool = consentTool();
+    if (!tool) return `<h2>${text('consentTitle')}</h2><p>${review("chooseOne")}</p>`;
+    const sources = consentSources(tool.id);
     const manage = `<button type="button" class="te-outline" data-act="subscriptions">${review("subscriptions")}</button>`;
-    const sources = detected.find(tool => tool.id === id)?.quotaSources ?? [];
-    const supported = id ? sources.length > 0 : pendingTools().every(tool =>
-      detected.some(entry => entry.id === tool.id && !!entry.quotaSources?.length));
-    const confirm = `<button type="button" data-primary data-act="${supported ? 'consent' : 'subscriptions'}">${supported ?
-      id ? review("allowRead") : review("allowListed") : text('consentReview')}</button>`;
+    const confirm = sources.length ?
+      `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${review("allowRead")}</button>` :
+      '';
     const later = `<button type="button" class="te-outline" data-act="all">${text('notNow')} Esc</button>`;
-    if (!id) return `<h2>${text('consentTitle')}</h2><p>${review("chooseOne")}</p>
-      ${confirm}${manage}`;
-    return `<h2>${text('consentTitle')}</h2><dl class="te-consent">
+    return `<h2>${html(tool.name)} · ${text('consentTitle')}</h2><dl class="te-consent">
       <dt>${review("reads")}</dt><dd>${[review("quotaWindows"), review("remainingAmounts"), review("resetTimes")].map(item =>
         `<div>${item}</div>`).join('')}</dd>
-      <dt>${review("from")}</dt><dd>${sources.length ? sources.map(source => source === 'runtime' ?
-        review("runtimeSource") :
-        review("statusSource")).join(' · ') :
-        review("readerPath")}</dd>
+      <dt>${review("from")}</dt><dd>${sourceDescription(tool.id)}</dd>
       <dt>${review("keeps")}</dt><dd>${review("keepsHint")}</dd>
       <dt>${review("never")}</dt><dd>${review("neverHint")}</dd>
       </dl>${confirm}${later}${manage}`;
@@ -211,7 +220,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   function conclusions(selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
     const key = models.find(entry => entry.model.id === modelID);
     if (preview && key && !holdingDial) return compare(key);
-    if (selected?.consent || waiting || scope.startsWith('consent:')) return consentPanel(selected);
+    if (selected?.consent || waiting || scope.startsWith('consent:')) return consentPanel();
     if (selected?.failed) return unread(selected);
     const available = availableRows(now);
     const name = (row: QuotaRow) => local(row.row.name);
@@ -234,12 +243,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     if (!appearance) return;
     const now = model?.now ?? Date.now();
     rows = model ? quotaRows(model.data, now) : [];
-    const maxPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
-    page = Math.min(maxPage, page);
     const selected = rows.find(row => row.id === scope);
     const pending = pendingTools();
-    if (selected) page = Math.floor(rows.indexOf(selected) / PAGE_SIZE);
+    const detectionList = pending.length > 0 && rows.every(row => row.consent);
+    const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : rows.length) / PAGE_SIZE) - 1);
+    page = Math.min(maxPage, page);
+    if (selected && !detectionList) page = Math.floor(rows.indexOf(selected) / PAGE_SIZE);
     const visible = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+    const visiblePending = pending.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     models = model ? modelKeys(model.data, selected ? [selected] : rows, range, now) : [];
     if (!models.some(entry => entry.model.id === modelID)) { modelID = models[0]?.model.id ?? ''; preview = null; }
     const key = models.find(entry => entry.model.id === modelID);
@@ -271,8 +282,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       button.setAttribute('aria-pressed', String(value === range));
     });
     subKeys.forEach((button, index) => {
-      const row = visible[index];
-      const detectedOnly = !rows.length ? pending[index] : undefined;
+      const row = detectionList ? undefined : visible[index];
+      const detectedOnly = detectionList ? visiblePending[index] : undefined;
       const name = row ? local(row.row.name) : detectedOnly?.name ?? '';
       button.disabled = !row && !detectedOnly;
       button.dataset.running = String(!!row?.workingUntil);
@@ -307,8 +318,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     }
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const heading = selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
-    const waiting = pendingTools();
-    const firstRun = !selected && scope === 'all' && !!waiting.length && (!rows.length || rows.every(row => row.consent));
+    const firstRun = scope === 'all' && detectionList;
     const rowsHTML = (selected ? [selected] : visible).map(row => {
       const fields = selected ? row.windows : slots(row.windows);
       const name = local(row.row.name);
@@ -317,12 +327,13 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const status = observe(row, now) || [plan, reserve ? teReserveText(appearance.locale, reserve) : ''].filter(Boolean).join(' · ');
       return `<div role="row" class="te-reading${row.stale ? ' stale' : ''}">
         <strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>
-        ${row.consent ? `<span>${text('consentHint')}</span>` :
+        ${row.consent ? `<button type="button" class="te-consent-link"
+          data-act="consent-review:${html(row.row.id)}">${text('consentHint')}</button>` :
           fields.map((window, index) => value(window, row, now, !!selected || index === 2)).join('')}</div>`;
     }).join('');
-    const detectedHTML = firstRun ? waiting.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
-      <strong>${html(tool.name)}</strong> <span>${review("signInFound")}
-      ${detected.find(entry => entry.id === tool.id)?.quotaSources?.length ? review("localReader") : ''}</span></div>`).join('') : '';
+    const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
+      <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
+      <span>${review("signInFound")} · ${review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') : '';
     const reminders = modalReminders(now);
     const lowerHTML = alerts ? `<h2>${text('alerts')}</h2>${reminders.length ?
       `<ul class="te-reminders">${reminders.map(entry => `<li>${html(entry)}</li>`).join('')}</ul>` :
@@ -404,12 +415,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   }
 
   function select(index: number) {
-    const row = rows[page * PAGE_SIZE + index];
-    if (!row) {
-      const tool = pendingTools()[index];
-      if (tool) { scope = 'consent:' + tool.id; refresh(); }
+    const position = page * PAGE_SIZE + index;
+    if (rows.every(row => row.consent)) {
+      const tool = pendingTools()[position];
+      if (tool) act('consent-review:' + tool.id);
       return;
     }
+    const row = rows[position];
+    if (!row) return;
     scope = row.id;
     if (!row.consent) actions.action('scopeSelect', scope);
     preview = null; more = false; alerts = false; modelID = ''; resetTape();
@@ -427,7 +440,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     alerts = false; more = false;
     refresh();
   }
-  function act(action: string) {
+  function act(action: string, button?: HTMLButtonElement) {
     if (!active) return;
     const selected = rows.find(row => row.id === scope);
     if (/^[0-3]$/.test(action)) { select(Number(action)); return; }
@@ -438,13 +451,28 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     else if (action === 'all' || action === 'next') {
       resetTape();
       scope = 'all'; actions.action('scopeSelect', 'all'); preview = null; more = false; alerts = false; modelID = '';
-      if (action === 'next') page = (page + 1) % Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+      if (action === 'next') {
+        const count = rows.every(row => row.consent) ? pendingTools().length : rows.length;
+        page = (page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
+      }
     } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
       resetTape(); range = action as CockpitRange; actions.action('rangeSelect', range); preview = null;
     } else if (action === 'alerts') { alerts = !alerts; preview = null; more = false; }
     else if (action === 'dial') preview = null;
     else if (action === 'subscriptions') actions.action('openSettingsSubscriptions');
-    else if (action === 'consent') actions.action('deckConsent', selected?.consent ? selected.row.id : scope.startsWith('consent:') ? scope.slice(8) : 'all');
+    else if (action.startsWith('consent-review:')) {
+      const id = action.slice('consent-review:'.length);
+      if (!pendingTools().some(tool => tool.id === id)) return;
+      scope = 'consent:' + id;
+      resetTape(); preview = null; more = false; alerts = false; modelID = '';
+    }
+    else if (action === 'consent') {
+      const tool = consentTool();
+      const sources = button?.dataset.sources;
+      if (tool && tool.id === button?.dataset.tool && sources && sources === consentSources(tool.id).join(',')) {
+        actions.action('deckConsent', tool.id, sources.split(','));
+      }
+    }
     else if (action === 'permission') actions.action('openReaderPermissions');
     else if (action === 'tape-now') resetTape();
     else if (action === 'update') actions.action('openSettingsUpdate');
@@ -465,7 +493,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       noteTimer?.cancel(); note = button.dataset.tip ?? '';
       noteTimer = after(screen, 6000, () => { note = ''; refresh(); });
       refresh();
-    } else act(button.dataset.act);
+    } else act(button.dataset.act, button);
   }, { signal: abort.signal });
   root.addEventListener('keydown', event => {
     if (!active || !event.isTrusted || event.ctrlKey || event.key === 'Tab') return;
@@ -487,8 +515,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       refresh();
     } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
       if (preview) act('dial');
-      else if (lower.querySelector<HTMLButtonElement>('[data-primary]')?.dataset.act) act(lower.querySelector<HTMLButtonElement>('[data-primary]')!.dataset.act!);
-      else return;
+      else {
+        const primary = lower.querySelector<HTMLButtonElement>('[data-primary]');
+        if (!primary?.dataset.act) return;
+        act(primary.dataset.act, primary);
+      }
     } else if (key === 'arrowleft' || key === 'arrowright') {
       const direction = key === 'arrowright' ? 1 : -1;
       if ((event.target as Element).closest('[data-role=quota-tape]')) scrub(tapeOffset + direction * tapeStep(range) * (event.shiftKey ? 4 : 1));
@@ -496,7 +527,9 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     }
     else if (event.altKey && key === 'arrowdown') act('next');
     else if (key === 'arrowdown' || key === 'arrowup') {
-      const index = rows.findIndex(row => row.id === scope) - page * PAGE_SIZE;
+      const position = rows.every(row => row.consent) ? pendingTools().findIndex(tool => 'consent:' + tool.id === scope) :
+        rows.findIndex(row => row.id === scope);
+      const index = position < 0 ? -1 : position - page * PAGE_SIZE;
       select(Math.max(0, Math.min(PAGE_SIZE - 1, index + (key === 'arrowdown' ? 1 : -1))));
     } else if (actionsByKey[key]) {
       const action = actionsByKey[key];

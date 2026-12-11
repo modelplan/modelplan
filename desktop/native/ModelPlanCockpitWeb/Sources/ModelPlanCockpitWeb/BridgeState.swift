@@ -143,7 +143,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
-  case deckConsent(Set<String>), deckDetent, openReaderPermissions
+  case deckConsent(tool: String, sources: Set<String>), deckDetent, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
@@ -691,12 +691,13 @@ public final class CockpitBridgeState {
     if idle { extra["idle"] = true }
     let raw = try envelope("detected", extra: extra)
     detectedToolIDs = Set(tools.filter(\.detected).map(\.id))
-    deckQuotaToolIDs = Set(tools.filter { $0.detected && !$0.quotaSources.isEmpty }.map(\.id))
+    deckQuotaSources = Dictionary(uniqueKeysWithValues: tools.filter { $0.detected && !$0.quotaSources.isEmpty }
+      .map { ($0.id, Set($0.quotaSources)) })
     return raw
   }
   /// b8-owner-55: the tool ids the host last sent as detected.
   public private(set) var detectedToolIDs: Set<String> = []
-  private var deckQuotaToolIDs: Set<String> = []
+  private var deckQuotaSources: [String: Set<String>] = [:]
   /// Plugin columns: one reading for a running plugin. Only after `plugins`, and only to a visible, unoccluded page.
   public func pluginData(id: String, data: [String: Any]) throws -> String {
     guard ready, !blocked, pluginsSent, visibility.visible, !visibility.occluded else { throw CockpitBridgeError.unavailable }
@@ -735,7 +736,7 @@ public final class CockpitBridgeState {
     blocked = true
     historyTools.removeAll()
     scopeMembers.removeAll()
-    deckQuotaToolIDs.removeAll()
+    deckQuotaSources.removeAll()
     latestDisplayRequest = nil; cancelDeadlineReports()
     pending.removeAll()
     return try envelope("clear", receipt: "cleared")
@@ -833,10 +834,10 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckConsent", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // Plugin actions exist only for a host that sent `plugins`. A page stops its plugins when it hides, so
       // `pluginsRunning` is accepted without focus; every other action needs the active page.
       guard Set(m.keys) == base.union(extra), ready, !blocked,
@@ -853,10 +854,11 @@ public final class CockpitBridgeState {
       case "openReaderPermissions": intent = .openReaderPermissions
       case "deckDetent": intent = .deckDetent
       case "deckConsent":
-        guard let key = m["key"] as? String else { throw CockpitBridgeError.invalidMessage }
-        let tools = key == "all" ? deckQuotaToolIDs : deckQuotaToolIDs.intersection([key])
-        guard !tools.isEmpty else { throw CockpitBridgeError.invalidMessage }
-        intent = .deckConsent(tools)
+        guard let key = m["key"] as? String, key != "all",
+          let sources = m["sources"] as? [String], !sources.isEmpty, sources.count <= 2,
+          let disclosed = deckQuotaSources[key], sources.count == disclosed.count, Set(sources) == disclosed
+        else { throw CockpitBridgeError.invalidMessage }
+        intent = .deckConsent(tool: key, sources: disclosed)
       case "scopeSelect":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }

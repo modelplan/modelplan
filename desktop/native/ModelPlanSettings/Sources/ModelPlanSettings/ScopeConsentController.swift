@@ -408,20 +408,31 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Only paths the Deck can describe precisely. Credential, Keychain, history and
     /// separate opt-in choices keep their existing Settings confirmations.
     private func deckQuotaScopes(forTool tool: String) -> [WireConsentScope] {
-        facts?.scopes.filter { scope in
+        guard tool != "all", let facts else { return [] }
+        // D564: granting Codex runtime can also enable its default saved-login read.
+        // Settings discloses both paths and offers the saved-login choice.
+        if tool == "codex", !facts.scopes.contains(where: { $0.scope == CodexSavedLogin.scope && $0.state == .denied }) {
+            return []
+        }
+        return facts.scopes.filter { scope in
             scope.tool == tool && canChoose(scope.scope) && scope.state == .unset &&
             (scope.route == .runtimeRpc || scope.route == .statusLine) &&
             scope.keychain == nil && !Self.separateOptInScopes.contains(scope.scope)
-        } ?? []
+        }
+    }
+
+    private func quotaSourceNames(_ scopes: [WireConsentScope]) -> Set<String> {
+        Set(scopes.map { $0.route == .runtimeRpc ? "runtime" : "status" })
     }
 
     public func deckQuotaSources(forTool tool: String) -> [String] {
-        Array(Set(deckQuotaScopes(forTool: tool).map { $0.route == .runtimeRpc ? "runtime" : "status" })).sorted()
+        quotaSourceNames(deckQuotaScopes(forTool: tool)).sorted()
     }
 
-    public func allowDeckQuota(forTools tools: Set<String>) async {
-        let scopes = tools.flatMap { deckQuotaScopes(forTool: $0).map(\.scope) }.sorted()
-        guard !scopes.isEmpty else { return }
+    public func allowDeckQuota(forTool tool: String, disclosedSources: Set<String>) async {
+        let eligible = deckQuotaScopes(forTool: tool)
+        guard !eligible.isEmpty, quotaSourceNames(eligible) == disclosedSources else { return }
+        let scopes = eligible.map(\.scope).sorted()
         let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: scopes, keychain: [])))
         phase = .confirmation(value); changed()
         await confirm(value.id)

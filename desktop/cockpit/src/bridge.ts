@@ -369,7 +369,7 @@ export class CockpitBridge {
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();
-  action(action:PageAction,tool?:string):boolean {
+  action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember','deckConsent','deckDetent','openReaderPermissions'].includes(action)) return false;
     // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
     if(action==='openSettingsRow') {
@@ -377,8 +377,8 @@ export class CockpitBridge {
       this.emit('action',this.requestId(),{action,key:tool});return true;
     }
     if (action === 'deckConsent') {
-      if (!tool || (tool !== 'all' && !this.detectedIds.has(tool))) return false;
-      this.emit('action', this.requestId(), { action, key: tool });
+      if (!tool || tool === 'all' || !this.detectedIds.has(tool) || !sources?.length) return false;
+      this.emit('action', this.requestId(), { action, key: tool, sources });
       return true;
     }
     // CKP-SHELL-50: one of the three ranges, by key; the host decides and echoes it in the shell.

@@ -146,10 +146,10 @@ import ModelPlanResources
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
-        owner.deckConsent = { [weak application] tools in
+        owner.deckConsent = { [weak application] tool, sources in
             Task { @MainActor in
                 guard let application else { return }
-                await application.scopeConsentEntry.controller.allowDeckQuota(forTools: tools)
+                await application.scopeConsentEntry.controller.allowDeckQuota(forTool: tool, disclosedSources: sources)
             }
         }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
@@ -254,7 +254,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
-    var deckConsent: ((Set<String>) -> Void)?
+    var deckConsent: ((String, Set<String>) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
     var currentSize: (() -> SettingsSize?)?
@@ -674,9 +674,9 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
-        case .deckConsent(let key):
+        case .deckConsent(let tool, let sources):
             if owner.appearance.skin == .teSystem || owner.appearance.skin == .teSilver || owner.appearance.skin == .teBlack {
-                owner.deckConsent?(key)
+                owner.deckConsent?(tool, sources)
             }
         case .deckDetent:
             if !owner.appearance.reduceMotion {
