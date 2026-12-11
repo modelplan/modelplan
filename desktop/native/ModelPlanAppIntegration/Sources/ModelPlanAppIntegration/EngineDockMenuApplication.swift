@@ -39,7 +39,10 @@ struct StatusNoticePresentation {
     private var statusPressPending = false
     private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
         in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
-    private var usesTEMenuBar: Bool { edition == .official && teStatusImage != nil }
+    private var usesTEMenuBar: Bool {
+        guard edition == .official, let skin = composition.latestSettings?.effective.skin.rawValue else { return false }
+        return skin == "teSystem" || skin == "teSilver" || skin == "teBlack"
+    }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
