@@ -17,6 +17,8 @@ import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slo
 import { nextUsageDeadline, usageHTML } from './usage.js';
 import { whereHTML } from './where.js';
 import { modelMap } from './models.js';
+import { teTourWords } from '../../strings/te.js';
+import { mountTETour } from './tour.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
 import { brand, brandMarks } from './brand.js';
@@ -84,6 +86,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   const buttons = (role: string) => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)];
   const screen = get('te-screen');
   screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  const tour = mountTETour(root, screen, () => actions.action('teTourDone'), abort.signal);
   const top = screen.firstElementChild as HTMLElement, lower = screen.lastElementChild as HTMLElement;
   const subKeys = buttons('te-subscription'), modelButtons = buttons('te-model-key');
   const rowBrand = (row: QuotaRow) => brand(row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ?
@@ -369,7 +372,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     } : undefined;
     const pageView = usage ?? where ?? modelView;
     const pagePrefix = tePageNames[appearance.locale][screenPage] + ' · ';
-    const heading = pageView ? pagePrefix + (usage?.scopeLabel ?? (selected ? local(selected.row.name) : text('all'))) :
+    const heading = firstRun && appearance.teTour ? teTourWords[appearance.locale].firstRun :
+      pageView ? pagePrefix + (usage?.scopeLabel ?? (selected ? local(selected.row.name) : text('all'))) :
       focusedTool && screenPage === 1 ? pagePrefix + focusedTool.name :
       selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
@@ -392,9 +396,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
           data-act="consent-review:${html(row.row.id)}">${text('consentHint')}</button>` :
           fields.map((window, index) => value(window, row, now, index === 2, window === tightest)).join('')}</div>`;
     }).join('');
+    const tourFirst = firstRun && appearance.teTour;
     const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
-      <span>${review("signInFound")} · ${review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') : '';
+      <span>${review("signInFound")}${tourFirst ? '' : ' · ' + review("planUnread")}<small>${sourceDescription(tool.id)}</small></span></div>`).join('') +
+      (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[appearance.locale].addHint}</p>` : '') : '';
     const newest = reminderMemory.peek();
     const lowerHTML = alerts ? `<section data-role="te-reminder-list"><h2>${text('alerts')}
       <small>${html(unreadLabel)}</small></h2>${reminders.length ?
@@ -440,6 +446,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       }
     }
     paintTapeCursor();
+    tour.show(active && !!model, appearance.teTour === true, appearance.locale);
   }
 
   function after(owner: Element, duration: number, callback: () => void) {
@@ -809,6 +816,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       active = value; root.inert = !value; root.dataset.active = String(value);
       if (!changed) return;
       if (value) {
+        refresh();
         moveForm(true);
         if (appearance?.teSelfTest && !selfTestDone && root.dataset.reduceMotion !== 'true') {
           selfTestDone = true;

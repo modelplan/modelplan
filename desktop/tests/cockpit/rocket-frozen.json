@@ -44,7 +44,10 @@
     "app-integration:FrozenRocketCockpitTests",
     "app-integration:G390RingTimeDotTests",
     "app-integration:G3CardMarkAndGapTests",
-    "app-integration:G3_125RingClosureTests"
+    "app-integration:G3_125RingClosureTests",
+    "app-integration:G1WidgetSettingsJourneys",
+    "app-integration:G1WidgetSettingsJourneysB",
+    "app-integration:V13MarkProvenanceTests"
   ],
   "walkthroughSteps": [
     "air-1440x900",
@@ -85,13 +88,24 @@
     "app-integration:G390RingTimeDotTests": "D709: checks the Rocket quota ring time dot, which the TE widget replaces.",
     "app-integration:G3CardMarkAndGapTests": "D709: checks the Rocket card mark, magnified ring, gap and arrow, which the TE widget card replaces.",
     "app-integration:G3_125RingClosureTests": "D709: checks the Rocket ring closure artwork, which the TE widget replaces.",
-    "app-integration:DockWorkingHostInjectionTests": "D709: exercises the Rocket flame renderer, nozzle spin layer and their animation lifecycle."
+    "app-integration:DockWorkingHostInjectionTests": "D709: exercises the Rocket flame renderer, nozzle spin layer and their animation lifecycle.",
+    "app-integration:G1WidgetSettingsJourneys": "D709 and #1686 R11: the legacy widget journeys cover the Rocket skin, ring station recipes, hull and nozzle placement.",
+    "app-integration:G1WidgetSettingsJourneysB": "D709 and #1686 R11: the second set of legacy widget journeys reads Rocket stations and presentation recipes.",
+    "app-integration:V13MarkProvenanceTests": "D709 and #1686 R11: inspects the Rocket station's embedded vendor glyph resource. The TE mark cases retain their own required pixel assertions."
   },
   "nativeGuiCases": {
     "app-integration:D65ZeroQuotaTests/testD667EmptyWindowDrawsDimNeutralTrackShadedFaceDimmedMarkAndRestoreText": "D709: samples Rocket ring track and face pixels for an empty quota window.",
     "app-integration:HostPairedProjectionTests/testNormalEntryMagnifiesNozzleWithoutMovingItsReadout": "D709: checks the Rocket nozzle magnification and its raster.",
     "app-integration:HostPairedProjectionTests/testS07NormalEntryDistinguishesPaintedHelpTargetsAndFocus": "D709: hit-tests painted Rocket ring, nozzle, clock and notice help anchors.",
+    "app-integration:IgnitionEntryTests/testAttachedPressOpensAndPressAgainCloses": "D709: asserts the Rocket ignition button's rack entrance and toggle.",
+    "app-integration:IgnitionEntryTests/testClosedDetachedOpensOnPress": "D709: asserts the Rocket ignition's entrance branches for attached and detached panels.",
+    "app-integration:IgnitionEntryTests/testDetachedCoveredComesToFront": "D709: exercises the Rocket ignition button on a covered detached panel.",
+    "app-integration:IgnitionEntryTests/testDetachedPressWhenInFrontStaysOpen": "D709: exercises repeated presses of the Rocket ignition on a detached panel.",
+    "app-integration:IgnitionEntryTests/testIconOpenThenIgnitionCloses": "D709: the closing action is the retired Rocket ignition toggle.",
+    "app-integration:IgnitionEntryTests/testThePressPointGoesWithTheOpen": "D709: checks the Rocket rack entrance and close toggle through the legacy pressIgnition callback.",
+    "app-integration:IgnitionEntryTests/testTitleStripCloseThenIgnitionOpens": "D709: checks reopening through the retired Rocket ignition action after the title strip closes.",
     "app-integration:P1ExactPlacementTests/testG323DisabledIgnitionShowsTheRedCapWithoutADarkVeil": "D709: measures the red Rocket ignition cap pixels.",
+    "app-integration:P1ExactPlacementTests/testG330ExpandedFaceTouchesTheScreenEdgeAtEverySize": "D709: asserts the Rocket hull depth formula and the transparent nozzle hover canvas.",
     "app-integration:P1ExactPlacementTests/testG330FaceColourMatchesThePrototypePerDepthBand": "D709: measures Rocket hull colours by depth band.",
     "app-integration:P1ExactPlacementTests/testG330RingCentresSitAcrossTheFaceLikeThePrototype": "D709: measures the Rocket prototype ring centres.",
     "app-integration:P1ExactPlacementTests/testG332NoRingLabelIsClippedForAnyKnownVendor": "D709: checks fallback labels against the Rocket ring face glyph box.",
