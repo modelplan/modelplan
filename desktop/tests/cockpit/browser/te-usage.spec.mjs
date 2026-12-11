@@ -171,7 +171,8 @@ test('All Usage keeps the same total when its subscription rows page past four',
 });
 
 test('D712: Usage page one labels and counts all six subscriptions', async ({ page }) => {
-  const receive = await openUsage(page, sixSubscriptionUsageSample());
+  const data = sixSubscriptionUsageSample();
+  const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const title = page.locator('.te-screen-title b');
   const index = page.locator('[data-role=page-index]');
@@ -187,7 +188,15 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   await expect(chart.getByTitle('12:00 · 4M tokens')).toBeVisible();
   await expect(chart.locator('.te-usage-slot[data-peak=true]')).toHaveCount(1);
 
+  const empty = { ...data, history: null };
+  expect(await receive('display', { data: empty })).toBe(true);
+  await expect(total).toHaveText('All 6 · tokens');
+  await expect(chart).toContainText('No recorded usage');
+  await expect(index).toHaveText('1/2');
+  await expect(rows).toHaveCount(4);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(total).toHaveText('6 家合计 · token');
+  expect(await receive('display', { data })).toBe(true);
   await expect(title).toHaveText('用量 · 全部 6 家');
   await expect(total).toHaveText('6 家合计 · 12M token · ≈$12 估算');
   await page.locator('[data-role=te-next]').click();
