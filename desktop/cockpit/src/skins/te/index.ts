@@ -136,7 +136,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
   }
 
-  function compare(key: ModelKey) {
+  function compare(key: ModelKey, markCurrent = false) {
     const showing = preview && !holdingDial;
     const level = key.model.efforts.find(effort => effort.effort === (showing ? preview : key.current));
     const current = key.model.efforts.find(effort => effort.effort === key.current);
@@ -152,7 +152,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const ratio = a / b, change = Math.round((ratio - 1) * 100);
       return ability ? (change < 0 ? '−' : '+') + Math.abs(change) + '%' : ratio.toFixed(2) + '×';
     };
-    return `<h2><span class="te-badge">${showing ? review("previewBadge") : teModelWords[appearance.locale].current}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
+    const star = markCurrent && !showing && level.effort === key.model.recommended ? '<i class="star">★</i>' : '';
+    return `<h2><span class="te-badge">${showing ? review("previewBadge") : teModelWords[appearance.locale].current}${star}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, a, b, ability]) => {
         const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
         const shown = a === null || scale <= 0 ? 0 : a / scale;
@@ -349,13 +350,11 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const where = screenPage === 2 && !firstRun && !focusedTool ?
       whereHTML(model?.data, rows, selected, range, appearance, now) : undefined;
     const modelsPage = screenPage === 3 && !firstRun && !focusedTool;
-    const modelView = modelsPage ? {
-      top: modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale),
-      lower: (key ? compare(key) : '') + `<p class="te-muted">${teModelWords[appearance.locale].switchView}</p>`,
-      labels: '',
-    } : undefined;
+    const map = modelsPage ? modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale) : undefined;
+    const modelView = map ? { top: map.html, lower: key ? compare(key, true) : '', labels: '' } : undefined;
     const pageView = usage ?? where ?? modelView;
-    const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (selected ? local(selected.row.name) : text('all')) :
+    const heading = pageView ? tePageNames[appearance.locale][screenPage] + ' · ' + (map?.wireframe ?
+      teModelWords[appearance.locale].view3D : selected ? local(selected.row.name) : text('all')) :
       selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
@@ -391,7 +390,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     top.dataset.where = String(!!where);
     top.dataset.models = String(modelsPage);
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
-    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
+    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${map ?
+      `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>` : maxPage && !selected ?
       `<small data-role="page-index">${page + 1}/${maxPage + 1}</small>` : ''}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || `<p>${text('noReadings')}</p>`}`;
