@@ -69,3 +69,36 @@ test('TE Where shows sessions above projects and never gives the selected subscr
   await expect(sessions).toContainText('No sessions recorded');
   await expect(projects).toContainText('No projects recorded');
 });
+
+test.use({ timezoneId: 'UTC' });
+
+test('Where clears the running marker when verified activity expires without a new display', async ({ page }) => {
+  const data = usageData();
+  const active = data.history.usage.today.sessions[0];
+  const row = data.projection.rows[1];
+  row.expiresAt = null;
+  row.state = 'fresh';
+  const account = row.accounts[0];
+  account.freshUntil = '2026-11-04T13:00:00Z';
+  account.observedAt = last;
+  account.valueState = 'current';
+  const expiresAt = '2026-11-04T12:32:00Z';
+  account.activity = [{ subscriptionRef: ref2, sessionRef: active.sessionRef,
+    bindingVerified: true, phase: 'model', recordAt: last, expiresAt }];
+  data.details.sessions = [{ subscriptionRef: ref2, sessionRef: active.sessionRef, source: active.source,
+    model: active.model, effort: active.effort, rate: null, state: 'running', projectLabel: null, lastObservedAt: last }];
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where' }).click();
+  const session = page.getByRole('row').filter({ hasText: 'Claude work' });
+  await expect(session).toContainText('Running');
+  expect(await receive('tick', { nowUnixMs: String(Date.parse(expiresAt)), reason: 'deadline' })).toBe(true);
+  await expect(session).toContainText('Last 12:25', { timeout: 1500 });
+  await expect(session.locator('.te-where-status i')).toHaveCount(0);
+});
