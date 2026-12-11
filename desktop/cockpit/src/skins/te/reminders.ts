@@ -39,7 +39,8 @@ export function reminderRows(items: CautionItem[], memory: CautionMemory, locale
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
       if (item.at > now && item.peak.endsAt !== null) {
         const minutes = Math.floor((item.peak.endsAt - item.at) / 60_000);
-        const length = locale === 'zh-CN' && minutes > 0 && minutes % 60 === 0 ? minutes / 60 + ' 小时' : duration(minutes);
+        const length = minutes > 0 && minutes < 1440 && minutes % 60 === 0 ?
+          words.peakHours.replace('{n}', String(minutes / 60)) : duration(minutes);
         sentence += words.separator + words.peakDuration.replace('{time}', length);
       }
       if (item.peak.tentative) sentence += words.tentative;
