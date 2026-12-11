@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 // WP4 review loop, the I/O half (codex-loop.mjs decides). vars.CODEX_LOOP_MODE: unset/off = this does nothing; "shadow" =
-// read GitHub and print what would be done; "on" = act. Draft D582(a): the workflow (codex-loop.yml) runs shadow only, with
-// the read-only GITHUB_TOKEN. The "on" path is here and tested against a fake API, but arming it needs, after WP3 lands:
-// the pr-review environment token in codex-loop.yml (workflow-policy entry), #1478's reviewer App for the approval and thread
-// resolution, and D567's slot dispatcher for re-review requests. Until each exists, its action is skipped and logged, which
-// fails closed: a blocker stays a blocker and nothing is approved.
+// read GitHub and print what would be done; "on" = act. Shadow runs with the read-only GITHUB_TOKEN; "on" runs in
+// codex-loop.yml's worker-on job with the comment token and the reviewer App token (WP4 arming, D711). D567's slot
+// dispatcher is not wired: its action is skipped and logged, which fails closed: a blocker stays a blocker.
 //
 // Every write re-reads the PR head first and stops the pass when the head moved (no decision made for one commit is ever
 // applied to another). One worker per PR at a time (deps.lock; in Actions, the worker job's per-PR concurrency group).
@@ -146,6 +144,17 @@ export function reviewerAppClient({ gh, log = () => {} }) {
 }
 const REVIEWER_LOGIN = "modelplan-reviewer[bot]";
 
+// The two clients of an "on" run (codex-loop.yml's worker-on job): gh on the comment token (GH_TOKEN) for fix lists, records,
+// issues and labels; reviewerApp on the App's installation token (REVIEWER_APP_TOKEN) for resolution and approval. Both tokens
+// are required and must differ, so the App's authority is never the comment account's.
+export function armedClients(env, makeClient) {
+  if (!env.GH_TOKEN) throw new Error("GH_TOKEN (the comment token) is missing");
+  if (!env.REVIEWER_APP_TOKEN) throw new Error("REVIEWER_APP_TOKEN (the reviewer App installation token) is missing");
+  if (env.GH_TOKEN === env.REVIEWER_APP_TOKEN) throw new Error("the comment token and the App token must be distinct");
+  const gh = makeClient({ token: env.GH_TOKEN });
+  return { gh, reviewerApp: reviewerAppClient({ gh: makeClient({ token: env.REVIEWER_APP_TOKEN }) }) };
+}
+
 // One issue per finding. Before filing, an issue carrying the finding's marker is reused; after filing, the list is read again
 // and if an older issue with the marker exists (a racing worker), ours is closed as a duplicate and the older one is used.
 const markedIssues = async (gh, mark, trustedLogin) => (await gh.all("/issues?state=all&creator=" + encodeURIComponent(trustedLogin) + "&sort=created&direction=desc", null, 300))
@@ -201,10 +210,16 @@ if (import.meta.url === "file://" + process.argv[1]) {
   const mode = loopMode(env.CODEX_LOOP_MODE);
   const say = (s) => console.log("codex-loop: " + s);
   if (mode === "off") { say("CODEX_LOOP_MODE is off; nothing to do"); process.exit(0); }
-  if (mode === "on") { say("CODEX_LOOP_MODE=on is not armed in this workflow (shadow only until WP3 lands and the arming PR wires the tokens)"); process.exit(1); }
   const { client } = await import("../merge-gates/github.mjs");
   const repo = env.GITHUB_REPOSITORY;
-  const gh = client({ token: env.GH_TOKEN, repo, api: env.GITHUB_API_URL || "https://api.github.com" });
+  const api = env.GITHUB_API_URL || "https://api.github.com";
+  // "on" acts: the comment token writes the records, the App token (a second client) only resolves and approves. A missing
+  // token stops before any request. D567's dispatcher is not wired: without it no slot 2 is requested (fails closed).
+  let gh, deps = {};
+  if (mode === "on" && !process.argv.includes("--list")) {
+    try { const a = armedClients(env, (o) => client({ ...o, repo, api })); gh = a.gh; deps = { reviewerApp: a.reviewerApp }; }
+    catch (e) { say("CODEX_LOOP_MODE=on needs its tokens: " + String(e?.message || e)); process.exit(1); }
+  } else gh = client({ token: env.GH_TOKEN, repo, api });
   const input = String(env.PR_INPUT ?? "").trim();
   const prs = input ? [Number(input)] : (await gh.all("/pulls?state=open&base=main", null, 300)).filter((p) => !p.draft && isTrusted(p.user)).map((p) => p.number);
   // Plan job: the PRs to reconcile, one matrix worker each (the event's PR, or every open trusted PR for the sweep).
@@ -216,7 +231,7 @@ if (import.meta.url === "file://" + process.argv[1]) {
   }
   for (const n of prs) {
     if (!Number.isInteger(n) || n <= 0) continue;
-    try { await loopOne({ gh, repo, n, mode, deps: {}, log: say }); } catch (e) { console.error("codex-loop: #" + n + ": " + String(e?.message || e).slice(0, 200)); }
+    try { await loopOne({ gh, repo, n, mode, deps, log: say }); } catch (e) { console.error("codex-loop: #" + n + ": " + String(e?.message || e).slice(0, 200)); }
   }
 }
 // Re-exported for the coordinator's delivery pass (node -e import): which assignments still need delivering, and the ack line.
