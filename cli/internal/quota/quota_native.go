@@ -33,13 +33,10 @@ import (
 const (
 	NativeEvery      = 10 * time.Minute
 	nativeRetryAfter = 30 * time.Minute
-	nativeKeep       = 6 * time.Hour
-	// zcodeKeep (b8-owner-61, Pulse UsageCache.maximumAge): on ZCode's own routes (sign-in, provider
-	// file) the last good reading stays, marked stale, for up to 24 hours; windows whose reset has passed
-	// still drop. The other native readers keep nativeKeep (macrevb-1413-2).
-	zcodeKeep     = 24 * time.Hour
-	nativeTimeout = 20 * time.Second
-	nativeMaxBody = 1 << 20
+	nativeKeep       = QuotaWindowKeep
+	zcodeKeep        = QuotaWindowKeep
+	nativeTimeout    = 20 * time.Second
+	nativeMaxBody    = 1 << 20
 )
 
 // nativeReader is one compiled reader: its regions (the first is the default), the default key
@@ -993,9 +990,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		e, ok := by[x.Provider]
 		e, ok = nativeJoin(p, x, e, ok, now)
 		bal := s.balance(x.Provider)
-		if ok && (x.Provider == "zai" || stabilityReader(x.Provider)) {
-			e.Windows = decideDisplay(displayReading{windows: e.Windows, lastGoodAt: e.ObservedAt},
-				displayAttempt{}, now, displayBoundary{}).windows
+		if ok {
+			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
 		}
 		switch {
 		case x.Blocked == "no-native-reader":
@@ -1029,8 +1025,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "not read yet"
 		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter:
 			st.Status, st.Reason = "stale", "Kimi reading older than 60 minutes"
-		case now.Sub(e.ObservedAt) > readingKeep(p, x.Provider) && (x.Provider != "zai" && !stabilityReader(x.Provider) || len(e.Windows) == 0) || e.ObservedAt.After(now.Add(5*time.Minute)):
-			st.Status, st.Reason = "stale", fmt.Sprintf("last reading older than %d hours", int(readingKeep(p, x.Provider)/time.Hour))
+		case !now.Before(e.ObservedAt.Add(nativeKeep)) && len(e.Windows) == 0 || e.ObservedAt.After(now.Add(5*time.Minute)):
+			st.Status, st.Reason = "stale", quotaKeepReason()
 		case (e.Status == toolcli.RuntimeMissing || strings.HasPrefix(e.Error, toolcli.RuntimeMissing+":")) && (!stabilityReader(x.Provider) || len(e.Windows) == 0):
 			st.Status, st.Reason = toolcli.RuntimeMissing, toolcli.RuntimeNextStep
 			st.ErrorCode = "runtime_missing"
@@ -1041,7 +1037,6 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
 				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
 					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
-				pruneReaderWindows(&account, now)
 				if len(account.Windows) > 0 || account.Credits != nil {
 					r.Accounts = append(r.Accounts, account)
 				}
@@ -1051,11 +1046,6 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		default:
 			st.Status = "ok"
 			windows := append([]Window(nil), e.Windows...)
-			if x.Provider == "kimi" {
-				a := Account{Windows: windows}
-				pruneReaderWindows(&a, now)
-				windows = a.Windows
-			}
 			basis := "api-key"
 			if x.Provider == "cursor" {
 				basis = "cursor-auth"
@@ -1596,15 +1586,8 @@ func zcodeLastResolvedIsGood(cache, generation, goodGeneration string) bool {
 	return readerGenerationID(generation[:i+len(marker)]+last) == goodGeneration
 }
 
-// readingKeep is how long a provider's last good reading may be shown, marked stale: 24 hours on
-// ZCode's own routes (b8-owner-61), nativeKeep everywhere else.
-func readingKeep(p Paths, provider string) time.Duration {
-	if provider == "zai" {
-		if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil && (g.ConfigSource.Tool == "zcode" || g.ConfigSource.Tool == zcodeLoginTool) {
-			return zcodeKeep
-		}
-	}
-	return nativeKeep
+func quotaKeepReason() string {
+	return fmt.Sprintf("last reading older than %d hours", int(QuotaWindowKeep/time.Hour))
 }
 
 // zcodeGenerationRetryFloor bounds re-reads after ZCode's sign-in or provider file changes.

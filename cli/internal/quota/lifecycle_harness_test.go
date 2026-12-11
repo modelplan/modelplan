@@ -131,6 +131,35 @@ func lcManaged(id string) func(t *testing.T) lcDriver {
 	}
 }
 
+// lcClaudeBroker exercises the same admitted saved-login route using the
+// app-owned credential callback. The macOS prompt and broker are separate evidence.
+func lcClaudeBroker(t *testing.T) lcDriver {
+	driver := lcManaged("claude")(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		r := s.Tools["claude"]
+		consent.SetKeychain(&r, "allow")
+		s.Tools["claude"] = r
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	credential := claudeCredentialJSON(t, "synthetic-access-token", driver.at.Add(48*time.Hour))
+	driver.refresh = func(p Paths, at time.Time) error {
+		g, ok := p.ReaderAccessGrant("claude")
+		if !ok || !g.Keychain {
+			return errors.New("fixture Keychain scope is not admitted")
+		}
+		g.Credential = func(context.Context) ([]byte, string) { return append([]byte(nil), credential...), "" }
+		p.ReaderAccess.Grants["claude"] = g
+		return lcRefreshNative(p, at)
+	}
+	return driver
+}
+
 // lcLegacyHTTP: the key and runtime readers whose production fixture is a local HTTP server.
 func lcLegacyHTTP(id string) func(t *testing.T) lcDriver {
 	return func(t *testing.T) lcDriver {
@@ -357,6 +386,7 @@ func cacheOf(t *testing.T) string {
 // lcCases: every reader this package runs, by sign-in or credential shape.
 var lcCases = []lcCase{
 	{tool: "claude", shape: "saved login (credentials file)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcManaged("claude")},
+	{tool: "claude", shape: "saved login (synthetic app credential broker)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcClaudeBroker},
 	{tool: "cursor", shape: "saved login (state database)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcManaged("cursor")},
 	{tool: "gemini", shape: "saved login (OAuth file)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcManaged("gemini")},
 	{tool: "grok", shape: "saved login", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcManaged("grok")},
@@ -369,22 +399,24 @@ var lcCases = []lcCase{
 	{tool: "opencodego", shape: "API key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("opencodego")},
 	{tool: "antigravity", shape: "language server flags, GetUserStatus", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityFlags("")},
 	{tool: "antigravity", shape: "hub descriptor (2.34), GetUserStatus", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub("")},
-	{tool: "antigravity", shape: "hub descriptor (2.34), quota summary groups", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(antigravitySummaryFixture), knownPeriod: "#1348 (b8-owner-1)"},
-	{tool: "kiro", shape: "ACP runtime", faults: []lcFault{lcRPCError}, setup: lcKiro, knownPeriod: "a follow-up naming Kiro's two monthly pools (D417)"},
-	{tool: "copilot", shape: "runtime getQuota", faults: []lcFault{lcRPCError}, setup: lcCopilot, knownFail: "a follow-up giving Copilot's failed getQuota RPC its own code (it reports schema_changed, as for an unsupported sign-in)"},
+	{tool: "antigravity", shape: "hub descriptor (2.34), quota summary groups", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(antigravitySummaryFixture)},
+	{tool: "antigravity", shape: "hub descriptor (2.34), weekly-only quota summary", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(`{"response":{"groups":[
+		{"displayName":"Claude and GPT models","buckets":[{"window":"weekly","remainingFraction":0.37,"resetTime":"2026-10-20T00:39:54Z"}]},
+		{"displayName":"Gemini 4 Argon","buckets":[{"window":"weekly","remaining":{"case":"remainingFraction","value":0.8}}]}]}}`)},
+	{tool: "kiro", shape: "ACP runtime", faults: []lcFault{lcRPCError}, setup: lcKiro},
+	{tool: "copilot", shape: "runtime getQuota", faults: []lcFault{lcRPCError}, setup: lcCopilot},
 	{tool: "codex", shape: "app-server account/rateLimits", faults: []lcFault{lcRPCError}, setup: lcCodex},
 }
 
 // lcGaps: shapes the readers support that have no synthetic fixture yet. TestLifecycleCoverageTable
 // fails when a reader has neither a case nor a gap entry.
 var lcGaps = []struct{ tool, shape, why string }{
-	{"claude", "saved login in the macOS Keychain only", "needs the Keychain; Linux CI cannot run it"},
+	{"claude", "saved login in the macOS Keychain only", "the synthetic broker is covered above; a real macOS Keychain prompt still needs owner-side evidence"},
 	{"gemini", "token refresh scope (D232)", "no lifecycle fixture for the refresh-token exchange"},
 	{"kimi", "API key (KIMI_API_KEY)", "no lifecycle fixture"},
 	{"deepseek", "API key (DEEPSEEK_API_KEY), balance only", "the harness asserts quota windows; a prepaid balance has none"},
 	{"zai", "ZCode sign-in, BigModel (China) family", "no lifecycle fixture"},
 	{"zai", "manual key pasted in Settings", "no lifecycle fixture"},
-	{"antigravity", "hub descriptor (2.34), weekly-only quota summary", "fixture arrives with #1348"},
 	{"codex", "local history only (no account route)", "no account reading to retain"},
 	{"codexbar", "every CodexBar-backed provider", "the CodexBar helper fixture has no failure mode"},
 }

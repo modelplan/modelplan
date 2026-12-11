@@ -1,0 +1,1 @@
+Keep the last quota windows for up to 24 hours and only until their reset, label Kiro Credits and Agentic requests separately, and report a failed Copilot quota call without treating it as an unsupported sign-in.

@@ -523,7 +523,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		count := 0
 		if e.Account != nil {
 			for _, window := range e.Account.Windows {
-				if displayWindowCurrent(window, now) {
+				if displayWindowCurrent(window, e.Account.ObservedAt, now) {
 					count++
 				}
 			}
@@ -886,6 +886,7 @@ func readerString(s string) *string {
 func managedRowsAccount(provider, key string, a *Account, cache string, now time.Time, identityOff bool) rows.AccountInput {
 	// Evaluate only the freshly decoded cache copy, never the legacy Report or
 	// a persisted file. This reuses the quota window arithmetic/reset handling.
+	a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 	Evaluate(a, now)
 	out := rows.AccountInput{ToolID: provider, ProfileKey: key, Source: a.Source, Route: rows.RouteSavedLoginAPI, PlanID: a.Plan, Beta: true}
 	if !identityOff {
@@ -899,7 +900,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
 			continue
 		}
-		if provider == "claude" && !displayWindowCurrent(w, now) {
+		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
 		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w.Limit), ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
@@ -941,19 +942,6 @@ func sameReaderValues(a, b *Account) bool {
 	xb, _ := json.Marshal(x)
 	yb, _ := json.Marshal(y)
 	return string(xb) == string(yb)
-}
-
-func pruneReaderWindows(a *Account, now time.Time) {
-	if a == nil {
-		return
-	}
-	ws := make([]Window, 0, len(a.Windows))
-	for _, w := range a.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			ws = append(ws, w)
-		}
-	}
-	a.Windows = ws
 }
 
 // applyManaged loads only ModelPlan's sanitized cache. It never calls collectors,
@@ -1015,7 +1003,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 					}
 				}
 			}
-			pruneReaderWindows(&a, now)
+			a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 			key := e.ProfileKey
 			if a.Subscription != nil && a.Subscription.Ref != "" {
 				key = a.Subscription.Ref

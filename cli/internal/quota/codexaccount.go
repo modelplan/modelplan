@@ -66,7 +66,7 @@ const (
 	AccountEvery      = 5 * time.Minute
 	accountRetryAfter = 30 * time.Minute
 	// accountKeep: older readings are ignored; the session logs carry on alone.
-	accountKeep    = 6 * time.Hour
+	accountKeep    = QuotaWindowKeep
 	accountTimeout = 15 * time.Second
 	// accountFirstTimeout: a first read pays for a cold start of Codex. It stays inside the
 	// app-server's 30-second job and under the lock's 2*accountTimeout staleness.
@@ -333,7 +333,7 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 		attempt.AwaitingLoginWindows = previous.AwaitingLoginWindows
 	}
 	freshWindows := attempt.Status == "ok" && slices.ContainsFunc(attempt.Windows, func(w Window) bool {
-		return displayWindowCurrent(w, now)
+		return displayWindowCurrent(w, attempt.ObservedAt, now)
 	})
 	if switched {
 		at := attempt.ObservedAt
@@ -600,14 +600,14 @@ func runtimeWindowCurrent(windows []Window, now time.Time) bool {
 // stand in only when they cover every live runtime window with a newer value.
 func logsCoverRuntimeWindows(logs Account, windows []Window, now time.Time) bool {
 	for _, runtime := range windows {
-		if runtime.ObservedAt.IsZero() || runtime.ObservedAt.After(now) || !displayWindowCurrent(runtime, now) {
+		if runtime.ObservedAt.IsZero() || runtime.ObservedAt.After(now) || !displayWindowCurrent(runtime, time.Time{}, now) {
 			continue
 		}
 		covered := false
 		for _, local := range logs.Windows {
 			if local.Kind == runtime.Kind && codexLimit(local.Limit, "") == codexLimit(runtime.Limit, "") &&
 				(local.WindowMinutes == 0 || runtime.WindowMinutes == 0 || local.WindowMinutes == runtime.WindowMinutes) &&
-				displayWindowCurrent(local, now) && !local.ObservedAt.Before(runtime.ObservedAt) && !local.ObservedAt.After(now) {
+				displayWindowCurrent(local, logs.ObservedAt, now) && !local.ObservedAt.Before(runtime.ObservedAt) && !local.ObservedAt.After(now) {
 				covered = true
 				break
 			}
@@ -1502,7 +1502,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	current.Windows = decideDisplay(displayReading{windows: s.Windows, lastGoodAt: s.ObservedAt},
 		displayAttempt{}, now, displayBoundary{}).windows
 	if len(current.Windows) == 0 && (failed != nil && !failed.UsageRead && failed.Credits == nil ||
-		now.Sub(s.ObservedAt) > accountKeep && failed == nil) {
+		!now.Before(s.ObservedAt.Add(accountKeep))) {
 		if failed != nil && now.Sub(failed.ObservedAt) <= accountKeep && failed.Status != toolcli.RuntimeMissing {
 			r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: "error", ErrorCode: failed.failureCode(),
 				Reason: "last refresh failed at " + failed.ObservedAt.UTC().Format(time.RFC3339)})

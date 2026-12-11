@@ -145,11 +145,13 @@ func copilotRPC(out io.Reader, in io.Writer, withModels bool) (json.RawMessage, 
 			}
 			if m.Error != nil {
 				state := "upstream_changed"
-				if m.Error.Code == -32601 {
+				switch {
+				case m.Error.Code == -32601:
 					state = "not_supported_yet"
-				}
-				if m.Error.Code == 401 || m.Error.Code == 403 {
+				case m.Error.Code == 401 || m.Error.Code == 403:
 					state = "expired_login"
+				case method == "account.getQuota":
+					return nil, m.Error.Code, codeError("rpc_error", copilotNext(state))
 				}
 				return nil, m.Error.Code, &copilotRPCError{state}
 			}

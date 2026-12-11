@@ -38,6 +38,8 @@ func TestCopilotAttemptGateAndLastGood(t *testing.T) {
 	isolateHome(t)
 	bin, log := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
+	reset := now.Add(12 * time.Hour)
+	t.Setenv("MODELPLAN_TEST_COPILOT_QUOTA", strings.Replace(copilotQuota, "2026-11-01T00:00:00Z", reset.UTC().Format(time.RFC3339), 1))
 	cache := t.TempDir()
 	ctx := context.Background()
 	if e := collectCopilot(ctx, nil, cache, now); e.Status != "ok" {
@@ -70,7 +72,6 @@ func TestCopilotAttemptGateAndLastGood(t *testing.T) {
 	if s := loadCopilotState(cache); !s.AttemptAt.Equal(state.AttemptAt) {
 		t.Fatal(s)
 	}
-	reset := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	r = ReadCopilotCache(ctx, cache, reset)
 	if len(r.Reading.Windows) != 1 || r.Reading.Windows[0].Limit != "chat" {
 		t.Fatal(r)
