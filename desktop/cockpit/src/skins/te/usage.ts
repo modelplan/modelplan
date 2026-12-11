@@ -2,13 +2,14 @@
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
-import { teUsageWords } from '../../strings/te.js';
-import type { QuotaRow } from './quota.js';
+import { teRangeNames, teUsageWords } from '../../strings/te.js';
+import { effortMark } from './dot.js';
+import type { ModelKey, QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teUsageWords;
 type Count = { tokens: number; priced: number; usd: number };
-type Slot = { label: string; name: string; current: boolean; future: boolean; at: number };
+type Slot = { label: string; name: string; current: boolean; future: boolean; startsAt: number; endsAt: number };
 const zero = (): Count => ({ tokens: 0, priced: 0, usd: 0 });
 const add = (a: Count, b: Count) => {
   a.tokens += b.tokens;
@@ -29,14 +30,17 @@ function usageSlots(now: Date, range: CockpitRange, locale: Locale) {
   if (range === 'today') {
     return Array.from({ length: 24 }, (_, index): Slot => ({
       label: index % 6 === 0 ? String(index) : '', name: String(index).padStart(2, '0') + ':00',
-      current: index === hour, future: index > hour, at: localDay(now, 0).getTime(),
+      current: index === hour, future: index > hour,
+      startsAt: new Date(now.getFullYear(), now.getMonth(), now.getDate(), index).getTime(),
+      endsAt: new Date(now.getFullYear(), now.getMonth(), now.getDate(), index + 1).getTime(),
     }));
   }
   if (range === '7d') {
     return Array.from({ length: 7 }, (_, index): Slot => {
       const date = localDay(now, index - 6);
       return { label: index === 6 ? words.now : date.toLocaleDateString(locale, { weekday: 'short' }),
-        name: date.toLocaleDateString(locale), at: date.getTime(), current: index === 6, future: false };
+        name: date.toLocaleDateString(locale), startsAt: date.getTime(), endsAt: localDay(now, index - 5).getTime(),
+        current: index === 6, future: false };
     });
   }
   return Array.from({ length: 5 }, (_, index): Slot => {
@@ -45,12 +49,18 @@ function usageSlots(now: Date, range: CockpitRange, locale: Locale) {
     const end = localDay(now, -7 * week);
     return { label: week ? words.weeksAgo.replace('{n}', String(week)) : words.lastWeek,
       name: start.toLocaleDateString(locale) + ' – ' + end.toLocaleDateString(locale),
-      at: start.getTime(), current: index === 4, future: false };
+      startsAt: start.getTime(), endsAt: localDay(now, 1 - 7 * week).getTime(), current: index === 4, future: false };
   });
 }
 
-export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, instant: number,
-  range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
+export function nextUsageDeadline(instant: number, range: CockpitRange) {
+  const now = new Date(instant);
+  if (range !== 'today') return localDay(now, 1).getTime();
+  return instant + (60 - now.getMinutes()) * 60_000 - now.getSeconds() * 1000 - now.getMilliseconds();
+}
+
+export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, keys: ModelKey[], instant: number,
+  deliveredAt: number, range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
   shareBar: (value: number) => string) {
   const words = teUsageWords[locale], now = new Date(instant), slots = usageSlots(now, range, locale);
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
@@ -72,9 +82,14 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
 
   const bars = slots.map(() => zero());
   const totals = new Map<string, Count>();
-  const days = new Map(Array.from({ length: range === 'today' ? 1 : range === '7d' ? 7 : 30 }, (_, age) => {
-    return [dayKey(localDay(now, -age)), range === '7d' ? 6 - age : 4 - Math.floor(age / 7)];
-  }));
+  const trendSize = range === 'today' ? 24 : range === '7d' ? 7 : 30;
+  const days = new Map(Array.from({ length: range === 'today' ? 1 : trendSize }, (_, age) => [dayKey(localDay(now, -age)), age]));
+  const trends = new Map<string, number[]>();
+  function recordTrend(key: string, index: number, tokens: number) {
+    const trend = trends.get(key) ?? Array<number>(trendSize).fill(0);
+    trend[index] += tokens;
+    trends.set(key, trend);
+  }
   const daily = cost?.daily ?? history?.daily ?? [];
   const hourly = cost?.hourly ?? history?.hourly ?? [];
   function record(total: Map<string, Count>, source: string, value: Count) {
@@ -89,20 +104,26 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   } : { tokens: bucket.observedOutputTokens, priced: 0, usd: 0 };
 
   for (const bucket of daily) {
-    const index = days.get(bucket.at);
-    if (index === undefined || !owner(bucket.source)) continue;
+    const age = days.get(bucket.at), ref = owner(bucket.source);
+    if (age === undefined || !ref) continue;
     const value = bucketCount(bucket);
     record(totals, bucket.source, value);
-    if (range !== 'today') add(bars[index], value);
+    if (range !== 'today') {
+      recordTrend(ref, trendSize - 1 - age, value.tokens);
+      add(bars[range === '7d' ? 6 - age : 4 - Math.floor(age / 7)], value);
+    }
   }
   if (range === 'today') {
     const hourlyTotals = new Map<string, Count>();
     for (const bucket of hourly) {
       const at = Date.parse(bucket.at);
-      if (!(slots[0].at <= at && at <= instant) || !owner(bucket.source)) continue;
+      const ref = owner(bucket.source);
+      if (!(slots[0].startsAt <= at && at <= instant) || !ref) continue;
       // A 24-slot wall-clock chart folds a repeated local hour into one slot.
       const value = bucketCount(bucket);
-      add(bars[new Date(at).getHours()], value);
+      const hour = new Date(at).getHours();
+      add(bars[hour], value);
+      recordTrend(ref, hour, value.tokens);
       record(hourlyTotals, bucket.source, value);
     }
     for (const [ref, value] of hourlyTotals) if (!totals.has(ref)) totals.set(ref, value);
@@ -112,13 +133,17 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   for (const value of totals.values()) add(total, value);
   const modelWindow = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const models = new Map<string, Count>();
-  if (selected) for (const entry of cost?.models[modelWindow] ?? []) {
+  // Model windows and trends use the engine's delivery day.
+  const currentModelTotals = localDay(now, 0).getTime() === localDay(new Date(deliveredAt), 0).getTime();
+  if (selected && currentModelTotals) for (const entry of cost?.models[modelWindow] ?? []) {
     if (owner(entry.source) !== selected.id || entry.model === 'unknown') continue;
     const count = models.get(entry.model) ?? zero();
     add(count, { tokens: entry.pricedTokens + entry.unpricedTokens, priced: entry.pricedTokens, usd: entry.estimatedUsd ?? 0 });
     models.set(entry.model, count);
+    if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
   const names = new Map((data?.details?.publication?.models ?? data?.details?.publishedModels ?? []).map(model => [model.id, model.name]));
+  const efforts = new Map(keys.map(key => [key.model.id, key]));
   const number = (n: number) => {
     for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
       if (n >= size) return [String(Math.round(n * 10 / size) / 10), unit] as const;
@@ -127,32 +152,51 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   };
   const amount = (value: Count) => number(value.tokens).join('');
   const currency = (value: Count) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
-  const line = (key: string, name: string, row: QuotaRow, value: Count | undefined, share: number | null) => {
+  const rangeLabel = teRangeNames[locale][range];
+  const rangeText = `<small data-role="te-usage-range">${rangeLabel}</small>`;
+  const current = range === 'today' ? now.getHours() : trendSize - 1;
+  const trendHTML = (key: string) => {
+    const trend = trends.get(key);
+    if (!trend) return '';
+    const max = Math.max(1, ...trend);
+    return `<svg data-role="te-usage-trend" viewBox="0 0 ${trendSize * 5} 20" preserveAspectRatio="none" aria-hidden="true">${trend.map((tokens, index) => {
+      const height = Math.max(1, Math.round(tokens / max * 20));
+      return `<rect x="${index * 5}" y="${20 - height}" width="3.4" height="${height}" data-tokens="${tokens}"
+        data-current="${index === current}" data-last="${index === trendSize - 1}"/>`;
+    }).join('')}</svg>`;
+  };
+  const line = (key: string, name: string, row: QuotaRow, value: Count | undefined, share: number | null, modelID?: string) => {
     const price = value && currency(value);
     const [digits, suffix] = value ? number(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}">
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
-      ${share === null ? '' : shareBar(share) + `<small>${words.share}${Math.round(share)}%</small>`}</span>` :
-      `<span class="te-muted">${row.consent ? words.waiting : ''}</span>`;
+      ${share === null ? '' : shareBar(share) + `<small>${words.share}${Math.round(share)}%</small>`}</span>${rangeText}` :
+      `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
+    const effort = modelID && efforts.get(modelID);
+    const detail = selected ? effort && effort.current ?
+      `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${effortMark(effort.current)}</small>` : '' :
+      `<small>${html(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '')}</small>`;
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
-      <div class="te-usage-name" role="rowheader">${brand(row)}<b>${html(name)}</b>
-      ${!selected ? `<small>${html(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '')}</small>` : ''}</div>
-      <div role="cell">${reading}</div><small role="cell">${price || ''}</small></div>`;
+      <div class="te-usage-name" role="rowheader">${brand(row)}<b>${html(name)}</b>${detail}</div>
+      <div role="cell">${trendHTML(modelID ?? key)}</div>
+      <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
-    line(selected.id + ':' + id, names.get(id) ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null)) :
+    line(selected.id + ':' + id, names.get(id) ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
     visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
-  const peakHours = selected && range === 'today' ? (data?.details?.peaks ?? [])
-    .filter(peak => peak.rowId === selected.row.id && peak.status === 'confirmed' && peak.startsAt && peak.endsAt)
-    .map(peak => [Date.parse(peak.startsAt!), Date.parse(peak.endsAt!)]) : [];
+  const visibleTools = new Set((selected ? [selected] : visible)
+    .filter(row => !row.consent && row.account).map(row => row.row.id));
+  const peaks = (data?.details?.peaks ?? [])
+    .filter(peak => visibleTools.has(peak.rowId) && peak.status === 'confirmed')
+    .map(peak => [Date.parse(peak.startsAt ?? ''), Date.parse(peak.endsAt ?? '')])
+    .filter(([from, to]) => from < to);
+  const overlapsPeak = (slot: Slot) => peaks.some(([from, to]) => from < slot.endsAt && to > slot.startsAt);
   const chart = slots.map((slot, index) => {
     const bar = bars[index], height = Math.round(bar.tokens * 66 / maximum);
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), index).getTime();
-    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), index + 1).getTime();
-    const peak = peakHours.some(([from, to]) => from < end && to > start);
+    const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
         data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : words.empty))}"></div>
@@ -161,12 +205,13 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const price = currency(total);
   const unit = cost ? words.tokens : words.output;
   return {
-    labels: `<div class="te-usage-labels"><span></span><small>${unit}</small><small>${cost ? words.estimateLabel : ''}</small></div>`,
+    labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
+      <small>${totals.size ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}<span>${rangeLabel}</span></small></div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart">
       <h2>${words[range]}<small>${totals.size ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') : unit}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${peakHours.length ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
+      ${slots.some(overlapsPeak) ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
   };
 }

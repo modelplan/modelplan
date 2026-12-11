@@ -1076,6 +1076,13 @@
         "source": {
           "type": "string"
         },
+        "trend": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 30,
+          "type": "array"
+        },
         "unpricedTokens": {
           "minimum": 0,
           "type": "integer"
