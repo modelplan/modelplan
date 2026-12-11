@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { teReviewWords } from '../../strings/te.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
@@ -25,8 +26,7 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
 
 export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
     range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string) {
-  const zh = locale === 'zh-CN';
-  const say = (en: string, cn: string) => zh ? cn : en;
+  const review = (key: keyof typeof teReviewWords.en) => teReviewWords[locale][key];
   const span = tapeSpan(range), end = now + span;
   const x = (at: number) => (Math.max(0, Math.min(1, (at - now) / span)) * 100).toFixed(3) + '%';
   const stamp = (at: number) => new Date(at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -34,8 +34,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     .toLocaleDateString(locale, range === '30d' ? { month: 'numeric', day: 'numeric' } : { weekday: 'short' }))}</span>`;
   const midnight = new Date(now);
   midnight.setHours(24, 0, 0, 0);
-  const ticks = [`<span data-role="tape-day" data-tape-left="0%">${range === 'today' ? say('Today', '今天') :
-    range === '7d' ? say('7 days', '7天') : say('30 days', '30天')}</span>`];
+  const ticks = [`<span data-role="tape-day" data-tape-left="0%">${range === 'today' ? review("today") :
+    range === '7d' ? review("sevenDays") : review("thirtyDays")}</span>`];
   if (range === 'today') {
     for (let i = 1; i < 4; i++) ticks.push(`<span data-role="tape-day" data-tape-left="${25 * i}%">${escapeHTML(new Date(now + i * 6 * HOUR)
       .toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }))}</span>`);
@@ -56,24 +56,24 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const stop = changes[at + 1];
       if (start === stop) return '';
       const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start));
-      const hint = available ? say('Available (estimated)', '能用（估算）') : usable ? say('Unavailable (estimated)', '用不了（估算）') :
-        say('No current reading', '没有当前读数');
+      const hint = available ? review("tapeAvailable") : usable ? review("tapeUnavailable") :
+        review("tapeNoReading");
       return item(available ? 'available' : 'unavailable', label + ' · ' + hint, start, stop);
     }).join('');
     const resets = usable ? [...new Set(windows.filter(window => window.remaining !== null).map(window => window.reset))]
-      .filter(at => at > now && at < end).map(at => item('reset', label + ' · ' + say('Reading reset', '恢复（读数）') + ' ' + stamp(at), at)).join('') : '';
+      .filter(at => at > now && at < end).map(at => item('reset', label + ' · ' + review("tapeRecovery") + ' ' + stamp(at), at)).join('') : '';
     const peaks = !row.account || row.consent ? '' : (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id && peak.status === 'confirmed')
       .map(peak => [Date.parse(peak.startsAt), peak.endsAt ? Date.parse(peak.endsAt) : end])
       .filter(([from, to]) => from < end && to > now && from < to)
-      .map(([from, to]) => item('peak', label + ' · ' + say('Published peak hours', '官方高峰') + ' ' + stamp(from), from, to)).join('');
+      .map(([from, to]) => item('peak', label + ' · ' + review("tapePeak") + ' ' + stamp(from), from, to)).join('');
     const marks = !row.account || row.consent || row.account.kind === 'api' || selected && index > 0 ? '' :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!event.planIds?.length || event.planIds.includes(row.account!.plan.id))).flatMap(event => {
         const at = effectiveAt(event.schedule);
         if (at === null || at < now || at > end) return [];
         const official = event.source.links?.find(link => link.type === 'official')?.url;
-        const source = event.confirmedAtBasis === 'observed' ? say('observed', '实测') : official ? say('official notice', '官方公告') : say('publication', '公告汇编');
-        const detail = label + ' · ' + stamp(at) + ' · ' + say('Reset', '重置') + ' · ' + source + (official ? ' · ' + official : '');
+        const source = event.confirmedAtBasis === 'observed' ? review("tapeObserved") : official ? review("tapeOfficial") : review("tapePublication");
+        const detail = label + ' · ' + stamp(at) + ' · ' + review("tapeReset") + ' · ' + source + (official ? ' · ' + official : '');
         return `<button type="button" class="te-tape-announced" data-act="tape-note" data-tip="${escapeHTML(detail)}"
           aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}"></button>`;
       }).join('');
@@ -81,8 +81,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       <div class="te-tape-track">${bands}${peaks}${resets}${marks}</div></div>`;
   }).join('');
   if (!html) return '';
-  return `<div class="te-time" data-role="quota-tape" tabindex="0" role="group" aria-label="${say('Availability tape', '可用时间带')}">
+  return `<div class="te-time" data-role="quota-tape" tabindex="0" role="group" aria-label="${review("tapeLabel")}">
     <div class="te-tape-days">${ticks.join('')}</div>${html}
-    <div class="te-tape-overlay"><i class="te-tape-now" data-tip="${say('Now', '现在')}"></i>
+    <div class="te-tape-overlay"><i class="te-tape-now" data-tip="${review("now")}"></i>
     <i class="te-tape-cursor" data-role="tape-handle" hidden></i><output class="te-tape-tip" role="tooltip" hidden></output></div></div>`;
 }

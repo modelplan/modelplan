@@ -8,7 +8,7 @@ import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
-import { teCopy, teDuration, tePageNames, teRangeNames } from '../../strings/te.js';
+import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
@@ -45,7 +45,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
   let note = '', noteTimer: ReturnType<typeof setTimeout> | undefined;
   const numbers = new Map<string, { text: string; remaining: number; reset: number }>();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const tr = (en: string, zh: string) => appearance.locale === 'zh-CN' ? zh : en;
+  const review = (key: keyof typeof teReviewWords.en) => teReviewWords[appearance.locale][key];
   const text = (key: keyof typeof teCopy.en) => teCopy[appearance.locale][key];
   const local = (value: { en: string; zh: string }) => value[appearance.locale === 'zh-CN' ? 'zh' : 'en'];
   const shortTime = (at: number) => new Date(at).toLocaleTimeString(appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -103,8 +103,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const reset = until > 0 ? since(until / 60_000) : '';
     const seconds = window.wire.durationSeconds;
     const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
-    const description = reset ? tr(remaining === 0 ? 'Resets in ' + reset : 'In ' + reset,
-      reset + (remaining === 0 ? '后恢复' : '后')) : '';
+    const description = reset ? teResetText(appearance.locale, reset, remaining === 0) : '';
     const label = showLabel ? local(window.wire.label) : '';
     const unit = /^\d+$/.test(number) ? '%' : '';
     return `<span class="te-value" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
@@ -130,14 +129,14 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const change = Math.round((ratio - 1) * 100);
       return ability ? (change < 0 ? '−' : '+') + Math.abs(change) + '%' : ratio.toFixed(2) + '×';
     };
-    return `<h2><span class="te-badge">${tr('Preview ', '预演 ')}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
+    return `<h2><span class="te-badge">${review("previewBadge")}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, a, b, speed, ability]) => {
         const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
         const shown = a === null || scale <= 0 ? 0 : (speed && b ? b / a * Math.min(a, b) : a) / scale;
         return `<div><span>${label}</span><strong data-role="comparison-value">${result(a, b, speed, ability)}</strong>
           ${bar(shown * 100, 12, b === null || scale <= 0 ? undefined : Math.max(0, Math.round(b / scale * 12) - 1))}</div>`;
       }).join('')}</div>
-      <p>${text('compare')}${html(current.label)}${tr(' · same benchmark task · API list price', ' · 同一基准任务 · API 公开标价')}</p>`;
+      <p>${text('compare')}${html(current.label)}${review("comparisonBasis")}</p>`;
   }
 
   function availableRows(now: number) {
@@ -156,8 +155,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const name = local(row.row.name), label = local(window.wire.label), when = since((window.runOut! - now) / 60_000);
     const alternative = available.find(entry => entry !== row), next = alternative && local(alternative.row.name);
     const metered = alternative?.account?.kind === 'api';
-    return tr(`${name} ${label} out in ${when}${next ? metered ? ` — then ${next} (PAYG)` : ` — use ${next} first` : ''}`,
-      `${name} ${label}额约 ${when}后用完${next ? metered ? `，之后用 ${next}（按量）` : `，先用 ${next}` : ''}`);
+    return teEarlyRunOut(appearance.locale, name, label, when, next, metered);
   }
 
   function unread(selected: QuotaRow) {
@@ -167,17 +165,17 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const signedOut = ['login_expired', 'not_signed_in', 'http_401'].includes(code);
     const label = permission ? text('permissions') : format ? text('vendorFormat') : signedOut ? text('signedOut') : text('network');
     const action = permission ? 'permission' : format ? 'update' : 'retry';
-    const hint = permission ? tr('System Settings › Privacy & Security › Full Disk Access › Enable ModelPlan', '系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan') :
-      format ? tr('Check for a newer ModelPlan version, then read again.', '查看 ModelPlan 更新，再读取一次。') :
-      signedOut ? tr('Sign back in to this tool, then retry.', '在该工具重新登录后重试。') :
-      tr('Check the connection and retry now.', '检查网络连接后重试。');
-    const last = Number.isFinite(selected.observed) ? tr('Last successful read ', '上次成功 ') + shortTime(selected.observed) : '';
+    const hint = permission ? review("permissionHint") :
+      format ? review("updateHint") :
+      signedOut ? review("signInHint") :
+      review("networkHint");
+    const last = Number.isFinite(selected.observed) ? review("lastSuccessful") + shortTime(selected.observed) : '';
     return `<h2><span class="te-badge">?</span> ${label}<small>${html(last)}</small></h2>
-      <p class="te-muted">${last ? tr('The grey readings are from then. New readings replace them automatically.', '上面是那时读到的数，已经变灰；读到新的会自动换掉。') :
-        tr('There is no previous reading for this subscription.', '这项订阅还没有成功读取的额度。')}</p>
-      <p>${hint}</p><button type="button" data-primary data-act="${action}">${permission ? tr('Open System Settings', '打开系统设置') :
+      <p class="te-muted">${last ? review("retainedNote") :
+        review("noPrevious")}</p>
+      <p>${hint}</p><button type="button" data-primary data-act="${action}">${permission ? review("openSystemSettings") :
         format ? text('checkUpdates') : text('retry')} ⏎</button>
-      <button type="button" class="te-outline" data-act="subscriptions">${tr('Subscriptions', '订阅管理')}</button>`;
+      <button type="button" class="te-outline" data-act="subscriptions">${review("subscriptions")}</button>`;
   }
 
   function pendingTools() {
@@ -189,24 +187,24 @@ function paint(root: HTMLElement, actions: CockpitActions) {
 
   function consentPanel(selected: QuotaRow | undefined) {
     const id = selected?.row.id ?? (scope.startsWith('consent:') ? scope.slice(8) : undefined);
-    const manage = `<button type="button" class="te-outline" data-act="subscriptions">${tr('Subscriptions', '订阅管理')}</button>`;
+    const manage = `<button type="button" class="te-outline" data-act="subscriptions">${review("subscriptions")}</button>`;
     const sources = detected.find(tool => tool.id === id)?.quotaSources ?? [];
     const supported = id ? sources.length > 0 : pendingTools().every(tool =>
       detected.some(entry => entry.id === tool.id && !!entry.quotaSources?.length));
     const confirm = `<button type="button" data-primary data-act="${supported ? 'consent' : 'subscriptions'}">${supported ?
-      id ? tr('Allow and read ⏎', '同意并读取 ⏎') : tr('Allow all listed paths ⏎', '全部同意 ⏎') : text('consentReview')}</button>`;
+      id ? review("allowRead") : review("allowListed") : text('consentReview')}</button>`;
     const later = `<button type="button" class="te-outline" data-act="all">${text('notNow')} Esc</button>`;
-    if (!id) return `<h2>${text('consentTitle')}</h2><p>${tr('Or press a numbered key to review one at a time.', '或按编号键逐个看。')}</p>
+    if (!id) return `<h2>${text('consentTitle')}</h2><p>${review("chooseOne")}</p>
       ${confirm}${manage}`;
     return `<h2>${text('consentTitle')}</h2><dl class="te-consent">
-      <dt>${tr('Reads', '要读')}</dt><dd>${[tr('Quota windows', '额度窗口'), tr('Remaining amounts', '余量'), tr('Reset times', '重置时间')].map(item =>
+      <dt>${review("reads")}</dt><dd>${[review("quotaWindows"), review("remainingAmounts"), review("resetTimes")].map(item =>
         `<div>${item}</div>`).join('')}</dd>
-      <dt>${tr('From', '位置')}</dt><dd>${sources.length ? sources.map(source => source === 'runtime' ?
-        tr('The tool’s local runtime interface', '该工具的本机运行时接口') :
-        tr('The tool’s status-line readings', '该工具的本机状态栏读数')).join(' · ') :
-        tr('Review the reader path in Subscriptions.', '具体读取路径见订阅管理。')}</dd>
-      <dt>${tr('Keeps', '保存')}</dt><dd>${tr('Sanitized readings on this Mac', '本机保存去掉身份信息的读数')}</dd>
-      <dt>${tr('Never', '不做')}</dt><dd>${tr('Uploads, token storage, or tool settings changes', '不上传、不存令牌、不改工具设置')}</dd>
+      <dt>${review("from")}</dt><dd>${sources.length ? sources.map(source => source === 'runtime' ?
+        review("runtimeSource") :
+        review("statusSource")).join(' · ') :
+        review("readerPath")}</dd>
+      <dt>${review("keeps")}</dt><dd>${review("keepsHint")}</dd>
+      <dt>${review("never")}</dt><dd>${review("neverHint")}</dd>
       </dl>${confirm}${later}${manage}`;
   }
 
@@ -221,12 +219,12 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
     const urgent = affected[0];
     const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + local(selected.account.plan.name) : '') :
-      rows.length && rows.every(row => row.failed) ? tr("Can't read the latest quota · the greyed numbers are the last read", '读不到最新额度 · 下面是上次读到的数（已变灰）') :
+      rows.length && rows.every(row => row.failed) ? review("failedAll") :
       available.length ? text('available') + available.map(name).join(text('listSeparator')) : text('noneAvailable');
-    const previewPlate = tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${tr('Preview ', '预演 ')}${html(new Date(now + tapeOffset).toLocaleString(appearance.locale,
+    const previewPlate = tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${review("previewBadge")}${html(new Date(now + tapeOffset).toLocaleString(appearance.locale,
       { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
-      <button type="button" class="te-outline" data-act="tape-now">${tr('Back to now', '回到现在')}</button></div>` : '';
-    const detail = note || (tapeOffset ? tr('Estimate · only reset times are certain', '估算 · 只有恢复时间是确定的') :
+      <button type="button" class="te-outline" data-act="tape-now">${review("backToNow")}</button></div>` : '';
+    const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
     return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${html(detail)}</p>` +
       (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
@@ -302,10 +300,10 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     });
     const dot = get('te-dot');
     const showingPreview = !!preview && !holdingDial;
-    const label = `${showingPreview ? tr('Preview ', '预演 ') : ''}${key?.model.name ?? ''} ${effortMark(displayedEffort)}`.trim();
+    const label = `${showingPreview ? review("previewBadge") : ''}${key?.model.name ?? ''} ${effortMark(displayedEffort)}`.trim();
     if (dot.getAttribute('aria-label') !== label) {
       dot.setAttribute('aria-label', label);
-      dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, tr('PREVIEW', '预演'));
+      dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, review("previewDisplay"));
     }
     const focusedTool = pending.find(tool => scope === 'consent:' + tool.id);
     const heading = selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
@@ -316,19 +314,19 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
       const reserve = model && row.account ? cardFacts(model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
-      const status = observe(row, now) || [plan, reserve ? tr(`Reserve ${reserve}`, `储备 ${reserve} 次`) : ''].filter(Boolean).join(' · ');
+      const status = observe(row, now) || [plan, reserve ? teReserveText(appearance.locale, reserve) : ''].filter(Boolean).join(' · ');
       return `<div role="row" class="te-reading${row.stale ? ' stale' : ''}">
         <strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>
         ${row.consent ? `<span>${text('consentHint')}</span>` :
           fields.map((window, index) => value(window, row, now, !!selected || index === 2)).join('')}</div>`;
     }).join('');
     const detectedHTML = firstRun ? waiting.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
-      <strong>${html(tool.name)}</strong> <span>${tr('Sign-in found · waiting for consent', '找到登录 · 等你同意')}
-      ${detected.find(entry => entry.id === tool.id)?.quotaSources?.length ? tr(' · Local reader', ' · 本机读取器') : ''}</span></div>`).join('') : '';
+      <strong>${html(tool.name)}</strong> <span>${review("signInFound")}
+      ${detected.find(entry => entry.id === tool.id)?.quotaSources?.length ? review("localReader") : ''}</span></div>`).join('') : '';
     const reminders = modalReminders(now);
     const lowerHTML = alerts ? `<h2>${text('alerts')}</h2>${reminders.length ?
       `<ul class="te-reminders">${reminders.map(entry => `<li>${html(entry)}</li>`).join('')}</ul>` :
-      `<p class="te-muted">${tr('No reminders', '没有提醒')}</p>`}` :
+      `<p class="te-muted">${review("noReminders")}</p>`}` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
       conclusions(selected, visible, now, firstRun);
@@ -593,7 +591,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const tip = lower.querySelector<HTMLOutputElement>('.te-tape-tip');
     if (!tip) return;
     const label = tape ? (event.target as Element).closest<HTMLElement>('[data-tip]')?.dataset.tip ||
-      (tapeLearned ? '' : tr('Drag to see ahead', '拖动看以后')) : '';
+      (tapeLearned ? '' : review("dragHelp")) : '';
     tip.hidden = !label;
     tip.textContent = label;
   }, { signal: abort.signal });
@@ -652,7 +650,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     },
     active(value) {
       const changed = active !== value;
-      active = value; root.inert = !value;
+      active = value; root.inert = !value; root.dataset.active = String(value);
       if (!changed) return;
       if (value) moveForm(true);
       else { formMotion?.cancel(); resetTape(); refresh(); }
