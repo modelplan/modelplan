@@ -45,7 +45,7 @@ import ModelPlanWire
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == members.count, view.presentedImageForChecks != nil { break }
+            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == members.count, view.interactionProjectionAvailable { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         return (app, view)
@@ -63,6 +63,19 @@ import ModelPlanWire
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         if let image = rep.cgImage { try write(image, name) }
+    }
+
+    private func widgetImage(_ view: DockInstrumentView) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
+            height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: view.bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        return try XCTUnwrap(context.makeImage())
     }
 
     func testD678CaptureRocketAndTESizesAt1x() throws {
@@ -91,17 +104,8 @@ import ModelPlanWire
                 try view.applyTEWidget(readings, layout: layout, dark: dark, locale: "en", marks: [:],
                     topMark: CockpitEntryGlyph.image, peakIDs: ["zai"], failedIDs: [], consentIDs: [], now: now, deckOpen: true)
                 XCTAssertEqual(view.interactionTargets(edge: .right).map(\.id), ids)
-                let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
-                    height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                context.translateBy(x: 0, y: view.bounds.height)
-                context.scaleBy(x: 1, y: -1)
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-                view.draw(view.bounds)
-                NSGraphicsContext.restoreGraphicsState()
                 let finish = dark ? "black" : "silver"
-                try write(try XCTUnwrap(context.makeImage()), "te-widget-after-\(finish)-\(side)-1x.png")
+                try write(widgetImage(view), "te-widget-after-\(finish)-\(side)-1x.png")
             }
             view.retireOfficialPresentation()
             XCTAssertTrue(view.interactionTargets(edge: .right).isEmpty)
@@ -116,13 +120,13 @@ import ModelPlanWire
         let readings = view.presentedReadingsForChecks
         XCTAssertEqual(readings[WP15Rows.Member.tight.ref]?.status, .critical)
         XCTAssertEqual(readings[WP15Rows.Member.keptRecent.ref]?.readout, "63%")
-        XCTAssertEqual(readings[WP15Rows.Member.keptRecent.ref]?.readoutDimmed, false)
+        XCTAssertEqual(readings[WP15Rows.Member.keptRecent.ref]?.readoutDimmed, true, "TE dims readings after ten minutes")
         XCTAssertEqual(readings[WP15Rows.Member.keptOld.ref]?.readout, "63%")
         XCTAssertEqual(readings[WP15Rows.Member.keptOld.ref]?.readoutDimmed, true)
         XCTAssertEqual(readings[WP15Rows.Member.keptReset.ref]?.readout, "--")
         XCTAssertEqual(readings[WP15Rows.Member.unread.ref]?.readout, "--", "an unreadable subscription keeps its ring")
         XCTAssertEqual(readings[WP15Rows.Member.unread.ref]?.status, .unknown)
-        try write(try XCTUnwrap(view.presentedImageForChecks), "after-widget-ring-states-M.png")
+        try write(widgetImage(view), "after-widget-tile-states-M.png")
     }
 
     /// DOCK-3.8-50…53: hovering a ring presents the v1 final card; the unreadable card carries "重新读取".
@@ -154,6 +158,33 @@ import ModelPlanWire
         }
     }
 
+    /// The empty widget explains the absence of readings and keeps the Settings action.
+    func testEmptyWidgetTileExplainsMissingSubscriptionsAndOpensSettings() async throws {
+        let (app, view) = try await launch([], language: .english)
+        let host = app.composition.dock
+        XCTAssertNotNil(view.emptyStationRectForChecks)
+        let card = try XCTUnwrap(host.emptyCardContent())
+        XCTAssertEqual(card.rows.map(\.value), ["No subscriptions yet"])
+        XCTAssertFalse(card.rows.contains { $0.value.contains("?") })
+        try write(widgetImage(view), "after-widget-empty-M.png")
+        // Hover (the view's own mouseMoved/mouseExited path): the pointer on the empty ring shows the reason card; leaving hides it.
+        let rect = try XCTUnwrap(view.emptyStationRectForChecks)
+        XCTAssertFalse(host.emptyCardShownForChecks)
+        view.hoverEmptyStationForChecks(atLocal: CGPoint(x: rect.midX, y: rect.midY))
+        XCTAssertTrue(host.emptyCardShownForChecks, "hovering the empty widget explains why there is no data")
+        let shown = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
+        XCTAssertTrue(shown.contains("No subscriptions yet"), "the hovered card shows the cause line: \(shown)")
+        XCTAssertFalse(shown.contains { $0.contains("?") })
+        try write(card: host.card, "after-card-empty-en.png")
+        view.hoverEmptyStationForChecks(atLocal: nil)
+        XCTAssertFalse(host.emptyCardShownForChecks, "leaving the empty widget hides the reason card")
+        // Click: the real pointer dispatcher shows the same reason card while Settings opens.
+        var opened = 0; host.showSettings = { opened += 1 }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: rect.midX, y: rect.midY)))
+        XCTAssertEqual(opened, 1)
+        XCTAssertTrue(host.emptyCardShownForChecks, "clicking the empty widget also explains why there is no data")
+    }
     /// G3-136 (owner 11-18): with nothing to read the widget stays on screen as an empty ring on the regular nozzle
     /// backdrop with the menu-bar rocket in its centre; no "?" anywhere; the reason is one line.
     func testEmptyWidgetIsAnEmptyRingWithTheRocketMarkAndNoQuestionMark() async throws {

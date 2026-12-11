@@ -159,15 +159,7 @@ public struct EngineMenuRefreshResult {
     public private(set) var latestSettings: SettingsApplication?
     public var settingsDidChange: ((SettingsApplication) -> Void)?
     public func applySettings(_ value: SettingsApplication) {
-        let te = ["teSystem", "teSilver", "teBlack"].contains(value.effective.skin.rawValue)
-        let changed = adapter.teWidgetEnabled != te
-        adapter.teWidgetEnabled = te
         latestSettings = value
-        if changed {
-            pairedProjection.invalidate()
-            if pairedProjection.isProjecting { pendingProjectionReplacement = true }
-            else if !deadlineLifecycleSuspended { deadlineDriver.replace() }
-        }
         setLanguage(value.snapshot.preferences.language.rawValue)
         dock.apply(value)
         settingsDidChange?(value)
@@ -196,6 +188,7 @@ public struct EngineMenuRefreshResult {
         let provider = EngineDockMenuProvider(store: store)
         self.provider = provider
         adapter = EngineDockContentProvider(source: provider)
+        adapter.teWidgetEnabled = true
         dock = ProductionDockFactory.community(createsNativePanels: createsNativePanels, nativeEnvironment: dockEnvironment, currentDate: { clock.now() }, edition: edition)
         adapter.bindDockMenuTracking(dock)
         // Master spec §2.1 (D474): the card's 今天 row reads the same `cost.daily` sums as the cockpit.

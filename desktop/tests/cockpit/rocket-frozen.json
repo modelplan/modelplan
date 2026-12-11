@@ -1,5 +1,5 @@
 {
-  "$comment": "D700. Whole browser specs move only when all their cases are rocket-specific. Mixed suites stay in behaviour. Native classes listed here are outside the path-based PR GUI selection and still run in the full native suite.",
+  "$comment": "D700/D709. Rocket-only cases are report-only. Mixed suites retain their behaviour checks.",
   "browserSpecs": [
     "b13-hull-taper.spec.mjs",
     "b7-closed-cap-inset.spec.mjs",
@@ -40,8 +40,11 @@
     "visual-scenes.spec.mjs"
   ],
   "nativeGuiClasses": [
+    "app-integration:DockWorkingHostInjectionTests",
     "app-integration:G390RingTimeDotTests",
-    "app-integration:G3_125RingClosureTests"
+    "app-integration:G3CardMarkAndGapTests",
+    "app-integration:G3_125RingClosureTests",
+    "app-integration:ZaiMarkSwitchTests"
   ],
   "walkthroughSteps": [
     "air-1440x900",
@@ -76,5 +79,25 @@
       "workflow": ".github/workflows/official-dock.yml",
       "policy": "Existing geometry check; scheduling is outside steps 1 and 2"
     }
+  },
+  "nativeGuiReasons": {
+    "app-integration:DockWorkingHostInjectionTests": "Exercises the Rocket flame renderer and its animation lifecycle.",
+    "app-integration:G390RingTimeDotTests": "Checks the Rocket quota ring time dot.",
+    "app-integration:G3CardMarkAndGapTests": "Checks the Rocket card mark, magnified ring, gap and arrow.",
+    "app-integration:G3_125RingClosureTests": "Checks the Rocket ring closure artwork.",
+    "app-integration:ZaiMarkSwitchTests": "Checks the Rocket nozzle mark and notice pulse artwork."
+  },
+  "nativeGuiCases": {
+    "app-integration:D65ZeroQuotaTests/testD667EmptyWindowDrawsDimNeutralTrackShadedFaceDimmedMarkAndRestoreText": "Checks the Rocket ring dial pixels for an empty quota window.",
+    "app-integration:HostPairedProjectionTests/testNormalEntryMagnifiesNozzleWithoutMovingItsReadout": "Checks the retired Rocket nozzle magnification and its raster.",
+    "app-integration:HostPairedProjectionTests/testS07NormalEntryDistinguishesPaintedHelpTargetsAndFocus": "Checks the painted Rocket rings, clocks and notice help anchors.",
+    "app-integration:P1ExactPlacementTests/testARowWithoutAVendorKeyShowsTheMarkForItsToolID": "Checks Rocket nozzle mark provenance without a vendor key.",
+    "app-integration:P1ExactPlacementTests/testG323DisabledIgnitionShowsTheRedCapWithoutADarkVeil": "Measures the red Rocket ignition cap pixels.",
+    "app-integration:P1ExactPlacementTests/testG330FaceColourMatchesThePrototypePerDepthBand": "Measures Rocket hull colors by depth band.",
+    "app-integration:P1ExactPlacementTests/testG330RingCentresSitAcrossTheFaceLikeThePrototype": "Measures the Rocket prototype ring centres.",
+    "app-integration:P1ExactPlacementTests/testG332NoRingLabelIsClippedForAnyKnownVendor": "Measures the retired Rocket ring label geometry.",
+    "app-integration:P1ExactPlacementTests/testRendersTheReadingsUsedForThePrototypeComparison": "Captures the retired Rocket face comparison.",
+    "app-integration:P1ExactPlacementTests/testRingSitsHalfwayAcrossTheFaceByDefault": "Measures the retired Rocket ring position.",
+    "app-integration:WP15WidgetRingCardGUITests/testEmptyWidgetIsAnEmptyRingWithTheRocketMarkAndNoQuestionMark": "Checks the retired Rocket empty-ring artwork."
   }
 }

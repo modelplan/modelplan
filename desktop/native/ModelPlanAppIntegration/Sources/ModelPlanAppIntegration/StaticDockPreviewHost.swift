@@ -317,6 +317,7 @@ struct DockHelpInteraction: Equatable {
     }
     private var lastPlacementObservation: PlacementObservation?
     private let appearance: Appearance?
+    private let usesTEWidget: Bool
     private var attention = DockAttentionState()
     /// D466 / DOCK-3.7-05: the shared news clock; the host records the first look at an item when a card that shows it
     /// opens (master spec §3.3: not on widget reveal, not on cockpit opening). The content provider owns the ticking.
@@ -798,7 +799,7 @@ struct DockHelpInteraction: Equatable {
         let orderCatalogue = model?.inputs.filter { $0.pluginRing == nil }.map(\.id) ?? []
         let expanded = edge.presentation?.state == .expanded
         let active = permitted && !retired && !rendering && preferences.showDock &&
-            appearance != nil && view.interactionProjectionAvailable && model != nil
+            view.interactionProjectionAvailable && model != nil
         var inside: Bool?
         var hover = interactionHoveredID
         if let place, let pointer = env.pointer,
@@ -1238,14 +1239,15 @@ struct DockHelpInteraction: Equatable {
          prepareDetachedAlternateAppearances: Bool = false, sliverParameters: DockSliverParameters = .current, nativeEnvironment: (@MainActor () -> DockEdgeEnvironment)? = nil,
          elapsedClock: (() -> TimeInterval)? = nil, edgeScheduling: (any DockEdgeScheduling)? = nil,
          readerCapabilities: CommunityReaderCapabilities = .init(), purpose: DockHostPurpose = .selfTest,
-         contentProvider: (any DockContentProvider)? = nil, pointerSampleSource: (() -> CGPoint?)? = nil) {
+         contentProvider: (any DockContentProvider)? = nil, pointerSampleSource: (() -> CGPoint?)? = nil, usesTEWidget: Bool = false) {
         self.pointerSampleSource = pointerSampleSource
         self.contentProvider = contentProvider ?? LegacyDockContentProvider()
         self.purpose = purpose
         self.readerCapabilities = readerCapabilities
         self.nativeEnvironment = nativeEnvironment; self.elapsedClock = elapsedClock; self.edgeScheduling = edgeScheduling
         self.sliverParameters = sliverParameters
-        self.appearance = appearance; self.currentDate = currentDate; self.createsNativePanels = createsNativePanels
+        self.appearance = appearance; self.usesTEWidget = usesTEWidget
+        self.currentDate = currentDate; self.createsNativePanels = createsNativePanels
         self.prepareDetachedAlternateAppearances = prepareDetachedAlternateAppearances
         super.init()
         consoleButton.title = ""; consoleButton.isBordered = false; consoleButton.isTransparent = true
@@ -1680,8 +1682,7 @@ struct DockHelpInteraction: Equatable {
             let waiting = Set(next.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
-            let dark = oriented.skin.rawValue == "teBlack" ||
-                (oriented.skin.rawValue == "teSystem" && view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+            let dark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             let peakIDs = Set(samples.compactMap { row -> String? in
                 guard next.presentationRows[row.subscriptionID]?.peaks.contains(where: { peak in
                     !peak.tentative && peak.from <= now && (peak.to.map { now < $0 } ?? false)
@@ -1697,7 +1698,8 @@ struct DockHelpInteraction: Equatable {
             })
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: CockpitEntryGlyph.image, peakIDs: peakIDs,
-                                   failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: now, deckOpen: ignitionCockpitState != .closed)
+                                   failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: now,
+                                   deckOpen: ignitionCockpitState != .closed, showsPercentages: oriented.showPercentages)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -1709,6 +1711,9 @@ struct DockHelpInteraction: Equatable {
         lastAppearanceError = nil
         do {
             if usesTEWidget {
+                #if DEBUG
+                officialFacesForChecks += 1
+                #endif
                 geometry = try applyTE(dockView, passPreferences)
             } else if let appearance {
                 #if DEBUG
@@ -1725,7 +1730,7 @@ struct DockHelpInteraction: Equatable {
             }
         } catch {
             guard passIsCurrent(generation) else { return }
-            appearanceFallback = appearance != nil
+            appearanceFallback = usesTEWidget || appearance != nil
             if appearanceFallback {
                 lastAppearanceError = error
                 Logger(subsystem: "ai.modelplan.dock", category: "appearance").error("Official Dock appearance failed: \(String(describing: error), privacy: .private)")
@@ -1750,7 +1755,7 @@ struct DockHelpInteraction: Equatable {
         workingEffectsDidConfigureForChecks?()
         publishAttention()
         model = next
-        if appearanceFallback || (rows.isEmpty && appearance == nil) {
+        if appearanceFallback || (rows.isEmpty && !usesTEWidget && appearance == nil) {
             let factor = passPreferences.size.nozzleDiameter / DockNozzleDiameters.current.medium
             dockView.setFrameSize(CGSize(width: 210 * factor, height: 60 * factor))
             empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Gauges appearance unavailable" : "额度仪表外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
@@ -1759,7 +1764,7 @@ struct DockHelpInteraction: Equatable {
             empty.frame = dockView.bounds.insetBy(dx: 10 * factor, dy: 10 * factor)
             if empty.superview == nil { dockView.addSubview(empty) }
         } else { empty.removeFromSuperview() }
-        if appearance == nil || appearanceFallback {
+        if (!usesTEWidget && appearance == nil) || appearanceFallback {
             geometry.hoverRects = [dockView.bounds]
             let scales = sliverParameters.sizeScales
             let factor = passPreferences.size == .small ? scales.small : passPreferences.size == .large ? scales.large : scales.medium
@@ -1774,7 +1779,7 @@ struct DockHelpInteraction: Equatable {
         var nextGeometries = [selected: geometry], nextViews = [selected: dockView]
         // The same neutral rectangle is valid at every edge. Register destinations before tracking,
         // so a right-edge Community Dock can actually preview and drop on the left, bottom or top.
-        if appearance == nil {
+        if !usesTEWidget && appearance == nil {
             for orientation in DockEdgeGeometry.allowedEdges where orientation != selected {
                 var candidate = geometry
                 let scales = sliverParameters.sizeScales
@@ -1786,7 +1791,7 @@ struct DockHelpInteraction: Equatable {
         }
         // The official factory opts detached integration hosts into production
         // edge layouts; arbitrary injected appearances retain their own lifecycle.
-        if (createsNativePanels || prepareDetachedAlternateAppearances), let appearance {
+        if (createsNativePanels || prepareDetachedAlternateAppearances), usesTEWidget || appearance != nil {
             // The top edge (G3-27) is drawn only while the widget rests there or is being carried:
             // an official horizontal face is costly, and a resting widget never needs it otherwise.
             // WP-17: every other edge's face is drawn only for a press or a carry (G3-27 made the top lazy first). A
@@ -1800,7 +1805,8 @@ struct DockHelpInteraction: Equatable {
                     #if DEBUG
                     officialFacesForChecks += 1
                     #endif
-                    var candidate = usesTEWidget ? try applyTE(view, oriented) : try appearance(view, rows, oriented)
+                    let face = usesTEWidget ? try applyTE(view, oriented) : try appearance?(view, rows, oriented)
+                    guard var candidate = face else { continue }
                     candidate.scaleRegistration(by: view.appliedGeometryScale)
                     guard passIsCurrent(generation) else { return }
                     bindEmptyStation(to: view)
@@ -1920,12 +1926,9 @@ struct DockHelpInteraction: Equatable {
         return !createsNativePanels || view.superview === container
     }
     var tePrimaryModel: ((String, Date) -> String?)?
-    private var usesTEWidget: Bool {
-        appearance != nil && ["teSystem", "teSilver", "teBlack"].contains(preferences.skin.rawValue)
-    }
     func activateTETile(_ id: String) -> Bool {
-        guard usesTEWidget else { return false }
-        guard cockpitEntryEnabled, permitted, !retired, !retiring,
+        guard usesTEWidget, cockpitEntryEnabled else { return false }
+        guard permitted, !retired, !retiring,
               interactionView.interactionAnchor(id) != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
               model?.inputs.contains(where: { $0.id == id }) == true else { return true }
         closeHeldCardEverywhere()
@@ -2930,7 +2933,6 @@ struct DockHelpInteraction: Equatable {
         placeCardPanel(id)
     }
     private func placeCardPanel(_ id: String) {
-        let style = Self.prototypeCardStyle // the arrow takes the plate's fill and seam
         if cardPanel == nil {
             let panel = makePanel(); cardPanel = panel
             // The plate's drop shadow (prototype face.css:52 0 8px 24px #0007) comes from the window server.
@@ -2938,41 +2940,20 @@ struct DockHelpInteraction: Equatable {
             NotificationCenter.default.addObserver(self, selector: #selector(cardKeyStateChanged(_:)), name: NSWindow.didBecomeKeyNotification, object: panel)
             NotificationCenter.default.addObserver(self, selector: #selector(cardKeyStateChanged(_:)), name: NSWindow.didResignKeyNotification, object: panel)
         }
-        guard let cardPanel, let panelFrame = panel?.frame,
+        guard let cardPanel, panel != nil,
               let screen = topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID) else { dismissCard(); return }
         let view = interactionView
         guard let local = id == Self.emptyCardID ? view.emptyStationAnchor : view.cardRingAnchor(id),
               let window = view.window else { dismissCard(); return }
         let anchor = window.convertToScreen(view.convert(local, to: nil))
         let actualEdge = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
-        let te = usesTEWidget
-        let placement: CGRect?
-        if te {
-            placement = try? DockCardPlacement.frame(anchor: anchor, size: card.frame.size, edge: actualEdge,
-                                                     usable: screen.visibleFrame, gap: 2, alignTop: true)
-        } else {
-            let hull = view.registeredHullBounds.map { window.convertToScreen(view.convert($0, to: nil)) }
-            placement = HostCardPlacement.place(ring: anchor, hull: hull, unit: preferences.size.nozzleDiameter / 52,
-                                                size: card.frame.size, available: screen.visibleFrame, edge: actualEdge)
-        }
-        guard let frame = placement else { dismissCard(); return }
-        // The plate plus its pointer arrow toward the ring (prototype card.js place()).
+        guard let frame = try? DockCardPlacement.frame(anchor: anchor, size: card.frame.size, edge: actualEdge,
+                                                      usable: screen.visibleFrame, gap: 2, alignTop: true) else { dismissCard(); return }
         if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }
-        if cardArrow.superview !== cardChrome { cardChrome.addSubview(cardArrow, positioned: .above, relativeTo: card) }
-        let pointer = te ? nil : HostCardPointer.layout(plate: frame, ring: anchor)
-        let chromeFrame = pointer?.panel ?? frame
-        card.setFrameOrigin(CGPoint(x: frame.minX - chromeFrame.minX, y: frame.minY - chromeFrame.minY))
-        if let pointer {
-            let xs = pointer.arrow.map(\.x), ys = pointer.arrow.map(\.y)
-            let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!).insetBy(dx: -1, dy: -1)
-            cardArrow.frame = box.offsetBy(dx: -chromeFrame.minX, dy: -chromeFrame.minY)
-            cardArrow.setArrow(pointer.arrow.map { CGPoint(x: $0.x - box.minX, y: $0.y - box.minY) },
-                               fill: style.background, seam: style.seam)
-            cardArrow.isHidden = false
-        } else { cardArrow.isHidden = true; cardArrow.setArrow([], fill: style.background, seam: nil) }
-        cardChrome.frame = CGRect(origin: .zero, size: chromeFrame.size)
+        card.setFrameOrigin(.zero)
+        cardChrome.frame = CGRect(origin: .zero, size: frame.size)
         if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
-        cardPanel.setFrame(chromeFrame, display: true)
+        cardPanel.setFrame(frame, display: true)
         cardPanel.invalidateShadow()
         cardPanel.orderFrontRegardless(); edge.refresh()
     }

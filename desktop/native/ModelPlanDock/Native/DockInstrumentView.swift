@@ -187,6 +187,10 @@ enum DockGripInk {
     public var onNozzlePosesChanged: (() -> Void)?
     /// Registered visible reading geometry for the Help-map owner, in view-local points.
     public func helpReadoutAnchor(_ id: String) -> CGRect? {
+        if let teFace {
+            guard !failed, teFace.showsPercentages, let tile = stationRect(id) else { return nil }
+            return teFace.readoutRect(in: tile)
+        }
         guard !community, !failed, let skin, readings[id] != nil,
               let station = skin.stations.first(where: { $0.subscriptionID == id }),
               station.showsReadout != false, (station.readoutOpacity ?? 1) > 0 else { return nil }
@@ -408,6 +412,7 @@ enum DockGripInk {
             guard !failed, let body = registeredMoveOutlinePath else { return nil }
             var excluded = controls + orderedIDs.compactMap { stationRect($0) }
             if let teOverflowRect { excluded.append(teOverflowRect) }
+            if teFace != nil, let emptyStationRect { excluded.append(emptyStationRect) }
             return DockBackgroundDragRegions(body: body, excludedControls: excluded,
                 bodyHitTest: { [weak self] point in
                     guard let self, self.community else { return false }
@@ -463,13 +468,14 @@ enum DockGripInk {
     public func applyTEWidget(_ rows: [DockInstrumentReading], layout: TEWidgetLayout, dark: Bool,
                               locale: String, marks: [String: NSImage], topMark: NSImage?, peakIDs: Set<String>,
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
-                              deckOpen: Bool) throws {
+                              deckOpen: Bool, showsPercentages: Bool = true) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
-                                overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now, deckOpen: deckOpen)
-        try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: true, face: face)
+                                overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
+                                showsPercentages: showsPercentages, deckOpen: deckOpen)
+        try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
     }
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }

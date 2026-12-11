@@ -39,10 +39,7 @@ struct StatusNoticePresentation {
     private var statusPressPending = false
     private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
         in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
-    private var usesTEMenuBar: Bool {
-        guard edition == .official, let skin = composition.latestSettings?.effective.skin.rawValue else { return false }
-        return skin == "teSystem" || skin == "teSilver" || skin == "teBlack"
-    }
+    private var usesTEMenuBar: Bool { edition == .official && teStatusImage != nil }
     /// The Glance owner provides its toggle and display arbitration when that surface ships.
     var toggleTEGlance: ((StatusItemAnchor?) -> Void)? {
         didSet { renderMenu() }
@@ -1582,7 +1579,7 @@ struct StatusNoticePresentation {
             let press = statusPress; statusPress = nil
             if onStatusItem {
                 if setupActive { Task { await reopenSetup() } }
-                else if usesTEMenuBar { toggleTEGlance?(press) }
+                else if usesTEMenuBar, let toggleTEGlance { toggleTEGlance(press) }
                 else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
                     if let press { statusClickAnchor = press }

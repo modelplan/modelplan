@@ -30,8 +30,8 @@ final class SettingsSkinTests: XCTestCase {
         for bad in ["", "Grey", "slate", "true"] { XCTAssertThrowsError(try SettingsB20Edit(key: .skin, value: bad), bad) }
     }
 
-    func testTheAppearancePaneOffersTheChoiceFirstAndTheEffectivePolicyCarriesIt() throws {
-        XCTAssertEqual(Settings65Homes.appearance.keys.first, .skin)
+    func testD709TheAppearancePaneOmitsSkinButDecodesExistingPreferences() throws {
+        XCTAssertFalse(Settings65Homes.appearance.keys.contains(.skin))
         XCTAssertTrue(Settings65Homes.appearance.keys.contains(.motion))
         var p = SettingsPreferences()
         XCTAssertEqual(EffectiveSettings(p, environment: SettingsEnvironment()).skin, .graphite)

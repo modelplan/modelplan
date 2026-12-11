@@ -510,8 +510,9 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(place.edge, .right)
         XCTAssertEqual(place.sliverFrame.midY, topology.primary.visibleFrame.midY, accuracy: 0.5)
         XCTAssertNil(app.composition.store.snapshot.rows)
-        let skin = try XCTUnwrap(app.composition.dock.dockView.presentedSkinForChecks)
-        XCTAssertTrue(skin.stations.contains { $0.placeholderLabel != nil && $0.subscriptionID == nil })
+        let view = app.composition.dock.dockView
+        XCTAssertNotNil(view.emptyStationAnchor)
+        XCTAssertTrue(view.interactionTargets(edge: place.edge).isEmpty)
     }
 
     private func showDockRow(_ app: EngineDockMenuApplication) throws -> SettingsRowValue? {

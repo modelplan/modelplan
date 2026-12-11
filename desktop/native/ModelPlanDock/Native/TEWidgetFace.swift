@@ -13,6 +13,7 @@ import AppKit
     let waitingIDs: Set<String>
     let overflowIDs: Set<String>
     let now: Date
+    let showsPercentages: Bool
     var deckOpen: Bool
 
     private let light = NSColor(white: 0.94, alpha: 1)
@@ -78,10 +79,10 @@ import AppKit
         }
         let value: String
         if used, let reset = row.selectedResetAt, let restore = DockRestoreText.text(until: reset, now: now, chinese: chinese) { value = restore }
-        else if let remaining = row.remainingPercent { value = "\(Int(remaining.rounded()))%" }
         else { value = row.readout == "--" ? "—" : row.readout }
-        label(value, at: CGRect(x: tile.minX + 2, y: tile.minY + markSide + 4, width: side - 4, height: type + 6),
-              size: value.count > 4 ? type - 5 : type, ink: ink, weight: .semibold)
+        if showsPercentages {
+            label(value, at: readoutRect(in: tile), size: value.count > 4 ? type - 5 : type, ink: ink, weight: .semibold)
+        }
         let barY = tile.maxY - (side > 48 ? 15 : 7)
         if side > 48 {
             let caption: String
@@ -118,6 +119,13 @@ import AppKit
             }
             context.strokePath(); context.restoreGState()
         }
+    }
+
+    func readoutRect(in tile: CGRect) -> CGRect {
+        let side = tile.width
+        let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
+        let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
+        return CGRect(x: tile.minX + 2, y: tile.minY + markSide + 4, width: side - 4, height: type + 6)
     }
 
     private func label(_ text: String, at rect: CGRect, size: CGFloat, ink: NSColor, weight: NSFont.Weight) {
