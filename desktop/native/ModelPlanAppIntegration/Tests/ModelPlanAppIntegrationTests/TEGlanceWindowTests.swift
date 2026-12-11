@@ -177,7 +177,10 @@ import XCTest
 
         let glance = glance()
         glance.show(origin: .mark, offersDeck: false, display: nil)
-        waitFor(.open, glance)
+        // An async test runs on the main queue: a nested run loop cannot drain Glance's main-queue finish, so yield.
+        let deadline = Date().addingTimeInterval(2)
+        while glance.phase != .open, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(glance.phase, .open)
         let panel = try XCTUnwrap(glance.panel)
         panel.makeKey()
         let commandW = key(13, "w", .command, window: panel.windowNumber)
