@@ -38,6 +38,11 @@ const (
 	cachedKeep = 6 * time.Hour
 )
 
+// PublicationStaleAt reports the freshness of the publication supplying a value.
+func PublicationStaleAt(checkedAt, now time.Time) bool {
+	return checkedAt.IsZero() || now.Sub(checkedAt) > publicationStale
+}
+
 type Snapshot struct {
 	TokenAccounting map[string]tokenacct.Windows          `json:"tokenAccounting,omitempty"`
 	ContractVersion int                                   `json:"contractVersion"`
@@ -294,7 +299,7 @@ func Build(in Input) Snapshot {
 	}
 	if in.Digest != nil && in.State.PublicationID != "" {
 		p := &Publication{PublicationID: in.State.PublicationID, PublishedAt: in.State.PublishedAt, LastError: in.State.LastError,
-			Stale: in.State.CheckedAt.IsZero() || in.Now.Sub(in.State.CheckedAt) > publicationStale}
+			Stale: PublicationStaleAt(in.State.CheckedAt, in.Now)}
 		if !in.State.CheckedAt.IsZero() {
 			t := in.State.CheckedAt.UTC()
 			p.CheckedAt = &t
