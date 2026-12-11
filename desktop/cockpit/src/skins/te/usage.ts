@@ -49,7 +49,7 @@ function usageSlots(now: Date, range: CockpitRange, locale: Locale) {
   });
 }
 
-export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], selected: QuotaRow | undefined, instant: number,
+export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, instant: number,
   range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
   shareBar: (value: number) => string) {
   const words = teUsageWords[locale], now = new Date(instant), slots = usageSlots(now, range, locale);
@@ -142,7 +142,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
     line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null)) :
-    rows.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
+    visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
   const peakHours = selected && range === 'today' ? (data?.details?.peaks ?? [])

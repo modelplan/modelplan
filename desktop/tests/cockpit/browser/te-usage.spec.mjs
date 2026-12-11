@@ -121,3 +121,36 @@ test('ghglm-1709-8: Usage names recorded models from the supplemental published 
   await expect(rows).toContainText('Alpha');
   await expect(rows).not.toContainText('Old Alpha');
 });
+
+test('All Usage keeps the same total when its subscription rows page past four', async ({ page }) => {
+  const data = usageSample();
+  const seed = data.projection.rows[0];
+  const primary = data.history.subscriptions[0];
+  for (const [index, id] of ['cursor', 'gemini-cli', 'antigravity', 'copilot'].entries()) {
+    const subscriptionRef = '000000000000003' + index;
+    const row = structuredClone(data.projection.rows.find(row => row.id === id) ?? seed);
+    row.id = id; row.name = { en: id, zh: id }; row.state = 'fresh'; row.expiresAt = null;
+    row.accounts = [{ ...structuredClone(seed.accounts[0]), subscriptionRef }];
+    const original = data.projection.rows.findIndex(entry => entry.id === id);
+    if (original >= 0) data.projection.rows[original] = row;
+    else data.projection.rows.push(row);
+    data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+    data.history.subscriptions.push({ ...primary, subscriptionRef,
+      sources: [{ ...primary.sources[0], source: id }] });
+  }
+  data.history.cost.hourly = data.history.cost.hourly.filter(entry => entry.source !== 'cursor');
+  data.history.cost.daily.push(bucket('2026-11-04', 'antigravity', 5_000_000));
+  data.history.cost.hourly.push(bucket('2026-11-04T10:00:00Z', 'antigravity', 5_000_000));
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const chart = page.locator('[data-role=te-usage-chart]');
+  const top = page.locator('[data-role=te-usage-rows]');
+  await expect(chart).toContainText('15M', { timeout: 1500 });
+  await expect(top.getByText('antigravity', { exact: true })).toHaveCount(0);
+  await page.locator('[data-role=te-next]').click();
+  await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
+  await expect(top.getByText('antigravity', { exact: true })).toBeVisible();
+  await expect(chart).toContainText('15M');
+  await page.locator('[data-role=te-next]').click();
+  await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
+});
