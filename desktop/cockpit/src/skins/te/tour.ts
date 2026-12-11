@@ -4,7 +4,7 @@ import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teTourWords;
 const highlights = [null, [14, 46, 88, 370], [14, 414, 340, 52],
-  [430, 404, 150, 124], [104, 332, 460, 82], [478, 14, 88, 36]] as const;
+  [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]] as const;
 
 export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: () => void, signal: AbortSignal) {
   const masked = [...root.children].filter(node => node !== screen).concat([...screen.children]);
