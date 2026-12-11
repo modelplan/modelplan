@@ -92,7 +92,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         let p = snapshot.preferences
         let current = environment()
         let dark = p.te.appearance == .night || (p.te.appearance == .system && current.darkAppearance)
-        return ["version": 1, "locale": p.language.rawValue, "theme": dark ? "night" : "day",
+        var result: [String: Any] = ["version": 1, "locale": p.language.rawValue, "theme": dark ? "night" : "day",
                 "reduceMotion": p.motion == .on || (p.motion == .system && current.reduceMotion),
                 "appearance": p.te.appearance.rawValue, "motion": p.motion.rawValue, "contrast": p.te.contrast || current.increaseContrast,
                 "channel": p.updateChannel.rawValue, "canUpdate": editor.context.capabilities.updateServiceAvailable,
@@ -102,6 +102,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
            build.count <= 32, build.range(of: #"^\d+(?:\.\d+){0,2}$"#, options: .regularExpression) != nil {
             result["appBuild"] = build
         }
+        return result
     }
 
     private func updateTE(_ intent: TEAuxiliaryPanel.Intent) {
