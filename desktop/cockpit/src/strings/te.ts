@@ -117,8 +117,20 @@ export function teDuration(locale: keyof typeof teCopy, minutes: number): string
   return `${minutes}m`;
 }
 
+export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null): string {
+  if (!seconds || seconds < 0) return '';
+  const units = [['day', 86400, '天'], ['hour', 3600, '小时'], ['minute', 60, '分钟'], ['second', 1, '秒']] as const;
+  const [unit, size, chinese] = units.find(([, size]) => seconds % size === 0) ?? units[3];
+  const count = seconds / size;
+  if (locale === 'zh-CN') return `每 ${count} ${chinese}`;
+  return 'Every ' + new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'long' }).format(count);
+}
+
 export const teReviewWords = {
   en: {
+    slowerPace: 'Slower than time',
+    fasterPace: 'Faster than time',
+    waitForReset: 'Wait for the reset',
     previewBadge: 'Preview ',
     comparisonBasis: ' · same benchmark task · API list price',
     keychainAccess: 'Keychain access needed',
@@ -171,6 +183,9 @@ export const teReviewWords = {
     now: 'Now',
   },
   'zh-CN': {
+    slowerPace: '用得比时间慢',
+    fasterPace: '用得比时间快',
+    waitForReset: '等它恢复',
     previewBadge: '预演 ',
     comparisonBasis: ' · 同一基准任务 · API 公开标价',
     keychainAccess: '需要钥匙串访问权限',

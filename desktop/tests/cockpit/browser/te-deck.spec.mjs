@@ -255,6 +255,44 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
 });
 
+test('D710 N1: a single subscription reads down its windows with their cadence and pace', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows[0].accounts[0].windows[0].remainingPercent = 10;
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: '1 · Codex', exact: true }).press('Enter');
+
+  const windows = page.getByRole('table', { name: 'Quota · Codex' }).getByRole('row')
+    .filter({ has: page.locator('[data-role=quota-value]') });
+  await expect(windows).toHaveCount(3);
+  await expect(windows.nth(0)).toContainText(/5 hours.*Every 5 hours.*10%.*In 1h.*Faster than time/s);
+  await expect(windows.nth(1)).toContainText(/Week.*Every 7 days.*79%.*Slower than time/s);
+  await expect(windows.nth(2)).toContainText(/Extra model.*Used.*Wait for the reset/s);
+  const tops = await windows.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+  expect(tops[0]).toBeLessThan(tops[1]);
+  expect(tops[1]).toBeLessThan(tops[2]);
+});
+
+test('D710 N2 and N3: All emphasizes the limiting window and the run-out conclusion', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const account = data.projection.rows[0].accounts[0];
+  account.windows[0].remainingPercent = 30;
+  data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
+    runsOutAt: '2026-11-04T12:35:00Z', pace: 'tight', basis: 'recent-rate', observedAt: '2026-11-04T11:55:00Z' }];
+  expect(await receive('display', { data })).toBe(true);
+  const values = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]');
+  await expect(values.nth(0)).toHaveCSS('color', 'rgb(149, 149, 146)');
+  await expect(values.nth(1)).toHaveCSS('color', 'rgb(240, 240, 236)');
+  await expect(values.nth(2)).toHaveCSS('color', 'rgb(149, 149, 146)');
+  const conclusion = page.locator('.te-tape-note');
+  await expect(conclusion).toContainText(/Codex.*Week/);
+  const badge = conclusion.locator('.te-badge');
+  await expect(badge).toHaveText('!');
+  await expect(badge).toHaveCSS('background-color', 'rgb(240, 240, 236)');
+  await expect(badge).toHaveCSS('color', 'rgb(10, 10, 11)');
+});
+
 test('D703: stale values keep their place; unread values explain remediation', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();

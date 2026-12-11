@@ -8,7 +8,7 @@ import { cardFacts } from '../../calendar-data.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML, tapeSpan, tapeStep } from './tape.js';
 import { teGeometry } from './geometry.js';
-import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut } from '../../strings/te.js';
+import { teCopy, teDuration, tePageNames, teRangeNames, teReviewWords, teResetText, teReserveText, teEarlyRunOut, teWindowPeriod } from '../../strings/te.js';
 import { limiting, modelKeys, PAGE_SIZE, planWide, quotaDeadline, quotaRows, slots, type ModelKey, type QuotaRow, type QuotaWindow } from './quota.js';
 
 const percent = (number: number) => Math.max(0, Math.min(100, number));
@@ -94,7 +94,7 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     return minutes < 60 ? since(minutes) + text('ago') : text('last') + shortTime(row.observed);
   }
 
-  function value(window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean): string {
+  function value(window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean): string {
     if (!window || window.remaining === null) return '<span class="te-missing"></span>';
     const remaining = projectedRemaining(window, now + tapeOffset, now)!;
     const amount = showUsed ? 100 - remaining : remaining;
@@ -106,12 +106,25 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const description = reset ? teResetText(appearance.locale, reset, remaining === 0) : '';
     const label = showLabel ? local(window.wire.label) : '';
     const unit = /^\d+$/.test(number) ? '%' : '';
-    return `<span class="te-value" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
+    return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
       data-remaining="${remaining}" data-reset="${window.reset}">
       <span class="te-reading-clip"><b><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>
       ${window.runOut && !tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${label || description ? `<small>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+  }
+
+  function windowRow(window: QuotaWindow, row: QuotaRow, now: number): string {
+    const period = teWindowPeriod(appearance.locale, window.wire.durationSeconds);
+    const remaining = projectedRemaining(window, now + tapeOffset, now);
+    const until = window.reset - now - tapeOffset;
+    const duration = (window.wire.durationSeconds ?? 0) * 1000;
+    const pace = row.stale || window.full || remaining === null || !(until > 0 && until <= duration) ? '' :
+      remaining === 0 ? review("waitForReset") : remaining >= 100 * until / duration ? review("slowerPace") : review("fasterPace");
+    return `<div class="te-window-row" role="row"><span class="te-window-label" role="rowheader">
+      <b>${html(local(window.wire.label))}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
+      <span role="cell">${value(window, row, now, false, true)}</span>
+      <span class="te-muted" role="cell">${html(pace)}</span></div>`;
   }
 
   function compare(key: ModelKey) {
@@ -238,7 +251,8 @@ function paint(root: HTMLElement, actions: CockpitActions) {
       <button type="button" class="te-outline" data-act="tape-now">${review("backToNow")}</button></div>` : '';
     const detail = note || (tapeOffset ? review("tapeEstimate") :
       urgent ? warning(urgent.row, urgent.window, now, available) : selected ? observe(selected, now) : '');
-    return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${html(detail)}</p>` +
+    const badge = urgent && !note && !tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
+    return `<h2>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
       (model ? tapeHTML(model.data, visible, selected, now, range, appearance.locale, local) : '');
   }
 
@@ -323,16 +337,22 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const heading = selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
     const firstRun = scope === 'all' && detectionList;
     const rowsHTML = (selected ? [selected] : visible).map(row => {
-      const fields = selected ? row.windows : slots(row.windows);
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
       const reserve = model && row.account ? cardFacts(model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
       const status = observe(row, now) || [plan, reserve ? teReserveText(appearance.locale, reserve) : ''].filter(Boolean).join(' · ');
-      return `<div role="row" class="te-reading${row.stale ? ' stale' : ''}">
-        <strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>
+      const summary = `<strong>${brand(row.row.vendorKey ?? row.row.id, name)}<span>${html(name)}<small>${html(status)}</small></span></strong>`;
+      const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
+      if (selected && !row.consent) {
+        return `<div class="${readingClass} te-window-list" role="rowgroup">
+          <div role="row">${summary}</div>${row.windows.map(window => windowRow(window, row, now)).join('')}</div>`;
+      }
+      const fields = slots(row.windows);
+      const tightest = limiting(fields.filter((window): window is QuotaWindow => !!window));
+      return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${text('consentHint')}</button>` :
-          fields.map((window, index) => value(window, row, now, !!selected || index === 2)).join('')}</div>`;
+          fields.map((window, index) => value(window, row, now, index === 2, window === tightest)).join('')}</div>`;
     }).join('');
     const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
