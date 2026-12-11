@@ -385,6 +385,10 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			return nil, &fail
 		}
 		defer resp.Body.Close()
+		noteReaderRateLimit(ctx, resp)
+		if resp.StatusCode != http.StatusOK {
+			blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+		}
 		if resp.StatusCode == 401 || resp.StatusCode == 403 {
 			fail.Error = antigravityNext("expired_login")
 			fail.ErrorCode = httpErrorCode(resp.StatusCode)
@@ -404,6 +408,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			}
 			return nil, &fail
 		}
+		blackboxAnswer(ctx, "antigravity.quota", resp.StatusCode, "application/json", b)
 		if sink != nil {
 			sink(method, b)
 		}
@@ -417,6 +422,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			}
 		} else if sink == nil {
 			got := parseAntigravitySummary(body, now)
+			blackboxEmpty(ctx, got)
 			if got.Status == "ok" {
 				return got
 			}
@@ -435,6 +441,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		return *fail
 	}
 	got := parseAntigravity(b, now)
+	blackboxEmpty(ctx, got)
 	if got.Status == "ok" {
 		got.Plan = antigravityPlan(b)
 	}
@@ -601,6 +608,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	if len(groups) > 16 {
 		return e
 	}
+	e.emptyWindows = groups != nil && len(groups) == 0
 	rank := func(name string) int {
 		switch name {
 		case "Gemini":
@@ -779,6 +787,7 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		// D99: every model the app lists for the account (not only those with a quota), slugs only.
 		e.ReportedModels = cleanReportedModels(reported)
 	}
+	e.emptyWindows = raw.UserStatus.Config.Models != nil && len(e.Windows) == 0
 	// Models are Antigravity pools; no Claude Code/Codex plan or account binding.
 	return e
 }

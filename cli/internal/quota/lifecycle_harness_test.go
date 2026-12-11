@@ -42,7 +42,8 @@ const (
 	lcNetwork  lcFault = "network"
 	lcHTTP401  lcFault = "http_401" // the provider rejects the credential (D507: re-auth, account unresolved)
 	lcCutBody  lcFault = "cut_body" // HTTP 200 whose body ends early (macrevb-1356-4)
-	lcNoPlan   lcFault = "no_plan"  // GLM's definitive "this key has no Coding Plan" answer
+	lcEmpty    lcFault = "empty"
+	lcNoPlan   lcFault = "no_plan" // GLM's definitive "this key has no Coding Plan" answer
 )
 
 // lcCutReader yields part of a body, then the connection ends.
@@ -101,6 +102,11 @@ func lcHTTPFaults(t *testing.T) func(lcFault) {
 			return nil, errors.New("lifecycle fixture: connection reset")
 		case lcCutBody:
 			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(&lcCutReader{}), Request: r}, nil
+		case lcEmpty:
+			if r.URL.Path == "/api/oauth/usage" {
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"five_hour":null,"seven_day":null,"accountId":"d707-private-account"}`)), Request: r}, nil
+			}
+			return next.RoundTrip(r)
 		case lcNoPlan:
 			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"code":500,"msg":"no coding plan"}`)), Request: r}, nil
 		case lcHTTP401:
@@ -143,12 +149,16 @@ func lcKiro(t *testing.T) lcDriver {
 	t.Setenv("MODELPLAN_HISTORY", "off")
 	good, _ := fakeKiro(t, kiroUsage)
 	bad := runtimeErrorChild(t, 2, false, "lifecycle rpc failure", kiroUsage)
+	empty, _ := fakeKiro(t, `{"success":true,"data":{"usageBreakdowns":[],"accountId":"d707-private-account"}}`)
 	t.Setenv("MODELPLAN_KIRO", good)
 	productionConsent(t, "kiro", true)
 	return lcDriver{at: now, source: "native:kiro", refresh: lcRefreshNative, fault: func(f lcFault) {
-		if f == "" {
+		switch f {
+		case "":
 			t.Setenv("MODELPLAN_KIRO", good)
-		} else {
+		case lcEmpty:
+			t.Setenv("MODELPLAN_KIRO", empty)
+		default:
 			t.Setenv("MODELPLAN_KIRO", bad)
 		}
 	}}
@@ -162,11 +172,14 @@ func lcCopilot(t *testing.T) lcDriver {
 	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
 	productionConsent(t, "copilot", true)
 	return lcDriver{at: now, source: "native:copilot", refresh: lcRefreshNative, fault: func(f lcFault) {
-		message := ""
-		if f != "" {
+		message, quota := "", ""
+		if f == lcEmpty {
+			quota = `{"quotaSnapshots":{},"accountId":"d707-private-account"}`
+		} else if f != "" {
 			message = "lifecycle rpc failure"
 		}
 		t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", message)
+		t.Setenv("MODELPLAN_TEST_COPILOT_QUOTA", quota)
 	}}
 }
 
@@ -184,6 +197,9 @@ func (s *lcAntigravityServer) handler(w http.ResponseWriter, r *http.Request) {
 	fault, summary := s.fault, s.summary
 	s.mu.Unlock()
 	switch fault {
+	case lcEmpty:
+		_, _ = w.Write([]byte(`{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[]}},"accountId":"d707-private-account"}`))
+		return
 	case lcHTTP5xx:
 		w.WriteHeader(503)
 		return

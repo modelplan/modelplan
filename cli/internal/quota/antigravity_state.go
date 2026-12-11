@@ -190,11 +190,7 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
 		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels, sourceDetail: nativeSourceDetail("antigravity", *s.Good)}
-		for _, w := range s.Good.Windows {
-			if w.ResetsAt == nil || w.ResetsAt.After(now) {
-				a.Windows = append(a.Windows, w)
-			}
-		}
+		a.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
 			r.Freshness = "stale"
@@ -230,12 +226,7 @@ func antigravityCachedEntry(s antigravityState, now time.Time, generation string
 		e.ErrorCode = s.ErrorCode
 		e.Error = antigravityNext(availability)
 	}
-	e.Windows = nil
-	for _, w := range s.Good.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			e.Windows = append(e.Windows, w)
-		}
-	}
+	e.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 	return e
 }
 
@@ -275,7 +266,8 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	if last, ok := antigravityAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < floor && !retry {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
-	if !retry && (now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(floor))) {
+	manual := IsManualRefresh(ctx) && currentReaderAttempt(ctx) != nil && s.Failures > 0
+	if !retry && (!manual && now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(floor))) {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
 	// A supplied generation permits an authentication hold until a proven tool
@@ -308,6 +300,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	}
 	if e.Status == "ok" {
+		if s.Good != nil && s.GoodGeneration == access.LoginGeneration && typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) {
+			e = decideNativeWindows(*s.Good, e, now, displayBoundary{})
+		}
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration

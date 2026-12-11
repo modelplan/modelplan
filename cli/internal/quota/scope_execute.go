@@ -40,6 +40,9 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 	}
 	admission := admissionFor(p)
 	if !admission.State().AllowsScope(scope, admission.Mode()) || !consent.CurrentFence(admission.Fence()) {
+		if definition.Class != consent.Local && stabilityReader(definition.Tool) {
+			blackboxSkip(ctx, p.Cache, definition.Tool, nativeBlackboxRoute(p, Selection{Provider: definition.Tool}), "consent")
+		}
 		return errors.New("reader not permitted")
 	}
 	if !zaiScopeMatches(p, scope) {

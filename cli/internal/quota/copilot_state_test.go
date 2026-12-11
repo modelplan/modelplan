@@ -182,10 +182,9 @@ func TestCopilotNativeDispatchPublishesFailureAndPreservesHistory(t *testing.T) 
 			if st.Status != "unavailable" || st.Reason != statusErrorCode(tc.state) {
 				t.Fatal(st)
 			}
-			for _, account := range Read(p, now.Add(10*time.Minute)).Accounts {
-				if account.Source == "native:copilot" {
-					t.Fatal("failed native source presented as a current account", account)
-				}
+			account := replayAccount(Read(p, now.Add(10*time.Minute)), "native:copilot")
+			if account == nil || !account.Stale || !account.ObservedAt.Equal(now) || len(account.Windows) != 2 {
+				t.Fatalf("failed native source must display its stale capture: %+v", account)
 			}
 			// Both caches retain original-age historical numbers, while the dispatched
 			// native entry's current status is an error. The rich cache projection makes

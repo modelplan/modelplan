@@ -490,7 +490,9 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 }
 
 func displayWindowCurrent(window Window, now time.Time) bool {
-	return finite(window.UsedPercent, 0, 1000) != nil &&
+	requests := window.UsedPercent == nil && window.Requests != nil &&
+		(window.Requests.Unlimited || window.Requests.Limit != nil || window.Requests.Used != nil || window.Requests.Remaining != nil)
+	return (finite(window.UsedPercent, 0, 1000) != nil || requests) &&
 		(window.ResetsAt == nil || window.ResetsAt.After(now))
 }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -163,10 +164,41 @@ func (s readerAttempt) deadline(local, last time.Time, code string, manual bool)
 	return next
 }
 
+// These adapters share D692's failure-only manual override while preserving the
+// runtime and saved-login floors. Older reservations lack an attempt timestamp,
+// so honor their combined deadline until the first read records one.
+func stabilityReader(provider string) bool {
+	switch provider {
+	case "claude", "antigravity", "kiro", "copilot":
+		return true
+	}
+	return false
+}
+
+func stabilityManualAt(cache, provider string, automatic time.Time, failed bool) (time.Time, error) {
+	gate, err := readReaderAttempt(cache, provider)
+	if err != nil || !failed || gate.AttemptAt == nil {
+		return automatic, err
+	}
+	if provider == "copilot" && loadCopilotState(cache).Availability == "expired_login" ||
+		provider == "antigravity" && loadAntigravityState(cache).Availability == "expired_login" {
+		return automatic, nil
+	}
+	at := gate.AttemptAt.Add(5 * time.Minute)
+	if gate.ServerUntil != nil {
+		at = laterRefreshTime(at, *gate.ServerUntil)
+	}
+	if automatic.Before(at) {
+		return automatic, nil // e.g. Antigravity's earlier app-not-running recheck
+	}
+	return at, nil
+}
+
 type readerAttemptKey struct{}
 
 type admittedReaderAttempt struct {
 	at          time.Time
+	mu          sync.Mutex // Antigravity may receive several concurrent loopback answers.
 	serverUntil time.Time
 }
 
@@ -195,16 +227,24 @@ func noteReaderRateLimit(ctx context.Context, response *http.Response) {
 	} else if at, err := http.ParseTime(header); err == nil && at.After(round.at) {
 		until = at
 	}
+	round.hold(until)
+}
+
+func (round *admittedReaderAttempt) hold(until time.Time) {
+	round.mu.Lock()
+	defer round.mu.Unlock()
 	round.serverUntil = laterRefreshTime(round.serverUntil, until)
 }
 
 func finishReaderAttempt(ctx context.Context, cache, provider, code string, next time.Time) error {
 	round := currentReaderAttempt(ctx)
+	round.mu.Lock()
+	defer round.mu.Unlock()
 	if code == "http_429" && round.serverUntil.IsZero() {
 		round.serverUntil = next
 	}
 	return writeReaderAttempt(cache, provider, readerAttempt{
 		SchemaVersion: 1, AttemptAt: readerTime(round.at.UTC()), ServerUntil: readerTime(round.serverUntil),
-		NextAttemptAt: next.UTC(),
+		NextAttemptAt: laterRefreshTime(next, round.serverUntil).UTC(),
 	})
 }

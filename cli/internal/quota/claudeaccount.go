@@ -332,6 +332,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 		return "unavailable", time.Time{}, transportErrorCode(err)
 	}
 	defer resp.Body.Close()
+	if path != "/api/oauth/usage" || resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	retry := time.Time{}
 	if resp.StatusCode == 429 || resp.StatusCode == 503 {
 		if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 && seconds <= 86400 {
@@ -359,6 +362,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 	}
 	if len(b) > nativeMaxBody {
 		return "unsupported_schema", retry, "schema_changed"
+	}
+	if path == "/api/oauth/usage" {
+		blackboxAnswer(ctx, "claude.usage", resp.StatusCode, "application/json", b)
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		return "unsupported_schema", retry, jsonErrorCode(err)

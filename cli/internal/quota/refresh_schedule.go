@@ -173,6 +173,28 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		}
 	}
 	plan.At = laterRefreshTime(now, next)
+	if stabilityReader(definition.Tool) {
+		failed := false
+		if definition.Tool == "claude" {
+			s, err := loadReaderState(p.Cache, definition.Tool)
+			if err != nil {
+				plan.BudgetKnown = false
+				return plan, nil
+			}
+			failed = s.Failures > 0
+		} else if capture := loadNative(p.Cache); capture != nil {
+			for _, entry := range capture.Providers {
+				if entry.Provider == definition.Tool {
+					failed = entry.Status != "ok"
+					break
+				}
+			}
+		}
+		manual, err := stabilityManualAt(p.Cache, definition.Tool, plan.At, failed)
+		plan.BudgetKnown = err == nil
+		manual = laterRefreshTime(now, manual)
+		plan.ManualAt = &manual
+	}
 	if p.Cache == "" {
 		return plan, errors.New("reader budget unavailable")
 	}

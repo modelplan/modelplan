@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -376,8 +377,20 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if !allowed {
 		return errors.New("saved-login consent required")
 	}
+	var bb *blackbox.Round
+	if provider == "claude" {
+		ctx, bb = blackbox.Begin(ctx, p.Cache, provider, blackboxTrigger(ctx))
+		bb.Route("saved-login")
+		defer func() {
+			if !bb.Committed() && g.StillValid != nil && !g.StillValid() {
+				bb.Discard("consent")
+			}
+			bb.Finish()
+		}()
+	}
 	unlock, ok := lockFile(readerPath(p.Cache, provider)+".lock", now, time.Minute)
 	if !ok {
+		bb.Skip("busy")
 		return fmt.Errorf("another provider read is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
@@ -386,8 +399,24 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return err
 	}
 	due := !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)
+	if !due && provider == "claude" && IsManualRefresh(ctx) {
+		auto, ok := managedReaderNext(p.Cache, provider, s.NextAttemptAt)
+		if !ok {
+			return errors.New("reader budget unavailable")
+		}
+		manual, err := stabilityManualAt(p.Cache, provider, auto, s.Failures > 0)
+		if err != nil {
+			return err
+		}
+		due = !now.Before(manual)
+	}
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
 	if !due && !early && !localBackoffSpent {
+		bb.Skip("not_due")
+		bb.Cache("unchanged", "")
+		if bb != nil {
+			bb.Card(nativeProjectedCard(p, provider, now))
+		}
 		return nil
 	}
 	n := nativeReaders[provider]
@@ -446,7 +475,12 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			return replaceReaderAttempt(cache, provider, failureDeadline, next)
 		}
 	}
-	if err := reserve(p.Cache, provider, s.NextAttemptAt); err != nil {
+	if provider == "claude" {
+		ctx, err = startReaderAttempt(ctx, p.Cache, provider, now, s.NextAttemptAt)
+	} else {
+		err = reserve(p.Cache, provider, s.NextAttemptAt)
+	}
+	if err != nil {
 		return err
 	}
 	if err := reserveXSubscription(p.Cache, provider, now); err != nil {
@@ -481,6 +515,46 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return errors.New("reader consent changed")
 	}
 	e := out.Entry
+	if provider == "claude" {
+		var before []Window
+		if previous.Account != nil {
+			before = previous.Account.Windows
+		}
+		count := 0
+		if e.Account != nil {
+			count = len(e.Account.Windows)
+		}
+		bb.Result(e.ErrorCode, e.Status == "ok" && count == 0, count)
+		priorAllowed := captureAllowed(p, provider, previous.Admission, false)
+		changed := out.Invalidate || generationChanged || !priorAllowed ||
+			(e.Metadata.AccountKey != "" && previous.Metadata.AccountKey != "" &&
+				(e.Metadata.AccountKey != previous.Metadata.AccountKey || e.Metadata.OrganizationKey != previous.Metadata.OrganizationKey))
+		out.Invalidate = out.Invalidate || changed && previous.Account != nil
+		if e.Account != nil {
+			prior := displayReading{}
+			if previous.Account != nil {
+				prior = displayReading{windows: before, lastGoodAt: previous.Account.ObservedAt}
+			}
+			reading := decideDisplay(prior, displayAttempt{ok: e.Status == "ok", windows: e.Account.Windows, observedAt: e.Account.ObservedAt}, now, displayBoundary{accountChanged: changed})
+			e.Account.Windows = reading.windows
+			if count == 0 && len(reading.windows) > 0 {
+				e.Account.ObservedAt, e.Status = reading.lastGoodAt, "empty"
+				e.Admission = previous.Admission
+			}
+		} else if !out.Invalidate && previous.Account != nil {
+			// This copy leaves the earlier capture immutable while pruning reset windows.
+			prior := *previous.Account
+			prior.Windows = decideDisplay(displayReading{windows: before, lastGoodAt: prior.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
+			previous.Account = &prior
+		}
+		after := []Window(nil)
+		if e.Account != nil {
+			after = e.Account.Windows
+		} else if previous.Account != nil && !out.Invalidate {
+			after = previous.Account.Windows
+		}
+		blackboxCache(bb, count > 0, before, after, now)
+	}
 	if e.Status == "ok" && e.Account != nil {
 		e.Admission = admitted
 	}
@@ -509,7 +583,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	s.clearPending(profileKey)
 	s.LocalBackoff = e.Status != "ok" && credentialStageFailure(e)
 	if e.Status != "ok" {
-		if !out.Invalidate {
+		if !out.Invalidate && e.Account == nil {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
 		}
 		s.Failures++
@@ -564,16 +638,34 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if err := n.finishBudget(p.Cache, budgetNext); err != nil {
 		return err
 	}
-	if err := reserveReaderAttempt(p.Cache, provider, s.NextAttemptAt); err != nil {
+	if provider == "claude" {
+		currentReaderAttempt(ctx).hold(out.RetryAfter)
+		err = finishReaderAttempt(ctx, p.Cache, provider, e.ErrorCode, s.NextAttemptAt)
+	} else {
+		err = reserveReaderAttempt(p.Cache, provider, s.NextAttemptAt)
+	}
+	if err != nil {
 		return err
 	}
 	if g.StillValid != nil && !g.StillValid() {
 		return errors.New("reader consent changed")
 	}
-	if g.Publish != nil {
-		return g.Publish(func() error { return saveReaderState(p.Cache, s) })
+	publish := func() error {
+		if err := saveReaderState(p.Cache, s); err != nil {
+			return err
+		}
+		bb.Commit()
+		return nil
 	}
-	return saveReaderState(p.Cache, s)
+	if g.Publish != nil {
+		err = g.Publish(publish)
+	} else {
+		err = publish()
+	}
+	if err == nil && bb != nil {
+		bb.Card(nativeProjectedCard(p, provider, now))
+	}
+	return err
 }
 
 // readerAttemptCode is a bounded input code, not the rows classifier. Preserve
@@ -801,6 +893,9 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 	}
 	for _, w := range a.Windows {
 		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
+			continue
+		}
+		if provider == "claude" && !displayWindowCurrent(w, now) {
 			continue
 		}
 		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w.Limit), ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}

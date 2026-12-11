@@ -58,7 +58,9 @@ func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Tim
 		}
 		return e
 	}
+	blackboxAnswer(ctx, "copilot.quota", 0, "application/json", raw)
 	e = parseCopilot(raw, now)
+	blackboxEmpty(ctx, e)
 	if e.Status == "ok" {
 		e.ReportedModels = models
 	}
@@ -321,6 +323,7 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 		e.Windows = append(e.Windows, w)
 	}
 	if len(e.Windows) == 0 {
+		e.emptyWindows = r.Snapshots != nil
 		e.Error = copilotNext("not_supported_yet")
 		return e
 	}

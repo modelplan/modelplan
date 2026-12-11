@@ -1,11 +1,10 @@
 # Reader black box (D692)
 
-Opt-in, local record of each ZCode / Z.ai and Codex quota read, so a wrong card can be traced to the
-round that produced it. Code: `cli/internal/blackbox`; rounds are opened in
-`cli/internal/quota/quota_native.go` (ZCode / Z.ai, every route) and `codexaccount.go` (Codex), and
-answers are recorded at the HTTP helpers `getJSONHeaders` and `codexOAuthGet` and at the app-server
-`account/rateLimits/read` answer. Method from Pulse `ResponseLog.swift` / `ConnectionDiagnostic.swift`
-(qunqin24/Pulse@637e08d).
+Opt-in, local record of ZCode / Z.ai, Codex, Claude Code, Antigravity, Kiro and Copilot quota reads.
+Rounds follow the published card, so a retained reading can be traced to the attempt that left it in
+place. Code lives in `cli/internal/blackbox` and the account refresh dispatchers in `cli/internal/quota`.
+The HTTP and runtime adapters record their quota reply's structure at the existing read seam.
+Method from Pulse `ResponseLog.swift` and `ConnectionDiagnostic.swift` (qunqin24/Pulse@637e08d).
 
 ## Owner steps
 
@@ -21,8 +20,8 @@ answers are recorded at the HTTP helpers `getJSONHeaders` and `codexOAuthGet` an
 
 ## One line per round
 
-`id` (8 hex), `at`, `provider` (zai, codex), `route` (saved-login, pasted-key, provider-file,
-detected-key, oauth, app-server), `trigger` (auto, manual, desktop), `skip` (not_due, busy, consent,
+`id` (8 hex), `at`, `provider` (zai, codex, claude, antigravity, kiro, copilot), `route` (saved-login, pasted-key,
+provider-file, detected-key, oauth, app-server, loopback, cli, acp, stdio), `trigger` (auto, manual, desktop), `skip` (not_due, busy, consent,
 too_soon, route_moved, key_changed, reader_gate), `http` statuses, `ms`, `code` (ReaderErrorCode),
 `empty`, `windows` (this attempt), `cache` (replaced, kept_last_good, cleared, unchanged, dropped,
 none) and `cacheWhy`, `card` (fresh, stale, no_usage_windows, unreadable) and `cardWindows`. Every

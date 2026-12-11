@@ -64,7 +64,10 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 		}
 		return e
 	}
-	return parseKiro(raw, now)
+	blackboxAnswer(ctx, "kiro.usage", 0, "application/json", raw)
+	e = parseKiro(raw, now)
+	blackboxEmpty(ctx, e)
+	return e
 }
 
 // kiroArgs are the options asked for first; kiroBareArgs is the one retry. A newer kiro-cli may drop or
@@ -464,6 +467,7 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 		}
 	}
 	if len(e.Windows) == 0 {
+		e.emptyWindows = payload.UsageBreakdowns != nil || payload.UsageBreakdownLst != nil
 		e.Error = "no limits reported"
 		return e
 	}
