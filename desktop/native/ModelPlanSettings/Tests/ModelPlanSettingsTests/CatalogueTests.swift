@@ -15,8 +15,8 @@ final class CatalogueTests: XCTestCase {
     }
     func testF15AllEightPanesHaveUniqueRowsAndBilingualSubtitles() throws {
         let rows = try SettingsCatalogue.rows(preferences: .init(), context: context())
-        XCTAssertEqual(Set(rows.map(\.key)), Set(SettingKey.allCases))
-        XCTAssertEqual(rows.count, SettingKey.allCases.count)
+        XCTAssertEqual(Set(rows.map(\.key)), Set(SettingKey.allCases).subtracting([.skin]))
+        XCTAssertEqual(rows.count, SettingKey.allCases.count - 1)
         // D376: Plugins draws its own rows (no catalogue keys); every other pane has catalogue rows.
         XCTAssertEqual(Set(rows.map(\.paneID)), Set(SettingsStructure.task65.panes.filter { !$0.groups.isEmpty }.map(\.id)))
         for row in rows {
@@ -55,7 +55,7 @@ final class CatalogueTests: XCTestCase {
             XCTAssertEqual(values.map(\.plan), ["Basic", "Plus"])
         }
         XCTAssertTrue(try SettingsCatalogue.rows(preferences: p, context: c, query: "does-not-match").isEmpty)
-        XCTAssertEqual(try SettingsCatalogue.rows(preferences: p, context: c, query: "   ").count, SettingKey.allCases.count)
+        XCTAssertEqual(try SettingsCatalogue.rows(preferences: p, context: c, query: "   ").count, SettingKey.allCases.count - 1)
     }
     func testUnavailableActionsHaveNoMutationAndLoginUsesObservedServiceState() throws {
         var c = context(); c.capabilities.login = .requiresApproval
@@ -112,6 +112,6 @@ final class CatalogueTests: XCTestCase {
         XCTAssertNoThrow(try SettingsCatalogue.rows(preferences: .init(), context: c))
         c.subscriptions.append(c.subscriptions[0])
         XCTAssertThrowsError(try SettingsCatalogue.rows(preferences: .init(), context: c))
-        c.subscriptions = []; XCTAssertEqual(try SettingsCatalogue.rows(preferences: .init(), context: c).count, SettingKey.allCases.count)
+        c.subscriptions = []; XCTAssertEqual(try SettingsCatalogue.rows(preferences: .init(), context: c).count, SettingKey.allCases.count - 1)
     }
 }

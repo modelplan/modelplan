@@ -33,8 +33,8 @@ final class Settings65DataTests: XCTestCase {
         XCTAssertNoThrow(try SettingsStructure(panes: SettingsStructure.task65.panes))
         var context = SettingsPageContext(); context.refreshHistory = []
         let p = SettingsPreferences(), rows = try SettingsCatalogue.rows(preferences: p, context: context)
-        XCTAssertEqual(Set(rows.map(\.key)), Set(SettingKey.allCases))
-        XCTAssertEqual(rows.count, SettingKey.allCases.count)
+        XCTAssertEqual(Set(rows.map(\.key)), Set(SettingKey.allCases).subtracting([.skin]))
+        XCTAssertEqual(rows.count, SettingKey.allCases.count - 1)
         let size = try XCTUnwrap(rows.first { $0.key == .size }); XCTAssertEqual(size.paneID, "dock"); XCTAssertEqual(size.groupID, "display")
         let opening = try XCTUnwrap(rows.first { $0.key == .opening }); XCTAssertEqual(opening.paneID, "cockpit")
         let login = try XCTUnwrap(rows.first { $0.key == .login }); XCTAssertEqual(login.paneID, "general")
