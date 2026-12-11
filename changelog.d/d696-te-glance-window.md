@@ -1,0 +1,1 @@
+Add the TE Glance window: it grows from under the menu-bar mark and shrinks back (interruptible, Reduce Motion fades), and click-away, Esc, ⌘↩, ⌘W and the tear-off drag go through the TE entry state machine; a Deck that is already visible flashes its edge.

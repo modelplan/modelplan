@@ -429,6 +429,18 @@ test('WP-22 #1062: the host tells the page the enlarged field closed, strictly t
   assert.equal(f.bridge.receive(f.send('fieldClosed',{}),source),false);assert.equal(f.bridge.lastReject,'fieldClosed.view');
   assert.notEqual(f.bridge.state,'unloaded');assert.equal(closed,1);
 });
+test('D695: the Glance offersDeck message is strictly typed, and the Glance actions are fixed names',()=>{
+  const f=fixture();const seen=[];f.bridge.view.glance=value=>seen.push(value);
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:true}),source),true);assert.deepEqual(seen,[true]);
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:'yes'}),source),false);assert.equal(f.bridge.lastReject,'glance.fields');
+  assert.equal(f.bridge.receive(f.send('glance',{}),source),false);
+  f.bridge.view.glance=()=>{throw Error('view');};
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:false}),source),false);assert.equal(f.bridge.lastReject,'glance.view');
+  assert.notEqual(f.bridge.state,'unloaded');
+  for(const action of ['glanceToDeck','glanceEscape','glanceDismiss'])assert.equal(f.bridge.action(action),true);
+  assert.deepEqual(f.events.filter(e=>e.type==='action').map(e=>e.action),['glanceToDeck','glanceEscape','glanceDismiss']);
+  assert.equal(f.bridge.action('glanceOpen'),false);
+});
 test('G3-96: reset events as CLI v0.5.59 emits them (kind, confirmedAt, confirmedAtBasis) are displayed, not rejected as data.schema',()=>{
   // Build 14d: the CLI sets kind on every reset event and a confirmation time on a confirmed one. Their schema nodes
   // carried an enum without a type, which the page's bounded validator refuses, so every display with a published
