@@ -90,12 +90,12 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if !plan.Admitted || plan.PolicyPending {
 		return refused, stamp, nil
 	}
-	if at := plan.Deadline(true); at.After(now) {
-		reason := wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
-		return deferredMember(reason, &at), stamp, nil
-	}
 	key := definition.Tool
 	s.mu.Lock()
+	if !s.resetPacing(stamp) {
+		s.mu.Unlock()
+		return wire.MemberRefreshResult{}, stamp, ProtocolError{wire.CodeConsentChanged}
+	}
 	started := false
 	defer func() {
 		s.mu.Unlock()
@@ -104,7 +104,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		}
 	}()
 	if until, busy := s.pending[key]; busy &&
-		!(plan.ManualAt != nil && s.deferredAutomatic(scope, key, now)) {
+		!(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) {
 		if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil
@@ -112,11 +112,15 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 			return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 		}
 	}
-	manualBackoff := plan.ManualAt != nil && (plan.ManualAt.Before(plan.At) || s.autoReason[key] == wire.MemberRefreshBackoff)
-	if until := s.autoNext[key]; until.After(now) && !manualBackoff {
-		at := until.UTC()
-
-		reason := s.autoReason[key]
+	at, reason := s.pacingDeadlineForPlan(key, true, plan)
+	if providerAt := plan.Deadline(true); providerAt.After(at) {
+		at = providerAt
+		if at.After(now) {
+			reason = wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
+		}
+	}
+	if at.After(now) {
+		at = at.UTC()
 		if reason == "" {
 			reason = wire.MemberRefreshBudget
 		}
