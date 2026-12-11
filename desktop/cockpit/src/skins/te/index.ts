@@ -118,22 +118,22 @@ function paint(root: HTMLElement, actions: CockpitActions) {
     const level = key.model.efforts.find(effort => effort.effort === preview);
     const current = key.model.efforts.find(effort => effort.effort === key.current);
     if (!level || !current) return '';
+    const speed = (time: number | null) => time !== null && time > 0 ? 1 / time : null;
     const measures = [
-      [text('ability'), level.ability, current.ability, false, true],
-      [text('cost'), level.cost, current.cost, false, false],
-      [text('speed'), level.time, current.time, true, false],
+      [text('ability'), level.ability, current.ability, true],
+      [text('cost'), level.cost, current.cost, false],
+      [text('speed'), speed(level.time), speed(current.time), false],
     ] as const;
-    const result = (a: number | null, b: number | null, speed: boolean, ability: boolean) => {
-      if (a === null || b === null || !(b > 0) || speed && !(a > 0)) return '—';
-      const ratio = speed ? b / a : a / b;
-      const change = Math.round((ratio - 1) * 100);
+    const result = (a: number | null, b: number | null, ability: boolean) => {
+      if (a === null || b === null || !(b > 0)) return '—';
+      const ratio = a / b, change = Math.round((ratio - 1) * 100);
       return ability ? (change < 0 ? '−' : '+') + Math.abs(change) + '%' : ratio.toFixed(2) + '×';
     };
     return `<h2><span class="te-badge">${review("previewBadge")}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
-      <div class="te-comparison">${measures.map(([label, a, b, speed, ability]) => {
+      <div class="te-comparison">${measures.map(([label, a, b, ability]) => {
         const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
-        const shown = a === null || scale <= 0 ? 0 : (speed && b ? b / a * Math.min(a, b) : a) / scale;
-        return `<div><span>${label}</span><strong data-role="comparison-value">${result(a, b, speed, ability)}</strong>
+        const shown = a === null || scale <= 0 ? 0 : a / scale;
+        return `<div><span>${label}</span><strong data-role="comparison-value">${result(a, b, ability)}</strong>
           ${bar(shown * 100, 12, b === null || scale <= 0 ? undefined : Math.max(0, Math.round(b / scale * 12) - 1))}</div>`;
       }).join('')}</div>
       <p>${text('compare')}${html(current.label)}${review("comparisonBasis")}</p>`;

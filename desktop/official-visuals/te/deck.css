@@ -54,6 +54,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   grid-template-columns:1fr 1fr; align-items:center; justify-items:center; padding:0 8px }
 .te-deck .te-sub b { font-size:20px; font-weight:500 }
 .te-deck .te-vendor { width:16px; height:16px; object-fit:contain; filter:grayscale(1) brightness(0) invert(.94); flex-shrink:0 }
+.te-deck .te-vendor[src$="openai-white.svg"] { transform:scale(1.7) }
 .te-deck .te-sub[data-exhausted=true] .te-vendor, .te-deck .te-sub[data-exhausted=true] b { opacity:.45 }
 .te-deck .te-sub:disabled { opacity:1 }
 .te-deck .te-sub:disabled b { opacity:.35 }

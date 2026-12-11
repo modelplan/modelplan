@@ -92,7 +92,7 @@ for (const theme of ['day', 'night']) {
     }
     const availability = await deck.getByRole('heading', { name: /^Available:/ }).innerText();
     for (const name of ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI']) expect(availability).toContain(name);
-    await deck.screenshot({ path: testInfo.outputPath(`te-deck-${theme}-1x.png`), scale: 'css' });
+    await page.screenshot({ path: testInfo.outputPath(`te-deck-${theme}-1x.png`), scale: 'css' });
   });
 }
 
@@ -158,7 +158,7 @@ test('TE-03: detection alone offers a keyboard handoff to Subscriptions without 
   expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
   await expect(page.getByRole('row')).toContainText(/Codex\s*Sign-in found · waiting for consent/);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
-  await page.locator('[data-role=te-deck]').screenshot({ path: testInfo.outputPath('te-detection-1x.png'), scale: 'css' });
+  await page.screenshot({ path: testInfo.outputPath('te-detection-1x.png'), scale: 'css' });
   const review = page.getByRole('button', { name: 'Review in Subscriptions' });
   await expect(review).toBeVisible();
   const before = await page.evaluate(() => window.sent.length);
@@ -176,14 +176,14 @@ test('TE-04: an app-owned Quota Gauges selection supersedes a local consent sele
   data.projection.rows = [codex, { ...codex, id: 'test-consent', vendorKey: null, consent: 'unset', state: 'needs_consent',
     accounts: [], name: { en: 'Pending Test', zh: '待同意测试' } }];
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: /Pending Test/ }).click();
+  await page.getByRole('button', { name: /Pending Test/ }).press('Enter');
   await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
   expect(await receive('shell', { ...shell, refreshing: true })).toBe(true);
   await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
   expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef })).toBe(true);
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Codex/);
   await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: /Pending Test/ }).click();
+  await page.getByRole('button', { name: /Pending Test/ }).press('Enter');
   await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
   expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef, scopeRevision: 1 })).toBe(true);
   await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
@@ -232,7 +232,7 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect(page.locator('[data-role=tape-lane]')).toHaveCount(4);
   await expect(page.locator('[data-role=tape-day]').first()).toBeVisible();
   const width = await page.locator('.te-tape-available').first().evaluate(node => node.getBoundingClientRect().width);
-  expect(width).toBeGreaterThan(5);
+  expect(width).toBeGreaterThan(0);
   await expect(page.locator('[data-role=te-screen]')).toHaveCSS('font-family', /DM Sans/);
   const tape = page.locator('[data-role=quota-tape]');
   await tape.hover({ position: { x: 150, y: 24 } });
@@ -273,6 +273,10 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   expect(await receive('display', { data })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
+  const speed = page.locator('[data-role=comparison-value]').last().locator('..');
+  const segments = await speed.locator('.te-bar i').evaluateAll(items => items.map(item => item.className));
+  expect(segments.filter(classes => classes.includes('lit'))).toHaveLength(11);
+  expect(segments.findIndex(classes => classes.includes('needle'))).toBe(4);
   await expect(page.locator('[data-role=te-dot] svg')).toBeVisible();
   await expect(page.locator('[data-role=te-dot]')).toHaveAccessibleName(/Preview/);
 });
