@@ -90,8 +90,10 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   expect(await receive('display', { data })).toBe(true);
   await expect(list.locator('li[data-forecast=true] i')).toHaveText('!');
   await expect(list.locator('li[data-forecast=true]')).toContainText('1时30分后用完');
-  const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('strong > span');
+  const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
+  await expect(name).toHaveText('Claude Code');
   await expect(name).toHaveCSS('white-space', 'nowrap');
+  expect(await name.evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
   await key.press('Enter'); await key.press('Enter');
   await expect(list.locator('li[data-unread=true]')).toHaveCount(0);
   data.details.peaks = []; data.details.forecasts = []; account.windows[0].remainingPercent = 90;
