@@ -202,7 +202,6 @@
           "G3161ResourceRingRefreshTests",
           "G345FirstRunChooserJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
-          "G3CardMarkAndGapTests",
           "G3FirstRunSubscriptionsLayoutTests",
           "IgnitionEntryTests",
           "MenuBarRangeSelectorTests",

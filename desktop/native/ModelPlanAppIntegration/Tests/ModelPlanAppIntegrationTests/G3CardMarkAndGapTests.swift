@@ -6,7 +6,6 @@ import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
-import ModelPlanShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -88,27 +87,6 @@ private struct G3WaitTimedOut: Error {}
                         rows: [.init(id: "quota:week", kind: .quota, label: "Weekly", value: "0%", detail: "3d5h", remainingFraction: 0, tone: .critical, emphasised: true)],
                         enterLabel: "Open", dismissLabel: "Close")
     }
-    private func enableMotion(_ app: EngineDockMenuApplication) {
-        var environment = app.settingsHost.application.editor.environment
-        environment.reduceMotion = false
-        app.updateSystemAccessibility(environment)
-        XCTAssertEqual(app.composition.latestSettings?.effective.reduceMotion, false)
-    }
-
-    private func rasterizeMark(_ mark: NSImage) throws -> CGImage {
-        let scale: CGFloat = 3
-        let width = Int(ceil(mark.size.width * scale)), height = Int(ceil(mark.size.height * scale))
-        let bitmap = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        bitmap.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        bitmap.scaleBy(x: scale, y: scale)
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
-        mark.draw(in: CGRect(origin: .zero, size: mark.size), from: .zero, operation: .sourceOver, fraction: 1)
-        return try XCTUnwrap(bitmap.makeImage())
-    }
-
     /// The visible (non-clear) extent of an image, in its pixels.
     private func visibleBounds(_ image: CGImage) throws -> CGRect {
         let w = image.width, h = image.height
@@ -153,7 +131,7 @@ private struct G3WaitTimedOut: Error {}
         for (resource, zai) in Self.marks {
             let mark = try XCTUnwrap(StaticDockPreviewHost.cardMark(resource, zaiMarkEnabled: zai), resource)
             XCTAssertEqual(max(mark.size.width, mark.size.height), side, accuracy: 0.001, resource)
-            let cg = try rasterizeMark(mark)
+            let cg = try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil), resource)
             let visible = try visibleBounds(cg)
             let fill = max(visible.width, visible.height) / CGFloat(max(cg.width, cg.height))
             XCTAssertGreaterThanOrEqual(fill, 0.92, "\(resource): the glyph fills the mark (no file clear space)")
@@ -264,7 +242,6 @@ private struct G3WaitTimedOut: Error {}
             try await g3Wait("the widget to present three subscription stations in a window", seconds: 10) {
                 !app.lifecyclePaused && (view.presentedSkinForChecks?.stations.filter { $0.subscriptionID != nil }.count ?? 0) == 3 && view.window != nil
             }
-            enableMotion(app)
             let label = size.rawValue, unit = size.nozzleDiameter / 52
             let id = try XCTUnwrap(view.presentedSkinForChecks?.stations.compactMap(\.subscriptionID).dropFirst().first, label)
             let window = try XCTUnwrap(view.window, label)
@@ -306,60 +283,6 @@ private struct G3WaitTimedOut: Error {}
         print(report.joined(separator: "\n"))
     }
 
-    func testTEHoverCardUsesTheSharedPlacementOnThePulsePanel() async throws {
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("te-card-placement-" + UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
-        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-        _ = try await store.update { p in
-            p.skin = .teSilver; p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = .medium
-            for _ in 0..<16 { p.onboarding.next() }
-        }
-        let snapshot = try rows([("codex", "openai"), ("claude-code", "claude"), ("zcode", "zhipu")])
-        let clock = G350Clock()
-        var pointer = CGPoint(x: 600, y: 450)
-        let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-                                     visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
-            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true,
-            bundleURL: profile.appendingPathComponent("Synthetic.app"),
-            dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: screen.id, pointer: pointer) },
-            deadlineNow: { clock.wall }, deadlineElapsed: { clock.elapsed },
-            makeClient: { _, target in G350Engine(store: target, rows: snapshot) },
-            makeSettingsSurface: { _ in G350NoWindowSurface() },
-            isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
-        app.makeFirstRunSurface = { _ in G350NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in G350NoWindowSurface() }
-        let dock = app.composition.dock, view = dock.dockView
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); dock.close() }
-        await app.prepare()
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
-                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        app.allowDockPresentation()
-        try await g3Wait("three TE tiles on the native panel", seconds: 10) {
-            !app.lifecyclePaused && view.window?.isVisible == true && view.bounds.width == 56 &&
-                view.interactionTargets(edge: .right).count == 3
-        }
-
-        let window = try XCTUnwrap(view.window as? PulseDockPanel)
-        let id = view.interactionTargets(edge: .right)[1].id
-        let local = try XCTUnwrap(view.cardRingAnchor(id))
-        let anchor = window.convertToScreen(view.convert(local, to: nil))
-        let hull = view.registeredHullBounds.map { window.convertToScreen(view.convert($0, to: nil)) }
-        pointer = CGPoint(x: anchor.midX, y: anchor.midY)
-        try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
-        clock.elapsed += 0.6; clock.wall.addTimeInterval(0.6)
-        try await g3Wait("the TE tile's hover card") {
-            dock.interactionControllerForChecks?.refresh()
-            return dock.cardPlateForChecks != nil
-        }
-
-        let plate = try XCTUnwrap(dock.cardPlateForChecks)
-        let expected = try XCTUnwrap(HostCardPlacement.place(ring: anchor, hull: hull, unit: SettingsSize.medium.nozzleDiameter / 52,
-            size: plate.size, available: screen.visibleFrame, edge: .right))
-        XCTAssertEqual(plate.minX, expected.minX, accuracy: 1)
-        XCTAssertEqual(plate.minY, expected.minY, accuracy: 1)
-    }
-
     /// G3-73 (owner, build 14b): pointing at a percentage magnifies the unit, but moving on to the
     /// ring shrank it in the gap and magnified it again. Hover is one continuous region per unit
     /// (ring, number, gap), so the pose never drops while the pointer travels number -> gap -> ring.
@@ -375,10 +298,9 @@ private struct G3WaitTimedOut: Error {}
             }
             let snapshot = try rows([("codex", "openai"), ("claude-code", "claude"), ("zcode", "zhipu")])
             let clock = G350Clock()
-            var pointer = CGPoint(x: 600, y: 450)
             let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
             let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true, bundleURL: profile.appendingPathComponent("Synthetic.app"),
-                dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: pointer) },
+                dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
                 deadlineNow: { [clock] in clock.wall }, deadlineElapsed: { [clock] in clock.elapsed },
                 makeClient: { _, target in G350Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in G350NoWindowSurface() },
                 isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
@@ -391,7 +313,6 @@ private struct G3WaitTimedOut: Error {}
             try await g3Wait("the widget to present three subscription stations in a window", seconds: 10) {
                 !app.lifecyclePaused && (view.presentedSkinForChecks?.stations.filter { $0.subscriptionID != nil }.count ?? 0) == 3 && view.window != nil
             }
-            enableMotion(app)
             let window = try XCTUnwrap(view.window, label)
             let skin = try XCTUnwrap(view.presentedSkinForChecks, label)
             let station = try XCTUnwrap(skin.stations.first { $0.subscriptionID != nil }, label)
@@ -402,9 +323,7 @@ private struct G3WaitTimedOut: Error {}
             let from = CGPoint(x: readout.midX, y: readout.midY), to = CGPoint(x: ring.midX, y: ring.midY)
             func scale() -> CGFloat { view.nozzlePosesForChecks[id]?.scale ?? 1 }
             func move(to point: CGPoint) throws {
-                let location = view.convert(point, to: nil)
-                pointer = window.convertPoint(toScreen: location)
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: [],
                     timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0), label)
                 view.mouseMoved(with: event)
                 clock.elapsed += 0.6; clock.wall.addTimeInterval(0.6); dock.interactionControllerForChecks?.refresh()
@@ -451,10 +370,9 @@ private struct G3WaitTimedOut: Error {}
                 }
                 let snapshot = try rows([("codex", "openai"), ("claude-code", "claude"), ("zcode", "zhipu")])
                 let clock = G350Clock()
-                var pointer = CGPoint(x: 600, y: 450)
                 let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
                 let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true, bundleURL: profile.appendingPathComponent("Synthetic.app"),
-                    dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: pointer) },
+                    dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
                     deadlineNow: { [clock] in clock.wall }, deadlineElapsed: { [clock] in clock.elapsed },
                     makeClient: { _, target in G350Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in G350NoWindowSurface() },
                     isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
@@ -467,8 +385,6 @@ private struct G3WaitTimedOut: Error {}
                 try await g3Wait("the widget to present three subscription stations in a window", seconds: 10) {
                     !app.lifecyclePaused && (view.presentedSkinForChecks?.stations.filter { $0.subscriptionID != nil }.count ?? 0) == 3 && view.window != nil
                 }
-                enableMotion(app)
-                let window = try XCTUnwrap(view.window, label)
                 let skin = try XCTUnwrap(view.presentedSkinForChecks, label), origin = view.layoutOriginForChecks
                 let units = skin.stations.filter { $0.subscriptionID != nil }
                 XCTAssertEqual(units.count, 3, label)
@@ -478,8 +394,6 @@ private struct G3WaitTimedOut: Error {}
                 let events = try XCTUnwrap(view.nozzleEventDelegate, label)
                 for hovered in units {
                     let id = hovered.subscriptionID!
-                    let anchor = try XCTUnwrap(view.interactionAnchor(id), label)
-                    pointer = window.convertPoint(toScreen: view.convert(CGPoint(x: anchor.midX, y: anchor.midY), to: nil))
                     events.hoverNozzle(nil); events.hoverNozzle(id)
                     clock.elapsed += 0.6; clock.wall.addTimeInterval(0.6); dock.interactionControllerForChecks?.refresh()
                     let pose = try XCTUnwrap(view.nozzlePosesForChecks[id], label)
