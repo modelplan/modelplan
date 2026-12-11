@@ -437,6 +437,9 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 			used -= overage
 		}
 		add := func(name string, used, limit float64, reset *time.Time) {
+			if reset != nil && !reset.After(now) {
+				return
+			}
 			pct := math.Round(math.Max(0, math.Min(1, used/limit))*1000) / 10
 			seen[name]++
 			if seen[name] > 1 {

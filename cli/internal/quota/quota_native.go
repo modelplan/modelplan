@@ -393,9 +393,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
-		for _, x := range on {
-			if route := nativeBlackboxRoute(p, x); route != "" {
-				blackboxSkip(ctx, p.Cache, x.Provider, route, "busy")
+		if blackbox.Enabled(p.Cache) {
+			for _, x := range on {
+				if route := nativeBlackboxRoute(p, x); route != "" {
+					blackboxSkip(ctx, p.Cache, x.Provider, route, "busy")
+				}
 			}
 		}
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
@@ -485,10 +487,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
 		roundCtx, bb := ctx, (*blackbox.Round)(nil)
-		if route := nativeBlackboxRoute(p, x); route != "" {
+		if x.Provider == "zai" || stabilityReader(x.Provider) {
 			roundCtx, bb = blackbox.Begin(ctx, p.Cache, x.Provider, blackboxTrigger(ctx))
-			bb.Route(route)
 			if bb != nil {
+				bb.Route(nativeBlackboxRoute(p, x))
 				pendingRounds = append(pendingRounds, nativeBlackboxRound{provider: x.Provider, round: bb})
 			}
 		}

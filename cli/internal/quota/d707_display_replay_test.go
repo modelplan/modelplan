@@ -168,3 +168,28 @@ func TestD707ClaudeManualHonorsServerHold(t *testing.T) {
 		t.Fatal("manual retry did not run when the hold ended")
 	}
 }
+
+func TestD707KiroExpiredReplyDoesNotRenewCapture(t *testing.T) {
+	driver := lcKiro(t)
+	cache := t.TempDir()
+	paths := func() Paths { return lcPaths(cache) }
+	refresh := func(at time.Time) {
+		t.Helper()
+		if err := ExecuteScopeRefresh(context.Background(), paths(), consent.ScopeKiroRuntimeUsage, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh(driver.at)
+	good := replayAccount(ReadPermitted(paths(), driver.at), driver.source)
+	if good == nil || len(good.Windows) != 2 {
+		t.Fatalf("initial quota = %+v", good)
+	}
+	expired, _ := fakeKiro(t, `{"success":true,"data":{"billingCycleReset":"2026-10-13","usageBreakdowns":[{"used":1,"limit":2}]}}`)
+	t.Setenv("MODELPLAN_KIRO", expired)
+	later := driver.at.Add(NativeEvery)
+	refresh(later)
+	got := replayAccount(ReadPermitted(paths(), later), driver.source)
+	if got == nil || !got.Stale || !got.ObservedAt.Equal(good.ObservedAt) || len(got.Windows) != len(good.Windows) {
+		t.Fatalf("expired reply changed the last-good quota: %+v", got)
+	}
+}

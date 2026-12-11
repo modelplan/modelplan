@@ -522,7 +522,11 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		}
 		count := 0
 		if e.Account != nil {
-			count = len(e.Account.Windows)
+			for _, window := range e.Account.Windows {
+				if displayWindowCurrent(window, now) {
+					count++
+				}
+			}
 		}
 		bb.Result(e.ErrorCode, e.Status == "ok" && count == 0, count)
 		priorAllowed := captureAllowed(p, provider, previous.Admission, false)
