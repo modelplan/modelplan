@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestD726_CopilotSwitchErasesRetainedGeneration(t *testing.T) {
+	isolateHome(t)
+	bin, _ := fakeCopilot(t)
+	t.Setenv("MODELPLAN_COPILOT", bin)
+	cache := t.TempDir()
+	first := WithCopilotAccess(context.Background(), CopilotAccess{Allowed: true, LoginGeneration: strings.Repeat("a", 64)})
+	second := WithCopilotAccess(context.Background(), CopilotAccess{Allowed: true, LoginGeneration: strings.Repeat("b", 64)})
+	if got := collectCopilot(first, nil, cache, now); got.Status != "ok" {
+		t.Fatal(got)
+	}
+	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic failure")
+	at := now.Add(NativeEvery)
+	if got := collectCopilot(second, nil, cache, at); len(got.Windows) != 0 {
+		t.Fatalf("new generation borrowed the previous reading: %+v", got)
+	}
+	if state := loadCopilotState(cache); state.Good != nil || state.GoodGeneration != "" {
+		t.Fatalf("the previous generation survived a failed read: %+v", state)
+	}
+	if got := ReadCopilotCache(first, cache, at); got.Reading != nil {
+		t.Fatalf("old generation was readable after the switch: %+v", got)
+	}
+}
+
+func TestD726_D721_DisplayExpiryFollowsEachWindowsOwnClock(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	previous := displayReading{lastGoodAt: now.Add(-time.Hour), windows: []Window{
+		{Kind: "weekly", Limit: "one day old", UsedPercent: ptr(float64(10)), ObservedAt: now.Add(-24 * time.Hour), ResetsAt: readerTime(now.Add(72 * time.Hour))},
+		{Kind: "weekly", Limit: "still live", UsedPercent: ptr(float64(20)), ObservedAt: now.Add(-23 * time.Hour), ResetsAt: readerTime(now.Add(time.Minute))},
+		{Kind: "five_hour", UsedPercent: ptr(float64(30)), ObservedAt: now.Add(-time.Hour), ResetsAt: readerTime(now)},
+	}}
+	if count := diagnosticWindows(previous.windows, previous.lastGoodAt, now); count != 1 {
+		t.Errorf("doctor counted %d windows, want 1", count)
+	}
+	got := decideDisplay(previous, displayAttempt{}, now, displayBoundary{})
+	if len(got.windows) != 1 || got.windows[0].Limit != "still live" || !got.stale {
+		t.Fatalf("want only the unreset window observed less than 24 h ago, got %+v", got.windows)
+	}
+}
+
+func TestD721NativeAndCodexShareTheRetentionCeiling(t *testing.T) {
+	t.Run("native", func(t *testing.T) {
+		d := lcKiro(t)
+		p := lcPaths(t.TempDir())
+		if err := d.refresh(p, d.at); err != nil {
+			t.Fatal(err)
+		}
+		for _, elapsed := range []time.Duration{7 * time.Hour, 24 * time.Hour} {
+			report := ReadPermitted(p, d.at.Add(elapsed))
+			a := replayAccount(report, d.source)
+			if elapsed == 24*time.Hour {
+				var got string
+				for _, s := range report.Sources {
+					if s.Source == d.source {
+						got = s.Reason
+					}
+				}
+				if got != "last reading older than 24 hours" {
+					t.Errorf("stale reason = %q, want the shared 24-hour ceiling", got)
+				}
+			}
+			if elapsed < 24*time.Hour && (a == nil || !a.Stale || len(a.Windows) != 2) || elapsed == 24*time.Hour && a != nil {
+				t.Errorf("wrong native retention after %s: %+v", elapsed, a)
+			}
+		}
+	})
+	t.Run("codex", func(t *testing.T) {
+		isolateHome(t)
+		cache := t.TempDir()
+		goodAccount(t, cache, acctNow)
+		_ = RefreshCodexAccount(context.Background(), cache, failingCodex(t), acctNow.Add(10*time.Minute))
+		for _, elapsed := range []time.Duration{7 * time.Hour, 24 * time.Hour} {
+			var r Report
+			applyAccount(&r, cache, acctNow.Add(elapsed))
+			if elapsed < 24*time.Hour && (len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 1 || r.Accounts[0].Windows[0].Kind != "weekly") || elapsed == 24*time.Hour && len(r.Accounts) != 0 {
+				t.Errorf("wrong Codex retention after %s: %d accounts", elapsed, len(r.Accounts))
+			}
+		}
+	})
+}
+
+func TestD721PartialRefreshDoesNotRenewLegacyWindow(t *testing.T) {
+	firstAt := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	refreshAt := firstAt.Add(23 * time.Hour)
+	before := displayReading{lastGoodAt: firstAt, windows: []Window{
+		{Kind: "weekly", UsedPercent: ptr(float64(10))},
+	}}
+	refresh := displayAttempt{ok: true, observedAt: refreshAt, windows: []Window{
+		{Kind: "five_hour", UsedPercent: ptr(float64(20)), ObservedAt: refreshAt},
+	}}
+	after := decideDisplay(before, refresh, refreshAt, displayBoundary{})
+	got := decideDisplay(after, displayAttempt{}, firstAt.Add(24*time.Hour), displayBoundary{})
+	if len(got.windows) != 1 || got.windows[0].Kind != "five_hour" {
+		t.Fatalf("a partial refresh renewed the legacy weekly window: %d windows", len(got.windows))
+	}
+}
+
+// A successful partial response may add and update facts without restarting
+// the clock on a fact it did not observe.
+func TestD726_RetentionKeepsFactsUntilTheirOwnDeadline(t *testing.T) {
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	requests := int64(4)
+	before := displayReading{lastGoodAt: start, windows: []Window{
+		{Kind: "spend", Limit: "Monthly spend", UsedUSD: ptr(0), ObservedAt: start},
+		{Kind: "monthly", Limit: "Unlimited", Requests: &RequestUsage{Unlimited: true}, ObservedAt: start},
+		{Kind: "weekly", Limit: "Requests", Requests: &RequestUsage{Used: &requests}, ObservedAt: start, ResetsAt: readerTime(start.Add(7 * time.Hour))},
+	}}
+	now := start.Add(6 * time.Hour)
+	atSix := decideDisplay(before, displayAttempt{ok: true, windows: []Window{
+		{Kind: "five_hour", UsedPercent: ptr(44), ObservedAt: now},
+	}, observedAt: now}, now, displayBoundary{})
+	if len(atSix.windows) != 4 {
+		t.Fatalf("six hours: got %d facts, want 4", len(atSix.windows))
+	}
+	for i := 0; i < 3; i++ {
+		if atSix.windows[i].Limit != before.windows[i].Limit || !atSix.windows[i].ObservedAt.Equal(start) {
+			t.Fatalf("partial refresh rebound fact %d: %+v", i, atSix.windows[i])
+		}
+	}
+
+	atReset := decideDisplay(atSix, displayAttempt{}, start.Add(7*time.Hour), displayBoundary{})
+	if len(atReset.windows) != 3 || atReset.windows[0].Limit != "Monthly spend" || atReset.windows[1].Limit != "Unlimited" {
+		t.Fatalf("wrong facts at the count's reset: %+v", atReset.windows)
+	}
+	atCeiling := decideDisplay(atReset, displayAttempt{}, start.Add(24*time.Hour), displayBoundary{})
+	if len(atCeiling.windows) != 1 || atCeiling.windows[0].Kind != "five_hour" {
+		t.Fatalf("the two unreset facts expire on their own 24-hour clock: %+v", atCeiling.windows)
+	}
+}

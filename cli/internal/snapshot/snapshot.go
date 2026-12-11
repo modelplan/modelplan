@@ -34,8 +34,8 @@ const (
 	SchemaVersion = 1
 	// A publication not checked for this long is stale, as in the plugins.
 	publicationStale = 48 * time.Hour
-	// Cached CodexBar and Codex account readings are used for this long.
-	cachedKeep = 6 * time.Hour
+	// Match the expiration ceiling of the quota readers.
+	cachedKeep = quota.QuotaWindowKeep
 )
 
 type Snapshot struct {
@@ -466,7 +466,7 @@ func validUntil(in Input, s Snapshot) *time.Time {
 		a := &in.Report.Accounts[i]
 		ts = append(ts, quota.Boundaries(a)...)
 		if !a.ObservedAt.IsZero() {
-			ts = append(ts, a.ObservedAt.Add(cachedKeep)) // a CodexBar or Codex account reading this old is no longer used
+			ts = append(ts, a.ObservedAt.Add(cachedKeep))
 		}
 	}
 	if s.Publication != nil && s.Publication.CheckedAt != nil {

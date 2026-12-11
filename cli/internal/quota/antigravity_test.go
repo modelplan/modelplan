@@ -55,18 +55,19 @@ func TestAntigravityLocalRPCAndCache(t *testing.T) {
 	})
 	ctx := WithAntigravityServer(context.Background(), desc)
 	cache := t.TempDir()
-	e := collectAntigravity(ctx, nil, cache, now)
+	readAt := time.Date(2026, 10, 31, 22, 0, 0, 0, time.UTC)
+	e := collectAntigravity(ctx, nil, cache, readAt)
 	if e.Status != "ok" || len(e.Windows) != 2 || *e.Windows[0].UsedPercent != 75 || *e.Windows[1].UsedPercent != 100 || e.Plan != "" || e.SubscriptionRef != "" {
 		t.Fatal(e)
 	}
-	collectAntigravity(ctx, nil, cache, now.Add(time.Minute))
+	collectAntigravity(ctx, nil, cache, readAt.Add(time.Minute))
 	if calls != 1 {
 		t.Fatal(calls)
 	}
 	fail = true
-	collectAntigravity(ctx, nil, cache, now.Add(10*time.Minute))
-	r := ReadAntigravityCache(ctx, cache, now.Add(11*time.Minute))
-	if calls != 2 || !r.Beta || r.Freshness != "stale" || !r.ObservedAt.Equal(now) || r.Reading == nil {
+	collectAntigravity(ctx, nil, cache, readAt.Add(10*time.Minute))
+	r := ReadAntigravityCache(ctx, cache, readAt.Add(11*time.Minute))
+	if calls != 2 || !r.Beta || r.Freshness != "stale" || !r.ObservedAt.Equal(readAt) || r.Reading == nil {
 		t.Fatal(r)
 	}
 	b, _ := os.ReadFile(antigravityStatePath(cache))

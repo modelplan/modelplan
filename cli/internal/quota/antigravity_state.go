@@ -190,11 +190,7 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
 		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels, sourceDetail: nativeSourceDetail("antigravity", *s.Good)}
-		for _, w := range s.Good.Windows {
-			if w.ResetsAt == nil || w.ResetsAt.After(now) {
-				a.Windows = append(a.Windows, w)
-			}
-		}
+		a.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
 			r.Freshness = "stale"
@@ -230,12 +226,7 @@ func antigravityCachedEntry(s antigravityState, now time.Time, generation string
 		e.ErrorCode = s.ErrorCode
 		e.Error = antigravityNext(availability)
 	}
-	e.Windows = nil
-	for _, w := range s.Good.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			e.Windows = append(e.Windows, w)
-		}
-	}
+	e.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 	return e
 }
 
@@ -284,6 +275,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
+	if s.LoginGeneration != access.LoginGeneration {
+		s.Good, s.GoodGeneration = nil, ""
+	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.LoginGeneration = access.LoginGeneration
@@ -308,6 +302,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	}
 	if e.Status == "ok" {
+		if s.Good != nil && s.GoodGeneration == access.LoginGeneration && typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) {
+			e = decideNativeWindows(*s.Good, e, now, displayBoundary{})
+		}
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
@@ -317,6 +314,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		s.NextAt = now.Add(10 * time.Minute).UTC()
 	} else {
 		s.ErrorCode = ReaderErrorCode(e.ErrorCode)
+		if s.ErrorCode == "not_signed_in" {
+			s.Good, s.GoodGeneration = nil, ""
+		}
 		s.Availability = "upstream_changed"
 		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet"} {
 			if e.Error == antigravityNext(state) {

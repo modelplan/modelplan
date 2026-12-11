@@ -428,6 +428,33 @@ func Read(p Paths, now time.Time) Report {
 	return r
 }
 
+// QuotaWindowKeep bounds cached quota, independently of the shorter period
+// during which a reading is fresh. A window can expire earlier at its own reset.
+const QuotaWindowKeep = 24 * time.Hour
+
+func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
+	if w.ObservedAt.IsZero() {
+		return fallback // Older captures may stamp only the account envelope.
+	}
+	return w.ObservedAt
+}
+
+func withinQuotaWindow(w Window, fallback, now time.Time) bool {
+	at := quotaWindowObservedAt(w, fallback)
+	return (at.IsZero() || now.Before(at.Add(QuotaWindowKeep))) &&
+		(w.ResetsAt == nil || w.ResetsAt.After(now))
+}
+
+func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
+	var visible []Window
+	for _, w := range windows {
+		if withinQuotaWindow(w, observedAt, now) {
+			visible = append(visible, w)
+		}
+	}
+	return visible
+}
+
 type displayReading struct {
 	windows    []Window
 	lastGoodAt time.Time
@@ -445,12 +472,13 @@ type displayAttempt struct {
 type displayBoundary struct {
 	accountChanged bool
 	consentRevoked bool
+	signedOut      bool
 }
 
 // decideDisplay reconciles windows for a single admitted subscription. Window
 // values and clocks travel together so a failed read cannot renew the old data.
 func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
-	if boundary.consentRevoked {
+	if boundary.consentRevoked || boundary.signedOut {
 		return displayReading{}
 	}
 	if boundary.accountChanged {
@@ -458,15 +486,17 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {
-		if displayWindowCurrent(window, now) {
+		if displayWindowCurrent(window, previous.lastGoodAt, now) {
+			window.ObservedAt = quotaWindowObservedAt(window, previous.lastGoodAt)
 			current.windows = append(current.windows, window)
 		}
 	}
 	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) {
 		for _, window := range attempt.windows {
-			if !displayWindowCurrent(window, now) {
+			if !displayWindowCurrent(window, attempt.observedAt, now) {
 				continue
 			}
+			window.ObservedAt = quotaWindowObservedAt(window, attempt.observedAt)
 			replaced := false
 			for i, old := range current.windows {
 				if old.Kind == window.Kind && old.Limit == window.Limit && old.WindowMinutes == window.WindowMinutes {
@@ -489,9 +519,16 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	return current
 }
 
-func displayWindowCurrent(window Window, now time.Time) bool {
-	return finite(window.UsedPercent, 0, 1000) != nil &&
-		(window.ResetsAt == nil || window.ResetsAt.After(now))
+func displayWindowCurrent(window Window, observedAt, now time.Time) bool {
+	return hasQuotaFact(window) && withinQuotaWindow(window, observedAt, now)
+}
+
+func hasQuotaFact(window Window) bool {
+	if finite(window.UsedPercent, 0, 1000) != nil || finite(window.UsedUSD, 0, 1e9) != nil {
+		return true
+	}
+	r := window.Requests
+	return r != nil && (r.Unlimited || r.Limit != nil || r.Used != nil || r.Remaining != nil)
 }
 
 // Evaluate fills the derived fields and the account's headroom.
@@ -528,7 +565,16 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() {
+			switch a.Via {
+			case "native", "codex-account", "codexbar":
+				out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
+			}
+		}
 		if w.UsedPercent == nil {
+			if hasQuotaFact(*w) && w.ResetsAt != nil {
+				out = append(out, *w.ResetsAt)
+			}
 			continue
 		}
 		// The reading's own freshness expires with or without a reset time: its recent rate (and a

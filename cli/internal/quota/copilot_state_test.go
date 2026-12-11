@@ -39,12 +39,13 @@ func TestCopilotAttemptGateAndLastGood(t *testing.T) {
 	bin, log := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
 	cache := t.TempDir()
+	readAt := time.Date(2026, 10, 31, 22, 0, 0, 0, time.UTC)
 	ctx := context.Background()
-	if e := collectCopilot(ctx, nil, cache, now); e.Status != "ok" {
+	if e := collectCopilot(ctx, nil, cache, readAt); e.Status != "ok" {
 		t.Fatal(e)
 	}
 	before, _ := os.ReadFile(log)
-	for _, at := range []time.Time{now.Add(time.Minute), now.Add(-time.Hour), now.Add(5 * time.Minute)} {
+	for _, at := range []time.Time{readAt.Add(time.Minute), readAt.Add(-time.Hour), readAt.Add(5 * time.Minute)} {
 		collectCopilot(ctx, nil, cache, at)
 	}
 	after, _ := os.ReadFile(log)
@@ -53,20 +54,20 @@ func TestCopilotAttemptGateAndLastGood(t *testing.T) {
 	}
 	// A failed read keeps the original capture time, also after restart.
 	t.Setenv("MODELPLAN_COPILOT", filepath.Join(t.TempDir(), "missing"))
-	e := collectCopilot(ctx, nil, cache, now.Add(10*time.Minute))
-	if e.Status != "error" || !e.ObservedAt.Equal(now) {
+	e := collectCopilot(ctx, nil, cache, readAt.Add(10*time.Minute))
+	if e.Status != "error" || !e.ObservedAt.Equal(readAt) {
 		t.Fatal(e)
 	}
-	r := ReadCopilotCache(ctx, cache, now.Add(11*time.Minute))
-	if !r.Beta || r.Availability != "not_detected" || r.Freshness != "stale" || r.Reading == nil || !r.ObservedAt.Equal(now) {
+	r := ReadCopilotCache(ctx, cache, readAt.Add(11*time.Minute))
+	if !r.Beta || r.Availability != "not_detected" || r.Freshness != "stale" || r.Reading == nil || !r.ObservedAt.Equal(readAt) {
 		t.Fatal(r)
 	}
 	state := loadCopilotState(cache)
-	if !state.NextAt.Equal(now.Add(20 * time.Minute)) {
+	if !state.NextAt.Equal(readAt.Add(20 * time.Minute)) {
 		t.Fatal(state)
 	}
 	// Retry doesn't reset the gate, and a wall clock rollback waits conservatively.
-	collectCopilot(ctx, nil, cache, now.Add(19*time.Minute))
+	collectCopilot(ctx, nil, cache, readAt.Add(19*time.Minute))
 	if s := loadCopilotState(cache); !s.AttemptAt.Equal(state.AttemptAt) {
 		t.Fatal(s)
 	}
@@ -249,7 +250,7 @@ func TestCopilotCaptureGenerationIsNotAttemptGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := loadCopilotState(p.Cache)
-	if current.LoginGeneration != genB || current.GoodGeneration != genA || current.Good == nil || !current.Good.ObservedAt.Equal(now) {
+	if current.LoginGeneration != genB || current.GoodGeneration != "" || current.Good != nil {
 		t.Fatal(current)
 	}
 	result = ReadCopilotCache(ctxB, p.Cache, now.Add(10*time.Minute))
@@ -263,9 +264,9 @@ func TestCopilotCaptureGenerationIsNotAttemptGeneration(t *testing.T) {
 	if len(snap.Providers) != 1 || len(snap.Providers[0].Windows) != 0 || snap.Providers[0].Status != "error" {
 		t.Fatal("A quota exposed in native B slot", snap)
 	}
-	// A remains a separately scoped historical reading; its age was not refreshed.
+	// Once B dispatched, A's reading has been erased.
 	result = ReadCopilotCache(ctxA, p.Cache, now.Add(10*time.Minute))
-	if result.Reading == nil || !result.ObservedAt.Equal(now) || result.Freshness != "stale" {
+	if result.Reading != nil || !result.ObservedAt.IsZero() || result.Freshness != "unknown" {
 		t.Fatal(result)
 	}
 }
