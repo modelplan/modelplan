@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+import XCTest
+@testable import ModelPlanAppIntegration
+
+/// The real Glance panel: placement, interruptible open and close, and every press that closes or converts it goes to
+/// the entry state machine (designer review of #1697: click-away, Esc and the tear-off drag included).
+@MainActor final class TEGlanceWindowTests: XCTestCase {
+    private var routed: [TEEntry] = []
+    private let markWindowNumber = 424_242
+    private let visibleArea = CGRect(x: 0, y: 0, width: 1512, height: 958)
+
+    private func glance(reduceMotion: Bool = false) -> TEGlanceWindow {
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { reduceMotion }
+        environment.anchor = { _, _ in CGRect(x: 1200, y: 958, width: 28, height: 24) }
+        let area = visibleArea
+        environment.visibleFrame = { _ in area }
+        let mark = markWindowNumber
+        environment.isMarkPress = { $0.windowNumber == mark }
+        environment.route = { [weak self] in self?.routed.append($0) }
+        return TEGlanceWindow(environment: environment)
+    }
+    private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(2)
+        while glance.phase != phase, Date() < deadline { wait(0.02) }
+        XCTAssertEqual(glance.phase, phase, file: file, line: line)
+    }
+    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint, window: Int) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window, context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+    }
+    private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags, window: Int) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                         windowNumber: window, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                         isARepeat: false, keyCode: code)!
+    }
+
+    func testD696GlanceOpensUnderTheMarkAndSettlesOpen() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        let panel = try XCTUnwrap(glance.panel)
+        XCTAssertEqual(panel.frame, CGRect(x: 1038, y: 556, width: 352, height: 396))
+        XCTAssertEqual(glance.phase, .opening)
+        waitFor(.open, glance)
+        XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.001)
+        glance.close()
+        waitFor(.hidden, glance)
+        XCTAssertFalse(panel.isVisible)
+    }
+    func testD696ACloseDuringTheOpenReversesFromWhereItIs() throws {
+        let glance = glance()
+        glance.slowFactor = 10
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        wait(0.6)
+        let mid = glance.currentProgress()
+        XCTAssertGreaterThan(mid, 0.05); XCTAssertLessThan(mid, 0.995)
+        glance.close()
+        XCTAssertEqual(glance.phase, .closing)
+        XCTAssertEqual(glance.currentProgress(), mid, accuracy: 0.15)
+        // And open again during that close: it turns around, it never jumps closed first.
+        wait(0.1)
+        let back = glance.currentProgress()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        XCTAssertEqual(glance.phase, .opening)
+        XCTAssertGreaterThan(glance.currentProgress(), back * 0.5)
+        glance.slowFactor = 1
+        waitFor(.open, glance)
+        glance.handOffToDeck()
+    }
+    func testD696ReduceMotionIsAFadeWithoutScale() throws {
+        let glance = glance(reduceMotion: true)
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        let layer = try XCTUnwrap(glance.panel?.contentView?.layer)
+        XCTAssertTrue(CATransform3DIsIdentity(layer.sublayerTransform))
+        waitFor(.open, glance)
+        glance.handOffToDeck()
+    }
+    func testD695ClickAwayClosesThroughTheStateMachineButAClickOnTheMarkDoesNot() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        glance.press(mouse(.leftMouseDown, CGPoint(x: 10, y: 10), window: markWindowNumber))
+        XCTAssertEqual(routed, [])
+        let inside = try XCTUnwrap(glance.panel)
+        glance.press(mouse(.leftMouseDown, CGPoint(x: 10, y: 10), window: inside.windowNumber))
+        XCTAssertEqual(routed, [])
+        glance.press(mouse(.rightMouseDown, CGPoint(x: 10, y: 10), window: 0))
+        XCTAssertEqual(routed, [.glanceDismiss])
+        // The panel itself never closes on its own: only the state machine's close does.
+        XCTAssertEqual(glance.phase, .open)
+        glance.handOffToDeck()
+    }
+    func testD695GlanceKeysGoThroughTheStateMachine() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        let number = try XCTUnwrap(glance.panel).windowNumber
+        XCTAssertTrue(glance.key(key(53, "\u{1b}", [], window: number)))
+        XCTAssertTrue(glance.key(key(36, "\r", .command, window: number)))
+        XCTAssertTrue(glance.key(key(13, "w", .command, window: number)))
+        XCTAssertFalse(glance.key(key(18, "1", [], window: number)), "keys 1-4 belong to the page")
+        XCTAssertEqual(routed, [.glanceEscape, .glanceToDeck, .glanceDismiss])
+        glance.handOffToDeck()
+    }
+    func testD695TearOffDragGoesThroughTheStateMachineAndAShortDragSpringsBack() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        let number = try XCTUnwrap(glance.panel).windowNumber
+        let top = CGPoint(x: 176, y: 380)
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: number)), "the press still reaches the page")
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 340), window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 340), window: number)))
+        XCTAssertEqual(routed, [], "40 pt is short of the tear-off")
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 290), window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 290), window: number)))
+        XCTAssertEqual(routed, [.glanceTearOff])
+        glance.handOffToDeck()
+    }
+    /// Sol G2: dragging past the tear-off distance and back returns the body to rest, with no tear-off.
+    func testD695ReversedTearOffDragReturnsToRest() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        let panel = try XCTUnwrap(glance.panel), layer = try XCTUnwrap(panel.contentView?.layer)
+        let top = CGPoint(x: 176, y: 380)
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: panel.windowNumber)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 330), window: panel.windowNumber)))
+        XCTAssertFalse(CATransform3DIsIdentity(layer.sublayerTransform), "50 pt down: the body follows")
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 370), window: panel.windowNumber)))
+        XCTAssertTrue(CATransform3DIsIdentity(layer.sublayerTransform), "back to 10 pt: the body is at rest again")
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 370), window: panel.windowNumber)))
+        XCTAssertTrue(CATransform3DIsIdentity(layer.sublayerTransform))
+        XCTAssertEqual(routed, [])
+        glance.handOffToDeck()
+    }
+    /// Sol G2: the release position, not the last drag sample, decides the tear-off.
+    func testD695ReleasePositionDecidesTheTearOff() throws {
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        let number = try XCTUnwrap(glance.panel).windowNumber
+        let top = CGPoint(x: 176, y: 380)
+        // Last sample past 72, released above it: no Deck.
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 290), window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 330), window: number)))
+        XCTAssertEqual(routed, [])
+        // Last sample short of 72, released past it: the Deck.
+        XCTAssertFalse(glance.dragEvent(mouse(.leftMouseDown, top, window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 340), window: number)))
+        XCTAssertTrue(glance.dragEvent(mouse(.leftMouseUp, CGPoint(x: 176, y: 300), window: number)))
+        XCTAssertEqual(routed, [.glanceTearOff])
+        glance.handOffToDeck()
+    }
+    /// ghglm-1704-3: with the app's own menu installed as the main menu (Settings open), ⌘W on the key Glance panel is
+    /// Glance's dismissal through the state machine; the menu's "Close Window" never closes the panel behind its back.
+    func testD695CommandWWithTheAppMenuInstalledRoutesGlanceDismiss() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("glance-cmdw-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
+        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
+        await app.prepare()
+        let close = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "w" })
+        XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)), "the app menu carries Close Window on ⌘W")
+        let savedMenu = NSApp.mainMenu
+        NSApp.mainMenu = app.applicationMenu
+        addTeardownBlock { @MainActor in NSApp.mainMenu = savedMenu }
+
+        let glance = glance()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        // An async test runs on the main queue: a nested run loop cannot drain Glance's main-queue finish, so yield.
+        let deadline = Date().addingTimeInterval(2)
+        while glance.phase != .open, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(glance.phase, .open)
+        let panel = try XCTUnwrap(glance.panel)
+        panel.makeKey()
+        let commandW = key(13, "w", .command, window: panel.windowNumber)
+        // AppKit asks the key window first: the panel takes ⌘W for the state machine.
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandW))
+        XCTAssertEqual(routed, [.glanceDismiss])
+        // When the panel is the key window the whole AppKit dispatch (key window, then the main menu) ends the same way.
+        if NSApp.keyWindow === panel {
+            NSApp.sendEvent(commandW)
+            XCTAssertEqual(routed, [.glanceDismiss, .glanceDismiss])
+        }
+        XCTAssertEqual(glance.phase, .open, "only the state machine's close closes Glance")
+        XCTAssertTrue(panel.isVisible)
+        glance.handOffToDeck()
+    }
+    func testD695EndToEndMarkClickTwiceOpensAndClosesTheRealPanel() throws {
+        let glance = glance()
+        let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
+        entry.performers.showGlance = { origin, offers, display in glance.show(origin: origin, offersDeck: offers, display: display) }
+        entry.performers.closeGlance = { glance.close() }
+        glance.environment.route = { _ = entry.handle($0) }
+        entry.handle(.markClick)
+        XCTAssertEqual(glance.phase, .opening)
+        entry.handle(.markClick)
+        XCTAssertEqual(glance.phase, .closing)
+        entry.handle(.markClick)
+        XCTAssertEqual(glance.phase, .opening)
+        waitFor(.open, glance)
+        glance.press(mouse(.leftMouseDown, CGPoint(x: 10, y: 10), window: 0))
+        XCTAssertEqual(glance.phase, .closing)
+        XCTAssertFalse(entry.glance.isOpen)
+        waitFor(.hidden, glance)
+    }
+
+    // MARK: D703 review frames
+
+    /// Stills at 0 / 60 / 120 / 180 ms of the open and 0 / 60 / 120 / 160 ms of the close, silver and black, plus
+    /// 60 fps GIF recordings at 1x and 3x and the Reduce Motion fade. Drawn from the same motion functions and body
+    /// plate the window uses, on a 432 × 456 canvas: the menu bar strip on top, the origin under the mark marked.
+    func testD703WritesTheGlanceReviewFrames() throws {
+        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory
+        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/te-glance", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var written = 0
+        for finish in [TEGlanceFinish.silver, .black] {
+            for (opening, stills) in [(true, [0, 60, 120, 180]), (false, [0, 60, 120, 160])] {
+                let move = opening ? "open" : "close"
+                for ms in stills {
+                    try png(frame(finish: finish, opening: opening, ms: Double(ms), reduce: false, slow: 1),
+                            out.appendingPathComponent("\(finish.rawValue)-\(move)-\(ms)ms.png")); written += 1
+                }
+                for (slow, label) in [(1.0, "1x"), (3.0, "3x")] {
+                    try gif(finish: finish, opening: opening, reduce: false, slow: slow,
+                            to: out.appendingPathComponent("\(finish.rawValue)-\(move)-\(label).gif")); written += 1
+                }
+                try gif(finish: finish, opening: opening, reduce: true, slow: 1,
+                        to: out.appendingPathComponent("\(finish.rawValue)-\(move)-reduce-motion.gif")); written += 1
+            }
+        }
+        XCTAssertEqual(written, 2 * 2 * (4 + 3))
+    }
+
+    private static let canvas = CGSize(width: 432, height: 456)
+    private static let menuBar: CGFloat = 24
+    private func frame(finish: TEGlanceFinish, opening: Bool, ms: Double, reduce: Bool, slow: Double) throws -> CGImage {
+        let size = Self.canvas
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // Desktop and menu bar (neutral greys), the mark's position as a small dark square.
+        context.setFillColor(CGColor(gray: finish == .silver ? 0.62 : 0.18, alpha: 1)); context.fill(CGRect(origin: .zero, size: size))
+        context.setFillColor(CGColor(gray: finish == .silver ? 0.93 : 0.12, alpha: 1))
+        context.fill(CGRect(x: 0, y: size.height - Self.menuBar, width: size.width, height: Self.menuBar))
+        let visible = CGRect(x: 0, y: 0, width: size.width, height: size.height - Self.menuBar)
+        let mark = CGRect(x: 280, y: size.height - Self.menuBar + 4, width: 16, height: 16)
+        context.setFillColor(CGColor(gray: finish == .silver ? 0.1 : 0.9, alpha: 1)); context.fill(mark)
+        let place = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: mark, visible: visible.insetBy(dx: -8, dy: 0)))
+        let p = TEGlanceMotion.progress(opening: opening, from: opening ? 0 : 1, at: ms / 1000, reduceMotion: reduce, slow: slow)
+        let state = TEGlanceMotion.frame(progress: p, reduceMotion: reduce)
+        context.saveGState()
+        context.setAlpha(state.opacity)
+        context.translateBy(x: place.frame.minX + place.grow.x, y: place.frame.minY + place.grow.y)
+        context.scaleBy(x: state.scale, y: state.scale)
+        context.translateBy(x: -place.grow.x, y: -place.grow.y)
+        TEGlancePlate.draw(in: context, size: place.frame.size, finish: finish)
+        context.restoreGState()
+        return try XCTUnwrap(context.makeImage())
+    }
+    private func png(_ image: CGImage, _ url: URL) throws {
+        let target = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(target, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(target))
+    }
+    /// A 60 fps recording with 300 ms held at each end.
+    private func gif(finish: TEGlanceFinish, opening: Bool, reduce: Bool, slow: Double, to url: URL) throws {
+        let length = TEGlanceMotion.duration(opening: opening, from: opening ? 0 : 1, reduceMotion: reduce, slow: slow)
+        let steps = Int((length * 60).rounded(.up))
+        let times = [-0.3] + (0...steps).map { Double($0) / 60 } + [length + 0.3]
+        let target = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, times.count, nil))
+        CGImageDestinationSetProperties(target, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for (index, t) in times.enumerated() {
+            let hold = index == 0 || index == times.count - 1
+            let image = try frame(finish: finish, opening: opening, ms: max(0, min(t, length)) * 1000, reduce: reduce, slow: slow)
+            CGImageDestinationAddImage(target, image, [kCGImagePropertyGIFDictionary:
+                [kCGImagePropertyGIFUnclampedDelayTime: hold ? 0.3 : 1.0 / 60]] as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(target))
+    }
+
+    /// The real panel's body at 1x in both finishes (the plate the window draws; the page's Glance form comes later).
+    func testD703WritesTheRealPanelAtOneX() throws {
+        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory
+        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/te-glance", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for finish in [TEGlanceFinish.silver, .black] {
+            var environment = TEGlanceWindow.Environment()
+            environment.finish = { finish }
+            let area = visibleArea
+            environment.visibleFrame = { _ in area }
+            let glance = TEGlanceWindow(environment: environment)
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            waitFor(.open, glance)
+            let view = try XCTUnwrap(glance.panel?.contentView)
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width), pixelsHigh: Int(view.bounds.height),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            rep.size = view.bounds.size
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try data.write(to: out.appendingPathComponent("\(finish.rawValue)-panel-1x.png"))
+            glance.handOffToDeck()
+        }
+    }
+}
