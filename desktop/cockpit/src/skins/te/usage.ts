@@ -170,7 +170,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const [digits, suffix] = value ? number(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}">
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
-      ${share === null ? '' : shareBar(share) + `<small>${words.share}${Math.round(share)}%</small>`}</span>${rangeText}` :
+      ${share === null ? '' : shareBar(share)}</span>
+      <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${Math.round(share)}%</small>`}</span>` :
       `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
     const effort = modelID && efforts.get(modelID);
     const detail = selected ? effort && effort.current ?
