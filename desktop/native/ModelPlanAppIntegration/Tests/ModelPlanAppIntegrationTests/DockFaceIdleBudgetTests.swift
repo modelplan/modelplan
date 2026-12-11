@@ -179,8 +179,8 @@ import ModelPlanWire
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
             view.draw(view.bounds)
             let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
-            // Sample the main readout, clear of the vendor mark, bar and M/L caption.
-            return (Int(tile.minY) + 18..<Int(tile.minY) + 31).map { y in
+            // The larger numeral sits lower. End the crop above the quota bar at each tile size.
+            return (Int(tile.minY) + 18..<Int(tile.maxY) - 17).map { y in
                 (Int(tile.minX) + 3..<Int(tile.maxX) - 3).map { x in
                     bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
                 }
