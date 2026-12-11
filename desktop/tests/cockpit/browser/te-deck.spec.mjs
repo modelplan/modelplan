@@ -352,6 +352,47 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   await expect(page.locator('[data-role=te-dot]')).toHaveAccessibleName(/Preview/);
 });
 
+test('D712: the low and medium recommendations clear the labels and lamps', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const publication = data.details.publication.models[0];
+  const label = page.locator('[data-role=te-detent].recommended');
+  const lamp = page.locator('[data-role=te-detent].recommended + circle');
+  const star = page.locator('[data-role=te-detent].recommended + circle + .te-recommended-star');
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    for (const [effort, code] of [['low', 'L'], ['medium', 'M']]) {
+      publication.recommended = effort;
+      for (const tier of publication.efforts) tier.star = tier.effort === effort;
+      expect(await receive('display', { data })).toBe(true);
+      await expect(label).toHaveText(code);
+      await expect(star).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const [starRight, labelLeft, lampLeft] = await Promise.all([
+        star.evaluate(node => { const box = node.getBBox(); return box.x + box.width; }),
+        label.evaluate(node => node.getBBox().x),
+        lamp.evaluate(node => node.getBBox().x),
+      ]);
+      expect(starRight).toBeLessThan(labelLeft);
+      expect(starRight).toBeLessThan(lampLeft);
+    }
+  }
+});
+
+test('D712: the comparison denominator names the current tier code and zero has a neutral sign', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN' } });
+  const data = readings();
+  const [low, medium] = data.details.publication.models[0].efforts;
+  medium.label = 'Med';
+  low.ability = medium.ability;
+  low.time = 5;
+  medium.time = 10;
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('[data-role=te-dial]').press('ArrowLeft');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '0.50×', '2.00×']);
+  await expect(page.getByText(/相对当前档 M · 同一基准任务/)).toBeVisible();
+});
+
 test('TE-08: first-run All links to individual disclosures and never grants in bulk', async ({ page }) => {
   const { receive } = await open(page);
   expect(await receive('detected', { tools: [
