@@ -2,7 +2,11 @@
 name: Rocket widget report
 on:
   pull_request:
-    paths: ['desktop/native/**', 'desktop/tests/cockpit/rocket-frozen.json', '.github/workflows/rocket-widget-report.yml']
+    paths:
+      - 'desktop/native/**'
+      - 'desktop/tests/cockpit/rocket-frozen.json'
+      - '.github/workflows/rocket-widget-report.yml'
+      - '!**/*.md'
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
