@@ -167,7 +167,7 @@ public struct DockContentRow: Sendable {
         }
     }
     /// card.js: one reserve line, reset cards and credits on the left and the earliest expiry on the right.
-    func cardAdditionalRows(at now: Date, english: Bool) -> [DockCardRow] {
+    func cardAdditionalRows(at now: Date, english: Bool, usesTETime: Bool = false) -> [DockCardRow] {
         let count = additionalRows.first { $0.id == "reset-count" }, credits = additionalRows.first { $0.id == "credits" }
         guard count != nil || credits != nil else { return additionalRows }
         var expiryText = ""
@@ -175,6 +175,9 @@ public struct DockContentRow: Sendable {
             let seconds = expiry.timeIntervalSince(now)
             if seconds.isFinite, seconds < Double(Int.max) {
                 if seconds <= 0 { expiryText = english ? "expired" : "已到期" }
+                else if usesTETime && !english {
+                    expiryText = TEWidgetTime.after(until: expiry, now: now, chinese: true).map { $0 + "到期" } ?? ""
+                }
                 else {
                     let duration = Self.expiryDuration(Int(ceil(seconds / 60)))
                     expiryText = english ? "exp in " + duration : duration + " 后到期"

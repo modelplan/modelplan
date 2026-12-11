@@ -115,35 +115,57 @@ import CryptoKit
     }
 }
 @MainActor private final class TECardBand: NSView {
-    let cells: [Character], ink: NSColor, track: NSColor
-    init(cells: [Character], ink: NSColor, track: NSColor) {
-        self.cells = cells; self.ink = ink; self.track = track
+    let availability: DockCardAvailability
+    let ink: NSColor, track: NSColor, accent: NSColor
+    override var isFlipped: Bool { true }
+    init(_ availability: DockCardAvailability, ink: NSColor, track: NSColor, accent: NSColor) {
+        self.availability = availability
+        self.ink = ink; self.track = track; self.accent = accent
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.levelIndicator)
-        setAccessibilityValue(NSNumber(value: cells.filter { $0 == "■" }.count))
+        setAccessibilityValue(NSNumber(value: availability.usableThrough * 100))
         setAccessibilityMinValue(0)
-        setAccessibilityMaxValue(NSNumber(value: cells.count))
+        setAccessibilityMaxValue(100)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
-        guard !cells.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
-        let step = bounds.width / CGFloat(cells.count)
-        for (i, cell) in cells.enumerated() {
-            let rect = CGRect(x: CGFloat(i) * step, y: 0, width: step - 1, height: bounds.height)
-            (cell == "■" ? ink : track).setFill()
-            rect.fill()
-            if cell == "▧" {
-                context.saveGState()
-                context.clip(to: rect)
-                context.setStrokeColor(ink.withAlphaComponent(0.7).cgColor)
-                context.setLineWidth(0.5)
-                context.move(to: CGPoint(x: rect.minX, y: 0))
-                context.addLine(to: CGPoint(x: rect.maxX, y: rect.height))
-                context.strokePath()
-                context.restoreGState()
-            }
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let bar = bounds.insetBy(dx: 0.6, dy: 2)
+        func x(_ position: Double) -> CGFloat { bar.minX + bar.width * CGFloat(position) }
+        let available = x(availability.usableThrough)
+        let end = x(availability.restoresAt ?? 1)
+        track.setFill()
+        bar.fill()
+        ink.setFill()
+        CGRect(x: bar.minX, y: bar.minY, width: available - bar.minX, height: bar.height).fill()
+        if end - available >= 1 {
+            context.saveGState()
+            context.setStrokeColor(ink.withAlphaComponent(0.6).cgColor)
+            context.setLineWidth(0.75)
+            context.setLineDash(phase: 0, lengths: [1.5, 1.5])
+            context.stroke(CGRect(x: available, y: bar.minY + 0.5, width: end - available, height: bar.height - 1))
+            context.restoreGState()
         }
+        for peak in availability.peaks {
+            let left = x(peak.lowerBound), right = x(peak.upperBound)
+            context.saveGState()
+            context.clip(to: CGRect(x: left, y: bar.minY, width: right - left, height: bar.height))
+            context.setStrokeColor(NSColor(white: 0.42, alpha: 1).cgColor)
+            context.setLineWidth(0.75)
+            for line in stride(from: left - bar.height, through: right, by: 3) {
+                context.move(to: CGPoint(x: line, y: bar.maxY))
+                context.addLine(to: CGPoint(x: line + bar.height, y: bar.minY))
+            }
+            context.strokePath()
+            context.restoreGState()
+        }
+        if availability.restoresAt != nil {
+            ink.setFill()
+            CGRect(x: end - 0.5, y: bar.maxY + 0.5, width: 1, height: 1.5).fill()
+        }
+        accent.setFill()
+        CGRect(x: 0, y: 0, width: 1.2, height: bounds.height).fill()
     }
 }
 /// D371 B4e (owner 11-21, compact variant 1 of 04-card-footer-compact-1138): the card's one cockpit entry. Below a 6 pt gap
@@ -605,6 +627,7 @@ import CryptoKit
         clear()
         content = value
         let left: CGFloat = 26, right = style.width - left
+        let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
         func field(_ id: String, _ text: String, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat = 11,
                    weight: NSFont.Weight = .medium, colour: NSColor, align: NSTextAlignment = .left,
                    parent: NSView? = nil) -> NSTextField {
@@ -682,6 +705,14 @@ import CryptoKit
             bar.frame = CGRect(x: 66, y: 6, width: 40, height: 4)
             bar.setAccessibilityElement(false)
             group.addSubview(bar)
+            if let time = row.timeLeftFraction {
+                let marker = NSView(frame: CGRect(x: bar.frame.minX + (bar.frame.width * CGFloat(time)).rounded() - 0.75,
+                                                  y: 4, width: 1.5, height: 8))
+                marker.wantsLayer = true
+                marker.layer?.backgroundColor = style.ink.cgColor
+                marker.setAccessibilityIdentifier("dock.card.reset." + row.id)
+                group.addSubview(marker)
+            }
             // The full paid-overage line is already visible directly under the conclusion.
             let detail = basis == row.detail && row.value == "0%"
                 ? String(row.detail.components(separatedBy: " · ").last ?? row.detail) : row.detail
@@ -715,9 +746,17 @@ import CryptoKit
             let valueY = row.kind == .reserve ? 0 : title.frame.maxY + 1
             let body = field(rowID + ".value", row.value, x: valueX, y: valueY, width: width - valueX,
                              colour: style.ink, parent: group)
+            let inlineExpiry = row.kind == .reserve && !row.detail.isEmpty &&
+                body.intrinsicContentSize.width + ceil((row.detail as NSString).size(withAttributes: [.font: font(11, .medium)]).width) + 12 <= body.frame.width
+            if inlineExpiry {
+                body.frame.size.width = ceil(body.intrinsicContentSize.width) + 2
+                let expiryX = body.frame.maxX + 8
+                _ = field(rowID + ".detail", row.detail, x: expiryX, y: valueY, width: width - expiryX,
+                          colour: style.muted, align: .right, parent: group)
+            }
             wrap(body)
             var height = max(title.frame.maxY, body.frame.maxY)
-            for (id, text) in [("detail", row.detail), ("pill", state)] where !text.isEmpty {
+            for (id, text) in [("detail", inlineExpiry ? "" : row.detail), ("pill", state)] where !text.isEmpty {
                 let note = field(rowID + "." + id, text, x: valueX, y: height + 1, width: width - valueX,
                                  colour: style.muted, parent: group)
                 wrap(note)
@@ -769,10 +808,10 @@ import CryptoKit
         if availability != nil || primaryModel != nil {
             line(y + 3)
             y += 9
-            if let availability {
+            if let availability, let timeline = availability.availability {
                 _ = field(availability.id, availability.label, x: left, y: y, width: 34, colour: style.muted)
-                let band = TECardBand(cells: Array(availability.value), ink: style.ink, track: style.track)
-                band.frame = CGRect(x: left + 34, y: y + 6, width: 70, height: 5)
+                let band = TECardBand(timeline, ink: style.ink, track: style.track, accent: accent)
+                band.frame = CGRect(x: left + 34, y: y + 4, width: 70, height: 9)
                 band.setAccessibilityLabel(availability.label)
                 addSubview(band)
             }
@@ -782,7 +821,7 @@ import CryptoKit
                 let star = (primaryModel.value as NSString).range(of: "★")
                 if star.location != NSNotFound {
                     let text = NSMutableAttributedString(attributedString: model.attributedStringValue)
-                    text.addAttribute(.foregroundColor, value: NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1), range: star)
+                    text.addAttribute(.foregroundColor, value: accent, range: star)
                     model.attributedStringValue = text
                 }
                 model.setAccessibilityLabel(primaryModel.label + " · " + primaryModel.value)

@@ -2866,15 +2866,23 @@ struct DockHelpInteraction: Equatable {
                 details[window.id] = TEWidgetTime.after(until: deadline, now: at, chinese: !english)
             }
         }
-        var footer = loading || failed ? [] : row.cardAdditionalRows(at: now, english: english).filter {
+        var footer = loading || failed ? [] : row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
             $0.kind == .reserve || ($0.kind == .notice && $0.id.hasPrefix("reset-event:"))
         }
         if !stale, !loading, !failed, let reset, reset > at, let remaining = reading.remainingPercent {
-            func extent(_ until: Date) -> Int { Int(ceil(min(1, until.timeIntervalSince(at) / (7 * 86_400)) * 12)) }
-            let end = extent(reset)
-            let available = overage ? end : remaining > 0 ? extent(runOut ?? reset) : 0
-            let band = (0..<12).map { $0 < available ? "■" : $0 < end ? "▧" : "·" }.joined()
-            footer.append(.init(id: "te.availability", kind: .statistic, label: english ? "7 days" : "7 天", value: band))
+            let horizon: TimeInterval = 7 * 86_400
+            func position(_ date: Date) -> Double { max(0, min(1, date.timeIntervalSince(at) / horizon)) }
+            let end = position(reset)
+            let available = overage ? end : remaining > 0 ? position(runOut ?? reset) : 0
+            let peaks = row.peaks.compactMap { peak -> Range<Double>? in
+                guard !peak.tentative, let until = peak.to else { return nil }
+                let start = position(peak.from), end = position(until)
+                return start < end ? start..<end : nil
+            }
+            var band = DockCardRow(id: "te.availability", kind: .statistic, label: english ? "7 days" : "7 天", value: "")
+            band.availability = .init(usableThrough: available,
+                restoresAt: reset.timeIntervalSince(at) <= horizon ? end : nil, peaks: peaks)
+            footer.append(band)
         }
         if !loading, !failed, let model = tePrimaryModel?(shown.id, now) {
             footer.append(.init(id: "te.primaryModel", kind: .statistic, label: english ? "Main model" : "主力型号", value: model))
@@ -2894,7 +2902,8 @@ struct DockHelpInteraction: Equatable {
             enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
             dismissLabel: EngineRowsText.contextClose.value(preferences.language),
             actionLabel: !failed && action == readAgain ? "" : action,
-            redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed, at: at)
+            redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
+            teTimeMarkers: true, at: at)
         return loading ? Self.withCardWindowPlaceholders(content) : content
     }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading

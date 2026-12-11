@@ -86,8 +86,15 @@ import ModelPlanWire
         let (app, view) = try await launch([.tight, .keptOld])
         let host = app.composition.dock
         let live = view.presentedReadingsForChecks
+        let tightID = WP15Rows.Member.tight.ref
+        let sessionID = "quota:" + WP15Rows.session
+        func sessionValue() throws -> String? {
+            try host.cardContent(for: tightID, at: base)?.rows.first(where: { $0.id == sessionID })?.value
+        }
+        XCTAssertEqual(try sessionValue(), "9%")
         host.setTETapePreview(base.addingTimeInterval(3600))
-        XCTAssertEqual(view.presentedReadingsForChecks[WP15Rows.Member.tight.ref]?.remainingPercent, 0)
+        XCTAssertEqual(view.presentedReadingsForChecks[tightID]?.remainingPercent, 0)
+        XCTAssertEqual(try sessionValue(), "0%")
         let preview = base.addingTimeInterval(6 * 3600)
         host.setTETapePreview(preview)
         XCTAssertEqual(view.teTapeTimeForChecks, preview)
@@ -97,6 +104,7 @@ import ModelPlanWire
         host.setTETapePreview(nil)
         XCTAssertNil(view.teTapeTimeForChecks)
         XCTAssertEqual(view.presentedReadingsForChecks, live)
+        XCTAssertEqual(try sessionValue(), "9%")
     }
 
     func testD678HoverUsesTheTECardGridAndLocalTime() async throws {
@@ -116,6 +124,12 @@ import ModelPlanWire
         XCTAssertFalse(quotas.isEmpty)
         XCTAssertTrue(quotas.contains { $0.detail.contains("时") })
         XCTAssertFalse(quotas.contains { $0.detail.contains("h00") })
+        let windowViews = host.card.subviews.flatMap(\.subviews)
+        let resetMarker = try XCTUnwrap(windowViews.first {
+            $0.accessibilityIdentifier() == "dock.card.reset.quota:" + WP15Rows.session
+        })
+        XCTAssertEqual(resetMarker.frame.width, 1.5)
+        XCTAssertEqual(resetMarker.frame.height, 8)
         XCTAssertFalse(content.rows.contains { $0.value.contains("接下来") || $0.label.contains("接下来") })
     }
 
