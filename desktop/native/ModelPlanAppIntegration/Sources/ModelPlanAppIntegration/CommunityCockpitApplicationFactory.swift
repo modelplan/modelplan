@@ -130,9 +130,6 @@ import ModelPlanResources
         owner.ignitionFrame = { [weak application] in application?.composition.dock.ignitionScreenFrame }
         owner.widgetFrame = { [weak application] in application?.composition.dock.widgetScreenFrame }
         if application.cockpitEntryEnabled {
-            if configuration.executableURL.standardizedFileURL == bundleURL.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL {
-                owner.onTESkinAvailability = { [weak application] in application?.setTESkinAvailable($0) }
-            }
             owner.prepare()
             // CKP-SHELL-20: a synthetic page from a test factory is made only by a click.
             #if MODELPLAN_TEST_ONLY_SPI
@@ -283,13 +280,17 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// D204 (G3-94): the widget ignition's frame on screen; its press is not an outside click.
     var ignitionFrame: (() -> CGRect?)?
     var widgetFrame: (() -> CGRect?)?
-    var onTESkinAvailability: ((Bool) -> Void)?
-    var verifiedBundle: VerifiedCockpitBundle? {
-        didSet { onTESkinAvailability?(verifiedBundle?.edition == "official") }
-    }
+    var verifiedBundle: VerifiedCockpitBundle?
     let shell = CockpitShellSession()
-    var appearance=CockpitAppearance(theme:.night,locale:.en,profile:.full)
-    init(bundle: URL,settingsStore: SettingsStore) { self.bundle=bundle;self.settingsStore=settingsStore }
+    var appearance: CockpitAppearance
+    private let deckSkin: CockpitAppearance.Skin
+    init(bundle: URL, settingsStore: SettingsStore) {
+        self.bundle = bundle; self.settingsStore = settingsStore
+        let ownerTest = Bundle(url: bundle)?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
+        let skin: CockpitAppearance.Skin = ownerTest ? .teSystem : .graphite
+        deckSkin = skin
+        appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin)
+    }
     /// G3-42: hashing the helper and every bundle file took the main thread on each click. The app's identity and
     /// bundle are checked once per launch, away from the click; every served file is still checked again as it loads.
     /// WP-17 (CKP-SHELL-54): a click or the prewarm before this finishes waits for it (`awaitPreparedBundle`) instead of
@@ -366,14 +367,14 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         }
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:CockpitAppearance.Skin(rawValue:snapshot.preferences.skin.rawValue) ?? .graphite)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:CockpitAppearance.Skin(rawValue:e.skin.rawValue) ?? .graphite)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
