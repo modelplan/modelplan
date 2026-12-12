@@ -293,6 +293,37 @@ actor WP15Engine: EngineClient {
         }
     }
 
+    func testTECardUsesTheEarliestOrdinaryHardLimitUnderEitherPin() async throws {
+        let member = WP15Rows.Member.tight
+        for resetKnown in [true, false] {
+            let snapshot = try WP15Rows.snapshot([member], base: base, weeklyRemaining: 8,
+                                                 weeklyResetKnown: resetKnown, weeklyForecastMinutes: 20)
+            let (app, _) = try await launch([member], snapshot: snapshot)
+            let editor = app.settingsHost.application.editor
+            let view = app.composition.dock.dockView
+            for (pin, windowID, minutes) in [
+                (SettingsB20Edit.percentagePin(member.ref, .fiveHour), WP15Rows.session, 40.0),
+                (SettingsB20Edit.percentagePin(member.ref, .week), WP15Rows.weekly, 20.0),
+            ] {
+                _ = try await editor.commit(pin)
+                let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
+                XCTAssertFalse(tile.atOverageLimit)
+                XCTAssertEqual(tile.selectedWindowID, windowID)
+                XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(minutes * 60))
+
+                let content = try card(app, member)
+                XCTAssertEqual(content.rows.first?.value, "Est. out in 20m")
+                let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
+                XCTAssertEqual(try XCTUnwrap(band.usableThrough), 20.0 / (7 * 24 * 60), accuracy: 0.0001)
+                if resetKnown {
+                    XCTAssertEqual(try XCTUnwrap(band.restoresAt), 58.0 / (7 * 24), accuracy: 0.0001)
+                } else {
+                    XCTAssertNil(band.restoresAt)
+                }
+            }
+        }
+    }
+
     /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a kept reading stays on the ring without status colour and dims after an hour; "--" after its reset.
     func testRingKeepsAStaleReadingNormalForAnHourThenDimAndDashesAfterItsReset() async throws {
         let (app, _) = try await launch([.tight, .keptRecent, .keptOld, .keptReset])

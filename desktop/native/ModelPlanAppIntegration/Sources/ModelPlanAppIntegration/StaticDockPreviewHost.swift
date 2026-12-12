@@ -2816,9 +2816,8 @@ struct DockHelpInteraction: Equatable {
         let blocked = !blocking.isEmpty
         let usedUp = blocked || (reading.remainingPercent == 0 && !reading.atOverageLimit)
         let liveReading = !stale && !loading && !failed
-        let paid = liveReading && !usedUp && paidWindow != nil && reading.remainingPercent != nil
-        let hardForecast = paid ? DockInstrumentProjection.earliestGeneralHardLimitForecast(in: shown, now: at) : nil
-        let overage = paid && hardForecast == nil
+        let hardForecast = liveReading && !usedUp ? DockInstrumentProjection.earliestGeneralHardLimitForecast(in: shown, now: at) : nil
+        let overage = liveReading && !usedUp && hardForecast == nil && paidWindow != nil && reading.remainingPercent != nil
         let reset: Date?
         if blocked {
             let deadlines = blocking.compactMap(\.resetsAt)
@@ -2828,7 +2827,6 @@ struct DockHelpInteraction: Equatable {
         } else {
             reset = overage ? paidWindow?.resetsAt : reading.selectedResetAt
         }
-        let runOut = hardForecast?.runOutAt ?? reading.widgetRunOutAt
         let conclusion: String
         let reason: String
         if loading {
@@ -2846,7 +2844,7 @@ struct DockHelpInteraction: Equatable {
         } else if usedUp {
             conclusion = english ? "Used up" : "额度用完"
             reason = TEWidgetTime.after(until: reset, now: at, chinese: !english) ?? ""
-        } else if let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
+        } else if let estimate = TEWidgetTime.earlyRunOut(until: hardForecast?.runOutAt, now: at, chinese: !english) {
             conclusion = estimate
             reason = english ? "Estimate at the recent pace" : "按近期速度估算"
         } else if reading.remainingPercent != nil {
@@ -2878,7 +2876,7 @@ struct DockHelpInteraction: Equatable {
             ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
         let futureReset: Date? = reset.flatMap { $0 > at ? $0 : nil }
-        if liveReading, futureReset != nil || hardForecast != nil, blocked || reading.remainingPercent != nil {
+        if liveReading, futureReset != nil || hardForecast != nil {
             let horizon: TimeInterval = 7 * 86_400
             func position(_ date: Date) -> Double { max(0, min(1, date.timeIntervalSince(at) / horizon)) }
             let available: Double?
@@ -2887,7 +2885,7 @@ struct DockHelpInteraction: Equatable {
             } else if usedUp {
                 available = 0
             } else {
-                available = runOut.map(position)
+                available = hardForecast.map { position($0.runOutAt) }
             }
             let peaks = row.peaks.compactMap { peak -> Range<Double>? in
                 guard !peak.tentative, let until = peak.to else { return nil }
