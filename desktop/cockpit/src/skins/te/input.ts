@@ -162,7 +162,7 @@ export function wireInput(c: TE) {
       return;
     }
     const key = event.key.toLowerCase();
-    if (key === 'enter' && event.repeat) { event.preventDefault(); return; }
+    if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
     const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
       { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
