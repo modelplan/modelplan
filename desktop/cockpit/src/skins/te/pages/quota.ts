@@ -4,7 +4,7 @@ import { teCommonWords } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
-import { consentPanel } from '../overlays/consent.js';
+import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
@@ -25,7 +25,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
-  const description = !reset ? '' : window.full && remaining <= 0 ? teOverageReset(c.appearance.locale, reset) :
+  const overage = window.full && remaining <= 0;
+  const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset) :
     teResetText(c.appearance.locale, reset, remaining === 0);
   const label = showLabel ? c.local(window.wire.label) : '';
   const unit = /^\d+$/.test(number) ? '%' : '';
@@ -40,7 +41,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       <span class="te-reading-clip">${readingButton}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${label || description ? `<small>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+      ${label || description ? `<small${overage ? ' class="te-overage-reset"' : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
 }
 
 export function windowRow(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string {
@@ -169,7 +170,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
       if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
-          data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}</button>` :
+          data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
+          ${consentLocationsHTML(c, row.row.id)}</button>` :
         fields.map((window, index) => value(c, window, row, now, index === 2, window === tightest)).join('')}</div>`;
   }).join('');
 }

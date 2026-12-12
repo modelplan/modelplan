@@ -32,11 +32,12 @@ func fakeCodex(t *testing.T, result string) (bin, log string) {
 	bin, log = filepath.Join(dir, "codex"), filepath.Join(dir, "calls")
 	script := `#!/bin/sh
 [ "$1" = app-server ] || exit 2
+email=${MODELPLAN_TEST_CODEX_EMAIL:-Someone@Example.com}
 while IFS= read -r line; do
   m=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p'); echo "$m" >> "` + log + `"
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{"userAgent":"x"}}' ;;
-    *'"method":"account/read"'*) echo '{"id":3,"result":{"account":{"type":"chatgpt","email":"Someone@Example.com","planType":"pro"},"requiresOpenaiAuth":true}}' ;;
+    *'"method":"account/read"'*) printf '{"id":3,"result":{"account":{"type":"chatgpt","email":"%s","planType":"pro"},"requiresOpenaiAuth":true}}\n' "$email" ;;
     *'"method":"model/list"'*)
       case "$line" in
         *'"cursor"'*) echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/{"id":\1,"result":{"data":[{"id":"p3","model":"native-c","hidden":false}],"nextCursor":null}}/p' ;;

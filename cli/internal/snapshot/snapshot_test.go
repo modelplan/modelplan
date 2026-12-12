@@ -1,7 +1,12 @@
 package snapshot
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 var now = time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
@@ -155,6 +161,173 @@ func TestRevisionAndValidUntil(t *testing.T) {
 	}
 	if d := clocked(now, 41); d.DataRevision == a.DataRevision {
 		t.Error("a changed reading changes the revision")
+	}
+}
+
+func TestCodexWalletExpiryIsScheduledOnItsOwnClock(t *testing.T) {
+	accountAt := now.Add(-24 * time.Hour)
+	walletAt := accountAt.Add(23 * time.Hour)
+	at := now
+	balance := 37.5
+	account := quota.Account{Source: "codex", Via: "codex-account", ObservedAt: accountAt,
+		Credits: &quota.Credits{Balance: &balance, ObservedAt: walletAt}}
+	in := Input{Report: quota.Report{Accounts: []quota.Account{account}}, Now: at}
+	s := Build(in)
+	want := walletAt.Add(24 * time.Hour)
+	if s.ValidUntil == nil || !s.ValidUntil.Equal(want) {
+		t.Fatalf("validUntil = %v, want wallet expiry %v", s.ValidUntil, want)
+	}
+}
+
+func TestMiniMaxResetChangesProjectionButNotRevision(t *testing.T) {
+	testenv.IsolateHome(t)
+	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	connectionsFile := filepath.Join(t.TempDir(), "connections.json")
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MINIMAX_CODING_API_KEY", "synthetic-key")
+	basis, ref := "api-key:minimax:international", "0123456789abcdef"
+	key := []byte("0123456789abcdef0123456789abcdef")
+	h := hmac.New(sha256.New, key)
+	_, _ = h.Write([]byte(basis + "\x00synthetic-key"))
+	identity := hex.EncodeToString(h.Sum(nil))
+	subscriptions, _ := json.Marshal(map[string]any{"schemaVersion": 1, "key": hex.EncodeToString(key), "refs": map[string]any{
+		identity: map[string]any{"ref": ref, "basis": basis, "lastAt": at},
+	}})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "subscriptions.json"), subscriptions, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reset, weeklyReset := at.Add(time.Minute), at.Add(7*24*time.Hour)
+	native, _ := json.Marshal(map[string]any{"schemaVersion": 1, "observedAt": at, "providers": []any{map[string]any{
+		"provider": "minimax", "region": "international", "keyEnv": "MINIMAX_CODING_API_KEY", "subscriptionRef": ref,
+		"status": "ok", "plan": "MiniMax", "observedAt": at,
+		"windows": []any{
+			map[string]any{"kind": "five_hour", "usedPercent": 30.0, "windowMinutes": 300, "resetsAt": reset, "observedAt": at},
+			map[string]any{"kind": "weekly", "usedPercent": 20.0, "windowMinutes": 10080, "resetsAt": weeklyReset, "observedAt": at},
+		},
+	}}})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "native.json"), native, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := quota.SetConnection(connectionsFile, quota.QuotaSource{Provider: "minimax", Backend: quota.BackendNative, Enabled: true, Region: "international", KeyEnv: "MINIMAX_CODING_API_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: cache, ConnectionsFile: connectionsFile}
+	build := func(now time.Time) (Snapshot, quota.Report) {
+		r := quota.Read(paths, now)
+		return Build(Input{Report: r, Now: now}), r
+	}
+	before, beforeReport := build(at.Add(30 * time.Second))
+	if before.ValidUntil == nil || !before.ValidUntil.Equal(reset) {
+		t.Fatalf("reset boundary missing: %v; report: %+v", before.ValidUntil, beforeReport)
+	}
+	after, afterReport := build(reset)
+	var weeklyOnly bool
+	for _, a := range afterReport.Accounts {
+		if a.Source == "native:minimax" && len(a.Windows) == 1 && a.Windows[0].Kind == "weekly" {
+			weeklyOnly = true
+		}
+	}
+	if !weeklyOnly {
+		t.Fatalf("expired five-hour window was not pruned: %+v", afterReport.Accounts)
+	}
+	if before.DataRevision != after.DataRevision {
+		t.Fatalf("clock-only reset changed DataRevision: %s -> %s (reports %v / %v)", before.DataRevision, after.DataRevision, beforeReport.Accounts, afterReport.Accounts)
+	}
+	var nativeValue map[string]any
+	if err := json.Unmarshal(native, &nativeValue); err != nil {
+		t.Fatal(err)
+	}
+	providers := nativeValue["providers"].([]any)
+	providers[0].(map[string]any)["windows"] = []any{map[string]any{"kind": "five_hour", "usedPercent": 30.0, "windowMinutes": 300, "resetsAt": reset, "observedAt": at}}
+	singleWindow, _ := json.Marshal(nativeValue)
+	if err := os.WriteFile(filepath.Join(cache, "observed", "native.json"), singleWindow, 0600); err != nil {
+		t.Fatal(err)
+	}
+	beforeLastReset, _ := build(at.Add(30 * time.Second))
+	afterLastReset, finalReport := build(reset)
+	if afterLastReset.DataRevision != beforeLastReset.DataRevision {
+		t.Fatalf("last-window reset changed DataRevision: %s -> %s; report %+v", beforeLastReset.DataRevision, afterLastReset.DataRevision, finalReport)
+	}
+	for _, a := range finalReport.Accounts {
+		if a.Source == "native:minimax" && len(a.Windows) != 0 {
+			t.Fatalf("expired last window stayed visible: %+v", a.Windows)
+		}
+	}
+	if len(finalReport.Accounts) != 0 {
+		t.Fatalf("expired last-window account remained in the display: %+v", finalReport.Accounts)
+	}
+}
+
+func TestCodexPartialResetKeepsRevisionStable(t *testing.T) {
+	testenv.IsolateHome(t)
+	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fiveHourReset, weeklyReset := at.Add(time.Minute), at.Add(7*24*time.Hour)
+	account, _ := json.Marshal(map[string]any{"schemaVersion": 1, "status": "ok", "plan": "pro", "observedAt": at, "windows": []any{
+		map[string]any{"kind": "five_hour", "usedPercent": 30.0, "windowMinutes": 300, "resetsAt": fiveHourReset, "observedAt": at},
+		map[string]any{"kind": "weekly", "usedPercent": 20.0, "windowMinutes": 10080, "resetsAt": weeklyReset, "observedAt": at},
+	}})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "codex-account.json"), account, 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: cache, CodexHome: os.Getenv("CODEX_HOME")}
+	build := func(now time.Time) (Snapshot, quota.Report) {
+		r := quota.Read(paths, now)
+		return Build(Input{Report: r, Now: now}), r
+	}
+	before, _ := build(at.Add(30 * time.Second))
+	if before.ValidUntil == nil || !before.ValidUntil.Equal(fiveHourReset) {
+		t.Fatalf("Codex reset boundary missing: %v", before.ValidUntil)
+	}
+	after, report := build(fiveHourReset)
+	if before.DataRevision != after.DataRevision {
+		t.Fatalf("Codex clock-only partial reset changed DataRevision: %s -> %s; report %+v", before.DataRevision, after.DataRevision, report.Accounts)
+	}
+	for _, a := range report.Accounts {
+		if a.Source == "codex" && len(a.Windows) != 1 || a.Source == "codex" && a.Windows[0].Kind != "weekly" {
+			t.Fatalf("Codex expired five-hour window stayed visible: %+v", a.Windows)
+		}
+	}
+}
+
+func TestCodexFailedLastWindowResetKeepsRevisionStable(t *testing.T) {
+	testenv.IsolateHome(t)
+	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	reset, failedAt := at.Add(time.Minute), at.Add(10*time.Second)
+	good := map[string]any{"schemaVersion": 1, "status": "ok", "route": "app-server", "loginGeneration": "absent", "plan": "pro", "observedAt": at, "windows": []any{
+		map[string]any{"kind": "weekly", "usedPercent": 30.0, "windowMinutes": 10080, "resetsAt": reset, "observedAt": at},
+	}}
+	failed, _ := json.Marshal(map[string]any{"schemaVersion": 1, "status": "error", "route": "app-server", "loginGeneration": "absent", "observedAt": failedAt, "errorCode": "http_5xx", "good": good})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "codex-account.json"), failed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: cache, CodexHome: os.Getenv("CODEX_HOME")}
+	build := func(now time.Time) (Snapshot, quota.Report) {
+		r := quota.Read(paths, now)
+		return Build(Input{Report: r, Now: now}), r
+	}
+	before, _ := build(at.Add(30 * time.Second))
+	if before.ValidUntil == nil || !before.ValidUntil.Equal(reset) {
+		t.Fatalf("failed Codex reset missing from ValidUntil: %v", before.ValidUntil)
+	}
+	after, report := build(reset)
+	if before.DataRevision != after.DataRevision {
+		t.Fatalf("failed last-window reset changed DataRevision: %s -> %s; report %+v", before.DataRevision, after.DataRevision, report.Accounts)
+	}
+	for _, account := range report.Accounts {
+		if account.Source == "codex" {
+			t.Fatalf("expired failed Codex window remained visible: %+v", account.Windows)
+		}
 	}
 }
 

@@ -23,7 +23,7 @@ final class T2ResourceTests: XCTestCase {
     }
     func testAcceptedOriginalLayersAreBundledHashVerifiedAndDecodable() throws {
         let records = try T2BundledArtwork.records()
-        XCTAssertEqual(records.count, 21)
+        XCTAssertEqual(records.count, 23)
         XCTAssertEqual(records.keys.filter { $0.hasSuffix(".webp") }.count, 16)
         XCTAssertEqual(records.keys.filter { $0.hasSuffix(".png") }.count, 5)
         for (name, record) in records {

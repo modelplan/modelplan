@@ -274,7 +274,7 @@ actor SettingsJourneyClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + anchor.midX - dock.dockView.bounds.minX,
             y: placement.frame.maxY - anchor.midY + dock.dockView.bounds.minY)
         nozzle.hoverNozzle("0123456789abcdef")
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
         func field(_ view: NSView) -> NSTextField? {
             if let value = view as? NSTextField, value.accessibilityIdentifier() == "dock.card.text.source" { return value }

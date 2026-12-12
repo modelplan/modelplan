@@ -106,6 +106,16 @@
       "path": "A5/a5-recessed-guard-52x52@3x.png",
       "sha256": "5279668bd9273747afe2bccdea6420caf6c03dc5b7c1c55309f7a0e9db6ed8c2",
       "bytes": 20781
+    },
+    "te-widget-mark-silver": {
+      "path": "TE/widget-mark-silver.png",
+      "sha256": "71f3c70f9c1f9c6e3d1f2a2cf1cddc60dc79c8e3113a5a009d69ee15a4188d73",
+      "bytes": 2382
+    },
+    "te-widget-mark-black": {
+      "path": "TE/widget-mark-black.png",
+      "sha256": "2089b437fd64ac285cc00e0a638d8888d95405493c907a1c577ea26692960e77",
+      "bytes": 2386
     }
   }
 }

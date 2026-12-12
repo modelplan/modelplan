@@ -46,6 +46,9 @@ test('MOT-2.3-13 cockpit leg: no spring, bounce or liquid timing',async({page})=
    if(r.style)for(const n of ['transition','transition-timing-function','animation','animation-timing-function']){const v=r.style.getPropertyValue(n);if(v)found.push(r.selectorText+' '+v);}}};
   for(const sheet of document.styleSheets)walk(sheet.cssRules);
   for(const e of document.querySelectorAll('#cockpit, #cockpit *')){const s=getComputedStyle(e);found.push('live '+s.transitionTimingFunction+' '+s.animationTimingFunction);}
+  for(const pointer of document.querySelectorAll('.te-dial i')){
+    const s=getComputedStyle(pointer,'::after');found.push('live '+s.transitionTimingFunction+' '+s.animationTimingFunction);
+  }
   return found;});
  expect(timing.length).toBeGreaterThan(20);
  expect(timing.filter(t=>t.includes('cubic-bezier')).length).toBeGreaterThan(0);
@@ -53,8 +56,8 @@ test('MOT-2.3-13 cockpit leg: no spring, bounce or liquid timing',async({page})=
  // D696 specifies this single overshooting settle for the TE dial pointer.
  const detentTiming='cubic-bezier(0.3, 1.35, 0.5, 1)';
  expect(overshoot).toEqual([
-  `.te-deck .te-dial i transform 140ms ${detentTiming}`,
-  `.te-deck .te-dial i ${detentTiming}`,
+  `.te-deck .te-dial i::after transform 140ms ${detentTiming}`,
+  `.te-deck .te-dial i::after ${detentTiming}`,
  ]);
  expect(timing.filter(t=>/\bspring\b|\bbounce\b|\blinear\(/.test(t))).toEqual([]);
 });

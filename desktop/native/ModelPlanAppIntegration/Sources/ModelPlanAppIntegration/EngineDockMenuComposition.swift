@@ -188,12 +188,40 @@ public struct EngineMenuRefreshResult {
         let provider = EngineDockMenuProvider(store: store)
         self.provider = provider
         adapter = EngineDockContentProvider(source: provider)
+        adapter.teWidgetEnabled = true
         dock = ProductionDockFactory.community(createsNativePanels: createsNativePanels, nativeEnvironment: dockEnvironment, currentDate: { clock.now() }, edition: edition)
         adapter.bindDockMenuTracking(dock)
         // Master spec §2.1 (D474): the card's 今天 row reads the same `cost.daily` sums as the cockpit.
         adapter.todayFigures = { [weak store] ref in
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
+        }
+        dock.tePrimaryModel = { [weak store] ref, now in
+            guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
+                  let details = data.details, let sessions = details.recentSessions,
+                  let models = details.publication?.models ?? details.publishedModels else { return nil }
+            let byID = Dictionary(models.map { ($0.id, $0) }, uniquingKeysWith: { current, _ in current })
+            let weekAgo = now.addingTimeInterval(-7 * 86_400)
+            let scoped = sessions.filter {
+                guard let stamp = EngineResetTimestampContract.date($0.lastObservedAt) else { return false }
+                return $0.subscriptionRef == ref && $0.modelApprox != true && stamp >= weekAgo && stamp <= now &&
+                    byID[$0.model] != nil
+            }
+            let unique = Dictionary(scoped.map { ($0.sessionRef, $0) }, uniquingKeysWith: {
+                ($0.totalTokens ?? 0) >= ($1.totalTokens ?? 0) ? $0 : $1
+            })
+            var totals: [String: Double] = [:]
+            for session in unique.values { totals[session.model, default: 0] += Double(max(0, session.totalTokens ?? 0)) }
+            let main = totals.filter { $0.value > 0 }.sorted {
+                $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
+            }.first
+            guard let main, let model = byID[main.key] else { return nil }
+            let active = unique.values.filter { $0.model == main.key }.compactMap { session in
+                EngineResetTimestampContract.date(session.lastObservedAt).map { (session, $0) }
+            }.max { $0.1 < $1.1 }?.0
+            let marks = ["low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"]
+            guard let effort = active?.effort, let mark = marks[effort] else { return model.name }
+            return model.name + " " + (effort == model.recommended ? "★" : "") + mark
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection

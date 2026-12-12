@@ -25,12 +25,15 @@ func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
 	if err := json.Unmarshal(body, &registry); err != nil {
 		t.Fatal(err)
 	}
-	if len(readerAdapters) != 2 || readerAdapters["claude"] == nil || readerAdapters["copilot"] == nil {
-		t.Errorf("D726 step 2 must register Claude and Copilot, got %d adapters", len(readerAdapters))
+	if len(readerAdapters) != 3 || readerAdapters["claude"] == nil || readerAdapters["copilot"] == nil {
+		t.Errorf("D726 step 4 must register Claude, Copilot and Antigravity, got %d adapters", len(readerAdapters))
 	}
 	want := map[string]string{
-		"claude.saved_login": consent.ScopeClaudeAccountUsageSavedLogin,
-		"copilot.runtime":    consent.ScopeCopilotRuntimeUsage,
+		"antigravity.hub":             consent.ScopeAntigravityRuntimeUsage,
+		"antigravity.language_server": consent.ScopeAntigravityRuntimeUsage,
+		"antigravity.agy_cli":         consent.ScopeAntigravityRuntimeUsage,
+		"claude.saved_login":          consent.ScopeClaudeAccountUsageSavedLogin,
+		"copilot.runtime":             consent.ScopeCopilotRuntimeUsage,
 	}
 	for _, route := range registry.Routes {
 		scope, migrated := want[route.ID]
@@ -119,4 +122,26 @@ func TestD730_CopilotRecordsRetainedCardAfterRPCFailure(t *testing.T) {
 		t.Fatalf("failed attempt confused with retained quota: %+v", failed)
 	}
 	assertRingClean(t, cache, "synthetic private RPC message")
+}
+
+func TestD730_AntigravityRecordsThePublishedCard(t *testing.T) {
+	d := lcAntigravityHub(antigravitySummaryFixture)(t)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	p := lcPaths(cache)
+	if err := ExecuteScopeRefresh(context.Background(), p, consent.ScopeAntigravityRuntimeUsage, d.at); err != nil {
+		t.Fatal(err)
+	}
+	record := lastRecord(t, cache)
+	card := lcObserveAt(p, "antigravity", d.source, d.at)
+	if card.account == nil || record.Provider != "antigravity" || record.Route != "loopback" ||
+		record.Card != "fresh" || record.CardWindows != len(card.account.Windows) {
+		t.Fatalf("Antigravity round does not describe the card: %+v", record)
+	}
+	if len(record.Responses) == 0 || record.Responses[0].Shape == nil {
+		t.Fatalf("Antigravity round has no response shape: %+v", record)
+	}
+	assertRingClean(t, cache, hubToken)
 }

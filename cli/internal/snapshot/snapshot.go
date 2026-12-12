@@ -10,7 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/modelplan/modelplan/cli/internal/localday"
+	"slices"
 	"sort"
 	"time"
 
@@ -19,6 +19,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/desktopcontract"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/localday"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/qwenusage"
@@ -34,8 +35,8 @@ const (
 	SchemaVersion = 1
 	// A publication not checked for this long is stale, as in the plugins.
 	publicationStale = 48 * time.Hour
-	// Cached CodexBar and Codex account readings are used for this long.
-	cachedKeep = 6 * time.Hour
+	// Match the expiration ceiling of the quota readers.
+	cachedKeep = quota.QuotaWindowKeep
 )
 
 // PublicationStaleAt reports the freshness of the publication supplying a value.
@@ -395,12 +396,21 @@ func revision(in Input) string {
 		r.NextStep = ""
 		v.LocalHistory = append(v.LocalHistory, r)
 	}
-	for _, a := range in.Report.Accounts {
+	revisionAccounts := append([]quota.Account(nil), in.Report.Accounts...)
+	for _, preserved := range in.Report.RevisionAccounts {
+		revisionAccounts = slices.DeleteFunc(revisionAccounts, func(a quota.Account) bool { return a.Source == preserved.Source })
+		revisionAccounts = append(revisionAccounts, preserved)
+	}
+	for _, a := range revisionAccounts {
 		x := account{Source: a.Source, Plan: a.Plan, Generation: a.Generation, Via: a.Via, Pool: a.Pool, ObservedAt: a.ObservedAt.UTC(), Harness: a.Harness, Cards: a.Cards, Subscription: a.Subscription}
 		if c := a.Credits; c != nil {
 			x.Credits = &quota.Credits{Unlimited: c.Unlimited, Balance: c.Balance, ObservedAt: c.ObservedAt.UTC()} // not its age
 		}
-		for _, w := range a.Windows {
+		windows := a.Windows
+		if a.RevisionWindows != nil {
+			windows = a.RevisionWindows
+		}
+		for _, w := range windows {
 			used, usd := w.ObservedUsage()
 			x.Windows = append(x.Windows, window{Kind: w.Kind, Limit: w.Limit, ResetMode: w.ResetMode, Used: used, UsedUSD: usd, LimitUSD: w.LimitUSD,
 				Minutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
@@ -416,7 +426,18 @@ func revision(in Input) string {
 		v.QwenUsage = &q
 	}
 	v.EffortSuggestion = in.EffortSuggestionRevision
-	v.Sources, v.Ledger, v.Recording = in.Report.Sources, in.Ledger, in.Recording
+	v.Sources = in.Report.Sources
+	if len(in.Report.RevisionSources) > 0 {
+		v.Sources = append([]quota.SourceStatus(nil), in.Report.Sources...)
+		for _, revisionSource := range in.Report.RevisionSources {
+			for i := range v.Sources {
+				if v.Sources[i].Source == revisionSource.Source {
+					v.Sources[i].Status, v.Sources[i].Reason, v.Sources[i].ErrorCode = revisionSource.Status, revisionSource.Reason, revisionSource.ErrorCode
+				}
+			}
+		}
+	}
+	v.Ledger, v.Recording = in.Ledger, in.Recording
 	for _, c := range in.Connections {
 		if c.LocalUsage != nil {
 			u := *c.LocalUsage
@@ -439,8 +460,12 @@ func revision(in Input) string {
 	if in.Digest != nil {
 		v.Publication = in.State.PublicationID
 	}
-	for _, a := range in.Report.Accounts {
-		for _, w := range a.Windows {
+	for _, a := range revisionAccounts {
+		windows := a.Windows
+		if a.RevisionWindows != nil {
+			windows = a.RevisionWindows
+		}
+		for _, w := range windows {
 			if requests := w.ObservedRequests(); requests != nil {
 				v.RequestReadings = append(v.RequestReadings, struct {
 					Source, Kind, Limit string
@@ -471,7 +496,10 @@ func validUntil(in Input, s Snapshot) *time.Time {
 		a := &in.Report.Accounts[i]
 		ts = append(ts, quota.Boundaries(a)...)
 		if !a.ObservedAt.IsZero() {
-			ts = append(ts, a.ObservedAt.Add(cachedKeep)) // a CodexBar or Codex account reading this old is no longer used
+			ts = append(ts, a.ObservedAt.Add(cachedKeep))
+		}
+		if a.Credits != nil && !a.Credits.ObservedAt.IsZero() {
+			ts = append(ts, a.Credits.ObservedAt.Add(cachedKeep))
 		}
 	}
 	if s.Publication != nil && s.Publication.CheckedAt != nil {

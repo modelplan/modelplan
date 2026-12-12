@@ -139,10 +139,10 @@ func diagnosticBlocked(blocked string) string {
 		return "unavailable:not_admitted"
 	}
 }
-func diagnosticWindows(ws []Window, now time.Time) int {
+func diagnosticWindows(ws []Window, observedAt, now time.Time) int {
 	n := 0
 	for _, w := range ws {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
+		if withinQuotaWindow(w, observedAt, now) {
 			n++
 		}
 	}
@@ -163,12 +163,10 @@ func codexFailureState(s *accountSnap) string {
 // to describe anything current is stale, not reader_error.
 func codexAccountState(s *accountSnap, now time.Time) string {
 	switch {
-	case s.Status != "ok" && (now.Sub(s.ObservedAt) > accountKeep || s.ObservedAt.After(now)):
+	case !now.Before(s.ObservedAt.Add(accountKeep)) || s.ObservedAt.After(now):
 		return "stale"
 	case s.Status != "ok":
 		return codexFailureState(s)
-	case now.Sub(s.ObservedAt) > accountKeep || s.ObservedAt.After(now):
-		return "stale"
 	}
 	return "ok"
 }
@@ -191,11 +189,11 @@ func codexDiagnostic(p Paths, policy consent.State, detected bool, now time.Time
 	row.State = "unavailable:not_read"
 	if s := loadAccount(p.Cache); s != nil {
 		reading := s
-		if s.Status != "ok" && s.Good != nil && now.Sub(s.Good.ObservedAt) <= accountKeep {
+		if s.Status != "ok" && s.Good != nil && now.Before(s.Good.ObservedAt.Add(accountKeep)) {
 			reading = s.Good // the retained last good reading: its age and windows
 		}
 		row.Last = diagnosticAge(reading.ObservedAt, now)
-		row.Windows = diagnosticWindows(reading.Windows, now)
+		row.Windows = diagnosticWindows(reading.Windows, reading.ObservedAt, now)
 		for _, f := range s.Failures {
 			row.Failures = append(row.Failures, DiagnosticFailure{Code: ReaderErrorCode(f.Code), At: f.At.UTC().Format(time.RFC3339), StreakSeconds: f.StreakSeconds})
 		}
@@ -301,6 +299,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			}
 			row.State = "unavailable:not_read"
 			var last time.Time
+			retained := false
 			failure := ""
 			for _, e := range s.Entries {
 				state := nativeDiagnosticState(e.Status, e.ErrorCode)
@@ -308,16 +307,17 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 					failure = state
 				}
 				if e.Account != nil && captureAllowed(p, id, e.Admission, false) {
-					row.Windows += diagnosticWindows(e.Account.Windows, now)
+					row.Windows += diagnosticWindows(e.Account.Windows, e.Account.ObservedAt, now)
 					if e.Account.ObservedAt.After(last) {
 						last = e.Account.ObservedAt
+						retained = managedReadingRetained(e)
 					}
 				}
 			}
 			if len(s.Entries) > 0 {
 				row.State = "ok"
 			}
-			if last.IsZero() || now.Sub(last) > staleAfter || last.After(now) {
+			if retained || last.IsZero() || now.Sub(last) > staleAfter || last.After(now) {
 				if len(s.Entries) > 0 {
 					row.State = "stale"
 				}
@@ -332,8 +332,8 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			if exists {
 				row.State = nativeDiagnosticState(e.Status, e.ErrorCode)
 				row.Last = diagnosticAge(e.ObservedAt, now)
-				row.Windows = diagnosticWindows(e.Windows, now)
-				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > readingKeep(p, id) || e.ObservedAt.After(now)) {
+				row.Windows = diagnosticWindows(e.Windows, e.ObservedAt, now)
+				if row.State == "ok" && (e.ObservedAt.IsZero() || !now.Before(e.ObservedAt.Add(nativeKeep)) || e.ObservedAt.After(now)) {
 					row.State = "stale"
 				}
 			}
@@ -464,7 +464,7 @@ func fillDiagnosticCache(row *ReaderDiagnostic, availability, freshness string, 
 		row.State = "stale"
 	}
 	if a != nil {
-		row.Windows = diagnosticWindows(a.Windows, now)
+		row.Windows = diagnosticWindows(a.Windows, a.ObservedAt, now)
 	}
 }
 
