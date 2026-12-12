@@ -4,11 +4,13 @@ import { pageHeading, rowBrand } from '../page.js';
 import { whereHTML } from '../where.js';
 
 export function createWherePage(): TEPage {
+  let deliveredAt = 0;
   return {
     id: 'where',
     render(c, v) {
-      return { ...whereHTML(v.model?.data, [...v.rows], v.selected, v.range, v.appearance, v.now, row => rowBrand(c, row)),
-        heading: pageHeading(c, v) };
+      return { ...whereHTML(v.model?.data, [...v.rows], v.selected, v.range, v.appearance, v.now, deliveredAt, row => rowBrand(c, row)),
+        heading: pageHeading(c, v), showsFailed: true };
     },
+    onDelivery(now) { deliveredAt = now; },
   };
 }

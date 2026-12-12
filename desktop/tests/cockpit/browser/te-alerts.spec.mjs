@@ -34,7 +34,6 @@ async function openReminders(page, data, ackedCautions = []) {
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
-
   return receive;
 }
 
@@ -44,6 +43,7 @@ const acks = page => page.evaluate(() => window.sent.filter(message => message.a
 test('TE reminders open in the lower screen and only the second Alerts press acknowledges the current quota cycle', async ({ page }) => {
   const data = reminderFixture();
   const receive = await openReminders(page, data);
+  const [account] = data.projection.rows[0].accounts;
   const key = reminderKey(page);
   await expect(key).toHaveAttribute('data-unread', '1', { timeout: 2500 });
   await key.press('Enter');
@@ -59,27 +59,124 @@ test('TE reminders open in the lower screen and only the second Alerts press ack
   expect(await acks(page)).toHaveLength(1);
   expect((await acks(page))[0].ids).toHaveLength(1);
 
-  data.projection.rows[0].accounts[0].windows[0].resetsAt = '2026-11-15T12:30:00Z';
+  account.windows[0].resetsAt = '2026-11-15T12:30:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '1');
 });
 
-test('B1: holding L opens Alerts without acknowledging until the next physical press', async ({ page }) => {
+test('B1: holding L never acknowledges until the next physical press', async ({ page }) => {
   await openReminders(page, reminderFixture());
-  const key = reminderKey(page);
+  const key = page.locator('[data-role=te-alert]');
   await expect(key).toHaveAttribute('data-unread', '1');
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
+
   await page.keyboard.down('l');
-  await page.keyboard.down('l');
-  await page.keyboard.down('l');
-  await expect(key).toHaveAttribute('aria-pressed', 'true', { timeout: 2000 });
-  await expect(key).toHaveAttribute('data-unread', '1');
-  expect(await acks(page)).toHaveLength(0);
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  for (let repeat = 0; repeat < 2; repeat++) {
+    await page.keyboard.down('l');
+    await expect(key).toHaveAttribute('aria-pressed', 'true', { timeout: 2000 });
+    await expect(key).toHaveAttribute('data-unread', '1');
+    expect(await acks(page)).toHaveLength(0);
+  }
+
   await page.keyboard.up('l');
   await page.keyboard.press('l');
   await expect(key).toHaveAttribute('aria-pressed', 'false');
   await expect(key).toHaveAttribute('data-unread', '0');
-  expect(await acks(page)).toHaveLength(1);
-  expect((await acks(page))[0].ids).toHaveLength(1);
+  const sent = await acks(page);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].ids).toHaveLength(1);
+});
+
+test.use({ timezoneId: 'UTC' });
+
+test('D712 Alerts uses Chinese durations, occurrence time, unread dots and single-line subscription names', async ({ page }) => {
+  const data = sampleWithDetails();
+  const [row, claude] = data.projection.rows;
+  row.state = claude.state = 'fresh';
+  row.consent = 'allowed';
+  row.expiresAt = claude.expiresAt = null;
+  claude.accounts[0].windows = [];
+  const account = row.accounts[0];
+  Object.assign(account, { observedAt: '2026-11-04T10:42:00Z', freshUntil: '2026-11-04T13:00:00Z', valueState: 'current',
+    windows: [{ ...account.windows[0], id: 'week', role: 'weekly', durationSeconds: 604_800,
+      label: { en: 'Week', zh: '周' }, remainingPercent: 8, full: false, current: true,
+      resetsAt: '2026-11-07T11:30:00Z', validUntil: '2026-11-04T13:00:00Z' }] });
+  data.details.peaks = [{ rowId: 'codex', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z', status: 'confirmed' }];
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, locale: 'zh-CN' }, shell, redBelow: 15 })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  const key = reminderKey(page);
+  await key.press('Enter');
+  const list = page.locator('[data-role=te-reminder-list]');
+  await expect(list).toContainText('2天23时后恢复', { timeout: 2000 });
+  await expect(list).toContainText('1时30分后进入高峰，持续 4 小时');
+  await expect(list).toContainText('1 未读');
+  await expect(list).toContainText('再按「提醒」收起');
+  await expect(list.locator('time').first()).toHaveText('10:42');
+  await expect(list.locator('li[data-unread=true]')).toHaveCount(1);
+  await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
+  data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
+    runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(list.locator('li[data-forecast=true] i')).toHaveText('!');
+  await expect(list.locator('li[data-forecast=true]')).toContainText('1时30分后用完');
+  const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
+  await expect(name).toHaveText('Claude Code');
+  await expect(name).toHaveCSS('white-space', 'nowrap');
+  expect(await name.evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
+  claude.name.zh = 'Claude Code Enterprise';
+  Object.assign(claude.accounts[0], { valueState: 'current', observedAt: now.toISOString(),
+    freshUntil: '2026-11-04T13:00:00Z', plan: { ...claude.accounts[0].plan, name: { en: 'Enterprise', zh: 'Enterprise 周额 · 储备 2 次' } } });
+  expect(await receive('display', { data })).toBe(true);
+  const plan = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('strong small');
+  await expect(name).toHaveText('Claude Code Enterprise');
+  await expect(plan).toHaveText('Enterprise 周额 · 储备 2 次');
+  for (const label of [name, plan]) {
+    await expect(label).toHaveCSS('white-space', 'nowrap');
+    expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  await key.press('Enter'); await key.press('Enter');
+  await expect(list.locator('li[data-unread=true]')).toHaveCount(0);
+  data.details.peaks = []; data.details.forecasts = []; account.windows[0].remainingPercent = 90;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(1);
+  await expect(list).not.toContainText('没有未读提醒');
+});
+
+test('Alerts preserves the weekly and other columns when only the five-hour reading is missing', async ({ page }) => {
+  const data = reminderFixture();
+  const row = data.projection.rows[1];
+  const account = row.accounts[0];
+  const week = { ...data.projection.rows[0].accounts[0].windows[0], remainingPercent: 71 };
+  const month = { ...week, id: 'other', role: 'monthly', durationSeconds: 2592000,
+    remainingPercent: 64, label: { en: 'Month', zh: '月' } };
+  row.name.en = 'Claude Code Enterprise';
+  Object.assign(row, { state: 'fresh', expiresAt: null, consent: 'allowed' });
+  Object.assign(account, { valueState: 'current', observedAt: now.toISOString(), freshUntil: week.validUntil,
+    windows: [week, month] });
+  await openReminders(page, data);
+  const readings = page.getByRole('row').filter({ hasText: 'Claude Code Enterprise' }).locator('[data-role=quota-value]');
+  const headings = page.locator('.te-column-labels small');
+  const key = page.locator('[data-role=te-alert]');
+
+  for (const open of [false, true]) {
+    await expect(key).toHaveAttribute('aria-pressed', String(open));
+    await expect(readings).toHaveCount(2);
+    for (const [index, text] of ['71%', '64%'].entries()) {
+      const reading = readings.nth(index);
+      await expect(reading.locator('[data-role=reading-number]')).toHaveText(text);
+      const label = await headings.nth(index + 1).boundingBox();
+      const value = await reading.boundingBox();
+      expect(value.x).toBeCloseTo(label.x, 0);
+    }
+    if (!open) await key.press('Enter');
+  }
 });
 
 test('ghglm-1709-5: first-run Alerts lists pending consent and offers Settings for an unreadable tool', async ({ page }) => {
