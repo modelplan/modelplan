@@ -4,7 +4,7 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
@@ -596,6 +596,38 @@ test("the compile runner is confined to mac-compile.yml, started only through wo
     assert.ok(workflowProblems(text.replace(from, to), MAC_COMPILE_PATH).length > 0, `accepted: ${from} -> ${to}`);
   }
   assert.ok(macCompileProblems(text.replace("    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
+});
+
+// compile-report-403: the report job reads and posts with the modelplan-gates App token (pattern of merge-gates.yml, #1501).
+test("compile-report-403: the report job mints the gates App token in the merge-gates environment and nothing else may", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(text, MAC_COMPILE_PATH), []);
+  const report = new RegExp("^  report:\\n((?:(?:    .*)?\\n)+)", "m").exec(text)[1];
+  assert.match(report, /\n    environment: merge-gates\n/);
+  assert.match(report, /uses: actions\/create-github-app-token@[0-9a-f]{40}/);
+  assert.match(report, /GH_TOKEN: \$\{\{ steps\.gates_app\.outputs\.token \|\| github\.token \}\}/, "falls back to github.token");
+  assert.doesNotMatch(text.replace(report, ""), /secrets\.|create-github-app-token|environment:/, "no other job touches the App, secrets or an environment");
+  const mutations = [
+    text.replace("    environment: merge-gates\n", ""),
+    text.replace("secrets.GATES_APP_PRIVATE_KEY", "secrets.OTHER_KEY"),
+    text.replace("actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc", "actions/create-github-app-token@v3"),
+    text.replace("GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}", "GH_TOKEN: ${{ secrets.X }}"),
+    text.replace(`run: 'echo "mac-compile report token source - modelplan-gates App"'`, 'run: echo "${{ steps.gates_app.outputs.token }}"'),
+    text.replace("  compile:\n    needs: plan\n", "  compile:\n    environment: merge-gates\n    needs: plan\n"),
+    text.replace("  compile:\n    needs: plan\n", "  compile:\n    needs: plan\n    # x\n").replace("      - name: Check out main's runner script\n", "      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc\n        with:\n          app-id: ${{ secrets.GATES_APP_ID }}\n      - name: Check out main's runner script\n"),
+  ];
+  for (const v of mutations) assert.ok(workflowProblems(v, MAC_COMPILE_PATH).length > 0, v.slice(0, 60));
+  // 1507-2: step ownership on the parsed document, not line text. Each variant defeats a line match.
+  const tok = "GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}";
+  const byOwnership = [
+    text.replace("  compile:\n    needs: plan\n", "  compile:\n    needs: plan\n    env: { T: ${{steps.gates_app.outputs.token}} }\n"),
+    text.replace("          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          K: ${{secrets.GATES_APP_PRIVATE_KEY}}\n"),
+    text.replace("          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}\n", "          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}\n          owner: x\n"),
+    text.replace("      - id: gates_app\n", "      - id: other\n"),
+    text.replace("          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          K: ${{ secrets['GATES_APP_PRIVATE_KEY'] }}\n"),
+  ];
+  for (const v of byOwnership) assert.ok(macCompileProblems(v).length > 0 && workflowProblems(v, MAC_COMPILE_PATH).length > 0, v.slice(0, 60));
+  if (HAVE_YAML) assert.deepEqual(macCompileAppProblems(parseWorkflowYaml(text).doc), []);
 });
 
 // D578: a cold seed build outruns the 70 minute PR cap, so only seed runs of the owner job get 180.

@@ -578,13 +578,16 @@ export function agreement(items, head, lane = SOL_SHADOW_LANE, tier = 1, glmTier
 }
 
 // The mac-compile status on a head is trusted only when its latest entry (statuses come newest first) is a success
-// posted by the Actions bot that links to a run of this repository; the caller then checks that run (compileRunProblem).
+// posted by the Actions bot or the modelplan-gates App bot that links to a run of this repository; the caller then checks that run (compileRunProblem).
 export const ACTIONS_BOT = Object.freeze({ login: "github-actions[bot]", id: 41898282 });
+// Since the report job mints the modelplan-gates App token (#1507), its status is created by that App's bot user.
+export const GATES_APP_BOT = Object.freeze({ login: "modelplan-gates[bot]", id: 364911924 });
 export function compileStatus(statuses, repo) {
   const s = (statuses ?? []).find((x) => x.context === "mac-compile");
   if (!s) return { ok: false, why: "no mac-compile status" };
   if (s.state !== "success") return { ok: false, why: `mac-compile is ${s.state}` };
-  if (s.creator?.login !== ACTIONS_BOT.login || s.creator?.id !== ACTIONS_BOT.id) return { ok: false, why: "mac-compile status not posted by GitHub Actions" };
+  const by = (b) => s.creator?.login === b.login && s.creator?.id === b.id;
+  if (!by(ACTIONS_BOT) && !by(GATES_APP_BOT)) return { ok: false, why: "mac-compile status not posted by GitHub Actions or the modelplan-gates App" };
   const m = new RegExp(`^https://github\\.com/${repo.replace(/[.]/g, "\\.")}/actions/runs/(\\d+)$`).exec(s.target_url ?? "");
   if (!m) return { ok: false, why: "mac-compile status does not link to a run of this repository" };
   return { ok: true, runId: Number(m[1]) };
