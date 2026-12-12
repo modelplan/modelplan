@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teModelWords } from '../../strings/te.js';
+import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import type { ModelKey } from './quota.js';
 import { escapeHTML as html } from './tape.js';

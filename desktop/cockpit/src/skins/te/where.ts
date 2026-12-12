@@ -2,7 +2,8 @@
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
-import { teDuration, teRangeNames, teWhereWords } from '../../strings/te.js';
+import { teDuration, teRangeNames } from '../../strings/te/common.js';
+import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
 import { publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';

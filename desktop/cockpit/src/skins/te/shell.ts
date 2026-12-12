@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+import type { CockpitView, ShellState } from '../../bridge.js';
+import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
+import { setHiddenMembers, setMemberOrder } from '../../members.js';
+import { INITIAL_RANGE } from '../../range.js';
+import { nextSessionActivityDeadline } from '../../session-activity.js';
+import { buildControls } from './controls.js';
+import type { TEForm } from './index.js';
+import { act, wireInput, wireKeyPress } from './input.js';
+import { createPages } from './pages/registry.js';
+import { quotaDeadline } from './quota.js';
+import { moveForm, refresh } from './screen.js';
+import { after, createTE } from './state.js';
+import { resetTape, wireTape } from './tape-input.js';
+import { mountTETour } from './tour.js';
+
+export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm) {
+  const c = createTE(root, actions, form);
+  c.pages = createPages();
+  c.refresh = () => refresh(c);
+  c.act = (action, button) => act(c, action, button);
+  buildControls(c);
+  c.screen = c.get('te-screen');
+  c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  c.tour = mountTETour(c.root, c.screen, () => c.actions.action('teTourDone'), c.abort.signal);
+  c.top = c.screen.firstElementChild as HTMLElement;
+  c.lower = c.screen.lastElementChild as HTMLElement;
+  c.subKeys = c.buttons('te-subscription');
+  c.modelButtons = c.buttons('te-model-key');
+  wireInput(c);
+  wireTape(c);
+  wireKeyPress(c);
+
+  const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
+    c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
+  };
+  const view: Omit<CockpitView, 'render'> = {
+    configure,
+    restoreAcked(ids) { c.reminderMemory.restore(ids); },
+    forgetAcked() { c.reminderMemory.forget(); },
+    updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
+      if (c.model) c.model = deckModel(c.model.received, now);
+      configure(value, threshold, used, all, order, hidden, caution);
+    },
+    shell(value: ShellState) {
+      c.range = value.range ?? INITIAL_RANGE;
+      const revision = value.scopeRevision ?? 0;
+      if (!c.scope.startsWith('consent:') || value.scope !== c.hostScope || revision !== c.hostScopeRevision) c.scope = value.scope;
+      c.hostScope = value.scope; c.hostScopeRevision = revision;
+      c.refresh();
+    },
+    active(value) {
+      const changed = c.active !== value;
+      c.active = value; c.root.inert = !value; c.root.dataset.active = String(value);
+      if (!changed) return;
+      if (value) {
+        c.refresh();
+        // The Glance window grows and shrinks natively (#1704); only the Deck page plays its own open.
+        if (!c.glance) moveForm(c, true);
+        if (c.appearance?.teSelfTest && !c.selfTestDone && c.root.dataset.reduceMotion !== 'true') {
+          c.selfTestDone = true;
+          c.root.dataset.selfTest = 'true';
+          after(c, c.root, 300, () => { delete c.root.dataset.selfTest; });
+        }
+      }
+      else { c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
+    },
+    nextDeadline() {
+      if (!c.model) return null;
+      const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
+        ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
+      return Number.isFinite(next) ? next : null;
+    },
+    glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
+    tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
+    detected(tools) {
+      const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
+      if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) c.scope = 'all';
+      c.detected = tools; c.refresh();
+    },
+    clear() {
+      resetTape(c); c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
+      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
+      c.refresh();
+    },
+    dispose() { c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },
+  };
+  return { view, render(value: DeckModel) { c.model = value; for (const page of c.pages.list) page.onDelivery?.(value.now); c.refresh(); }, dispose() { c.abort.abort(); } };
+}
