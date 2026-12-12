@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+import { tePageNames } from '../../strings/te/common.js';
+import { teAvailableSome } from '../../strings/te/quota.js';
+import { teTourWords } from '../../strings/te/tour.js';
+import { paintDial, paintDot, paintFinish, paintKeys, paintNav } from './controls.js';
+import { paintExpand } from './glance.js';
+import { moreModelsHTML } from './overlays/comparison.js';
+import { firstRunHTML, pendingTools } from './overlays/consent.js';
+import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
+import type { PageContext } from './page.js';
+import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
+import { after } from './state.js';
+import type { TE } from './state.js';
+import { paintTapeCursor } from './tape-input.js';
+import { escapeHTML as html } from './tape.js';
+
+export function refresh(c: TE) {
+  if (!c.appearance) return;
+  const now = c.model?.now ?? Date.now();
+  c.rows = c.model ? quotaRows(c.model.data, now) : [];
+  const selected = c.rows.find(row => row.id === c.scope);
+  const pending = pendingTools(c);
+  const detectionList = pending.length > 0 && c.rows.every(row => row.consent);
+  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
+  c.page = Math.min(maxPage, c.page);
+  if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
+  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  c.models = c.model ? modelKeys(c.model.data, selected ? [selected] : c.rows, c.range, now) : [];
+  if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
+  const key = c.models.find(entry => entry.model.id === c.modelID);
+  const displayedEffort = paintDial(c, key);
+  paintFinish(c);
+  paintNav(c, selected, maxPage);
+  const { reminders, unreadLabel } = paintReminderKey(c, now);
+  if (c.glance) paintExpand(c);
+  paintKeys(c, selected, detectionList, visible, visiblePending);
+  const showingPreview = paintDot(c, key, displayedEffort);
+  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
+  const firstRun = c.scope === 'all' && detectionList;
+  const pageContext: PageContext = {
+    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models,
+    modelKey: key, preview: showingPreview ? c.preview : null, tapeOffset: c.tapeOffset, showUsed: c.showUsed, firstRun, focusedTool: !!focusedTool,
+  };
+  const open = !firstRun && !focusedTool;
+  const openPage = c.pages.list[c.screenPage];
+  const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
+  const pageId = pageView ? openPage.id : undefined;
+  const quotaView = c.pages.list[0].render(c, pageContext)!;
+  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + (selected ? c.local(selected.row.name) : c.text('all')) :
+    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : focusedTool ? c.text('quotaPrefix') + focusedTool.name : c.text('quotaAll');
+  const rowsHTML = pageView?.top ?? quotaView.top;
+  const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
+  const lowerHTML = c.alerts ? remindersHTML(c, reminders, unreadLabel) :
+    c.more ? moreModelsHTML(c) :
+    pageView && !selected?.failed && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
+  c.top.setAttribute('aria-label', heading);
+  c.top.dataset.single = String(!!selected || !!focusedTool);
+  c.top.dataset.usage = String(pageId === 'usage');
+  c.top.dataset.where = String(pageId === 'where');
+  c.top.dataset.models = String(pageId === 'models');
+  c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
+  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
+    `<small data-role="page-index">${c.page + 1}/${maxPage + 1}</small>` : ''}</header>
+      ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
+      ${detectedHTML || rowsHTML || `<p>${c.text('noReadings')}</p>`}`;
+  if (c.top.dataset.html !== topHTML) {
+    c.top.innerHTML = topHTML;
+    c.top.dataset.html = topHTML;
+    animateReadings(c);
+  }
+  if (c.lower.dataset.html !== lowerHTML) {
+    const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
+    c.lower.innerHTML = lowerHTML;
+    for (const marker of c.lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
+      marker.style.left = marker.dataset.tapeLeft!;
+      if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
+    }
+    for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
+      column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
+    }
+    c.lower.dataset.html = lowerHTML;
+    fitAvailability(c);
+    if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
+      c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
+    }
+  }
+  paintTapeCursor(c);
+  c.tour.show(c.active && !!c.model, c.appearance.teTour === true, c.appearance.locale);
+}
+
+/** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
+export function fitAvailability(c: TE) {
+  const heading = c.lower.querySelector<HTMLElement>('h2[data-available]');
+  if (!heading) return;
+  const names = JSON.parse(heading.dataset.available!) as string[];
+  for (let shown = names.length - 1; shown >= 1 && heading.scrollWidth > heading.clientWidth; shown--) {
+    heading.textContent = teAvailableSome(c.appearance.locale, names.slice(0, shown), names.length);
+  }
+}
+
+export function animateReadings(c: TE) {
+  const seen = new Set<string>();
+  for (const value of c.top.querySelectorAll<HTMLElement>('[data-reading]')) {
+    const id = value.dataset.reading!, number = value.querySelector<HTMLElement>('[data-role=reading-number]')!;
+    const next = { text: number.textContent ?? '', remaining: Number(value.dataset.remaining), reset: Number(value.dataset.reset) };
+    const previous = c.numbers.get(id);
+    if (c.active && previous && previous.text !== next.text && !c.tapeOffset) {
+      number.animate(c.root.dataset.reduceMotion === 'true' ? [{opacity: 0}, {opacity: 1}] :
+        [{transform: 'translateY(100%)'}, {transform: 'translateY(0)'}], {duration: 150, easing: 'cubic-bezier(.2,.8,.2,1)'});
+      if (previous.remaining === 0 && next.remaining > 0 && next.reset > previous.reset && c.root.dataset.reduceMotion !== 'true') {
+        [...value.querySelectorAll('.te-bar .lit')].forEach((segment, index) =>
+          segment.animate([{opacity: 0}, {opacity: 1}], {duration: 60, delay: index * 30, fill: 'backwards'}));
+        const digits = number.firstChild;
+        if (digits && /^\d+%$/.test(next.text)) {
+          for (let step = 1; step <= 12; step++) {
+            after(c, number, step * 32, () => {
+              digits.textContent = String(Math.round((c.showUsed ? 100 - next.remaining : next.remaining) * step / 12));
+            });
+          }
+        }
+        const dot = c.get('te-dot'), original = dot.innerHTML;
+        dot.textContent = '100 FULL';
+        after(c, dot, 1000, () => { if (dot.textContent === '100 FULL') dot.innerHTML = original; });
+      }
+    }
+    if (!c.tapeOffset) c.numbers.set(id, next);
+    seen.add(id);
+  }
+  for (const id of c.numbers.keys()) if (!seen.has(id)) c.numbers.delete(id);
+}
+
+export function wipePage(c: TE) {
+  c.screenMotion?.cancel();
+  const fade = c.root.dataset.reduceMotion === 'true';
+  c.screenMotion = c.screen.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] :
+    [{ clipPath: 'inset(0 0 100% 0 round 7px)' }, { clipPath: 'inset(0 round 7px)' }],
+  { duration: fade ? 150 : 160, easing: 'ease-out' });
+}
+
+export function moveForm(c: TE, open: boolean) {
+  c.formMotion?.cancel();
+  const reduce = c.root.dataset.reduceMotion === 'true';
+  const small = { opacity: 0, transform: reduce ? 'none' : 'scale(.9)' };
+  const full = { opacity: 1, transform: 'none' };
+  const animation = c.root.animate(open ? [small, full] : [full, small], {
+    duration: reduce ? 150 : open ? 180 : 160,
+    easing: open ? 'cubic-bezier(.2,.8,.2,1)' : 'cubic-bezier(.4,0,1,1)',
+    fill: open ? 'none' : 'forwards',
+  });
+  c.formMotion = animation;
+  if (!open) animation.addEventListener('finish', () => {
+    if (c.active && c.formMotion === animation) c.actions.action('close');
+  }, { once: true, signal: c.abort.signal });
+}
