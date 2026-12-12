@@ -350,6 +350,9 @@ test('D710 N2 and N3: All emphasizes the limiting window and the run-out conclus
   await expect(values.nth(2)).toHaveCSS('color', 'rgb(149, 149, 146)');
   const conclusion = page.locator('.te-tape-note');
   await expect(conclusion).toContainText(/Codex.*Week/);
+  // D756: the warning states the fact only; it never recommends another subscription.
+  await expect(conclusion).toContainText(/Codex Week out in \S+( \S+)? \(at current pace\)/);
+  await expect(conclusion).not.toContainText(/ first|then |PAYG/);
   const badge = conclusion.locator('.te-badge');
   await expect(badge).toHaveText('!');
   await expect(badge).toHaveCSS('background-color', 'rgb(240, 240, 236)');

@@ -64,19 +64,23 @@ export function refresh(c: TE) {
   c.top.dataset.models = String(pageId === 'models');
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
-  const pageMarker = bank ? `<small data-role="page-index">${bank}</small>` : '';
+  const pageMarker = !bank ? '' : c.glance ?
+    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
+    `<small data-role="page-index">${bank}</small>`;
   const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${pageView?.header ? pageView.header(pageMarker) :
     pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
-  const focusedGap = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
+  const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   if (c.top.dataset.html !== topHTML) {
     c.top.innerHTML = topHTML;
     c.top.dataset.html = topHTML;
     animateReadings(c);
-    if (focusedGap?.gapRow && focusedGap.gapWindow) {
-      const selector = `[data-gap-row="${CSS.escape(focusedGap.gapRow)}"][data-gap-window="${CSS.escape(focusedGap.gapWindow)}"]`;
+    if (focusedTop?.role === 'page-index') {
+      c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
+    } else if (focusedTop?.gapRow && focusedTop.gapWindow) {
+      const selector = `[data-gap-row="${CSS.escape(focusedTop.gapRow)}"][data-gap-window="${CSS.escape(focusedTop.gapWindow)}"]`;
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
     }
   }

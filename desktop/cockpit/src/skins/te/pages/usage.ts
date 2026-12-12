@@ -15,7 +15,7 @@ export function createUsagePage(): TEPage {
     },
     onDelivery(now) { deliveredAt = now; },
     nextDeadline(c) {
-      return c.model?.data.history?.coverage === 'local-history' ?
+      return !c.glance && c.model?.data.history?.coverage === 'local-history' ?
         nextUsageDeadline(c.model.now, c.screenPage === 1 ? c.range : '30d') : Infinity;
     },
   };

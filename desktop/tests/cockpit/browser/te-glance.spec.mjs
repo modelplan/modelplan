@@ -40,7 +40,7 @@ function readings() {
 }
 
 
-async function open(page, theme = 'day') {
+async function open(page, theme = 'day', locale = 'en') {
   await page.setViewportSize({ width: 352, height: 396 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -50,7 +50,7 @@ async function open(page, theme = 'day') {
   await page.goto('/?skin=te&form=glance&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, theme }, shell })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, theme, locale }, shell })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data: readings() })).toBe(true);
   return { receive, send };
@@ -226,3 +226,62 @@ test('D695: keys 1–4 select a subscription in Glance like on the Deck', async 
   await expect(page.locator('[data-role=te-subscription]').nth(1)).toHaveAttribute('aria-pressed', 'true');
   expect((await page.evaluate(() => window.sent.filter(m => m.type === 'action')))[0]).toMatchObject({ action: 'scopeSelect' });
 });
+
+for (const theme of ['day', 'night']) {
+  test(`D695: Glance title pages six subscriptions by pointer and keyboard (${theme})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, theme, 'zh-CN');
+    const data = readings();
+    for (const [index, [id, name]] of [['kimi', 'Kimi'], ['antigravity', 'Antigravity']].entries()) {
+      const subscriptionRef = '000000000000001' + index;
+      const row = structuredClone(data.projection.rows[0]);
+      Object.assign(row, { id, vendorKey: id, name: { en: name, zh: name } });
+      Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
+      data.projection.rows.push(row);
+      data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+    }
+    const pager = page.locator('[data-role=page-index]');
+    const rows = page.locator('.te-glance-row .te-reading-name');
+    const keys = page.locator('[data-role=te-subscription]');
+    const marker = expected => expect(pager).toHaveText(expected, { timeout: 1500 });
+    const first = ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI'];
+    const second = ['Kimi', 'Antigravity'];
+    const finish = theme === 'day' ? 'silver' : 'black';
+    const capture = async bank => {
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: testInfo.outputPath(`glance-${finish}-${bank}.png`), scale: 'css' });
+    };
+
+    await expect(pager).toHaveCount(0);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(rows).toHaveText(first);
+    await expect.soft(pager).toHaveText('1/2 ›', { timeout: 1500 });
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(rows).toHaveText(second);
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(rows).toHaveText(first);
+
+    await capture('1-of-2');
+    await pager.click();
+    await marker('2/2 ›');
+    await expect(rows).toHaveText(second);
+    await expect(keys.nth(0)).toHaveAccessibleName('1 · Kimi');
+    await expect(keys.nth(1)).toHaveAccessibleName('2 · Antigravity');
+    await expect(keys.nth(2)).toBeDisabled();
+    await expect(keys.nth(3)).toBeDisabled();
+    await capture('2-of-2');
+    await expect(pager).toHaveAccessibleName(/翻页.*2\/2/);
+    await pager.focus();
+    await page.keyboard.press('Space');
+    await marker('1/2 ›');
+    await expect(pager).toBeFocused();
+    await page.keyboard.press('Enter');
+    await marker('2/2 ›');
+    await expect(pager).toBeFocused();
+
+    data.projection.rows.splice(4);
+    data.subscriptions.splice(1);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(pager).toHaveCount(0);
+    await expect(rows).toHaveText(first);
+  });
+}
