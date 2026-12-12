@@ -220,11 +220,11 @@ test('TE-04: an app-owned Quota Gauges selection supersedes a local consent sele
   await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
   expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef })).toBe(true);
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Codex/);
-  await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '1 · Codex' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: /Pending Test/ }).press('Enter');
   await expect(page.getByRole('heading', { name: 'We ask before reading' })).toBeVisible();
   expect(await receive('shell', { ...shell, scope: codex.accounts[0].subscriptionRef, scopeRevision: 1 })).toBe(true);
-  await expect(page.getByRole('button', { name: /Codex/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '1 · Codex' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('TE-05: saved percentage basis changes both the quota value and bar on load and live', async ({ page }) => {
@@ -551,6 +551,212 @@ test('D703: only verified recent activity lights a steady lamp in Reduce Motion'
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await receive('appearance', { ...appearance, reduceMotion: true })).toBe(true);
   expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('none');
+});
+
+test('TE empty quota offers the real Subscriptions action', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = [];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-top')).not.toContainText('No readings');
+  await expect(page.getByRole('heading', { name: 'No subscriptions yet' })).toBeVisible();
+  const add = page.getByRole('button', { name: 'Subscriptions', exact: true });
+  await expect(add).toBeVisible({ timeout: 1500 });
+  await add.click();
+  expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('openSettingsSubscriptions');
+  await expect(page.locator('[data-role=te-next]')).toBeDisabled();
+});
+
+test('TE D712 a retained reading remains available through one hour and never after a failure', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = data.projection.rows.slice(0, 1);
+  const [row] = data.projection.rows;
+  row.accounts[0].observedAt = '2026-11-04T11:50:01Z';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Available: Codex' })).toBeVisible();
+  row.accounts[0].observedAt = '2026-11-04T11:50:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-reading.stale')).toContainText('10m ago');
+  await expect(page.locator('[data-role=quota-value]').first()).toBeVisible();
+  const available = page.getByRole('heading', { name: 'Available: Codex' });
+  await expect(available).toBeVisible();
+  row.state = 'stale';
+  Object.assign(row.accounts[0], { observedAt: '2026-11-04T11:00:00Z', valueState: 'retained' });
+  expect(await receive('display', { data })).toBe(true);
+  await expect(available).toBeVisible();
+  await expect(page.locator('[data-role=tape-lane] .te-tape-available').first()).toBeVisible();
+  expect(await receive('tick', { nowUnixMs: String(+now + 1), reason: 'deadline' })).toBe(true);
+  await expect(available).toHaveCount(0);
+  row.state = 'failed';
+  Object.assign(row.accounts[0], { observedAt: '2026-11-04T11:50:00Z', lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+  expect(await receive('display', { data })).toBe(true);
+  await expect(available).toHaveCount(0);
+});
+
+test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
+  const data = readings();
+  const [codex, , , gemini] = data.projection.rows;
+  Object.assign(gemini.accounts[0].windows[0], { full: false, remainingPercent: 22 });
+  codex.accounts[0].windows[0].remainingPercent = 0;
+  codex.accounts[0].windows[0].resetsAt = '2026-11-04T15:00:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  const reading = page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' });
+  await expect(reading).toBeVisible();
+  await reading.focus();
+  await expect(reading).toBeFocused();
+  await page.keyboard.press('Enter');
+  const gap = page.locator('[data-role=te-quota-gap]');
+  await expect(gap).toContainText('Gap');
+  await expect(gap).toContainText('Codex');
+  const resetTime = await page.evaluate(() => new Date('2026-11-04T15:00:00Z')
+    .toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }));
+  await expect(gap.locator('h2')).toContainText(`Codex · 5 hours used up · resets at ${resetTime}`);
+  await expect(gap.locator('h2 small')).toHaveText('Gap 3h');
+  await expect(gap).toContainText('No subscription can cover the entire gap');
+  const lanes = gap.locator('[data-role=tape-lane]');
+  await expect(lanes).toHaveCount(4);
+  await expect(lanes.filter({ hasText: 'Codex' }).locator('.te-tape-gap')).toHaveAttribute('data-tape-right', '87.5%');
+  await expect(lanes.filter({ hasText: 'Claude Code' }).locator('.te-tape-gap')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(gap).toHaveCount(0);
+});
+
+test('SOL-1715-3: an app-owned scope change closes a different subscription gap', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
+  const data = readings();
+  const [codex, claude, , gemini] = data.projection.rows;
+  const subscriptionRef = '00000000000000c1';
+  const [account] = claude.accounts;
+  account.subscriptionRef = subscriptionRef;
+  data.subscriptions.push({ subscriptionRef, accounts: [{ tool: claude.id, account }] });
+  Object.assign(gemini.accounts[0].windows[0], { full: false, remainingPercent: 22 });
+  codex.accounts[0].windows[0].remainingPercent = 0;
+  codex.accounts[0].windows[0].resetsAt = '2026-11-04T15:00:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' }).click();
+  await expect(page.locator('[data-role=te-quota-gap]')).toContainText('Codex');
+
+  expect(await receive('shell', { ...shell, scope: subscriptionRef, scopeRevision: 1 })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);
+  await expect(page.locator('[data-role=te-quota-gap]')).toHaveCount(0);
+  await expect(page.locator('.te-gap-reading[aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator('.te-lower h2')).toHaveText('Claude Code · Synthetic plan');
+  await expect(page.locator('.te-lower [data-role=tape-lane]')).toHaveText(['5 hours', 'Week']);
+});
+
+test('TE a changed vendor format checks for updates only when the host can do so', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const [row] = data.projection.rows;
+  row.state = 'failed';
+  Object.assign(row.accounts[0], { valueState: 'retained',
+    lastFailure: { code: 'schema_changed', at: '2026-11-04T11:59:00Z' } });
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(page.getByRole('button', { name: /Check for updates/ })).toHaveCount(0, { timeout: 1500 });
+  expect(await receive('appearance', { ...appearance, teCanUpdate: true })).toBe(true);
+  await page.getByRole('button', { name: /Check for updates/ }).click();
+  expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
+});
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`TE D712 long availability stays on one line with all tape lanes (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale } });
+    const data = readings();
+    const seed = data.projection.rows[0];
+    for (const [id, name] of [['kimi', 'Kimi Extended Workspace'], ['antigravity', 'Antigravity Extended Workspace']]) {
+      const row = structuredClone(seed);
+      Object.assign(row, { id, name: { en: name, zh: name } });
+      Object.assign(row.accounts[0], { subscriptionRef: null, accountLocator: null });
+      data.projection.rows.push(row);
+    }
+    for (const [i, row] of data.projection.rows.entries()) {
+      if (i < 4) row.name = { en: row.name.en + ' Workspace Plus', zh: row.name.zh + ' Workspace Plus' };
+    }
+    expect(await receive('display', { data })).toBe(true);
+    const heading = page.locator('.te-lower h2').first();
+    await expect(heading).toHaveText(locale === 'en' ? /^Available: 5 subscriptions, Gemini CLI(?: Workspace)? \(PAYG\)$/ : /^能用：5 家、Gemini CLI(?: Workspace Plus)?（按量）$/);
+    expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 22)).toBe(true);
+    const lastLane = page.locator('[data-role=tape-lane]').last();
+    await expect(lastLane).toContainText('Gemini CLI');
+    expect(await lastLane.evaluate(el => el.getBoundingClientRect().bottom <= el.closest('.te-lower').getBoundingClientRect().bottom)).toBe(true);
+  });
+}
+
+for (const [locale, abbreviated] of [
+  ['en', 'Available: 5 subscriptions, DeepSeek (PAYG)'],
+  ['zh-CN', '能用：5 家、DeepSeek（按量）'],
+]) {
+  test(`SOL-1715-1 abbreviation keeps the paid API provider and all tape lanes visible (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const data = readings();
+    const seed = data.projection.rows[0];
+    const regular = structuredClone(seed);
+    regular.id = 'kimi';
+    Object.assign(regular.accounts[0], { subscriptionRef: null, accountLocator: null });
+    data.projection.rows.push(regular);
+    for (const [i, row] of data.projection.rows.entries()) {
+      const name = ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI', 'Kimi'][i] + ' Extended Workspace Plus';
+      row.name = { en: name, zh: name };
+    }
+    const deepseek = structuredClone(seed);
+    const ref = '0123456789abcde0';
+    Object.assign(deepseek, { id: 'deepseek', vendorKey: 'deepseek', name: { en: 'DeepSeek', zh: 'DeepSeek' } });
+    Object.assign(deepseek.accounts[0], { kind: 'api', route: 'api_key_api', subscriptionRef: ref, accountLocator: ref,
+      windows: [], credits: { balance: 20, unit: 'money', currency: 'USD' } });
+    data.projection.rows.push(deepseek);
+    data.subscriptions.push({ subscriptionRef: ref, accounts: [{ tool: deepseek.id, account: deepseek.accounts[0] }] });
+
+    expect(await receive('display', { data })).toBe(true);
+    const conclusion = page.locator('.te-quota-conclusion');
+    await expect(conclusion).toHaveText(abbreviated);
+    expect(await conclusion.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 22)).toBe(true);
+    const lanes = page.locator('[data-role=tape-lane]');
+    await expect(lanes).toHaveCount(4);
+    expect(await lanes.evaluateAll(items => items.every(el => {
+      const lane = el.getBoundingClientRect(), panel = el.closest('.te-lower').getBoundingClientRect();
+      return lane.height > 0 && lane.top >= panel.top && lane.bottom <= panel.bottom;
+    }))).toBe(true);
+  });
+}
+
+for (const [locale, heading] of [
+  ['zh-CN', '能用：Codex、Claude Code、DeepSeek（按量）'],
+  ['en', 'Available: Codex, Claude Code, DeepSeek (PAYG)'],
+]) {
+  test(`TE D712 lists verified pay-as-you-go last with its billing label (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale } });
+    const data = readings();
+    const [codex, claude] = data.projection.rows;
+    const deepseek = structuredClone(codex);
+    Object.assign(deepseek, { id: 'deepseek', vendorKey: 'deepseek', name: { en: 'DeepSeek', zh: 'DeepSeek' } });
+    Object.assign(deepseek.accounts[0], { kind: 'api', route: 'api_key_api', subscriptionRef: null,
+      accountLocator: null, windows: [], credits: { balance: 20, unit: 'money', currency: 'USD' } });
+    data.projection.rows = [deepseek, codex, claude];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+  });
+}
+
+test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const label = 'Claude Code Extended Workspace Plus';
+  data.projection.rows[1].name = { en: label, zh: label };
+  expect(await receive('display', { data })).toBe(true);
+  const row = page.getByRole('row').filter({ hasText: label });
+  const name = row.getByText(label, { exact: true });
+  await expect(name).toHaveAttribute('title', label);
+  const geometry = await row.evaluate(el => {
+    const [width, ...values] = getComputedStyle(el).gridTemplateColumns.split(' ').map(Number.parseFloat);
+    const label = el.querySelector('strong span[title]');
+    return { width, values, gap: getComputedStyle(el).columnGap, overflow: getComputedStyle(label).textOverflow,
+      clips: label.scrollWidth > label.clientWidth };
+  });
+  expect(geometry).toEqual({ width: 100, values: Array(3).fill(geometry.values[0]), gap: '8px', overflow: 'ellipsis', clips: true });
 });
 
 test('D712: the empty dot matrix shows a muted Model legend with no lit dots', async ({ page }) => {

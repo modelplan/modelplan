@@ -199,6 +199,23 @@ type CockpitUsageWindow struct {
 	OtherProjects    CockpitUsageOther        `json:"otherProjects"`
 	OtherSessions    CockpitUsageOther        `json:"otherSessions"`
 	BackgroundReview *CockpitBackgroundReview `json:"backgroundReview" null:"coalesced"`
+	// SubscriptionProjects is omitted by older engines and empty when no subscriptions have attributable usage.
+	SubscriptionProjects *[]CockpitUsageProjectScope `json:"subscriptionProjects,omitempty" schema:"maxItems=128" null:"forbidden"`
+}
+
+// CockpitUsageProjectScope ranks projects within one verified subscription using its full session history for this window.
+type CockpitUsageProjectScope struct {
+	SubscriptionRef string                      `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	SessionCount    int                         `json:"sessionCount" schema:"minimum=0"`
+	Projects        []CockpitUsageScopedProject `json:"projects" schema:"maxItems=200"`
+	OtherProjects   int                         `json:"otherProjects" schema:"minimum=0"`
+}
+
+type CockpitUsageScopedProject struct {
+	Kind     CockpitProjectKind `json:"kind"`
+	Label    *string            `json:"label" null:"coalesced"`
+	Tokens   int64              `json:"tokens" schema:"minimum=0"`
+	Sessions int                `json:"sessions" schema:"minimum=1"`
 }
 
 // CockpitUsageTokens: Total is the sum of the days whose parts are all known; Complete is false when some day was
