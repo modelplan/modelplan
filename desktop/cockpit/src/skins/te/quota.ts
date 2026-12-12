@@ -141,11 +141,29 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   const usages = new Map<string, { current: string | null; at: number; tokens: number; position: number }>();
+  const addUsage = (model: string, current: string | null, at: number, tokens: number, position: number) => {
+    const previous = usages.get(model);
+    usages.set(model, { current: previous && previous.at > at ? previous.current : current ?? previous?.current ?? null,
+      at: Math.max(previous?.at ?? 0, at), tokens: tokens + (previous?.tokens ?? 0),
+      position: Math.min(previous?.position ?? Infinity, position) });
+  };
+  const counted = new Map<number, Set<string>>();
+  for (const scope of usage?.subscriptionProjects ?? []) {
+    const position = positions.get(scope.subscriptionRef);
+    if (position === undefined || !scope.models) continue;
+    const ids = new Set<string>();
+    for (const model of scope.models) {
+      const at = Date.parse(model.lastObservedAt);
+      if (!byID.has(model.model) || !(at >= since && at <= now) || ids.has(model.model)) continue;
+      addUsage(model.model, model.effort, at, model.tokens, position);
+      ids.add(model.model);
+    }
+    counted.set(position, ids);
+  }
   for (const session of sessions.values()) {
-    const previous = usages.get(session.model);
-    usages.set(session.model, { current: previous && previous.at > session.at ? previous.current : session.effort,
-      at: Math.max(previous?.at ?? 0, session.at), tokens: session.tokens + (previous?.tokens ?? 0),
-      position: Math.min(previous?.position ?? Infinity, session.position) });
+    // Live/listed rows may update the effort. Their tokens already occur in a matching scoped aggregate.
+    addUsage(session.model, session.effort, session.at,
+      counted.get(session.position)?.has(session.model) ? 0 : session.tokens, session.position);
   }
   return [...usages].map(([id, use]) => ({ model: byID.get(id)!, ...use })).sort((a, b) =>
     b.tokens - a.tokens || Number(b.current === b.model.recommended) - Number(a.current === a.model.recommended) || a.position - b.position);

@@ -164,6 +164,7 @@ type UsageProjectScope struct {
 	SubscriptionRef string
 	SessionCount    int
 	Projects        []UsageRow
+	SessionRows     []UsageRow
 }
 
 // UsageOther: the rows past the cap, summed.
@@ -342,7 +343,7 @@ func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func
 		members := bySubscription[ref]
 		_, projects := projectRows(members, share)
 		sortRows(projects)
-		scopes = append(scopes, UsageProjectScope{SubscriptionRef: ref, SessionCount: len(members), Projects: projects})
+		scopes = append(scopes, UsageProjectScope{SubscriptionRef: ref, SessionCount: len(members), Projects: projects, SessionRows: members})
 	}
 	return scopes
 }

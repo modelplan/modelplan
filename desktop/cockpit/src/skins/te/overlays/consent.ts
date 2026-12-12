@@ -2,6 +2,7 @@
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
+import type { QuotaLocation } from '../../../first-run-detection.js';
 import { brand } from '../brand.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
@@ -29,14 +30,25 @@ const loginFiles = new Map([
   ['kimi', '~/.kimi-code/credentials/kimi-code.json'],
 ]);
 
-export function sourceDescription(c: TE, tool: string, compact = false) {
-  const direct = consentSources(c, tool);
-  const sources = direct.length ? direct : c.detected.find(entry => entry.id === tool && entry.detected)?.quotaLocations ?? [];
+function detectedLocations(c: TE, tool: string): QuotaLocation[] {
+  const detected = c.detected.find(entry => entry.id === tool && entry.detected);
+  return [...new Set([...detected?.quotaSources ?? [], ...detected?.quotaLocations ?? []])];
+}
+
+function sourceLabel(c: TE, tool: string, source: QuotaLocation, compact: boolean) {
   const words = teConsentWords[c.appearance.locale];
-  const login = tool === 'claude' ? words.claudeLogin : tool === 'zai' ? words.zcodeLogin :
+  if (source === 'runtime') return words.runtimeSource;
+  if (source === 'status') return words.statusSource;
+  return tool === 'claude' ? words.claudeLogin : tool === 'zai' ? words.zcodeLogin :
     compact && tool === 'cursor' ? '~/…/Cursor/User/globalStorage/state.vscdb' : loginFiles.get(tool);
-  const labels = sources.map(source => source === 'runtime' ? words.runtimeSource : source === 'status' ? words.statusSource : login);
-  return labels.filter(Boolean).join(' · ') || words.unknownSource;
+}
+
+export function consentLocationsHTML(c: TE, tool: string) {
+  const labels = detectedLocations(c, tool).map(location => {
+    const label = sourceLabel(c, tool, location, true);
+    return label ? `<small title="${html(sourceLabel(c, tool, location, false) ?? label)}">${html(label)}</small>` : '';
+  });
+  return labels.join('') || `<small>${teConsentWords[c.appearance.locale].unknownSource}</small>`;
 }
 
 export function focusedConsentHTML(c: TE) {
@@ -47,6 +59,9 @@ export function consentPanel(c: TE) {
   const tool = consentTool(c);
   if (!tool) return `<h2>${c.text('consentTitle')}</h2><p>${teConsentWords[c.appearance.locale].chooseOne}</p>`;
   const sources = consentSources(c, tool.id);
+  const locations = sources.length ? sources : detectedLocations(c, tool.id);
+  const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||
+    teConsentWords[c.appearance.locale].unknownSource;
   const manage = `<button type="button" ${sources.length ? 'class="te-outline"' : 'data-primary'} data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}${sources.length ? '' : '<span aria-hidden="true"> ⏎</span>'}</button>`;
   const confirm = sources.length ?
     `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${teConsentWords[c.appearance.locale].allowRead}</button>` :
@@ -56,7 +71,7 @@ export function consentPanel(c: TE) {
   return `<h2 data-role="consent-title" tabindex="-1">${html(tool.name)} · ${c.text('consentTitle')}</h2><dl class="te-consent">
       <dt>${teConsentWords[c.appearance.locale].reads}</dt><dd>${[teConsentWords[c.appearance.locale].quotaWindows, teConsentWords[c.appearance.locale].remainingAmounts, teConsentWords[c.appearance.locale].resetTimes].map(item =>
       `<div>${item}</div>`).join('')}</dd>
-      <dt>${teConsentWords[c.appearance.locale].from}</dt><dd>${html(sourceDescription(c, tool.id))}</dd>
+      <dt>${teConsentWords[c.appearance.locale].from}</dt><dd>${html(from)}</dd>
       <dt>${teConsentWords[c.appearance.locale].keeps}</dt><dd>${teConsentWords[c.appearance.locale].keepsHint}</dd>
       <dt>${teConsentWords[c.appearance.locale].never}</dt><dd>${teConsentWords[c.appearance.locale].neverHint}</dd>
       </dl>${actions}`;
@@ -65,12 +80,9 @@ export function consentPanel(c: TE) {
 /** First run: the detected tools that still wait for consent. */
 export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnType<typeof pendingTools>) {
   const tourFirst = firstRun && c.appearance.teTour;
-  const detectedHTML = firstRun ? visiblePending.map(tool => {
-    const location = html(sourceDescription(c, tool.id, true));
-    return `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
+  const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
-      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}<small title="${html(sourceDescription(c, tool.id))}">${location}</small></span></div>`;
-  }).join('') +
+      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`).join('') +
     (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '') : '';
   return detectedHTML;
 }

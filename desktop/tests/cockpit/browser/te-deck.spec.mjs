@@ -837,7 +837,8 @@ test('D692 audit: first-run and review disclose the concrete managed and eligibl
   const rows = page.locator('.te-first-row');
   await expect(rows.filter({ hasText: 'Codex' })).toContainText('~/.codex/auth.json');
   await expect(rows.filter({ hasText: 'Claude Code' })).toContainText('The tool’s status-line readings');
-  await expect(rows.filter({ hasText: 'Claude Code' })).not.toContainText('Keychain');
+  await expect(rows.filter({ hasText: 'Claude Code' })).toContainText('macOS Keychain');
+  await expect(rows.filter({ hasText: 'Claude Code' })).toContainText('.credentials.json');
   await expect(rows.filter({ hasText: 'Antigravity' })).toContainText('The tool’s local runtime interface');
   const cursorLocation = rows.filter({ hasText: 'Cursor' }).locator('small');
   await expect(cursorLocation).toContainText('/state.vscdb');
@@ -847,4 +848,14 @@ test('D692 audit: first-run and review disclose the concrete managed and eligibl
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
   expect(await receive('detected', { tools: [{ ...tools[0], quotaLocations: ['/Users/synthetic/private.json'] }] })).toBe(false);
   await expect(page.locator('.te-consent dd').nth(1)).toHaveText('~/.codex/auth.json');
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '2 · Claude Code', exact: true }).click();
+  await expect(page.locator('.te-consent dd').nth(1)).toHaveText('The tool’s status-line readings');
+  await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+  const intents = action => page.evaluate(name => window.sent.filter(message => message.action === name), action);
+  expect(await intents('openSettingsRow')).toContainEqual(expect.objectContaining({ key: 'claude' }));
+  expect(await intents('deckConsent')).toEqual([]);
+  await page.getByRole('button', { name: /Allow and read/ }).click();
+  expect(await intents('deckConsent')).toEqual([expect.objectContaining({ key: 'claude', sources: ['status'] })]);
 });
