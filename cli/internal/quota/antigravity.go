@@ -559,6 +559,9 @@ func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[s
 	return out, ""
 }
 
+// antigravityWeeklyBlockPrefix opens the service's note on a five-hour bucket that an exhausted weekly cap blocks.
+const antigravityWeeklyBlockPrefix = "You have hit your weekly limit, the 5-hour limit does not currently apply."
+
 // parseAntigravitySummary reads RetrieveUserQuotaSummary: groups of 5-hour and weekly buckets.
 // Reference: Token Monitor@417f84d2 probe.js:530-610 (quotaSummaryWindows and its helpers).
 func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
@@ -568,6 +571,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		DisplayName string   `json:"displayName"`
 		Window      string   `json:"window"`
 		Disabled    bool     `json:"disabled"`
+		Description string   `json:"description"`
 		Fraction    *float64 `json:"remainingFraction"`
 		Remaining   *struct {
 			Fraction *float64 `json:"remainingFraction"`
@@ -618,9 +622,16 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	for _, g := range groups {
 		name := antigravityGroupName(g.DisplayName)
 		var session, weekly []Window
+		blockedFiveHour := false
 		for _, bk := range g.Buckets {
 			kind := antigravityBucketKind(bk.Window, bk.BucketID, bk.DisplayName)
 			if kind == "" || bk.Disabled {
+				// Reference: Token Monitor@9a9ac76a renderer/providers/antigravity/windows.js. A disabled five-hour bucket
+				// with no reset of its own whose note is the service's weekly-cap reason is blocked, not unknown.
+				if kind == "five_hour" && bk.Disabled && (len(bk.Reset) == 0 || string(bk.Reset) == "null") &&
+					strings.HasPrefix(bk.Description, antigravityWeeklyBlockPrefix) {
+					blockedFiveHour = true
+				}
 				continue
 			}
 			fr := bk.Fraction
@@ -657,6 +668,20 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			} else {
 				w.WindowMinutes = 7 * 24 * 60
 				weekly = append(weekly, w)
+			}
+		}
+		// The weekly cap must be fully used (a real zero, not a rounded reading) before the five-hour row shows zero left.
+		if blockedFiveHour && len(session) == 0 {
+			for _, w := range weekly {
+				if *w.UsedPercent == 100 {
+					limit := name
+					if name == "Gemini" {
+						limit = ""
+					}
+					zero := 100.0
+					session = append(session, Window{Kind: "five_hour", Limit: limit, UsedPercent: &zero, WindowMinutes: 300, ResetMode: "fixed", ObservedAt: now.UTC()})
+					break
+				}
 			}
 		}
 		e.Windows = append(e.Windows, append(session, weekly...)...)
