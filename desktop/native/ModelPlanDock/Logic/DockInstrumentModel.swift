@@ -267,6 +267,31 @@ public enum DockInstrumentProjection {
             window.isGeneral && !input.fullWindowIDs.contains(window.id) && admittedRemaining(window, in: input, now: now) == 0
         }
     }
+
+    private static func bindingCandidate(_ window: DockQuotaWindowInput, in input: DockInstrumentInput,
+                                         now: Date) -> DockBindingWindow.Candidate? {
+        guard let remaining = admittedRemaining(window, in: input, now: now) else { return nil }
+        return .init(id: window.id, remaining: remaining,
+                     exhausted: remaining == 0 && !input.fullWindowIDs.contains(window.id),
+                     resetsAt: window.resetsAt, runOutAt: input.dataState == .fresh ? window.runOutAt : nil)
+    }
+
+    private static func hardLimitRunOut(_ candidate: DockBindingWindow.Candidate, in input: DockInstrumentInput,
+                                        now: Date) -> Date? {
+        guard candidate.remaining > 0, !input.fullWindowIDs.contains(candidate.id),
+              candidate.runsOutBeforeReset(now: now) else { return nil }
+        return candidate.runOutAt
+    }
+
+    /// The first admitted forecast that can stop the subscription, with that window's own reset.
+    public static func earliestGeneralHardLimitForecast(in input: DockInstrumentInput, now: Date)
+        -> (runOutAt: Date, resetsAt: Date?)? {
+        input.windows.lazy.filter(\.isGeneral).compactMap { window -> (runOutAt: Date, resetsAt: Date?)? in
+            guard let candidate = bindingCandidate(window, in: input, now: now),
+                  let runOut = hardLimitRunOut(candidate, in: input, now: now) else { return nil }
+            return (runOut, candidate.resetsAt)
+        }.min { $0.runOutAt < $1.runOutAt }
+    }
     /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
     public static let apiBalanceWindowID = "balance"
     public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow)) throws -> DockInstrumentReading {
@@ -312,13 +337,7 @@ public enum DockInstrumentProjection {
         let longer=rest.first { $0.period == .week } ?? rest.last
         let outer=longer ?? shortest, inner=longer == nil ? nil : shortest
         // D661: a pinned window never switches; otherwise the window that will stop the user first (CodexBar order, D661a hysteresis).
-        let candidates=general.compactMap{w -> DockBindingWindow.Candidate? in
-            guard let r=value(w) else{return nil}
-            var retained=false
-            if case .retained = w.validity {retained=true}
-            return .init(id:w.id,remaining:r,exhausted:r<=0 && !isFull(r,w),resetsAt:w.resetsAt,
-                         runOutAt:retained||input.dataState != .fresh ? nil:w.runOutAt)
-        }
+        let candidates = general.compactMap { bindingCandidate($0, in: input, now: now) }
         // A pinned window never reaches the selection, so it never touches the hold either: the card evaluates every window
         // with a pin (DockCardContent), and those single-window passes used to overwrite the held window.
         let pinned=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
@@ -329,12 +348,10 @@ public enum DockInstrumentProjection {
         let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
         let widgetRunOut = selected.flatMap { window -> Date? in
-            guard let remaining, remaining > 0,
-                  let candidate = candidates.first(where: { $0.id == window.id }),
-                  candidate.runsOutBeforeReset(now: now),
-                  blockingGeneralWindows(in: input, now: now).isEmpty,
-                  !general.contains(where: { isAtOverageLimit($0, in: input, now: now) }) else { return nil }
-            return candidate.runOutAt
+            guard let candidate = candidates.first(where: { $0.id == window.id }),
+                  let runOut = hardLimitRunOut(candidate, in: input, now: now),
+                  blockingGeneralWindows(in: input, now: now).isEmpty else { return nil }
+            return runOut
         }
         let shown=remaining.map{input.showUsedPercent ? 100-$0:$0}
         let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? (input.dataState == .fresh ? input.balanceReadout : nil) ?? "--"
