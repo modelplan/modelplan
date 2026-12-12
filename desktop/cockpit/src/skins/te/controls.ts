@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+import { COCKPIT_RANGES } from '../../range.js';
+import { teCommonWords, tePageNames, teRangeNames } from '../../strings/te/common.js';
+import { teModelWords } from '../../strings/te/models.js';
+import { brand } from './brand.js';
+import { dotMatrix, effortMark } from './dot.js';
+import { pendingTools } from './overlays/consent.js';
+import { rowBrand } from './page.js';
+import { PAGE_SIZE, limiting } from './quota.js';
+import type { ModelKey, QuotaRow } from './quota.js';
+import type { TE } from './state.js';
+import { escapeHTML as html } from './tape.js';
+
+const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
+  'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
+  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', 'M5.5 2.5h3v9h-3z',
+  // 7: 到操控台 (a window with its title bar), 8: 展开 (a window with a small one inside); prototype IC_* (D22).
+  'M1.5 2.5h11v9h-11zM1.5 5h11', 'M1.5 2.5h11v9h-11zM3.5 4.5h4v3h-4z'];
+export const icon = (index: number) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+  <path d="${icons[index]}" ${index < 2 ? 'fill="currentColor"' : 'fill="none" stroke="currentColor"'}/></svg>`;
+  export const detents = [['L', -100], ['M', -50], ['H', 0], ['XH', 50], ['MAX', 100]] as const;
+
+export function buildControls(c: TE) {
+  const dialLabels = detents.map(([label, degrees]) => {
+    const angle = degrees * Math.PI / 180;
+    const x = 56 + 51 * Math.sin(angle), y = 56 - 51 * Math.cos(angle);
+    const starOffset = degrees < 0 ? -10 : 6;
+    return `<text data-role="te-detent" x="${x}" y="${y}">${label}</text><circle cx="${56 + 42 * Math.sin(angle)}" cy="${56 - 42 * Math.cos(angle)}" r="1.5"></circle>
+      <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`;
+  }).join('');
+  c.root.className = 'te-deck private-content';
+  c.root.dataset.role = 'te-deck';
+  c.root.dataset.form = c.form;
+  c.root.style.transformOrigin = '50% 0';
+  c.root.innerHTML = `<i class="te-brand" data-grid aria-hidden="true"></i>
+    <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
+    <div class="te-range" data-grid role="group">${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
+    ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
+    ${Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
+    ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
+    <div class="te-screen" data-grid data-role="te-screen"></div>
+    <div class="te-pages">${tePageNames.en.map((_, index) => c.button('te-page-key', 'page' + index)).join('')}</div>
+    <div class="te-models">${Array.from({length: 4}, (_, index) => c.button('te-model-key', 'model' + index)).join('')}</div>
+    <output class="te-dot" data-grid data-role="te-dot"></output>
+    <svg class="te-dial-scale" width="112" height="112" aria-hidden="true">${dialLabels}</svg>
+    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>
+    ${c.glance ? c.button('te-expand', 'expand') : ''}`;
+}
+
+/** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */
+export function paintDial(c: TE, key: ModelKey | undefined) {
+  const dial = c.get<HTMLButtonElement>('te-dial');
+  dial.disabled = !key?.current || !key.model.efforts.some(effort => effort.effort === key.current);
+  dial.setAttribute('aria-label', c.text('preview'));
+  const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.current ?? null;
+  const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
+  dial.style.setProperty('--te-detent', (detents[detent]?.[1] ?? -100) + 'deg');
+  c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
+    label.classList.toggle('current', index === detent);
+    label.classList.toggle('recommended', detents[index][0] === effortMark(key?.model.recommended));
+  });
+  return displayedEffort;
+}
+
+export function paintFinish(c: TE) {
+  c.root.dataset.finish = c.appearance.theme === 'day' ? 'silver' : 'black';
+  c.root.dataset.contrast = String(!!c.appearance.teContrast || matchMedia('(prefers-contrast: more)').matches);
+  document.documentElement.lang = c.appearance.locale;
+  c.root.dataset.reduceMotion = String(c.appearance.reduceMotion || (!c.appearance.teMotionOff && c.reduced.matches));
+}
+
+export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number) {
+  c.get('te-close').innerHTML = icon(4) + c.text('close');
+  c.get('te-all').textContent = c.text('all');
+  c.get('te-all').setAttribute('aria-pressed', String(!selected));
+  const pageKey = c.get<HTMLButtonElement>('te-next');
+  pageKey.disabled = maxPage === 0;
+  pageKey.innerHTML = icon(5) + c.text('next');
+}
+
+export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
+  c.buttons('te-range-key').forEach((button, index) => {
+    const value = COCKPIT_RANGES[index];
+    button.textContent = teRangeNames[c.appearance.locale][value];
+    button.setAttribute('aria-pressed', String(value === c.range));
+  });
+  c.subKeys.forEach((button, index) => {
+    const row = detectionList ? undefined : visible[index];
+    const detectedOnly = detectionList ? visiblePending[index] : undefined;
+    const name = row ? c.local(row.row.name) : detectedOnly?.name ?? '';
+    button.disabled = !row && !detectedOnly;
+    button.dataset.running = String(!!row?.workingUntil);
+    button.dataset.exhausted = String(!!row && limiting(row.windows)?.remaining === 0);
+    button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
+    button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
+    const content = `<b>${index + 1}</b>${row ? rowBrand(c, row) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
+    if (button.innerHTML !== content) button.innerHTML = content;
+  });
+  c.buttons('te-page-key').forEach((button, index) => {
+    button.innerHTML = icon(index) + tePageNames[c.appearance.locale][index];
+    button.setAttribute('aria-pressed', String(index === c.screenPage));
+  });
+  c.modelButtons.forEach((button, index) => {
+    const entry = c.models[index];
+    button.disabled = index === 3 ? c.models.length <= 3 : !entry;
+    button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
+    const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
+    button.innerHTML = index === 3 ? `<span class="te-model-window">${c.text('more')}${c.models.length > 3 ? ' +' + (c.models.length - 3) : ''}</span>` :
+      entry ? `<span class="te-model-window"><span>${html(parts?.[1] ?? entry.model.name)}</span>
+        <span class="te-model-bottom"><span>${html(parts?.[2] ?? '')}</span><b>${entry.current === entry.model.recommended ?
+        '<i class="star">★</i>' : ''}${effortMark(entry.current)}</b></span></span>` : '';
+    button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
+  });
+}
+
+export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: string | null) {
+  const dot = c.get('te-dot');
+  const showingPreview = !!c.preview && !c.holdingDial;
+  const caption = showingPreview ? teModelWords[c.appearance.locale].previewDisplay : key?.model.name ?? teModelWords[c.appearance.locale].emptyModelDisplay;
+  const currentCaption = showingPreview && key?.current ? `${teModelWords[c.appearance.locale].currentDisplay} ${effortMark(key.current)}` : '';
+  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${effortMark(displayedEffort)}` :
+    teModelWords[c.appearance.locale].emptyModelDisplay;
+  const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
+  if (dot.getAttribute('aria-label') !== accessibleLabel) {
+    dot.setAttribute('aria-label', accessibleLabel);
+    dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, currentCaption);
+  }
+  return showingPreview;
+}
