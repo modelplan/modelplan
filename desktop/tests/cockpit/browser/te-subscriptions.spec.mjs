@@ -112,7 +112,11 @@ test('D712: English subscription actions fit and login help stays in the status 
   await expect(action).toBeVisible();
   expect(await action.evaluate(button => {
     const screen = button.closest('[data-role=te-sub-manager]');
-    return button.getBoundingClientRect().right <= screen.getBoundingClientRect().left + screen.clientLeft + screen.clientWidth;
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    const right = screen.getBoundingClientRect().left + screen.clientLeft + screen.clientWidth;
+    return button.getBoundingClientRect().right <= right && label.getClientRects().length === 1 &&
+      label.getBoundingClientRect().right <= button.getBoundingClientRect().right;
   })).toBe(true);
   const status = screen.locator('.te-sub-status[data-state=signed-out]');
   const hint = status.getByText('Sign in from Terminal first', { exact: true });

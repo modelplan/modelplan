@@ -368,7 +368,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   border-bottom:1px solid var(--te-empty) }
 .te-sub-heading h2 { margin:0; font:700 14px 'DM Sans',system-ui,sans-serif }
 .te-sub-manage-screen small { color:var(--te-muted); font:500 11px 'DM Sans',system-ui,sans-serif }
-.te-sub-manage-row { display:grid; grid-template-columns:minmax(0,1fr) 150px 136px; align-items:center;
+.te-sub-manage-row { display:grid; grid-template-columns:minmax(0,1fr) 150px 156px; align-items:center;
   gap:8px; min-height:48px; padding:0 12px 0 10px; border-bottom:1px solid var(--te-empty) }
 .te-sub-manage-row[data-expanded=true] { box-shadow:inset 3px 0 var(--te-ink) }
 .te-sub-summary, .te-sub-grid button { display:grid; text-align:left; align-items:center; grid-template-columns:20px minmax(0,1fr);
@@ -385,7 +385,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-sub-status i { display:grid; place-items:center; flex:0 0 12px; height:13px; font:700 11px 'DM Sans',system-ui,sans-serif;
   background:var(--te-ink); color:var(--te-glass) }
 .te-sub-row-action { display:grid; justify-items:end }
-.te-sub-row-action button { max-width:100%; white-space:normal }
+.te-sub-row-action button { max-width:100% }
 .te-sub-primary, .te-sub-outline { appearance:none; min-height:18px; padding:0 8px; border:1px solid var(--te-ink);
   border-radius:1px; font:700 11px/16px 'DM Sans',system-ui,sans-serif; white-space:nowrap; cursor:pointer }
 .te-sub-primary { color:var(--te-glass); background:var(--te-ink) }
