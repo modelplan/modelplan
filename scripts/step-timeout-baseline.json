@@ -2,7 +2,6 @@
   ".github/workflows/desktop.yml::perf::Measure the cockpit (cold start, attached and detached open/close, idle CPU)": "e463b96695608571",
   ".github/workflows/dock-host-port.yml::contracts::Host port lifecycle, identity and factory regressions (no GUI)": "63515920f8842b8b",
   ".github/workflows/e2e-journey.yml::e2e-journey::Test journey runtime gates and actual card routing": "5b146cd24f94f9a5",
-  ".github/workflows/official-dock.yml::geometry::Generic material seam (no GUI)": "f5f5ab0fd7dd169a",
   ".github/workflows/official-dock.yml::geometry::Original vendor marks and native fonts (no GUI)": "67a0c3e90bca6dea",
   ".github/workflows/official-dock.yml::geometry::Synthetic T2 geometry tests": "cd6ba0005d7d502f",
   ".github/workflows/runner-smoke.yml::smoke::App integration tests, headless leg (classes in native-test-partition.json; no window server)": "015d4967c35e958d",

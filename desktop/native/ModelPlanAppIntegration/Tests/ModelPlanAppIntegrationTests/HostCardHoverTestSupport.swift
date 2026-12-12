@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import XCTest
 import ModelPlanDock
 @testable import ModelPlanAppIntegration
@@ -6,6 +7,19 @@ import ModelPlanDock
 @MainActor private final class SyntheticCardScheduler: DockEdgeScheduling {
     func arm(at deadline: TimeInterval, _ action: @escaping @MainActor () -> Void) {}
     func cancel() {}
+}
+
+@MainActor func dockTileFrame(_ host: StaticDockPreviewHost, id: String) throws -> CGRect {
+    let view = host.dockView
+    let placement = try XCTUnwrap(host.edgePresentation?.placement)
+    let anchor = try XCTUnwrap(view.interactionAnchor(id), "The normal-entry TE widget must show this tile")
+    XCTAssertEqual(view.ringUnitID(atLocal: CGPoint(x: anchor.midX, y: anchor.midY)), id)
+    return try XCTUnwrap(StaticDockPreviewHost.interactionGlobal(anchor, view: view, frame: placement.frame, expanded: true))
+}
+
+@MainActor func dockCardText(_ name: String, in view: NSView) -> String? {
+    if let field = view as? NSTextField, field.accessibilityIdentifier() == "dock.card.text." + name { return field.stringValue }
+    return view.subviews.lazy.compactMap { dockCardText(name, in: $0) }.first
 }
 
 /// Feed a synthetic hover into the real controller and host presentation callback.
