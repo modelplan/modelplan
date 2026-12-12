@@ -223,7 +223,8 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
       const windows = usable(row);
       return canUseQuotaReading(row, now) && (credits(row) || windows.length > 0 &&
         windows.every(window => window.full || (projectedRemaining(window, now + tapeOffset, now) ?? 0) > 0));
-    }).sort((a, b) => Number(metered(a)) - Number(metered(b)) || horizon(b) - horizon(a) || strength(b) - strength(a));
+    }).sort((a, b) => Number(metered(a)) - Number(metered(b)) ||
+      Number(a.account?.kind === 'api') - Number(b.account?.kind === 'api') || horizon(b) - horizon(a) || strength(b) - strength(a));
   }
 
   function warning(row: QuotaRow, window: QuotaWindow, now: number, available: QuotaRow[]): string {
@@ -387,7 +388,17 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
       show(names.slice(0, shown).join(separator) + suffix);
     }
     if (overflows()) show(names.length ? words.availableCount.replace('{total}', String(names.length)) : '');
-    if (paid && overflows()) show('');
+    if (paid && overflows()) {
+      const suffix = words.meteredSuffix;
+      const vendor = paid.endsWith(suffix) ? paid.slice(0, -suffix.length).trim() : paid;
+      const parts = vendor.split(/\s+/).filter(Boolean);
+      const count = words.availableCount.replace('{total}', String(names.length));
+      for (let shown = parts.length; shown > 0; shown--) {
+        heading.textContent = prefix + count + separator + tePayAsYouGo(appearance.locale, parts.slice(0, shown).join(' '));
+        if (!overflows()) return;
+      }
+      heading.textContent = prefix + count + separator + suffix.trim();
+    }
   }
 
   function refresh() {

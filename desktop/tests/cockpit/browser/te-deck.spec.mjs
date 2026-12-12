@@ -570,7 +570,7 @@ for (const locale of ['en', 'zh-CN']) {
     }
     expect(await receive('display', { data })).toBe(true);
     const heading = page.locator('.te-lower h2').first();
-    await expect(heading).toHaveText(locale === 'en' ? /^Available: .+ \+[1-5]$/ : /^能用：.+ 等 6 家$/);
+    await expect(heading).toHaveText(locale === 'en' ? /^Available: 5 subscriptions, Gemini CLI(?: Workspace)? \(PAYG\)$/ : /^能用：5 家、Gemini CLI(?: Workspace Plus)?（按量）$/);
     expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 22)).toBe(true);
     const lastLane = page.locator('[data-role=tape-lane]').last();
     await expect(lastLane).toContainText('Gemini CLI');
