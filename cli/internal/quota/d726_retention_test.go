@@ -3,6 +3,7 @@ package quota
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -106,6 +107,41 @@ func TestD721PartialRefreshDoesNotRenewLegacyWindow(t *testing.T) {
 	got := decideDisplay(after, displayAttempt{}, firstAt.Add(24*time.Hour), displayBoundary{})
 	if len(got.windows) != 1 || got.windows[0].Kind != "five_hour" {
 		t.Fatalf("a partial refresh renewed the legacy weekly window: %d windows", len(got.windows))
+	}
+}
+
+func TestD726CodexWalletSurvivesIndependentWindowExpiry(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	windowAt := acctNow
+	walletAt := windowAt.Add(23 * time.Hour)
+	goodAccount(t, cache, windowAt)
+	good := loadAccount(cache)
+	wallet := creditsFrom(true, false, json.RawMessage(`"37.5"`), walletAt)
+	attempt := &accountSnap{
+		SchemaVersion: 1,
+		ObservedAt:    walletAt,
+		Status:        "error",
+		ErrorCode:     "rpc_error",
+		Good:          good,
+		Usage:         wallet,
+		UsageRead:     true,
+	}
+	if err := save(cache, attempt); err != nil {
+		t.Fatal(err)
+	}
+
+	var report Report
+	applyAccount(&report, cache, windowAt.Add(24*time.Hour))
+	if len(report.Accounts) != 1 {
+		t.Fatalf("fresh wallet was dropped after the quota window expired: %+v", report)
+	}
+	got := report.Accounts[0]
+	if len(got.Windows) != 0 {
+		t.Fatalf("expired quota window remained visible: %+v", got.Windows)
+	}
+	if got.Credits == nil || got.Credits.Balance == nil || *got.Credits.Balance != 37.5 || !got.Credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("new wallet reading lost its value or observation time: %+v", got.Credits)
 	}
 }
 

@@ -1536,16 +1536,27 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	current := *s
 	current.Windows = decideDisplay(displayReading{windows: s.Windows, lastGoodAt: s.ObservedAt},
 		displayAttempt{}, now, displayBoundary{}).windows
-	if len(current.Windows) == 0 && (failed != nil && !failed.UsageRead && failed.Credits == nil ||
+	if failed != nil && failed.UsageRead {
+		current.Usage, current.UsageRead = failed.Usage, true
+	}
+	if current.Usage != nil {
+		observedAt := current.Usage.ObservedAt
+		if observedAt.IsZero() { // older snapshots used the account observation for this wallet
+			observedAt = current.ObservedAt
+			current.Usage.ObservedAt = observedAt
+		}
+		if observedAt.After(now) || !now.Before(observedAt.Add(accountKeep)) {
+			current.Usage, current.UsageRead = nil, false
+		}
+	}
+	freshWallet := current.UsageRead && current.Usage != nil
+	if len(current.Windows) == 0 && !freshWallet && (failed != nil && !failed.UsageRead && failed.Credits == nil ||
 		!now.Before(s.ObservedAt.Add(accountKeep))) {
 		if failed != nil && now.Sub(failed.ObservedAt) <= accountKeep && failed.Status != toolcli.RuntimeMissing {
 			r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: "error", ErrorCode: failed.failureCode(),
 				Reason: "last refresh failed at " + failed.ObservedAt.UTC().Format(time.RFC3339)})
 		}
 		return
-	}
-	if failed != nil && failed.UsageRead {
-		current.Usage, current.UsageRead = failed.Usage, true
 	}
 	s = &current
 	// Owner decision (2026-11-06, G3-20 option B): while Codex's own live account reading is

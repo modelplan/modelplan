@@ -1059,8 +1059,12 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.ObservedAt.IsZero() && e.Status == "" && len(e.Windows) == 0:
 			// A reference-only entry (a key change cleared the reading, glmReferenceOnly) has no observation to age.
 			st.Status, st.Reason = "missing", "not read yet"
-		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter:
+		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter && (len(e.Windows) > 0 || bal != nil):
 			st.Status, st.Reason = "stale", "Kimi reading older than 60 minutes"
+			account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+				Windows: append([]Window(nil), e.Windows...), Via: "native", Subscription: e.binding("api-key"),
+				ReportedModels: e.ReportedModels, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
+			r.Accounts = append(r.Accounts, account)
 		case !now.Before(e.ObservedAt.Add(nativeKeep)) && len(e.Windows) == 0 || e.ObservedAt.After(now.Add(5*time.Minute)):
 			st.Status, st.Reason = "stale", quotaKeepReason()
 		case (e.Status == toolcli.RuntimeMissing || strings.HasPrefix(e.Error, toolcli.RuntimeMissing+":")) && (!stabilityReader(x.Provider) || len(e.Windows) == 0):
