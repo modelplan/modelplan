@@ -127,6 +127,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-bar .needle::after { content:''; position:absolute; left:50%; top:-2px; width:1.5px; height:8px; background:currentColor }
 .te-deck .te-lower { position:relative; height:120px; padding-top:5px }
 .te-deck .te-lower h2 { display:flex; align-items:center; gap:5px; font:700 14px/1.15 'DM Sans',system-ui,sans-serif; margin:2px 0 4px }
+.te-deck .te-lower h2[data-available] { display:block; white-space:nowrap; overflow:hidden }
 .te-deck .te-lower h2 small { margin-left:auto; color:var(--te-muted); font-size:11px; font-weight:500 }
 .te-deck .te-lower p { margin:4px 0 }
 .te-deck .te-top[data-usage=true] .te-screen-title { height:40px }
@@ -388,3 +389,26 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 .te-tour-controls button { appearance:none; padding:0; border:0; font:inherit; color:inherit; background:none; cursor:pointer }
 .te-tour-controls button:hover { color:var(--te-ink); text-decoration:underline }
 .te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }
+/* Spec 1.3 (速览 352 × 396, corner 12): the Glance form of the same page (D695, coordinator decision: web renderer). */
+#cockpit.te-deck[data-form=glance] { width:352px; height:396px; border-radius:12px }
+.te-deck[data-form=glance] .te-range, .te-deck[data-form=glance] [data-role=te-close], .te-deck[data-form=glance] [data-role=te-all],
+.te-deck[data-form=glance] [data-role=te-next], .te-deck[data-form=glance] .te-pages, .te-deck[data-form=glance] .te-models,
+.te-deck[data-form=glance] .te-dot, .te-deck[data-form=glance] .te-dial-scale, .te-deck[data-form=glance] .te-dial { display:none }
+.te-deck[data-form=glance] .te-brand { left:12px; top:12px; width:24px; height:24px }
+.te-deck[data-form=glance] .te-wordmark { left:44px; top:12px }
+.te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }
+.te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:5px;
+  padding:0; white-space:nowrap }
+.te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:296px }
+.te-deck[data-form=glance] .te-top { height:224px }
+.te-deck[data-form=glance] .te-screen-title { height:32px }
+.te-deck[data-form=glance] .te-screen-title::before { top:6px }
+.te-deck[data-form=glance] .te-lower { height:64px; padding-top:4px }
+.te-deck[data-form=glance] .te-sub { top:348px; height:36px }
+.te-deck[data-form=glance] .te-sub[data-act="0"] { left:12px }
+.te-deck[data-form=glance] .te-sub[data-act="1"] { left:96px }
+.te-deck[data-form=glance] .te-sub[data-act="2"] { left:180px }
+.te-deck[data-form=glance] .te-sub[data-act="3"] { left:264px }
+.te-deck[data-form=glance] .te-glance-row { grid-template-columns:116px 30px minmax(0,1fr) }
+.te-deck[data-form=glance] .te-glance-row .te-window-name { color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=glance] .te-glance-row .te-value { grid-column:auto }

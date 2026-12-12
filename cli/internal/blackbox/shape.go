@@ -32,6 +32,13 @@ type profile struct {
 // placeholder name ("?1", "?2" in sorted order), so a new field shows up without its name or value.
 // Account, user, email and plan-name keys are deliberately not listed.
 var profiles = map[string]profile{
+	"claude.usage": {
+		keys: map[string]kind{
+			"five_hour": plain, "seven_day": plain, "limits": plain, "utilization": plain, "resets_at": stamp,
+			"kind": enum, "percent": plain, "extra_usage": plain, "is_enabled": plain, "used_credits": plain, "monthly_limit": plain,
+		},
+		enums: map[string]map[string]bool{"kind": set("session", "weekly_all", "weekly_scoped")},
+	},
 	// Z.ai / GLM quota/limit (zai.go; CodexBar zai.js@d4cbf1187 parseLimit, Pulse ZaiUsageService.Reply@637e08d).
 	"zai.quota_limit": {
 		keys: map[string]kind{
