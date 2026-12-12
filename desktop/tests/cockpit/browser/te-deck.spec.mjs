@@ -53,7 +53,7 @@ async function open(page, theme = 'day', load = {}) {
   return { receive, send };
 }
 
-test('designer round 2: a PAYG DeepSeek row shows its verified daily and weekly API spend', async ({ page }) => {
+test('D712: a PAYG DeepSeek row shows its verified daily and weekly API spend', async ({ page }) => {
   const data = readings();
   const row = data.projection.rows[0];
   const ref = row.accounts[0].subscriptionRef;
