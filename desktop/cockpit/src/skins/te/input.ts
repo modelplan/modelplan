@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MIT
+import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
+import type { CockpitRange } from '../../range.js';
+import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
+import { PAGE_SIZE } from './quota.js';
+import { moveForm, wipePage } from './screen.js';
+import { after } from './state.js';
+import type { TE } from './state.js';
+import { resetTape, scrub } from './tape-input.js';
+import { tapeStep } from './tape.js';
+
+export function select(c: TE, index: number) {
+  const position = c.page * PAGE_SIZE + index;
+  if (c.rows.every(row => row.consent)) {
+    const tool = pendingTools(c)[position];
+    if (tool) c.act('consent-review:' + tool.id);
+    return;
+  }
+  const row = c.rows[position];
+  if (!row) return;
+  if (row.consent) { c.act('consent-review:' + row.row.id); return; }
+  c.scope = row.id;
+  c.actions.action('scopeSelect', c.scope);
+  c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
+  c.refresh();
+}
+export function stepDial(c: TE, step: number) {
+  const key = c.models.find(entry => entry.model.id === c.modelID);
+  if (!key?.current) return;
+  const levels = key.model.efforts;
+  const current = levels.findIndex(effort => effort.effort === (c.preview ?? key.current));
+  if (current < 0) return;
+  const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
+  if (next && next !== (c.preview ?? key.current) && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
+  c.preview = next && next !== key.current ? next : null;
+  c.alerts = false; c.more = false;
+  c.refresh();
+}
+export function act(c: TE, action: string, button?: HTMLButtonElement) {
+  if (!c.active) return;
+  const selected = c.rows.find(row => row.id === c.scope);
+  const dismissed = action === 'all' ? consentTool(c) : undefined;
+  if (/^[0-3]$/.test(action)) {
+    const previous = c.scope;
+    select(c, Number(action));
+    if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c);
+    return;
+  }
+  const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
+  if (action === 'close') {
+    moveForm(c, false);
+    return;
+  }
+  if (action === 'expand') { c.actions.action('glanceToDeck'); return; }
+  else if (action === 'all' || action === 'next') {
+    resetTape(c);
+    c.scope = 'all'; c.actions.action('scopeSelect', 'all'); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+    if (action === 'next') {
+      const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
+      c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
+    }
+  } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
+    resetTape(c); c.range = action as CockpitRange; c.actions.action('rangeSelect', c.range); c.preview = null;
+  } else if (/^page[0-3]$/.test(action)) {
+    if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
+      else c.pages.models.onLeave();
+    c.screenPage = Number(action.slice(-1));
+    resetTape(c); c.preview = null; c.more = false; c.alerts = false;
+  } else if (action === 'alerts') {
+    if (c.alerts) c.reminderMemory.acknowledge();
+    c.alerts = !c.alerts; c.preview = null; c.more = false;
+  }
+  else if (action === 'dial') c.preview = null;
+  else if (action === 'subscriptions') {
+    const tool = consentTool(c)?.id ?? selected?.row.id;
+    if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
+    else c.actions.action('openSettingsSubscriptions');
+  }
+  else if (action.startsWith('consent-review:')) {
+    const id = action.slice('consent-review:'.length);
+    if (!pendingTools(c).some(tool => tool.id === id)) return;
+    c.scope = 'consent:' + id;
+    resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+  }
+  else if (action === 'consent') {
+    const tool = consentTool(c);
+    const sources = button?.dataset.sources;
+    if (tool && tool.id === button?.dataset.tool && sources && sources === consentSources(c, tool.id).join(',')) {
+      c.actions.action('deckConsent', tool.id, sources.split(','));
+    }
+  }
+  else if (action === 'permission') c.actions.action('openReaderPermissions');
+  else if (action === 'tape-now') resetTape(c);
+  else if (action === 'update') c.actions.action('openSettingsUpdate');
+  else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
+  else if (action === 'model3' && c.models.length > 3) {
+    c.more = c.screenPage !== 3 || !c.more;
+    if (c.screenPage !== 3) c.pages.models.onLeave();
+    c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
+  }
+  else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
+    const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
+    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+  }
+  c.refresh();
+  if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
+    c.root.dispatchEvent(new Event('cockpit-deadline'));
+  }
+  if ((previousPage !== 0 || c.screenPage !== 0) &&
+    (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
+    c.screen.dataset.consent !== 'true') wipePage(c);
+  if (action.startsWith('consent-review:')) {
+    c.lower.querySelector<HTMLElement>('[data-role=consent-title]')?.focus({ preventScroll: true });
+  } else if (dismissed) {
+    const link = '[data-act="consent-review:' + CSS.escape(dismissed.id) + '"]';
+    (c.top.querySelector<HTMLElement>(link) ?? c.get('te-all')).focus({ preventScroll: true });
+  }
+}
+
+export function pressKey(c: TE, button: HTMLButtonElement) {
+  if (!button.classList.contains('te-key') || button.disabled) return;
+  c.keyClick.play(c.appearance.teKeySounds === true);
+  const press = c.keyPress.get(button);
+  press?.timer?.cancel();
+  c.keyPress.set(button, { start: performance.now() });
+  button.dataset.down = 'true';
+}
+
+export function releaseKey(c: TE, button: HTMLButtonElement) {
+  const press = c.keyPress.get(button);
+  if (!press || press.timer) return;
+  press.timer = after(c, button, Math.max(0, 80 - (performance.now() - press.start)), () => {
+    button.dataset.down = 'false'; c.keyPress.delete(button);
+  });
+}
+
+export function wireInput(c: TE) {
+  c.root.addEventListener('click', event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('[data-act]');
+    if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
+    if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
+    if (button.dataset.act === 'tape-note') {
+      c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
+      c.noteTimer = after(c, c.screen, 6000, () => { c.note = ''; c.refresh(); });
+      c.refresh();
+    } else c.act(button.dataset.act, button);
+  }, { signal: c.abort.signal });
+  document.addEventListener('keydown', event => {
+    const target = event.target;
+    if (!c.active || !event.isTrusted || event.ctrlKey || event.key === 'Tab' ||
+      !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
+    if (event.metaKey) {
+      if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
+      if (c.glance && event.key.toLowerCase() === 'w') { event.preventDefault(); c.actions.action('glanceDismiss'); return; }
+      if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.act('close'); }
+      else if (/^[1-4]$/.test(event.key)) {
+        const button = c.buttons('te-page-key')[Number(event.key) - 1];
+        event.preventDefault();
+        if (button.disabled) return;
+        pressKey(c, button); releaseKey(c, button); c.act(button.dataset.act!, button);
+      }
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
+    const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
+      { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
+    if (key === 'escape') {
+      if (c.preview) c.preview = null;
+      else if (c.alerts) c.alerts = false;
+      else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
+      else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
+      else if (c.more) c.more = false;
+      else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
+      c.refresh();
+    } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
+      if (c.preview) c.act('dial');
+      else if (c.screen.dataset.consent !== 'true') {
+        const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
+        if (!primary?.dataset.act) return;
+        c.act(primary.dataset.act);
+      }
+    } else if (key === 'arrowleft' || key === 'arrowright') {
+      const direction = key === 'arrowright' ? 1 : -1;
+      if ((event.target as Element).closest('[data-role=quota-tape]')) scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
+      else stepDial(c, direction);
+    }
+    else if (event.altKey && key === 'arrowdown') c.act('next');
+    else if (key === 'arrowdown' || key === 'arrowup') {
+      const position = c.rows.every(row => row.consent) ? pendingTools(c).findIndex(tool => 'consent:' + tool.id === c.scope) :
+        c.rows.findIndex(row => row.id === c.scope);
+      const index = position < 0 ? -1 : position - c.page * PAGE_SIZE;
+      select(c, Math.max(0, Math.min(PAGE_SIZE - 1, index + (key === 'arrowdown' ? 1 : -1))));
+    } else if (actionsByKey[key]) {
+      const action = actionsByKey[key];
+      const button = c.root.querySelector<HTMLButtonElement>(`.te-key[data-act="${action}"]`);
+      if (button) { pressKey(c, button); releaseKey(c, button); }
+      c.act(action);
+    }
+    else return;
+    event.preventDefault();
+  }, { signal: c.abort.signal });
+  const dial = c.get<HTMLButtonElement>('te-dial');
+  dial.addEventListener('wheel', event => {
+    if (!c.active || !event.isTrusted || !event.deltaY) return;
+    stepDial(c, event.deltaY < 0 ? 1 : -1);
+    event.preventDefault();
+  }, { passive: false, signal: c.abort.signal });
+  let pointerAt: number | null = null;
+  let dialMoved = false;
+  dial.addEventListener('pointerdown', event => {
+    if (!c.active || !event.isTrusted || event.button !== 0) return;
+    pointerAt = event.clientY; dialMoved = false;
+    dial.setPointerCapture(event.pointerId);
+    if (c.preview) { c.holdingDial = true; c.refresh(); }
+  }, { signal: c.abort.signal });
+  dial.addEventListener('pointermove', event => {
+    if (pointerAt === null || Math.abs(pointerAt - event.clientY) < 14 || !event.isTrusted) return;
+    dialMoved = true; c.holdingDial = false;
+    stepDial(c, pointerAt > event.clientY ? 1 : -1); pointerAt = event.clientY;
+  }, { signal: c.abort.signal });
+  const release = () => { pointerAt = null; if (c.holdingDial) { c.holdingDial = false; c.refresh(); } };
+  dial.addEventListener('lostpointercapture', release, { signal: c.abort.signal });
+  dial.addEventListener('click', event => {
+    if (!dialMoved) return;
+    dialMoved = false; event.stopPropagation();
+  }, { signal: c.abort.signal });
+}
+
+export function wireKeyPress(c: TE) {
+  c.root.addEventListener('pointerdown', event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button.te-key');
+    if (event.isTrusted && event.button === 0 && button) pressKey(c, button);
+  }, { signal: c.abort.signal });
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button)), { signal: c.abort.signal });
+  }
+}

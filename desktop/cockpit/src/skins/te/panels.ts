@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { escapeHTML as html } from './tape.js';
 import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
-import { tePanelWords, teSubscriptionWords, teTourWords } from '../../strings/te.js';
+import { tePanelWords } from '../../strings/te/panels.js';
+import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
+import { teTourWords } from '../../strings/te/tour.js';
 
 export type TEPanelKind = 'settings' | 'about' | 'subscriptions';
 type Appearance = 'system' | 'day' | 'night';
