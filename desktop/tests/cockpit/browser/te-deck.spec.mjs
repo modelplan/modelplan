@@ -530,7 +530,7 @@ test('TE-08: first-run All links to individual disclosures and never grants in b
   const grants = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckConsent')
     .map(({ key, sources }) => ({ key, sources })));
   await expect(page.getByRole('button', { name: /Allow/ })).toHaveCount(0);
-  await page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('button', { name: 'Codex', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('button', { name: 'Codex', exact: true }).press('Enter');
   await expect(page.getByRole('heading', { name: /Codex/ })).toBeVisible();
   await expect(page.getByText('Quota windows', { exact: true })).toBeVisible();
   await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
@@ -543,14 +543,16 @@ test('TE-08: first-run All links to individual disclosures and never grants in b
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
   expect(await grants()).toEqual([]);
-  await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+  await page.getByRole('button', { name: 'Subscriptions', exact: true }).press('Enter');
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow').at(-1)?.key))
+    .toBe('claude');
   expect(await grants()).toEqual([]);
   await page.getByRole('button', { name: /Allow and read/ }).press('Enter');
   expect(await grants()).toEqual([{ key: 'claude', sources: ['status'] }]);
   expect(await receive('detected', { tools: [
     { id: 'cursor', name: 'Cursor', detected: true },
   ] })).toBe(true);
-  await page.getByRole('button', { name: /1 · Cursor/ }).click();
+  await page.getByRole('button', { name: /1 · Cursor/ }).press('Enter');
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Subscriptions', exact: true })).toBeVisible();
 });
