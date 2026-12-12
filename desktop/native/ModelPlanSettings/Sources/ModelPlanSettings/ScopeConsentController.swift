@@ -154,8 +154,8 @@ public struct FirstRunReading: Sendable, Equatable {
         guard case .confirmation = pluginPhase else { return }
         pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []; changed()
     }
-    public func cancelConfirmation() {
-        guard case .confirmation = phase else { return }
+    public func cancelConfirmation(id: UUID? = nil) {
+        guard case .confirmation(let value) = phase, id == nil || value.id == id else { return }
         phase = .idle; changed()
     }
     public var canCopyDiagnostics: Bool { diagnosticsSummary != nil && copyReport != nil }
@@ -429,13 +429,15 @@ public struct FirstRunReading: Sendable, Equatable {
         quotaSourceNames(deckQuotaScopes(forTool: tool)).sorted()
     }
 
-    public func allowDeckQuota(forTool tool: String, disclosedSources: Set<String>) async {
+    /// Stages the exact paths for the native disclosure. Accepted fact changes retire this confirmation.
+    public func requestDeckQuota(forTool tool: String, disclosedSources: Set<String>) -> ScopeConsentConfirmation? {
+        guard case .idle = phase else { return nil }
         let eligible = deckQuotaScopes(forTool: tool)
-        guard !eligible.isEmpty, quotaSourceNames(eligible) == disclosedSources else { return }
+        guard !eligible.isEmpty, quotaSourceNames(eligible) == disclosedSources else { return nil }
         let scopes = eligible.map(\.scope).sorted()
         let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: scopes, keychain: [])))
         phase = .confirmation(value); changed()
-        await confirm(value.id)
+        return value
     }
 
     @discardableResult public func requestAllow() -> ScopeConsentConfirmation? {
