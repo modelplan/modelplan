@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -277,6 +278,19 @@ func (s *readerState) earlyNext(cache, provider string) (time.Time, bool) {
 	return next.UTC(), true
 }
 
+// manualRetryAt advances a recorded Claude failure to the existing floor
+// and any provider Retry-After.
+func (s *readerState) manualRetryAt(cache, provider string) (time.Time, bool) {
+	if provider == "claude" && s.Failures > 0 {
+		for _, entry := range s.Entries {
+			if entry.AttemptedAt.Equal(s.AttemptedAt) && entry.LastFailure != nil && localReaderFailure(entry.LastFailure.Code) {
+				return s.earlyNext(cache, provider)
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
 // earlyEligible is retryEarly without the five-minute floor, so the desktop scheduler can plan
 // the read at the floor instead of at the failure deadline (G3-103, #911).
 func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) bool {
@@ -376,8 +390,20 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if !allowed {
 		return errors.New("saved-login consent required")
 	}
+	var round *blackbox.Round
+	if adapter := readerAdapters[provider]; adapter != nil {
+		ctx, round = blackbox.Begin(ctx, p.Cache, provider, blackboxTrigger(ctx))
+		round.Route(adapter.DiagnosticRoute())
+		defer func() {
+			if !round.Committed() && g.StillValid != nil && !g.StillValid() {
+				round.Discard("consent")
+			}
+			round.Finish()
+		}()
+	}
 	unlock, ok := lockFile(readerPath(p.Cache, provider)+".lock", now, time.Minute)
 	if !ok {
+		round.Skip("busy")
 		return fmt.Errorf("another provider read is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
@@ -387,7 +413,13 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	due := !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	if !due && !early && IsManualRefresh(ctx) {
+		at, ok := s.manualRetryAt(p.Cache, provider)
+		early = ok && !at.After(now)
+	}
 	if !due && !early && !localBackoffSpent {
+		round.Skip("not_due")
+		round.Cache("unchanged", "")
 		return nil
 	}
 	n := nativeReaders[provider]
@@ -481,6 +513,21 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return errors.New("reader consent changed")
 	}
 	e := out.Entry
+	if round != nil {
+		var windows int
+		if e.Account != nil {
+			windows = len(e.Account.Windows)
+		}
+		code := ""
+		if e.Status != "ok" {
+			code = e.ErrorCode
+			if code == "" {
+				code = readerAttemptCode(e)
+			}
+			code = ReaderErrorCode(code)
+		}
+		round.Result(code, e.Status == "ok" && windows == 0, windows)
+	}
 	if e.Status == "ok" && e.Account != nil {
 		e.Admission = admitted
 	}
@@ -570,10 +617,66 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if g.StillValid != nil && !g.StillValid() {
 		return errors.New("reader consent changed")
 	}
-	if g.Publish != nil {
-		return g.Publish(func() error { return saveReaderState(p.Cache, s) })
+	publish := func() error {
+		if err := saveReaderState(p.Cache, s); err != nil {
+			return err
+		}
+		round.Commit()
+		return nil
 	}
-	return saveReaderState(p.Cache, s)
+	if g.Publish != nil {
+		err = g.Publish(publish)
+	} else {
+		err = publish()
+	}
+	if err == nil && round != nil {
+		managedBlackboxCache(round, previous, e, now)
+		round.Card(managedProjectedCard(p, provider, now))
+	}
+	return err
+}
+
+// managedBlackboxCache describes the committed entry, including amount-only facts.
+func managedBlackboxCache(round *blackbox.Round, previous, published readerEntry, now time.Time) {
+	if published.Account != nil {
+		account := *published.Account
+		pruneReaderWindows(&account, now)
+		if len(account.Windows) > 0 {
+			if published.Status == "ok" {
+				round.Cache("replaced", "fresh_read")
+			} else {
+				round.Cache("kept_last_good", "failure_kept")
+			}
+			return
+		}
+	}
+	if published.LoginChanged || published.GenerationChanged {
+		round.Cache("dropped", "key_changed")
+	} else if previous.Account != nil && len(previous.Account.Windows) > 0 {
+		round.Cache("cleared", "reset")
+	} else {
+		round.Cache("none", "no_previous")
+	}
+}
+
+// managedProjectedCard uses the same consent-checked saved-login projection as
+// the reader report. Local statusline readings belong to their own scope.
+func managedProjectedCard(p Paths, provider string, now time.Time) (string, int) {
+	var r Report
+	applyManaged(&r, p, provider, now)
+	for _, a := range r.Accounts {
+		if len(a.Windows) == 0 {
+			continue
+		}
+		if a.retained || now.Sub(a.ObservedAt) > staleAfter {
+			return "stale", len(a.Windows)
+		}
+		return "fresh", len(a.Windows)
+	}
+	if len(r.Accounts) > 0 {
+		return "no_usage_windows", 0
+	}
+	return "unreadable", 0
 }
 
 // readerAttemptCode is a bounded input code, not the rows classifier. Preserve

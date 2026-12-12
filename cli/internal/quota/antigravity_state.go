@@ -275,7 +275,11 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	if last, ok := antigravityAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < floor && !retry {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
-	if !retry && (now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(floor))) {
+	next := s.NextAt
+	if IsManualRefresh(ctx) {
+		next = runtimeRetryDeadline(next, s.AttemptAt, s.ErrorCode)
+	}
+	if !retry && (now.Before(next) || now.Before(s.AttemptAt.Add(floor))) {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
 	// A supplied generation permits an authentication hold until a proven tool

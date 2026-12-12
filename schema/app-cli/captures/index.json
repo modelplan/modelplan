@@ -755,6 +755,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "publicationStale",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1115,6 +1123,14 @@
       "file": "WireCockpitModelCost.json",
       "type": "WireCockpitModelCost",
       "optional": [
+        {
+          "field": "trend",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "estimatedUsd",
           "omission": true,

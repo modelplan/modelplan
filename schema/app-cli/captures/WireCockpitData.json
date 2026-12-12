@@ -396,6 +396,7 @@
       "basis": "synthetic",
       "currency": "USD",
       "pricesAsOf": "synthetic",
+      "publicationStale": false,
       "daily": [
         {
           "at": "synthetic",
@@ -417,6 +418,9 @@
       "models": {
         "today": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -426,6 +430,9 @@
         ],
         "recent7d": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -435,6 +442,9 @@
         ],
         "recent30d": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,

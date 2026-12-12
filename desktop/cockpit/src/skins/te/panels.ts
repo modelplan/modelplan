@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { escapeHTML as html } from './tape.js';
 import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
-import { tePanelWords, teSubscriptionWords } from '../../strings/te.js';
+import { tePanelWords } from '../../strings/te/panels.js';
+import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
+import { teTourWords } from '../../strings/te/tour.js';
 
 export type TEPanelKind = 'settings' | 'about' | 'subscriptions';
 type Appearance = 'system' | 'day' | 'night';
@@ -65,7 +67,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
         ${row('motion', [words.system, words.on, words.off])}${row('contrast', [words.standard, words.more])}
         ${row('appearance', [words.system, words.day, words.night])}
         ${state.canUpdate ? row('channel', [words.stable, words.beta]) : ''}
-        <div class="te-panel-row"><span>${words.subscriptions}</span><button type="button" class="te-key" data-action="subscriptions">${words.manage}</button></div></div>` :
+        <div class="te-panel-row"><span>${words.subscriptions}</span><button type="button" class="te-key" data-action="subscriptions">${words.manage}</button></div>
+        <div class="te-panel-row"><span>${teTourWords[state.locale].steps[0][0]}</span><button type="button" class="te-key" data-action="replayTour">${teTourWords[state.locale].replay}</button></div></div>` :
         `<div class="te-panel-about"><i class="te-panel-mark" aria-hidden="true"></i>
           <strong>ModelPlan</strong><p>${html(version)}</p><p>${words.info}</p>
           <nav>${links.map(key => `<div><button type="button" class="te-key" data-link="${key}"
@@ -86,7 +89,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       return;
     }
     const { action, setting, choice, link } = button.dataset;
-    if (kind === 'settings' && action === 'subscriptions') post(JSON.stringify({ action }));
+    if (kind === 'settings' && (action === 'subscriptions' || action === 'replayTour')) post(JSON.stringify({ action }));
     if (kind === 'settings' && setting && choice && Object.hasOwn(choices, setting) &&
       (choices[setting as Setting] as readonly string[]).includes(choice)) post(JSON.stringify({ action: 'set', key: setting, value: choice }));
     if (kind === 'about' && (links as readonly string[]).includes(link ?? '')) post(JSON.stringify({ action: 'link', key: link }));

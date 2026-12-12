@@ -35,8 +35,10 @@ type DBCursor struct {
 	Seen    map[string]int64 `json:"seen,omitempty"`    // hashed ids counted near Mark → start ms
 	Day     string           `json:"day"`               // local date of the last read
 	Checked time.Time        `json:"checked"`
-	More    bool             `json:"more,omitempty"`   // the last read stopped at dbBatch rows
-	Anchor  string           `json:"anchor,omitempty"` // hash of the row at RowID: the same database
+	More    bool             `json:"more,omitempty"` // the last read stopped at dbBatch rows
+	// ZCodeEndpoints: the retained, already indexed cohort was checked once for recorded regional pricing.
+	ZCodeEndpoints bool   `json:"zcodeEndpoints,omitempty"`
+	Anchor         string `json:"anchor,omitempty"` // hash of the row at RowID: the same database
 	// After a reset, rows up to ResetRow that started no later than ResetMark (the newest request
 	// counted before it) are never counted again, except the requests still running then.
 	ResetRow     int64   `json:"resetRow,omitempty"`

@@ -239,6 +239,59 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
     .toEqual([]);
 });
 
+test('TE Quota names the full six subscriptions while its rows and tape are paged', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
+  const data = readings();
+  const seed = data.projection.rows[0];
+  for (const [index, [id, name]] of [['kimi', 'Kimi'], ['antigravity', 'Antigravity']].entries()) {
+    const subscriptionRef = '000000000000001' + index;
+    const row = structuredClone(seed);
+    Object.assign(row, { id, vendorKey: id, name: { en: name, zh: name } });
+    Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
+    data.projection.rows.push(row);
+    data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+  }
+  data.details.recentSessions.push({ ...data.details.recentSessions[0], sessionRef: '00000000000000a2',
+    subscriptionRef: data.subscriptions.at(-1).subscriptionRef, model: 'model-b', effort: 'high', totalTokens: 3000 });
+  expect(await receive('display', { data })).toBe(true);
+
+  const header = page.locator('.te-screen-title');
+  const heading = header.locator('b');
+  const pageIndex = header.locator('[data-role=page-index]');
+  const rows = page.getByRole('row');
+  const lanes = page.locator('[data-role=tape-lane]');
+  const topModel = page.locator('[data-role=te-model-key]').first();
+  const conclusion = page.locator('.te-lower h2');
+  await expect(heading).toHaveText('Quota · All 6');
+  await expect(pageIndex).toHaveText('1/2');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.filter({ hasText: 'Antigravity' })).toHaveCount(0);
+  await expect(lanes).toHaveText(['Codex', 'Claude Code', 'Cursor', 'Gemini CLI']);
+  await expect(conclusion).toContainText('Antigravity');
+  await expect(topModel).toHaveAttribute('title', 'Bravo');
+
+  await page.locator('[data-role=te-next]').press('Enter');
+  await expect(heading).toHaveText('Quota · All 6');
+  await expect(pageIndex).toHaveText('2/2');
+  await expect(rows).toHaveCount(2);
+  await expect(lanes).toHaveText(['Kimi', 'Antigravity']);
+  await expect(conclusion).toContainText('Codex');
+  await expect(topModel).toHaveAttribute('title', 'Bravo');
+
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true })).toBe(true);
+  await expect(heading).toHaveText('额度 · 全部 6 家');
+  await expect(pageIndex).toHaveText('2/2');
+  await page.locator('[data-role=te-next]').press('Enter');
+  await expect(heading).toHaveText('额度 · 全部 6 家');
+  await expect(pageIndex).toHaveText('1/2');
+
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await expect(heading).toHaveText('额度 · 全部');
+  await expect(pageIndex).toHaveCount(0);
+  await page.locator('[data-role=te-subscription]').first().press('Enter');
+  await expect(heading).toHaveText('额度 · Codex');
+});
+
 test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed back to now', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();

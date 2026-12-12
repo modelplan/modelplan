@@ -387,6 +387,9 @@
             }
           ],
           "maxLength": 10
+        },
+        "publicationStale": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1075,6 +1078,13 @@
         },
         "source": {
           "type": "string"
+        },
+        "trend": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 30,
+          "type": "array"
         },
         "unpricedTokens": {
           "minimum": 0,

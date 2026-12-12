@@ -1,78 +1,167 @@
 // SPDX-License-Identifier: MIT
-import { teModelWords } from '../../strings/te.js';
+import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import type { ModelKey } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teModelWords;
 type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null };
+type Position = readonly [number, number];
+type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end' };
+type Bounds = { left: number; right: number; top: number; bottom: number };
 
 const tiers = ['low', 'medium', 'high', 'xhigh', 'max'];
+const costTicks = [0.5, 1, 2, 4, 8];
 const number = (n: number) => n.toFixed(1);
-const label = (x: number, y: number, text: string, anchor = 'start', css = '') =>
-  `<text x="${number(x)}" y="${number(y)}" text-anchor="${anchor}" class="${css}">${html(text)}</text>`;
-const position = ([x, y]: readonly number[]) => number(x) + ',' + number(y);
-const path = (points: readonly (readonly number[])[], css = '') =>
-  `<polyline points="${points.map(position).join(' ')}" class="${css}" />`;
+const label = (x: number, y: number, content: string, attributes = '') =>
+  `<text x="${number(x)}" y="${number(y)}" ${attributes}>${content}</text>`;
+const path = (points: readonly Position[], attributes = '') =>
+  `<polyline points="${points.map(([x, y]) => number(x) + ',' + number(y)).join(' ')}" ${attributes}/>`;
 const axis = (values: number[]) => {
   const min = Math.min(...values), max = Math.max(...values);
   return (value: number) => min === max ? 0.5 : (value - min) / (max - min);
 };
 
-function modelPoints(key: ModelKey, wireframe: boolean): Point[] {
+function modelPoints(key: ModelKey): Point[] {
   return key.model.efforts.flatMap(effort => {
     if (effort.ability === null || effort.cost === null || effort.cost <= 0 || !tiers.includes(effort.effort)) return [];
     const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
-    if (wireframe && speed === null) return [];
     return [{ effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed }];
   }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wireframe: boolean, locale: Locale) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale) {
   const words = teModelWords[locale];
-  const ladders = models.slice(0, 3);
-  if (chosen && !ladders.includes(chosen)) ladders.push(chosen);
-  const groups = ladders.map(key => ({ key, points: modelPoints(key, wireframe) })).filter(group => group.points.length > 0);
-  const points = groups.flatMap(group => group.points);
-  const accessible = wireframe ? words.wireframe : words.ladder;
+  const ladders = models.map(key => ({ key, points: modelPoints(key) }));
+  const available = ladders.flatMap(group => group.points);
+  const focused = ladders.find(group => group.key === chosen);
+  const withSpeed = available.filter(point => point.speed !== null);
+  const focusedSpeeds = focused?.points.filter(point => point.speed !== null).length ?? 0;
+  const wireframe = wantWireframe && withSpeed.length > 0 &&
+    (!focused || (focusedSpeeds > 0 && focusedSpeeds === focused.points.length));
   const view = wireframe ? 'wireframe' : 'ladder';
-  if (!points.length) return `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${wireframe && models.length ? words.noSpeed : words.empty}</p>`;
+  const fallback = wantWireframe && !wireframe;
+  const metadata = {
+    wireframe,
+    legend: fallback ? (focusedSpeeds ? words.partialSpeed : words.noSpeed) : wireframe ? words.wireframeLegend : words.ladderLegend,
+    hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
+  };
+  if (!available.length) return { ...metadata,
+    html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${words.empty}</p>` };
 
-  const cost = axis(points.map(point => Math.log2(point.cost)));
-  const ability = axis(points.map(point => point.ability));
-  const speed = axis(points.flatMap(point => point.speed === null ? [] : [point.speed]));
-  const base = chosen?.model.efforts.find(effort => effort.effort === chosen.current)?.cost;
-  const reference = base && base > 0 ? base : Math.min(...points.map(point => point.cost));
-  // Use the same data coordinates for both views. The wireframe projects them onto the Deck glass.
-  const project = (x: number, y: number, z: number) => wireframe ? [37 + 266 * x + 83 * y, 148 - 44 * y - 87 * z] :
-    [34 + 352 * x, 149 - 109 * z];
-  const at = (point: Point) => project(cost(Math.log2(point.cost)), point.speed === null ? 0 : speed(point.speed), ability(point.ability));
-  const grid = Array.from({ length: 5 }, (_, i) => i / 4).map(value => wireframe ?
-    path([project(value, 0, 0), project(value, 1, 0)], 'guide') + path([project(0, value, 0), project(1, value, 0)], 'guide') :
-    path([project(value, 0, 0), project(value, 0, 1)], 'guide') + path([project(0, 0, value), project(1, 0, value)], 'guide')).join('');
-  const axes = path([project(0, 0, 1), project(0, 0, 0), project(1, 0, 0)]);
-  const min = Math.min(...points.map(point => point.cost)), max = Math.max(...points.map(point => point.cost));
-  const annotations = label(32, 16, words.ability) + label(360, 176, words.relativeCost, 'end') +
-    (wireframe ? label(390, 102, words.speed, 'end') :
-      label(34, 164, '×' + number(min / reference), 'middle') + label(386, 164, '×' + number(max / reference), 'middle'));
-
-  const series = groups.sort((a, b) => Number(a.key === chosen) - Number(b.key === chosen)).map(({ key, points }) => {
-    const focused = key === chosen;
-    const focusPoint = points.find(point => point.effort === key.current);
-    const nodes = points.map(point => {
-      const [x, y] = at(point), rec = point.effort === key.model.recommended;
-      const current = point === focusPoint, previewed = focused && preview === point.effort && !current;
-      const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
-      return `<g><title>${html(detail)}</title><circle cx="${number(x)}" cy="${number(y)}" r="${current || previewed ? 5 : 2.5}"
-        class="${current ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
-        ${rec ? `<g data-role="te-recommended-point">${label(x, y - 8, '★', 'middle', 'star')}</g>` : ''}
-        ${focused ? label(x, y + 15, effortMark(point.effort), 'middle') : ''}</g>`;
-    }).join('');
-    const floor = focusPoint && wireframe ? path([at(focusPoint),
-      project(cost(Math.log2(focusPoint.cost)), speed(focusPoint.speed!), 0)], 'guide') : '';
-    const name = focused ? label(397, 16, key.model.name, 'end', 'model-name') : '';
-    return `<g class="${focused ? 'focus' : 'secondary'}">${path(points.map(at))}${floor}${nodes}${name}</g>`;
+  const points = wireframe ? withSpeed : available;
+  const base = focused?.points.find(point => point.effort === chosen?.current)?.cost;
+  const reference = base ?? Math.min(...points.map(point => point.cost));
+  const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);
+  const tickCost = costTicks.map(Math.log2);
+  const cost = axis([...points.map(relative), ...tickCost, -1.4, 3.4]);
+  const abilities = points.map(point => point.ability);
+  const span = Math.max(...abilities) - Math.min(...abilities);
+  const step = Math.max(10, Math.ceil(span / 50) * 10);
+  const minAbility = Math.floor(Math.min(...abilities) / step) * step;
+  const maxAbility = Math.ceil(Math.max(...abilities) / step) * step;
+  const tickAbility = Array.from({ length: Math.round((maxAbility - minAbility) / step) + 1 }, (_, i) => minAbility + i * step);
+  const ability = axis([minAbility - 5, maxAbility + 5]);
+  const speed = axis(withSpeed.map(point => point.speed!));
+  const project = (x: number, y: number, z: number): Position => wireframe ?
+    [34 + 259 * x + 88 * y, 153 - 39 * y - 98 * z] : [36 + 322 * x, 149 - 126 * z];
+  const at = (point: Point, height = ability(point.ability)) =>
+    project(cost(relative(point)), wireframe ? speed(point.speed!) : 0, height);
+  const guide = 'class="guide"';
+  const axisLabel = 'data-role="te-axis-label"';
+  const axes = path([project(0, 0, 1), project(0, 0, 0), project(1, 0, 0)]) +
+    (wireframe ? label(40, 55, words.ability, axisLabel) +
+      label(164, 169, words.costAxis, axisLabel + ' text-anchor="middle"') +
+      label(380, 107, words.speed, axisLabel + ' text-anchor="end"') :
+      label(42, 17, words.ability, axisLabel));
+  const grid = wireframe ? Array.from({ length: 5 }, (_, i) => {
+    const v = i / 4;
+    return path([project(v, 0, 0), project(v, 1, 0)], guide) + path([project(0, v, 0), project(1, v, 0)], guide);
+  }).join('') : tickCost.map((value, i) => {
+    const x = cost(value), [px, py] = project(x, 0, 0);
+    return path([project(x, 0, 0), project(x, 0, 1)], guide) +
+      label(px, py + 16, '×' + costTicks[i], 'text-anchor="middle" data-role="te-cost-tick"');
+  }).join('') + tickAbility.map(value => {
+    const height = ability(value), [x, y] = project(0, 0, height);
+    return path([project(0, 0, height), project(1, 0, height)], guide) +
+      label(x - 7, y + 3, String(value), 'text-anchor="end" data-role="te-ability-tick"');
   }).join('');
-  return `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 184"
-    role="img" aria-label="${accessible}">${grid}${axes}${annotations}${series}</svg>`;
+
+  let frontier = '';
+  if (!wireframe) {
+    let best = -Infinity;
+    const boundary = [...points].sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
+      if (point.ability <= best) return false;
+      best = point.ability;
+      return true;
+    });
+    frontier = `<g data-role="te-frontier">${path(boundary.map(point => at(point)), 'class="frontier"')}
+      ${path([[287, 14], [301, 14]], 'class="frontier"')}${label(305, 17, words.frontier)}</g>`;
+  }
+  const seriesData = ladders.map(({ key, points }) => ({ key, shown: wireframe ? points.filter(p => p.speed !== null) : points }))
+    .filter(group => group.shown.length > 0)
+    .sort((a, b) => Number(b.key === chosen) - Number(a.key === chosen));
+  const occupied: Bounds[] = wireframe ? [
+    { left: 37, right: 96, top: 44, bottom: 58 },
+    { left: 129, right: 198, top: 158, bottom: 172 },
+    { left: 332, right: 386, top: 97, bottom: 111 },
+  ] : [
+    { left: 39, right: 98, top: 6, bottom: 20 },
+    { left: 280, right: 413, top: 0, bottom: 22 },
+  ];
+  for (const point of points) {
+    const [x, y] = at(point);
+    const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
+    occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
+  }
+  function place(text: string, [x, y]: Position, name = false): Annotation {
+    const width = [...text].reduce((total, char) => total + (char.charCodeAt(0) > 127 ? 11 : 6.5), 2);
+    const middle = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: 'middle' });
+    const side = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: dx < 0 ? 'end' : 'start' });
+    const horizontal = [side(8, 3), side(-8, 3)];
+    const vertical = [middle(0, -8), middle(0, 15)];
+    const candidates = [...(name ? [...horizontal, ...vertical] : [...vertical, ...horizontal]),
+      side(8, -7), side(-8, -7), side(8, 15), side(-8, 15),
+      middle(0, -21), middle(0, 28), side(15, -19), side(-15, -19), side(15, 25), side(-15, 25)];
+    if (name) for (const distance of [24, 36, 48]) {
+      candidates.push(side(distance, 3), side(-distance, 3), side(distance, -12), side(-distance, -12),
+        side(distance, 19), side(-distance, 19));
+    }
+    for (const candidate of candidates) {
+      const left = candidate.x - (candidate.anchor === 'end' ? width : candidate.anchor === 'middle' ? width / 2 : 0);
+      const box = { left, right: left + width, top: candidate.y - 11, bottom: candidate.y + 3 };
+      const fits = box.left >= 4 && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 172 : 151);
+      if (fits && !occupied.some(other =>
+        box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) {
+        occupied.push(box);
+        return candidate;
+      }
+    }
+    return middle(0, -8);
+  }
+  const series = seriesData.map(({ key, shown }) => {
+    const focus = key === chosen;
+    const nodes = shown.map(point => {
+      const [x, y] = at(point);
+      const recommended = focus && point.effort === key.model.recommended;
+      const current = focus && point.effort === key.current;
+      const previewed = focus && preview === point.effort && !current;
+      const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
+      const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + effortMark(point.effort);
+      const layout = place((recommended ? '★' : '') + effortMark(point.effort), [x, y]);
+      const annotation = label(layout.x, layout.y, caption, 'text-anchor="' + layout.anchor + '" data-role="te-tier-label"');
+      return `<g><title>${html(detail)}</title>${wireframe ? path([at(point), at(point, 0)], 'class="guide" data-role="te-tier-drop"') : ''}
+        <circle cx="${number(x)}" cy="${number(y)}" r="${current || previewed ? 6.5 : 2.7}"
+          class="${current ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
+        ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
+    }).join('');
+    const current = wireframe ? shown.find(point => point.effort === key.current) : undefined;
+    const position = place(key.model.name, at(current ?? shown[shown.length - 1]), true);
+    const name = label(position.x, position.y, html(key.model.name),
+      'class="model-name" text-anchor="' + position.anchor + '"');
+    return `<g class="${focus ? 'focus' : 'secondary'}">${path(shown.map(point => at(point)))}${nodes}${name}</g>`;
+  }).join('');
+
+  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 174"
+    role="img" aria-label="${wireframe ? words.wireframe : words.ladder}">${grid}${axes}${frontier}${series}</svg>` };
 }

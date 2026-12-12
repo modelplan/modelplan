@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -67,11 +68,12 @@ type RefreshScheduler struct {
 	wake           chan struct{}
 	mu             sync.Mutex
 	pending        map[string]time.Time
-	autoOnce       sync.Once
-	autoDone       chan struct{}
+	observeDone    chan struct{}
 	autoWake       chan struct{}
 	autoNext       map[string]time.Time
 	autoReason     map[string]wire.MemberRefreshReason
+	autoLast       map[string]time.Time
+	paceStamp      Stamp
 	autoStarted    bool
 	requested      map[string]bool
 	decisions      refreshDecisionRing
@@ -105,7 +107,7 @@ const observeEvery = 30 * time.Second
 
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, autoDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, requested: map[string]bool{}}
+	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}}
 	go s.work()
 	return s
 }
@@ -116,7 +118,7 @@ func (s *RefreshScheduler) Close() {
 	started := s.autoStarted
 	s.mu.Unlock()
 	if started {
-		<-s.autoDone
+		<-s.observeDone
 	}
 	s.decisions.clear()
 	s.observations.clear()
@@ -132,26 +134,20 @@ func (s *RefreshScheduler) deferredAutomatic(scope, key string, now time.Time) b
 // PendingDeadline reports the scheduler's in-memory lower bound. A pending
 // operation without a future bound is unknown and must not be presented as due.
 func (s *RefreshScheduler) PendingDeadline(scope string) (time.Time, bool, bool) {
-	definition, ok := consent.Definition(scope)
-	if !ok {
+	if !consent.ValidScope(scope) {
 		return time.Time{}, false, false
 	}
+	key := refreshSource(scope)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	sharedAdmission := scope == consent.ScopeCodexRuntimeUsage ||
-		scope == consent.ScopeZaiAccountUsageAPIKey || scope == consent.ScopeZaiAccountUsageSavedLogin
-	if until, pending := s.pending[definition.Tool]; pending {
-		if sharedAdmission && s.deferredAutomatic(scope, definition.Tool, now) {
-			return time.Time{}, false, false
-		}
+	if until, pending := s.pending[key]; pending && !(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) {
 		if !until.After(now) {
 			return time.Time{}, true, false
 		}
 		return until.UTC(), true, true
 	}
-	if until := s.autoNext[definition.Tool]; until.After(now) &&
-		(!sharedAdmission || s.autoReason[definition.Tool] != wire.MemberRefreshBackoff) {
+	if until, _ := s.pacingDeadline(key, true); until.After(now) {
 		return until.UTC(), true, true
 	}
 	return time.Time{}, false, false
@@ -255,17 +251,23 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 			case plan.PolicyPending || !plan.Admitted || !allowed[scope]:
 				disable(wire.RefreshReadOnly)
 			default:
+				key := refreshSource(scope)
+				s.mu.Lock()
+				if !s.resetPacing(stamp) {
+					s.mu.Unlock()
+					return nil, stamp, ProtocolError{wire.CodeConsentChanged}
+				}
 				at := plan.Deadline(!automatic)
+				if unifiedReader(key) {
+					until, _ := s.pacingDeadlineForPlan(key, !automatic, plan)
+					if until.After(at) {
+						at = until
+					}
+				}
 				if at.After(now) {
-					scheduled.At = at
+					scheduled.At = at.UTC()
 					disable(wire.RefreshCooldown)
 				}
-				definition, _ := consent.Definition(scope)
-				key := definition.Tool
-				if definition.Class == consent.Local {
-					key = scope
-				}
-				s.mu.Lock()
 				until, busy := s.pending[key]
 				if busy && s.credentialWait[key] && !until.After(now) {
 					delete(s.pending, key)
@@ -341,12 +343,22 @@ func (s *RefreshScheduler) replanQueued(admission consent.Admission, ticket logi
 		return
 	}
 	plan, err := s.plan(s.paths(admission, ticket), scope, now)
-	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending || !plan.At.Before(job.at) {
+	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending {
 		return
 	}
 	s.mu.Lock()
-	s.advanceQueued(key, job, plan.At, now)
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if current, queued := s.scheduled[key]; !queued || current.automatic != job.automatic {
+		return
+	}
+	at := plan.Deadline(!job.automatic)
+	if unifiedReader(key) {
+		until, _ := s.pacingDeadlineForPlan(key, !job.automatic, plan)
+		if until.After(at) {
+			at = until
+		}
+	}
+	s.advanceQueued(key, job, at, now)
 }
 
 func stampOfFence(f consent.Fence) Stamp { return Stamp{Epoch: f.StoreEpoch, Generation: f.Generation} }
@@ -392,47 +404,149 @@ func (s *RefreshScheduler) signal() {
 	default:
 	}
 }
+
+// Work owns the only reader scheduling timer. It wakes for the earliest
+// queued dispatch or automatic pass. Within the jobs already due, manual work
+// takes priority over automatic work.
 func (s *RefreshScheduler) work() {
 	defer close(s.done)
-	for {
-		if s.ctx.Err() != nil {
-			return
+	var autoAt time.Time
+	var previous Stamp
+	first := true
+	var timer *time.Timer
+	var running <-chan struct{}
+	defer func() {
+		if timer != nil {
+			timer.Stop()
 		}
+		if running != nil {
+			<-running
+		}
+	}()
+	for s.ctx.Err() == nil {
+		select {
+		case <-running:
+			running = nil
+		default:
+		}
+		select {
+		case <-s.autoWake:
+			autoAt = time.Time{}
+		default:
+		}
+		now := s.now()
 		s.mu.Lock()
 		var next refreshJob
 		found := false
-		for _, job := range s.scheduled {
-			if !found || job.at.Before(next.at) || job.at.Equal(next.at) && job.key < next.key {
-				next = job
-				found = true
+		if running == nil {
+			for _, job := range s.scheduled {
+				if !found || earlierRefresh(job, next, now) {
+					next, found = job, true
+				}
+			}
+			if found && !next.at.After(now) {
+				delete(s.scheduled, next.key)
+				s.mu.Unlock()
+				done := make(chan struct{})
+				running = done
+				go func(job refreshJob) {
+					defer close(done)
+					s.run(job)
+				}(next)
+				continue
 			}
 		}
-		if found && !s.now().Before(next.at) {
-			delete(s.scheduled, next.key)
-			s.mu.Unlock()
-			s.run(next)
-			continue
-		}
+		automatic := s.autoStarted
 		s.mu.Unlock()
-		if !found {
-			select {
-			case <-s.ctx.Done():
-				return
-			case <-s.wake:
-			}
+
+		if automatic && !autoAt.After(now) {
+			autoAt = s.automaticPass(first, &previous)
+			first = false
 			continue
 		}
-		timer := time.NewTimer(next.at.Sub(s.now()))
+		at := next.at
+		if automatic && (!found || autoAt.Before(at)) {
+			at = autoAt
+			found = true
+		}
+		var elapsed <-chan time.Time
+		if found {
+			wait := at.Sub(s.now())
+			if timer == nil {
+				timer = time.NewTimer(wait)
+			} else {
+				timer.Reset(wait)
+			}
+			elapsed = timer.C
+		}
 		select {
 		case <-s.ctx.Done():
-			timer.Stop()
-			return
 		case <-s.wake:
+		case <-s.autoWake:
+			autoAt = time.Time{}
+		case <-running:
+			running = nil
+		case <-elapsed:
+		}
+		if elapsed != nil {
 			timer.Stop()
-		case <-timer.C:
 		}
 	}
 }
+
+func earlierRefresh(a, b refreshJob, now time.Time) bool {
+	if a.automatic != b.automatic && !a.at.After(now) && !b.at.After(now) {
+		return !a.automatic
+	}
+	return a.at.Before(b.at) || a.at.Equal(b.at) && a.key < b.key
+}
+
+// resetPacing and pacingDeadline are called under s.mu. Persistent budget
+// checks at plan and dispatch always apply in addition to this process's pace.
+func (s *RefreshScheduler) resetPacing(stamp Stamp) bool {
+	if s.paceStamp == stamp {
+		return true
+	}
+	if !consent.CurrentFence(fenceOf(stamp)) {
+		return false
+	}
+	s.paceStamp = stamp
+	clear(s.autoNext)
+	clear(s.autoReason)
+	clear(s.autoLast)
+	return true
+}
+
+func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time, wire.MemberRefreshReason) {
+	at, reason := s.autoNext[source], s.autoReason[source]
+	if manual {
+		if source == "claude" && reason == "" {
+			// A requested read honors the active credential operation, while
+			// its quiet period is for automatic reads only.
+			return time.Time{}, ""
+		}
+		if unifiedReader(source) && reason == wire.MemberRefreshBackoff {
+			floor := s.autoLast[source].Add(30 * time.Second)
+			if floor.Before(at) {
+				return floor, wire.MemberRefreshFloor
+			}
+		}
+	}
+	return at, reason
+}
+
+func (s *RefreshScheduler) pacingDeadlineForPlan(source string, manual bool, plan quota.ScopeRefreshPlan) (time.Time, wire.MemberRefreshReason) {
+	at, reason := s.pacingDeadline(source, manual)
+	if manual && s.autoReason[source] == wire.MemberRefreshFloor &&
+		plan.ManualAt != nil && plan.ManualAt.Before(plan.At) {
+		floor := s.autoLast[source].Add(30 * time.Second)
+		if floor.Before(at) {
+			at = floor
+		}
+	}
+	return at, reason
+}
+
 func (s *RefreshScheduler) run(job refreshJob) {
 	keepPending := false
 	attempted := false
@@ -458,7 +572,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			// replacement, admitted after a credential wait expired. Its
 			// pending guard belongs to it, not to the completing job.
 			if _, replaced := s.scheduled[job.key]; !replaced {
-				if !attempted && !held && currentFence {
+				if !attempted && !held && currentFence && s.paceStamp == job.stamp {
 					s.autoNext[job.key] = now.Add(10 * time.Minute)
 					s.autoReason[job.key] = wire.MemberRefreshBudget
 				}
@@ -518,10 +632,21 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending {
 		return
 	}
-	manual := job.member != nil || !job.automatic
-	if at := plan.Deadline(manual); at.After(s.now()) {
+	s.mu.Lock()
+	if s.requested[job.key] {
+		delete(s.requested, job.key)
+		job.automatic = false
+	}
+	manual := !job.automatic
+	at := plan.Deadline(manual)
+	if unifiedReader(job.key) {
+		until, _ := s.pacingDeadlineForPlan(job.key, manual, plan)
+		if until.After(at) {
+			at = until
+		}
+	}
+	if at.After(s.now()) {
 		job.at = at
-		s.mu.Lock()
 		s.pending[job.key] = at
 		s.scheduled[job.key] = job
 		s.signal()
@@ -529,6 +654,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		keepPending = true
 		return
 	}
+	s.mu.Unlock()
 	if job.scope == consent.ScopeClaudeAccountUsageSavedLogin && s.config.CredentialHold != nil {
 		active, until := s.config.CredentialHold("claude")
 		s.mu.Lock()
@@ -542,11 +668,15 @@ func (s *RefreshScheduler) run(job refreshJob) {
 				until = s.now().Add(readerBusyRetry)
 			}
 			s.mu.Lock()
-			s.autoNext[job.key] = until
+			if s.paceStamp == job.stamp {
+				s.autoNext[job.key] = until
+				delete(s.autoReason, job.key)
+			}
 			s.mu.Unlock()
 			held = true
 			return
 		}
+		manual = !job.automatic
 		if active {
 			job.at = s.now().Add(credentialHoldPoll)
 			s.mu.Lock()
@@ -564,7 +694,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			s.credentialWait[job.key] = true
 			s.pending[job.key] = s.now().Add(wire.RequestTimeout)
 			s.mu.Unlock()
-			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope})
+			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual})
 			keepPending = err == nil
 		}
 		return
@@ -604,24 +734,32 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		}
 	}
 	s.decisions.add(started, job.scope, outcome, reason)
-	wait := 5 * time.Minute
-	// A reader can cache its failure and return nil (Codex not found): the persisted outcome
-	// counts as a failure too, so it follows the failure schedule.
-	if err != nil || outcome == refreshFailed {
-		wait = 10 * time.Minute
+	wait, pacing := 5*time.Minute, wire.MemberRefreshFloor
+	switch {
+	case busy:
+		wait, pacing = readerBusyRetry, wire.MemberRefreshBudget
+	case err != nil || outcome == refreshFailed:
+		wait, pacing = 10*time.Minute, wire.MemberRefreshBackoff
 		if job.scope == consent.ScopeCodexRuntimeUsage {
 			wait = quota.CodexFailureWait(paths.Cache)
 		}
-	}
-	if busy {
-		wait = readerBusyRetry
+		// Keep the initial executable-discovery retry. For sustained failures,
+		// spread requests over the next 5% without shortening any budget.
+		if unifiedReader(job.key) {
+			if planned, err := s.plan(paths, job.scope, started); err == nil && planned.BudgetKnown && planned.Admitted {
+				wait = max(wait, planned.At.Sub(started))
+			}
+			if wait >= time.Minute {
+				wait += rand.N(min(wait/20, 30*time.Second) + time.Nanosecond)
+			}
+		}
 	}
 	if stampOfFence(consent.Capture().Fence()) == job.stamp {
 		s.mu.Lock()
-		s.autoNext[job.key] = started.Add(wait)
-		s.autoReason[job.key] = wire.MemberRefreshFloor
-		if err != nil || outcome == refreshFailed {
-			s.autoReason[job.key] = wire.MemberRefreshBackoff
+		if s.paceStamp == job.stamp {
+			s.autoNext[job.key] = started.Add(wait)
+			s.autoReason[job.key] = pacing
+			s.autoLast[job.key] = started
 		}
 		s.mu.Unlock()
 	}
@@ -668,8 +806,9 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 		return nil
 	}
 	paths := s.paths(admission, ticket)
-	plan, err := s.plan(paths, need.Scope, s.now())
-	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending || plan.At.After(s.now()) {
+	now := s.now()
+	plan, err := s.plan(paths, need.Scope, now)
+	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending || plan.Deadline(need.manualRefresh).After(now) {
 		return nil
 	}
 	grant, ok := paths.ReaderAccessGrant("claude")
@@ -703,6 +842,9 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	}
 	grant.Credential = func(context.Context) ([]byte, string) { return payload, status }
 	paths.ReaderAccess.Grants["claude"] = grant
+	if need.manualRefresh {
+		ctx = quota.WithManualRefresh(ctx)
+	}
 	err = s.config.Run(ctx, paths, need.Scope, s.now())
 	payload = nil
 	result.AccessToken = nil
