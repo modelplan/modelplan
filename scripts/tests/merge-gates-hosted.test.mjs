@@ -495,6 +495,7 @@ test("train report (macrevb-1595-5): with POST_MERGE_TRAIN unset the real report
   assert.deepEqual(seen.filter((x) => !x.startsWith("GET ")), [], "zero writes");
   assert.deepEqual(seen.filter((x) => /train\.yml/.test(x)), [], "the train is not read");
   assert.match(r.stdout, /reporting off/);
+});
 
 // D587 WP5: owner Macs run the main train and merge groups only. A pull_request may start a macOS job only on a GitHub-hosted
 // runner (trusted-mac.yml routes macos-15 and, outside the owner route, native-headless to hosted) and the PR gate never waits for an owner Mac.
