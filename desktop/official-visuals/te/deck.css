@@ -112,9 +112,11 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck [data-role=te-alert][data-down=true] { --te-alert-ink:var(--te-key-pressed) }
 .te-deck .te-key:not([data-role=te-range-key]) { position:relative }
 .te-deck > .te-key:not([data-role=te-range-key]) { position:absolute }
+.te-deck :is([data-role=te-range-key], [data-role=te-close]) { --te-lamp-content:none }
+.te-deck[data-finish=black] :is(.te-sub, [data-role=te-model-key]) { --te-unlit-lamp:#34363a }
 .te-deck:not(.te-panel) .te-key::after {
-  content:''; position:absolute; width:3px; height:3px; top:6px; right:6px;
-  background:rgb(0 0 0 / .1); border-radius:50%; pointer-events:none;
+  content:var(--te-lamp-content,''); position:absolute; width:3px; height:3px; top:6px; right:6px;
+  background:var(--te-unlit-lamp,rgb(0 0 0 / .1)); border-radius:50%; pointer-events:none;
 }
 .te-deck:not(.te-panel) .te-key[aria-pressed=true]:not([data-role=te-range-key])::after {
   background:var(--te-accent); box-shadow:var(--te-orange-glow);
@@ -323,7 +325,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck[data-finish=black] .te-models .te-key { color:var(--te-function-text) }
 .te-deck .te-model-window, .te-deck .te-dot { background:var(--te-model-screen); border-radius:3px; color:var(--te-ink);
   font:500 10px/1.3 'DM Sans',system-ui,sans-serif; overflow:hidden }
-.te-deck .te-model-window { display:grid; align-content:space-between; text-align:left; padding:3px 4px; height:32px }
+.te-deck .te-model-window { display:grid; align-content:space-between; text-align:left; padding:3px 4px; width:58px; height:32px }
 .te-deck .te-model-window > span:first-child { white-space:nowrap }
 .te-deck .te-model-bottom { display:flex; justify-content:space-between }
 .te-deck .te-model-window .star { color:var(--te-accent) }
@@ -452,8 +454,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-panel .te-panel-about nav > div { display:flex; gap:12px; align-items:center; justify-content:space-between }
 .te-panel .te-panel-about nav span { white-space:nowrap }
 .te-panel .te-panel-about nav button { height:24px }
-.te-deck[data-self-test=true]:not(.te-panel) .te-key::after { content:''; position:absolute; width:3px; height:3px; top:6px; right:6px;
-  background:var(--te-ink); border-radius:50%; box-shadow:var(--te-white-glow) }
+.te-deck[data-self-test=true]:not(.te-panel) .te-key::after { background:var(--te-ink); box-shadow:var(--te-white-glow) }
 .te-deck[data-self-test=true] .te-dot circle { fill:var(--te-ink) }
 .te-deck[data-self-test=true] .te-bar i { background:var(--te-ink) }
 .te-deck[data-self-test=true] [data-role=reading-number] { color:transparent; position:relative }
