@@ -739,6 +739,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var configureVerification: ((WKWebViewConfiguration) -> Void)?
   #endif
   public var queryTicket: CockpitQueryTicket? { bridge.queryTicket }
+  public func stillDisclosesDeckQuota(forTool tool: String, sources: Set<String>) -> Bool {
+    usesTE && web?.url == pageURL && bridge.stillDisclosesDeckQuota(forTool: tool, sources: sources)
+  }
   private var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   private func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
@@ -1468,7 +1471,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     onBridgeDiagnostic?(.rejectedMessage)
   }
   func acceptBridgeReply(_ raw: String, source: CockpitMessageSource) -> CockpitReceipt? {
-    do { return try bridge.accept(raw, source: source) }
+    do { return try bridge.accept(raw, source: source, admitsDeckConsent: usesTE) }
     catch CockpitBridgeError.unsupportedPageContract { recordRejectedBridgeMessage(); fail(.unsupportedPageContract); return nil }
     catch { recordRejectedBridgeMessage(); return nil }
   }
