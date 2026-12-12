@@ -330,9 +330,6 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-panel .te-panel-about p { margin:0; font:500 11px 'DM Sans',system-ui,sans-serif }
 .te-panel .te-panel-about strong { font:500 15px 'DM Sans',system-ui,sans-serif }
 .te-panel .te-panel-mark { display:block; width:64px; height:64px; background:var(--te-mark) center / contain no-repeat }
-.te-panel[data-panel=about][data-finish=black] .te-panel-mark {
-  background:#ecece8; mask:var(--te-mark) center / contain no-repeat;
-}
 .te-panel .te-panel-about nav { display:grid; gap:4px; width:100%; margin-top:2px }
 .te-panel .te-panel-about nav > div { display:flex; gap:12px; align-items:center; justify-content:space-between }
 .te-panel .te-panel-about nav span { white-space:nowrap }

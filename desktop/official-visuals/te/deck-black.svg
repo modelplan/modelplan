@@ -1,2 +1,21 @@
 <!-- SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="ModelPlan — 档位巡航"><defs><mask id="mp-mono-k" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"><rect width="32" height="32" fill="#fff"/><g transform="translate(17.6 12.25) rotate(38) scale(1.09)" fill="#000" stroke="#000" stroke-width="2.701" stroke-linejoin="round"><path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/><path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/><path d="M-1.6 8C-1.7 9.8-.9 11.25 0 12.2.9 11.25 1.7 9.8 1.6 8Z"/></g></mask></defs><ellipse cx="16" cy="20.1" rx="12.8" ry="4.8" transform="rotate(-18 16 20.1)" fill="none" stroke="currentColor" stroke-width="1.25" mask="url(#mp-mono-k)"/><g transform="translate(17.6 12.25) rotate(38) scale(1.09)"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/><path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g><path d="M0-3.5 .7-2.05 2.3-1.85 1.13-.73 1.4.87 0 .11-1.4.87-1.13-.73-2.3-1.85-.7-2.05Z" fill="currentColor" transform="rotate(-38 0 -1.2)"/><path d="M-1.6 8C-1.7 9.8-.9 11.25 0 12.2.9 11.25 1.7 9.8 1.6 8Z" fill="currentColor"/></g><g fill="none" stroke-width="2.2" stroke-linecap="butt"><path d="M3.826 24.055A12.8 4.8 -18 0 0 8.201 26.112" stroke="currentColor"/><path d="M9.206 26.14A12.8 4.8 -18 0 0 14.12 25.568" stroke="currentColor"/><path d="M15.101 25.344A12.8 4.8 -18 0 0 19.81 23.814" stroke="currentColor"/><path d="M20.735 23.419A12.8 4.8 -18 0 0 25.048 20.993" stroke="currentColor"/><path d="M25.844 20.38A12.8 4.8 -18 0 0 28.174 16.145" stroke="currentColor"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="ModelPlan — 档位巡航">
+<!-- r2-A-black: single ink #b9bbbe everywhere.
+     Drawing unchanged from refine round 1 (rocket = the model, star window = the recommended effort, 5 front segments = L M H XH MAX).
+     Round 2 edge fix: no mask any more. The back track is two plain arcs with round caps whose ends are computed from the
+     rocket outline: every point of the track (cap included) keeps 1.2 of air from the rocket's ink edge, the same 1.2 as the
+     gaps between the front segments. The far ends still tuck 0.6 under segments 1 and 5. All colours hard-coded. -->
+<path d="M28.263 17.225A12.8 4.8 -18 0 0 23.984 14.58M7.029 19.632A12.8 4.8 -18 0 0 4.106 25.074" fill="none" stroke="#b9bbbe" stroke-width="1.1" stroke-linecap="round"/>
+<g transform="translate(17.6 11.77) rotate(38) scale(1.09)">
+<g fill="none" stroke="#b9bbbe" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/><path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>
+<path d="M0-3.5 .7-2.05 2.3-1.85 1.13-.73 1.4.87 0 .11-1.4.87-1.13-.73-2.3-1.85-.7-2.05Z" fill="#b9bbbe" transform="rotate(-38 0 -1.2)"/>
+<path d="M-1.6 8C-1.7 9.8-.9 11.25 0 12.2.9 11.25 1.7 9.8 1.6 8Z" fill="#b9bbbe"/>
+</g>
+<g fill="none" stroke-width="2" stroke-linecap="butt">
+<path d="M3.826 24.535A12.8 4.8 -18 0 0 7.959 26.575" stroke="#b9bbbe"/>
+<path d="M9.158 26.62A12.8 4.8 -18 0 0 13.978 26.078" stroke="#b9bbbe"/>
+<path d="M15.148 25.812A12.8 4.8 -18 0 0 19.765 24.312" stroke="#b9bbbe"/>
+<path d="M20.868 23.839A12.8 4.8 -18 0 0 25.086 21.445" stroke="#b9bbbe"/>
+<path d="M26.029 20.704A12.8 4.8 -18 0 0 28.174 16.625" stroke="#b9bbbe"/>
+</g>
+</svg>
