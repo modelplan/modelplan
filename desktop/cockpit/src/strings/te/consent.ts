@@ -37,3 +37,9 @@ export const teConsentWords = {
     planUnread: '套餐待读取',
   },
 } as const;
+
+/** Prototype first-run disclosure locations, shared with the native per-tool consent details. */
+export const teReaderLocations = {
+  en: { codex: '~/.codex/auth.json', zcode: 'ZCode local settings', anti: 'Antigravity local data' },
+  'zh-CN': { codex: '~/.codex/auth.json', zcode: 'ZCode 本机设置', anti: 'Antigravity 本机记录' },
+} as const;

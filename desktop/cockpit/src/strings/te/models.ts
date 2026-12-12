@@ -7,7 +7,7 @@ export const teModelWords = {
     current: "Current ", view3D: "3D", ladderLegend: "Ability × relative cost",
     wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best-value frontier",
     compareHint: "Turn to compare", see3D: "Turn to compare · Models → 3D", seeFlat: "Turn to compare · Models → Flat",
-    comparisonBasis: ' · same benchmark task · API list price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
+    comparisonBasis: ' · same benchmark task · API price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
   },
   'zh-CN': {
     ladder: "档位梯子图", wireframe: "立体档位梯子图", costAxis: "成本 →", ability: "能力 ↑",

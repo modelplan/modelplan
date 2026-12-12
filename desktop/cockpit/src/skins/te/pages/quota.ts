@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { cardFacts } from '../../../calendar-data.js';
+import { costView, subscriptionCost } from '../../../prototype-cost.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceRowHTML } from '../glance.js';
@@ -108,6 +109,12 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
 }
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
+  const costs = costView(c.model?.data, now);
+  const paygValue = (usd: number | null, label: string, minimumFractionDigits = 0) => {
+    if (usd === null) return '<span class="te-missing"></span>';
+    const amount = '$' + new Intl.NumberFormat(c.appearance.locale, { minimumFractionDigits, maximumFractionDigits: 2 }).format(usd);
+    return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
+  };
   return (selected ? [selected] : visible).map(row => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
@@ -123,11 +130,16 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     }
     const fields = slots(row.windows);
     const tightest = limiting(fields.filter((window): window is QuotaWindow => !!window));
+    const api = row.account?.kind === 'api' && !!row.account.credits;
+    const spend = api ? subscriptionCost(costs, row.account?.subscriptionRef) : null;
+    const payg = api ? [paygValue(spend?.today?.usd ?? null, c.text('today'), 2),
+      paygValue(spend?.last7d?.usd ?? null, c.text('sevenDays')),
+      `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
       if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}</button>` :
-        fields.map((window, index) => value(c, window, row, now, index === 2, window === tightest)).join('')}</div>`;
+        fields.map((window, index) => payg?.[index] ?? value(c, window, row, now, index === 2, window === tightest)).join('')}</div>`;
   }).join('');
 }
 

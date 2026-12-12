@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
+import { teReaderLocations } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
 import { brand } from '../brand.js';
 import type { TE } from '../state.js';
@@ -22,6 +23,8 @@ export function consentSources(c: TE, tool: string) {
 }
 
 export function sourceDescription(c: TE, tool: string) {
+  const location = teReaderLocations[c.appearance.locale][tool as keyof typeof teReaderLocations.en];
+  if (location) return location;
   const sources = consentSources(c, tool);
   return sources.length ? sources.map(source => source === 'runtime' ? teConsentWords[c.appearance.locale].runtimeSource :
     teConsentWords[c.appearance.locale].statusSource).join(' · ') : teConsentWords[c.appearance.locale].readerPath;

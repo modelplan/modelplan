@@ -51,6 +51,10 @@ export const teCopy = {
     week: "Week",
     other: "Other",
     noReadings: "No readings yet",
+    today: "today",
+    sevenDays: "7d",
+    payAsYouGo: "pay as you go",
+    noReset: "no reset",
   },
   "zh-CN": {
     cannotRead: "读不到",
@@ -102,6 +106,10 @@ export const teCopy = {
     week: "周",
     other: "其他",
     noReadings: "还没有读数",
+    today: "今天",
+    sevenDays: "7天",
+    payAsYouGo: "按量付费",
+    noReset: "没有重置",
   },
 } as const;
 
