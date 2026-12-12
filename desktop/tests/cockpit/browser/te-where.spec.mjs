@@ -59,7 +59,7 @@ test('TE Where shows sessions above projects and never gives the selected subscr
   await expect(sessions).not.toContainText('Claude work');
   await expect(projects).toContainText('1K');
   await expect(projects).not.toContainText('10K');
-  await expect(projects).toContainText('From the listed sessions');
+  await expect(projects.locator('h2')).toHaveAttribute('aria-description', 'From the listed sessions');
 
   expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
   await expect(page.locator('[data-role=te-screen]')).not.toContainText(/Shared workshop|Codex work/);
@@ -68,4 +68,70 @@ test('TE Where shows sessions above projects and never gives the selected subscr
   await page.keyboard.press('t');
   await expect(sessions).toContainText('No sessions recorded');
   await expect(projects).toContainText('No projects recorded');
+});
+
+test.use({ timezoneId: 'UTC' });
+
+test('Where clears the running marker when verified activity expires without a new display', async ({ page }) => {
+  const data = usageData();
+  const active = data.history.usage.today.sessions[0];
+  const row = data.projection.rows[1];
+  row.expiresAt = null;
+  row.state = 'fresh';
+  const account = row.accounts[0];
+  account.freshUntil = '2026-11-04T13:00:00Z';
+  account.observedAt = last;
+  account.valueState = 'current';
+  const expiresAt = '2026-11-04T12:32:00Z';
+  account.activity = [{ subscriptionRef: ref2, sessionRef: active.sessionRef,
+    bindingVerified: true, phase: 'model', recordAt: last, expiresAt }];
+  data.details.sessions = [{ subscriptionRef: ref2, sessionRef: active.sessionRef, source: active.source,
+    model: active.model, effort: active.effort, rate: null, state: 'running', projectLabel: null, lastObservedAt: last }];
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where' }).click();
+  const session = page.getByRole('row').filter({ hasText: 'Claude work' });
+  await expect(session).toContainText('Running');
+  expect(await receive('tick', { nowUnixMs: String(Date.parse(expiresAt)), reason: 'deadline' })).toBe(true);
+  await expect(session).toContainText('Last seen 7m ago', { timeout: 1500 });
+  await expect(session.locator('.te-where-status i')).toHaveCount(0);
+});
+
+test('D712 Where uses effort codes, duration, vendor marks, compact token units and scoped session counts', async ({ page }) => {
+  const data = usageData();
+  const sessions = data.history.usage.today.sessions;
+  sessions[0].model = 'model-b'; sessions[0].effort = 'high';
+  sessions[0].firstObservedAt = '2026-11-04T12:18:00Z';
+  sessions[1].lastObservedAt = '2026-11-04T10:30:00Z';
+  data.details.publication.models[0].efforts[1].star = false;
+  data.details.publication.models[0].recommended = 'low';
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where' }).click();
+  const codex = page.getByRole('row').filter({ hasText: 'Codex work' });
+  const claude = page.getByRole('row').filter({ hasText: 'Claude work' });
+  await expect(codex.getByRole('cell', { name: 'Alpha M', exact: true })).toBeVisible({ timeout: 2000 });
+  await expect(claude.locator('.te-where-model .star')).toHaveText('★');
+  await expect(claude.locator('.te-where-status')).toContainText('12 min');
+  await expect(codex.locator('.te-where-status')).toContainText('2h ago');
+  await expect(codex.locator('[role=rowheader] .te-vendor')).toHaveCSS('width', '16px');
+  await expect(codex.locator('sup')).toHaveText('K');
+  await expect(codex.locator('sup')).toHaveCSS('font-size', '11px');
+  const projects = page.locator('[data-role=te-where-projects]');
+  await expect(projects.locator('h2')).toContainText('Today · 2 sessions · 1 running');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(projects.locator('h2')).toContainText('Today · 1 session');
+  await expect(projects.locator('li small')).toHaveText('1 session');
 });

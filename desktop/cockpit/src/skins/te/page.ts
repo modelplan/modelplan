@@ -2,6 +2,7 @@
 import type { Appearance } from '../../bridge.js';
 import type { DeckModel } from '../../deck-model.js';
 import type { CockpitRange } from '../../range.js';
+import { tePageNames } from '../../strings/te/common.js';
 import { brand, brandMarks } from './brand.js';
 import type { TEForm } from './index.js';
 import type { ModelKey, QuotaRow } from './quota.js';
@@ -30,9 +31,15 @@ export interface PageContext {
 }
 
 export interface PageView {
+  /** The screen title when this page is open. */
+  heading?: string;
   labels: string;
   top: string;
   lower: string;
+  /** The title bar's right-hand part; receives the page-bank marker ("1/2") to place. */
+  header?: (marker: string) => string;
+  /** The page keeps its lower area when the selected subscription failed to read. */
+  showsFailed?: boolean;
 }
 
 export interface TEPage {
@@ -40,6 +47,10 @@ export interface TEPage {
   render(c: TE, v: PageContext): PageView | undefined;
   onReselect?(): void;
   onLeave?(): void;
+  /** A new delivery arrived from the host. */
+  onDelivery?(now: number): void;
+  /** The next instant this page's reading changes by itself; Infinity when it never does. */
+  nextDeadline?(c: TE): number;
   clear?(): void;
   dispose?(): void;
 }
@@ -51,6 +62,10 @@ export interface ModelsPage extends TEPage {
   onLeave(): void;
   clear(): void;
 }
+
+/** "<page> · <scope>": the open page's name and the selected subscription (or All). */
+export const pageHeading = (c: TE, v: PageContext, scope?: string) =>
+  tePageNames[v.appearance.locale][c.screenPage] + ' · ' + (scope ?? (v.selected ? c.local(v.selected.row.name) : c.text('all')));
 
 export const percent = (number: number) => Math.max(0, Math.min(100, number));
 

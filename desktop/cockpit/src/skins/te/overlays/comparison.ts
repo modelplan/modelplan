@@ -7,7 +7,7 @@ import type { ModelKey } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
-export function compare(c: TE, key: ModelKey) {
+export function compare(c: TE, key: ModelKey, markCurrent = false) {
   const showing = c.preview && !c.holdingDial;
   const level = key.model.efforts.find(effort => effort.effort === (showing ? c.preview : key.current));
   const current = key.model.efforts.find(effort => effort.effort === key.current);
@@ -26,7 +26,8 @@ export function compare(c: TE, key: ModelKey) {
     const sign = change === 0 ? '±' : change < 0 ? '−' : '+';
     return `${sign}${Math.abs(change)}%`;
   };
-  return `<h2><span class="te-badge">${showing ? teCommonWords[c.appearance.locale].previewBadge : teModelWords[c.appearance.locale].current}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
+  const star = markCurrent && !showing && level.effort === key.model.recommended ? '<i class="star">★</i>' : '';
+  return `<h2><span class="te-badge">${showing ? teCommonWords[c.appearance.locale].previewBadge : teModelWords[c.appearance.locale].current}${star}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, a, b, ability]) => {
       const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
       const shown = a === null || scale <= 0 ? 0 : a / scale;

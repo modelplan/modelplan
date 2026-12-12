@@ -47,21 +47,24 @@ export function refresh(c: TE) {
   const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + (selected ? c.local(selected.row.name) : c.text('all')) :
-    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : focusedTool ? c.text('quotaPrefix') + focusedTool.name : c.text('quotaAll');
+  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
+    focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
+    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : c.text('quotaAll');
   const rowsHTML = pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const lowerHTML = c.alerts ? remindersHTML(c, reminders, unreadLabel) :
     c.more ? moreModelsHTML(c) :
-    pageView && !selected?.failed && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
+    pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   c.top.setAttribute('aria-label', heading);
   c.top.dataset.single = String(!!selected || !!focusedTool);
   c.top.dataset.usage = String(pageId === 'usage');
   c.top.dataset.where = String(pageId === 'where');
   c.top.dataset.models = String(pageId === 'models');
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
-  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${maxPage && !selected ?
-    `<small data-role="page-index">${c.page + 1}/${maxPage + 1}</small>` : ''}</header>
+  const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
+  const pageMarker = bank ? `<small data-role="page-index">${bank}</small>` : '';
+  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${pageView?.header ? pageView.header(pageMarker) :
+    pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || `<p>${c.text('noReadings')}</p>`}`;
   if (c.top.dataset.html !== topHTML) {

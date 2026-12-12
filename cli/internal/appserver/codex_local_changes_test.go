@@ -96,3 +96,49 @@ func TestCodexLocalRolloutAppendSignalsChanges(t *testing.T) {
 	case <-time.After(1500 * time.Millisecond):
 	}
 }
+
+func TestCodexLocalWatcherDiscardsMixedConsentSample(t *testing.T) {
+	_, _, cache := refreshFixture(t, consent.ScopeCodexLocalHistory)
+	revoke := false
+	b, err := NewSharedBackend(SharedConfig{
+		Detect: func() detect.Report { return detect.Report{} },
+		Paths: func(consent.Admission) quota.Paths {
+			if revoke {
+				revoke = false
+				// Commit the denial after this poll captured its admission,
+				// before it samples the on-disk stamps.
+				if err := consent.Change(consent.Path(), func(s *consent.State) error {
+					s.Scopes[consent.ScopeCodexLocalHistory] = consent.Record{
+						Allowed: false, ConsentTextVersion: consent.TextVersion,
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return quota.Paths{Cache: cache}
+		},
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := b.IdleSteps()
+	now := time.Now()
+	steps.Watch(now)
+	steps.Pending()
+
+	revoke = true
+	steps.Watch(now)
+	if steps.Pending() {
+		t.Fatal("mixed consent snapshot signalled a change with stale admission")
+	}
+	steps.Watch(now)
+	if !steps.Pending() {
+		t.Fatal("stable denial did not signal a change")
+	}
+	steps.Watch(now)
+	if steps.Pending() {
+		t.Fatal("stable denial signalled twice")
+	}
+}

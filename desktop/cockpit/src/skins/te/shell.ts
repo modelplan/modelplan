@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import type { CockpitView, ShellState } from '../../bridge.js';
-import type { CockpitActions, DeckModel } from '../../deck-model.js';
+import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { INITIAL_RANGE } from '../../range.js';
+import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
 import type { TEForm } from './index.js';
 import { act, wireInput, wireKeyPress } from './input.js';
@@ -38,7 +39,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     restoreAcked(ids) { c.reminderMemory.restore(ids); },
     forgetAcked() { c.reminderMemory.forget(); },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
-      if (c.model) c.model = { ...c.model, now };
+      if (c.model) c.model = deckModel(c.model.received, now);
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
@@ -64,9 +65,14 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       }
       else { c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
     },
-    nextDeadline() { return c.model ? quotaDeadline(c.rows, c.model.now) : null; },
+    nextDeadline() {
+      if (!c.model) return null;
+      const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
+        ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
+      return Number.isFinite(next) ? next : null;
+    },
     glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
-    tick(now) { if (c.model) { c.model = { ...c.model, now }; c.refresh(); } },
+    tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
       if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) c.scope = 'all';
@@ -79,5 +85,5 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     },
     dispose() { c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },
   };
-  return { view, render(value: DeckModel) { c.model = value; c.refresh(); }, dispose() { c.abort.abort(); } };
+  return { view, render(value: DeckModel) { c.model = value; for (const page of c.pages.list) page.onDelivery?.(value.now); c.refresh(); }, dispose() { c.abort.abort(); } };
 }

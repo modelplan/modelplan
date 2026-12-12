@@ -103,6 +103,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
   c.refresh();
+  if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
+    c.root.dispatchEvent(new Event('cockpit-deadline'));
+  }
   if ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
     c.screen.dataset.consent !== 'true') wipePage(c);
