@@ -2728,7 +2728,7 @@ struct DockHelpInteraction: Equatable {
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         }
-        if usesTEWidget { return try teCardContent(projected, row: row, now: now, english: english) }
+        if usesTEWidget { return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english) }
         let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
         let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
@@ -2815,9 +2815,7 @@ struct DockHelpInteraction: Equatable {
         let overage = !stale && !loading && !failed && ((reading.remainingPercent ?? 0) > 0 || reading.atOverageLimit)
             && paidWindow != nil
         let reset = reading.selectedResetAt
-        let runOut = window.flatMap(\.runOutAt).flatMap { date in
-            date > at && (reset.map { date < $0 } ?? true) ? date : nil
-        }
+        let runOut = reading.widgetRunOutAt
         let conclusion: String
         let reason: String
         if loading {
@@ -2835,8 +2833,8 @@ struct DockHelpInteraction: Equatable {
         } else if reading.remainingPercent == 0 {
             conclusion = english ? "Used up" : "额度用完"
             reason = TEWidgetTime.after(until: reset, now: at, chinese: !english) ?? ""
-        } else if let runOut, let duration = TEWidgetTime.duration(until: runOut, now: at, chinese: !english) {
-            conclusion = english ? "Est. out in \(duration)" : "预计\(duration)后用完"
+        } else if let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
+            conclusion = estimate
             reason = english ? "Estimate at the recent pace" : "按近期速度估算"
         } else if reading.remainingPercent != nil {
             conclusion = english ? "Quota available" : "当前额度可用"

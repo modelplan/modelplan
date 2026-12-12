@@ -84,6 +84,85 @@ import ModelPlanWire
         }
     }
 
+    func testD732ForecastInvertsTheTileAndAgreesWithTheCardLiveAndOnTape() async throws {
+        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let id = WP15Rows.Member.tight.ref, control = WP15Rows.Member.tightExpiredReserve.ref
+        let base = try WP15Rows.snapshot([.tight, .tightExpiredReserve], base: wall)
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as? [String: Any])
+        var projection = try XCTUnwrap(payload["projection"] as? [String: Any])
+        let forecasts = try XCTUnwrap(projection["forecasts"] as? [[String: Any]])
+        var forecast = try XCTUnwrap(forecasts.first { $0["subscriptionRef"] as? String == id })
+        // The forecast weekly window binds even though the session has less remaining.
+        forecast["windowId"] = WP15Rows.weekly
+        projection["forecasts"] = [forecast]
+        payload["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: payload))
+
+        for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-forecast-" + UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+            _ = try await settings.update {
+                $0.language = .english; $0.size = size; $0.dockEdge = .right; $0.showPercentages = true
+            }
+            let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+                applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+                dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
+                makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+            await app.prepare(); app.allowDockPresentation()
+            addTeardownBlock { @MainActor in await app.composition.stop() }
+            await app.composition.start()
+            let dock = app.composition.dock, view = dock.dockView
+            XCTAssertEqual(view.bounds.width, CGFloat(side))
+            func checkForecast(percent: String, minutes: Int) throws {
+                let tile = try XCTUnwrap(view.interactionAnchor(id))
+                let reference = try XCTUnwrap(view.interactionAnchor(control))
+                let bitmap = try bitmap(of: view)
+                func red(_ x: Int, _ y: Int) -> CGFloat {
+                    bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
+                }
+                XCTAssertGreaterThan(red(Int(tile.maxX) - 2, Int(tile.midY)), 0.8, "\(side): light tile")
+                XCTAssertLessThan(red(Int(reference.maxX) - 2, Int(reference.midY)), 0.2, "\(side): low quota alone stays dark")
+                let badge = (Int(tile.minY) + 17..<Int(tile.maxY) - 13).flatMap { y in
+                    (Int(tile.maxX) - 12..<Int(tile.maxX) - 4).map { red($0, y) }
+                }
+                XCTAssertTrue(badge.contains { $0 < 0.2 }, "\(side): dark exclamation on the right")
+                XCTAssertTrue(badge.contains { $0 > 0.8 })
+                let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+                let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
+                let conclusion = "Est. out in \(minutes)m"
+                XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).contains("\(percent) · \(conclusion)"))
+                let card = try XCTUnwrap(dock.cardContent(for: id))
+                XCTAssertEqual(card.rows.first?.value, conclusion)
+                XCTAssertEqual(card.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, percent)
+            }
+            try checkForecast(percent: "42%", minutes: 40)
+            XCTAssertEqual(try dock.cardContent(for: control)?.rows.first?.value, "Quota available")
+            dock.setTETapePreview(wall.addingTimeInterval(20 * 60))
+            try checkForecast(percent: "21%", minutes: 20)
+            dock.setTETapePreview(wall.addingTimeInterval(60 * 60))
+            let tile = try XCTUnwrap(view.interactionAnchor(id))
+            let expired = try XCTUnwrap(bitmap(of: view).colorAt(x: Int(tile.maxX) - 2, y: Int(tile.midY))?.usingColorSpace(.sRGB))
+            XCTAssertLessThan(expired.redComponent, 0.2, "preview at exhaustion keeps the restoration state")
+            XCTAssertEqual(try dock.cardContent(for: id)?.rows.first?.value, "Used up")
+            dock.setTETapePreview(nil)
+            try checkForecast(percent: "42%", minutes: 40)
+        }
+    }
+
+    private func bitmap(of view: DockInstrumentView) throws -> NSBitmapImageRep {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
+            height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: view.bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+    }
+
     func testTEOverageUsesTheWireWindowAndKeepsItsIncludedQuotaEmpty() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-overage-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -169,16 +248,7 @@ import ModelPlanWire
         }
         func readoutPixels() throws -> [[CGFloat]] {
             let tile = try XCTUnwrap(view.interactionAnchor(id))
-            let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
-                height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.translateBy(x: 0, y: view.bounds.height)
-            context.scaleBy(x: 1, y: -1)
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-            view.draw(view.bounds)
-            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            let bitmap = try bitmap(of: view)
             // The larger numeral sits lower. End the crop above the quota bar at each tile size.
             return (Int(tile.minY) + 18..<Int(tile.maxY) - 17).map { y in
                 (Int(tile.minX) + 3..<Int(tile.maxX) - 3).map { x in

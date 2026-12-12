@@ -136,6 +136,8 @@ public struct DockInstrumentReading: Equatable, Sendable {
     public var restoreReadout: String? = nil
     /// AUD-07: the selected current window has no included quota left and permits paid overage.
     public var atOverageLimit = false
+    /// The admitted forecast for the selected TE window, when the card would lead with that forecast.
+    public var widgetRunOutAt: Date? = nil
     /// A transient display frame; the admitted reading and its observation time are never changed.
     /// `shown` keeps the outgoing number on screen while it fades out (G3-98).
     @_spi(DockResourceChecks) public func refreshSweepFrame(progress: Double, readout shown: String? = nil) -> DockInstrumentReading {
@@ -152,7 +154,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed,
             pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag,
             selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout,
-            atOverageLimit: atOverageLimit)
+            atOverageLimit: atOverageLimit, widgetRunOutAt: widgetRunOutAt)
     }
     /// Gallery-only fixture: the prototype varies level independently of its fixed 75% arc.
     @_spi(DockResourceChecks) public func comparisonFixture(status: DockQuotaStatus) -> DockInstrumentReading {
@@ -161,7 +163,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             duplicateAccountTag:duplicateAccountTag,
             outer: fixtureOuter, inner: inner, selectedWindowID: selectedWindowID, selectedWindowLabel: selectedWindowLabel,
             selectedResetAt: selectedResetAt, remainingPercent: remainingPercent, readout: readout, status: status,
-            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout, atOverageLimit: atOverageLimit)
+            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout, atOverageLimit: atOverageLimit, widgetRunOutAt: widgetRunOutAt)
     }
 }
 
@@ -208,6 +210,11 @@ public enum TEWidgetTime {
     public static func after(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
         guard let duration = duration(until: reset, now: now, chinese: chinese, compact: compact) else { return nil }
         return chinese ? "\(duration)后" : "in \(duration)"
+    }
+
+    public static func earlyRunOut(until runOut: Date?, now: Date, chinese: Bool) -> String? {
+        guard let duration = duration(until: runOut, now: now, chinese: chinese) else { return nil }
+        return chinese ? "预计\(duration)后用完" : "Est. out in \(duration)"
     }
 }
 
@@ -313,6 +320,13 @@ public enum DockInstrumentProjection {
             ?? automatic ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
         let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
+        let widgetRunOut = selected.flatMap { window -> Date? in
+            guard let remaining, remaining > 0,
+                  let candidate = candidates.first(where: { $0.id == window.id }),
+                  candidate.runsOutBeforeReset(now: now),
+                  !general.contains(where: { isAtOverageLimit($0, in: input, now: now) }) else { return nil }
+            return candidate.runOutAt
+        }
         let shown=remaining.map{input.showUsedPercent ? 100-$0:$0}
         let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? (input.dataState == .fresh ? input.balanceReadout : nil) ?? "--"
         var time:Double?
@@ -332,7 +346,8 @@ public enum DockInstrumentProjection {
             remainingPercent:remaining,readout:text,status:selectedStatus,dataState:input.dataState,
             unavailableReason:(remaining == nil || input.dataState == .stale) ? input.unavailableReason : nil,timeLeftFraction:time,isWorking:working,jetEligible:working && remaining != nil,clockShowsElapsed:input.showUsedPercent,readoutDimmed:dimmed(selected),windowTag:windowTag,
             selectedWindowPeriod: selected?.period,
-            atOverageLimit: selected.map { isAtOverageLimit($0, in: input, now: now) } ?? false)
+            atOverageLimit: selected.map { isAtOverageLimit($0, in: input, now: now) } ?? false,
+            widgetRunOutAt: widgetRunOut)
     }
 }
 

@@ -23,6 +23,7 @@ import AppKit
     private let light = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
+    private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
 
     func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval) {
         NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
@@ -48,12 +49,15 @@ import AppKit
         NSBezierPath(ovalIn: CGRect(x: layout.topKey.maxX - 7, y: layout.topKey.minY + 3, width: 3, height: 3)).fill()
         NSGraphicsContext.restoreGraphicsState()
         for (index, tile) in layout.tiles.enumerated() {
-            NSColor(white: dark ? 0.025 : 0.045, alpha: 1).setFill()
+            let overflow = index == layout.tiles.count - 1 && layout.hidden > 0
+            let reading = !overflow && order.indices.contains(index) ? readings[order[index]] : nil
+            let runsOut = reading.map { state($0) == .ready && $0.widgetRunOutAt != nil } ?? false
+            (runsOut ? light : plate).setFill()
             NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
-            if index == layout.tiles.count - 1, layout.hidden > 0 {
+            if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
-            } else if order.indices.contains(index), let reading = readings[order[index]] {
-                draw(reading, tile: tile, activityTime: activityTime)
+            } else if let reading {
+                draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
                 if reading.subscriptionID == hoveredID {
                     accent.setFill()
                     CGRect(x: tile.minX, y: tile.minY + 3, width: 2, height: tile.height - 6).fill()
@@ -78,7 +82,8 @@ import AppKit
     func stateDescription(_ row: DockInstrumentReading) -> String? {
         switch state(row) {
         case .ready:
-            return row.atOverageLimit ? TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) : nil
+            if row.atOverageLimit { return TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) }
+            return TEWidgetTime.earlyRunOut(until: row.widgetRunOutAt, now: now, chinese: chinese)
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
         case .failed: return chinese ? "读不到" : "Could not read"
@@ -110,18 +115,19 @@ import AppKit
         CGRect(x: tile.maxX - 7.5, y: tile.minY + 4.5, width: 3, height: 3)
     }
 
-    private func draw(_ row: DockInstrumentReading, tile: CGRect, activityTime: TimeInterval) {
+    private func draw(_ row: DockInstrumentReading, tile: CGRect, activityTime: TimeInterval, runsOut: Bool) {
         let side = tile.width
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
         let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
-        let plate = NSColor(white: dark ? 0.025 : 0.045, alpha: 1)
         let state = state(row)
         let overage = state == .ready && row.atOverageLimit
         let used = DockRestoreText.isUsedUp(row)
-        let ink = state == .ready ? light : muted
+        let ink = runsOut ? plate : state == .ready ? light : muted
+        let secondaryInk = runsOut ? plate.withAlphaComponent(0.72) : muted
         let markBox = CGRect(x: tile.minX + 4, y: tile.minY + 3, width: markSide, height: markSide)
         if let mark = marks[row.subscriptionID] {
-            mark.draw(in: markBox, from: .zero, operation: .sourceOver,
+            // Maker marks are already white coverage. Difference against the light plate draws the dark mark.
+            mark.draw(in: markBox, from: .zero, operation: runsOut ? .difference : .sourceOver,
                       fraction: used || state == .failed ? 0.45 : 1, respectFlipped: true, hints: nil)
         } else {
             label(String((row.alias ?? row.name).prefix(2)), at: markBox.insetBy(dx: -5, dy: 0), size: markSide - 1,
@@ -130,6 +136,10 @@ import AppKit
         if showsActivity(row) {
             let alpha = CGFloat(reduceMotion ? 1 : 0.675 + 0.325 * cos(activityTime * 2 * .pi / 2.8))
             let lamp = lampRect(in: tile)
+            if runsOut {
+                plate.setFill()
+                NSBezierPath(ovalIn: lamp.insetBy(dx: -0.75, dy: -0.75)).fill()
+            }
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             shadow.shadowColor = light.withAlphaComponent(0.55 * alpha)
@@ -167,6 +177,16 @@ import AppKit
             }
         case .waiting:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
+        case .ready where runsOut:
+            let badgeWidth: CGFloat = 10
+            if showsPercentages {
+                let number = CGRect(x: readout.minX, y: readout.minY, width: readout.width - badgeWidth, height: readout.height)
+                drawValue(value, at: number, size: value == "100%" ? type - 4 : type,
+                          unitSize: side > 56 ? 12 : 11, ink: ink, unitInk: secondaryInk)
+            }
+            let badge = CGRect(x: readout.maxX - badgeWidth, y: readout.minY + (type - 12) / 2,
+                               width: badgeWidth, height: readout.height)
+            label("!", at: badge, size: 12, ink: ink, weight: .bold)
         case .ready where overage:
             if showsPercentages {
                 let numeralSize: CGFloat = side <= 48 ? 13 : type
@@ -202,25 +222,27 @@ import AppKit
             }
             let x = markBox.maxX + 2
             label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
-                  size: 9, ink: muted, weight: .medium, alignment: .left)
+                  size: 9, ink: secondaryInk, weight: .medium, alignment: .left)
         }
         let slots = 12, step = (side - 8) / 12
         let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
         let bar = CGRect(x: tile.minX + 4, y: barY, width: side - 8, height: 3)
+        let track = runsOut ? plate.withAlphaComponent(0.22) : NSColor(white: 0.16, alpha: 1)
         for i in 0..<slots {
-            (CGFloat(i) < round(CGFloat(fraction) * 12) ? ink : NSColor(white: 0.16, alpha: 1)).setFill()
+            (CGFloat(i) < round(CGFloat(fraction) * 12) ? ink : track).setFill()
             CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height).fill()
         }
         if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
            let rest = other.remainingFraction {
+            let secondaryTrack = runsOut ? track : NSColor(white: 0.24, alpha: 1)
             for i in 0..<slots {
-                (Double(i) < ceil(rest * 12) ? muted : NSColor(white: 0.24, alpha: 1)).setFill()
+                (Double(i) < ceil(rest * 12) ? secondaryInk : secondaryTrack).setFill()
                 CGRect(x: bar.minX + step * CGFloat(i), y: bar.maxY + 4, width: step - 1, height: 1.5).fill()
             }
         }
         if peakIDs.contains(row.subscriptionID), let context = NSGraphicsContext.current?.cgContext {
             context.saveGState(); context.clip(to: bar)
-            context.setStrokeColor(light.withAlphaComponent(0.7).cgColor); context.setLineWidth(0.5)
+            context.setStrokeColor((runsOut ? plate : light).withAlphaComponent(0.7).cgColor); context.setLineWidth(0.5)
             for x in stride(from: bar.minX - 3, to: bar.maxX, by: 3) {
                 context.move(to: CGPoint(x: x, y: bar.maxY))
                 context.addLine(to: CGPoint(x: x + 3, y: bar.minY))
@@ -229,7 +251,7 @@ import AppKit
         }
         if state == .ready, let timeLeft = row.timeLeftFraction {
             let x = bar.minX + bar.width * CGFloat(timeLeft)
-            light.setFill()
+            (runsOut ? plate : light).setFill()
             CGRect(x: x - 0.75, y: bar.minY - 1, width: 1.5, height: bar.height + 2).fill()
         }
     }
@@ -265,17 +287,19 @@ import AppKit
         font?(size, weight) ?? .systemFont(ofSize: size, weight: weight)
     }
 
-    private func drawValue(_ value: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor) {
+    private func drawValue(_ value: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor,
+                           unitInk: NSColor? = nil) {
         guard value.hasSuffix("%") else {
             label(value, at: rect, size: size, ink: ink, weight: .bold, alignment: .left)
             return
         }
-        drawValue(String(value.dropLast()), suffix: "%", at: rect, size: size, unitSize: unitSize, ink: ink)
+        drawValue(String(value.dropLast()), suffix: "%", at: rect, size: size, unitSize: unitSize, ink: ink, unitInk: unitInk)
     }
 
-    private func drawValue(_ value: String, suffix: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor) {
+    private func drawValue(_ value: String, suffix: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor,
+                           unitInk: NSColor? = nil) {
         let text = NSMutableAttributedString(string: value, attributes: [.font: typeface(size, .bold), .foregroundColor: ink])
-        text.append(NSAttributedString(string: " " + suffix, attributes: [.font: typeface(unitSize, .medium), .foregroundColor: muted]))
+        text.append(NSAttributedString(string: " " + suffix, attributes: [.font: typeface(unitSize, .medium), .foregroundColor: unitInk ?? muted]))
         text.draw(in: rect)
     }
 
