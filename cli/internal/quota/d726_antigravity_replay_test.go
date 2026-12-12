@@ -3,12 +3,16 @@ package quota
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 func TestD726_AntigravityBucketShapes(t *testing.T) {
@@ -64,6 +68,132 @@ func TestD726_AntigravityOnlyReadsCandidateArguments(t *testing.T) {
 			t.Fatalf("requested arguments from an unrelated process: %v", calls)
 		}
 	}
+}
+
+func TestD726_AntigravityDiscoveryAcceptsAppProcessCandidate(t *testing.T) {
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	uid := os.Getuid()
+	var calls []string
+	antigravityCommand = func(_ context.Context, bin string, args ...string) ([]byte, error) {
+		if bin != "/bin/ps" {
+			return nil, nil
+		}
+		calls = append(calls, strings.Join(args, " "))
+		if args[0] == "-u" {
+			return []byte(fmt.Sprintf("12 %d Antigravity\n13 %d unrelated\n", uid, uid)), nil
+		}
+		if args[0] == "-p" && args[1] == "12" {
+			return []byte(fmt.Sprintf("12 %d Antigravity /Users/x/Downloads/Antigravity.app/Contents/MacOS/language_server --app_data_dir antigravity --extension_server_port 4242 --csrf_token tok-123\n", uid)), nil
+		}
+		return nil, nil
+	}
+	got := discoverAntigravityServers(context.Background())
+	if len(got) != 1 || got[0].PID != 12 || got[0].Port != 4242 {
+		t.Fatalf("app process candidate did not discover its language server: %+v", got)
+	}
+	if len(calls) != 2 || calls[1] != "-p 12 -o pid=,uid=,comm=,args=" {
+		t.Fatalf("arguments must be requested only for the app-name candidate: %v", calls)
+	}
+}
+
+func TestD726_AntigravityDiscoveryLogsUnmatchedMetadataSafely(t *testing.T) {
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	uid := os.Getuid()
+	var calls []string
+	antigravityCommand = func(_ context.Context, bin string, args ...string) ([]byte, error) {
+		if bin != "/bin/ps" {
+			return nil, nil
+		}
+		calls = append(calls, strings.Join(args, " "))
+		if args[0] == "-u" {
+			return []byte(fmt.Sprintf("12 %d Antigravity\n13 %d Antigravity_Helper\n14 %d unrelated\n", uid, uid, uid)), nil
+		}
+		if args[0] == "-p" && args[1] == "12" {
+			return []byte(fmt.Sprintf("12 %d Antigravity /Applications/Antigravity.app/language_server --app_data_dir antigravity --extension_server_port 4242 --csrf_token SECRET_TOKEN\n", uid)), nil
+		}
+		return nil, nil
+	}
+	t.Setenv("MODELPLAN_DEBUG", "1")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldErr := os.Stderr
+	os.Stderr = w
+	got := discoverAntigravityServers(context.Background())
+	_ = w.Close()
+	os.Stderr = oldErr
+	debug, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].PID != 12 || len(calls) != 2 || calls[1] != "-p 12 -o pid=,uid=,comm=,args=" {
+		t.Fatalf("unmatched process arguments were read or valid candidate lost: servers=%+v calls=%v", got, calls)
+	}
+	if !strings.Contains(string(debug), "pid=13") || strings.Contains(string(debug), "Antigravity_Helper") || strings.Contains(string(debug), "SECRET_TOKEN") {
+		t.Fatalf("unmatched metadata diagnostic was missing or disclosed process details: %q", debug)
+	}
+}
+
+func TestD726_AntigravityResetRejectsInvalidBoundaries(t *testing.T) {
+	wantSeconds := time.Unix(1_700_000_000, 0).UTC()
+	wantMillis := time.UnixMilli(1_700_000_000_000).UTC()
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want *time.Time
+	}{
+		{name: "seconds", raw: `1700000000`, want: &wantSeconds},
+		{name: "milliseconds", raw: `1700000000000`, want: &wantMillis},
+		{name: "zero", raw: `0`},
+		{name: "negative", raw: `-1`},
+		{name: "beyond max", raw: `8640000000000001`},
+		{name: "numeric string", raw: `"1700000000000"`},
+		{name: "null", raw: `null`},
+		{name: "object", raw: `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := antigravityReset(json.RawMessage(tc.raw))
+			if (got == nil) != (tc.want == nil) || got != nil && !got.Equal(*tc.want) {
+				t.Fatalf("antigravityReset(%s) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestD726_AntigravityDisabledWindowReachesRowsWithoutMeter(t *testing.T) {
+	at := now.UTC()
+	reset := at.Add(time.Hour)
+	remaining := 75.0
+	account := Account{Source: "native:antigravity", Plan: "pro", Via: "native", ObservedAt: at,
+		Windows: []Window{
+			{Kind: "five_hour", WindowMinutes: 300, ResetMode: "fixed", ResetsAt: &reset, ObservedAt: at, antigravityDisabled: true},
+			{Kind: "weekly", WindowMinutes: 7 * 24 * 60, ResetMode: "fixed", ResetsAt: &reset, ObservedAt: at, RemainingPercent: &remaining},
+		}}
+	in := rows.Input{Now: at, ConsentGeneration: 1, Consents: []rows.ConsentRecord{{ToolID: "antigravity", Generation: 1, State: rows.ConsentAllowed}}}
+	AppendReportRows(&in, Report{Accounts: []Account{account}}, false)
+	out := rows.Build(in)
+	for _, row := range out.Rows {
+		if row.ID == "antigravity" {
+			if len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != 2 {
+				t.Fatalf("unknown bucket must stay visible without a meter: %+v", row.Accounts)
+			}
+			seenUnknown := false
+			for _, window := range row.Accounts[0].Windows {
+				if window.Role == rows.RoleSession && window.RemainingPercent == nil {
+					seenUnknown = true
+				}
+			}
+			if !seenUnknown {
+				t.Fatalf("disabled bucket row was dropped or got a meter: %+v", row.Accounts[0].Windows)
+			}
+			return
+		}
+	}
+	t.Fatalf("Antigravity account row disappeared: %+v", out.Rows)
 }
 
 func TestD726_AntigravityDisabledBucketDoesNotKeepItsOldValue(t *testing.T) {

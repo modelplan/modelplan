@@ -77,8 +77,8 @@ func antigravityFlag(fields []string, name string) string {
 	return ""
 }
 
-// Parse only this user's language_server processes with the exact app-data
-// marker. Transient process arguments are never emitted or persisted.
+// Parse only this user's Antigravity candidates with the exact app-data marker.
+// Transient process arguments are never emitted or persisted.
 func antigravityServers(raw []byte) []AntigravityServer {
 	var out []AntigravityServer
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -130,11 +130,18 @@ func discoverAntigravityServers(ctx context.Context) []AntigravityServer {
 	pids := map[int]bool{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 || fields[1] != uid || !(antigravityBinary(fields[2]) || antigravityBinary(strings.Join(fields[2:], " "))) {
+		if len(fields) < 3 || fields[1] != uid {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[0])
-		if err == nil && pid > 0 && !pids[pid] {
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if !antigravityCandidateName(fields[2]) && !antigravityBinary(strings.Join(fields[2:], " ")) {
+			antigravityDebug(line, "process name is not an Antigravity server candidate")
+			continue
+		}
+		if !pids[pid] {
 			pids[pid] = true
 			ids = append(ids, strconv.Itoa(pid))
 		}
@@ -159,6 +166,13 @@ func antigravityBinary(path string) bool {
 	return name == "language_server" || strings.HasPrefix(name, "language_server_")
 }
 
+// antigravityCandidateName is intentionally limited to process metadata. The
+// app process can name its language-server executable only in argv, so include
+// that exact process name while still fetching argv only for candidates.
+func antigravityCandidateName(name string) bool {
+	return antigravityBinary(name) || strings.EqualFold(filepath.Base(name), "antigravity")
+}
+
 // antigravityDebugFlags are the only argument names a diagnostic may print. Values are never printed.
 var antigravityDebugFlags = map[string]bool{
 	"--app_data_dir": true, "--extension_server_port": true, "--csrf_token": true, "--standalone": true,
@@ -176,7 +190,7 @@ func antigravityDebug(line, why string) {
 		return
 	}
 	f := strings.Fields(line)
-	if len(f) < 4 {
+	if len(f) < 3 {
 		return
 	}
 	pid, err := strconv.Atoi(f[0])
@@ -184,12 +198,14 @@ func antigravityDebug(line, why string) {
 		return
 	}
 	binary := "other"
-	if antigravityBinary(f[2]) || antigravityBinary(f[3]) {
+	if antigravityBinary(f[2]) || len(f) >= 4 && antigravityBinary(f[3]) {
 		binary = "language_server"
+	} else if antigravityCandidateName(f[2]) {
+		binary = "Antigravity"
 	}
 	var flags []string
 	other := 0
-	for _, a := range f[2:] {
+	for _, a := range f[3:] {
 		if !strings.HasPrefix(a, "--") {
 			continue
 		}
