@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teSubscriptionWords } from '../../strings/te.js';
+import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import { escapeHTML as html } from './tape.js';
 

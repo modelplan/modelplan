@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teTourWords } from '../../strings/te.js';
+import { teTourWords } from '../../strings/te/tour.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teTourWords;
