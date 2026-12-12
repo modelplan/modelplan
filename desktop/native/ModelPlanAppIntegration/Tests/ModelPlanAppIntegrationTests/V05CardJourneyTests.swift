@@ -40,6 +40,11 @@ private actor V05SyntheticClient: EngineClient {
 @MainActor final class V05CardJourneyTests: XCTestCase {
     func testV05NormalEntryRendersReserveWithoutDiagnosticLinesInBothLanguages() async throws {
         _ = NSApplication.shared
+        let dates = ISO8601DateFormatter()
+        let now = try XCTUnwrap(dates.date(from: "2027-01-01T00:00:00Z"))
+        let observedAt = dates.string(from: now.addingTimeInterval(-120))
+        let resetsAt = dates.string(from: now.addingTimeInterval(3600))
+        let session = "session:18000:main:main"
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("v05-card-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -54,17 +59,23 @@ private actor V05SyntheticClient: EngineClient {
         row["reason"] = ["code": "ok", "text": ["en": "Reading available", "zh": "已读到用量"]]
         row["nextStep"] = ["action": "open_settings_consent", "text": ["en": "Check read access in Settings", "zh": "在设置检查读取权限"], "availableAt": NSNull(), "disabledReason": NSNull()]
         account["subscriptionRef"] = "aaaaaaaaaaaaaaaa"; account["valueState"] = "current"
-        account["observedAt"] = "2026-12-01T00:00:00Z"; account["freshUntil"] = "2028-12-01T00:00:00Z"
+        account["observedAt"] = observedAt; account["freshUntil"] = resetsAt
         account["lastFailure"] = NSNull(); account["credits"] = ["balance": 123.45, "unit": "unknown"]
+        account.removeValue(forKey: "resetCards")
+        windows[0]["id"] = session
+        windows[0]["durationSeconds"] = 18_000
+        windows[0]["limitKey"] = "main"; windows[0]["poolKey"] = "main"
         windows[0].removeValue(forKey: "modelScope"); windows[0]["current"] = true
-        windows[0]["observedAt"] = "2026-12-01T00:00:00Z"; windows[0]["validUntil"] = "2028-12-01T00:00:00Z"
-        windows[0]["resetsAt"] = "2028-12-01T00:00:00Z"; windows[0]["remainingPercent"] = 42.0
+        windows[0]["observedAt"] = observedAt; windows[0]["validUntil"] = resetsAt
+        windows[0]["resetsAt"] = resetsAt; windows[0]["remainingPercent"] = 42.0
         account["windows"] = [windows[0]]; row["accounts"] = [account]; rows[0] = row
-        projection["rows"] = rows; projection.removeValue(forKey: "resetEvents"); root["projection"] = projection
+        projection["rows"] = rows
+        projection.removeValue(forKey: "resetEvents")
+        projection.removeValue(forKey: "forecasts")
+        root["projection"] = projection
         let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         XCTAssertEqual(snapshot.projection.invalidRowCount, 0)
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z"))
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900), visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
         var pointer = CGPoint(x: 700, y: 450), elapsed = 0.0
         let timer = V05Timer()
@@ -84,17 +95,26 @@ private actor V05SyntheticClient: EngineClient {
         interaction.refresh()
         XCTAssertFalse(dock.card.isHidden)
         XCTAssertEqual(dock.card.bounds.width, 240, accuracy: 0.5)
-        let quota = try XCTUnwrap(dock.cardContent(for: id)?.rows.first { $0.kind == .quota })
-        XCTAssertEqual(dockCardText("row." + quota.id + ".value", in: dock.card), "42%")
         func textFields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(textFields) }
-        for (language, label, forbidden) in [(SettingsLanguage.english, "Reserve", ["unit not reported", "reading available", "check read access in settings"]), (.chinese, "储备", ["未报告单位", "已读到用量", "在设置检查读取权限"])] {
+        let cases: [(SettingsLanguage, String, String, [String])] = [
+            (.english, "5h", "Reserve", ["unit not reported", "reading available", "check read access in settings"]),
+            (.chinese, "5时", "储备", ["未报告单位", "已读到用量", "在设置检查读取权限"]),
+        ]
+        for (language, quotaLabel, reserveLabel, forbidden) in cases {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
             interaction.refresh()
             elapsed += 0.301
             interaction.refresh()
             XCTAssertFalse(dock.card.isHidden)
-            let texts = textFields(dock.card).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
-            XCTAssertTrue(texts.contains(label), "The real card must retain the reserve row")
+            let visible = textFields(dock.card).filter { !$0.isHiddenOrHasHiddenAncestor }
+            func text(_ field: String) -> String? {
+                visible.first { $0.accessibilityIdentifier() == "dock.card.text." + field }?.stringValue
+            }
+            XCTAssertEqual(text("row.quota:" + session + ".label"), quotaLabel)
+            XCTAssertEqual(text("row.quota:" + session + ".value"), "42%")
+            XCTAssertEqual(text("row.reserve.label"), reserveLabel)
+            XCTAssertEqual(text("row.reserve.value"), "123")
+            let texts = visible.map(\.stringValue)
             for phrase in forbidden { XCTAssertFalse(texts.contains { $0.localizedCaseInsensitiveContains(phrase) }, "Diagnostic copy must not appear on the card") }
         }
         await app.composition.stop()
