@@ -1,9 +1,9 @@
 # Reader black box (D692)
 
-Opt-in, local record of ZCode / Z.ai, Codex and Claude Code quota reads.
+Opt-in, local record of ZCode / Z.ai, Codex, Claude Code and Copilot quota reads.
 Rounds follow the published card, so a retained reading can be traced to the attempt that left it in
 place. Code lives in `cli/internal/blackbox` and the account refresh dispatchers in `cli/internal/quota`.
-Claude records the shape of the saved-login quota response and the projected card.
+Claude records the saved-login response shape and Copilot records the SDK quota response shape. Both record their projected card.
 Method from Pulse `ResponseLog.swift` and `ConnectionDiagnostic.swift` (qunqin24/Pulse@637e08d).
 
 ## Owner steps
@@ -20,8 +20,8 @@ Method from Pulse `ResponseLog.swift` and `ConnectionDiagnostic.swift` (qunqin24
 
 ## One line per round
 
-`id` (8 hex), `at`, `provider` (zai, codex, claude), `route` (saved-login, pasted-key,
-provider-file, detected-key, oauth, app-server), `trigger` (auto, manual, desktop), `skip` (not_due, busy, consent,
+`id` (8 hex), `at`, `provider` (zai, codex, claude, copilot), `route` (saved-login, pasted-key,
+provider-file, detected-key, oauth, app-server, stdio), `trigger` (auto, manual, desktop), `skip` (not_due, busy, consent,
 too_soon, route_moved, key_changed, reader_gate), `http` statuses, `ms`, `code` (ReaderErrorCode),
 `empty`, `windows` (this attempt), `cache` (replaced, kept_last_good, cleared, unchanged, dropped,
 none) and `cacheWhy`, `card` (fresh, stale, no_usage_windows, unreadable) and `cardWindows`. Every

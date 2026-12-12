@@ -633,6 +633,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     func verificationWake() { grantHealthGrace(); freshnessDriver.notify(.wake) }
     /// Window facts for test pages without a real display, or on a synthetic display.
     public var verificationNoWindowVisibility: CockpitVisibility?
+    /// WP-17 measures the ordered window independently of other windows on the CI desktop.
+    public var verificationIgnoreDesktopOcclusion = false
     /// The bridge.ts reject code a fake `.rejected` completion carries (the real path parses "rejected:<code>").
     var verificationRejectCode: String?
     /// A no-window page shown before it is ready, as open() shows a cold page: liveness runs and bootstrap is watched.
@@ -1493,9 +1495,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if let value = verificationNoWindowVisibility { return value }
     #endif
     guard let window else { return nil }
+    var occluded = !window.occlusionState.contains(.visible)
+    #if MODELPLAN_TEST_ONLY_SPI
+    if verificationIgnoreDesktopOcclusion { occluded = false }
+    #endif
     return CockpitVisibility(
       visible: window.isVisible && !window.isMiniaturized && !NSApp.isHidden,
-      occluded: !window.occlusionState.contains(.visible), key: windowIsKey(window)
+      occluded: occluded, key: windowIsKey(window)
     )
   }
   /// The page's key fact: the panel is the key window of the active app.

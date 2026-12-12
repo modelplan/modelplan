@@ -50,6 +50,7 @@ extension CommunityCockpitEntryTests {
         // The hook receives the bare line; ModelPlan.log carries it after "timing ", the form summarize_timing.py reads.
         CockpitTimingLog.verificationLine = { probe.timing.append((line: $0, at: ContinuousClock.now)) }
         CommunityCockpitApplicationFactory.verificationPage = { [weak probe] page in
+            page.verificationIgnoreDesktopOcclusion = true
             probe?.made.append(page)
             page.onRendered = { [weak probe] in probe?.renders.append(ContinuousClock.now) }
         }
@@ -185,6 +186,14 @@ extension CommunityCockpitEntryTests {
             }
             if firstRender < 0, let first = probe.renders.first(where: { $0 > launch }) { firstRender = Self.perfMs(launch, first) }
             print("WP17-COLD run=\(run) handshakeMs=\(handshake) firstRenderedMs=\(firstRender) firstRenderedWithDataMs=\(data)")
+            if data < 0 {
+                let window = probe.made.last?.window
+                let shown = probe.timed("open shown", after: launch) != nil
+                let replied = probe.timed("open display=", after: launch) != nil
+                print("WP17-COLD-STATE shown=\(shown) engineReply=\(replied) ordered=\(window?.isVisible == true) "
+                    + "miniaturized=\(window?.isMiniaturized == true) screenVisible=\(window?.occlusionState.contains(.visible) == true) "
+                    + "appHidden=\(NSApp.isHidden)")
+            }
             if data >= 0 {
                 coldValid += 1
                 cold += ["timing launch stage=main uptimeMs=0 sinceStartMs=0",
