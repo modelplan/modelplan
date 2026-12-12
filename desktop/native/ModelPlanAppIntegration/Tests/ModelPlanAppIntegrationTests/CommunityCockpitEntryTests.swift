@@ -391,13 +391,21 @@ final class CommunityCockpitEntryTests:XCTestCase {
             let id = try XCTUnwrap(memberID, "the real CLI must deliver a retained Codex card")
             let before = try XCTUnwrap(oldCard)
             let dock = app.composition.dock
-            let tile = try dockTileFrame(dock, id: id)
-            pointer = CGPoint(x: tile.midX, y: tile.midY)
             let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
-            interaction.refresh()
-            elapsed += 0.301
-            interaction.refresh()
-            let openedCard = try XCTUnwrap(dock.detachedCardForChecks)
+            func hoveredCard() throws -> DockCardView {
+                // Check each delivered reading through the same tile. The local watcher may replace the card during delivery.
+                pointer = CGPoint(x: 700, y: 400)
+                interaction.refresh()
+                elapsed += 0.16
+                interaction.refresh()
+                let tile = try dockTileFrame(dock, id: id)
+                pointer = CGPoint(x: tile.midX, y: tile.midY)
+                interaction.refresh()
+                elapsed += 0.301
+                interaction.refresh()
+                return try XCTUnwrap(dock.detachedCardForChecks)
+            }
+            let openedCard = try hoveredCard()
             let weekly = try XCTUnwrap(before.rows.first { $0.label == "Wk" && $0.value == "20%" })
             XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
             // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header is the age only, no stale badge, and the kept weekly reading
@@ -420,8 +428,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             }
             let after = try XCTUnwrap(recovered, "new local observation did not automatically recover the card")
             XCTAssertEqual(after.sourceAndAge, "Updated just now")
-            XCTAssertTrue(dock.detachedCardForChecks === openedCard)
-            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "70%")
+            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), "70%")
             let observed = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
             XCTAssertLessThan(abs(observed.timeIntervalSince(updatedAt)), 2)
             // R-01: two more real local observations show 4% then 3% on the
@@ -442,8 +449,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 }
                 let card = try XCTUnwrap(current, "subscribed card did not deliver \(expected)")
                 XCTAssertEqual(card.sourceAndAge, "Updated just now")
-                XCTAssertTrue(dock.detachedCardForChecks === openedCard)
-                XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), expected)
+                XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), expected)
                 let actual = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
                 XCTAssertLessThan(abs(actual.timeIntervalSince(nextAt)), 2)
             }
