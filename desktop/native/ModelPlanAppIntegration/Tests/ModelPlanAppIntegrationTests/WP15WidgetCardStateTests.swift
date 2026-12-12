@@ -58,7 +58,8 @@ enum WP15Rows {
 
     static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
                          sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
-                         weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil) throws -> WireRowsSnapshot {
+                         weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil,
+                         sessionRemaining: Double = 9) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -93,7 +94,7 @@ enum WP15Rows {
                 let observed = base.addingTimeInterval(-120)
                 row["state"] = "fresh"; row["expiresAt"] = "2099-01-01T00:00:00Z"
                 account["valueState"] = "current"; account["freshUntil"] = "2099-01-01T00:00:00Z"; account["observedAt"] = stamp(observed)
-                var session = window(Self.session, remaining: overage ? 0 : 9,
+                var session = window(Self.session, remaining: overage ? 0 : sessionRemaining,
                                      resets: base.addingTimeInterval(overage ? 3600 : 7200), observed: observed, current: true)
                 if !sessionResetKnown {
                     session.removeValue(forKey: "resetsAt")
@@ -339,6 +340,37 @@ actor WP15Engine: EngineClient {
                 try checkForecast(minutes: 10, remaining: previewValue, tapeOffset: 10)
                 dock.setTETapePreview(nil)
                 try checkForecast(minutes: 20, remaining: liveValue)
+            }
+        }
+    }
+
+    func testTECardChecksOverlappingHardLimitsBeforeShowingRecovery() async throws {
+        let member = WP15Rows.Member.tight
+        let cases: [(session: Double, weeklyMinutes: Double, resetKnown: Bool, recoveryHours: Double?)] = [
+            (9, 50, true, 58),
+            (9, 50, false, nil),
+            (9, 180, true, 2),
+            (0, 50, true, 58),
+            (0, 50, false, nil),
+        ]
+        for fixture in cases {
+            let snapshot = try WP15Rows.snapshot([member], base: base, weeklyResetKnown: fixture.resetKnown,
+                                                 weeklyForecastMinutes: fixture.weeklyMinutes, sessionRemaining: fixture.session)
+            let (app, _) = try await launch([member], snapshot: snapshot)
+            let content = try card(app, member)
+            let band = content.rows.first { $0.id == "te.availability" }?.availability
+            if fixture.session == 0 {
+                XCTAssertEqual(content.rows.first?.value, "Used up")
+                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, fixture.resetKnown ? "in 2d 10h" : nil)
+                XCTAssertEqual(band?.usableThrough, fixture.resetKnown ? 0 : nil)
+            } else {
+                XCTAssertEqual(content.rows.first?.value, "Est. out in 40m")
+                XCTAssertEqual(try XCTUnwrap(band?.usableThrough), 40.0 / (7 * 24 * 60), accuracy: 0.0001)
+            }
+            if let hours = fixture.recoveryHours {
+                XCTAssertEqual(try XCTUnwrap(band?.restoresAt), hours / (7 * 24), accuracy: 0.0001)
+            } else {
+                XCTAssertNil(band?.restoresAt)
             }
         }
     }

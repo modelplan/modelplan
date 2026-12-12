@@ -105,9 +105,11 @@ public struct DockQuotaArc: Equatable, Sendable {
         self.init(windowID: windowID, fraction: fraction, status: status, remainingFraction: fraction)
     }
 }
-public struct DockHardLimitForecast: Equatable, Sendable {
-    public let runOutAt: Date
-    public let resetsAt: Date?
+public struct DockHardLimitProjection: Equatable, Sendable {
+    /// Nil when an admitted hard limit already blocks use.
+    public let runOutAt: Date?
+    public let restoresAt: Date?
+    public var isExhausted: Bool { runOutAt == nil }
 }
 
 public struct DockInstrumentReading: Equatable, Sendable {
@@ -141,9 +143,9 @@ public struct DockInstrumentReading: Equatable, Sendable {
     public var restoreReadout: String? = nil
     /// AUD-07: the selected current window has no included quota left and permits paid overage.
     public var atOverageLimit = false
-    /// The first admitted hard-limit forecast for the subscription, independent of the displayed quota.
-    public var widgetHardLimitForecast: DockHardLimitForecast? = nil
-    public var widgetRunOutAt: Date? { widgetHardLimitForecast?.runOutAt }
+    /// Subscription-wide hard-limit availability, independent of the displayed quota.
+    public var widgetHardLimit: DockHardLimitProjection? = nil
+    public var widgetRunOutAt: Date? { widgetHardLimit?.runOutAt }
     /// A transient display frame; the admitted reading and its observation time are never changed.
     /// `shown` keeps the outgoing number on screen while it fades out (G3-98).
     @_spi(DockResourceChecks) public func refreshSweepFrame(progress: Double, readout shown: String? = nil) -> DockInstrumentReading {
@@ -160,7 +162,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed,
             pluginRing: pluginRing.map { var r = $0; r.outerFaint *= p; return r }, windowTag: windowTag,
             selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout,
-            atOverageLimit: atOverageLimit, widgetHardLimitForecast: widgetHardLimitForecast)
+            atOverageLimit: atOverageLimit, widgetHardLimit: widgetHardLimit)
     }
     /// Gallery-only fixture: the prototype varies level independently of its fixed 75% arc.
     @_spi(DockResourceChecks) public func comparisonFixture(status: DockQuotaStatus) -> DockInstrumentReading {
@@ -169,7 +171,7 @@ public struct DockInstrumentReading: Equatable, Sendable {
             duplicateAccountTag:duplicateAccountTag,
             outer: fixtureOuter, inner: inner, selectedWindowID: selectedWindowID, selectedWindowLabel: selectedWindowLabel,
             selectedResetAt: selectedResetAt, remainingPercent: remainingPercent, readout: readout, status: status,
-            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout, atOverageLimit: atOverageLimit, widgetHardLimitForecast: widgetHardLimitForecast)
+            dataState: dataState, unavailableReason:unavailableReason, timeLeftFraction: timeLeftFraction, isWorking: isWorking, jetEligible: jetEligible, clockShowsElapsed: clockShowsElapsed, readoutDimmed: readoutDimmed, pluginRing: pluginRing, windowTag: windowTag, selectedWindowPeriod: selectedWindowPeriod, restoreReadout: restoreReadout, atOverageLimit: atOverageLimit, widgetHardLimit: widgetHardLimit)
     }
 }
 
@@ -266,14 +268,6 @@ public enum DockInstrumentProjection {
         input.dataState == .fresh && input.fullWindowIDs.contains(window.id) && admittedRemaining(window, in: input, now: now) == 0
     }
 
-    /// An overage exception applies to its own window. Any exhausted plan-wide hard limit still blocks use.
-    public static func blockingGeneralWindows(in input: DockInstrumentInput, now: Date) -> [DockQuotaWindowInput] {
-        guard input.dataState == .fresh else { return [] }
-        return input.windows.filter { window in
-            window.isGeneral && !input.fullWindowIDs.contains(window.id) && admittedRemaining(window, in: input, now: now) == 0
-        }
-    }
-
     private static func bindingCandidate(_ window: DockQuotaWindowInput, in input: DockInstrumentInput,
                                          now: Date) -> DockBindingWindow.Candidate? {
         guard let remaining = admittedRemaining(window, in: input, now: now) else { return nil }
@@ -282,14 +276,29 @@ public enum DockInstrumentProjection {
                      resetsAt: window.resetsAt, runOutAt: input.dataState == .fresh ? window.runOutAt : nil)
     }
 
-    private static func earliestGeneralHardLimitForecast(_ candidates: [DockBindingWindow.Candidate],
-                                                         in input: DockInstrumentInput, now: Date) -> DockHardLimitForecast? {
-        guard !candidates.contains(where: \.exhausted) else { return nil }
-        return candidates.lazy.compactMap { candidate -> DockHardLimitForecast? in
+    private static func generalHardLimit(_ candidates: [DockBindingWindow.Candidate], in input: DockInstrumentInput,
+                                         now: Date) -> DockHardLimitProjection? {
+        guard input.dataState == .fresh else { return nil }
+        let exhausted = candidates.filter(\.exhausted)
+        let forecasts = candidates.compactMap { candidate -> (runOutAt: Date, resetsAt: Date?)? in
             guard candidate.remaining > 0, !input.fullWindowIDs.contains(candidate.id),
                   candidate.runsOutBeforeReset(now: now), let runOut = candidate.runOutAt else { return nil }
-            return .init(runOutAt: runOut, resetsAt: candidate.resetsAt)
-        }.min { $0.runOutAt < $1.runOutAt }
+            return (runOut, candidate.resetsAt)
+        }.sorted { $0.runOutAt < $1.runOutAt }
+        guard !exhausted.isEmpty || !forecasts.isEmpty else { return nil }
+        var recovery: Date?
+        if exhausted.isEmpty {
+            recovery = forecasts.first?.resetsAt
+        } else {
+            let resets = exhausted.compactMap(\.resetsAt)
+            recovery = resets.count == exhausted.count ? resets.max() : nil
+        }
+        // A hard limit that exhausts before recovery extends the same interruption.
+        for forecast in forecasts {
+            guard let end = recovery, forecast.runOutAt <= end else { break }
+            recovery = forecast.resetsAt.map { max(end, $0) }
+        }
+        return .init(runOutAt: exhausted.isEmpty ? forecasts.first?.runOutAt : nil, restoresAt: recovery)
     }
     /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
     public static let apiBalanceWindowID = "balance"
@@ -346,7 +355,7 @@ public enum DockInstrumentProjection {
             ?? automatic ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
         let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
         let remaining=selected.flatMap(value), selectedStatus=status(remaining, selected)
-        let widgetForecast = earliestGeneralHardLimitForecast(candidates, in: input, now: now)
+        let widgetHardLimit = generalHardLimit(candidates, in: input, now: now)
         let shown=remaining.map{input.showUsedPercent ? 100-$0:$0}
         let text=shown.map{v in (v.rounded()==v ? String(Int(v)):String(v))+"%"} ?? (input.dataState == .fresh ? input.balanceReadout : nil) ?? "--"
         var time:Double?
@@ -367,7 +376,7 @@ public enum DockInstrumentProjection {
             unavailableReason:(remaining == nil || input.dataState == .stale) ? input.unavailableReason : nil,timeLeftFraction:time,isWorking:working,jetEligible:working && remaining != nil,clockShowsElapsed:input.showUsedPercent,readoutDimmed:dimmed(selected),windowTag:windowTag,
             selectedWindowPeriod: selected?.period,
             atOverageLimit: selected.map { isAtOverageLimit($0, in: input, now: now) } ?? false,
-            widgetHardLimitForecast: widgetForecast)
+            widgetHardLimit: widgetHardLimit)
     }
 }
 
