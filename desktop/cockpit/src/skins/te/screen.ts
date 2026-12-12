@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { tePageNames } from '../../strings/te/common.js';
-import { teAvailableSome } from '../../strings/te/quota.js';
+import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav } from './controls.js';
 import { paintExpand } from './glance.js';
@@ -69,10 +69,16 @@ export function refresh(c: TE) {
     pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
+  const focusedGap = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
+    ? document.activeElement.dataset : undefined;
   if (c.top.dataset.html !== topHTML) {
     c.top.innerHTML = topHTML;
     c.top.dataset.html = topHTML;
     animateReadings(c);
+    if (focusedGap?.gapRow && focusedGap.gapWindow) {
+      const selector = `[data-gap-row="${CSS.escape(focusedGap.gapRow)}"][data-gap-window="${CSS.escape(focusedGap.gapWindow)}"]`;
+      c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
+    }
   }
   if (c.lower.dataset.html !== lowerHTML) {
     const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
@@ -85,7 +91,8 @@ export function refresh(c: TE) {
       column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
     c.lower.dataset.html = lowerHTML;
-    fitAvailability(c);
+    fitQuotaConclusion(c);
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaConclusion(c));
     if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
@@ -95,12 +102,33 @@ export function refresh(c: TE) {
 }
 
 /** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
-export function fitAvailability(c: TE) {
-  const heading = c.lower.querySelector<HTMLElement>('h2[data-available]');
+export function fitQuotaConclusion(c: TE) {
+  const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
-  const names = JSON.parse(heading.dataset.available!) as string[];
-  for (let shown = names.length - 1; shown >= 1 && heading.scrollWidth > heading.clientWidth; shown--) {
-    heading.textContent = teAvailableSome(c.appearance.locale, names.slice(0, shown), names.length);
+  const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');
+  heading.style.marginInlineEnd = preview ? `${preview.offsetWidth + 5}px` : '';
+  if (!heading.dataset.availableNames) return;
+  const names = JSON.parse(heading.dataset.availableNames) as string[];
+  const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;
+  const words = teEdgeWords[c.appearance.locale], separator = c.text('listSeparator'), prefix = c.text('available');
+  const overflows = () => heading.scrollWidth > heading.clientWidth;
+  const show = (summary: string) => { heading.textContent = prefix + [summary, paid].filter(Boolean).join(separator); };
+  heading.textContent = heading.title;
+  for (let shown = names.length - 1; shown > 0 && overflows(); shown--) {
+    const suffix = words.availableMore.replace('{total}', String(names.length)).replace('{remaining}', String(names.length - shown));
+    show(names.slice(0, shown).join(separator) + suffix);
+  }
+  if (overflows()) show(words.availableCount.replace('{total}', String(names.length)));
+  if (paid && overflows()) {
+    const suffix = words.meteredSuffix;
+    const vendor = paid.endsWith(suffix) ? paid.slice(0, -suffix.length).trim() : paid;
+    const parts = vendor.split(/\s+/).filter(Boolean);
+    const count = words.availableCount.replace('{total}', String(names.length));
+    for (let shown = parts.length; shown > 0; shown--) {
+      heading.textContent = prefix + count + separator + tePayAsYouGo(c.appearance.locale, parts.slice(0, shown).join(' '));
+      if (!overflows()) return;
+    }
+    heading.textContent = prefix + count + separator + suffix.trim();
   }
 }
 
