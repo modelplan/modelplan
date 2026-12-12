@@ -379,6 +379,18 @@ final class BridgeTests: XCTestCase {
     XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsSubscriptions"]),source:source),.action(.openSettingsSubscriptions))
     XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsSubscriptions","pane":"about"]),source:source),"no pane or URL crosses")
   }
+  func testRetryReadingsRequiresAnActiveDisplayAndNoPayload() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",2,extra:["action":"retryReadings"]),source:source))
+    let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
+    _ = try state.accept(reply(display,"rendered",3),source:source)
+    XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"retryReadings","key":"all"]),source:source))
+    XCTAssertEqual(try state.accept(reply(load,"action",5,extra:["action":"retryReadings"]),source:source),.action(.retryReadings))
+    _ = try state.setVisibility(.init(visible:false,occluded:false,key:false))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",6,extra:["action":"retryReadings"]),source:source))
+  }
+
   /// D532 option B: the gear's update lamp opens Settings on About through one fixed action with no payload.
   func testOpenSettingsUpdateIsAFixedActionWithNoPayload() throws {
     let state=CockpitBridgeState(context:try context()),load=try ready(state)

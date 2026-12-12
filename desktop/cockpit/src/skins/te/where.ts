@@ -5,7 +5,7 @@ import type { CockpitRange } from '../../range.js';
 import { teDuration, teRangeNames } from '../../strings/te/common.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
-import { STALE_MS, type QuotaRow } from './quota.js';
+import { publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
@@ -25,7 +25,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
   const members = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
     .map(row => [row.id, row]));
-  const labels = new Map((data?.details?.publication?.models ?? data?.details?.publishedModels ?? []).map(model => [model.id, model]));
+  const labels = publishedModelLookup(data?.details);
   const belongs = (ref: string | null) => ref !== null && members.has(ref) && (!selected || selected.id === ref);
   const projectName = (kind: WireCockpitUsageProject['kind'], label: string | null, hidden: boolean) => {
     if (kind === 'independent') return words.independent;

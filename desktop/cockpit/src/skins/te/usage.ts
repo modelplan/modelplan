@@ -5,7 +5,7 @@ import type { CockpitRange } from '../../range.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
-import { PAGE_SIZE, type ModelKey, type QuotaRow } from './quota.js';
+import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teUsageWords;
@@ -154,7 +154,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     models.set(entry.model, count);
     if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
-  const names = new Map((data?.details?.publication?.models ?? data?.details?.publishedModels ?? []).map(model => [model.id, model.name]));
+  const names = publishedModelLookup(data?.details);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
   const number = (n: number) => {
     for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
@@ -196,7 +196,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
-    line(selected.id + ':' + id, names.get(id) ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
+    line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
     visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));

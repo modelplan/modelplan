@@ -159,6 +159,7 @@ public enum CockpitIntent: Equatable, Sendable {
   case rangeSelect(CockpitRange)
   /// Owner D277 (CKP-ENG-27): read this shown member again, or every member for `all`. The host resolves the key
   /// against its own members and asks the engine through the widget's per-member refresh.
+  case retryReadings
   case refreshMember(String)
   /// b8-owner-55 (D549): open Settings › Subscriptions at a row: `supported` (the supported, not installed list), `detected`
   /// (the detected, not added section) or one tool the host named as detected in its last `detected` message.
@@ -890,6 +891,9 @@ public final class CockpitBridgeState {
       case "openSettingsRow":
         guard let key = m["key"] as? String, key == "supported" || key == "detected" || detectedToolIDs.contains(key) else { throw CockpitBridgeError.invalidMessage }
         intent = .openSettingsRow(key)
+      case "retryReadings":
+        guard !scopeMembers.isEmpty else { throw CockpitBridgeError.invalidMessage }
+        intent = .retryReadings
       case "refreshMember":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }

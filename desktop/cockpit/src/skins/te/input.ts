@@ -72,6 +72,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }
   else if (action === 'dial') c.preview = null;
+  else if (action === 'reminder-retry' && c.alerts) c.actions.action('retryReadings');
+  else if (action === 'reminder-settings' && c.alerts) c.actions.action('openSettingsSubscriptions');
   else if (action === 'subscriptions') {
     const tool = consentTool(c)?.id ?? selected?.row.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
@@ -184,8 +186,8 @@ export function wireInput(c: TE) {
       c.refresh();
     } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
       if (c.preview) c.act('dial');
-      else if (c.screen.dataset.consent !== 'true') {
-        const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
+      else if (c.alerts || c.screen.dataset.consent !== 'true') {
+        const primary = c.lower.querySelector<HTMLButtonElement>(c.alerts ? '.te-reminder-action' : '[data-primary]');
         if (!primary?.dataset.act) return;
         c.act(primary.dataset.act);
       }
