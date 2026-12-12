@@ -25,11 +25,12 @@ func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
 	if err := json.Unmarshal(body, &registry); err != nil {
 		t.Fatal(err)
 	}
-	if len(readerAdapters) != 1 || readerAdapters["claude"] == nil {
-		t.Errorf("D726 step 1 must register only Claude, got %d adapters", len(readerAdapters))
+	if len(readerAdapters) != 2 || readerAdapters["claude"] == nil || readerAdapters["copilot"] == nil {
+		t.Errorf("D726 step 2 must register Claude and Copilot, got %d adapters", len(readerAdapters))
 	}
 	want := map[string]string{
 		"claude.saved_login": consent.ScopeClaudeAccountUsageSavedLogin,
+		"copilot.runtime":    consent.ScopeCopilotRuntimeUsage,
 	}
 	for _, route := range registry.Routes {
 		scope, migrated := want[route.ID]
@@ -87,4 +88,35 @@ func TestD730_AdapterBlackboxRecordsThePublishedCard(t *testing.T) {
 		t.Fatalf("the revoked account is still displayed: %+v", got.account)
 	}
 	assertRingClean(t, cache, "synthetic-access-token")
+}
+
+func TestD730_CopilotRecordsRetainedCardAfterRPCFailure(t *testing.T) {
+	d := lcCopilot(t)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(at time.Time, state, code string) blackbox.Record {
+		t.Helper()
+		if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), consent.ScopeCopilotRuntimeUsage, at); err != nil {
+			t.Fatal(err)
+		}
+		record := lastRecord(t, cache)
+		card := lcObserveAt(lcPaths(cache), "copilot", d.source, at)
+		if card.account == nil || record.Provider != "copilot" || record.Route != "stdio" || record.Card != state ||
+			record.CardWindows != len(card.account.Windows) || record.Code != code || record.Skip != "" {
+			t.Fatalf("runtime round does not describe the card: %+v", record)
+		}
+		return record
+	}
+	fresh := verify(d.at, "fresh", "")
+	if len(fresh.Responses) != 1 || fresh.Responses[0].Shape == nil {
+		t.Fatalf("Copilot quota shape missing: %+v", fresh)
+	}
+	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
+	failed := verify(d.at.Add(10*time.Minute), "stale", "rpc_error")
+	if failed.Cache != "kept_last_good" || failed.Windows == nil || *failed.Windows != 0 {
+		t.Fatalf("failed attempt confused with retained quota: %+v", failed)
+	}
+	assertRingClean(t, cache, "synthetic private RPC message")
 }
