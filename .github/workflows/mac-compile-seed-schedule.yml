@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+# Daily build-seed rebuild for the owner compile pool (owner decision D579, 12-06). At 10:00Z this checks, and starts the
+# existing seed run of mac-compile.yml (workflow_dispatch seed=true) only when a seed input changed since the last
+# successful seed and the owner compile pool is idle; otherwise it logs why it skipped (scripts/mac-compile/seed-schedule.mjs).
+# It builds nothing itself and starts no run of its own on the compile Macs.
+#
+# Trust boundary: main's scripts only (checkout of main, no PR code). mac-compile.yml accepts a dispatch only from the
+# owner account, so the dispatch uses the owner's comment token (secret PR_REVIEW_COMMENT_TOKEN of the pr-review
+# environment, as mac-compile-sweep.yml does); mac-compile.yml's plan job keeps the seed on main and on the owner pool.
+name: mac-compile seed schedule
+on:
+  schedule:
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only log the decision; dispatch nothing"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mac-compile-seed-schedule
+  cancel-in-progress: false
+jobs:
+  seed:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: pr-review
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+        timeout-minutes: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+        timeout-minutes: 2
+      - run: node scripts/mac-compile/seed-schedule.mjs
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
