@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { cautionItems, readWindows, type CautionItem } from '../../../caution.js';
-import type { CautionMemory } from '../../../caution-ack.js';
-import { teDuration } from '../../../strings/te/common.js';
+import { teCommonWords, teDuration } from '../../../strings/te/common.js';
+import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon } from '../controls.js';
 import type { TE } from '../state.js';
@@ -13,16 +13,27 @@ export function paintReminderKey(c: TE, now: number) {
   const unreadCount = c.reminderMemory.unread(), reminderKey = c.get('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
-  reminderKey.innerHTML = icon(6) + c.text('alerts') + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+  const alertsLabel = c.text('alerts');
+  if (reminderKey.dataset.locale !== c.appearance.locale) {
+    reminderKey.innerHTML = icon(6) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+    reminderKey.dataset.locale = c.appearance.locale;
+  }
+  reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);
   reminderKey.dataset.unread = String(unreadCount);
   reminderKey.setAttribute('aria-pressed', String(c.alerts));
   reminderKey.title = c.alerts ? reminderWords.close : unreadLabel;
   return { reminders, unreadCount, unreadLabel };
 }
 
-type Locale = keyof typeof teReminderWords;
+function reminderAction(c: TE, action: 'reminder-settings' | 'reminder-retry') {
+  const locale = c.appearance.locale;
+  const label = action === 'reminder-retry' ? teReminderWords[locale].retry : teCommonWords[locale].subscriptions;
+  const keyName = locale === 'zh-CN' ? `「${label}」` : label;
+  return `<button type="button" class="te-reminder-action" data-act="${action}">${html(keyName)}<span aria-hidden="true"> ⏎</span></button>`;
+}
 
-function reminderRows(items: CautionItem[], memory: CautionMemory, locale: Locale, now: number) {
+function reminderRows(c: TE, items: CautionItem[], now: number) {
+  const { reminderMemory: memory, appearance: { locale } } = c;
   const words = teReminderWords[locale];
   const newest = memory.peek();
   const lang = locale === 'en' ? 'en' : 'zh';
@@ -40,7 +51,7 @@ function reminderRows(items: CautionItem[], memory: CautionMemory, locale: Local
         value.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
     return `<time datetime="${value.toISOString()}">${html(label)}</time>`;
   };
-  return `<ul class="te-reminders">${items.map(item => {
+  return items.map(item => {
     const name = item.who?.[lang];
     const unread = memory.isUnread(item.stable);
     const forecast = item.quota?.runOutMinutes != null;
@@ -63,15 +74,26 @@ function reminderRows(items: CautionItem[], memory: CautionMemory, locale: Local
     } else if (name && item.kind === 'stale' && item.at != null && Number.isFinite(item.at)) {
       sentence = name + ' ' + words.stale.replace('{time}', duration((now - item.at) / 60_000));
     }
-    return `<li data-level="${item.level}" data-newest="${item.stable === newest}" data-unread="${unread}" data-forecast="${forecast}">
-      <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}</span>${date(item.at)}</li>`;
-  }).join('')}</ul>`;
+    const failure = item.readFailure;
+    const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
+    const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
+      `<small>${html(teQuotaWords[locale].lastSuccessful + c.shortTime(failure.lastSuccessfulAt))}</small>` : '';
+    const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') :
+      item.detail ? `<small>${html(c.local(item.detail))}</small>` : '';
+    const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
+    return `<li data-level="${item.level}" data-newest="${item.stable === newest}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
+      <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;
+  }).join('');
 }
 
-export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: ReturnType<typeof paintReminderKey>, now: number) {
+export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: ReturnType<typeof paintReminderKey>,
+  now: number, pending: readonly { name: string }[]) {
   const reminderWords = teReminderWords[c.appearance.locale];
-  return `<section data-role="te-reminder-list">${reminders.length ?
-    `<h2>${c.text('alerts')}${unreadCount ? ` <span class="te-unread-count">${html(unreadLabel)}</span>` : ''}
-      <small>${reminderWords.hide}</small></h2>${reminderRows(reminders, c.reminderMemory, c.appearance.locale, now)}` :
+  const pendingRows = pending.map(tool =>
+    `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
+  return `<section data-role="te-reminder-list">${reminders.length || pending.length ?
+    `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
+      <small>${reminderWords.hide}</small></h2>
+    <ul class="te-reminders">${reminderRows(c, reminders, now)}${pendingRows}</ul>` :
     `<h2><span>${reminderWords.noReminders}</span><small>${reminderWords.hide}</small></h2>`}</section>`;
 }
