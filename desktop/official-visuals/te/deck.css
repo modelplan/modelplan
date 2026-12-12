@@ -448,6 +448,8 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 .te-deck[data-form=glance] .te-top { height:224px }
 .te-deck[data-form=glance] .te-screen-title { height:32px }
 .te-deck[data-form=glance] .te-screen-title::before { top:6px }
+.te-deck[data-form=glance] button[data-role=page-index] { min-height:24px; padding:0 4px; border:0; background:none;
+  color:var(--te-ink); font:500 11px/1.2 'DM Sans',system-ui,sans-serif; white-space:nowrap; cursor:pointer }
 .te-deck[data-form=glance] .te-lower { height:64px; padding-top:4px }
 .te-deck[data-form=glance] .te-sub { top:348px; height:36px }
 .te-deck[data-form=glance] .te-sub[data-act="0"] { left:12px }
