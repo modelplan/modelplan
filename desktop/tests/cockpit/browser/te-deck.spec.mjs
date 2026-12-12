@@ -502,7 +502,7 @@ test('TE-08: first-run All links to individual disclosures and never grants in b
   await page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('button', { name: 'Codex', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Codex/ })).toBeVisible();
   await expect(page.getByText('Quota windows', { exact: true })).toBeVisible();
-  await expect(page.getByText('~/.codex/auth.json', { exact: true })).toBeVisible();
+  await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('row').getByRole('button', { name: 'Codex', exact: true })).toBeFocused();
   expect(await grants()).toEqual([]);
@@ -535,7 +535,7 @@ for (const key of ['Enter', 'Space']) {
     await page.getByRole('button', { name: '1 · Codex', exact: true }).press('Enter');
     const heading = page.getByRole('heading', { name: /Codex/ });
     await expect(heading).toBeFocused();
-    await expect(page.getByText('~/.codex/auth.json', { exact: true })).toBeVisible();
+    await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
 
     await page.keyboard.down('Enter');
     await page.keyboard.down('Enter');
