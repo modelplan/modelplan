@@ -1086,11 +1086,6 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			}
 		case len(e.Windows) == 0 && bal == nil:
 			st.Status, st.Reason = "empty", "no usage windows"
-			if ok && len(revisionWindows) > 0 {
-				r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
-					Windows: []Window{}, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding("api-key"),
-					ReportedModels: e.ReportedModels, sourceDetail: nativeSourceDetail(x.Provider, e)})
-			}
 		default:
 			st.Status = "ok"
 			windows := append([]Window(nil), e.Windows...)
@@ -1102,8 +1097,11 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		r.Sources = append(r.Sources, st)
-		if ok && e.Status == "ok" && len(revisionWindows) > 0 {
-			r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: st.Source, Status: e.Status})
+		if ok && len(revisionWindows) > 0 {
+			r.RevisionAccounts = append(r.RevisionAccounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+				Windows: []Window{}, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding("api-key"),
+				ReportedModels: e.ReportedModels, Cards: e.Cards, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)})
+			r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: st.Source, Status: e.Status, ErrorCode: e.ErrorCode})
 		}
 	}
 }

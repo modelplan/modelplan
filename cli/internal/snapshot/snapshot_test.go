@@ -256,6 +256,9 @@ func TestMiniMaxResetChangesProjectionButNotRevision(t *testing.T) {
 			t.Fatalf("expired last window stayed visible: %+v", a.Windows)
 		}
 	}
+	if len(finalReport.Accounts) != 0 {
+		t.Fatalf("expired last-window account remained in the display: %+v", finalReport.Accounts)
+	}
 }
 
 func TestCodexPartialResetKeepsRevisionStable(t *testing.T) {

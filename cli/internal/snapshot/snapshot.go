@@ -10,7 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/modelplan/modelplan/cli/internal/localday"
+	"slices"
 	"sort"
 	"time"
 
@@ -19,6 +19,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/desktopcontract"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/localday"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/qwenusage"
@@ -395,7 +396,12 @@ func revision(in Input) string {
 		r.NextStep = ""
 		v.LocalHistory = append(v.LocalHistory, r)
 	}
-	for _, a := range in.Report.Accounts {
+	revisionAccounts := append([]quota.Account(nil), in.Report.Accounts...)
+	for _, preserved := range in.Report.RevisionAccounts {
+		revisionAccounts = slices.DeleteFunc(revisionAccounts, func(a quota.Account) bool { return a.Source == preserved.Source })
+		revisionAccounts = append(revisionAccounts, preserved)
+	}
+	for _, a := range revisionAccounts {
 		x := account{Source: a.Source, Plan: a.Plan, Generation: a.Generation, Via: a.Via, Pool: a.Pool, ObservedAt: a.ObservedAt.UTC(), Harness: a.Harness, Cards: a.Cards, Subscription: a.Subscription}
 		if c := a.Credits; c != nil {
 			x.Credits = &quota.Credits{Unlimited: c.Unlimited, Balance: c.Balance, ObservedAt: c.ObservedAt.UTC()} // not its age
@@ -454,7 +460,7 @@ func revision(in Input) string {
 	if in.Digest != nil {
 		v.Publication = in.State.PublicationID
 	}
-	for _, a := range in.Report.Accounts {
+	for _, a := range revisionAccounts {
 		windows := a.Windows
 		if a.RevisionWindows != nil {
 			windows = a.RevisionWindows

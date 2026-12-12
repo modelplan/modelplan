@@ -362,6 +362,9 @@ type Report struct {
 	EvaluatedAt       time.Time      `json:"evaluatedAt"`
 	Accounts          []Account      `json:"accounts"`
 	Sources           []SourceStatus `json:"sources"`
+	// RevisionAccounts preserves raw reader facts when a clock-only projection hides
+	// the entire account from the displayed report.
+	RevisionAccounts []Account `json:"-"`
 	// RevisionSources preserves source statuses hidden by clock-only projection.
 	RevisionSources []SourceStatus `json:"-"`
 	// Refresh: what `quota --refresh-account` did, so old figures never pass for a fresh reading.
