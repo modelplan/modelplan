@@ -10,7 +10,7 @@ export function createUsagePage(): TEPage {
     render(c, v) {
       const view = usageHTML(v.model?.data, v.selected ? [v.selected] : [...v.rows], [...v.visible],
         v.selected, [...v.models], v.now, deliveredAt, v.range, v.appearance.locale, row => rowBrand(c, row), row => observe(c, row, v.now), bar);
-      return { ...view, heading: pageHeading(c, v), showsFailed: true,
+      return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true,
         header: marker => `<span class="te-usage-header-meta"><small data-role="te-usage-header-range">${view.rangeLabel}</small>${marker}</span>` };
     },
     onDelivery(now) { deliveredAt = now; },
