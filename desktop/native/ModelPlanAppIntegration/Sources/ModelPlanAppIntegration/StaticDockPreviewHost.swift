@@ -2812,9 +2812,17 @@ struct DockHelpInteraction: Equatable {
         let paidWindow = shown.windows.first {
             $0.isGeneral && DockInstrumentProjection.isAtOverageLimit($0, in: shown, now: at)
         }
-        let overage = !stale && !loading && !failed && ((reading.remainingPercent ?? 0) > 0 || reading.atOverageLimit)
+        let blocking = DockInstrumentProjection.blockingGeneralWindows(in: shown, now: at)
+        let blocked = !blocking.isEmpty
+        let overage = !blocked && !stale && !loading && !failed && ((reading.remainingPercent ?? 0) > 0 || reading.atOverageLimit)
             && paidWindow != nil
-        let reset = reading.selectedResetAt
+        let reset: Date?
+        if blocked {
+            let deadlines = blocking.compactMap(\.resetsAt)
+            reset = deadlines.count == blocking.count ? deadlines.max() : nil
+        } else {
+            reset = overage ? paidWindow?.resetsAt : reading.selectedResetAt
+        }
         let runOut = reading.widgetRunOutAt
         let conclusion: String
         let reason: String
@@ -2830,7 +2838,7 @@ struct DockHelpInteraction: Equatable {
         } else if overage {
             conclusion = english ? "Available: \(shown.name) (PAYG)" : "现在能用：\(shown.name)（按量）"
             reason = TEWidgetOverage.detail(until: paidWindow?.resetsAt, now: at, chinese: !english)
-        } else if reading.remainingPercent == 0 {
+        } else if blocked || reading.remainingPercent == 0 {
             conclusion = english ? "Used up" : "额度用完"
             reason = TEWidgetTime.after(until: reset, now: at, chinese: !english) ?? ""
         } else if let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
@@ -2864,14 +2872,14 @@ struct DockHelpInteraction: Equatable {
             // The provider admits public reset events independently of the private quota read.
             ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
-        if !stale, !loading, !failed, let reset, reset > at, let remaining = reading.remainingPercent {
+        if !stale, !loading, !failed, let reset, reset > at, blocked || reading.remainingPercent != nil {
             let horizon: TimeInterval = 7 * 86_400
             func position(_ date: Date) -> Double { max(0, min(1, date.timeIntervalSince(at) / horizon)) }
             let end = position(reset)
             let available: Double?
             if overage {
                 available = end
-            } else if remaining == 0 {
+            } else if blocked || reading.remainingPercent == 0 {
                 available = 0
             } else {
                 available = runOut.map(position)

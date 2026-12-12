@@ -56,7 +56,8 @@ enum WP15Rows {
     static let session = "session:18000:main:main", weekly = "weekly:604800:main:main"
 
     static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
-                         sessionForecastKnown: Bool = true) throws -> WireRowsSnapshot {
+                         sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
+                         weeklyResetKnown: Bool = true) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -98,8 +99,10 @@ enum WP15Rows {
                     session["validUntil"] = account["freshUntil"]
                 }
                 if overage { session["full"] = true }
-                account["windows"] = [session,
-                                      window(Self.weekly, remaining: 42, resets: base.addingTimeInterval(2 * 86_400 + 10 * 3600), observed: observed, current: true)]
+                let weeklyReset = weeklyResetKnown ? base.addingTimeInterval(2 * 86_400 + 10 * 3600) : nil
+                var weekly = window(Self.weekly, remaining: weeklyRemaining, resets: weeklyReset, observed: observed, current: true)
+                if !weeklyResetKnown { weekly["validUntil"] = account["freshUntil"] }
+                account["windows"] = [session, weekly]
                 account["today"] = ["observedOutputTokens": 6_800_000, "runningSessions": 2, "bindingBasis": "source-wide-current-binding"]
                 let cardAge: TimeInterval = member == .tightExpiredReserve ? -3600 : 30 * 3600
                 let card = stamp(base.addingTimeInterval(cardAge))
@@ -197,13 +200,14 @@ actor WP15Engine: EngineClient {
     private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english,
-                        sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true) async throws -> (EngineDockMenuApplication, WP15Engine?) {
+                        sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true,
+                        snapshot: WireRowsSnapshot? = nil) async throws -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         _ = try await settings.update { $0.language = language }
-        let rows = try WP15Rows.snapshot(members, base: base, sessionResetKnown: sessionResetKnown,
-                                         sessionForecastKnown: sessionForecastKnown)
+        let rows = try snapshot ?? WP15Rows.snapshot(members, base: base, sessionResetKnown: sessionResetKnown,
+                                                     sessionForecastKnown: sessionForecastKnown)
         let wall = base
         var engine: WP15Engine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
@@ -221,6 +225,32 @@ actor WP15Engine: EngineClient {
     }
     private func card(_ app: EngineDockMenuApplication, _ member: WP15Rows.Member) throws -> DockCardContent {
         try XCTUnwrap(app.composition.dock.cardContent(for: member.ref, at: base), "\(member) has a card")
+    }
+
+    func testTECardHonoursAnExhaustedWeeklyLimitWithThePaidSessionPinned() async throws {
+        let member = WP15Rows.Member.tight
+        for resetKnown in [true, false] {
+            let snapshot = try WP15Rows.snapshot([member], base: base, overage: true, weeklyRemaining: 0,
+                                                 weeklyResetKnown: resetKnown)
+            let (app, _) = try await launch([member], snapshot: snapshot)
+            _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(member.ref, .fiveHour))
+            let tile = try XCTUnwrap(app.composition.dock.dockView.presentedReadingsForChecks[member.ref])
+            XCTAssertEqual(tile.selectedWindowID, WP15Rows.session)
+            XCTAssertTrue(tile.atOverageLimit, "the pinned window still carries its own overage fact")
+            let content = try card(app, member)
+            XCTAssertEqual(content.rows.first?.value, "Used up")
+            let basis = content.rows.first { $0.id == "te.basis" }?.value
+            let availability = content.rows.first { $0.id == "te.availability" }?.availability
+            if resetKnown {
+                XCTAssertEqual(basis, "in 2d 10h")
+                let band = try XCTUnwrap(availability)
+                XCTAssertEqual(band.usableThrough, 0)
+                XCTAssertEqual(try XCTUnwrap(band.restoresAt), 58.0 / (7 * 24), accuracy: 0.0001)
+            } else {
+                XCTAssertNil(basis, "the paid session's reset does not release the weekly limit")
+                XCTAssertNil(availability)
+            }
+        }
     }
 
     /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a kept reading stays on the ring without status colour and dims after an hour; "--" after its reset.
