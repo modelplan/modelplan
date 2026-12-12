@@ -296,6 +296,41 @@ func TestCodexPartialResetKeepsRevisionStable(t *testing.T) {
 	}
 }
 
+func TestCodexFailedLastWindowResetKeepsRevisionStable(t *testing.T) {
+	testenv.IsolateHome(t)
+	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	reset, failedAt := at.Add(time.Minute), at.Add(10*time.Second)
+	good := map[string]any{"schemaVersion": 1, "status": "ok", "route": "app-server", "loginGeneration": "absent", "plan": "pro", "observedAt": at, "windows": []any{
+		map[string]any{"kind": "weekly", "usedPercent": 30.0, "windowMinutes": 10080, "resetsAt": reset, "observedAt": at},
+	}}
+	failed, _ := json.Marshal(map[string]any{"schemaVersion": 1, "status": "error", "route": "app-server", "loginGeneration": "absent", "observedAt": failedAt, "errorCode": "http_5xx", "good": good})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "codex-account.json"), failed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: cache, CodexHome: os.Getenv("CODEX_HOME")}
+	build := func(now time.Time) (Snapshot, quota.Report) {
+		r := quota.Read(paths, now)
+		return Build(Input{Report: r, Now: now}), r
+	}
+	before, _ := build(at.Add(30 * time.Second))
+	if before.ValidUntil == nil || !before.ValidUntil.Equal(reset) {
+		t.Fatalf("failed Codex reset missing from ValidUntil: %v", before.ValidUntil)
+	}
+	after, report := build(reset)
+	if before.DataRevision != after.DataRevision {
+		t.Fatalf("failed last-window reset changed DataRevision: %s -> %s; report %+v", before.DataRevision, after.DataRevision, report.Accounts)
+	}
+	for _, account := range report.Accounts {
+		if account.Source == "codex" {
+			t.Fatalf("expired failed Codex window remained visible: %+v", account.Windows)
+		}
+	}
+}
+
 func TestActivity(t *testing.T) {
 	_, r := fixture()
 	done := now.Add(-30 * time.Minute)

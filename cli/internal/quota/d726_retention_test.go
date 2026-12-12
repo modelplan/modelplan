@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 func TestD726_CopilotSwitchErasesRetainedGeneration(t *testing.T) {
@@ -296,6 +298,113 @@ func TestD726CodexLoginSwitchDoesNotCarryWallet(t *testing.T) {
 	for _, a := range report.Accounts {
 		if a.Credits != nil {
 			t.Fatalf("account B report inherited account A's wallet: %+v", report.Accounts)
+		}
+	}
+}
+
+func TestD726CodexAbsentAuthStillFencesWalletByVerifiedSubscription(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-a@example.com")
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	if saved := loadAccount(cache); saved.LoginGeneration != codexLoginAbsent || saved.Usage == nil {
+		t.Fatalf("fixture did not exercise an unbound local login generation: %+v", saved)
+	}
+	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-b@example.com")
+	accountB, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, accountB, acctNow.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s := loadAccount(cache)
+	if s == nil || s.Status != "ok" || s.SubscriptionRef == "" || s.Usage != nil || s.UsageRead {
+		t.Fatalf("account B inherited account A's wallet without an auth.json generation: %+v", s)
+	}
+	var report Report
+	applyAccount(&report, cache, acctNow.Add(24*time.Hour))
+	for _, a := range report.Accounts {
+		if a.Credits != nil {
+			t.Fatalf("account B report inherited account A's wallet: %+v", report.Accounts)
+		}
+	}
+}
+
+func TestD726CodexWalletSurvivesMissingRuntimeReturning(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	missingAt := acctNow.Add(24 * time.Hour)
+	_ = RefreshCodexAccount(context.Background(), cache, "", missingAt)
+	missing := loadAccount(cache)
+	if missing.Usage == nil || !missing.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("missing-runtime snapshot lost the wallet: %+v", missing)
+	}
+	returnedAt := missingAt.Add(accountRetryAfter)
+	returned, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, returned, returnedAt); err != nil {
+		t.Fatal(err)
+	}
+	s := loadAccount(cache)
+	if s.Usage == nil || s.Usage.Balance == nil || *s.Usage.Balance != 37.5 || !s.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("returning same-login runtime lost or rebound the wallet clock: %+v", s)
+	}
+	var report Report
+	applyAccount(&report, cache, returnedAt)
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) == 0 || report.Accounts[0].Credits == nil ||
+		report.Accounts[0].Credits.Balance == nil || *report.Accounts[0].Credits.Balance != 37.5 ||
+		!report.Accounts[0].Credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("returning runtime report lost the wallet or old window state: snapshot=%+v report=%+v", s, report.Accounts)
+	}
+}
+
+func TestD726CodexSavedLoginWalletIsNotRelabeledInPassiveMode(t *testing.T) {
+	home, _, bin, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	if saved := loadAccount(cache); saved.Route != "oauth" || saved.Usage == nil || saved.Admission == nil ||
+		saved.Admission.Scope != consent.ScopeCodexAccountUsageSavedLogin {
+		t.Fatalf("OAuth wallet fixture lacks saved-login provenance: %+v", saved)
+	}
+	t.Setenv("MODELPLAN_READERS", "passive")
+	_ = RefreshCodexAccount(context.Background(), cache, "", acctNow.Add(10*time.Minute))
+	failed := loadAccount(cache)
+	if failed.Status == "ok" || failed.Usage == nil {
+		t.Fatalf("expected the no-binary refresh to exercise retained wallet handling: %+v", failed)
+	}
+	var persisted map[string]any
+	b, err := os.ReadFile(accountPath(cache))
+	if err != nil || json.Unmarshal(b, &persisted) != nil {
+		t.Fatalf("read persisted wallet provenance: %v", err)
+	}
+	usageAdmission, _ := persisted["usageAdmission"].(map[string]any)
+	if usageAdmission["scope"] != consent.ScopeCodexAccountUsageSavedLogin {
+		t.Fatalf("saved-login wallet was relabeled by runtime-only failure: %+v", persisted)
+	}
+	var report Report
+	applyAccount(&report, cache, acctNow.Add(10*time.Minute))
+	for _, a := range report.Accounts {
+		if a.Credits != nil {
+			t.Fatalf("passive mode displayed a saved-login wallet: %+v", report.Accounts)
 		}
 	}
 }

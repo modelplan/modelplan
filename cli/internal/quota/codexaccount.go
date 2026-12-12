@@ -101,6 +101,11 @@ type accountSnap struct {
 	// the answer carried the field at all (older Codex versions leave it out).
 	Usage     *Credits `json:"usageCredits,omitempty"`
 	UsageRead bool     `json:"usageRead,omitempty"`
+	// Usage provenance travels with the wallet independently of the latest quota attempt.
+	UsageRoute           string                `json:"usageRoute,omitempty"`
+	UsageLoginGeneration string                `json:"usageLoginGeneration,omitempty"`
+	UsageSubscriptionRef string                `json:"usageSubscriptionRef,omitempty"`
+	UsageAdmission       *consent.CaptureStamp `json:"usageAdmission,omitempty"`
 	// SubscriptionRef: the account's reference (identity.go); the identity itself is not kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// ReportedModels (D98): the model ids Codex itself lists for the signed-in account (app-server
@@ -180,6 +185,12 @@ func forgetCodexSavedLoginReading(cache string) error {
 		return nil
 	}
 	changed := discardAmbiguousCodexWindows(s)
+	if s.UsageAdmission != nil && s.UsageAdmission.Scope == consent.ScopeCodexAccountUsageSavedLogin ||
+		s.UsageRoute == "oauth" || s.UsageAdmission == nil && codexSavedLoginSnap(s.Good) {
+		s.Usage, s.UsageRead = nil, false
+		s.UsageRoute, s.UsageLoginGeneration, s.UsageSubscriptionRef, s.UsageAdmission = "", "", "", nil
+		changed = true
+	}
 	if codexSavedLoginSnap(s.Good) {
 		s.Good = nil
 		changed = true
@@ -793,6 +804,9 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			scope = consent.ScopeCodexAccountUsageSavedLogin
 		}
 		s.Admission = state.CaptureStamp(scope)
+		if s.UsageRead && s.Usage != nil {
+			s.UsageRoute, s.UsageLoginGeneration, s.UsageSubscriptionRef, s.UsageAdmission = s.Route, s.LoginGeneration, s.SubscriptionRef, s.Admission
+		}
 		old := codexGood(previous)
 		attemptWindows := len(s.Windows)
 		empty := s.Status == "ok" && attemptWindows == 0
@@ -804,10 +818,29 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if usageSource != nil && !usageSource.UsageRead && usageSource.Good != nil {
 				usageSource = usageSource.Good
 			}
-			sameLogin := usageSource != nil && usageSource.LoginGeneration != "" && usageSource.LoginGeneration == s.LoginGeneration
+			usageGeneration := ""
+			usageRoute, usageRef := "", ""
+			usageAdmission := (*consent.CaptureStamp)(nil)
+			if usageSource != nil {
+				usageGeneration, usageRoute, usageRef, usageAdmission = usageSource.UsageLoginGeneration, usageSource.UsageRoute, usageSource.UsageSubscriptionRef, usageSource.UsageAdmission
+				if usageGeneration == "" {
+					usageGeneration = usageSource.LoginGeneration
+				}
+				if usageRoute == "" {
+					usageRoute = usageSource.Route
+				}
+				if usageRef == "" {
+					usageRef = usageSource.SubscriptionRef
+				}
+				if usageAdmission == nil {
+					usageAdmission = usageSource.Admission
+				}
+			}
+			sameLogin := usageSource != nil && usageGeneration != "" && usageGeneration == s.LoginGeneration
 			missingRuntime := s.ErrorCode == "runtime_missing" || s.ErrorCode == "not_found"
-			compatibleRoute := usageSource != nil && usageSource.Route == s.Route || missingRuntime
-			if sameLogin && compatibleRoute && usageSource.UsageRead && usageSource.Usage != nil {
+			compatibleRoute := usageSource != nil && usageRoute == s.Route || missingRuntime || usageSource != nil && usageRoute == "app-server" && s.Route == "app-server"
+			verifiedSameAccount := s.Status != "ok" || usageRef != "" && s.SubscriptionRef != "" && usageRef == s.SubscriptionRef
+			if sameLogin && compatibleRoute && verifiedSameAccount && usageSource.UsageRead && usageSource.Usage != nil {
 				observedAt := usageSource.Usage.ObservedAt
 				if observedAt.IsZero() {
 					observedAt = usageSource.ObservedAt
@@ -817,6 +850,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 					usage.ObservedAt = observedAt
 					s.Usage = &usage
 					s.UsageRead = true
+					s.UsageRoute, s.UsageLoginGeneration, s.UsageSubscriptionRef, s.UsageAdmission = usageRoute, usageGeneration, usageRef, usageAdmission
 				}
 			}
 		}
@@ -1563,6 +1597,20 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		displayAttempt{}, now, displayBoundary{}).windows
 	if failed != nil && failed.UsageRead {
 		current.Usage, current.UsageRead = failed.Usage, true
+		current.UsageRoute, current.UsageLoginGeneration = failed.UsageRoute, failed.UsageLoginGeneration
+		current.UsageSubscriptionRef, current.UsageAdmission = failed.UsageSubscriptionRef, failed.UsageAdmission
+	}
+	if current.Usage != nil {
+		usageRoute, usageStamp := current.UsageRoute, current.UsageAdmission
+		if usageRoute == "" {
+			usageRoute = current.Route
+		}
+		if usageStamp == nil {
+			usageStamp = current.Admission
+		}
+		if !codexCaptureAllowed(admission, &accountSnap{Route: usageRoute, Admission: usageStamp}) {
+			current.Usage, current.UsageRead = nil, false
+		}
 	}
 	if current.Usage != nil {
 		observedAt := current.Usage.ObservedAt
@@ -1578,8 +1626,18 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	if len(current.Windows) == 0 && !freshWallet && (failed != nil && !failed.UsageRead && failed.Credits == nil ||
 		!now.Before(s.ObservedAt.Add(accountKeep))) {
 		if failed != nil && now.Sub(failed.ObservedAt) <= accountKeep && failed.Status != toolcli.RuntimeMissing {
-			r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: "error", ErrorCode: failed.failureCode(),
-				Reason: "last refresh failed at " + failed.ObservedAt.UTC().Format(time.RFC3339)})
+			reason := "last refresh failed at " + failed.ObservedAt.UTC().Format(time.RFC3339)
+			r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: "error", ErrorCode: failed.failureCode(), Reason: reason})
+			if len(revisionWindows) > 0 {
+				var binding *Binding
+				if s.SubscriptionRef != "" && !IdentityOff() {
+					binding = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
+				}
+				r.RevisionAccounts = append(r.RevisionAccounts, Account{Source: "codex", Plan: s.Plan, ObservedAt: s.ObservedAt, Via: "codex-account", RevisionWindows: revisionWindows, Subscription: binding})
+				r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: "codex-account", Status: "stale", ErrorCode: failed.failureCode(),
+					Reason: reason + "; showing the reading from " + s.ObservedAt.UTC().Format(time.RFC3339)})
+				r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: "codex", Status: "ok", Reason: "Codex account reading; no Codex log carries one"})
+			}
 		}
 		return
 	}
@@ -1722,6 +1780,12 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	}
 	if s.SubscriptionRef != "" && !IdentityOff() {
 		a.Subscription = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
+	}
+	if len(revisionWindows) > 0 {
+		preserved := *a
+		preserved.Windows = nil
+		preserved.RevisionWindows = slices.Clone(revisionWindows)
+		r.RevisionAccounts = append(r.RevisionAccounts, preserved)
 	}
 	balanceAt := s.ObservedAt
 	if s.Usage != nil {
