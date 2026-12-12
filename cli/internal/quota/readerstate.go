@@ -528,6 +528,23 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		}
 		round.Result(code, e.Status == "ok" && windows == 0, windows)
 	}
+	sameClaudeSubscription := provider == "claude" &&
+		e.Metadata.AccountKey != "" && e.Metadata.AccountKey == previous.Metadata.AccountKey &&
+		e.Metadata.OrganizationKey == previous.Metadata.OrganizationKey
+	sameGrokSubscription := provider == "grok" && e.Account != nil && previous.Account != nil &&
+		e.Account.Subscription != nil && previous.Account.Subscription != nil &&
+		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
+		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
+	if (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
+		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
+		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
+		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
+		reading := decideDisplay(old, attempt, now, displayBoundary{})
+		e.Account.Windows = reading.windows
+		if !reading.lastGoodAt.IsZero() {
+			e.Account.ObservedAt = reading.lastGoodAt
+		}
+	}
 	if e.Status == "ok" && e.Account != nil {
 		e.Admission = admitted
 	}
@@ -556,7 +573,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	s.clearPending(profileKey)
 	s.LocalBackoff = e.Status != "ok" && credentialStageFailure(e)
 	if e.Status != "ok" {
-		if !out.Invalidate {
+		if !out.Invalidate && e.Account == nil && e.ErrorCode != "not_signed_in" {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
 		}
 		s.Failures++
@@ -639,10 +656,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 // managedBlackboxCache describes the committed entry, including amount-only facts.
 func managedBlackboxCache(round *blackbox.Round, previous, published readerEntry, now time.Time) {
 	if published.Account != nil {
-		account := *published.Account
-		pruneReaderWindows(&account, now)
-		if len(account.Windows) > 0 {
-			if published.Status == "ok" {
+		windows := visibleQuotaWindows(published.Account.Windows, published.Account.ObservedAt, now)
+		if len(windows) > 0 {
+			if !managedReadingRetained(published) {
 				round.Cache("replaced", "fresh_read")
 			} else {
 				round.Cache("kept_last_good", "failure_kept")
@@ -893,6 +909,7 @@ func readerString(s string) *string {
 func managedRowsAccount(provider, key string, a *Account, cache string, now time.Time, identityOff bool) rows.AccountInput {
 	// Evaluate only the freshly decoded cache copy, never the legacy Report or
 	// a persisted file. This reuses the quota window arithmetic/reset handling.
+	a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 	Evaluate(a, now)
 	out := rows.AccountInput{ToolID: provider, ProfileKey: key, Source: a.Source, Route: rows.RouteSavedLoginAPI, PlanID: a.Plan, Beta: true}
 	if !identityOff {
@@ -904,6 +921,9 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 	}
 	for _, w := range a.Windows {
 		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
+			continue
+		}
+		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
 		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w.Limit), ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
@@ -947,17 +967,13 @@ func sameReaderValues(a, b *Account) bool {
 	return string(xb) == string(yb)
 }
 
-func pruneReaderWindows(a *Account, now time.Time) {
-	if a == nil {
-		return
+// managedReadingRetained covers failed attempts and successful responses that
+// contain no new facts. AttemptedAt advances without renewing the account.
+func managedReadingRetained(e readerEntry) bool {
+	if e.Status == "ok" {
+		return e.Account != nil && e.AttemptedAt.After(e.Account.ObservedAt)
 	}
-	ws := make([]Window, 0, len(a.Windows))
-	for _, w := range a.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			ws = append(ws, w)
-		}
-	}
-	a.Windows = ws
+	return e.Status != "busy"
 }
 
 // applyManaged loads only ModelPlan's sanitized cache. It never calls collectors,
@@ -1007,7 +1023,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			a := *e.Account
 			a.Beta = true
 			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
-			a.retained = e.Status != "ok" && e.Status != "busy"
+			a.retained = managedReadingRetained(e)
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)
 			a.Windows = append([]Window(nil), a.Windows...)
 			// Old cached records do not say whether a window was scoped. Preserve
@@ -1019,7 +1035,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 					}
 				}
 			}
-			pruneReaderWindows(&a, now)
+			a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 			key := e.ProfileKey
 			if a.Subscription != nil && a.Subscription.Ref != "" {
 				key = a.Subscription.Ref

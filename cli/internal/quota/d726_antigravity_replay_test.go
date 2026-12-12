@@ -170,7 +170,7 @@ func TestD726_AntigravityDisabledWindowReachesRowsWithoutMeter(t *testing.T) {
 	remaining := 75.0
 	account := Account{Source: "native:antigravity", Plan: "pro", Via: "native", ObservedAt: at,
 		Windows: []Window{
-			{Kind: "five_hour", WindowMinutes: 300, ResetMode: "fixed", ResetsAt: &reset, ObservedAt: at, antigravityDisabled: true},
+			{Kind: "five_hour", WindowMinutes: 300, ResetMode: "fixed", ResetsAt: &reset, ObservedAt: at, Disabled: true},
 			{Kind: "weekly", WindowMinutes: 7 * 24 * 60, ResetMode: "fixed", ResetsAt: &reset, ObservedAt: at, RemainingPercent: &remaining},
 		}}
 	in := rows.Input{Now: at, ConsentGeneration: 1, Consents: []rows.ConsentRecord{{ToolID: "antigravity", Generation: 1, State: rows.ConsentAllowed}}}
@@ -207,18 +207,12 @@ func TestD726_AntigravityDisabledBucketDoesNotKeepItsOldValue(t *testing.T) {
 	h.summary = `{"groups":[{"displayName":"Gemini","buckets":[{"window":"session","disabled":true},{"window":"weekly"}]}]}`
 	at := now.Add(10 * time.Minute)
 	result := collectAntigravity(context.Background(), nil, cache, at)
-	if result.Status != "ok" || len(result.Windows) != 4 {
+	if result.Status != "ok" || len(result.Windows) != 2 {
 		t.Fatal(result)
 	}
 	for _, w := range result.Windows {
-		if w.Limit == "" && w.Kind == "five_hour" {
-			if w.UsedPercent != nil || !w.ObservedAt.Equal(at) {
-				t.Fatalf("disabled bucket retained an old measured value: %+v", w)
-			}
-			continue
-		}
-		if w.UsedPercent == nil || !w.ObservedAt.Equal(now) {
-			t.Errorf("missing or unknown bucket lost its old observation: %+v", w)
+		if w.Limit != "" || w.UsedPercent != nil || !w.ObservedAt.Equal(at) || w.Disabled != (w.Kind == "five_hour") {
+			t.Errorf("partial response borrowed a previous quota measurement: %+v", w)
 		}
 	}
 }

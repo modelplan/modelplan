@@ -124,6 +124,40 @@ private actor KeyEngine: EngineClient {
         return try XCTUnwrap(tools.first { ($0["id"] as? String) == "zai" })
     }
 
+    func testTEBlockedToolKeepsPerScopeRevocationForEveryAdmittedRoute() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-revoke-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root)
+        let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures.appendingPathComponent("WireRowsSnapshot.json"))) as? [String: Any])
+        var projection = try XCTUnwrap(object["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var row = try XCTUnwrap(rows.first)
+        row["id"] = "zai"
+        row["vendorKey"] = "zai"
+        row["reason"] = ["code": "not_signed_in", "text": ["en": "Sign in required", "zh": "需要登录"]]
+        rows[0] = row
+        projection["rows"] = rows
+        object["projection"] = projection
+        let blockedRows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        entry.acceptedRows(blockedRows)
+
+        let first = try zcodeRow(manager)
+        XCTAssertEqual(first["status"] as? String, "signed-out")
+        XCTAssertTrue(try XCTUnwrap(first["actions"] as? [String]).contains("revoke"), "blocked status must not hide revocation for two allowed routes")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a per-scope revocation confirmation") }
+        XCTAssertEqual(firstRevoke.intent.denyIDs, ["zai.local_history"])
+
+        entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .denied))
+        manager.factsChanged()
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let secondRevoke) = entry.controller.phase else { return XCTFail("the remaining route stays withdrawable") }
+        XCTAssertEqual(secondRevoke.intent.denyIDs, [zaiScope])
+    }
+
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-key-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -174,6 +208,77 @@ private actor KeyEngine: EngineClient {
         }
         let confirmed = await client.recordedGrants()
         XCTAssertEqual(confirmed, [["zai.local_history"]])
+    }
+
+    func testTESubscriptionsDisclosesExactlyTheStagedQuotaSources() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-quota-disclosure-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try WireConsentScope(scope: "claude.account_usage.saved_login", tool: "claude", route: .savedLoginApi,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let status = try WireConsentScope(scope: "claude.status", tool: "claude", route: .statusLine,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let runtime = try WireConsentScope(scope: "claude.runtime_usage", tool: "claude", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let facts = try WireConsentFacts(consentTextVersion: 17, scopes: [saved, status, runtime])
+        let (manager, entry, client) = try teSubscriptions(facts: facts, root: root)
+        let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+        let row = try XCTUnwrap(rows.first { ($0["id"] as? String) == "claude" })
+        XCTAssertTrue(try XCTUnwrap(row["location"] as? String).contains("Keychain"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            window.orderOut(nil)
+        }
+        func openSheet() throws -> NSWindow {
+            manager.perform(tool: "claude", action: "allow", window: window)
+            return try XCTUnwrap(window.attachedSheet)
+        }
+        func waitForCompletion(_ predicate: () async -> Bool) async throws {
+            for _ in 0..<200 {
+                if await predicate() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Settings quota confirmation did not complete")
+        }
+        func sheetText(_ sheet: NSWindow) throws -> String {
+            descendants(try XCTUnwrap(sheet.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        }
+        let sheet = try openSheet()
+        let message = try sheetText(sheet)
+        XCTAssertTrue(message.contains("Local runtime interface"))
+        XCTAssertTrue(message.contains("The tool’s status-line readings"))
+        XCTAssertFalse(message.contains("Keychain"))
+        XCTAssertFalse(message.contains(".credentials.json"))
+        if case .confirmation(let staged) = entry.controller.phase {
+            XCTAssertEqual(staged.intent.allowIDs, [runtime.scope, status.scope])
+        } else {
+            XCTFail("Settings did not stage the disclosed quota scopes")
+        }
+        window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        try await waitForCompletion {
+            guard window.attachedSheet == nil, case .idle = entry.controller.phase else { return false }
+            return true
+        }
+        let afterCancel = await client.recordedGrants()
+        XCTAssertTrue(afterCancel.isEmpty)
+
+        let invalidated = try openSheet()
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [saved, status]))
+        window.endSheet(invalidated, returnCode: .alertFirstButtonReturn)
+        try await waitForCompletion { window.attachedSheet == nil }
+        let afterInvalidation = await client.recordedGrants()
+        XCTAssertTrue(afterInvalidation.isEmpty)
+
+        let current = try openSheet()
+        let updatedMessage = try sheetText(current)
+        XCTAssertTrue(updatedMessage.contains("The tool’s status-line readings"))
+        XCTAssertFalse(updatedMessage.contains("Local runtime interface"))
+        window.endSheet(current, returnCode: .alertFirstButtonReturn)
+        try await waitForCompletion { !(await client.recordedGrants()).isEmpty }
+        let grants = await client.recordedGrants()
+        XCTAssertEqual(grants, [[status.scope]])
     }
 
     /// Normal entry: the app is built the way production builds it; the key area is not there until

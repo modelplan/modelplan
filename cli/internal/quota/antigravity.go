@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
 	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -29,6 +30,21 @@ import (
 // n2ns/antigravity-panel dc1c63dd16c4621f115310fdea37b4c86fecc0cd.
 // No Panel code is copied. Only the already-running app's loopback server is used.
 var antigravityReader = &nativeReader{Name: "Antigravity", Regions: []string{"local"}, Collect: collectAntigravity, Fetch: fetchAntigravity}
+
+type antigravityAdapter struct{}
+
+func init() { registerReaderAdapter(antigravityAdapter{}) }
+
+func (antigravityAdapter) Detect(ctx context.Context) adapterTarget {
+	return adapterTarget{servers: discoverAntigravityServers(ctx)}
+}
+
+func (antigravityAdapter) ConsentScope() string    { return consent.ScopeAntigravityRuntimeUsage }
+func (antigravityAdapter) DiagnosticRoute() string { return "loopback" }
+func (antigravityAdapter) Read() *nativeReader     { return antigravityReader }
+func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseAntigravity(raw, now)
+}
 
 // AntigravityServer contains transient local connection metadata, never OAuth.
 // A descriptor can be supplied by CLIJIT after consent. Ambiguous discovery is
@@ -239,7 +255,7 @@ func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, k
 		return fetchAntigravityServer(ctx, c, s, now, keepGrouped)
 	}
 	{
-		servers := discoverAntigravityServers(ctx)
+		servers := (antigravityAdapter{}).Detect(ctx).servers
 		if len(servers) == 0 {
 			e.Error = antigravityNext("not_detected")
 			e.ErrorCode = "runtime_missing"
@@ -428,6 +444,9 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			return nil, &fail
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+		}
 		if resp.StatusCode == 401 || resp.StatusCode == 403 {
 			fail.Error = antigravityNext("expired_login")
 			fail.ErrorCode = httpErrorCode(resp.StatusCode)
@@ -447,6 +466,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			}
 			return nil, &fail
 		}
+		blackboxAnswer(ctx, "antigravity.quota", resp.StatusCode, "application/json", b)
 		if sink != nil {
 			sink(method, b)
 		}
@@ -477,7 +497,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 	if fail != nil {
 		return *fail
 	}
-	got := parseAntigravity(b, now)
+	got := (antigravityAdapter{}).ParseWindows(b, now)
 	if got.Status == "ok" {
 		got.Plan = antigravityPlan(b)
 	}
@@ -685,7 +705,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			if name == "Gemini" {
 				limit = ""
 			}
-			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), antigravityDisabled: bk.Disabled}
+			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
 			if fr != nil && !bk.Disabled {
 				used := 100 * (1 - *fr)
 				w.UsedPercent = &used

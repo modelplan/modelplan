@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { teCopy } from './common.js';
 
+export const teEdgeWords = {
+  en: { freshness: 'Latest quota needs a fresh reading', noSubscriptions: 'No subscriptions yet', empty: 'Add one in Subscriptions',
+    availableMore: ' +{remaining}', availableCount: '{total} subscriptions', meteredSuffix: ' (PAYG)',
+    formatSettings: 'Review this reader in Subscriptions', gap: 'Gap', estimate: 'Estimated from recent usage',
+    covered: 'Could cover the gap', noCover: 'No subscription can cover the entire gap',
+    exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap' },
+  'zh-CN': { freshness: '等待最新额度读数', noSubscriptions: '还没有订阅', empty: '在订阅管理里接入一家',
+    availableMore: ' 等 {total} 家', availableCount: '{total} 家', meteredSuffix: '（按量）',
+    formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
+    covered: '空档里能接上', noCover: '还没有能接上整个空档的订阅',
+    exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档' },
+} as const;
+
 export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null): string {
   if (!seconds || seconds < 0) return '';
   const units = [['day', 86400, '天'], ['hour', 3600, '小时'], ['minute', 60, '分钟'], ['second', 1, '秒']] as const;
@@ -121,8 +134,8 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `储备 ${count} 次` : `Reserve ${count}`;
 }
 
-export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window: string, duration: string,
-    next: string | undefined, metered: boolean) {
-  return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完${next ? metered ? `，之后用 ${next}（按量）` : `，先用 ${next}` : ''}` :
-    `${name} ${window} out in ${duration}${next ? metered ? ` — then ${next} (PAYG)` : ` — use ${next} first` : ''}`;
+/** D756: a fact only. TE never recommends which subscription to use (models, ability and price differ). */
+export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window: string, duration: string) {
+  return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完（按当前速度）` :
+    `${name} ${window} out in ${duration} (at current pace)`;
 }

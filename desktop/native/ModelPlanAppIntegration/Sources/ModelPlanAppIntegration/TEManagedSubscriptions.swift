@@ -51,12 +51,16 @@ import ModelPlanWire
     private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
     private static let localQuotaRoutes: [RowsRoute] = [.runtimeRpc, .statusLine, .savedLoginApi]
 
+    private func quotaSourceLabel(_ source: String) -> String {
+        source == "runtime" ? text("Local runtime interface", "本机运行时接口") :
+            text("The tool’s status-line readings", "工具的状态栏读数")
+    }
+
     // Fixed reader locations. Never return a configured home, user identity, credential, or engine path.
     private func localSource(_ tool: String, route: RowsRoute?) -> String {
         let eligible = entry.controller.deckQuotaSources(forTool: tool)
         if !eligible.isEmpty && route != .savedLoginApi {
-            return eligible.map { $0 == "runtime" ? text("Local runtime interface", "本机运行时接口") :
-                text("The tool’s status-line readings", "工具的状态栏读数") }.joined(separator: " · ")
+            return eligible.map(quotaSourceLabel).joined(separator: " · ")
         }
         switch (tool, route) {
         case ("codex", .savedLoginApi): return "~/.codex/auth.json"
@@ -106,7 +110,7 @@ import ModelPlanWire
                     actions.append("key")
                 }
                 if controller.undecidedHistoryScope(forTool: tool.tool) != nil { actions.append("history") }
-                if reading && (tool.canRead || admitted.count == 1) { actions.append("revoke") }
+                if reading && !admitted.isEmpty { actions.append("revoke") }
                 if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
             }
             if status == "signed-out" {
@@ -174,8 +178,9 @@ import ModelPlanWire
                   let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: eligible) else { return }
             let prompt = NSAlert()
             prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
-            prompt.informativeText = row.location + "\n" + text("Quota windows, remaining amounts, and reset times stay on this Mac.",
-                                                               "只在这台 Mac 上保留额度窗口、余量和重置时间")
+            let disclosure = text("Quota windows, remaining amounts, and reset times stay on this Mac.",
+                                  "只在这台 Mac 上保留额度窗口、余量和重置时间")
+            prompt.informativeText = (eligible.sorted().map(quotaSourceLabel) + [disclosure]).joined(separator: "\n")
             prompt.addButton(withTitle: text("Allow and read", "同意并读取")).keyEquivalent = ""
             prompt.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
             prompt.window.defaultButtonCell = nil
@@ -192,8 +197,7 @@ import ModelPlanWire
             }
         case "revoke":
             let admitted = admittedScopes(tool)
-            let confirmation = controller.requestToolChoice(tool, on: false) ??
-                (admitted.count == 1 ? controller.requestRevoke(admitted[0].scope) : nil)
+            let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
             if let confirmation { pending = .init(tool: tool, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)

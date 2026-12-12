@@ -190,11 +190,7 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
 		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels, sourceDetail: nativeSourceDetail("antigravity", *s.Good)}
-		for _, w := range s.Good.Windows {
-			if w.ResetsAt == nil || w.ResetsAt.After(now) {
-				a.Windows = append(a.Windows, w)
-			}
-		}
+		a.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
 			r.Freshness = "stale"
@@ -230,12 +226,8 @@ func antigravityCachedEntry(s antigravityState, now time.Time, generation string
 		e.ErrorCode = s.ErrorCode
 		e.Error = antigravityNext(availability)
 	}
-	e.Windows = nil
-	for _, w := range s.Good.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			e.Windows = append(e.Windows, w)
-		}
-	}
+	// Disabled and unknown buckets are observations even without a meter.
+	e.Windows = visibleQuotaWindows(s.Good.Windows, s.Good.ObservedAt, now)
 	return e
 }
 
@@ -288,6 +280,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
+	if s.LoginGeneration != access.LoginGeneration {
+		s.Good, s.GoodGeneration = nil, ""
+	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.LoginGeneration = access.LoginGeneration
@@ -312,10 +307,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	}
 	if e.Status == "ok" {
-		if s.Good != nil && s.GoodGeneration == access.LoginGeneration && s.Good.Source == e.Source &&
-			typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) {
-			e = antigravityReconcileBuckets(*s.Good, e, now)
-		}
+		// The runtime does not verify account continuity across successful replies.
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
@@ -325,6 +317,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		s.NextAt = now.Add(10 * time.Minute).UTC()
 	} else {
 		s.ErrorCode = ReaderErrorCode(e.ErrorCode)
+		if s.ErrorCode == "not_signed_in" {
+			s.Good, s.GoodGeneration = nil, ""
+		}
 		s.Availability = "upstream_changed"
 		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet"} {
 			if e.Error == antigravityNext(state) {
@@ -347,37 +342,6 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity result cache unavailable"}
 	}
 	return antigravityCachedEntry(s, now, access.LoginGeneration)
-}
-
-// The remote reader can explicitly disable one bucket. Remove that old fact
-// ahead of the shared decision. A missing or unknown bucket can keep its old
-// observation, and a bucket without a measurement still has its own row.
-func antigravityReconcileBuckets(previous, entry codexbarEntry, now time.Time) codexbarEntry {
-	grouped := func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" }
-	if !slices.ContainsFunc(entry.Windows, grouped) || !slices.ContainsFunc(previous.Windows, grouped) {
-		return entry
-	}
-	same := func(a, b Window) bool {
-		return a.Kind == b.Kind && a.Limit == b.Limit && a.WindowMinutes == b.WindowMinutes
-	}
-	prior := make([]Window, 0, len(previous.Windows))
-	for _, window := range previous.Windows {
-		if !slices.ContainsFunc(entry.Windows, func(w Window) bool { return w.antigravityDisabled && same(w, window) }) {
-			prior = append(prior, window)
-		}
-	}
-	measured := decideDisplay(displayReading{windows: prior, lastGoodAt: previous.ObservedAt},
-		displayAttempt{ok: true, windows: entry.Windows, observedAt: entry.ObservedAt}, now, displayBoundary{})
-	for _, window := range entry.Windows {
-		if !slices.ContainsFunc(measured.windows, func(w Window) bool { return same(w, window) }) {
-			measured.windows = append(measured.windows, window)
-		}
-	}
-	entry.Windows = measured.windows
-	if !measured.lastGoodAt.IsZero() {
-		entry.ObservedAt = measured.lastGoodAt
-	}
-	return entry
 }
 
 // antigravityRetryDue: the app was not running at the last look and the login generation has since
