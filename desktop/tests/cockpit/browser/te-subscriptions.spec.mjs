@@ -80,6 +80,54 @@ test('D712: subscription rows show the route, failure reason, retry and scoped s
   await expect(page.getByText('14:20')).toBeVisible();
 });
 
+test('designer round 2: the subscription heading spaces its count and the OpenAI mark matches 16 px', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => { window.webkit = { messageHandlers: { tePanel: { postMessage() {} } } }; });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  expect(await page.evaluate(() => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'zh-CN', theme: 'day', reduceMotion: false, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: ['codex', 'claude', 'zai', 'anti'].map((id, index) => ({
+      id, name: ['Codex', 'Claude Code', 'ZCode', 'Antigravity'][index], plan: '', last: '',
+      location: '本机运行时接口', attached: true, status: 'reading', routes: ['local'], actions: [],
+    })),
+  }))).toBe(true);
+  await expect(page.locator('.te-sub-heading h2')).toHaveText('4 个订阅');
+  await expect(page.locator('.te-sub-summary img[src$="openai-white.svg"]')).toHaveCSS('transform', 'matrix(1.7, 0, 0, 1.7, 0, 0)');
+});
+
+test('D712: English subscription actions fit and login help stays in the status column', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  expect(await page.evaluate(() => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'en', theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: [
+      { id: 'zai', name: 'ZCode', plan: '', last: '', location: '', status: 'signed-out', attached: true, routes: ['local'], actions: ['retry'] },
+      { id: 'codex', name: 'Codex', plan: '', last: '', location: '', status: 'failed', reason: 'file_unreadable', attached: true, routes: ['local'], actions: ['permissions'] },
+    ],
+  }))).toBe(true);
+  const screen = page.locator('[data-role=te-sub-manager]');
+  const action = page.getByRole('button', { name: 'Open System Settings', exact: true });
+  await expect(action).toBeVisible();
+  expect(await action.evaluate(button => {
+    const screen = button.closest('[data-role=te-sub-manager]');
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    const right = screen.getBoundingClientRect().left + screen.clientLeft + screen.clientWidth;
+    return button.getBoundingClientRect().right <= right && label.getClientRects().length === 1 &&
+      label.getBoundingClientRect().right <= button.getBoundingClientRect().right;
+  })).toBe(true);
+  const status = screen.locator('.te-sub-status[data-state=signed-out]');
+  const hint = status.getByText('Sign in from Terminal first', { exact: true });
+  await expect(hint).toBeVisible();
+  expect(await hint.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 &&
+      box.top > node.parentElement.getBoundingClientRect().top;
+  })).toBe(true);
+});
+
 const zcode = {
   id: 'zai', name: 'ZCode', plan: 'GLM Pro', status: 'reading', attached: true,
   location: '~/.zcode/config.json', last: '14:20',
