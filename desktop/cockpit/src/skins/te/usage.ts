@@ -2,7 +2,7 @@
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
-import { teUsageWords } from '../../strings/te.js';
+import { teUsageWords } from '../../strings/te/usage.js';
 import type { QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 

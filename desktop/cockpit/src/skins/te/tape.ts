@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teReviewWords } from '../../strings/te.js';
+import { teTapeWords } from '../../strings/te/quota.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
@@ -26,7 +26,7 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
 
 export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
     range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string) {
-  const review = (key: keyof typeof teReviewWords.en) => teReviewWords[locale][key];
+  const review = (key: keyof typeof teTapeWords.en) => teTapeWords[locale][key];
   const span = tapeSpan(range), end = now + span;
   const x = (at: number) => (Math.max(0, Math.min(1, (at - now) / span)) * 100).toFixed(3) + '%';
   const stamp = (at: number) => new Date(at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });

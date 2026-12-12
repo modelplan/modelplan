@@ -2,7 +2,7 @@
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
-import { teWhereWords } from '../../strings/te.js';
+import { teWhereWords } from '../../strings/te/where.js';
 import { STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
