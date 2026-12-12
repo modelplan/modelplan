@@ -20,7 +20,7 @@ function reminderFixture() {
   return data;
 }
 
-async function openReminders(page, data) {
+async function openReminders(page, data, ackedCautions = []) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -30,32 +30,34 @@ async function openReminders(page, data) {
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance, shell, redBelow: 15 })).toBe(true);
+  expect(await receive('load', { appearance, shell, redBelow: 15, ackedCautions })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
   return receive;
 }
 
+const reminderKey = page => page.locator('[data-role=te-alert]');
+const acks = page => page.evaluate(() => window.sent.filter(message => message.action === 'cautionAck'));
+
 test('TE reminders open in the lower screen and only the second Alerts press acknowledges the current quota cycle', async ({ page }) => {
   const data = reminderFixture();
   const receive = await openReminders(page, data);
   const [account] = data.projection.rows[0].accounts;
-  const key = page.getByRole('button', { name: 'Alerts', exact: true });
+  const key = reminderKey(page);
   await expect(key).toHaveAttribute('data-unread', '1', { timeout: 2500 });
   await key.press('Enter');
   await expect(page.locator('[data-role=te-reminder-list]')).toContainText('Codex');
   await expect(key).toHaveAttribute('aria-pressed', 'true');
-  const acks = () => page.evaluate(() => window.sent.filter(message => message.action === 'cautionAck'));
-  expect(await acks()).toHaveLength(0);
+  expect(await acks(page)).toHaveLength(0);
   await page.keyboard.press('Escape');
   await expect(key).toHaveAttribute('data-unread', '1');
 
   await key.press('Enter');
   await key.press('Enter');
   await expect(key).toHaveAttribute('data-unread', '0');
-  expect(await acks()).toHaveLength(1);
-  expect((await acks())[0].ids).toHaveLength(1);
+  expect(await acks(page)).toHaveLength(1);
+  expect((await acks(page))[0].ids).toHaveLength(1);
 
   account.windows[0].resetsAt = '2026-11-15T12:30:00Z';
   expect(await receive('display', { data })).toBe(true);
@@ -65,7 +67,6 @@ test('TE reminders open in the lower screen and only the second Alerts press ack
 test('B1: holding L never acknowledges until the next physical press', async ({ page }) => {
   await openReminders(page, reminderFixture());
   const key = page.locator('[data-role=te-alert]');
-  const acks = () => page.evaluate(() => window.sent.filter(message => message.action === 'cautionAck'));
   await expect(key).toHaveAttribute('data-unread', '1');
   await expect(key).toHaveAttribute('aria-pressed', 'false');
 
@@ -75,14 +76,14 @@ test('B1: holding L never acknowledges until the next physical press', async ({ 
     await page.keyboard.down('l');
     await expect(key).toHaveAttribute('aria-pressed', 'true', { timeout: 2000 });
     await expect(key).toHaveAttribute('data-unread', '1');
-    expect(await acks()).toHaveLength(0);
+    expect(await acks(page)).toHaveLength(0);
   }
 
   await page.keyboard.up('l');
   await page.keyboard.press('l');
   await expect(key).toHaveAttribute('aria-pressed', 'false');
   await expect(key).toHaveAttribute('data-unread', '0');
-  const sent = await acks();
+  const sent = await acks(page);
   expect(sent).toHaveLength(1);
   expect(sent[0].ids).toHaveLength(1);
 });
@@ -110,7 +111,7 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   expect(await receive('load', { appearance: { ...appearance, locale: 'zh-CN' }, shell, redBelow: 15 })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  const key = page.getByRole('button', { name: '提醒', exact: true });
+  const key = reminderKey(page);
   await key.press('Enter');
   const list = page.locator('[data-role=te-reminder-list]');
   await expect(list).toContainText('2天23时后恢复', { timeout: 2000 });
@@ -176,4 +177,117 @@ test('Alerts preserves the weekly and other columns when only the five-hour read
     }
     if (!open) await key.press('Enter');
   }
+});
+
+test('ghglm-1709-5: Alerts routes Retry and Settings by the reader’s reason', async ({ page }) => {
+  const data = reminderFixture();
+  const [pending, failed] = data.projection.rows;
+  Object.assign(pending, { state: 'needs_consent', consent: 'unset', accounts: [] });
+  Object.assign(failed, { state: 'failed', consent: 'allowed', surfaces: ['menu', 'settings'] });
+  Object.assign(failed.accounts[0], { valueState: 'none', observedAt: '2026-11-04T10:42:00Z',
+    lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
+  data.projection.rows = [pending, failed];
+  data.subscriptions = [];
+  const receive = await openReminders(page, data);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(reminderKey(page)).toHaveAttribute('data-unread', '0');
+  await page.keyboard.press('l');
+  const list = page.locator('[data-role=te-reminder-list]');
+  const pendingLine = list.locator('li').filter({ hasText: 'Codex' });
+  await expect(pendingLine).toContainText('等你同意', { timeout: 2000 });
+  const unreadableLine = list.locator('li').filter({ hasText: 'Claude Code' });
+  const retry = unreadableLine.getByRole('button', { name: '「重试」' });
+  const subscriptions = pendingLine.getByRole('button', { name: '「订阅管理」' });
+  const actions = () => page.evaluate(() => window.sent.map(message => message.action)
+    .filter(action => action === 'retryReadings' || action === 'openSettingsSubscriptions'));
+  await expect(unreadableLine).toContainText('上次成功 10:42');
+  await expect(unreadableLine.getByRole('button', { name: '「订阅管理」' })).toHaveCount(0);
+  await expect(retry).toBeVisible();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await actions()).toEqual(['retryReadings']);
+  await subscriptions.press('Enter');
+  expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions']);
+
+  failed.accounts[0].lastFailure.code = 'login_expired';
+  failed.surfaces = ['dock', 'menu', 'settings'];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(retry).toBeVisible();
+  await retry.click();
+  expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings']);
+
+  failed.accounts[0].lastFailure.code = 'keychain_denied';
+  failed.accounts[0].observedAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(unreadableLine).not.toContainText('上次成功');
+  await expect(retry).toHaveCount(0);
+  await unreadableLine.getByRole('button', { name: '「订阅管理」' }).press('Enter');
+  expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings', 'openSettingsSubscriptions']);
+  expect(await acks(page)).toHaveLength(0);
+});
+
+test('ghglm-1709-6: acknowledging survives reopening and reload until the consent or store context clears', async ({ page }) => {
+  const data = reminderFixture();
+  await openReminders(page, data);
+  const key = reminderKey(page);
+  const lamp = key.locator('.te-reminder-lamp');
+  await expect(lamp).toHaveCSS('display', 'block');
+  await key.press('Enter');
+  await key.press('Enter');
+  const [{ ids }] = await acks(page);
+  await expect(lamp).toHaveCSS('display', 'none');
+  await key.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(lamp).toHaveCSS('display', 'none');
+
+  const receive = await openReminders(page, data, ids);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  await expect(lamp).toHaveCSS('display', 'none');
+  for (const context of [
+    { generation: '42', viewRevision: '4' },
+    { storeEpoch: 'epoch-next', generation: '42', viewRevision: '5' },
+  ]) {
+    expect(await receive('clear', context)).toBe(true);
+    expect(await receive('display', { ...context, data })).toBe(true);
+    await expect(key).toHaveAttribute('data-unread', '1');
+    await expect(lamp).toHaveCSS('display', 'block');
+    await key.press('Enter');
+    await key.press('Enter');
+    await expect(lamp).toHaveCSS('display', 'none');
+  }
+});
+
+test('ghglm-1709-7: the Alerts key announces the unread count', async ({ page }) => {
+  const data = reminderFixture();
+  const receive = await openReminders(page, data);
+  const key = reminderKey(page);
+  await expect(key).toHaveAccessibleName(/Alerts.*1 unread/i, { timeout: 2000 });
+  const originalLamp = await key.locator('.te-reminder-lamp').elementHandle();
+  expect(await receive('display', { data })).toBe(true);
+  expect(await originalLamp.evaluate(lamp => lamp.isConnected)).toBe(true);
+  await key.press('Enter');
+  await key.press('Enter');
+  await expect(key).toHaveAccessibleName('Alerts');
+});
+
+test('D712 round 2: Alerts labels an all-read list and keeps empty quota readings blank', async ({ page }) => {
+  const data = reminderFixture();
+  const receive = await openReminders(page, data);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  const key = reminderKey(page);
+  const list = page.locator('[data-role=te-reminder-list]');
+  const title = list.getByRole('heading');
+
+  await key.press('Enter');
+  await expect.soft(title).toContainText('提醒 1 未读', { timeout: 1500 });
+  await key.press('Enter');
+  await key.press('Enter');
+  await expect.soft(title).toContainText('提醒 全部已读', { timeout: 1500 });
+  await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(0);
+
+  expect(await receive('display', { data: { ...data, subscriptions: [],
+    projection: { ...data.projection, rows: [] } } })).toBe(true);
+  await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(1);
+  await expect(page.locator('.te-top > p')).toHaveCount(0, { timeout: 1500 });
 });

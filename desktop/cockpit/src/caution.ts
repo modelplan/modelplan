@@ -16,7 +16,7 @@ import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
-import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,type Both} from '../study/rocket-r1/alert-sentence.js';
+import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../study/rocket-r1/alert-sentence.js';
 import {quotaColour} from '../study/rocket-r1/quota-colour.js';
 import {tables} from '../study/rocket-r1/i18n.js';
 import {relativeMoment,dhm} from '../study/rocket-r1/mfd-pages/fmt.js';
@@ -56,6 +56,8 @@ export interface CautionItem {
  readonly settings?:true;
  /** A grey row is either a retained (stale) reading or one that cannot be read at all (WP-12: only the latter merge). */
  readonly kind?:'stale'|'unreadable';
+ /** TE reader actions use the same cause as the sentence and the last known successful reading. */
+ readonly readFailure?:{cause:ReturnType<typeof unreadableCauseKey>; lastSuccessfulAt:number};
  /** The reset moment of the window cycle. An amber forecast can pause within a cycle. */
  readonly cycle?:number;
  /** Plain facts allow each skin to format durations and occurrence times in its own layout. */
@@ -93,6 +95,11 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   return n?{n,partial:f.partial}:null;
  };
  const subscription=(row:{name:{en:string;zh:string}})=>({en:row.name.en,zh:row.name.zh});
+ const addUnreadable=(row:WireCockpitData['projection']['rows'][number],key:string,code:string,account:typeof row.accounts[number]|null)=>{
+  const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});
+  const readFailure={cause:unreadableCauseKey(code,row.id),lastSuccessfulAt:Date.parse(account?.observedAt??'')};
+  grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short,readFailure});
+ };
  for(const {key,row,account,unstable} of members){
   if(account.valueState==='retained'){
    const at=account.observedAt?Date.parse(account.observedAt):NaN,age=Number.isFinite(at)?span((now-at)/60000):null;
@@ -102,7 +109,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   if(account.valueState==='none'){
    // b8-owner-61: a member with no value always says why; the row's reason stands in when the account has no failure.
    const code=account.lastFailure?.code??row.reason.code??null;
-   if(isUnreadable(code)){const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short});}
+   if(code&&isUnreadable(code))addUnreadable(row,key,code,account);
    continue;
   }
   const extra=available(key,unstable),detail=extra?{detail:resetsAvailable(extra.partial?null:extra.n)}:{};
@@ -136,10 +143,9 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const ref=account?.subscriptionRef,key=ref&&verified.has(ref)?ref:`${row.id}#${account?.route??'row'}`;
    if(taken.has(key))continue;
    const code=account?.lastFailure?.code??row.reason.code;
-   if(!isUnreadable(code))continue;
+   if(!code||!isUnreadable(code))continue;
    taken.add(key);
-   const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});
-   grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short});
+   addUnreadable(row,key,code,account);
   }
  }
  // CKP-MFD-28 (study mfd-adapter.js resetAlert): an announced public reset is placed at its window's middle, to the
@@ -199,9 +205,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  }
  // D474 decision 3: a subscription never read on this Mac has no column, but its grey line still says why.
  for(const {key,row,account} of unseenMembers(data)){
-  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??row.reason.code??null;if(!isUnreadable(code))continue;
-  const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});
-  grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short});
+  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??row.reason.code??null;if(!code||!isUnreadable(code))continue;
+  addUnreadable(row,key,code,account);
  }
  // D474 §3.3: the counted rows first (red, amber; the reserve after the quota amber), then 新消息, 时段, 读取 uncounted.
  const order={quota:0,reserve:1,news:2,peak:3,advice:4,read:5} as const;

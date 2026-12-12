@@ -2330,7 +2330,7 @@ struct StatusNoticePresentation {
         }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
-    @objc private func refreshRows() {
+    @objc func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {
             #if MODELPLAN_U6_DRIVE
