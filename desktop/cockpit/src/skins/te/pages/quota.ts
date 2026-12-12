@@ -5,7 +5,7 @@ import { teCommonWords } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
-import { consentPanel } from '../overlays/consent.js';
+import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
@@ -117,11 +117,9 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
     <p class="te-muted">${words.expected} ${c.shortTime(start)} · ${teTapeWords[c.appearance.locale].tapeRecovery} ${c.shortTime(window.reset)}</p></section>`;
 }
 
-export function warning(c: TE, row: QuotaRow, window: QuotaWindow, now: number, available: QuotaRow[]): string {
+export function warning(c: TE, row: QuotaRow, window: QuotaWindow, now: number): string {
   const name = c.local(row.row.name), label = c.local(window.wire.label), when = c.since((window.runOut! - now) / 60_000);
-  const alternative = available.find(entry => entry !== row), next = alternative && c.local(alternative.row.name);
-  const metered = !!alternative && payAsYouGo(c, alternative, now);
-  return teEarlyRunOut(c.appearance.locale, name, label, when, next, metered);
+  return teEarlyRunOut(c.appearance.locale, name, label, when);
 }
 
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
@@ -145,7 +143,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
   const detail = c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
-    urgent ? warning(c, urgent.row, urgent.window, now, available) : selected ? observe(c, selected, now) : '');
+    urgent ? warning(c, urgent.row, urgent.window, now) : selected ? observe(c, selected, now) : '');
   const badge = urgent && !c.note && !c.tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
   const names = !selected && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
@@ -180,10 +178,11 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const payg = api ? [paygValue(spend?.today?.usd ?? null, c.text('today'), 2),
       paygValue(spend?.last7d?.usd ?? null, c.text('sevenDays')),
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
-      if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
+    if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
-          data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}</button>` :
+          data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
+          ${consentLocationsHTML(c, row.row.id)}</button>` :
         fields.map((window, index) => payg?.[index] ?? value(c, window, row, now, index === 2, window === tightest)).join('')}</div>`;
   }).join('');
 }

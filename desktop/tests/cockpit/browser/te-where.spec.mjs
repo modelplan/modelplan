@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from 'node:fs';
+import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
@@ -265,4 +267,186 @@ test('MP-07 Where shows subscription project totals even when its sessions were 
   expect(await receive('display', { data })).toBe(true);
   await expect(projects).toContainText('Project totals unavailable');
   await expect(projects.locator('li')).toHaveCount(0);
+});
+
+test('MP1707-4 Where labels the selected project subtotal from capped legacy sessions', async ({ page }) => {
+  const data = usageData();
+  const today = data.history.usage.today;
+  today.sessionCount = 4;
+  today.otherSessions = { ...other, count: 2, tokens: tokens(20_000) };
+  today.projects = [{ ...today.projects[0], tokens: tokens(30_000), sessions: 4 }];
+  today.tokens = tokens(30_000);
+  const { sessions, projects } = await openWhere(page, data);
+  await expect(projects.locator('li strong')).toHaveText('30K');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(sessions.getByRole('row')).toHaveCount(1);
+  await expect(sessions).toContainText('Codex work');
+  await expect(projects.locator('li b')).toHaveText('Shared workshop');
+  await expect(projects.locator('li strong')).toHaveText('1K');
+  await expect(projects.getByText('From the listed sessions', { exact: false })).toBeVisible();
+});
+
+const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
+
+function projectProvenanceData(current, capped, noProject) {
+  const data = usageData();
+  const today = data.history.usage.today;
+  const [claude, codex] = today.sessions;
+  const shared = today.projects[0];
+  const codexTotal = capped ? 12_000 : codex.tokens.total;
+  const sharedTotal = claude.tokens.total + codexTotal;
+  today.sessions = capped ? [claude] : [claude, codex];
+  if (capped) today.otherSessions = { ...other, count: 3, tokens: tokens(codexTotal) };
+  today.projects = [{ ...shared, tokens: tokens(sharedTotal), sessions: capped ? 4 : 2 }];
+  const independent = independentCost.requests.outputOnly;
+  const bucket = { kind: 'none', label: null, tokens: independent.totalTokens, sessions: 1 };
+  if (noProject) {
+    today.sessions.push({ ...claude, sessionRef: '00000000000000a3', title: 'No project work', projectRef: null,
+      projectKind: 'none', projectState: 'none', projectLabel: null, running: false,
+      tokens: { ...tokens(bucket.tokens), input: independent.input, output: independent.output },
+      costUsd: independent.expectedUsd, costState: 'priced' });
+    today.projects.push({ ...shared, ref: 'unattributed', kind: bucket.kind, label: null,
+      tokens: tokens(bucket.tokens), sessions: 1, subscriptionRefs: [claude.subscriptionRef], sources: ['claude'] });
+  }
+  today.projectCount = today.projects.length;
+  today.sessionCount = today.sessions.length + today.otherSessions.count;
+  today.tokens = tokens(sharedTotal + (noProject ? bucket.tokens : 0));
+  if (current) today.subscriptionProjects = [
+    { subscriptionRef: codex.subscriptionRef, sessionCount: capped ? 3 : 1, otherProjects: 0,
+      projects: [{ kind: 'repo', label: shared.label, sessions: capped ? 3 : 1, tokens: codexTotal }] },
+    { subscriptionRef: claude.subscriptionRef, sessionCount: noProject ? 2 : 1, otherProjects: 0,
+      projects: [{ kind: 'repo', label: shared.label, sessions: 1, tokens: claude.tokens.total }, ...(noProject ? [bucket] : [])] },
+  ];
+  return data;
+}
+
+test('MP1707-5 every Where subtotal identifies the listed-session fallback', async ({ page }) => {
+  const cases = [
+    { current: false, capped: false }, { current: false, capped: true },
+    { current: true, capped: false }, { current: true, capped: true },
+  ];
+  const { receive, projects } = await openWhere(page, projectProvenanceData(false, false, false));
+  const label = projects.getByText('From the listed sessions', { exact: false });
+  const row = name => projects.locator('li').filter({ hasText: name }).locator('strong');
+  const independentTokens = `${independentCost.requests.outputOnly.totalTokens / 1000}K`;
+  for (const { current, capped } of cases) {
+    await test.step(`${current ? 'current' : 'older'} engine with ${capped ? 'capped' : 'uncapped'} sessions`, async () => {
+      await page.getByRole('button', { name: 'All', exact: true }).click();
+      expect(await receive('display', { data: projectProvenanceData(current, capped, false) })).toBe(true);
+      await expect(row('Shared workshop')).toHaveText(capped ? '21K' : '10K');
+      await expect(label).toHaveCount(0);
+
+      expect(await receive('display', { data: projectProvenanceData(current, capped, true) })).toBe(true);
+      await expect(row('Shared workshop')).toHaveText(capped ? '9K' : '10K');
+      await expect(row('No project')).toHaveText(independentTokens);
+      await expect.soft(label).toBeVisible({ timeout: 750 });
+      if (capped) {
+        const positions = await projects.locator('li').evaluateAll(rows => rows.map(row => ({
+          id: row.querySelector('b').textContent, pos: row.getBoundingClientRect().top,
+        })));
+        assertChartOrder(positions, ['No project', 'Shared workshop'], 'Where listed-session project order');
+      }
+
+      await page.getByRole('button', { name: '1 · Codex' }).click();
+      if (!current && capped) {
+        await expect(projects).toContainText('Project totals unavailable');
+        await expect(projects.locator('li')).toHaveCount(0);
+      } else {
+        await expect(row('Shared workshop')).toHaveText(current && capped ? '12K' : '1K');
+      }
+      if (!current && !capped) await expect.soft(label).toBeVisible({ timeout: 750 });
+      else await expect(label).toHaveCount(0);
+
+      await page.getByRole('button', { name: '2 · Claude Code' }).click();
+      await expect(row('Shared workshop')).toHaveText('9K');
+      await expect(row('No project')).toHaveText(independentTokens);
+      if (current) await expect(label).toHaveCount(0);
+      else await expect.soft(label).toBeVisible({ timeout: 750 });
+    });
+  }
+});
+
+function pagedWhereData() {
+  const data = usageData();
+  const providers = [['cursor', 'Cursor'], ['gemini', 'Gemini CLI'], ['antigravity', 'Antigravity'], ['kimi', 'Kimi']];
+  const today = data.history.usage.today;
+  const seed = structuredClone(data.projection.rows[0]);
+  const project = today.projects[0];
+  const independent = independentCost.requests.outputOnly;
+  for (const [index, [id, name]] of providers.entries()) {
+    const subscriptionRef = `000000000000003${index}`;
+    const row = { ...structuredClone(seed), id, vendorKey: id, name: { en: name, zh: name }, state: 'fresh', expiresAt: null,
+      accounts: [{ ...seed.accounts[0], subscriptionRef }] };
+    const existing = data.projection.rows.findIndex(row => row.id === id);
+    if (existing === -1) data.projection.rows.push(row);
+    else data.projection.rows[existing] = row;
+    data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+    if (index < 2) continue;
+    const total = id === 'kimi' ? independent.totalTokens : 4_000;
+    today.sessions.push({ ...today.sessions[1], title: `${name} work`, sessionRef: `00000000000000b${index}`,
+      source: id, subscriptionRef, tokens: id === 'kimi' ? { ...tokens(total), input: independent.input, output: independent.output } : tokens(total),
+      costUsd: id === 'kimi' ? independent.expectedUsd : null, costState: id === 'kimi' ? 'priced' : 'unpriced' });
+    project.subscriptionRefs.push(subscriptionRef);
+    project.sources.push(id);
+    project.tokens = tokens(project.tokens.total + total);
+    project.sessions++;
+  }
+  today.tokens = project.tokens;
+  today.sessionCount = today.sessions.length;
+  return data;
+}
+
+test('D732 Where pages the listed sessions while keeping the full six-subscription scope', async ({ page }) => {
+  const data = pagedWhereData();
+  const { receive, sessions, projects } = await openWhere(page, data);
+  const title = page.locator('.te-screen-title b');
+  const bank = page.locator('[data-role=page-index]');
+  const names = sessions.locator('[role=rowheader] b');
+  const next = page.locator('[data-role=te-next]');
+  await expect.soft(title).toHaveText('Where · All 6', { timeout: 1500 });
+  await expect(bank).toHaveText('1/2');
+  await expect.soft(names).toHaveText(['Claude work', 'Codex work'], { timeout: 1500 });
+  await expect(projects.locator('li strong')).toHaveText('24K');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+
+  await next.click();
+  await expect(bank).toHaveText('2/2');
+  await expect.soft(names).toHaveText(['Kimi work', 'Antigravity work'], { timeout: 1500 });
+  if (await names.count() === 2) {
+    const positions = await names.evaluateAll(rows => rows.map(row => ({ id: row.textContent, pos: row.getBoundingClientRect().top })));
+    assertChartOrder(positions, ['Kimi work', 'Antigravity work'], 'Where second-bank session order');
+  }
+  await expect(projects.locator('li strong')).toHaveText('24K');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect.soft(title).toHaveText('去向 · 全部 6 家', { timeout: 1500 });
+
+  const today = data.history.usage.today;
+  today.sessions = today.sessions.slice(0, 2);
+  today.otherSessions = { ...other, count: 2, tokens: tokens(14_000) };
+  expect(await receive('display', { data })).toBe(true);
+  await expect.soft(sessions).toContainText('没有会话记录', { timeout: 1500 });
+  await expect.soft(names).toHaveCount(0, { timeout: 1500 });
+  await expect(bank).toHaveText('2/2');
+  await expect(projects.locator('li strong')).toHaveText('24K');
+});
+
+test('ghglm-1709-8: Where names models supplied by either published list', async ({ page }) => {
+  const data = usageData();
+  const [current] = data.details.publication.models;
+  data.details.publishedModels = [{ ...current, name: 'Old Alpha' }, { ...current, id: 'extra-0', name: 'Charlie' }];
+  data.history.usage.today.sessions[0].model = 'extra-0';
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where' }).click();
+  const sessions = page.locator('[data-role=te-where-sessions]');
+  await expect(sessions).toContainText('Charlie', { timeout: 2000 });
+  await expect(sessions).toContainText('Alpha');
+  await expect(sessions).not.toContainText('Old Alpha');
 });

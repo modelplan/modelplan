@@ -71,8 +71,8 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   firstRun.details.recentSessions = [];
   expect(await receive('display', { data: firstRun })).toBe(true);
   expect(await receive('detected', { tools: [
-    { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
-    { id: 'zcode', name: 'ZCode', detected: true, quotaSources: ['status'] },
+    { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'], quotaLocations: ['saved-login'] },
+    { id: 'zai', name: 'ZCode', detected: true, quotaSources: ['status'], quotaLocations: ['saved-login'] },
     { id: 'anti', name: 'Antigravity', detected: true, quotaSources: ['runtime'] },
   ] })).toBe(true);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', teTour: true })).toBe(true);
@@ -85,8 +85,8 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   const firstRows = page.locator('.te-first-row');
   await expect(firstRows).toHaveCount(3);
   await expect(firstRows.nth(0)).toContainText('~/.codex/auth.json');
-  await expect(firstRows.nth(1)).toContainText('ZCode 本机设置');
-  await expect(firstRows.nth(2)).toContainText('Antigravity 本机记录');
+  await expect(firstRows.nth(1)).toContainText('~/.zcode/v2/ 或 ~/.zcode/config.json');
+  await expect(firstRows.nth(2)).toContainText('该工具的本机运行时接口');
   for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
   await expect(page.locator('[data-role=te-dial]')).toHaveCSS('opacity', '1');
   await expect(page.locator('[data-role=te-dial]')).toBeDisabled();

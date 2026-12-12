@@ -1005,6 +1005,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         owner.settings = { opened.append("settings") }
         owner.settingsSubscriptions = { opened.append("subscriptions") }
         owner.settingsUpdate = { opened.append("about") }
+        owner.retryReadings = { opened.append("retry") }
         let page=ClearingPage(try .init(sessionID:UUID(),storeEpoch:"synthetic",generation:1),sink:ClearSink())
         let coordinator=EngineCockpitCoordinator { _ in page }
         coordinator.bind(client:client);owner.coordinator=coordinator
@@ -1015,7 +1016,8 @@ final class CommunityCockpitEntryTests:XCTestCase {
         page.onIntent?(.openSettingsSubscriptions)
         page.onIntent?(.openSettings)
         page.onIntent?(.openSettingsUpdate)
-        XCTAssertEqual(opened,["subscriptions","settings","about"])
+        page.onIntent?(.retryReadings)
+        XCTAssertEqual(opened,["subscriptions","settings","about","retry"])
         surface.hide();await coordinator.shutdown();await composition.stop()
     }
 

@@ -10,7 +10,9 @@ export const teConsentWords = {
     from: 'From',
     runtimeSource: 'The tool’s local runtime interface',
     statusSource: 'The tool’s status-line readings',
-    readerPath: 'Review the reader path in Subscriptions.',
+    unknownSource: 'Local quota source not identified',
+    claudeLogin: 'macOS Keychain or .credentials.json in the Claude profile',
+    zcodeLogin: '~/.zcode/v2/ or ~/.zcode/config.json',
     keeps: 'Keeps',
     keepsHint: 'Sanitized readings on this Mac',
     never: 'Never',
@@ -28,7 +30,9 @@ export const teConsentWords = {
     from: '位置',
     runtimeSource: '该工具的本机运行时接口',
     statusSource: '该工具的本机状态栏读数',
-    readerPath: '具体读取路径见订阅管理',
+    unknownSource: '尚未识别本机额度读取位置',
+    claudeLogin: 'macOS 钥匙串或 Claude 配置目录中的 .credentials.json',
+    zcodeLogin: '~/.zcode/v2/ 或 ~/.zcode/config.json',
     keeps: '保存',
     keepsHint: '本机保存去掉身份信息的读数',
     never: '不做',
@@ -36,10 +40,4 @@ export const teConsentWords = {
     signInFound: '找到登录 · 等你同意',
     planUnread: '套餐待读取',
   },
-} as const;
-
-/** Prototype first-run disclosure locations, shared with the native per-tool consent details. */
-export const teReaderLocations = {
-  en: { codex: '~/.codex/auth.json', zcode: 'ZCode local settings', anti: 'Antigravity local data' },
-  'zh-CN': { codex: '~/.codex/auth.json', zcode: 'ZCode 本机设置', anti: 'Antigravity 本机记录' },
 } as const;

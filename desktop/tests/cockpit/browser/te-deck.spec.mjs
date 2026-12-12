@@ -382,6 +382,9 @@ test('D710 N2 and N3: All emphasizes the limiting window and the run-out conclus
   await expect(values.nth(2)).toHaveCSS('color', 'rgb(149, 149, 146)');
   const conclusion = page.locator('.te-tape-note');
   await expect(conclusion).toContainText(/Codex.*Week/);
+  // D756: the warning states the fact only; it never recommends another subscription.
+  await expect(conclusion).toContainText(/Codex Week out in \S+( \S+)? \(at current pace\)/);
+  await expect(conclusion).not.toContainText(/ first|then |PAYG/);
   const badge = conclusion.locator('.te-badge');
   await expect(badge).toHaveText('!');
   await expect(badge).toHaveCSS('background-color', 'rgb(240, 240, 236)');
@@ -826,4 +829,68 @@ test('D712: the preview dot matrix names the current tier and clears the legend 
   expect(previewRight).toBeLessThan(currentLeft);
   await page.keyboard.press('Escape');
   await expect(currentLabel).toHaveCount(0);
+});
+
+test('D692 audit: the managed consent status fits and Enter opens Subscriptions without granting', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = data.projection.rows.slice(0, 2).map(row =>
+    ({ ...row, accounts: [], consent: 'unset', state: 'needs_consent' }));
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
+  await page.getByRole('button', { name: '1 · Codex', exact: true }).press('Enter');
+  const hint = page.getByText('Waiting for consent · select the key to review', { exact: true }).first();
+  const fits = await hint.evaluate(node => {
+    const bounds = node.closest('.te-top').getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(node);
+    const ink = text.getBoundingClientRect();
+    return ink.top >= bounds.top && ink.bottom <= bounds.bottom && ink.right <= bounds.right;
+  });
+  expect.soft(fits).toBe(true);
+  const manage = page.getByRole('button', { name: 'Subscriptions', exact: true });
+  await expect.soft(manage).toHaveText('Subscriptions ⏎');
+  await expect.soft(manage).toHaveAttribute('data-primary', '');
+  await expect.soft(page.locator('.te-lower [data-primary]')).toHaveCount(1);
+  const actionCount = await page.evaluate(() => window.sent.length);
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action')
+    .map(({ action, key }) => ({ action, key })), actionCount)).toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
+});
+
+test('D692 audit: first-run and review disclose the concrete managed and eligible reader sources', async ({ page }) => {
+  const { receive } = await open(page);
+  const tools = [
+    { id: 'codex', name: 'Codex', detected: true, quotaLocations: ['saved-login'] },
+    { id: 'claude', name: 'Claude Code', detected: true, quotaLocations: ['saved-login', 'status'], quotaSources: ['status'] },
+    { id: 'antigravity', name: 'Antigravity', detected: true, quotaLocations: ['runtime'] },
+    { id: 'cursor', name: 'Cursor', detected: true, quotaLocations: ['saved-login'] },
+  ];
+  expect(await receive('detected', { tools })).toBe(true);
+  const rows = page.locator('.te-first-row');
+  await expect(rows.filter({ hasText: 'Codex' })).toContainText('~/.codex/auth.json');
+  await expect(rows.filter({ hasText: 'Claude Code' })).toContainText('The tool’s status-line readings');
+  await expect(rows.filter({ hasText: 'Claude Code' })).toContainText('macOS Keychain');
+  await expect(rows.filter({ hasText: 'Claude Code' })).toContainText('.credentials.json');
+  await expect(rows.filter({ hasText: 'Antigravity' })).toContainText('The tool’s local runtime interface');
+  const cursorLocation = rows.filter({ hasText: 'Cursor' }).locator('small');
+  await expect(cursorLocation).toContainText('/state.vscdb');
+  expect(await cursorLocation.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
+  await expect(page.locator('.te-consent dd').nth(1)).toHaveText('~/.codex/auth.json');
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
+  expect(await receive('detected', { tools: [{ ...tools[0], quotaLocations: ['/Users/synthetic/private.json'] }] })).toBe(false);
+  await expect(page.locator('.te-consent dd').nth(1)).toHaveText('~/.codex/auth.json');
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '2 · Claude Code', exact: true }).click();
+  await expect(page.locator('.te-consent dd').nth(1)).toHaveText('The tool’s status-line readings');
+  await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+  const intents = action => page.evaluate(name => window.sent.filter(message => message.action === name), action);
+  expect(await intents('openSettingsRow')).toContainEqual(expect.objectContaining({ key: 'claude' }));
+  expect(await intents('deckConsent')).toEqual([]);
+  await page.getByRole('button', { name: /Allow and read/ }).click();
+  expect(await intents('deckConsent')).toEqual([expect.objectContaining({ key: 'claude', sources: ['status'] })]);
 });

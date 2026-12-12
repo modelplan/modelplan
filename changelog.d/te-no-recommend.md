@@ -1,0 +1,1 @@
+The Deck and Glance early run-out warning now states the fact only ("ZCode Week out in 2d 5h (at current pace)") and no longer says which subscription to use first or next, because subscriptions differ in models, ability and price.
