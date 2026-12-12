@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -217,6 +218,85 @@ func TestD726CodexWalletFallbackDoesNotBindToSessionLog(t *testing.T) {
 	}
 	if !sawLog || !sawWallet {
 		t.Fatalf("session log and wallet were not kept separate: %+v", report.Accounts)
+	}
+}
+
+func TestD726CodexMissingRuntimeKeepsFreshWalletAfterWindowExpiry(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	failedAt := acctNow.Add(24 * time.Hour)
+	_ = RefreshCodexAccount(context.Background(), cache, "", failedAt)
+	if failed := loadAccount(cache); failed == nil || failed.Status == "ok" || failed.ErrorCode != "not_found" {
+		t.Fatalf("expected a recorded missing-runtime failure, got %+v", failed)
+	}
+	var report Report
+	applyAccount(&report, cache, failedAt)
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 0 {
+		t.Fatalf("expected wallet only after missing runtime, got %+v", report.Accounts)
+	}
+	credits := report.Accounts[0].Credits
+	if credits == nil || credits.Balance == nil || *credits.Balance != 37.5 || !credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("missing runtime dropped the fresh wallet: %+v", credits)
+	}
+}
+
+func TestD726CodexLoginSwitchDoesNotCarryWallet(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	writeLogin := func(token string) {
+		t.Helper()
+		if err := os.MkdirAll(CodexHome(), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(CodexHome(), "auth.json"), []byte(`{"access_token":"`+token+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeLogin("account-a")
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	partialAt := acctNow.Add(23*time.Hour + 30*time.Minute)
+	sameLogin, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, sameLogin, partialAt); err != nil {
+		t.Fatal(err)
+	}
+	partial := loadAccount(cache)
+	if partial.Usage == nil || !partial.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("same-login partial refresh dropped the wallet or rebound its clock: %+v", partial)
+	}
+	writeLogin("account-b")
+	accountB, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, accountB, acctNow.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s := loadAccount(cache)
+	if s == nil || s.Status != "ok" || len(s.Windows) == 0 || s.Usage != nil || s.UsageRead {
+		t.Fatalf("account B inherited account A's wallet: %+v", s)
+	}
+	var report Report
+	applyAccount(&report, cache, acctNow.Add(24*time.Hour))
+	for _, a := range report.Accounts {
+		if a.Credits != nil {
+			t.Fatalf("account B report inherited account A's wallet: %+v", report.Accounts)
+		}
 	}
 }
 

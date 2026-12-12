@@ -804,7 +804,10 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if usageSource != nil && !usageSource.UsageRead && usageSource.Good != nil {
 				usageSource = usageSource.Good
 			}
-			if usageSource != nil && usageSource.UsageRead && usageSource.Route == s.Route && usageSource.Usage != nil {
+			sameLogin := usageSource != nil && usageSource.LoginGeneration != "" && usageSource.LoginGeneration == s.LoginGeneration
+			missingRuntime := s.ErrorCode == "runtime_missing" || s.ErrorCode == "not_found"
+			compatibleRoute := usageSource != nil && usageSource.Route == s.Route || missingRuntime
+			if sameLogin && compatibleRoute && usageSource.UsageRead && usageSource.Usage != nil {
 				observedAt := usageSource.Usage.ObservedAt
 				if observedAt.IsZero() {
 					observedAt = usageSource.ObservedAt
@@ -1554,6 +1557,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	if s == nil || s.Status != "ok" || s.ObservedAt.After(now.Add(5*time.Minute)) {
 		return
 	}
+	revisionWindows := slices.Clone(s.Windows)
 	current := *s
 	current.Windows = decideDisplay(displayReading{windows: s.Windows, lastGoodAt: s.ObservedAt},
 		displayAttempt{}, now, displayBoundary{}).windows
@@ -1644,7 +1648,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		}
 	}
 	if a == nil {
-		r.Accounts = append(r.Accounts, Account{Source: "codex", Plan: s.Plan, ObservedAt: s.ObservedAt, Windows: []Window{}})
+		r.Accounts = append(r.Accounts, Account{Source: "codex", Plan: s.Plan, ObservedAt: s.ObservedAt, Windows: []Window{}, RevisionWindows: slices.Clone(revisionWindows)})
 		a = &r.Accounts[len(r.Accounts)-1]
 		if !hadLocal {
 			for i := range r.Sources {
@@ -1665,6 +1669,26 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	}
 	if a.Harness == nil && harness != nil {
 		a.Harness, a.Pool = harness, pool
+	}
+	if a.RevisionWindows == nil {
+		a.RevisionWindows = slices.Clone(a.Windows)
+	}
+	for _, w := range revisionWindows {
+		found := false
+		for i := range a.RevisionWindows {
+			x := &a.RevisionWindows[i]
+			if x.Kind == w.Kind && x.WindowMinutes == w.WindowMinutes && x.Limit == w.Limit {
+				found = true
+				if w.ObservedAt.After(x.ObservedAt) {
+					*x = withHistory(w, *x)
+				} else {
+					*x = withHistory(*x, w)
+				}
+			}
+		}
+		if !found {
+			a.RevisionWindows = append(a.RevisionWindows, w)
+		}
 	}
 	for _, w := range s.Windows {
 		if olderPlan {

@@ -236,6 +236,61 @@ func TestMiniMaxResetChangesProjectionButNotRevision(t *testing.T) {
 	if before.DataRevision != after.DataRevision {
 		t.Fatalf("clock-only reset changed DataRevision: %s -> %s (reports %v / %v)", before.DataRevision, after.DataRevision, beforeReport.Accounts, afterReport.Accounts)
 	}
+	var nativeValue map[string]any
+	if err := json.Unmarshal(native, &nativeValue); err != nil {
+		t.Fatal(err)
+	}
+	providers := nativeValue["providers"].([]any)
+	providers[0].(map[string]any)["windows"] = []any{map[string]any{"kind": "five_hour", "usedPercent": 30.0, "windowMinutes": 300, "resetsAt": reset, "observedAt": at}}
+	singleWindow, _ := json.Marshal(nativeValue)
+	if err := os.WriteFile(filepath.Join(cache, "observed", "native.json"), singleWindow, 0600); err != nil {
+		t.Fatal(err)
+	}
+	beforeLastReset, _ := build(at.Add(30 * time.Second))
+	afterLastReset, finalReport := build(reset)
+	if afterLastReset.DataRevision != beforeLastReset.DataRevision {
+		t.Fatalf("last-window reset changed DataRevision: %s -> %s; report %+v", beforeLastReset.DataRevision, afterLastReset.DataRevision, finalReport)
+	}
+	for _, a := range finalReport.Accounts {
+		if a.Source == "native:minimax" && len(a.Windows) != 0 {
+			t.Fatalf("expired last window stayed visible: %+v", a.Windows)
+		}
+	}
+}
+
+func TestCodexPartialResetKeepsRevisionStable(t *testing.T) {
+	testenv.IsolateHome(t)
+	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fiveHourReset, weeklyReset := at.Add(time.Minute), at.Add(7*24*time.Hour)
+	account, _ := json.Marshal(map[string]any{"schemaVersion": 1, "status": "ok", "plan": "pro", "observedAt": at, "windows": []any{
+		map[string]any{"kind": "five_hour", "usedPercent": 30.0, "windowMinutes": 300, "resetsAt": fiveHourReset, "observedAt": at},
+		map[string]any{"kind": "weekly", "usedPercent": 20.0, "windowMinutes": 10080, "resetsAt": weeklyReset, "observedAt": at},
+	}})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "codex-account.json"), account, 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: cache, CodexHome: os.Getenv("CODEX_HOME")}
+	build := func(now time.Time) (Snapshot, quota.Report) {
+		r := quota.Read(paths, now)
+		return Build(Input{Report: r, Now: now}), r
+	}
+	before, _ := build(at.Add(30 * time.Second))
+	if before.ValidUntil == nil || !before.ValidUntil.Equal(fiveHourReset) {
+		t.Fatalf("Codex reset boundary missing: %v", before.ValidUntil)
+	}
+	after, report := build(fiveHourReset)
+	if before.DataRevision != after.DataRevision {
+		t.Fatalf("Codex clock-only partial reset changed DataRevision: %s -> %s; report %+v", before.DataRevision, after.DataRevision, report.Accounts)
+	}
+	for _, a := range report.Accounts {
+		if a.Source == "codex" && len(a.Windows) != 1 || a.Source == "codex" && a.Windows[0].Kind != "weekly" {
+			t.Fatalf("Codex expired five-hour window stayed visible: %+v", a.Windows)
+		}
+	}
 }
 
 func TestActivity(t *testing.T) {

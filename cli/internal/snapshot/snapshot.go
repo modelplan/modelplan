@@ -420,7 +420,18 @@ func revision(in Input) string {
 		v.QwenUsage = &q
 	}
 	v.EffortSuggestion = in.EffortSuggestionRevision
-	v.Sources, v.Ledger, v.Recording = in.Report.Sources, in.Ledger, in.Recording
+	v.Sources = in.Report.Sources
+	if len(in.Report.RevisionSources) > 0 {
+		v.Sources = append([]quota.SourceStatus(nil), in.Report.Sources...)
+		for _, revisionSource := range in.Report.RevisionSources {
+			for i := range v.Sources {
+				if v.Sources[i].Source == revisionSource.Source {
+					v.Sources[i].Status, v.Sources[i].Reason, v.Sources[i].ErrorCode = revisionSource.Status, revisionSource.Reason, revisionSource.ErrorCode
+				}
+			}
+		}
+	}
+	v.Ledger, v.Recording = in.Ledger, in.Recording
 	for _, c := range in.Connections {
 		if c.LocalUsage != nil {
 			u := *c.LocalUsage
