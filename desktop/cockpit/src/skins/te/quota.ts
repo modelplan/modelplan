@@ -116,13 +116,16 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
   const publication = [...data.details?.publishedModels ?? [], ...data.details?.publication?.models ?? []];
   const byID = new Map(publication.map(model => [model.id, model]));
-  const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number; position: number }>();
+  const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number;
+    rangeTokens?: number; position: number }>();
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
-  for (const session of [...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
+  const usage = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
+    data.history.usage[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] : undefined;
+  for (const session of [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
     const position = session.subscriptionRef ? positions.get(session.subscriptionRef) : undefined;
-    if (position === undefined || ('modelApprox' in session && session.modelApprox) || !byID.has(session.model)) continue;
+    if (position === undefined || !session.model || ('modelApprox' in session && session.modelApprox) || !byID.has(session.model)) continue;
     const { lastObservedAt, model, effort } = session;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
@@ -131,7 +134,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const previous = sessions.get(id);
     if (!previous || previous.at <= at) {
       const same = previous?.model === model ? previous : undefined;
-      sessions.set(id, { model, effort: effort ?? same?.effort ?? null, at, tokens: tokens ?? same?.tokens ?? 0, position });
+      // A history session carries range tokens. Prefer that count when the same session also has a live observation.
+      const rangeTokens = 'tokens' in session ? session.tokens.total : same?.rangeTokens;
+      sessions.set(id, { model, effort: effort ?? same?.effort ?? null, at, rangeTokens,
+        tokens: rangeTokens ?? tokens ?? same?.tokens ?? 0, position });
     }
   }
   const usages = new Map<string, { current: string | null; at: number; tokens: number; position: number }>();

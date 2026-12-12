@@ -184,9 +184,10 @@ export function wireInput(c: TE) {
       c.refresh();
     } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
       if (c.preview) c.act('dial');
-      else if (c.screen.dataset.consent !== 'true') {
+      else {
         const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
         if (!primary?.dataset.act) return;
+        if (c.screen.dataset.consent === 'true' && primary.dataset.act !== 'subscriptions') return;
         c.act(primary.dataset.act);
       }
     } else if (key === 'arrowleft' || key === 'arrowright') {

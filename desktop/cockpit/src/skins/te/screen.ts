@@ -5,7 +5,7 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav } from './controls.js';
 import { paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
@@ -52,7 +52,7 @@ export function refresh(c: TE) {
   const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
-  const rowsHTML = pageView?.top ?? quotaView.top;
+  const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const lowerHTML = c.alerts ? remindersHTML(c, reminderView, now) :
     c.more ? moreModelsHTML(c) :

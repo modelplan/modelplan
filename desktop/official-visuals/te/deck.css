@@ -224,11 +224,14 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck [data-unread="0"] .te-reminder-lamp, .te-deck [data-role=te-alert][aria-pressed=true] .te-reminder-lamp { display:none }
 .te-deck .te-screen[data-consent=true] .te-top[data-single=true] { height:96px }
 .te-deck .te-screen[data-consent=true] .te-top[data-single=true] + .te-lower { height:256px; padding-top:10px }
+.te-deck .te-focused-consent { display:flex; align-items:center; min-height:48px; white-space:nowrap }
 .te-deck .te-first-row { display:grid; grid-template-columns:18px 100px 1fr; align-items:center; gap:8px; min-height:44px }
 .te-deck .te-first-row button { white-space:nowrap }
 .te-deck .te-first-row button, .te-deck .te-consent-link { justify-self:start; padding:3px 0; color:inherit; font-size:14px; font-weight:700; text-align:left }
 .te-deck .te-consent-link { grid-column:2/-1; font-size:11px }
-.te-deck .te-first-row small { display:block; color:var(--te-muted) }
+.te-deck .te-consent-link small { display:block; color:var(--te-muted); font-weight:500 }
+.te-deck .te-first-row small { display:block; color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-first-row > span { min-width:0 }
 .te-deck .te-consent { display:grid; grid-template-columns:64px 1fr; gap:10px 6px; margin:12px 0 }
 .te-deck .te-consent dt { color:var(--te-muted) }
 .te-deck .te-consent dd { margin:0; overflow-wrap:anywhere }

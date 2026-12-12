@@ -1,0 +1,1 @@
+The TE Deck identifies quota reader locations before consent and gives readers that need native approval a clear Subscriptions action. Usage and Where also show models and effort controls when their observed use comes from retained session history.
