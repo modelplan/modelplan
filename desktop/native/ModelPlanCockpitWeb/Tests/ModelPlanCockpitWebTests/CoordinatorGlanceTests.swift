@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanEngineClient
+import ModelPlanWire
+import XCTest
+
+@testable import ModelPlanCockpitWeb
+
+/// A Glance page that acknowledges like the real page: ready on load, rendered on display, cleared on clear.
+@MainActor final class GlancePageProbe: CockpitGlancePage {
+  let state: CockpitBridgeState
+  let view = NSView()
+  var onReady: (() -> Void)?, onRendered: (() -> Void)?, onIntent: ((CockpitIntent) -> Void)?, onClosed: (() -> Void)?
+  var queryTicket: CockpitQueryTicket? { state.queryTicket }
+  var takesEscape: Bool { shown }
+  var shown = false, offersDeck = false, displays = 0, privateVisible = false, loads = 0, discarded = false
+  var presents: [Bool] = []
+  var scopes: [String] = []
+  var renderOnDisplay = true
+  private var sequence = 0
+  init(_ context: CockpitEngineContext) {
+    state = CockpitBridgeState(context: context)
+    state.admitsGlanceActions = true
+  }
+  func ack(_ raw: String, _ type: String) {
+    var value = try! JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any]
+    for key in ["shell", "appearance", "redBelow", "yellowBelow", "showUsedPercent", "showAllModels", "data", "offersDeck",
+                "visible", "occluded", "key"] { value[key] = nil }
+    if type == "ready" { value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"] }
+    value["type"] = type
+    sequence += 1
+    value["sequence"] = String(sequence)
+    _ = try? state.accept(String(decoding: try! JSONSerialization.data(withJSONObject: value), as: UTF8.self),
+                          source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
+  }
+  /// The page asks for an action, as bridge.ts posts it (the page must be shown and key).
+  func act(_ action: String, key: String? = nil) throws -> CockpitReceipt {
+    var value: [String: Any] = ["version": 2, "pageId": state.pageID.uuidString, "requestId": UUID().uuidString,
+      "sessionId": state.context.sessionID.uuidString, "storeEpoch": state.context.storeEpoch,
+      "generation": String(state.context.generation), "viewRevision": String(state.viewRevision), "type": "action", "action": action]
+    if let key { value["key"] = key }
+    sequence += 1
+    value["sequence"] = String(sequence)
+    return try state.accept(String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self),
+                            source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
+  }
+  func load() {
+    loads += 1
+    guard loads == 1 else { return }
+    ack(try! state.load(.init(theme: .night, locale: .en, profile: .full, skin: .teSilver),
+                        shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall)), "ready")
+    onReady?()
+  }
+  func present(_ shown: Bool, offersDeck: Bool) {
+    presents.append(shown)
+    let was = self.shown
+    self.shown = shown; self.offersDeck = offersDeck
+    if state.ready, !state.blocked { _ = try? state.setVisibility(.init(visible: shown, occluded: !shown, key: shown)) }
+    if !shown, was { privateVisible = false }
+  }
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+    guard shown, ticket == queryTicket, let raw = try? state.display(data, ticket: ticket) else { return }
+    displays += 1
+    privateVisible = true
+    ack(raw, "rendered")
+    if renderOnDisplay { onRendered?() }
+  }
+  func updateAppearance(_ appearance: CockpitAppearance) {}
+  func updateScope(_ key: String) { scopes.append(key) }
+  func updateRange(_ value: CockpitRange) {}
+  func setSeen(_ ids: [String]) {}
+  func setDetected(_ tools: [CockpitDetectedTool], idle: Bool) {}
+  func clearPrivateViews(adopting: CockpitEngineContext?) async {
+    privateVisible = false
+    guard let raw = try? state.clear(adopting: adopting) else { discard(); return }
+    ack(raw, "cleared")
+  }
+  func discard() {
+    privateVisible = false; discarded = true
+    state.dispose()
+    onClosed?()
+  }
+}
+
+@MainActor private final class GlanceClearProbe: EngineClientEventConsumer {
+  var clears = 0, glanceVisibleAtClear: Bool?
+  weak var glance: GlancePageProbe?
+  func consume(_ event: EngineClientEvent) {
+    if case .clearPrivateViews = event { clears += 1; glanceVisibleAtClear = glance?.privateVisible }
+  }
+}
+
+/// D695 / F01: the TE Glance page is fed by the Deck's coordinator: the last reply at the open, the Deck's replies
+/// while it shows, its own query while the Deck is closed, and every privacy clear before the consumer acknowledges.
+final class CoordinatorGlanceTests: XCTestCase {
+  private func fixture() throws -> WireCockpitData {
+    try JSONDecoder().decode(WireCockpitData.self, from: Data(contentsOf: XCTUnwrap(
+      Bundle.module.url(forResource: "cockpit", withExtension: "json", subdirectory: "Fixtures"))))
+  }
+  private func reply(_ data: WireCockpitData, _ delivery: EngineDeliveryContext) throws -> EngineClientEvent {
+    .response(requestID: .string("glance"), .cockpit(.init(envelope: try WireEnvelope(sessionId: delivery.sessionID,
+      storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation, data: data), delivery: delivery)))
+  }
+  @MainActor private func requests(_ client: HeldClient, _ n: Int, file: StaticString = #filePath, line: UInt = #line) async {
+    for _ in 0..<200 {
+      if await client.requests == n { return }
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    let seen = await client.requests
+    XCTAssertEqual(seen, n, "cockpit queries", file: file, line: line)
+  }
+  private func delivery(_ generation: UInt64 = 3) -> EngineDeliveryContext {
+    EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
+                          floor: .init(storeEpoch: "synthetic", generation: generation), revision: 2)
+  }
+
+  @MainActor func testD695F01AShownGlanceIsFedByItsOwnQueryWhileTheDeckIsClosedAndEmptiesWhenHidden() async throws {
+    var glances: [GlancePageProbe] = []
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glances.append(page); return page }
+    var changed = 0
+    coordinator.onGlancePageChanged = { _ in changed += 1 }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+    XCTAssertTrue(glances.isEmpty, "no page before the engine's first context")
+    let delivery = delivery()
+    await coordinator.consume(.context(delivery))
+    let glance = try XCTUnwrap(glances.first)
+    XCTAssertEqual(glance.loads, 1, "the Glance page is loaded ahead of the first open")
+    XCTAssertEqual(changed, 1)
+    XCTAssertFalse(coordinator.presented, "the Deck stays closed")
+
+    var drawn = 0
+    coordinator.showGlance(offersDeck: false) { drawn += 1 }
+    XCTAssertEqual(glance.presents, [true])
+    XCTAssertEqual(drawn, 1, "nothing to draw yet: the open does not wait")
+    await requests(client, 1)
+    await coordinator.consume(try reply(try fixture(), delivery))
+    XCTAssertEqual(glance.displays, 1, "the Glance query's reply is drawn on Glance")
+    XCTAssertTrue(glance.privateVisible)
+    await client.complete()
+    for _ in 0..<50 { await Task.yield() }
+
+    coordinator.hideGlance()
+    XCTAssertEqual(glance.presents, [true, false])
+    XCTAssertFalse(glance.privateVisible, "a hidden Glance keeps nothing")
+    // The next open shows the last reply and grows only once it is drawn.
+    glance.renderOnDisplay = false
+    coordinator.showGlance(offersDeck: true) { drawn += 1 }
+    XCTAssertEqual(glance.displays, 2, "the last reply for this delivery, at once")
+    XCTAssertEqual(drawn, 1, "the open waits for the page's rendered receipt")
+    glance.onRendered?()
+    XCTAssertEqual(drawn, 2)
+    XCTAssertTrue(glance.offersDeck)
+    await requests(client, 2)
+    await client.complete()
+    coordinator.glanceEnabled = false
+    XCTAssertTrue(glance.discarded, "a skin without Glance has no Glance page")
+    XCTAssertNil(coordinator.glancePage)
+    await coordinator.shutdown(); await client.stop()
+  }
+
+  @MainActor func testD695F01TheDecksRepliesReachAShownGlanceAndNeverAHiddenOne() async throws {
+    var deck: PageProbe?, glance: GlancePageProbe?
+    let coordinator = EngineCockpitCoordinator { let page = PageProbe($0); deck = page; return page }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+    let delivery = delivery()
+    await coordinator.consume(.context(delivery))
+    coordinator.open()
+    await requests(client, 1)
+    let event = try reply(try fixture(), delivery)
+    await coordinator.consume(event)
+    XCTAssertEqual(try XCTUnwrap(deck).displays, 1)
+    XCTAssertEqual(try XCTUnwrap(glance).displays, 0, "a hidden Glance draws nothing")
+    coordinator.showGlance(offersDeck: true) {}
+    XCTAssertEqual(glance?.displays, 1, "the open draws the last reply")
+    await client.complete()
+    coordinator.refresh()
+    await requests(client, 2)
+    await coordinator.consume(event)
+    XCTAssertEqual(deck?.displays, 2)
+    XCTAssertEqual(glance?.displays, 2, "the Deck's query feeds the shown Glance too")
+    await client.complete()
+    await coordinator.shutdown(); await client.stop()
+  }
+
+  @MainActor func testD695F01APrivacyClearEmptiesGlanceBeforeTheConsumerAcknowledgesAndAStaleReplyStaysOut() async throws {
+    let downstream = GlanceClearProbe()
+    var glance: GlancePageProbe?
+    let coordinator = EngineCockpitCoordinator(downstream: downstream) { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; downstream.glance = page; return page }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+    let delivery = delivery()
+    await coordinator.consume(.context(delivery))
+    coordinator.showGlance(offersDeck: false) {}
+    await requests(client, 1)
+    let event = try reply(try fixture(), delivery)
+    await coordinator.consume(event)
+    XCTAssertEqual(glance?.privateVisible, true)
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .generationAdvanced, previous: delivery, nextFloor: nil)))
+    XCTAssertEqual(downstream.clears, 1)
+    XCTAssertEqual(downstream.glanceVisibleAtClear, false, "Glance was emptied before the clear was acknowledged")
+    XCTAssertNil(glance?.queryTicket, "an unknown floor keeps the page blocked")
+    await coordinator.consume(event)
+    XCTAssertEqual(glance?.displays, 1, "the old reply cannot reach Glance after the clear")
+    await client.complete()
+    await coordinator.shutdown(); await client.stop()
+  }
+
+  /// The page's own entry actions reach the app; a scope press is the shared scope; plugin actions are refused.
+  @MainActor func testD695F01GlanceActionsGoToTheAppAndAScopePressIsTheSharedScope() async throws {
+    var glance: GlancePageProbe?
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
+    var asked: [CockpitIntent] = []
+    coordinator.onGlanceIntent = { asked.append($0) }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+    let delivery = delivery()
+    await coordinator.consume(.context(delivery))
+    coordinator.showGlance(offersDeck: false) {}
+    await requests(client, 1)
+    let data = try fixture()
+    await coordinator.consume(try reply(data, delivery))
+    let page = try XCTUnwrap(glance)
+    for action in ["glanceToDeck", "glanceEscape", "glanceDismiss", "retryReadings"] {
+      guard case .action(let intent) = try page.act(action) else { return XCTFail(action) }
+      page.onIntent?(intent)
+    }
+    XCTAssertEqual(asked, [.glanceToDeck, .glanceEscape, .glanceDismiss, .retryReadings])
+    let member = try XCTUnwrap(CockpitMemberScopes.keys(data).first { $0 != "all" })
+    guard case .action(let select) = try page.act("scopeSelect", key: member) else { return XCTFail("scopeSelect") }
+    page.onIntent?(select)
+    XCTAssertEqual(coordinator.selectedScope, member)
+    XCTAssertEqual(page.scopes.last, member, "the scope is echoed to Glance")
+    XCTAssertEqual(asked.count, 4, "the scope stays in the coordinator")
+    await client.complete()
+    await coordinator.shutdown(); await client.stop()
+  }
+
+  /// Only the Glance form's host takes the three Glance actions or sends `glance`; a Deck page that sent one is refused.
+  @MainActor func testD695F01OnlyTheGlanceHostAdmitsGlanceActions() throws {
+    let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
+    let glance = GlancePageProbe(context)
+    glance.load(); glance.present(true, offersDeck: false)
+    XCTAssertNoThrow(try glance.state.glance(offersDeck: true))
+    XCTAssertEqual(try glance.act("glanceDismiss"), .action(.glanceDismiss))
+    let deck = GlancePageProbe(context)
+    deck.state.admitsGlanceActions = false
+    deck.load(); deck.present(true, offersDeck: false)
+    XCTAssertThrowsError(try deck.state.glance(offersDeck: true))
+    XCTAssertThrowsError(try deck.act("glanceToDeck"))
+  }
+}

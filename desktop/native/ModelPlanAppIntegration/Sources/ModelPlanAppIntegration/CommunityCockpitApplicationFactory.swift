@@ -33,6 +33,8 @@ import ModelPlanResources
     static var verificationClosePresenter: ((CockpitPluginClosePrompt) -> Bool)?
     #if MODELPLAN_TEST_ONLY_SPI
     public static var verificationPage: ((CockpitWindowController) -> Void)?
+    /// F01: each Glance page the factory makes, for the entry journeys that read its web view.
+    static var verificationGlancePage: ((TEGlancePage) -> Void)?
     static var verificationPageFactory: EngineCockpitCoordinator.PageFactory?
     static var verificationConsoleNotice: (@MainActor (CockpitUnavailableNotice) -> Void)?
     static var verificationNoticeGrace: Duration?
@@ -123,6 +125,12 @@ import ModelPlanResources
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
+            // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
+            coordinator.makeGlancePage = { [weak owner] context in
+                guard let owner else { throw CockpitBridgeError.unavailable }
+                return try owner.makeGlancePage(context: context)
+            }
+            application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
                 openedForGlance?()
@@ -441,6 +449,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
             self?.coordinator?.prewarmEnabled = true
+            self?.coordinator?.prewarmGlance()
         }
     }
     func adoptAppearance(_ snapshot: SettingsSnapshot, applied: SettingsApplication?) {
@@ -470,6 +479,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
     }
+    /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
+    func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
+        guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
+        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance)
+        #if MODELPLAN_TEST_ONLY_SPI
+        CommunityCockpitApplicationFactory.verificationGlancePage?(page)
+        #endif
+        return page
+    }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
@@ -491,6 +509,58 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         CommunityCockpitApplicationFactory.verificationPage?(page)
         #endif
         return page
+    }
+}
+
+/// D695 / F01: the native Glance panel's content: the cockpit page's Glance form (`TEGlancePage`), fed by the Deck's
+/// coordinator. Its entry actions go to the entry state machine; its Alerts keys reach the same app actions as the Deck's.
+@MainActor final class TEGlancePageContent: TEGlanceContent {
+    private weak var owner: CockpitConsoleOwner?
+    private weak var coordinator: EngineCockpitCoordinator?
+    var route: ((TEEntry) -> Void)?
+    var onViewChanged: (() -> Void)?
+    init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
+        self.owner = owner
+        self.coordinator = coordinator
+        coordinator.onGlancePageChanged = { [weak self] _ in self?.onViewChanged?() }
+        coordinator.onGlanceIntent = { [weak self] intent in self?.handle(intent) }
+    }
+    var enabled: Bool {
+        get { coordinator?.glanceEnabled ?? false }
+        set { coordinator?.glanceEnabled = newValue }
+    }
+    var view: NSView? { coordinator?.glancePage?.view }
+    var takesEscape: Bool { coordinator?.glancePage?.takesEscape == true }
+    /// Counts shows and hides, so a show that waited for the bundle check never presents a Glance closed meanwhile.
+    private var shows = 0
+    func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) {
+        guard let coordinator else { ready(); return }
+        shows += 1
+        // WP-17: a Glance opened during the launch check of the bundle waits for it, off the main thread.
+        if coordinator.glancePage == nil, let owner, owner.verifiedBundle == nil {
+            let show = shows
+            Task { @MainActor [weak self, weak owner] in
+                await owner?.awaitPreparedBundle()
+                guard let self, self.shows == show else { return }
+                self.coordinator?.showGlance(offersDeck: offersDeck, drawn: ready)
+            }
+            return
+        }
+        coordinator.showGlance(offersDeck: offersDeck, drawn: ready)
+    }
+    func didHide() { shows += 1; coordinator?.hideGlance() }
+    func handle(_ intent: CockpitIntent) {
+        switch intent {
+        case .glanceToDeck: route?(.glanceToDeck)
+        case .glanceEscape: route?(.glanceEscape)
+        case .glanceDismiss: route?(.glanceDismiss)
+        case .retryReadings: owner?.retryReadings?()
+        case .openSettingsSubscriptions: owner?.settingsSubscriptions?()
+        case .openSettingsRow(let key): owner?.settingsRow?(key)
+        case .chooseSetup, .openSettings: owner?.settings?()
+        // Glance draws none of the Deck's other controls; anything else is ignored.
+        default: break
+        }
     }
 }
 
@@ -789,7 +859,8 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+             .glanceToDeck,.glanceEscape,.glanceDismiss:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()

@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import WebKit
+import XCTest
+import ModelPlanCockpitWeb
+import ModelPlanEngineClient
+import ModelPlanWire
+@testable import ModelPlanAppIntegration
+
+/// F01 (daily audit 2026-12-12, P0): the native Glance opened from the menu-bar mark shows the cockpit page's Glance
+/// form in its content host, fed by the engine data, with its controls live. GUI leg (status bar, panels, WebKit).
+@MainActor final class TEGlanceMountTests: XCTestCase {
+    /// The Deck as the entry sees it.
+    @MainActor private final class DeckConsole: EngineRowsConsoleSurface {
+        var shows = 0
+        private(set) var isShowing = false
+        var onShowingChanged: (() -> Void)?
+        func show() { shows += 1; isShowing = true }
+        func render() {}
+        func hide() { isShowing = false }
+        func requestClose() { isShowing = false }
+    }
+    /// The page in the content host, answered by the test.
+    @MainActor private final class PageContent: TEGlanceContent {
+        let page: WKWebView
+        var view: NSView? { page }
+        var onViewChanged: (() -> Void)?
+        var takesEscape: Bool { true }
+        var route: ((TEEntry) -> Void)?
+        var enabled = false
+        var shows = 0, hides = 0
+        var ready: (@MainActor () -> Void)?
+        init() { page = WKWebView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size)) }
+        func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) { shows += 1; self.ready = ready }
+        func didHide() { hides += 1 }
+    }
+
+    private func click(_ type: NSEvent.EventType, on button: NSButton) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: button.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(3)
+        while glance.phase != phase, Date() < deadline { wait(0.02) }
+        XCTAssertEqual(glance.phase, phase, file: file, line: line)
+    }
+
+    /// ghglm-1704-6 and F01 through the real menu-bar entry: the status button's click (`handleStatusClick`) goes through
+    /// the production performers to the real Glance panel, which mounts the page in its content host and grows only
+    /// after the page drew; click, click, click-away and the page's own 展开 key all go through the state machine.
+    func testD695F01StatusClickOpensGlanceWithThePageInItsContentHost() async throws {
+        guard NSScreen.main != nil else { throw XCTSkip("needs a display for the status item and the Glance panel") }
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-mount-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await store.update { $0.skin = .teSilver }
+        let console = DeckConsole()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
+            createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            makeConsole: { _ in console }, activateSettings: {})
+        await app.prepare()
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .teSilver)
+        app.installStatusItem(); app.renderMenu()
+        let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")
+        XCTAssertNotNil(glance.content, "the factory installs the page content")
+        let content = PageContent()
+        app.teGlanceContent = content
+        XCTAssertTrue(content.enabled)
+        XCTAssertTrue(glance.content === content)
+        let button = try XCTUnwrap(app.statusButtonForTesting)
+
+        // Click: the panel is up at opacity 0 with the page mounted; it grows once the page has drawn.
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        let panel = try XCTUnwrap(glance.panel)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.frame.size, CGSize(width: 352, height: 396))
+        XCTAssertTrue(glance.contentHost.subviews.contains(content.page), "the panel's content host holds the page's web view")
+        XCTAssertEqual(content.shows, 1)
+        XCTAssertEqual(glance.currentProgress(), 0, accuracy: 0.001, "no empty plate before the page drew")
+        content.ready?()
+        waitFor(.open, glance)
+        // Click again: it closes through the state machine, and the page forgets what it showed.
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        waitFor(.hidden, glance)
+        XCTAssertEqual(content.hides, 1)
+        // Click, then a press elsewhere: the production click-away route closes it.
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        content.ready?()
+        waitFor(.open, glance)
+        glance.press(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        waitFor(.hidden, glance)
+        XCTAssertEqual(content.hides, 2)
+        // The page's 展开 key (its glanceToDeck action) becomes the Deck through the state machine.
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        content.ready?()
+        waitFor(.open, glance)
+        content.route?(.glanceToDeck)
+        XCTAssertEqual(glance.phase, .hidden, "Glance hands off to the Deck")
+        XCTAssertEqual(console.shows, 1, "the Deck opens")
+        XCTAssertEqual(content.hides, 3)
+    }
+
+    /// Six subscriptions, read now: one Glance bank of four and a second page.
+    private func sixSubscriptions() throws -> WireCockpitData {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "te-glance-cockpit", withExtension: "json"))
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        let seedRow = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        let seedSubscription = try XCTUnwrap((root["subscriptions"] as? [[String: Any]])?.first)
+        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime]
+        let now = format.string(from: Date()), later = format.string(from: Date().addingTimeInterval(3 * 3600))
+        func fresh(_ account: [String: Any], ref: String) -> [String: Any] {
+            var account = account
+            account["subscriptionRef"] = ref; account["accountLocator"] = ref
+            account["valueState"] = "current"; account["observedAt"] = now; account["freshUntil"] = later
+            var window = (account["windows"] as? [[String: Any]])?.first ?? [:]
+            window["id"] = "five"; window["role"] = "session"; window["durationSeconds"] = 18_000
+            window["label"] = ["en": "5 hours", "zh": "5时"]; window["current"] = true; window["remainingPercent"] = 61
+            window["observedAt"] = now; window["validUntil"] = later; window["resetsAt"] = later
+            account["windows"] = [window]
+            return account
+        }
+        var rows: [[String: Any]] = [], subscriptions: [[String: Any]] = []
+        for (index, (id, name)) in [("codex", "Codex"), ("claude", "Claude Code"), ("cursor", "Cursor"), ("gemini", "Gemini CLI"),
+                                    ("kimi", "Kimi"), ("antigravity", "Antigravity")].enumerated() {
+            let ref = String(format: "%016x", 0xa0 + index)
+            var row = seedRow
+            row["id"] = id; row["vendorKey"] = id; row["order"] = index + 1; row["name"] = ["en": name, "zh": name]
+            row["state"] = "fresh"; row["expiresAt"] = later
+            let account = fresh(((seedRow["accounts"] as? [[String: Any]])?.first) ?? [:], ref: ref)
+            row["accounts"] = [account]
+            rows.append(row)
+            var subscription = seedSubscription
+            subscription["subscriptionRef"] = ref
+            subscription["accounts"] = [["tool": id, "account": account]]
+            subscriptions.append(subscription)
+        }
+        projection["rows"] = rows
+        root["projection"] = projection
+        root["subscriptions"] = subscriptions
+        return try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
+    /// F01, the WebKit check through the entry path: the official page (Glance form) in the real panel, the real
+    /// coordinator fed one engine reply, opened by the mark's click through the entry state machine. A quota row and the
+    /// bank pager (1/2 ›) render; closing empties the page (nothing private stays in a hidden Glance).
+    func testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply() async throws {
+        guard NSScreen.main != nil else { throw XCTSkip("needs a display for the Glance panel") }
+        guard !CommunityCockpitApplicationFactory.manifestPins.isEmpty else { throw XCTSkip("Build both cockpit editions and generate their pins") }
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("Build the canonical official cockpit first (U11 native does)")
+        }
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-webkit-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let bundle = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: helper,
+                                                                        ownerTest: true, official: official)
+        let executable = bundle.appendingPathComponent("Contents/Helpers/modelplan")
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en"])
+        let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
+        owner.adoptAppearance(await store.snapshot(), applied: nil)
+        owner.prepare()
+        await owner.awaitPreparedBundle()
+        XCTAssertNotNil(owner.verifiedBundle, "the owner-test package is admitted")
+        let coordinator = EngineCockpitCoordinator { [weak owner] context in
+            guard let owner else { throw CockpitBridgeError.unavailable }
+            return try owner.makePage(context: context, executable: executable)
+        }
+        owner.coordinator = coordinator
+        coordinator.makeGlancePage = { [weak owner] context in
+            guard let owner else { throw CockpitBridgeError.unavailable }
+            return try owner.makeGlancePage(context: context)
+        }
+        let client = GlanceEngine()
+        coordinator.bind(client: client)
+        let content = TEGlancePageContent(owner: owner, coordinator: coordinator)
+
+        var environment = TEGlanceWindow.Environment()
+        environment.finish = { .silver }
+        environment.visibleFrame = { _ in NSScreen.main?.visibleFrame }
+        var routed: [TEEntry] = []
+        let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
+        environment.route = { routed.append($0); _ = entry.handle($0) }
+        let glance = TEGlanceWindow(environment: environment)
+        entry.performers.showGlance = { origin, offers, display in glance.show(origin: origin, offersDeck: offers, display: display) }
+        entry.performers.closeGlance = { glance.close() }
+        content.route = { glance.environment.route($0) }
+        glance.content = content
+        content.enabled = true
+        defer { coordinator.glanceEnabled = false; glance.handOffToDeck() }
+
+        let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
+                                             floor: .init(storeEpoch: "te-glance", generation: 1), revision: 1)
+        await coordinator.consume(.context(delivery))
+        let page = try XCTUnwrap(coordinator.glancePage as? TEGlancePage, "the Glance page is made for the first context")
+        let web = try XCTUnwrap(page.view as? WKWebView)
+        XCTAssertTrue(glance.contentHost.subviews.contains(web), "the page's web view is in the panel's content host")
+
+        entry.handle(.markClick)
+        let panel = try XCTUnwrap(glance.panel)
+        XCTAssertTrue(panel.isVisible)
+        var asked = false
+        for _ in 0..<600 where !asked { asked = await client.requests > 0; try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(asked, "the shown Glance asks the engine (the Deck is closed)")
+        let data = try sixSubscriptions()
+        await coordinator.consume(.response(requestID: .string("te-glance"), .cockpit(.init(envelope: try WireEnvelope(
+            sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation,
+            data: data), delivery: delivery))))
+        let drawn = """
+            const root = document.querySelector('[data-role=te-deck][data-form=glance]');
+            const rows = root ? root.querySelectorAll('.te-glance-row').length : 0;
+            const pager = root?.querySelector('[data-role=page-index]')?.textContent?.replace(/\\s+/g, ' ').trim() ?? '';
+            return rows + '|' + pager;
+            """
+        var seen = ""
+        let deadline = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < deadline {
+            seen = (try? await web.callAsyncJavaScript(drawn, arguments: [:], in: nil, contentWorld: .page)) as? String ?? ""
+            if seen.hasPrefix("4|"), seen.contains("1/2") { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(seen.hasPrefix("4|"), "one bank of four quota rows on the Glance screen (saw \(seen))")
+        XCTAssertTrue(seen.contains("1/2"), "the bank pager reads 1/2 › (saw \(seen))")
+        waitFor(.open, glance)
+        XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)
+
+        entry.handle(.markClick)
+        waitFor(.hidden, glance)
+        var emptied = false
+        for _ in 0..<200 where !emptied {
+            let rows = (try? await web.callAsyncJavaScript("return document.querySelectorAll('.te-glance-row .te-reading-name').length",
+                                                           arguments: [:], in: nil, contentWorld: .page)) as? Int
+            emptied = rows == 0
+            if !emptied { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertTrue(emptied, "a closed Glance keeps no readings")
+        XCTAssertEqual(routed, [], "nothing but the mark opened and closed it")
+        await client.complete()
+    }
+}
+
+/// The engine as the coordinator sees it: each cockpit query waits until the test answers it.
+private actor GlanceEngine: EngineClient {
+    nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
+    var requests = 0
+    private var waiters: [CheckedContinuation<EngineRequestCompletion, Error>] = []
+    func start() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
+    func retry() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
+    func complete() {
+        for waiter in waiters { waiter.resume(returning: .init(requestID: .string("te-glance"))) }
+        waiters.removeAll()
+    }
+    func stop() {
+        for waiter in waiters { waiter.resume(throwing: EngineClientError.interrupted(.cancelled)) }
+        waiters.removeAll()
+    }
+    func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion {
+        requests += 1
+        return try await withCheckedThrowingContinuation { waiters.append($0) }
+    }
+    func subscribeRows(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func consent(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) throws -> EngineRequestCompletion {
+        throw EngineClientError.unsupportedCapability
+    }
+    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) throws -> EngineRequestCompletion {
+        throw EngineClientError.unsupportedCapability
+    }
+    func history(_ query: WireHistoryQueryParams, timeout: Duration?) throws -> EngineRequestCompletion {
+        throw EngineClientError.unsupportedCapability
+    }
+    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) throws -> EngineRequestCompletion {
+        throw EngineClientError.unsupportedCapability
+    }
+    func publication(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func diagnostics(timeout: Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+}

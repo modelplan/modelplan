@@ -1,0 +1,1 @@
+The TE Glance opened from the menu-bar mark now shows its quota screen, Alerts, the Expand / To Deck key, the subscription pager and keys 1–4, drawn by the cockpit page from the same engine data as the Deck. It grows only once the readings are drawn, and a closed Glance keeps no readings.

@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import WebKit
+import ModelPlanWire
+
+/// D695 / spec 1.3 (F01): what the coordinator needs from the TE Glance page. The native Glance panel (#1704) installs
+/// `view` in its content host; the coordinator feeds it the same engine replies as the Deck.
+@MainActor public protocol CockpitGlancePage: AnyObject {
+  /// The page's web view, for the Glance panel's content host.
+  var view: NSView { get }
+  /// The page is loaded and may be sent a display (nil while loading, blocked by a clear, or gone).
+  var queryTicket: CockpitQueryTicket? { get }
+  var onReady: (() -> Void)? { get set }
+  /// The page admitted the rendered receipt of a display it was sent (the data is on screen).
+  var onRendered: (() -> Void)? { get set }
+  var onIntent: ((CockpitIntent) -> Void)? { get set }
+  var onClosed: (() -> Void)? { get set }
+  /// The page takes Esc first: it closes its own layers and only then asks for `glanceEscape`.
+  var takesEscape: Bool { get }
+  /// Build and load the page without showing it (the next Glance open then waits for one display only).
+  func load()
+  /// Glance shows (visible, key) or went away. On going away the page forgets what it showed (privacy): nothing is
+  /// kept in a hidden Glance; the next open is fed again.
+  func present(_ shown: Bool, offersDeck: Bool)
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
+  func updateAppearance(_ appearance: CockpitAppearance)
+  func updateScope(_ key: String)
+  func updateRange(_ value: CockpitRange)
+  func setSeen(_ ids: [String])
+  func setDetected(_ tools: [CockpitDetectedTool], idle: Bool)
+  func clearPrivateViews(adopting: CockpitEngineContext?) async
+  func discard()
+}
+
+@MainActor private final class TEGlanceMessageProxy: NSObject, WKScriptMessageHandler {
+  weak var owner: TEGlancePage?
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    owner?.receive(message)
+  }
+}
+
+/// D695 / spec 1.3: the Glance form of the TE page (`?skin=te&form=glance`, #1716) in the native Glance panel. The same
+/// verified bundle, bridge contract (v2) and engine replies as the Deck page (`CockpitWindowController`), without the
+/// Deck's window, shell motion, plugins or freshness ticks: Glance is brief, and it is fed again at every open.
+@MainActor public final class TEGlancePage: NSObject, CockpitGlancePage, WKNavigationDelegate, WKUIDelegate {
+  public static let size = CGSize(width: 352, height: 396)
+  public let bridge: CockpitBridgeState
+  private let bundle: VerifiedCockpitBundle
+  private var appearance: CockpitAppearance
+  private var scope = "all", range: CockpitRange = .initial
+  private var offersDeck = false
+  public private(set) var shown = false
+  private var seen: [String]?
+  private var detected: (tools: [CockpitDetectedTool], idle: Bool)?
+  private let web: CockpitWebView
+  private let proxy: TEGlanceMessageProxy
+  private var loadStarted = false, pageLoadStarted = false, ending = false
+  private struct Outbound { let code: String, raw: String, done: (@MainActor (Bool) -> Void)? }
+  private var outbox: [Outbound] = []
+  private var sending = false
+  private var clearWaiters: [CheckedContinuation<Void, Never>] = []
+  private var clearDeadline: Task<Void, Never>?
+  public var onReady: (() -> Void)?
+  public var onRendered: (() -> Void)?
+  public var onIntent: ((CockpitIntent) -> Void)?
+  public var onClosed: (() -> Void)?
+  public var view: NSView { web }
+  public var queryTicket: CockpitQueryTicket? { ending ? nil : bridge.queryTicket }
+  public var takesEscape: Bool { shown && !ending && bridge.ready && !bridge.blocked }
+  #if MODELPLAN_TEST_ONLY_SPI
+  public var verificationWebView: WKWebView { web }
+  #endif
+
+  var pageURL: URL {
+    URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)&skin=te&form=glance")!
+  }
+
+  public init(bundle: VerifiedCockpitBundle, context: CockpitEngineContext, appearance: CockpitAppearance) {
+    self.bundle = bundle
+    self.appearance = appearance
+    let state = CockpitBridgeState(context: context)
+    state.admitsGlanceActions = true
+    bridge = state
+    let messages = TEGlanceMessageProxy()
+    proxy = messages
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.setURLSchemeHandler(BundleScheme(bundle), forURLScheme: "modelplan-cockpit")
+    config.userContentController.add(messages, name: "cockpit")
+    web = CockpitWebView(frame: CGRect(origin: .zero, size: Self.size), configuration: config)
+    super.init()
+    proxy.owner = self
+    // The native plate (spec 5) is drawn under the page; the page paints no backing of its own (CKP-SHELL-25).
+    web.setValue(false, forKey: "drawsBackground")
+    web.underPageBackgroundColor = .clear
+    web.autoresizingMask = [.width, .height]
+    web.allowsBackForwardNavigationGestures = false
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    web.setAccessibilityIdentifier("te.glance.page")
+  }
+
+  private var shell: CockpitShellState {
+    CockpitShellState(closed: false, attached: true, forcedClosed: false, tier: .tall, scope: scope, range: range)
+  }
+
+  public func load() {
+    guard !loadStarted, !ending else { return }
+    loadStarted = true
+    web.load(URLRequest(url: pageURL))
+  }
+
+  public func present(_ shown: Bool, offersDeck: Bool) {
+    guard !ending else { return }
+    let wasShown = self.shown
+    self.shown = shown
+    if shown { self.offersDeck = offersDeck; load() }
+    guard bridge.ready, !bridge.blocked else { return }
+    if shown {
+      sendVisibility()
+      if let raw = try? bridge.glance(offersDeck: offersDeck) { send(raw) }
+    } else if wasShown {
+      sendVisibility()
+      // Nothing private stays in a hidden Glance: it is emptied at once and fed again at the next open.
+      let context = bridge.context
+      Task { @MainActor [weak self] in await self?.clearPrivateViews(adopting: context) }
+    }
+  }
+
+  private func sendVisibility() {
+    let value = CockpitVisibility(visible: shown, occluded: !shown, key: shown)
+    if let raw = try? bridge.setVisibility(value) { send(raw) }
+  }
+
+  public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+    guard shown, !ending, ticket == bridge.queryTicket, let raw = try? bridge.display(data, ticket: ticket) else { return }
+    send(raw)
+  }
+
+  public func updateAppearance(_ appearance: CockpitAppearance) {
+    self.appearance = appearance
+    guard bridge.ready, !bridge.blocked, let raw = try? bridge.setAppearance(appearance) else { return }
+    send(raw)
+  }
+  public func updateScope(_ key: String) {
+    guard CockpitMemberScopes.isValidKey(key), key != scope else { return }
+    scope = key
+    guard bridge.ready, !bridge.blocked, let raw = try? bridge.setShell(shell) else { return }
+    send(raw)
+  }
+  public func updateRange(_ value: CockpitRange) {
+    guard value != range else { return }
+    range = value
+    guard bridge.ready, !bridge.blocked, let raw = try? bridge.setShell(shell) else { return }
+    send(raw)
+  }
+  public func setSeen(_ ids: [String]) {
+    seen = ids
+    guard bridge.ready, !bridge.blocked, let raw = try? bridge.seen(ids) else { return }
+    send(raw)
+  }
+  public func setDetected(_ tools: [CockpitDetectedTool], idle: Bool) {
+    detected = (tools, idle)
+    guard bridge.ready, !bridge.blocked, let raw = try? bridge.detected(tools.filter(\.isValidForPage), idle: idle) else { return }
+    send(raw)
+  }
+
+  /// Hides synchronously; returns after the page's cleared receipt, or after the page is gone (a refused clear, a page
+  /// that never loaded, or no receipt within 2 s disposes it).
+  public func clearPrivateViews(adopting context: CockpitEngineContext?) async {
+    guard !ending else { return }
+    guard bridge.ready, let raw = try? bridge.clear(adopting: context) else { discard(); return }
+    await withCheckedContinuation { continuation in
+      clearWaiters.append(continuation)
+      clearDeadline?.cancel()
+      clearDeadline = Task { @MainActor [weak self] in
+        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        self?.discard()
+      }
+      send(raw, clear: true) { [weak self] accepted in if !accepted { self?.discard() } }
+    }
+  }
+
+  public func discard() {
+    guard !ending else { return }
+    ending = true
+    shown = false
+    clearDeadline?.cancel(); clearDeadline = nil
+    outbox.removeAll()
+    if let raw = bridge.unload() {
+      web.callAsyncJavaScript("if(window.modelPlanCockpit)window.modelPlanCockpit.receive(raw)", arguments: ["raw": raw],
+                              in: nil, in: .page, completionHandler: nil)
+    }
+    web.configuration.userContentController.removeScriptMessageHandler(forName: "cockpit")
+    web.stopLoading()
+    web.navigationDelegate = nil; web.uiDelegate = nil
+    web.removeFromSuperview()
+    let waiters = clearWaiters; clearWaiters.removeAll()
+    for waiter in waiters { waiter.resume() }
+    onClosed?()
+  }
+
+  // MARK: delivery
+
+  /// One message at a time, in host sequence order (the page refuses an older sequence).
+  private func send(_ raw: String, clear: Bool = false, bootstrap: Bool = false, done: (@MainActor (Bool) -> Void)? = nil) {
+    guard !ending else { done?(false); return }
+    let call = clear ? "clear" : "receive"
+    let code = (bootstrap ? "await import('modelplan-cockpit://bundle/src/main.js');" : "")
+      + "if(!window.modelPlanCockpit)return 'missing';return window.modelPlanCockpit.\(call)(raw)===true?'accepted':'rejected'"
+    outbox.append(Outbound(code: code, raw: raw, done: done))
+    pump()
+  }
+  private func pump() {
+    guard !sending, !ending, !outbox.isEmpty else { return }
+    let next = outbox.removeFirst()
+    sending = true
+    web.callAsyncJavaScript(next.code, arguments: ["raw": next.raw], in: nil, in: .page) { [weak self] result in
+      Task { @MainActor in
+        guard let self else { return }
+        self.sending = false
+        var accepted = false
+        if case .success(let value) = result { accepted = value as? String == "accepted" }
+        next.done?(accepted)
+        self.pump()
+      }
+    }
+  }
+
+  fileprivate func receive(_ message: WKScriptMessage) {
+    guard !ending, message.webView === web, message.frameInfo.isMainFrame,
+      message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
+      message.frameInfo.securityOrigin.host == "bundle", message.frameInfo.securityOrigin.port == 0,
+      message.frameInfo.request.url == pageURL, web.url == pageURL, let raw = message.body as? String,
+      let receipt = try? bridge.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
+    else { return }
+    switch receipt {
+    case .ready:
+      if let seen, let raw = try? bridge.seen(seen) { send(raw) }
+      if let detected, let raw = try? bridge.detected(detected.tools.filter(\.isValidForPage), idle: detected.idle) { send(raw) }
+      if shown {
+        sendVisibility()
+        if let raw = try? bridge.glance(offersDeck: offersDeck) { send(raw) }
+      }
+      onReady?()
+    case .cleared:
+      clearDeadline?.cancel(); clearDeadline = nil
+      let waiters = clearWaiters; clearWaiters.removeAll()
+      for waiter in waiters { waiter.resume() }
+      // A Glance shown again while its hide clear was in flight is fed now (the clear kept the same context).
+      if shown, bridge.queryTicket != nil {
+        sendVisibility()
+        if let raw = try? bridge.glance(offersDeck: offersDeck) { send(raw) }
+        onReady?()
+      }
+    case .rendered:
+      onRendered?()
+    case .action(let intent):
+      onIntent?(intent)
+    case .deadlinePending, .nextDeadline, .answerDeadline, .unsolicitedDeadline:
+      // Glance keeps no refresh clock of its own: it is fed at every open and by the Deck's replies.
+      break
+    }
+  }
+
+  // MARK: navigation
+
+  public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    let allowed = CockpitNavigationPolicy.allows(
+      isMainFrame: navigationAction.targetFrame?.isMainFrame == true, url: navigationAction.request.url,
+      pageURL: pageURL, type: navigationAction.navigationType, alreadyLoaded: pageLoadStarted)
+    if allowed { pageLoadStarted = true }
+    decisionHandler(allowed ? .allow : .cancel)
+  }
+  public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+  public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard webView.url == pageURL, let raw = try? bridge.load(appearance, shell: shell) else { discard(); return }
+    send(raw, bootstrap: true) { [weak self] accepted in if !accepted { self?.discard() } }
+  }
+  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { discard() }
+  public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { discard() }
+  public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    discard()
+  }
+}
