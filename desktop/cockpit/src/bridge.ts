@@ -20,7 +20,7 @@ export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember'|'deckConsent'|'deckDetent'|'teTourDone'|'openReaderPermissions'|'glanceToDeck'|'glanceEscape'|'glanceDismiss';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'teTourDone'|'openReaderPermissions'|'glanceToDeck'|'glanceEscape'|'glanceDismiss';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -381,7 +381,7 @@ export class CockpitBridge {
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
-    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember','deckConsent','deckDetent','teTourDone','openReaderPermissions','glanceToDeck','glanceEscape','glanceDismiss'].includes(action)) return false;
+    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','deckDetent','teTourDone','openReaderPermissions','glanceToDeck','glanceEscape','glanceDismiss'].includes(action)) return false;
     // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
     if(action==='openSettingsRow') {
       if(!tool||!(tool==='supported'||tool==='detected'||this.detectedIds.has(tool)))return false;
@@ -403,6 +403,7 @@ export class CockpitBridge {
     }
     // Owner D277 (CKP-ENG-27): read one shown subscription (or all of them) again. Native asks the engine through the
     // same per-member refresh the widget's ring uses; only a current member key or `all` crosses.
+    if(action==='retryReadings'&&!this.hasDisplay)return false;
     if(action==='refreshMember') {
       if(!this.hasDisplay||!tool||(tool!=='all'&&!this.scopeMembers.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;

@@ -179,26 +179,51 @@ test('Alerts preserves the weekly and other columns when only the five-hour read
   }
 });
 
-test('ghglm-1709-5: first-run Alerts lists pending consent and offers Settings for an unreadable tool', async ({ page }) => {
+test('ghglm-1709-5: Alerts routes Retry and Settings by the reader’s reason', async ({ page }) => {
   const data = reminderFixture();
   const [pending, failed] = data.projection.rows;
   Object.assign(pending, { state: 'needs_consent', consent: 'unset', accounts: [] });
   Object.assign(failed, { state: 'failed', consent: 'allowed', surfaces: ['menu', 'settings'] });
-  Object.assign(failed.accounts[0], { valueState: 'none',
+  Object.assign(failed.accounts[0], { valueState: 'none', observedAt: '2026-11-04T10:42:00Z',
     lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
   data.projection.rows = [pending, failed];
   data.subscriptions = [];
-  await openReminders(page, data);
+  const receive = await openReminders(page, data);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
   await expect(reminderKey(page)).toHaveAttribute('data-unread', '0');
-  await reminderKey(page).press('Enter');
+  await page.keyboard.press('l');
   const list = page.locator('[data-role=te-reminder-list]');
   const pendingLine = list.locator('li').filter({ hasText: 'Codex' });
-  await expect(pendingLine).toContainText(/waiting for consent/i, { timeout: 2000 });
+  await expect(pendingLine).toContainText('等你同意', { timeout: 2000 });
   const unreadableLine = list.locator('li').filter({ hasText: 'Claude Code' });
-  const subscriptions = unreadableLine.getByRole('button', { name: 'Subscriptions' });
-  await expect(subscriptions).toBeVisible();
+  const retry = unreadableLine.getByRole('button', { name: '「重试」' });
+  const subscriptions = pendingLine.getByRole('button', { name: '「订阅管理」' });
+  const actions = () => page.evaluate(() => window.sent.map(message => message.action)
+    .filter(action => action === 'retryReadings' || action === 'openSettingsSubscriptions'));
+  await expect(unreadableLine).toContainText('上次成功 10:42');
+  await expect(unreadableLine.getByRole('button', { name: '「订阅管理」' })).toHaveCount(0);
+  await expect(retry).toBeVisible();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await actions()).toEqual(['retryReadings']);
   await subscriptions.press('Enter');
-  await expect.poll(() => page.evaluate(() => window.sent.some(message => message.action === 'openSettingsSubscriptions'))).toBe(true);
+  expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions']);
+
+  failed.accounts[0].lastFailure.code = 'login_expired';
+  failed.surfaces = ['dock', 'menu', 'settings'];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(retry).toBeVisible();
+  await retry.click();
+  expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings']);
+
+  failed.accounts[0].lastFailure.code = 'keychain_denied';
+  failed.accounts[0].observedAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(unreadableLine).not.toContainText('上次成功');
+  await expect(retry).toHaveCount(0);
+  await unreadableLine.getByRole('button', { name: '「订阅管理」' }).press('Enter');
+  expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings', 'openSettingsSubscriptions']);
   expect(await acks(page)).toHaveLength(0);
 });
 

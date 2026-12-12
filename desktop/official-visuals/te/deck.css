@@ -214,8 +214,11 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-reminders li[data-forecast=true] i { color:var(--te-glass); background:var(--te-ink); font:700 11px/1 'DM Sans',system-ui,sans-serif }
 .te-deck .te-reminders li[data-forecast=true][data-unread=false] i { background:var(--te-muted) }
 .te-deck .te-reminders time, .te-deck .te-unread-count { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-reminders li span > small, .te-deck .te-reminders button.te-reminder-settings { display:block; font:500 11px/1.35 'DM Sans',system-ui,sans-serif }
-.te-deck .te-reminders button.te-reminder-settings { padding:0; border:0; background:none; color:var(--te-ink); text-decoration:underline; cursor:pointer }
+.te-deck .te-reminders li span > small { display:block; font:500 11px/1.35 'DM Sans',system-ui,sans-serif }
+.te-deck .te-reminders button.te-reminder-action { display:block; width:max-content; padding:0; margin:3px 0; border:0;
+  background:none; color:var(--te-ink); font:700 11px/1.35 'DM Sans',system-ui,sans-serif }
+.te-deck .te-reminder-action span { visibility:hidden }
+.te-deck .te-reminder-action:focus-visible span { visibility:visible }
 .te-deck .te-reminder-lamp { position:absolute; top:6px; right:6px; width:3px; height:3px; border-radius:50%;
   background:var(--te-ink); box-shadow:var(--te-white-glow) }
 .te-deck [data-unread="0"] .te-reminder-lamp, .te-deck [data-role=te-alert][aria-pressed=true] .te-reminder-lamp { display:none }

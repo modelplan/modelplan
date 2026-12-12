@@ -206,6 +206,7 @@ import ModelPlanResources
                 _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
             }
         }
+        owner.retryReadings = { [weak application] in application?.refreshRows() }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -307,6 +308,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
+    var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
     var finishTETour: (() -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
@@ -764,6 +766,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openField:openField()
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
+        case .retryReadings:owner.retryReadings?()
         case .refreshMember(let key):owner.refreshMember?(key)
         case .deckConsent(let tool, let sources):
             owner.deckConsent?(tool, sources)
