@@ -54,7 +54,7 @@ export function refresh(c: TE) {
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
-  const lowerHTML = c.alerts ? remindersHTML(c, reminderView, now) :
+  const lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   c.top.setAttribute('aria-label', heading);
