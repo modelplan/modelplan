@@ -45,7 +45,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     shell(value: ShellState) {
       c.range = value.range ?? INITIAL_RANGE;
       const revision = value.scopeRevision ?? 0;
-      if (!c.scope.startsWith('consent:') || value.scope !== c.hostScope || revision !== c.hostScopeRevision) c.scope = value.scope;
+      const nextScope = (!c.scope.startsWith('consent:') || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
+      if (nextScope !== c.scope) c.gap = null;
+      c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
       c.refresh();
     },
@@ -80,7 +82,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     },
     clear() {
       resetTape(c); c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
-      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
+      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
       c.refresh();
     },
     dispose() { c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },

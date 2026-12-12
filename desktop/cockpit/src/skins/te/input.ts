@@ -3,6 +3,7 @@ import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE } from './quota.js';
+import { gapStart } from './pages/quota.js';
 import { moveForm, wipePage } from './screen.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
@@ -91,7 +92,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
   else if (action === 'tape-now') resetTape(c);
-  else if (action === 'update') c.actions.action('openSettingsUpdate');
+  else if (action === 'quota-gap' && button) {
+    const row = c.rows.find(item => item.id === button.dataset.gapRow);
+    const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);
+    if (!row || !window || gapStart(window, row, c.model?.now ?? Date.now()) === null || c.screenPage !== 0) return;
+    c.gap = c.gap?.row === row.id && c.gap.window === window.wire.id ? null : { row: row.id, window: window.wire.id };
+    c.alerts = false; c.preview = null; c.more = false;
+  }
+  else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('openSettingsUpdate');
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
   else if (action === 'model3' && c.models.length > 3) {
     c.more = c.screenPage !== 3 || !c.more;
