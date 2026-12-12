@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+import type { Appearance } from '../../bridge.js';
+import { createCautionMemory } from '../../caution-ack.js';
+import type { CockpitActions, DeckModel } from '../../deck-model.js';
+import type { DetectedTool } from '../../first-run-detection.js';
+import { INITIAL_RANGE } from '../../range.js';
+import type { CockpitRange } from '../../range.js';
+import { teCopy, teDuration } from '../../strings/te/common.js';
+import type { RedBelow } from '../../threshold.js';
+import type { TEForm } from './index.js';
+import { createTEKeyClick } from './key-click.js';
+import type { TEPages } from './pages/registry.js';
+import type { ModelKey, QuotaRow } from './quota.js';
+import { mountTETour } from './tour.js';
+
+/** Everything one mounted TE skin shares between its modules; one object per mount, so decks never see each other. */
+export interface TE {
+  readonly root: HTMLElement;
+  readonly actions: CockpitActions;
+  readonly form: TEForm;
+  readonly glance: boolean;
+  readonly abort: AbortController;
+  readonly keyClick: ReturnType<typeof createTEKeyClick>;
+  readonly reminderMemory: ReturnType<typeof createCautionMemory>;
+  readonly reduced: MediaQueryList;
+  readonly numbers: Map<string, { text: string; remaining: number; reset: number }>;
+  readonly keyPress: WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>;
+  offersDeck: boolean;
+  selfTestDone: boolean;
+  appearance: Appearance;
+  showUsed: boolean;
+  redBelow: RedBelow;
+  yellowBelow: number | undefined;
+  range: CockpitRange;
+  model: DeckModel | null;
+  detected: readonly DetectedTool[];
+  formMotion: Animation | undefined;
+  screenMotion: Animation | undefined;
+  screenPage: number;
+  active: boolean;
+  page: number;
+  scope: string;
+  alerts: boolean;
+  more: boolean;
+  hostScope: string;
+  hostScopeRevision: number;
+  modelID: string;
+  preview: string | null;
+  holdingDial: boolean;
+  tapeOffset: number;
+  tapeHover: number | null;
+  tapeTimer: Animation | undefined;
+  note: string;
+  noteTimer: Animation | undefined;
+  rows: QuotaRow[];
+  models: ModelKey[];
+  /** The mounted DOM, set once by the shell. */
+  screen: HTMLElement;
+  top: HTMLElement;
+  lower: HTMLElement;
+  tour: ReturnType<typeof mountTETour>;
+  subKeys: HTMLButtonElement[];
+  modelButtons: HTMLButtonElement[];
+  pages: TEPages;
+  /** Set by the shell, so modules can ask for a repaint or an action without importing each other. */
+  refresh: () => void;
+  act: (action: string, button?: HTMLButtonElement) => void;
+  readonly text: (key: keyof typeof teCopy.en) => string;
+  readonly local: (value: { en: string; zh: string }) => string;
+  readonly shortTime: (at: number) => string;
+  readonly since: (minutes: number) => string;
+  readonly button: (role: string, action: string, css?: string) => string;
+  readonly get: <T extends HTMLElement>(role: string) => T;
+  readonly buttons: (role: string) => HTMLButtonElement[];
+}
+
+export function createTE(root: HTMLElement, actions: CockpitActions, form: TEForm): TE {
+  const c: TE = {
+    root, actions, form, glance: form === 'glance',
+    abort: new AbortController(),
+    keyClick: createTEKeyClick(),
+    reminderMemory: createCautionMemory(actions.acknowledge),
+    reduced: matchMedia('(prefers-reduced-motion: reduce)'),
+    numbers: new Map(),
+    keyPress: new WeakMap(),
+    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
+    range: INITIAL_RANGE, model: null, detected: [], formMotion: undefined, screenMotion: undefined, screenPage: 0,
+    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0,
+    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined, note: '', noteTimer: undefined,
+    rows: [], models: [],
+    screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
+    tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,
+    refresh: () => {}, act: () => {},
+    text: key => teCopy[c.appearance.locale][key],
+    local: value => value[c.appearance.locale === 'zh-CN' ? 'zh' : 'en'],
+    shortTime: at => new Date(at).toLocaleTimeString(c.appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false }),
+    since: minutes => teDuration(c.appearance.locale, Math.max(0, Math.ceil(minutes))),
+    button: (role, action, css = '') =>
+      `<button type="button" data-grid data-role="${role}" data-act="${action}" class="te-key ${css}"></button>`,
+    get: <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!,
+    buttons: role => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)],
+  };
+  return c;
+}
+
+export function after(c: TE, owner: Element, duration: number, callback: () => void) {
+  const animation = owner.animate([], { duration });
+  animation.addEventListener('finish', callback, { once: true, signal: c.abort.signal });
+  return animation;
+}
