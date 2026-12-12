@@ -31,10 +31,11 @@ public struct DockCardInteraction:Sendable {
     public static let leaveSample:TimeInterval=0.150
     public private(set) var visibility:DockCardVisibility = .hidden
     public private(set) var nextDeadline:TimeInterval?
-    private var hovered:String?,leaveAt:TimeInterval?,lastTime:TimeInterval?
+    public var pendingHoverID: String? { hoverAt == nil ? nil : hovered }
+    private var hovered:String?,hoverAt:TimeInterval?,leaveAt:TimeInterval?,lastTime:TimeInterval?
     private var catalogue=Set<String>()
     public init(){}
-    public mutating func step(catalogue:[String],hoveredID:String?,insideShared:Bool?,parentOwnsHide:Bool,parentExpanded:Bool,menuActuallyOpen:Bool,pressedOutside:Bool=false,carrying:Bool=false,at now:TimeInterval)throws{
+    public mutating func step(catalogue:[String],hoveredID:String?,insideShared:Bool?,parentOwnsHide:Bool,parentExpanded:Bool,menuActuallyOpen:Bool,pressedOutside:Bool=false,carrying:Bool=false,hoverDelay:TimeInterval=0,at now:TimeInterval)throws{
         try time(now)
         guard !catalogue.contains(""),Set(catalogue).count==catalogue.count else{throw DockLogicError.invalidCatalogue}
         self.catalogue=Set(catalogue)
@@ -42,42 +43,49 @@ public struct DockCardInteraction:Sendable {
         let hover=parentExpanded ? hoveredID.flatMap{self.catalogue.contains($0) ? $0:nil}:nil
         if carrying{
             // Pulse: a drag start deselects, and nothing selects while dragging.
-            hovered=hover;visibility = .hidden;leaveAt=nil;nextDeadline=nil;return
+            hovered=hover;visibility = .hidden;hoverAt=nil;leaveAt=nil;nextDeadline=nil;return
         }
         if hover != hovered{
             hovered=hover
-            if let hover{visibility = .hover(hover);leaveAt=nil}
+            hoverAt = hover.map { _ in now + hoverDelay }
+        }
+        if let hover, let ready = hoverAt, now >= ready {
+            visibility = .hover(hover); hoverAt = nil; leaveAt = nil
         }
         if !parentExpanded{visibility = .hidden}
         // A press outside the hold is an outside click: close now (G3-120).
         if pressedOutside,insideShared == false,!menuActuallyOpen,visibility != .hidden{
-            visibility = .hidden;leaveAt=nil;hovered=nil
+            visibility = .hidden;leaveAt=nil;hoverAt=nil;hovered=nil
         }
         // The first outside sample arms the leave sample; renewed inside evidence cancels it.
         if visibility == .hidden || insideShared != false || menuActuallyOpen{leaveAt=nil}
         else{
             if leaveAt==nil{leaveAt=now+Self.leaveSample}
-            if now>=leaveAt!{visibility = .hidden;leaveAt=nil;hovered=nil}
+            if now >= leaveAt! {
+                visibility = .hidden; leaveAt = nil
+                if pendingHoverID == nil { hovered = nil }
+            }
         }
-        nextDeadline=leaveAt
+        nextDeadline = [leaveAt, hoverAt].compactMap { $0 }.min()
     }
-    public mutating func dismiss(){visibility = .hidden;leaveAt=nil;nextDeadline=nil}
+    public mutating func dismiss(){visibility = .hidden;hoverAt=nil;leaveAt=nil;nextDeadline=nil}
     public mutating func suspend(){
         visibility = .hidden
-        leaveAt=nil;nextDeadline=nil;hovered=nil
+        hoverAt=nil;leaveAt=nil;nextDeadline=nil;hovered=nil
     }
     private mutating func time(_ now:TimeInterval)throws{
         guard now.isFinite,now>=0,lastTime.map({now >= $0}) ?? true else{throw DockLogicError.invalidTime};lastTime=now
     }
 }
 public enum DockCardPlacement {
-    public static func frame(anchor:CGRect,size:CGSize,edge:DockEdge,usable:CGRect,gap:CGFloat)throws->CGRect?{
+    public static func frame(anchor:CGRect,size:CGSize,edge:DockEdge,usable:CGRect,gap:CGFloat,alignTop:Bool=false)throws->CGRect?{
         guard [anchor.minX,anchor.minY,anchor.width,anchor.height,size.width,size.height,usable.minX,usable.minY,usable.width,usable.height,gap].allSatisfy({$0.isFinite}),size.width>0,size.height>0,gap>=0 else{throw DockEdgeError.invalidGeometry}
         guard size.width<=usable.width,size.height<=usable.height else{return nil}
+        let sideY = alignTop ? anchor.maxY - size.height : anchor.midY - size.height / 2
         let x:CGFloat,y:CGFloat
         switch edge{
-        case .left:x=anchor.maxX+gap;y=anchor.midY-size.height/2
-        case .right:x=anchor.minX-gap-size.width;y=anchor.midY-size.height/2
+        case .left:x=anchor.maxX+gap;y=sideY
+        case .right:x=anchor.minX-gap-size.width;y=sideY
         case .bottom:x=anchor.midX-size.width/2;y=anchor.maxY+gap
         case .top:x=anchor.midX-size.width/2;y=anchor.minY-gap-size.height
         }

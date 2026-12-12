@@ -66,6 +66,8 @@ export const teQuotaWords = {
   },
 } as const;
 
+export const teTapeWeekdayWidth = { en: 'short', 'zh-CN': 'narrow' } as const;
+
 export const teTapeWords = {
   en: {
     today: 'Today',

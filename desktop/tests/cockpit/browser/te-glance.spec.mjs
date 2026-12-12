@@ -63,6 +63,9 @@ for (const theme of ['day', 'night']) {
     const glance = page.locator('[data-role=te-deck]');
     await expect(glance).toHaveAttribute('data-form', 'glance');
     await expect(glance).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+    const title = glance.locator('.te-screen-title > b');
+    await expect(title).toHaveCSS('font-size', '14px');
+    await expect(title).toHaveCSS('font-weight', '700');
     const layout = await glance.evaluate(root => {
       const origin = root.getBoundingClientRect();
       const box = node => { const r = node.getBoundingClientRect(); return [r.left - origin.left, r.top - origin.top, r.right - origin.left, r.bottom - origin.top]; };

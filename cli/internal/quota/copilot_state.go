@@ -193,11 +193,7 @@ func ReadCopilotCache(ctx context.Context, cache string, now time.Time) CopilotR
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
 		a := Account{Source: "native:copilot", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels}
-		for _, w := range s.Good.Windows {
-			if w.ResetsAt == nil || w.ResetsAt.After(now) {
-				a.Windows = append(a.Windows, w)
-			}
-		}
+		a.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
 			r.Freshness = "stale"
@@ -240,12 +236,7 @@ func copilotCachedEntry(s copilotState, now time.Time, generation string) codexb
 		e.ErrorCode = s.ErrorCode
 		e.Error = copilotNext(availability)
 	}
-	e.Windows = nil
-	for _, w := range s.Good.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			e.Windows = append(e.Windows, w)
-		}
-	}
+	e.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 	return e
 }
 
@@ -287,6 +278,9 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
+	if s.LoginGeneration != access.LoginGeneration {
+		s.Good, s.GoodGeneration = nil, ""
+	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.LoginGeneration = access.LoginGeneration
@@ -300,6 +294,7 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: copilotNext("consent_required")}
 	}
 	if e.Status == "ok" {
+		// The runtime does not verify account continuity across successful replies.
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
@@ -309,6 +304,9 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		s.NextAt = now.Add(10 * time.Minute).UTC()
 	} else {
 		s.ErrorCode = ReaderErrorCode(e.ErrorCode)
+		if s.ErrorCode == "not_signed_in" {
+			s.Good, s.GoodGeneration = nil, ""
+		}
 		s.Failures = min(s.Failures+1, 4)
 		wait := time.Duration(10*(1<<(s.Failures-1))) * time.Minute
 		if s.Failures == 4 {
