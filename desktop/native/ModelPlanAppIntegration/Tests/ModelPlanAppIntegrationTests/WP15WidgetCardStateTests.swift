@@ -57,7 +57,7 @@ enum WP15Rows {
 
     static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
                          sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
-                         weeklyResetKnown: Bool = true) throws -> WireRowsSnapshot {
+                         weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -113,6 +113,11 @@ enum WP15Rows {
                     forecasts.append(["source": member.rawValue.lowercased(), "subscriptionRef": member.ref, "windowId": Self.session,
                                       "runsOutAt": stamp(base.addingTimeInterval(40 * 60)), "pace": "tight", "basis": "recent-rate",
                                       "observedAt": stamp(observed)])
+                }
+                if let weeklyForecastMinutes {
+                    forecasts.append(["source": member.rawValue.lowercased(), "subscriptionRef": member.ref, "windowId": Self.weekly,
+                                      "runsOutAt": stamp(base.addingTimeInterval(weeklyForecastMinutes * 60)), "pace": "tight",
+                                      "basis": "recent-rate", "observedAt": stamp(observed)])
                 }
             case .keptRecent, .keptOld, .keptReset, .keptNoReset:
                 let keptAge: TimeInterval
@@ -249,6 +254,41 @@ actor WP15Engine: EngineClient {
             } else {
                 XCTAssertNil(basis, "the paid session's reset does not release the weekly limit")
                 XCTAssertNil(availability)
+            }
+        }
+    }
+
+    func testTECardKeepsTheWeeklyHardLimitForecastAlongsideSessionOverage() async throws {
+        let member = WP15Rows.Member.tight
+        let forecast = base.addingTimeInterval(20 * 60)
+        for resetKnown in [true, false] {
+            let snapshot = try WP15Rows.snapshot([member], base: base, overage: true, weeklyRemaining: 8,
+                                                 weeklyResetKnown: resetKnown, weeklyForecastMinutes: 20)
+            let (app, _) = try await launch([member], snapshot: snapshot)
+            let editor = app.settingsHost.application.editor
+            let view = app.composition.dock.dockView
+            _ = try await editor.commit(SettingsB20Edit.percentagePin(member.ref, .week))
+            let weeklyTile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
+            XCTAssertEqual(weeklyTile.selectedWindowID, WP15Rows.weekly)
+            XCTAssertEqual(weeklyTile.widgetRunOutAt, forecast)
+            let weeklyCard = try card(app, member)
+
+            _ = try await editor.commit(SettingsB20Edit.percentagePin(member.ref, .fiveHour))
+            let sessionTile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
+            XCTAssertEqual(sessionTile.selectedWindowID, WP15Rows.session)
+            XCTAssertTrue(sessionTile.atOverageLimit)
+            XCTAssertNil(sessionTile.widgetRunOutAt)
+            let sessionCard = try card(app, member)
+
+            for content in [weeklyCard, sessionCard] {
+                XCTAssertEqual(content.rows.first?.value, "Est. out in 20m")
+                let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
+                XCTAssertEqual(try XCTUnwrap(band.usableThrough), 20.0 / (7 * 24 * 60), accuracy: 0.0001)
+                if resetKnown {
+                    XCTAssertEqual(try XCTUnwrap(band.restoresAt), 58.0 / (7 * 24), accuracy: 0.0001)
+                } else {
+                    XCTAssertNil(band.restoresAt)
+                }
             }
         }
     }
