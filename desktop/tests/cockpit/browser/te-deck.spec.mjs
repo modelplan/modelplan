@@ -74,6 +74,13 @@ for (const theme of ['day', 'night']) {
     expect(geometry.boxes).toHaveLength(24);
     for (const edges of geometry.boxes) for (const edge of edges) expect(edge % 4).toBe(0);
     expect(geometry.wordmarkBottom).toBe(44);
+    const centers = role => deck.locator(role).evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.top + rect.height / 2 - node.closest('#cockpit').getBoundingClientRect().top;
+    }));
+    const rowCenters = [120, 168, 216, 264];
+    expect(await centers('[data-role=te-subscription]')).toEqual(rowCenters);
+    expect(await centers('.te-top > .te-reading')).toEqual(rowCenters);
     const bbox = async role => page.locator(`[data-role=${role}]`).boundingBox();
     const [all, alert, screen] = await Promise.all(['te-all', 'te-alert', 'te-screen'].map(bbox));
     expect(all.y).toBe(screen.y);
@@ -433,13 +440,10 @@ test('D712: the low and medium recommendations clear the labels and lamps', asyn
       await expect(label).toHaveText(code);
       await expect(star).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      const [starRight, labelLeft, lampLeft] = await Promise.all([
-        star.evaluate(node => { const box = node.getBBox(); return box.x + box.width; }),
-        label.evaluate(node => node.getBBox().x),
-        lamp.evaluate(node => node.getBBox().x),
-      ]);
-      expect(starRight).toBeLessThan(labelLeft);
-      expect(starRight).toBeLessThan(lampLeft);
+      const [starBox, labelBox, lampBox] = await Promise.all([star, label, lamp].map(item => item.boundingBox()));
+      expect(starBox.x).toBeGreaterThan(labelBox.x + labelBox.width);
+      expect(starBox.x > lampBox.x + lampBox.width || starBox.x + starBox.width < lampBox.x ||
+        starBox.y > lampBox.y + lampBox.height || starBox.y + starBox.height < lampBox.y).toBe(true);
     }
   }
 });

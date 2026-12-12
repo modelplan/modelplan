@@ -23,6 +23,9 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-track:#d1d2d2;
   --te-lever:#6b6c6e;
   --te-ring:#3a3b3d;
+  --te-ring-shadow:inset 0 1px 1.5px rgba(0,0,0,.5);
+  --te-skirt:#c9cacb;
+  --te-skirt-shadow:0 0 0 .5px rgba(0,0,0,.35),0 1px 2px rgba(0,0,0,.18);
   --te-mark:url('./assets/te/deck-silver.svg');
   box-sizing:border-box; display:block; position:relative; margin:0; width:580px; height:528px;
   overflow:hidden; isolation:isolate; border-radius:15px; background:var(--te-chassis); color:var(--te-print);
@@ -34,7 +37,11 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-print:#b9bbbe; --te-number:#0b0b0c; --te-number-text:#f2f2ee;
   --te-function:#4a4c50; --te-function-text:#ecece8; --te-page:#8a8c8f; --te-page-text:#111;
   --te-model:#4a4c50; --te-model-screen:#060607; --te-track:#1d1f22; --te-lever:#4a4c50;
-  --te-ring:#0e0f10; --te-mark:url('./assets/te/deck-black.svg');
+  --te-ring:#0e0f10;
+  --te-ring-shadow:0 0 0 .75px rgba(255,255,255,.18);
+  --te-skirt:#2e2f32;
+  --te-skirt-shadow:0 0 0 .5px rgba(0,0,0,.6),0 1px 2px rgba(0,0,0,.4);
+  --te-mark:url('./assets/te/deck-black.svg');
   box-shadow:inset 0 0 0 .5px rgba(255,255,255,.22);
 }
 #cockpit.te-deck[data-contrast=true] { --te-muted:#c8c8c4 }
@@ -45,6 +52,44 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   background:var(--te-function); box-shadow:inset 0 .5px rgba(255,255,255,.22), 0 1px 1px rgba(0,0,0,.28);
   font:inherit; text-align:center; cursor:pointer; transition:transform 90ms ease-out, box-shadow 90ms ease-out }
 .te-deck .te-key[data-down=true] { transform:translateY(1.5px); box-shadow:inset 0 .5px rgb(255 255 255 / .13); transition-duration:70ms }
+/* D16.1/D17/D21 materials and D23 key travel. The rocker keeps its own finish. */
+.te-deck:not(.te-panel) .te-key:not([data-role=te-range-key]) {
+  --te-key-lip:#525355; --te-key-highlight:rgba(255,255,255,.14);
+  --te-key-outline:rgba(0,0,0,.10); --te-key-contact:rgba(40,42,44,.22);
+  --te-key-pressed:#6a6b6d; --te-key-lip-depth:2px; --te-key-highlight-depth:1px;
+  --te-key-rest-shadow:0 1px 2px rgba(0,0,0,.18);
+  box-shadow:inset 0 calc(-1 * var(--te-key-lip-depth)) 0 var(--te-key-lip),
+    inset 0 var(--te-key-highlight-depth) 0 var(--te-key-highlight),
+    0 0 0 .5px var(--te-key-outline), var(--te-key-rest-shadow);
+  transition:transform 90ms cubic-bezier(.2,.8,.2,1),box-shadow 90ms cubic-bezier(.2,.8,.2,1),background-color 90ms ease-out;
+}
+.te-deck:not(.te-panel) :is([data-role=te-close], [data-role=te-next], [data-role=te-alert], [data-role=te-expand]).te-key:not([data-role=te-range-key]) {
+  --te-key-lip-depth:2.5px; --te-key-rest-shadow:0 1.5px 2.5px var(--te-key-contact);
+}
+.te-deck:not(.te-panel) .te-sub.te-key:not([data-role=te-range-key]) {
+  --te-key-lip:#0c0c0d; --te-key-highlight:rgba(255,255,255,.07); --te-key-pressed:#1a1a1c;
+}
+.te-deck:not(.te-panel) :is(.te-pages .te-key, .te-models .te-key).te-key:not([data-role=te-range-key]) {
+  --te-key-lip:#c3c3bf; --te-key-highlight:rgba(255,255,255,.8); --te-key-pressed:#e2e2de;
+}
+.te-deck[data-finish=black]:not(.te-panel) .te-key:not([data-role=te-range-key]) {
+  --te-key-lip:#343538; --te-key-highlight:rgba(255,255,255,.12);
+  --te-key-outline:rgba(0,0,0,.5); --te-key-contact:rgba(0,0,0,.6); --te-key-pressed:#43454a;
+}
+.te-deck[data-finish=black]:not(.te-panel) .te-sub.te-key:not([data-role=te-range-key]) {
+  --te-key-lip:#000; --te-key-highlight:rgba(255,255,255,.16); --te-key-outline:rgba(255,255,255,.16);
+  --te-key-lip-depth:2.5px; --te-key-highlight-depth:.5px;
+  --te-key-rest-shadow:0 1px 2px rgba(0,0,0,.6); --te-key-pressed:#080809;
+}
+.te-deck[data-finish=black]:not(.te-panel) .te-pages .te-key:not([data-role=te-range-key]) {
+  --te-key-lip:#616264; --te-key-highlight:rgba(255,255,255,.25); --te-key-pressed:#818386;
+}
+.te-deck:not(.te-panel) .te-key[data-down=true]:not([data-role=te-range-key]) {
+  background-color:var(--te-key-pressed);
+  box-shadow:inset 0 -1px 0 var(--te-key-lip),inset 0 1px 1px rgba(0,0,0,.12),
+    0 0 0 .5px var(--te-key-outline),0 .5px .5px var(--te-key-contact);
+  transition-duration:70ms;
+}
 .te-deck button:focus-visible { outline:2px solid var(--te-accent); outline-offset:1px }
 .te-deck .te-key:disabled { cursor:default; opacity:.62 }
 .te-deck > .te-key { position:absolute; left:20px }
@@ -78,7 +123,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 @media (prefers-reduced-motion:no-preference) {
   #cockpit.te-deck[data-active=true][data-reduce-motion=false] .te-sub[data-running=true] .te-running-lamp { animation:te-breathe 2.8s ease-in-out infinite }
 }
-.te-deck[data-reduce-motion=true] .te-key { transform:none; transition:box-shadow 150ms }
+.te-deck[data-reduce-motion=true] .te-key,
+.te-deck[data-reduce-motion=true]:not(.te-panel) .te-key:not([data-role=te-range-key]) {
+  transform:none; transition:box-shadow 150ms;
+}
 .te-deck .te-range { position:absolute; top:20px; left:188px; width:244px; height:24px; display:flex;
   border-radius:6px; background:var(--te-track); box-shadow:inset 0 1px 2px rgba(0,0,0,.24) }
 .te-deck .te-range .te-key { width:80px; height:24px; background:none; color:var(--te-print); box-shadow:none }
@@ -88,15 +136,22 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-top, .te-deck .te-lower { background:var(--te-glass); padding:0 5px 0 30px; overflow:auto }
 .te-deck .te-top { position:relative; height:232px }
-.te-deck .te-screen-title { height:42px; margin-left:-22px; padding-left:22px; padding-right:1px; position:relative;
+.te-deck .te-screen-title { height:40px; margin-left:-22px; padding-left:22px; padding-right:1px; position:relative;
   display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-rule); background:rgb(255 255 255 / .02) }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
-.te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:42px; pointer-events:none }
+.te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:40px; pointer-events:none }
 .te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:100px repeat(3, minmax(0,1fr)); gap:8px; align-items:center }
 .te-deck .te-column-labels small { font:inherit }
 .te-deck .te-top:has([data-role=page-index]) .te-column-labels { right:31px }
 .te-deck .te-reading { min-height:48px; position:relative }
+/* D24 rowFrame starts 40 pt below the glass and advances 48 pt per subscription. */
+.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading {
+  height:48px; grid-template-rows:minmax(0,1fr);
+}
+.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value small {
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
 .te-deck .te-top[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
 .te-deck .te-reading.te-window-list { display:block }
 .te-deck .te-window-row { display:grid; grid-template-columns:86px 116px minmax(0,1fr); gap:8px; min-height:46px; align-items:center }
@@ -252,15 +307,39 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-dot .inverse { fill:var(--te-glass) }
 .te-deck .te-dial-scale { position:absolute; left:444px; top:416px; overflow:visible; fill:currentColor; font-size:10px; pointer-events:none }
 .te-deck .te-dial-scale text { text-anchor:middle; dominant-baseline:central; fill:var(--te-print); font-size:10px }
-.te-deck .te-dial-scale .te-recommended-star { visibility:hidden; fill:var(--te-accent); font-weight:700 }
+.te-deck .te-dial-scale .te-recommended-star { visibility:hidden; fill:var(--te-accent); font-size:11px; font-weight:700 }
 .te-deck .te-dial-scale .recommended + circle + .te-recommended-star { visibility:visible }
+/* syncStar uses the tier half-width plus 6 pt. Convert the existing SVG anchors to right-side marks.
+   Lower the L mark slightly to clear its lamp, which occupies the same line as the label. */
+.te-deck .te-dial-scale .te-recommended-star:nth-of-type(2) { transform:translate(20px,7px) }
+.te-deck .te-dial-scale .te-recommended-star:nth-of-type(4) { transform:translateX(21px) }
+.te-deck .te-dial-scale .te-recommended-star:nth-of-type(6) { transform:translateX(4px) }
+.te-deck .te-dial-scale .te-recommended-star:nth-of-type(8) { transform:translateX(8px) }
+.te-deck .te-dial-scale .te-recommended-star:nth-of-type(10) { transform:translateX(12px) }
 .te-deck .te-dial-scale circle { fill:var(--te-rule) }
 .te-deck .te-dial-scale .current + circle { fill:var(--te-accent); filter:drop-shadow(0 0 3px var(--te-accent)) }
+/* Prototype knob: wl7, sk7, kn8r, cp7 and ix7 from the D24 material stack. */
 .te-deck .te-dial { position:absolute; left:464px; top:436px; width:72px; height:72px; border:0; border-radius:50%;
-  background:radial-gradient(circle at 50% 46%,var(--te-accent) 0 56%,var(--te-ring) 57%); box-shadow:inset 0 0 0 .75px rgba(255,255,255,.32); cursor:ns-resize; touch-action:none }
-.te-deck .te-dial i { position:absolute; top:12px; left:35px; width:2px; height:12px; background:var(--te-ink); border-radius:1px;
-  transform-origin:1px 24px; transform:rotate(var(--te-detent, -100deg)); transition:transform 140ms cubic-bezier(.3,1.35,.5,1) }
-.te-deck[data-reduce-motion=true] .te-dial i { transition:none }
+  background:var(--te-ring); box-shadow:var(--te-ring-shadow); cursor:ns-resize; touch-action:none }
+.te-deck .te-dial::before, .te-deck .te-dial::after {
+  content:''; position:absolute; inset:2px; border-radius:50%; pointer-events:none;
+}
+.te-deck .te-dial::before { background:var(--te-skirt); box-shadow:var(--te-skirt-shadow) }
+.te-deck .te-dial::after {
+  background:repeating-conic-gradient(rgba(0,0,0,.20) 0 1.2deg,transparent 1.2deg 6deg);
+  mask:radial-gradient(circle,transparent 0 31.5px,#000 32px 33.5px,transparent 34px);
+}
+.te-deck .te-dial i { position:absolute; inset:2px; z-index:1; pointer-events:none }
+.te-deck .te-dial i::before {
+  content:''; position:absolute; inset:11px; border-radius:50%; background:var(--te-accent);
+  box-shadow:0 0 0 .5px rgba(90,25,12,.45),0 1px 1.5px rgba(0,0,0,.25);
+}
+.te-deck .te-dial i::after {
+  content:''; position:absolute; top:14px; left:32.8px; width:2.4px; height:12px; background:#fff; border-radius:1.2px;
+  transform-origin:1.2px 20px; transform:rotate(var(--te-detent, -100deg));
+  transition:transform 140ms cubic-bezier(.3,1.35,.5,1);
+}
+.te-deck[data-reduce-motion=true] .te-dial i::after { transition:none }
 .te-deck .te-top[data-where=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-where=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(130px,1fr) 88px 100px 66px; gap:4px }
