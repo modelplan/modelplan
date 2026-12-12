@@ -8,8 +8,8 @@ export function createWherePage(): TEPage {
   return {
     id: 'where',
     render(c, v) {
-      return { ...whereHTML(v.model?.data, [...v.rows], v.selected, v.range, v.appearance, v.now, deliveredAt, row => rowBrand(c, row)),
-        heading: pageHeading(c, v), showsFailed: true };
+      const view = whereHTML(v.model?.data, v.rows, v.visible, v.selected, v.range, v.appearance, v.now, deliveredAt, row => rowBrand(c, row));
+      return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true };
     },
     onDelivery(now) { deliveredAt = now; },
   };

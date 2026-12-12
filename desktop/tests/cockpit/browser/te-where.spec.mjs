@@ -365,3 +365,68 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
     });
   }
 });
+
+function pagedWhereData() {
+  const data = usageData();
+  const providers = [['cursor', 'Cursor'], ['gemini', 'Gemini CLI'], ['antigravity', 'Antigravity'], ['kimi', 'Kimi']];
+  const today = data.history.usage.today;
+  const seed = structuredClone(data.projection.rows[0]);
+  const project = today.projects[0];
+  const independent = independentCost.requests.outputOnly;
+  for (const [index, [id, name]] of providers.entries()) {
+    const subscriptionRef = `000000000000003${index}`;
+    const row = { ...structuredClone(seed), id, vendorKey: id, name: { en: name, zh: name }, state: 'fresh', expiresAt: null,
+      accounts: [{ ...seed.accounts[0], subscriptionRef }] };
+    const existing = data.projection.rows.findIndex(row => row.id === id);
+    if (existing === -1) data.projection.rows.push(row);
+    else data.projection.rows[existing] = row;
+    data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+    if (index < 2) continue;
+    const total = id === 'kimi' ? independent.totalTokens : 4_000;
+    today.sessions.push({ ...today.sessions[1], title: `${name} work`, sessionRef: `00000000000000b${index}`,
+      source: id, subscriptionRef, tokens: id === 'kimi' ? { ...tokens(total), input: independent.input, output: independent.output } : tokens(total),
+      costUsd: id === 'kimi' ? independent.expectedUsd : null, costState: id === 'kimi' ? 'priced' : 'unpriced' });
+    project.subscriptionRefs.push(subscriptionRef);
+    project.sources.push(id);
+    project.tokens = tokens(project.tokens.total + total);
+    project.sessions++;
+  }
+  today.tokens = project.tokens;
+  today.sessionCount = today.sessions.length;
+  return data;
+}
+
+test('D732 Where pages the listed sessions while keeping the full six-subscription scope', async ({ page }) => {
+  const data = pagedWhereData();
+  const { receive, sessions, projects } = await openWhere(page, data);
+  const title = page.locator('.te-screen-title b');
+  const bank = page.locator('[data-role=page-index]');
+  const names = sessions.locator('[role=rowheader] b');
+  const next = page.locator('[data-role=te-next]');
+  await expect.soft(title).toHaveText('Where · All 6', { timeout: 1500 });
+  await expect(bank).toHaveText('1/2');
+  await expect.soft(names).toHaveText(['Claude work', 'Codex work'], { timeout: 1500 });
+  await expect(projects.locator('li strong')).toHaveText('24K');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+
+  await next.click();
+  await expect(bank).toHaveText('2/2');
+  await expect.soft(names).toHaveText(['Kimi work', 'Antigravity work'], { timeout: 1500 });
+  if (await names.count() === 2) {
+    const positions = await names.evaluateAll(rows => rows.map(row => ({ id: row.textContent, pos: row.getBoundingClientRect().top })));
+    assertChartOrder(positions, ['Kimi work', 'Antigravity work'], 'Where second-bank session order');
+  }
+  await expect(projects.locator('li strong')).toHaveText('24K');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect.soft(title).toHaveText('去向 · 全部 6 家', { timeout: 1500 });
+
+  const today = data.history.usage.today;
+  today.sessions = today.sessions.slice(0, 2);
+  today.otherSessions = { ...other, count: 2, tokens: tokens(14_000) };
+  expect(await receive('display', { data })).toBe(true);
+  await expect.soft(sessions).toContainText('没有会话记录', { timeout: 1500 });
+  await expect.soft(names).toHaveCount(0, { timeout: 1500 });
+  await expect(bank).toHaveText('2/2');
+  await expect(projects.locator('li strong')).toHaveText('24K');
+});
