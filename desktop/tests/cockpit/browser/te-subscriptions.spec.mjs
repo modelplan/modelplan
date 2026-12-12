@@ -96,6 +96,34 @@ test('designer round 2: the subscription heading spaces its count and the OpenAI
   await expect(page.locator('.te-sub-summary img[src$="openai-white.svg"]')).toHaveCSS('transform', 'matrix(1.7, 0, 0, 1.7, 0, 0)');
 });
 
+test('D712: English subscription actions fit and login help stays in the status column', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  expect(await page.evaluate(() => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'en', theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: [
+      { id: 'zai', name: 'ZCode', status: 'signed-out', attached: true, routes: ['local'], actions: ['retry'] },
+      { id: 'codex', name: 'Codex', status: 'failed', reason: 'file_unreadable', attached: true, routes: ['local'], actions: ['permissions'] },
+    ],
+  }))).toBe(true);
+  const screen = page.locator('[data-role=te-sub-manager]');
+  const action = page.getByRole('button', { name: 'Open System Settings', exact: true });
+  await expect(action).toBeVisible();
+  expect(await action.evaluate(button => {
+    const screen = button.closest('[data-role=te-sub-manager]');
+    return button.getBoundingClientRect().right <= screen.getBoundingClientRect().left + screen.clientLeft + screen.clientWidth;
+  })).toBe(true);
+  const status = screen.locator('.te-sub-status[data-state=signed-out]');
+  const hint = status.getByText('Sign in from Terminal first', { exact: true });
+  await expect(hint).toBeVisible();
+  expect(await hint.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 &&
+      box.top > node.parentElement.getBoundingClientRect().top;
+  })).toBe(true);
+});
+
 const zcode = {
   id: 'zai', name: 'ZCode', plan: 'GLM Pro', status: 'reading', attached: true,
   location: '~/.zcode/config.json', last: '14:20',

@@ -21,6 +21,10 @@ test('TE tour shows six accessible steps, finishes once, and can replay after th
   for (let step = 1; step < 6; step++) {
     await page.keyboard.press('ArrowRight');
     await expect(guide).toHaveAttribute('data-step', String(step));
+    if (step === 2) {
+      await expect(page.getByRole('button', { name: 'Where', exact: true })).toBeVisible();
+      await expect(guide).toContainText('Quota / Usage / Where / Models');
+    }
   }
   await page.keyboard.press('ArrowLeft');
   await expect(guide).toHaveAttribute('data-step', '4');
@@ -93,7 +97,11 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(page.locator('.te-tour')).toHaveAttribute('data-step', '4');
   await expect(page.locator('.te-tour p').nth(1)).toHaveText('点 ◇ 看重置来源。');
   expect(await page.locator('.te-tour p').first().evaluate(node => getComputedStyle(node).lineHeight)).toBe('15.4px');
-  const [keys, tapeBox] = await Promise.all([page.locator('.te-tour-controls').boundingBox(), tape.boundingBox()]);
+  const [title, lastRow, keys, tapeBox] = await Promise.all([
+    page.locator('.te-tour h2').boundingBox(), page.locator('.te-top > [role=row]').last().boundingBox(),
+    page.locator('.te-tour-controls').boundingBox(), tape.boundingBox(),
+  ]);
+  expect(title.y).toBeGreaterThanOrEqual(lastRow.y + lastRow.height);
   expect(keys.y + keys.height).toBeLessThanOrEqual(tapeBox.y);
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText(/^点菜单栏图标 = 速览/)).toBeVisible();
