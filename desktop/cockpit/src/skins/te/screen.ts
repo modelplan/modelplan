@@ -21,6 +21,8 @@ export function refresh(c: TE) {
   const selected = c.rows.find(row => row.id === c.scope);
   const pending = pendingTools(c);
   const detectionList = pending.length > 0 && c.rows.every(row => row.consent);
+  const allQuotaTitle = !detectionList && c.rows.length > PAGE_SIZE ?
+    c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
   c.page = Math.min(maxPage, c.page);
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
@@ -49,7 +51,7 @@ export function refresh(c: TE) {
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
-    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : c.text('quotaAll');
+    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const lowerHTML = c.alerts ? remindersHTML(c, reminders, unreadLabel) :
