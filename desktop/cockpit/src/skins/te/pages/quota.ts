@@ -4,7 +4,7 @@ import { teCommonWords } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
-import { consentPanel } from '../overlays/consent.js';
+import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
@@ -169,7 +169,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
       if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
-          data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}</button>` :
+          data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
+          ${consentLocationsHTML(c, row.row.id)}</button>` :
         fields.map((window, index) => value(c, window, row, now, index === 2, window === tightest)).join('')}</div>`;
   }).join('');
 }
