@@ -346,25 +346,41 @@ actor WP15Engine: EngineClient {
 
     func testTECardChecksOverlappingHardLimitsBeforeShowingRecovery() async throws {
         let member = WP15Rows.Member.tight
-        let cases: [(session: Double, weeklyMinutes: Double, resetKnown: Bool, recoveryHours: Double?)] = [
-            (9, 50, true, 58),
-            (9, 50, false, nil),
-            (9, 180, true, 2),
-            (0, 50, true, 58),
-            (0, 50, false, nil),
+        let cases: [(session: Double, weekly: Double, sessionResetKnown: Bool, weeklyResetKnown: Bool, recoveryHours: Double?)] = [
+            (9, 42, true, true, 2),
+            (9, 42, true, false, 2),
+            (9, 42, false, true, nil),
+            (0, 42, true, false, 2),
+            (0, 0, true, true, 58),
+            (0, 0, true, false, nil),
+            (0, 0, false, true, nil),
         ]
         for fixture in cases {
-            let snapshot = try WP15Rows.snapshot([member], base: base, weeklyResetKnown: fixture.resetKnown,
-                                                 weeklyForecastMinutes: fixture.weeklyMinutes, sessionRemaining: fixture.session)
+            let snapshot = try WP15Rows.snapshot([member], base: base, sessionResetKnown: fixture.sessionResetKnown,
+                                                 weeklyRemaining: fixture.weekly, weeklyResetKnown: fixture.weeklyResetKnown,
+                                                 weeklyForecastMinutes: 50, sessionRemaining: fixture.session)
             let (app, _) = try await launch([member], snapshot: snapshot)
+            _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(member.ref, .fiveHour))
+            let view = app.composition.dock.dockView
+            let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
             let content = try card(app, member)
             let band = content.rows.first { $0.id == "te.availability" }?.availability
             if fixture.session == 0 {
                 XCTAssertEqual(content.rows.first?.value, "Used up")
-                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, fixture.resetKnown ? "in 2d 10h" : nil)
-                XCTAssertEqual(band?.usableThrough, fixture.resetKnown ? 0 : nil)
+                XCTAssertNil(tile.widgetRunOutAt)
+                XCTAssertEqual(band?.usableThrough, fixture.recoveryHours == nil ? nil : 0)
+                let basis = content.rows.first { $0.id == "te.basis" }?.value
+                if let hours = fixture.recoveryHours {
+                    XCTAssertEqual(basis, hours == 58 ? "in 2d 10h" : "in 2h")
+                } else {
+                    XCTAssertNil(basis)
+                }
             } else {
                 XCTAssertEqual(content.rows.first?.value, "Est. out in 40m")
+                XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
+                let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+                let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
+                XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("9% · Est. out in 40m"))
                 XCTAssertEqual(try XCTUnwrap(band?.usableThrough), 40.0 / (7 * 24 * 60), accuracy: 0.0001)
             }
             if let hours = fixture.recoveryHours {

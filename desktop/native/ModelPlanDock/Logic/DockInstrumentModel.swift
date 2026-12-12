@@ -280,25 +280,20 @@ public enum DockInstrumentProjection {
                                          now: Date) -> DockHardLimitProjection? {
         guard input.dataState == .fresh else { return nil }
         let exhausted = candidates.filter(\.exhausted)
-        let forecasts = candidates.compactMap { candidate -> (runOutAt: Date, resetsAt: Date?)? in
+        if !exhausted.isEmpty {
+            let resets = exhausted.compactMap(\.resetsAt)
+            let recovery = resets.count == exhausted.count ? resets.max() : nil
+            return .init(runOutAt: nil, restoresAt: recovery)
+        }
+
+        // Pace forecasts assume continued use. The first hard stop interrupts that use.
+        return candidates.lazy.compactMap { candidate -> (runOutAt: Date, resetsAt: Date?)? in
             guard candidate.remaining > 0, !input.fullWindowIDs.contains(candidate.id),
                   candidate.runsOutBeforeReset(now: now), let runOut = candidate.runOutAt else { return nil }
             return (runOut, candidate.resetsAt)
-        }.sorted { $0.runOutAt < $1.runOutAt }
-        guard !exhausted.isEmpty || !forecasts.isEmpty else { return nil }
-        var recovery: Date?
-        if exhausted.isEmpty {
-            recovery = forecasts.first?.resetsAt
-        } else {
-            let resets = exhausted.compactMap(\.resetsAt)
-            recovery = resets.count == exhausted.count ? resets.max() : nil
+        }.min { $0.runOutAt < $1.runOutAt }.map {
+            .init(runOutAt: $0.runOutAt, restoresAt: $0.resetsAt)
         }
-        // A hard limit that exhausts before recovery extends the same interruption.
-        for forecast in forecasts {
-            guard let end = recovery, forecast.runOutAt <= end else { break }
-            recovery = forecast.resetsAt.map { max(end, $0) }
-        }
-        return .init(runOutAt: exhausted.isEmpty ? forecasts.first?.runOutAt : nil, restoresAt: recovery)
     }
     /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
     public static let apiBalanceWindowID = "balance"
