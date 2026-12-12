@@ -159,11 +159,22 @@ type UsageWindow struct {
 	ProjectScopes []UsageProjectScope `json:"-"`
 }
 
-// UsageProjectScope ranks a subscription's projects from its full window, before any rows are listed.
+// UsageProjectScope contains a subscription's projects and model observations before the listing cap.
 type UsageProjectScope struct {
 	SubscriptionRef string
 	SessionCount    int
 	Projects        []UsageRow
+	Models          map[UsageModelKey]UsageModelObservation
+}
+
+type UsageModelKey struct{ Source, Model string }
+
+// UsageModelObservation summarizes an observed model for one tool in a subscription window.
+// Tokens counts only accounted tokens. A legacy output-only observation can have zero accounted tokens.
+type UsageModelObservation struct {
+	Tokens               int64
+	Effort, EffortStatus string
+	LastAt               time.Time
 }
 
 // UsageOther: the rows past the cap, summed.
@@ -249,6 +260,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	w := UsageWindow{SessionRows: []UsageRow{}, ProjectRows: []UsageRow{}}
 	w.Total.Complete = true
 	sessions := []UsageRow{}
+	models := map[string]map[UsageModelKey]UsageModelObservation{}
+	through := day(v.Now)
 	for _, s := range v.Ledger.Sessions {
 		projectRef, projectLabel, kind := s.Project()
 		row := UsageRow{Ref: s.Ref, Source: s.Source, Sources: []string{s.Source}, ProjectRef: refOrNil(projectRef), ProjectKind: kind,
@@ -257,7 +270,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		var c configSums
 		var last string
 		for _, d := range s.Days {
-			if d.Day < from || d.Day > day(v.Now) {
+			if d.Day < from || d.Day > through {
 				continue
 			}
 			row.Tokens.addDay(d)
@@ -265,6 +278,9 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			if d.Day > last {
 				last = d.Day
 			}
+		}
+		if ref := s.SubscriptionRef; admitted != nil && ref != "" && admitted(ref) {
+			models[ref] = v.observeScopeModels(s, from, through, models[ref])
 		}
 		// b8-owner-7: a day recorded before token kinds has no total, yet its responses price the row. The tokens
 		// then come from those same responses, so tokens, cost and share agree.
@@ -316,7 +332,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	}
 	w.Projects, w.ProjectRows = projectRows(sessions, share)
 	if admitted != nil {
-		w.ProjectScopes = projectScopes(sessions, share, admitted)
+		w.ProjectScopes = projectScopes(sessions, share, admitted, models)
 	}
 	sortRows(sessions)
 	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit)
@@ -324,12 +340,85 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	return w
 }
 
-func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func(string) bool) []UsageProjectScope {
+// observeScopeModels uses the configurations that account for a session's usage. The representative
+// session model and its top-three configuration list are for display and cannot attribute the thread total.
+func (v PerfView) observeScopeModels(s PerfSession, from, through string, models map[UsageModelKey]UsageModelObservation) map[UsageModelKey]UsageModelObservation {
+	type dayKey struct{ date, model string }
+	type modelDay struct {
+		tokens, responseTokens, output int64
+		effort, effortStatus           string
+		incomplete                     bool
+	}
+	days := map[dayKey]modelDay{}
+	hasIncomplete := false
+	for _, d := range s.Days {
+		if d.Day < from || d.Day > through || unnamedModel(d.Model) || d.Model == "codex-auto-review" {
+			continue
+		}
+		total, complete := d.CompleteTotal()
+		if total == 0 && d.ObservedOutputTokens <= 0 && d.ObservedRequests <= 0 {
+			continue
+		}
+		key := dayKey{d.Day, d.Model}
+		entry, exists := days[key]
+		entry.tokens = sat(entry.tokens, total)
+		entry.incomplete = entry.incomplete || !complete
+		hasIncomplete = hasIncomplete || !complete
+		// Day rollups have no individual timestamps. Take the leading observed configuration
+		// for the model on that day, with reported effort winning an output tie.
+		if !exists || d.ObservedOutputTokens > entry.output ||
+			(d.ObservedOutputTokens == entry.output && d.EffortStatus == "reported" && entry.effortStatus != "reported") {
+			entry.output, entry.effort, entry.effortStatus = d.ObservedOutputTokens, d.Effort, d.EffortStatus
+		}
+		days[key] = entry
+	}
+	if hasIncomplete {
+		for _, r := range v.Ledger.UsageSessions[s.Key] {
+			key := dayKey{day(r.At), r.Model}
+			entry, ok := days[key]
+			if !ok || !entry.incomplete || r.Source != s.Source || r.At.After(v.Now) {
+				continue
+			}
+			entry.responseTokens = sat(entry.responseTokens, max(0, r.Buckets.Sum()))
+			days[key] = entry
+		}
+	}
+	for key, d := range days {
+		at, err := time.ParseInLocation(time.DateOnly, key.date, time.Local)
+		if err != nil {
+			continue
+		}
+		if day(s.LastAt) == key.date && s.LastAt.After(at) && !s.LastAt.After(v.Now) {
+			at = s.LastAt
+		}
+		if models == nil {
+			models = map[UsageModelKey]UsageModelObservation{}
+		}
+		id := UsageModelKey{Source: s.Source, Model: key.model}
+		entry := models[id]
+		// Same-day response totals can recover old observations. The two sources can cover
+		// the same requests, so take their largest accounted subtotal instead of adding both.
+		entry.Tokens = sat(entry.Tokens, max(d.tokens, d.responseTokens))
+		if at.After(entry.LastAt) || (at.Equal(entry.LastAt) && d.effortStatus == "reported" &&
+			(entry.EffortStatus != "reported" || d.effort < entry.Effort)) {
+			entry.LastAt, entry.Effort, entry.EffortStatus = at, d.effort, d.effortStatus
+		}
+		models[id] = entry
+	}
+	return models
+}
+
+func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func(string) bool, models map[string]map[UsageModelKey]UsageModelObservation) []UsageProjectScope {
 	bySubscription := map[string][]UsageRow{}
 	for _, session := range sessions {
 		if session.Tokens.Total > 0 && session.SubscriptionRef != nil && admitted(*session.SubscriptionRef) {
 			ref := *session.SubscriptionRef
 			bySubscription[ref] = append(bySubscription[ref], session)
+		}
+	}
+	for ref, observed := range models {
+		if len(observed) > 0 && bySubscription[ref] == nil {
+			bySubscription[ref] = nil
 		}
 	}
 	refs := make([]string, 0, len(bySubscription))
@@ -342,7 +431,7 @@ func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func
 		members := bySubscription[ref]
 		_, projects := projectRows(members, share)
 		sortRows(projects)
-		scopes = append(scopes, UsageProjectScope{SubscriptionRef: ref, SessionCount: len(members), Projects: projects})
+		scopes = append(scopes, UsageProjectScope{SubscriptionRef: ref, SessionCount: len(members), Projects: projects, Models: models[ref]})
 	}
 	return scopes
 }

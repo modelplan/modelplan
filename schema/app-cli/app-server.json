@@ -2234,6 +2234,13 @@
     "CockpitUsageProjectScope": {
       "additionalProperties": false,
       "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageScopedModel"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "otherProjects": {
           "minimum": 0,
           "type": "integer"
@@ -2260,6 +2267,41 @@
         "sessionCount",
         "projects",
         "otherProjects"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageScopedModel": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "tokens",
+        "effort",
+        "lastObservedAt"
       ],
       "type": "object"
     },
