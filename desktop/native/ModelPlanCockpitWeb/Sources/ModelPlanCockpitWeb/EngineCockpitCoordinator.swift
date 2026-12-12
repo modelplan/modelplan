@@ -432,7 +432,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Builds the Glance form of the page for a context (the app's verified bundle and appearance).
   public var makeGlancePage: GlancePageFactory?
   /// The Glance page was made or went away; the app installs its view in the Glance panel's content host.
-  public var onGlancePageChanged: ((any CockpitGlancePage)?) -> Void)?
+  public var onGlancePageChanged: (((any CockpitGlancePage)?) -> Void)?
   /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
   public var onGlanceIntent: ((CockpitIntent) -> Void)?
   public private(set) var glancePage: (any CockpitGlancePage)?
