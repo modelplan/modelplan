@@ -1,62 +1,88 @@
 <div align="center">
 
-<a href="https://modelplan.ai"><img src="docs/assets/banner.jpg" alt="ModelPlan: which coding model, at which effort, on which plan" width="100%"></a>
+<a href="https://modelplan.ai"><img src="docs/assets/banner.jpg" alt="ModelPlan: every AI coding quota at a glance" width="100%"></a>
 
-**Which AI coding model should you use, at which reasoning effort, and is one more step up worth it?**<br>
-ModelPlan answers from live, checkable public data, on the web and inside Claude Code, Codex and your terminal.
+**Every AI coding quota at a glance, right from your Mac menu bar, and which model and effort is worth spending it on.**<br>
+A quota cockpit for Claude Code, Codex, Gemini CLI, Cursor, ZCode and more, built on public data you can check at [modelplan.ai](https://modelplan.ai).
 
 [![Release](https://img.shields.io/github/v/release/modelplan/modelplan?style=flat-square&color=df604c&label=release)](https://github.com/modelplan/modelplan/releases)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20·%20Apple%20silicon-8fa3b0?style=flat-square)](docs/install-beta.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/modelplan/modelplan/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/modelplan/modelplan/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-d4b994?style=flat-square)](LICENSE)
-[![Data: CC BY 4.0](https://img.shields.io/badge/data-CC%20BY%204.0-d4b994?style=flat-square)](data/)
 [![Website](https://img.shields.io/badge/modelplan.ai-live-f0a35e?style=flat-square)](https://modelplan.ai)
 [![Stars](https://img.shields.io/github/stars/modelplan/modelplan?style=flat-square&color=f6d38a)](https://github.com/modelplan/modelplan/stargazers)
 
-[Website](https://modelplan.ai) · [Quick start](#quick-start) · [Screenshots](#what-you-get) · [How it works](#how-it-works) · [FAQ](#faq) · [Methodology](METHODOLOGY.md) · [简体中文](README.zh-CN.md)
+[Mac app](#the-mac-app) · [Only in ModelPlan](#only-in-modelplan) · [Website](#modelplanai) · [Plugins and Skill](#inside-your-coding-agent) · [Privacy](#how-it-works-and-privacy) · [FAQ](#faq) · [简体中文](README.zh-CN.md)
 
 </div>
 
-## Why ModelPlan
+<!-- GIF 1 (after test build 10): menu bar icon → cockpit opens → engine table, one cell turns red ("est. run-out"), a nozzle glows -->
 
-[Choose an entry point: Mac App, plugins or Skill](docs/product-surfaces.md).
+> [!NOTE]
+> **Mac beta: unsigned test build.** macOS 15 or later on Apple silicon. It is not yet signed or notarized by Apple, so the first launch needs one extra step in System Settings: [install guide](docs/install-beta.md) · [download page](https://modelplan.ai/download). Signed builds that update themselves come later.
 
-Most leaderboards compare every model at its **top** setting. But inside one model, going from Low to Max often costs several times more and takes several times longer, for a few points of ability. What you actually run is a model *at an effort*.
+## The Mac app
 
-- **★ Recommended effort.** Every model gets its best-value effort, and you see exactly what one more step up buys (`+4.8 ability`) and costs (`×1.37`).
-- **A leaderboard at that effort.** Models are ranked at their own ★ effort, the setup you would really use, with cost per reference coding task and task time beside ability. Outclassed models (costlier and no stronger) are called out, and if you are on one, the CLI tells you once what to switch to: Fable 5.1 → Opus 5.5 (+2.5 points at ×0.52), GPT-6 Astra → GPT-6.1 Sol (about the same at ×0.18).
-- **Your own quota.** The Skill and CLI read your local Claude Code and Codex 5-hour and weekly windows (never uploaded). The CLI also reads ZCode's and OpenCode's (V2) local databases, read-only, for tokens per day, session and project. The CLI also keeps a local history of how much of each window you used and under which model and effort (`modelplan history`), the basis for suggesting a default effort from your own weeks, and measures your own speed per model, effort and Fast: output tok/s, time to first token, turn time and tokens, against ★ (`modelplan effort`, `modelplan history`; read from the harness logs' timestamps and token counts only). Plenty left before a reset? Step up, or turn on Codex Fast. Tight, or a recent burst that would use it up within three hours? Stay at ★ or step down, with the time it runs out. After a reset, it reminds you once to go back to the model and effort you used before (and to turn Codex Fast off).
+ModelPlan lives in your menu bar. Click the icon and the **cockpit** opens: one engine per subscription, one fader per model.
 
-- **Gemini CLI local usage (optional).** `modelplan usage gemini enable` allows read-only tokens/model/day/session accounting from Gemini’s own local chat history. `modelplan usage gemini` displays it; `disable` stops it. No credentials or remote quota are read, and no host is called. Missing counters stay `--`.
+- **Every quota in one table (the engine table).** Each subscription gets a column with its 5-hour, weekly and extra limits side by side (scoped windows such as MCP or Opus are named), each with its reset countdown. It stays quiet while you have enough, and turns red only when a window may run out before it resets. A glowing nozzle shows which tool is working right now.
+- **The Quota Widget on your screen edge.** A row of rings, one per subscription, docks beside your work, so you see your quota without opening anything. Point at a ring and it magnifies; click it for a card with every window and its reset time. Drag the widget to the left, right or bottom edge and it snaps there; pick size S, M or L, or let it fold into a thin sliver that still shows a used-up plan in red.
+- **Alerts you can trust.** The alert lamp flashes when a window is about to run out, when a vendor announces or confirms a quota reset, or when a reserve expires. Press it for the list.
+- **Connects to the tools you already use.** It detects Codex, Claude Code, Gemini CLI, Cursor, ZCode and more on your Mac, and reads each one only after you allow it.
 
-- **Other plans (optional).** `modelplan connect zai` reads Z.ai / GLM Coding Plan usage natively, with the API key you keep in `Z_AI_API_KEY` (`--region bigmodel-cn` for open.bigmodel.cn), `modelplan connect opencodego` reads OpenCode Go with `OPENCODE_API_KEY`, and `modelplan connect kiro` asks Kiro's own CLI (`kiro-cli acp`, no prompt sent; Kiro keeps its sign-in). Each key is sent only to its vendor's usage endpoint and never stored; `modelplan connections` shows which reader serves each plan. For the rest, `modelplan codexbar enable cursor zai` reads Copilot, Cursor, Z.ai / GLM, Kiro or OpenCode Go usage through the open-source [CodexBar](https://github.com/steipete/CodexBar) CLI, fetched at a pinned, checksum-checked release (macOS and Linux only). CodexBar keeps the sign-ins; this client keeps only percentages and reset times. Tell it which plan pays (`modelplan declare zhipu-global-pro legacy-v2`) and advice follows how that plan counts: on a per-request plan it never says step down, and points to the next off-peak hours instead.
+<!-- GIF 2 (after test build 10): quota widget at the screen edge: a ring drains and turns red, hover magnifies, the card opens, drag and snap to another edge, fold into the sliver -->
 
-`modelplan connect cursor` opts into native personal quota using Cursor’s local editor sign-in read-only. It calls private dashboard endpoints on `cursor.com` / `api2.cursor.sh`, never refreshes or stores credentials, and keeps unsupported sign-ins unknown. `--backend codexbar` explicitly selects the existing fallback. [Source paths and limitations](docs/cursor-native-quota.md).
+## Only in ModelPlan
 
-`modelplan connect minimax` opts into plan quota using `MINIMAX_CODING_API_KEY` (or `--key-env NAME`), with `--region international` (default) or `china`. It calls only the selected region, stores no key, and leaves unsupported quota unknown. [Endpoints and privacy](docs/minimax-quota.md).
+### Try an effort before you commit
 
-`modelplan connect copilot` opts in to monthly premium-request usage from the installed, signed-in Copilot runtime (`account.getQuota`), without starting a session or importing tokens. `modelplan disconnect copilot` disables it. If the runtime is missing or incompatible, explicitly choose the existing bridge with `modelplan connect copilot --backend codexbar`; its sign-in remains in CodexBar. `modelplan connections` discloses the runtime command, host boundary and credential handling.
-- **Plans and windows.** Coding plan prices and quotas by maker, model and price band; off-peak hours, peaks and public quota resets on a week calendar.
-- **In your tools.** One open-source Skill for any agent, plugins for Claude Code and Codex, and a single-binary CLI, all reading the same verified publication as the website.
+Each fader is a model you use, with its ★ recommended effort engraved beside it. Push a fader one step and the main screen shows what that step adds in ability and multiplies in cost and time. It is a local comparison: your running session is never changed. Press the model's name for its effort page, every effort side by side, Fast included.
 
-## Quick start
+<!-- GIF 3 (after test build 10): push a fader one detent, the screen updates ± ability, × cost, × time; press the name strip, the effort page opens -->
+<img src="docs/assets/effort-en.webp" alt="Effort console: ability, cost and task time at every effort, with Fast" width="100%">
 
-**The Skill** works in Claude Code, Codex, Cline, Amp and 15+ other agents:
+### A 3D launch field of every model
 
-```sh
-npx skills add modelplan/modelplan
-```
+The porthole shows the fleet: every rocket is a published model, ranked by ability and cost at its ★ effort. Click the porthole and the 3D launch field opens across most of your screen. Switch between your models and all of them, search, and fly in to any rocket. The same field is the front page of [modelplan.ai](https://modelplan.ai).
 
-Then ask your agent: *"Which model and effort should I use for this refactor?"* or *"My 5-hour window resets in 40 minutes, should I step up?"*
+<!-- GIF 4 (after test build 10): click the porthole, the 3D launch field opens, the camera turns, fly in to one rocket -->
+<img src="docs/assets/launch-en.webp" alt="Launch field: every model climbs to its ability at its recommended effort" width="100%">
+
+### Calendar and official reset news
+
+A 7-day calendar for every subscription: 5-hour, weekly and monthly resets, peak and off-peak hours, when you are expected to run out, and when a reserve expires. When a vendor announces a quota reset, it shows up as announced, then confirmed, and a banked extra reset lands in your reserve. Each subscription column also carries a 24-hour strip of what comes next.
+
+<!-- GIF 5 (after test build 10): calendar page: an official reset turns from announced to confirmed, peak and off-peak bands, est. run-out marker -->
+
+### Where your usage went
+
+The main screen keeps the rest: usage and cost for today, 7 or 30 days, as bars or an hour-by-day heatmap; the models you use and their share (Models page); and a breakdown by project and session.
+
+## Without the app
+
+### modelplan.ai
+
+No install: the launch field, a leaderboard at each model's ★ effort, the [effort console](https://modelplan.ai/effort), [coding plans](https://modelplan.ai/plans) by maker and price, and the [off-peak and reset calendar](https://modelplan.ai/windows). Everything the app shows about models and plans comes from this public, checkable publication.
+
+<img src="docs/assets/engine-en.jpg" alt="Which engine: ability against cost; the gold line joins the models worth picking" width="100%">
+
+Build on it: a read-only API with no key ([OpenAPI](https://modelplan.ai/openapi.json)), [llms.txt](https://modelplan.ai/llms.txt) for agents, and the reset calendar as [ICS](https://modelplan.ai/calendar.ics).
+
+### Inside your coding agent
+
+Plugins for Claude Code and Codex, and a Skill for any agent, bring the same advice into the session, on macOS and Linux. The app's Settings can install the plugins for you.
 
 <details>
-<summary><b>Claude Code plugin</b>: the Skill, <code>/modelplan:*</code> commands and a status line</summary>
+<summary><b>Claude Code plugin</b>: the Skill, <code>/modelplan:*</code> commands and an optional status line</summary>
 
 ```text
 /plugin marketplace add modelplan/modelplan
 /plugin install modelplan@modelplan
 ```
 
-The plugin fetches its own `modelplan` CLI (a pinned release, checksum-checked) in the background, so there is nothing else to install or upgrade; `/modelplan:setup` checks each part. Commands: `/modelplan:plan`, `/modelplan:effort`, `/modelplan:lineup`, and `/modelplan:statusline` to add the status line (asks before changing your settings). [More](claude-code/)
+The plugin fetches its own `modelplan` CLI (a pinned, checksum-checked release) in the background; `/modelplan:setup` checks each part. Commands: `/modelplan:plan`, `/modelplan:effort`, `/modelplan:lineup`, and `/modelplan:statusline` for the status line (it asks before changing your settings). [More](claude-code/)
+
+<img src="docs/assets/statusline-en.png" alt="Claude Code status line: live effort, 5-hour and weekly quota, reset countdown and a hint">
 
 </details>
 
@@ -68,151 +94,100 @@ codex plugin marketplace add modelplan/modelplan --sparse .agents --sparse codex
 codex plugin add modelplan-codex@modelplan
 ```
 
-Ask Codex to *"Open the ModelPlan dashboard"*. Needs Node.js 22+, found automatically when Codex has one. Setup check, optional CLI and uninstall: [more](codex/)
+Ask Codex to *"Open the ModelPlan dashboard"*. Needs Node.js 22+, found automatically when Codex has one. [More](codex/)
+
+<img src="docs/assets/codex-en.jpg" alt="ModelPlan dashboard in Codex">
 
 </details>
 
 <details>
-<summary><b>modelplan CLI</b>: a single static binary for macOS and Linux</summary>
+<summary><b>Skill</b>: for Cline, Amp and 15+ other agents</summary>
+
+```sh
+npx skills add modelplan/modelplan
+```
+
+Then ask your agent: *"Which model and effort should I use for this refactor?"* or *"My 5-hour window resets in 40 minutes, should I step up?"* To install by hand, copy [`skills/model-plan`](skills/model-plan/) into your agent's skills directory; it needs only a shell and anonymous HTTPS.
+
+</details>
+
+<details>
+<summary><b>modelplan CLI</b> (advanced): a single static binary for macOS and Linux</summary>
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/modelplan/modelplan/main/install.sh | sh
 modelplan lineup --dev anthropic
+modelplan quota
 ```
 
-With Go: `go install github.com/modelplan/modelplan/cli/cmd/modelplan@latest`. The Skill and plugins use it when it is installed and work without it. [More](cli/)
+The app and the plugins bundle it, so most people never install it directly. Lineups, effort ladders, quota, advice, local usage history and opt-in readers for more plans: [cli/README.md](cli/).
 
 </details>
 
-<details>
-<summary><b>Skill by hand</b></summary>
-
-Copy [`skills/model-plan`](skills/model-plan/) into `~/.claude/skills/model-plan` or your agent's skills directory. It needs only a shell and anonymous HTTPS.
-
-</details>
-
-## What you get
-
-### ★ The effort that is worth it, and what the next step costs
-
-Move the throttle and see ability, cost and task time for every native effort; switch on ⚡ Fast or ⚡⚡ Ultrafast to see how plan quota and time change.
-
-<img src="docs/assets/effort-en.webp" alt="Effort console: GPT-6 Astra from Med to Max, then Fast and Ultrafast" width="100%">
-
-### A leaderboard at each model's recommended effort
-
-<img src="docs/assets/launch-en.webp" alt="Lift-off: every model climbs to its ability at its recommended effort; dragging turns the axes" width="100%">
-
-<img src="docs/assets/engine-en.jpg" alt="Which engine: ability against cost, the gold line joins the models worth picking" width="100%">
-
-### Advice that knows your quota, inside Claude Code and Codex
-
-<table>
-<tr>
-<td width="56%" valign="top">
-
-**Claude Code status line**: live model and effort, 5-hour and weekly usage, the reset countdown, and a hint when it is worth acting (`↑High ×1.37` before a reset with allowance left, `↓` when a window is tight, `↺★` after a reset).
-
-<img src="docs/assets/statusline-en.png" alt="Claude Code status line">
-
-**CLI**: lineups, effort ladders, quota and advice.
-
-<img src="docs/assets/cli-en.png" alt="modelplan lineup and modelplan effort output">
-
-</td>
-<td width="44%" valign="top">
-
-**Codex dashboard**: GPT models at their ★ effort, the effort curves with a ⚡ switch, your Codex quota and public reset notices.
-
-<img src="docs/assets/codex-en.jpg" alt="ModelPlan dashboard in Codex">
-
-</td>
-</tr>
-</table>
-
-### Coding plans, off-peak hours and resets
-
-<img src="docs/assets/plans-en.jpg" alt="Plan Depot: coding plans by maker" width="100%">
-
-## Not just another leaderboard
-
-| | Typical leaderboard | ModelPlan |
-| --- | --- | --- |
-| Setting compared | each model's top setting | each model's ★ recommended effort, plus every other effort |
-| Cost | price per million tokens | cost of one reference coding task, at every effort |
-| Time | rarely | task time at every effort (estimates marked) |
-| One step up | not shown | `+ability` and `×cost` for each step |
-| Your quota | no | local Claude Code and Codex windows, never uploaded |
-| Plans | no | prices, quotas, off-peak hours and resets |
-| Where | a web page | web, API, Skill, CLI, Claude Code and Codex |
-
-## How it works
+## How it works and privacy
 
 ```mermaid
 flowchart LR
-  S["Public sources<br/>benchmarks · vendor pages · plan pages · news"] --> P["ModelPlan publication<br/>verified, content-hashed, rebuilt every few hours"]
+  S["Public sources<br/>benchmarks · vendor pages · plan pages · reset news"] --> P["ModelPlan publication<br/>verified, content-hashed, rebuilt every few hours"]
   P --> W["modelplan.ai"]
   P --> A["Read-only API<br/>/v1/client · llms.txt"]
-  A --> K["Skill"]
   A --> C["modelplan CLI"]
-  C --> CC["Claude Code plugin<br/>status line · hooks"]
-  C --> CX["Codex plugin<br/>dashboard · hooks"]
-  Q["Your quota files<br/>(stay on your machine)"] --> C
-  Q --> K
+  A --> K["Skill"]
+  C --> M["Mac app<br/>cockpit · widget · calendar"]
+  C --> CC["Claude Code and Codex plugins"]
+  Q["Your coding tools' sign-ins and logs<br/>(read on your Mac, after you allow each)"] --> C
 ```
 
-Every client reads only ModelPlan's verified public publication and the quota files your harness already writes locally. Rankings, verdicts and multipliers come from the publication; clients never compute their own. Formulas and sources: [METHODOLOGY.md](METHODOLOGY.md).
+Rankings, ★ efforts and multipliers come from the publication; no client computes its own. Formulas and sources: [METHODOLOGY.md](METHODOLOGY.md).
 
-**Principles:** open source (MIT) · read-only · anonymous, no account, no telemetry · quota is read on your machine only · it never switches your model or effort for you.
+- **Your readings stay on your Mac.** Quota, usage history and settings are kept locally and never uploaded.
+- **Sign-ins go nowhere new.** Each tool is read only after you allow it, and its credentials are sent only to that tool's own provider, never to ModelPlan.
+- **Public data comes in anonymously.** No account, no telemetry.
+- **Advice only.** It never switches your model or effort for you.
+
+Details: [modelplan.ai/privacy](https://modelplan.ai/privacy).
 
 ## FAQ
 
 <details>
-<summary><b>What is the ★ recommended effort?</b></summary>
+<summary><b>Is the Mac app signed?</b></summary>
 
-For each model, the native effort (Low, Medium, High, XHigh, Max…) with the best balance of ability, cost and task time. Higher efforts are shown with what they add and cost, so you can decide when a task deserves them. See [Methodology](METHODOLOGY.md).
+Not yet. The current beta is an ad-hoc signed test build that Apple has not notarized, so macOS asks you to approve the first launch in System Settings > Privacy & Security; the [install guide](docs/install-beta.md) walks through it. Signed and notarized builds with automatic updates come later. The app needs macOS 15 or later on Apple silicon.
 
 </details>
 
 <details>
-<summary><b>Why isn't ★ the top effort, or the vendor's default?</b></summary>
+<summary><b>Windows or Linux?</b></summary>
 
-By design. ★ is the best-value effort among a model's own efforts; the top effort is always listed beside it, and the website can switch every model to its top effort. Cheap models often get higher efforts than expensive ones because one step up costs cents rather than dollars. Vendor defaults also weigh responsiveness and rate limits, so they are shown beside ★ as a reference, not copied. The ability score is a frozen scale (50 = the September 2026 frontier average), so it can be below 0 or above 100.
+The app is macOS only, and Windows is not supported. On Linux, use the Claude Code or Codex plugin, the Skill or the CLI.
+
+</details>
+
+<details>
+<summary><b>What is the ★ recommended effort?</b></summary>
+
+For each model, the native effort (Low, Medium, High, XHigh, Max…) with the best balance of ability, cost and task time. Higher efforts are shown with what they add and cost, so you can decide when a task deserves them. It is not always the top effort or the vendor's default: cheap models often get higher efforts than expensive ones because one step up costs cents rather than dollars. See [Methodology](METHODOLOGY.md).
 
 </details>
 
 <details>
 <summary><b>Where do the numbers come from, and how fresh are they?</b></summary>
 
-Ability comes from public benchmarks (such as Artificial Analysis) on one scale; cost is the API cost of one reference coding task at official prices; time comes from public task timings, estimated and marked where missing. Plans come from official pages. A new publication is built and verified every few hours; the website and every client show when it was published.
+Ability comes from public benchmarks on one scale; cost is the API cost of one reference coding task at official prices; time comes from public task timings, estimated and marked where missing. Plans and reset news come from official pages and announcements. A new publication is built and verified every few hours, and every surface shows when it was published.
 
 </details>
 
 <details>
-<summary><b>Does anything about me leave my machine?</b></summary>
+<summary><b>Which models, plans and tools are covered?</b></summary>
 
-No. Clients download the public publication anonymously. Your Claude Code and Codex quota is read from local files and only used on your machine. The CLI's own records stay there too: the quota history, your measured speed, tokens per day for up to a year, and the folder names that name your projects in the desktop app (on by default). None of them is synced or uploaded. `modelplan project-labels off` hides the folder names and deletes the stored ones; `MODELPLAN_HISTORY=off` stops the records. There is no account and no telemetry.
+Current coding models from Anthropic, OpenAI, Google, xAI, Zhipu, Moonshot (Kimi), Xiaomi, MiniMax, Meta, Alibaba, DeepSeek and others, and their coding plans: the live list is on [modelplan.ai](https://modelplan.ai). Quota readers cover Codex, Claude Code, Gemini CLI, Cursor, ZCode and more; [docs/readers](docs/readers/) describes each one.
 
 </details>
 
 <details>
 <summary><b>Will it change my model or effort?</b></summary>
 
-Never. It advises; you switch. Quota hints are shown to you, not your agent; the agent gets one short task-start brief per session and stays quiet about models unless the setting clearly does not fit the task.
-
-</details>
-
-<details>
-<summary><b>Which models and plans are covered?</b></summary>
-
-Current coding models from OpenAI, Anthropic, Google, xAI, Zhipu, Moonshot (Kimi), Xiaomi, MiniMax, Meta, Alibaba, DeepSeek, Tencent and others, and their coding plans. The live list is on [modelplan.ai](https://modelplan.ai) and in [`/v1/client`](https://modelplan.ai/v1/client).
-
-</details>
-
-<details>
-<summary><b>Can I use the data in my own tool or agent?</b></summary>
-
-Yes: the read-only API needs no key ([OpenAPI](https://modelplan.ai/openapi.json)), agents can start from [llms.txt](https://modelplan.ai/llms.txt), and the off-peak and reset calendar is available as [ICS](https://modelplan.ai/calendar.ics).
+Never. It advises; you switch. Trying an effort on a fader is a local comparison and leaves your session alone.
 
 </details>
 
@@ -220,19 +195,17 @@ Yes: the read-only API needs no key ([OpenAPI](https://modelplan.ai/openapi.json
 
 | | Directory | What it is |
 | --- | --- | --- |
-| **ModelPlan Skill** | [`skills/model-plan/`](skills/model-plan/) | The main client, for any agent with Skills: model and effort choice, the multiplier for each step up, planning around your remaining quota and reset times |
-| Claude Code plugin | [`claude-code/`](claude-code/) | The Skill, `/modelplan:*` commands, status line and a prompt hook that shows you new hints and gives Claude a short task-start brief once per session and a factual line when quota runs low (re-sent after compaction) |
-| Codex plugin | [`codex/`](codex/) | The Skill and a GPT effort dashboard with a ⚡ Fast / Ultrafast switch, your Codex quota and public reset notices |
-| Desktop app (preview) | [`desktop/`](desktop/) | A macOS menu bar app: the quota left and the current hint in the menu bar, a popover with your sessions, quota and effort curves, and a notification once per piece of advice. Ad-hoc signed, not notarized |
-| `modelplan` CLI | [`cli/`](cli/) | Single static binary: `lineup`, `effort`, `models`, `quota`, `advise`, `statusline`, `sync`, `doctor` |
-| Open data | [`data/`](data/) | The reviewed data behind the site: plan tiers, prices, quota metering, calendars, model identities and effort policies. Mirrored from modelplan.ai on every change, one pull request each |
+| **Mac app** | [`desktop/`](desktop/) | The menu bar cockpit, quota widget and calendar |
+| Claude Code plugin | [`claude-code/`](claude-code/) | The Skill, `/modelplan:*` commands, an optional status line and a prompt hook with quota hints |
+| Codex plugin | [`codex/`](codex/) | The Skill and a GPT effort dashboard with your Codex quota and public reset notices |
+| Skill | [`skills/model-plan/`](skills/model-plan/) | Model and effort choice for any agent with Skills |
+| `modelplan` CLI | [`cli/`](cli/) | The shared engine: publication reader, quota readers, local history |
+| Open data | [`data/`](data/) | The reviewed data behind the site: plan tiers, prices, quota metering, calendars, model identities and effort policies |
 | Methodology | [`METHODOLOGY.md`](METHODOLOGY.md) | How ability, cost, time and the ★ effort are worked out, and the sources |
-
-Mac beta installation (ad-hoc signed, not notarized): [English](docs/install-beta.md) · [简体中文](docs/mac-beta-install.zh-CN.md).
 
 ## Contributing
 
-Wrong price, quota, effort or news item? [Report a data problem](https://github.com/modelplan/modelplan/issues/new?template=data-problem.yml); the **Report** links on modelplan.ai fill in the page and item for you. Bugs, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+Trying the Mac beta? [Send beta feedback](https://github.com/modelplan/modelplan/issues/new?template=beta-feedback.yml). Wrong price, quota or reset? [Report a data problem](https://github.com/modelplan/modelplan/issues/new?template=data-problem.yml); the **Report** links on modelplan.ai fill in the page and item for you. Bugs, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 If ModelPlan saves you quota or money, a ⭐ helps others find it.
 
