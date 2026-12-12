@@ -94,3 +94,36 @@ test('D712: every English rocker label stays on a single line at 1×', async ({ 
     expect(lines.every(count => count === 1)).toBe(true);
   }
 });
+
+test('D753: About uses the approved artwork ink on both live finishes', async ({ page }) => {
+  const receive = await openPanel(page, 'about');
+  const mark = page.locator('.te-panel-mark');
+  const colours = { day: [43, 44, 45], night: [185, 187, 190] };
+  for (const theme of ['day', 'night']) {
+    expect(await receive({ ...state, theme, reduceMotion: true })).toBe(true);
+    const art = await mark.evaluate(async node => {
+      const style = getComputedStyle(node);
+      const url = style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1];
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const context = canvas.getContext('2d');
+      if (!url || !context) return null;
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      context.drawImage(image, 0, 0, 128, 128);
+      const pixels = context.getImageData(0, 0, 128, 128).data;
+      const opaque = new Set();
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3] === 255) opaque.add(pixels.slice(i, i + 3).join(','));
+      }
+      return { mask: style.maskImage, opaque: [...opaque] };
+    });
+    expect(art?.mask).toBe('none');
+    expect(art.opaque).toContain(colours[theme].join(','));
+    // Premultiplied alpha can round a channel by one at an overlapping edge.
+    for (const pixel of art.opaque) {
+      expect(pixel.split(',').every((channel, i) => Math.abs(Number(channel) - colours[theme][i]) <= 1)).toBe(true);
+    }
+  }
+});
