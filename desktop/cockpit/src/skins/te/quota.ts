@@ -7,6 +7,7 @@ import { accountWorkingUntil } from '../../session-activity.js';
 
 export const PAGE_SIZE = 4;
 export const STALE_MS = 10 * 60_000;
+const RETAINED_AVAILABILITY_MS = 60 * 60_000;
 
 export interface QuotaWindow {
   wire: WireWindow;
@@ -92,8 +93,14 @@ export function limiting(windows: QuotaWindow[]): QuotaWindow | undefined {
     (a.remaining ?? Infinity) - (b.remaining ?? Infinity))[0];
 }
 
+export function canUseQuotaReading(row: QuotaRow, now: number): boolean {
+  const age = now - row.observed;
+  return !row.failed && !row.consent && (!row.stale || (age >= 0 && age <= RETAINED_AVAILABILITY_MS));
+}
+
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
-  const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
+  const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS,
+    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
     [window.reset, time(window.wire.validUntil), window.runOut ?? NaN])]).filter(value => value > now));
   return Number.isFinite(next) ? next : null;
 }
