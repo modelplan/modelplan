@@ -270,7 +270,11 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-where-session b { display:block; color:var(--te-ink); font:700 14px/20px 'DM Sans',system-ui,sans-serif }
 .te-deck .te-where-session small, .te-deck .te-where-labels small, .te-deck .te-where-projects li small {
   color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-where-session > span small { display:block; margin-top:4px }
+.te-deck .te-where-session .te-where-tool { display:flex; align-items:center; gap:5px; margin-top:3px }
+.te-deck .te-where-tool .te-vendor { width:16px; height:16px }
+.te-deck .te-where-status span { display:block; margin-top:4px; padding-left:8px }
+.te-deck .te-where-model .star { color:var(--te-accent); font-style:normal }
+.te-deck .te-where-session sup, .te-deck .te-where-projects sup { color:var(--te-muted); font:500 11px/1 'DM Sans',system-ui,sans-serif; vertical-align:baseline }
 .te-deck .te-where-session > span, .te-deck .te-where-session > small { white-space:nowrap; min-width:0; overflow:auto }
 .te-deck .te-where-session strong { color:var(--te-ink); font:700 19px/20px 'DM Sans',system-ui,sans-serif; text-align:right }
 .te-deck .te-where-status i { display:inline-block; width:4px; height:4px; margin-right:4px; border-radius:50%; background:var(--te-ink) }
@@ -282,18 +286,31 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-top:has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
 .te-deck .te-where-session .te-reading-clip { justify-content:flex-end }
 .te-deck .te-top[data-models=true] .te-screen-title { height:40px }
-.te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
+.te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-effort-map { display:block; width:100%; max-height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 .te-deck .te-effort-map .guide { stroke:var(--te-rule) }
 .te-deck .te-effort-map .focus { color:var(--te-ink) }
-.te-deck .te-effort-map .secondary { color:#5a5a57 }
+.te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
+.te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
 .te-deck .te-effort-map circle { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1 }
 .te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px 'DM Sans',system-ui,sans-serif }
 .te-deck .te-effort-map text.model-name { fill:var(--te-ink); font-weight:700 }
-.te-deck .te-effort-map text.star { fill:var(--te-accent); font-weight:700 }
+.te-deck .te-effort-map tspan.star { fill:var(--te-accent); font-weight:700 }
+
+.te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
+.te-deck .te-effort-map .secondary text.model-name { fill:var(--te-muted) }
+.te-deck .te-effort-map .focus [data-role=te-tier-label] { fill:var(--te-ink) }
+.te-deck .te-map-header { display:flex; flex:none; justify-content:flex-end; align-items:baseline;
+  gap:8px; padding-left:8px; text-align:right }
+.te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif; white-space:nowrap }
+.te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
+.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div { grid-template-columns:1fr; gap:3px }
+.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div > span:first-child { color:var(--te-muted) }
+.te-deck .te-top[data-models=true] + .te-lower [data-role=comparison-value] { font:700 19px/20px 'DM Sans',system-ui,sans-serif }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }
 .te-panel > header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; height:24px }

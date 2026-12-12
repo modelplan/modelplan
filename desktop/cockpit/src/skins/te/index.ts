@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 import type { Appearance, CockpitView, ShellState } from '../../bridge.js';
-import type { CockpitActions, CockpitSkin, DeckModel } from '../../deck-model.js';
+import { deckModel, type CockpitActions, type CockpitSkin, type DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { COCKPIT_RANGES, INITIAL_RANGE, nextCockpitRange, type CockpitRange } from '../../range.js';
+import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { cardFacts } from '../../calendar-data.js';
 import { createCautionMemory } from '../../caution-ack.js';
 import { cautionItems, readWindows } from '../../caution.js';
@@ -156,7 +157,7 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
   }
 
-  function compare(key: ModelKey) {
+  function compare(key: ModelKey, markCurrent = false) {
     const showing = preview && !holdingDial;
     const level = key.model.efforts.find(effort => effort.effort === (showing ? preview : key.current));
     const current = key.model.efforts.find(effort => effort.effort === key.current);
@@ -175,7 +176,8 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
       const sign = change === 0 ? '±' : change < 0 ? '−' : '+';
       return `${sign}${Math.abs(change)}%`;
     };
-    return `<h2><span class="te-badge">${showing ? review("previewBadge") : teModelWords[appearance.locale].current}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
+    const star = markCurrent && !showing && level.effort === key.model.recommended ? '<i class="star">★</i>' : '';
+    return `<h2><span class="te-badge">${showing ? review("previewBadge") : teModelWords[appearance.locale].current}${star}${effortMark(level.effort)}</span> ${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, a, b, ability]) => {
         const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
         const shown = a === null || scale <= 0 ? 0 : a / scale;
@@ -401,19 +403,16 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     const usage = screenPage === 1 && !firstRun && !focusedTool ? usageHTML(model?.data, selected ? [selected] : rows, visible,
       selected, models, now, usageDeliveryAt, range, appearance.locale, rowBrand, row => observe(row, now), bar) : undefined;
     const where = screenPage === 2 && !firstRun && !focusedTool ?
-      whereHTML(model?.data, rows, selected, range, appearance, now) : undefined;
+      whereHTML(model?.data, rows, selected, range, appearance, now, rowBrand) : undefined;
     const modelsPage = screenPage === 3 && !firstRun && !focusedTool;
-    const modelView = modelsPage ? {
-      top: modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale),
-      lower: (key ? compare(key) : '') + `<p class="te-muted">${teModelWords[appearance.locale].switchView}</p>`,
-      labels: '',
-    } : undefined;
+    const map = modelsPage ? modelMap(models, key, showingPreview ? preview : null, wireframe, appearance.locale) : undefined;
+    const modelView = map ? { top: map.html, lower: key ? compare(key, true) : '', labels: '' } : undefined;
     const pageView = usage ?? where ?? modelView;
     const pagePrefix = tePageNames[appearance.locale][screenPage] + ' · ';
-    const heading = firstRun && appearance.teTour ? teTourWords[appearance.locale].firstRun :
-      pageView ? pagePrefix + (usage?.scopeLabel ?? (selected ? local(selected.row.name) : text('all'))) :
-      focusedTool && screenPage === 1 ? pagePrefix + focusedTool.name :
-      selected ? text('quotaPrefix') + local(selected.row.name) : focusedTool ? text('quotaPrefix') + focusedTool.name : text('quotaAll');
+    const heading = firstRun && appearance.teTour ? teTourWords[appearance.locale].firstRun : pageView ? pagePrefix + (map?.wireframe ?
+      teModelWords[appearance.locale].view3D : usage?.scopeLabel ?? (selected ? local(selected.row.name) : text('all'))) :
+      focusedTool ? pagePrefix + focusedTool.name :
+      selected ? text('quotaPrefix') + local(selected.row.name) : text('quotaAll');
     const rowsHTML = pageView?.top ?? (selected ? [selected] : visible).map(row => {
       const name = local(row.row.name);
       const plan = row.account?.plan.name ? local(row.account.plan.name) : '';
@@ -460,7 +459,7 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
       `<p class="te-muted">${review("noReminders")}</p>`}</section>` :
       more ? `<h2>${text('moreModels')}</h2>${models.slice(3).map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${html(entry.model.name)}</button>`).join('')}` :
-      pageView && (usage || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
+      pageView && (pageView !== where || !selected?.failed) && !(preview && key && !holdingDial) ? pageView.lower : conclusions(selected, visible, now, firstRun);
     top.setAttribute('aria-label', heading);
     top.dataset.single = String(!!selected || !!focusedTool);
     top.dataset.usage = String(!!usage);
@@ -469,7 +468,8 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     screen.dataset.consent = String(!!selected?.consent || firstRun || scope.startsWith('consent:'));
     const bank = maxPage && !selected ? `${page + 1}/${maxPage + 1}` : '';
     const pageMarker = bank ? `<small data-role="page-index">${bank}</small>` : '';
-    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${usage ?
+    const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${map ?
+      `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>${pageMarker}` : usage ?
       `<span class="te-usage-header-meta"><small data-role="te-usage-header-range">${usage.rangeLabel}</small>${pageMarker}</span>` :
       pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !glance ? `<div class="te-column-labels"><span></span><small>${text('fiveHours')}</small><small>${text('week')}</small><small>${text('other')}</small></div>` : '')}
@@ -864,7 +864,7 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     restoreAcked(ids) { reminderMemory.restore(ids); },
     forgetAcked() { reminderMemory.forget(); },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
-      if (model) model = { ...model, now };
+      if (model) model = deckModel(model.received, now);
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
@@ -893,12 +893,13 @@ function paint(root: HTMLElement, actions: CockpitActions, form: TEForm = 'deck'
     nextDeadline() {
       if (!model) return null;
       if (glance) return quotaDeadline(rows, model.now);
-      const quota = quotaDeadline(rows, model.now);
-      if (model.data.history?.coverage !== 'local-history') return quota;
-      return Math.min(quota ?? Infinity, nextUsageDeadline(model.now, screenPage === 1 ? range : '30d'));
+      const usage = model.data.history?.coverage === 'local-history' ?
+        nextUsageDeadline(model.now, screenPage === 1 ? range : '30d') : Infinity;
+      const next = Math.min(quotaDeadline(rows, model.now) ?? Infinity, nextSessionActivityDeadline(model.received, model.now), usage);
+      return Number.isFinite(next) ? next : null;
     },
     glance(value: boolean) { if (glance && offersDeck !== value) { offersDeck = value; refresh(); } },
-    tick(now) { if (model) { model = { ...model, now }; refresh(); } },
+    tick(now) { if (model) { model = glance ? { ...model, now } : deckModel(model.received, now); refresh(); } },
     detected(tools) {
       const selected = scope.startsWith('consent:') ? scope.slice(8) : '';
       if (selected && detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) scope = 'all';

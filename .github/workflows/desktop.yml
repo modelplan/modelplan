@@ -561,7 +561,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/merge-gates
+          sparse-checkout: |
+            scripts/merge-gates
+            scripts/ci-ok
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
