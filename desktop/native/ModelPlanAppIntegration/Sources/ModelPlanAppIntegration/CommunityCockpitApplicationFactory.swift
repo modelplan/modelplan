@@ -122,6 +122,12 @@ import ModelPlanResources
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
+            let openedForGlance = coordinator.onOpened
+            coordinator.onOpened = { [weak application] in
+                openedForGlance?()
+                application?.teDeckBecameVisible()
+            }
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
@@ -159,10 +165,40 @@ import ModelPlanResources
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
-        owner.deckConsent = { [weak application] tool, sources in
-            Task { @MainActor in
-                guard let application else { return }
-                await application.scopeConsentEntry.controller.allowDeckQuota(forTool: tool, disclosedSources: sources)
+        owner.deckConsent = { [weak application, weak owner] tool, sources in
+            guard let application, let owner, let page = owner.currentPage, let window = page.window,
+                  page.isInFront, window.attachedSheet == nil else { return }
+            let controller = application.scopeConsentEntry.controller
+            guard let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: sources) else { return }
+            let english = owner.appearance.locale == .en
+            let name = SettingsConnectionTool(rawValue: tool)?.title ?? tool
+            let paths = sources.sorted().map { source in
+                source == "runtime"
+                    ? (english ? "Local runtime interface" : "本机运行时接口")
+                    : (english ? "The tool’s status-line readings" : "该工具的状态栏读数")
+            }
+            let disclosure = english
+                ? "ModelPlan reads quota windows, remaining amounts and reset times. These readings stay on this Mac."
+                : "ModelPlan 读取额度窗口、余量和重置时间。这些读数只保存在这台 Mac 上。"
+            let alert = NSAlert()
+            alert.messageText = (english ? "Allow quota reading for " : "允许读取额度 · ") + name
+            alert.informativeText = (paths + [disclosure]).joined(separator: "\n")
+            alert.addButton(withTitle: english ? "Allow and read" : "同意并读取").keyEquivalent = ""
+            alert.addButton(withTitle: english ? "Cancel" : "取消").keyEquivalent = "\u{1b}"
+            alert.window.defaultButtonCell = nil
+            Task { @MainActor [weak owner, weak page, weak window] in
+                guard let page, let window, owner?.currentPage === page, page.isInFront,
+                      window.attachedSheet == nil else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                let reply = await alert.beginSheetModal(for: window)
+                guard reply == .alertFirstButtonReturn, owner?.currentPage === page, window.isVisible,
+                      page.stillDisclosesDeckQuota(forTool: tool, sources: sources) else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                await controller.confirm(confirmation.id)
             }
         }
         owner.finishTETour = { [weak application] in
@@ -730,9 +766,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
         case .deckConsent(let tool, let sources):
-            if owner.appearance.skin == .teSystem || owner.appearance.skin == .teSilver || owner.appearance.skin == .teBlack {
-                owner.deckConsent?(tool, sources)
-            }
+            owner.deckConsent?(tool, sources)
         case .deckDetent:
             if !owner.appearance.reduceMotion && owner.teFeel.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -786,6 +820,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
+    func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }

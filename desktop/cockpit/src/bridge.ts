@@ -20,7 +20,7 @@ export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember'|'deckConsent'|'deckDetent'|'teTourDone'|'openReaderPermissions';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'refreshMember'|'deckConsent'|'deckDetent'|'teTourDone'|'openReaderPermissions'|'glanceToDeck'|'glanceEscape'|'glanceDismiss';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -29,6 +29,8 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
+  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到操控台 instead of 展开. No receipt. */
+  {readonly type:'glance'; readonly offersDeck:boolean} |
   {readonly type:'display'; readonly data:WireCockpitData} |
   {readonly type:'visibility'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean} |
   {readonly type:'tick'; readonly nowUnixMs:string; readonly reason:'deadline'|'show'|'wake'|'unlock'|'clockChange'} |
@@ -65,6 +67,8 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
+  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到操控台). */
+  glance?(offersDeck:boolean):void;
   render(data:WireCockpitData,now:number):void;
   clear():void;
   nextDeadline():number|null;
@@ -149,6 +153,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
+    case 'glance': if(!keys(['offersDeck'])||typeof m.offersDeck!=='boolean') return no('glance.fields'); break;
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
     case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
@@ -290,6 +295,10 @@ export class CockpitBridge {
       case 'fieldClosed':
         try {this.view.fieldClosed?.();} catch {return this.no('fieldClosed.view');}
         this.sequence=BigInt(m.sequence);return true;
+      case 'glance':
+        // Presentation only: a page that is not the Glance form ignores it; a view error never unloads.
+        try {this.view.glance?.(m.offersDeck);} catch {return this.no('glance.view');}
+        this.sequence=BigInt(m.sequence);return true;
       case 'select':
         // A selection is presentation only: a view that cannot apply it is refused, never an unload.
         try {this.view.selectModel?.(m.model);} catch {return this.no('select.view');}
@@ -372,7 +381,7 @@ export class CockpitBridge {
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
-    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember','deckConsent','deckDetent','teTourDone','openReaderPermissions'].includes(action)) return false;
+    if(!this.isActive()||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','refreshMember','deckConsent','deckDetent','teTourDone','openReaderPermissions','glanceToDeck','glanceEscape','glanceDismiss'].includes(action)) return false;
     // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
     if(action==='openSettingsRow') {
       if(!tool||!(tool==='supported'||tool==='detected'||this.detectedIds.has(tool)))return false;

@@ -31,6 +31,9 @@ export const teCopy = {
     untilUsed: " until used up",
     preview: "Effort preview",
     close: "Close",
+    expand: "Expand",
+    toDeck: "To Deck",
+    expandLabel: "Expand to the Deck (⌘↩)",
     all: "All",
     next: "Next",
     alerts: "Alerts",
@@ -78,6 +81,9 @@ export const teCopy = {
     untilUsed: "后用完",
     preview: "档位预演",
     close: "收起",
+    expand: "展开",
+    toDeck: "到操控台",
+    expandLabel: "展开为操控台（⌘↩）",
     all: "全部",
     next: "翻页",
     alerts: "提醒",
@@ -248,6 +254,26 @@ export function teResetText(locale: keyof typeof teCopy, duration: string, deple
     (depleted ? 'Resets in ' : 'In ') + duration;
 }
 
+/** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
+export function teShortWindow(locale: keyof typeof teCopy, seconds: number | null): string | null {
+  if (!seconds) return null;
+  const hours = Math.round(seconds / 3600), days = Math.round(seconds / 86_400);
+  if (hours < 48) return locale === 'zh-CN' ? hours + '时' : hours + 'h';
+  return locale === 'zh-CN' ? (days === 7 ? '周' : days + '天') : days + 'd';
+}
+/** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
+export function teOverageReset(locale: keyof typeof teCopy, duration: string): string {
+  return locale === 'zh-CN' ? `超额按量 · ${duration}后恢复` : `Overage · resets in ${duration}`;
+}
+/** Design review #1716 r3: a pay-as-you-go or overage subscription in the availability line (same mark as teEarlyRunOut). */
+export function tePayAsYouGo(locale: keyof typeof teCopy, name: string): string {
+  return locale === 'zh-CN' ? `${name}（按量）` : `${name} (PAYG)`;
+}
+/** Design review #1716 (1): the availability line keeps one line; what does not fit is counted. */
+export function teAvailableSome(locale: keyof typeof teCopy, names: readonly string[], total: number): string {
+  return locale === 'zh-CN' ? `${teCopy[locale].available}${names.join(teCopy[locale].listSeparator)} 等 ${total} 家` :
+    `${teCopy[locale].available}${names.join(teCopy[locale].listSeparator)} +${total - names.length}`;
+}
 export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `储备 ${count} 次` : `Reserve ${count}`;
 }
@@ -261,13 +287,15 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
 export const teUsageWords = {
   en: {
     today: "Today · hourly", "7d": "7 days · daily", "30d": "30 days · weekly", now: "Today",
-    weeksAgo: "{n}w ago", lastWeek: "Last 7 days", share: "Share ", estimate: "est.",
+    weeksAgo: "{n}w ago", lastWeek: "This week", share: "Share ", estimate: "est.",
+    hourly: "Hourly", daily: "Daily", noRecord: "No record",
     tokens: "tokens", output: "output tokens", empty: "No recorded usage", noModels: "No model breakdown",
     waiting: "Waiting for consent", estimateLabel: "Est.", peak: "Hatch = peak",
   },
   "zh-CN": {
-    today: "今天 · 每小时", "7d": "7 天 · 每天", "30d": "30 天 · 每周", now: "今",
-    weeksAgo: "{n} 周前", lastWeek: "近 7 天", share: "占 ", estimate: "估算",
+    today: "今天 · 每小时", "7d": "7天 · 每天", "30d": "30天 · 每周", now: "今",
+    weeksAgo: "{n} 周前", lastWeek: "本周", share: "占 ", estimate: "估算",
+    hourly: "每小时", daily: "每天", noRecord: "没有记录",
     tokens: "token", output: "输出 token", empty: "没有用量记录", noModels: "没有型号明细",
     waiting: "等你同意", estimateLabel: "估算", peak: "斜线 = 高峰",
   },
@@ -277,14 +305,14 @@ export const teWhereWords = {
   en: {
     sessions: "Sessions", projects: "Projects", tokens: "Tokens", model: "Model",
     independent: "Independent chats", home: "Home folder", noProject: "No project", unnamed: "Unnamed project",
-    hidden: "Project name hidden", running: "Running", last: "Last {at}", count: "{n} sessions",
+    hidden: "Project name hidden", running: "Running", last: "Last seen {at} ago", count: "{n} sessions", oneSession: "1 session", countSeparator: " · ", activeCount: "{n} running",
     listed: "From the listed sessions", noSessions: "No sessions recorded", noProjects: "No projects recorded",
     moreSessions: "More sessions fall outside this list", moreProjects: "More projects fall outside this list",
   },
   "zh-CN": {
     sessions: "会话", projects: "项目", tokens: "token", model: "型号",
     independent: "独立对话", home: "主目录", noProject: "没有项目", unnamed: "未命名项目",
-    hidden: "项目名已隐藏", running: "运行中", last: "最近 {at}", count: "{n} 个会话",
+    hidden: "项目名已隐藏", running: "运行中", last: "最近 {at}前", count: "{n} 个会话", oneSession: "1 个会话", countSeparator: " ", activeCount: "运行中 {n} 个",
     listed: "按列表中的会话统计", noSessions: "没有会话记录", noProjects: "没有项目记录",
     moreSessions: "还有会话未列出", moreProjects: "还有项目未列出",
   },
@@ -292,14 +320,20 @@ export const teWhereWords = {
 
 export const teModelWords = {
   en: {
-    ladder: "Effort ladder", wireframe: "3D effort ladder", relativeCost: "Relative cost →", ability: "Ability ↑",
-    speed: "Speed ↗", noSpeed: "No published speeds for these tiers", empty: "No published tiers for models used in this range",
-    current: "Current ", switchView: "Press Models again to switch view",
+    ladder: "Effort ladder", wireframe: "3D effort ladder", costAxis: "Cost →", ability: "Ability ↑",
+    speed: "Speed ↗", noSpeed: "No published speed · showing flat view",
+    partialSpeed: "Some tiers lack published speed · showing flat view", empty: "No published tiers for models used in this range",
+    current: "Current ", view3D: "3D", ladderLegend: "Ability × relative cost",
+    wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best-value frontier",
+    compareHint: "Turn to compare", see3D: "Turn to compare · Models → 3D", seeFlat: "Turn to compare · Models → Flat",
   },
   "zh-CN": {
-    ladder: "档位梯子图", wireframe: "立体档位梯子图", relativeCost: "相对成本 →", ability: "能力 ↑",
-    speed: "速度 ↗", noSpeed: "这些档位没有已发布的速度", empty: "这个范围内用过的型号没有已发布的档位",
-    current: "当前 ", switchView: "再按「模型」切换视图",
+    ladder: "档位梯子图", wireframe: "立体档位梯子图", costAxis: "成本 →", ability: "能力 ↑",
+    speed: "速度 ↗", noSpeed: "没有已发布的速度，先看平面",
+    partialSpeed: "部分档位没有已发布的速度，先看平面", empty: "这个范围内用过的型号没有已发布的档位",
+    current: "当前 ", view3D: "立体", ladderLegend: "能力 × 成本（相对）",
+    wireframeLegend: "成本 × 速度 = 地板 · 能力 = 高度", frontier: "最划算的边界",
+    compareHint: "转旋钮比较", see3D: "转旋钮比较 · 再按「模型」看立体", seeFlat: "转旋钮比较 · 再按「模型」看平面",
   },
 } as const;
 
