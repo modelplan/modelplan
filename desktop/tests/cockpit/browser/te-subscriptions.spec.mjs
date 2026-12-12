@@ -103,8 +103,8 @@ test('D712: English subscription actions fit and login help stays in the status 
     version: 1, locale: 'en', theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system',
     contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
     subscriptionTools: [
-      { id: 'zai', name: 'ZCode', status: 'signed-out', attached: true, routes: ['local'], actions: ['retry'] },
-      { id: 'codex', name: 'Codex', status: 'failed', reason: 'file_unreadable', attached: true, routes: ['local'], actions: ['permissions'] },
+      { id: 'zai', name: 'ZCode', plan: '', last: '', location: '', status: 'signed-out', attached: true, routes: ['local'], actions: ['retry'] },
+      { id: 'codex', name: 'Codex', plan: '', last: '', location: '', status: 'failed', reason: 'file_unreadable', attached: true, routes: ['local'], actions: ['permissions'] },
     ],
   }))).toBe(true);
   const screen = page.locator('[data-role=te-sub-manager]');

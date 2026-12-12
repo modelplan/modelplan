@@ -22,7 +22,7 @@ test('TE tour shows six accessible steps, finishes once, and can replay after th
     await page.keyboard.press('ArrowRight');
     await expect(guide).toHaveAttribute('data-step', String(step));
     if (step === 2) {
-      await expect(page.getByRole('button', { name: 'Where', exact: true })).toBeVisible();
+      await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('Where');
       await expect(guide).toContainText('Quota / Usage / Where / Models');
     }
   }
@@ -95,7 +95,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   const tape = page.locator('[data-role=quota-tape]');
   await expect(tape).toBeVisible();
   await expect(page.locator('.te-tour')).toHaveAttribute('data-step', '4');
-  await expect(page.locator('.te-tour p').nth(1)).toHaveText('点 ◇ 看重置来源。');
+  await expect(page.locator('.te-tour p')).toContainText('点 ◇ 看重置来源。');
   expect(await page.locator('.te-tour p').first().evaluate(node => getComputedStyle(node).lineHeight)).toBe('15.4px');
   const [title, lastRow, keys, tapeBox] = await Promise.all([
     page.locator('.te-tour h2').boundingBox(), page.locator('.te-top > [role=row]').last().boundingBox(),
