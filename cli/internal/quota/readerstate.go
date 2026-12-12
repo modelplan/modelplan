@@ -819,7 +819,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 					f.ObservedAt = readerTime(a.ObservedAt)
 					if !a.ObservedAt.IsZero() && !a.ObservedAt.After(in.Now) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
-						f.WithinFreshness = in.Now.Before(*f.FreshUntil) && !managedReadingRetained(e)
+						f.WithinFreshness = in.Now.Before(*f.FreshUntil)
 					}
 					in.Accounts = append(in.Accounts, managedRowsAccount(provider, joinKey, a, p.Cache, in.Now, in.IdentityOff))
 				}
