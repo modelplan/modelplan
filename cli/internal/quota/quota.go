@@ -261,7 +261,10 @@ type Account struct {
 	sourceDetail string
 	Harness      *Harness `json:"harness,omitempty"`
 	Windows      []Window `json:"windows"`
-	Cards        []Card   `json:"cards,omitempty"`
+	// RevisionWindows preserves the source facts behind clock-projected Windows.
+	// Snapshot revisions use these to remain stable when a reset hides a window.
+	RevisionWindows []Window `json:"-"`
+	Cards           []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on

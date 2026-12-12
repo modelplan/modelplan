@@ -796,6 +796,27 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		old := codexGood(previous)
 		attemptWindows := len(s.Windows)
 		empty := s.Status == "ok" && attemptWindows == 0
+		// Usage credits are an independent fact from quota windows. A later failed
+		// attempt may outlive the window that owns Good, so carry the wallet on its
+		// own original clock while it is still within the retention contract.
+		if !s.UsageRead {
+			usageSource := previous
+			if usageSource != nil && !usageSource.UsageRead && usageSource.Good != nil {
+				usageSource = usageSource.Good
+			}
+			if usageSource != nil && usageSource.UsageRead && usageSource.Route == s.Route && usageSource.Usage != nil {
+				observedAt := usageSource.Usage.ObservedAt
+				if observedAt.IsZero() {
+					observedAt = usageSource.ObservedAt
+				}
+				if !observedAt.After(now) && now.Before(observedAt.Add(accountKeep)) {
+					usage := *usageSource.Usage
+					usage.ObservedAt = observedAt
+					s.Usage = &usage
+					s.UsageRead = true
+				}
+			}
+		}
 		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
@@ -1580,6 +1601,12 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		for _, candidate := range r.Accounts {
 			if candidate.Source == "codex" && candidate.Via == "" && candidate.Subscription == nil && (!newer || (!candidate.ObservedAt.Before(s.ObservedAt) && logsCoverRuntimeWindows(candidate, s.Windows, now))) {
 				failureSource(false) // the session-log reading wins; the retained windows are not merged
+				// Keep an independently observed wallet visible without binding it to
+				// the unbound session-log account that supplies the quota windows.
+				if current.UsageRead && current.Usage != nil {
+					r.Accounts = append(r.Accounts, Account{Source: "codex", Plan: current.Plan, ObservedAt: current.Usage.ObservedAt,
+						Credits: current.Usage, Via: "codex-account"})
+				}
 				return
 			}
 		}

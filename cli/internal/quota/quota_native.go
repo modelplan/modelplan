@@ -1026,7 +1026,9 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		e, ok := by[x.Provider]
 		e, ok = nativeJoin(p, x, e, ok, now)
 		bal := s.balance(x.Provider)
+		var revisionWindows []Window
 		if ok {
+			revisionWindows = append([]Window(nil), e.Windows...)
 			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
 		}
 		switch {
@@ -1063,7 +1065,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "stale", "Kimi reading older than 60 minutes"
 			account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
 				Windows: append([]Window(nil), e.Windows...), Via: "native", Subscription: e.binding("api-key"),
-				ReportedModels: e.ReportedModels, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
+				ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 			r.Accounts = append(r.Accounts, account)
 		case !now.Before(e.ObservedAt.Add(nativeKeep)) && len(e.Windows) == 0 || e.ObservedAt.After(now.Add(5*time.Minute)):
 			st.Status, st.Reason = "stale", quotaKeepReason()
@@ -1077,7 +1079,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				(len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
 				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
-					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
+					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 				if len(account.Windows) > 0 || account.Credits != nil {
 					r.Accounts = append(r.Accounts, account)
 				}
@@ -1091,7 +1093,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if x.Provider == "cursor" {
 				basis = "cursor-auth"
 			}
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
+			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
 				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		r.Sources = append(r.Sources, st)

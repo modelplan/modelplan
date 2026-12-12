@@ -400,7 +400,11 @@ func revision(in Input) string {
 		if c := a.Credits; c != nil {
 			x.Credits = &quota.Credits{Unlimited: c.Unlimited, Balance: c.Balance, ObservedAt: c.ObservedAt.UTC()} // not its age
 		}
-		for _, w := range a.Windows {
+		windows := a.Windows
+		if a.RevisionWindows != nil {
+			windows = a.RevisionWindows
+		}
+		for _, w := range windows {
 			used, usd := w.ObservedUsage()
 			x.Windows = append(x.Windows, window{Kind: w.Kind, Limit: w.Limit, ResetMode: w.ResetMode, Used: used, UsedUSD: usd, LimitUSD: w.LimitUSD,
 				Minutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
@@ -440,7 +444,11 @@ func revision(in Input) string {
 		v.Publication = in.State.PublicationID
 	}
 	for _, a := range in.Report.Accounts {
-		for _, w := range a.Windows {
+		windows := a.Windows
+		if a.RevisionWindows != nil {
+			windows = a.RevisionWindows
+		}
+		for _, w := range windows {
 			if requests := w.ObservedRequests(); requests != nil {
 				v.RequestReadings = append(v.RequestReadings, struct {
 					Source, Kind, Limit string
@@ -472,6 +480,9 @@ func validUntil(in Input, s Snapshot) *time.Time {
 		ts = append(ts, quota.Boundaries(a)...)
 		if !a.ObservedAt.IsZero() {
 			ts = append(ts, a.ObservedAt.Add(cachedKeep))
+		}
+		if a.Credits != nil && !a.Credits.ObservedAt.IsZero() {
+			ts = append(ts, a.Credits.ObservedAt.Add(cachedKeep))
 		}
 	}
 	if s.Publication != nil && s.Publication.CheckedAt != nil {

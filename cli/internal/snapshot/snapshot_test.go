@@ -1,7 +1,12 @@
 package snapshot
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 var now = time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
@@ -155,6 +161,80 @@ func TestRevisionAndValidUntil(t *testing.T) {
 	}
 	if d := clocked(now, 41); d.DataRevision == a.DataRevision {
 		t.Error("a changed reading changes the revision")
+	}
+}
+
+func TestCodexWalletExpiryIsScheduledOnItsOwnClock(t *testing.T) {
+	accountAt := now.Add(-24 * time.Hour)
+	walletAt := accountAt.Add(23 * time.Hour)
+	at := now
+	balance := 37.5
+	account := quota.Account{Source: "codex", Via: "codex-account", ObservedAt: accountAt,
+		Credits: &quota.Credits{Balance: &balance, ObservedAt: walletAt}}
+	in := Input{Report: quota.Report{Accounts: []quota.Account{account}}, Now: at}
+	s := Build(in)
+	want := walletAt.Add(24 * time.Hour)
+	if s.ValidUntil == nil || !s.ValidUntil.Equal(want) {
+		t.Fatalf("validUntil = %v, want wallet expiry %v", s.ValidUntil, want)
+	}
+}
+
+func TestMiniMaxResetChangesProjectionButNotRevision(t *testing.T) {
+	testenv.IsolateHome(t)
+	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	connectionsFile := filepath.Join(t.TempDir(), "connections.json")
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MINIMAX_CODING_API_KEY", "synthetic-key")
+	basis, ref := "api-key:minimax:international", "0123456789abcdef"
+	key := []byte("0123456789abcdef0123456789abcdef")
+	h := hmac.New(sha256.New, key)
+	_, _ = h.Write([]byte(basis + "\x00synthetic-key"))
+	identity := hex.EncodeToString(h.Sum(nil))
+	subscriptions, _ := json.Marshal(map[string]any{"schemaVersion": 1, "key": hex.EncodeToString(key), "refs": map[string]any{
+		identity: map[string]any{"ref": ref, "basis": basis, "lastAt": at},
+	}})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "subscriptions.json"), subscriptions, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reset, weeklyReset := at.Add(time.Minute), at.Add(7*24*time.Hour)
+	native, _ := json.Marshal(map[string]any{"schemaVersion": 1, "observedAt": at, "providers": []any{map[string]any{
+		"provider": "minimax", "region": "international", "keyEnv": "MINIMAX_CODING_API_KEY", "subscriptionRef": ref,
+		"status": "ok", "plan": "MiniMax", "observedAt": at,
+		"windows": []any{
+			map[string]any{"kind": "five_hour", "usedPercent": 30.0, "windowMinutes": 300, "resetsAt": reset, "observedAt": at},
+			map[string]any{"kind": "weekly", "usedPercent": 20.0, "windowMinutes": 10080, "resetsAt": weeklyReset, "observedAt": at},
+		},
+	}}})
+	if err := os.WriteFile(filepath.Join(cache, "observed", "native.json"), native, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := quota.SetConnection(connectionsFile, quota.QuotaSource{Provider: "minimax", Backend: quota.BackendNative, Enabled: true, Region: "international", KeyEnv: "MINIMAX_CODING_API_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: cache, ConnectionsFile: connectionsFile}
+	build := func(now time.Time) (Snapshot, quota.Report) {
+		r := quota.Read(paths, now)
+		return Build(Input{Report: r, Now: now}), r
+	}
+	before, beforeReport := build(at.Add(30 * time.Second))
+	if before.ValidUntil == nil || !before.ValidUntil.Equal(reset) {
+		t.Fatalf("reset boundary missing: %v; report: %+v", before.ValidUntil, beforeReport)
+	}
+	after, afterReport := build(reset)
+	var weeklyOnly bool
+	for _, a := range afterReport.Accounts {
+		if a.Source == "native:minimax" && len(a.Windows) == 1 && a.Windows[0].Kind == "weekly" {
+			weeklyOnly = true
+		}
+	}
+	if !weeklyOnly {
+		t.Fatalf("expired five-hour window was not pruned: %+v", afterReport.Accounts)
+	}
+	if before.DataRevision != after.DataRevision {
+		t.Fatalf("clock-only reset changed DataRevision: %s -> %s (reports %v / %v)", before.DataRevision, after.DataRevision, beforeReport.Accounts, afterReport.Accounts)
 	}
 }
 

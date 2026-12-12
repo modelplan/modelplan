@@ -145,6 +145,81 @@ func TestD726CodexWalletSurvivesIndependentWindowExpiry(t *testing.T) {
 	}
 }
 
+// A real failed refresh after the quota window ages out must carry forward a
+// newer wallet fact on its own observation clock.
+func TestD726CodexFailedRefreshKeepsFreshWalletAfterWindowExpiry(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	walletAt := acctNow.Add(23 * time.Hour)
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatalf("balance-only reading should complete: %v", err)
+	}
+	if prior := loadAccount(cache); prior.Status != "error" || prior.Good == nil || prior.Good.Usage == nil || !prior.Good.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("balance-only response was not retained beside the old window: %+v", prior)
+	}
+	failedAt := acctNow.Add(24 * time.Hour)
+	if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), failedAt); err == nil {
+		t.Fatal("a failing Codex reported success")
+	}
+	failed := loadAccount(cache)
+	var report Report
+	applyAccount(&report, cache, failedAt)
+	if len(report.Accounts) != 1 {
+		t.Fatalf("fresh wallet should keep the Codex account visible: %+v", report)
+	}
+	a := report.Accounts[0]
+	if len(a.Windows) != 0 {
+		t.Fatalf("expired quota windows remained visible: %+v", a.Windows)
+	}
+	if a.Credits == nil || a.Credits.Balance == nil || *a.Credits.Balance != 37.5 || !a.Credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("wallet value or original observation time lost after failed refresh: %+v (snapshot %+v)", a.Credits, failed)
+	}
+}
+
+func TestD726CodexWalletFallbackDoesNotBindToSessionLog(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	walletAt := acctNow.Add(23 * time.Hour)
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatalf("balance-only reading should complete: %v", err)
+	}
+	failedAt := acctNow.Add(24 * time.Hour)
+	if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), failedAt); err == nil {
+		t.Fatal("a failing Codex reported success")
+	}
+	logAt := failedAt.Add(time.Minute)
+	logAccount := Account{Source: "codex", Plan: "session-log plan", ObservedAt: logAt, Windows: []Window{{Kind: "weekly", ObservedAt: logAt}}}
+	report := Report{Accounts: []Account{logAccount}}
+	applyAccount(&report, cache, logAt)
+	if len(report.Accounts) != 2 {
+		t.Fatalf("expected separate log and wallet facts: %+v", report.Accounts)
+	}
+	var sawLog, sawWallet bool
+	for _, a := range report.Accounts {
+		switch {
+		case a.Plan == "session-log plan":
+			sawLog = len(a.Windows) == 1 && a.Credits == nil && a.Subscription == nil
+		case a.Credits != nil:
+			sawWallet = a.Subscription == nil && len(a.Windows) == 0 && a.Credits.Balance != nil && *a.Credits.Balance == 37.5 && a.Credits.ObservedAt.Equal(walletAt)
+		}
+	}
+	if !sawLog || !sawWallet {
+		t.Fatalf("session log and wallet were not kept separate: %+v", report.Accounts)
+	}
+}
+
 // A successful partial response may add and update facts without restarting
 // the clock on a fact it did not observe.
 func TestD726_RetentionKeepsFactsUntilTheirOwnDeadline(t *testing.T) {
