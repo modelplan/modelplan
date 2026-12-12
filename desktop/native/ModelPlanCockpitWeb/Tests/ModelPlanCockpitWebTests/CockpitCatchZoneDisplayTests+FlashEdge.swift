@@ -9,9 +9,10 @@ import XCTest
 #if MODELPLAN_TEST_ONLY_SPI
 /// ghglm-1704-7 (D695, prototype `flash19`): a Deck that is already visible where the user asked for it answers with a
 /// 2 pt #df604c edge that fades out over 300 ms (150 ms with Reduce Motion), over the whole window, without moving the
-/// window or taking focus. A second flash replaces the first. Needs a display (GUI leg).
-@MainActor final class TEDeckFlashEdgeTests: XCTestCase {
-  private func bundle() throws -> VerifiedCockpitBundle {
+/// window or taking focus. A second flash replaces the first. Needs a display. An extension of a display class the
+/// SPI-gated hosted job already runs (desktop.yml cockpit-spi-tests), so it is compiled with the flag it needs.
+extension CockpitCatchZoneDisplayTests {
+  fileprivate func flashBundle() throws -> VerifiedCockpitBundle {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-flash-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -22,12 +23,12 @@ import XCTest
     return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
   }
 
-  func testFlashEdgeDrawsTheRingFadesAndNeitherMovesNorTakesFocus() throws {
+  func testD695FlashEdgeDrawsTheRingFadesAndNeitherMovesNorTakesFocus() throws {
     guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
     _ = NSApplication.shared
     for reduce in [false, true] {
       let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
-      let page = CockpitWindowController(bundle: try bundle(), context: context,
+      let page = CockpitWindowController(bundle: try flashBundle(), context: context,
         appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduce))
       defer { page.discard() }
       page.flashEdge()
