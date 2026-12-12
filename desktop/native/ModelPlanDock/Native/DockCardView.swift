@@ -660,6 +660,9 @@ import CryptoKit
             label.frame.size.height = ceil(label.cell?.cellSize(forBounds:
                 CGRect(x: 0, y: 0, width: width, height: 500)).height ?? label.frame.height)
         }
+        func singleLineWidth(_ text: String) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font(11, .medium)]).width) + 6
+        }
         var titleX = left
         if let brandImage {
             let mark = NSImageView(image: brandImage)
@@ -750,10 +753,11 @@ import CryptoKit
             let valueY = row.kind == .reserve ? 0 : title.frame.maxY + 1
             let body = field(rowID + ".value", row.value, x: valueX, y: valueY, width: width - valueX,
                              colour: style.ink, parent: group)
+            let bodyWidth = max(singleLineWidth(row.value), ceil(body.intrinsicContentSize.width) + 4)
             let inlineExpiry = row.kind == .reserve && !row.detail.isEmpty &&
-                body.intrinsicContentSize.width + ceil((row.detail as NSString).size(withAttributes: [.font: font(11, .medium)]).width) + 12 <= body.frame.width
+                bodyWidth + 8 + singleLineWidth(row.detail) <= body.frame.width
             if inlineExpiry {
-                body.frame.size.width = ceil(body.intrinsicContentSize.width) + 2
+                body.frame.size.width = bodyWidth
                 let expiryX = body.frame.maxX + 8
                 _ = field(rowID + ".detail", row.detail, x: expiryX, y: valueY, width: width - expiryX,
                           colour: style.muted, align: .right, parent: group)
@@ -813,9 +817,10 @@ import CryptoKit
             line(y + 3)
             y += 9
             if let availability, let timeline = availability.availability {
-                _ = field(availability.id, availability.label, x: left, y: y, width: 34, colour: style.muted)
+                let labelWidth = min(52, max(34, singleLineWidth(availability.label)))
+                _ = field(availability.id, availability.label, x: left, y: y, width: labelWidth, colour: style.muted)
                 let band = TECardBand(timeline, ink: style.ink, track: style.track, accent: accent)
-                band.frame = CGRect(x: left + 34, y: y + 4, width: 70, height: 9)
+                band.frame = CGRect(x: left + labelWidth, y: y + 4, width: 104 - labelWidth, height: 9)
                 band.setAccessibilityLabel(availability.label)
                 addSubview(band)
             }

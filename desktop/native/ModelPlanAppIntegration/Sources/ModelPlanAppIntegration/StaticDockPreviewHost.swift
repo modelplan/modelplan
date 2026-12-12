@@ -2836,7 +2836,7 @@ struct DockHelpInteraction: Equatable {
             conclusion = english ? "Used up" : "额度用完"
             reason = TEWidgetTime.after(until: reset, now: at, chinese: !english) ?? ""
         } else if let runOut, let duration = TEWidgetTime.duration(until: runOut, now: at, chinese: !english) {
-            conclusion = english ? "Estimated to run out in \(duration)" : "预计\(duration)后用完"
+            conclusion = english ? "Est. out in \(duration)" : "预计\(duration)后用完"
             reason = english ? "Estimate at the recent pace" : "按近期速度估算"
         } else if reading.remainingPercent != nil {
             conclusion = english ? "Quota available" : "当前额度可用"

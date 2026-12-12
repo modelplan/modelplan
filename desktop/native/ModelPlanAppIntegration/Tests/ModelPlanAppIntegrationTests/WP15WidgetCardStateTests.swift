@@ -267,7 +267,7 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.sourceAndAge, en ? "Updated 2 min ago" : "2 分钟前更新", "the header is only the age")
             XCTAssertEqual(content.stateLabel, "")
             let five = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
-            let conclusion = en ? "Estimated to run out in 40m" : "预计40 分钟后用完"
+            let conclusion = en ? "Est. out in 40m" : "预计40 分钟后用完"
             XCTAssertEqual(content.rows.first?.id, "te.conclusion")
             XCTAssertEqual(content.rows.first?.value, conclusion)
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "Estimate at the recent pace" : "按近期速度估算")
@@ -300,7 +300,7 @@ actor WP15Engine: EngineClient {
         XCTAssertNil(session.resetsAt)
         XCTAssertEqual(session.runOutAt, base.addingTimeInterval(40 * 60))
         XCTAssertEqual(DockInstrumentProjection.admittedRemaining(session, in: input, now: base), 9)
-        XCTAssertEqual(try card(app, .tight).rows.first?.value, "Estimated to run out in 40m")
+        XCTAssertEqual(try card(app, .tight).rows.first?.value, "Est. out in 40m")
     }
 
     func testTECardShowsCurrentQuotaAndResetWithoutInventingAForecast() async throws {

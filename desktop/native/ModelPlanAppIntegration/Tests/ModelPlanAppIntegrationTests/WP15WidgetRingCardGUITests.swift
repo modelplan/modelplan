@@ -133,6 +133,22 @@ import ModelPlanWire
         XCTAssertFalse(content.rows.contains { $0.value.contains("接下来") || $0.label.contains("接下来") })
     }
 
+    func testD716CardFitsTheConclusionReserveAndAvailabilityLabels() async throws {
+        for language in [SettingsLanguage.chinese, .english] {
+            let (app, _) = try await launch([.tight], language: language)
+            let host = app.composition.dock
+            try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
+            let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
+            for id in ["te.conclusion", "row.reserve.value", "row.reserve.detail", "te.availability"] {
+                let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, id)
+                let font = try XCTUnwrap(label.font)
+                let textWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
+                XCTAssertFalse(label.cell?.wraps ?? true, id)
+                XCTAssertGreaterThanOrEqual(label.frame.width, textWidth + 4, id)
+            }
+        }
+    }
+
     func testD678CaptureRocketAndTESizesAt1x() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let ids = ["codex", "claude", "zai", "kimi", "gemini"]
