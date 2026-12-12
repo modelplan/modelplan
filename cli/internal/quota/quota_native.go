@@ -121,6 +121,7 @@ type readerAdapter interface {
 type adapterTarget struct {
 	profiles []ReaderProfile
 	runtime  string
+	servers  []AntigravityServer
 }
 
 var readerAdapters = map[string]readerAdapter{}
@@ -139,16 +140,15 @@ func registerReaderAdapter(adapter readerAdapter) {
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.
 var nativeReaders = map[string]*nativeReader{
-	"antigravity": antigravityReader,
-	"grok":        grokReader,
-	"gemini":      geminiReader,
-	"zai":         zaiReader,
-	"kimi":        kimiReader,
-	"cursor":      cursorReader,
-	"minimax":     minimaxReader,
-	"deepseek":    deepseekReader,
-	"opencodego":  opencodegoReader,
-	"kiro":        kiroReader,
+	"grok":       grokReader,
+	"gemini":     geminiReader,
+	"zai":        zaiReader,
+	"kimi":       kimiReader,
+	"cursor":     cursorReader,
+	"minimax":    minimaxReader,
+	"deepseek":   deepseekReader,
+	"opencodego": opencodegoReader,
+	"kiro":       kiroReader,
 }
 
 // NativeReader: the provider has a native reader, with its regions and default key variable.
