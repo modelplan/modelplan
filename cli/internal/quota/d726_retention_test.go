@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+)
+
+func TestD726_CopilotSwitchErasesRetainedGeneration(t *testing.T) {
+	isolateHome(t)
+	bin, _ := fakeCopilot(t)
+	t.Setenv("MODELPLAN_COPILOT", bin)
+	cache := t.TempDir()
+	first := WithCopilotAccess(context.Background(), CopilotAccess{Allowed: true, LoginGeneration: strings.Repeat("a", 64)})
+	second := WithCopilotAccess(context.Background(), CopilotAccess{Allowed: true, LoginGeneration: strings.Repeat("b", 64)})
+	if got := collectCopilot(first, nil, cache, now); got.Status != "ok" {
+		t.Fatal(got)
+	}
+	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic failure")
+	at := now.Add(NativeEvery)
+	if got := collectCopilot(second, nil, cache, at); len(got.Windows) != 0 {
+		t.Fatalf("new generation borrowed the previous reading: %+v", got)
+	}
+	if state := loadCopilotState(cache); state.Good != nil || state.GoodGeneration != "" {
+		t.Fatalf("the previous generation survived a failed read: %+v", state)
+	}
+	if got := ReadCopilotCache(first, cache, at); got.Reading != nil {
+		t.Fatalf("old generation was readable after the switch: %+v", got)
+	}
+}
+
+func TestD726_D721_DisplayExpiryFollowsEachWindowsOwnClock(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	previous := displayReading{lastGoodAt: now.Add(-time.Hour), windows: []Window{
+		{Kind: "weekly", Limit: "one day old", UsedPercent: ptr(float64(10)), ObservedAt: now.Add(-24 * time.Hour), ResetsAt: readerTime(now.Add(72 * time.Hour))},
+		{Kind: "weekly", Limit: "still live", UsedPercent: ptr(float64(20)), ObservedAt: now.Add(-23 * time.Hour), ResetsAt: readerTime(now.Add(time.Minute))},
+		{Kind: "five_hour", UsedPercent: ptr(float64(30)), ObservedAt: now.Add(-time.Hour), ResetsAt: readerTime(now)},
+	}}
+	if count := diagnosticWindows(previous.windows, previous.lastGoodAt, now); count != 1 {
+		t.Errorf("doctor counted %d windows, want 1", count)
+	}
+	got := decideDisplay(previous, displayAttempt{}, now, displayBoundary{})
+	if len(got.windows) != 1 || got.windows[0].Limit != "still live" || !got.stale {
+		t.Fatalf("want only the unreset window observed less than 24 h ago, got %+v", got.windows)
+	}
+}
+
+func TestD721NativeAndCodexShareTheRetentionCeiling(t *testing.T) {
+	t.Run("native", func(t *testing.T) {
+		d := lcKiro(t)
+		p := lcPaths(t.TempDir())
+		if err := d.refresh(p, d.at); err != nil {
+			t.Fatal(err)
+		}
+		for _, elapsed := range []time.Duration{7 * time.Hour, 24 * time.Hour} {
+			report := ReadPermitted(p, d.at.Add(elapsed))
+			a := replayAccount(report, d.source)
+			if elapsed == 24*time.Hour {
+				var got string
+				for _, s := range report.Sources {
+					if s.Source == d.source {
+						got = s.Reason
+					}
+				}
+				if got != "last reading older than 24 hours" {
+					t.Errorf("stale reason = %q, want the shared 24-hour ceiling", got)
+				}
+			}
+			if elapsed < 24*time.Hour && (a == nil || !a.Stale || len(a.Windows) != 2) || elapsed == 24*time.Hour && a != nil {
+				t.Errorf("wrong native retention after %s: %+v", elapsed, a)
+			}
+		}
+	})
+	t.Run("codex", func(t *testing.T) {
+		isolateHome(t)
+		cache := t.TempDir()
+		goodAccount(t, cache, acctNow)
+		_ = RefreshCodexAccount(context.Background(), cache, failingCodex(t), acctNow.Add(10*time.Minute))
+		for _, elapsed := range []time.Duration{7 * time.Hour, 24 * time.Hour} {
+			var r Report
+			applyAccount(&r, cache, acctNow.Add(elapsed))
+			if elapsed < 24*time.Hour && (len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 1 || r.Accounts[0].Windows[0].Kind != "weekly") || elapsed == 24*time.Hour && len(r.Accounts) != 0 {
+				t.Errorf("wrong Codex retention after %s: %d accounts", elapsed, len(r.Accounts))
+			}
+		}
+	})
+}
+
+func TestD721PartialRefreshDoesNotRenewLegacyWindow(t *testing.T) {
+	firstAt := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	refreshAt := firstAt.Add(23 * time.Hour)
+	before := displayReading{lastGoodAt: firstAt, windows: []Window{
+		{Kind: "weekly", UsedPercent: ptr(float64(10))},
+	}}
+	refresh := displayAttempt{ok: true, observedAt: refreshAt, windows: []Window{
+		{Kind: "five_hour", UsedPercent: ptr(float64(20)), ObservedAt: refreshAt},
+	}}
+	after := decideDisplay(before, refresh, refreshAt, displayBoundary{})
+	got := decideDisplay(after, displayAttempt{}, firstAt.Add(24*time.Hour), displayBoundary{})
+	if len(got.windows) != 1 || got.windows[0].Kind != "five_hour" {
+		t.Fatalf("a partial refresh renewed the legacy weekly window: %d windows", len(got.windows))
+	}
+}
+
+func TestD726CodexWalletSurvivesIndependentWindowExpiry(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	windowAt := acctNow
+	walletAt := windowAt.Add(23 * time.Hour)
+	goodAccount(t, cache, windowAt)
+	good := loadAccount(cache)
+	wallet := creditsFrom(true, false, json.RawMessage(`"37.5"`), walletAt)
+	attempt := &accountSnap{
+		SchemaVersion: 1,
+		ObservedAt:    walletAt,
+		Status:        "error",
+		ErrorCode:     "rpc_error",
+		Good:          good,
+		Usage:         wallet,
+		UsageRead:     true,
+	}
+	if err := save(cache, attempt); err != nil {
+		t.Fatal(err)
+	}
+
+	var report Report
+	applyAccount(&report, cache, windowAt.Add(24*time.Hour))
+	if len(report.Accounts) != 1 {
+		t.Fatalf("fresh wallet was dropped after the quota window expired: %+v", report)
+	}
+	got := report.Accounts[0]
+	if len(got.Windows) != 0 {
+		t.Fatalf("expired quota window remained visible: %+v", got.Windows)
+	}
+	if got.Credits == nil || got.Credits.Balance == nil || *got.Credits.Balance != 37.5 || !got.Credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("new wallet reading lost its value or observation time: %+v", got.Credits)
+	}
+}
+
+// A real failed refresh after the quota window ages out must carry forward a
+// newer wallet fact on its own observation clock.
+func TestD726CodexFailedRefreshKeepsFreshWalletAfterWindowExpiry(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	walletAt := acctNow.Add(23 * time.Hour)
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatalf("balance-only reading should complete: %v", err)
+	}
+	if prior := loadAccount(cache); prior.Status != "error" || prior.Good == nil || prior.Good.Usage == nil || !prior.Good.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("balance-only response was not retained beside the old window: %+v", prior)
+	}
+	failedAt := acctNow.Add(24 * time.Hour)
+	if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), failedAt); err == nil {
+		t.Fatal("a failing Codex reported success")
+	}
+	failed := loadAccount(cache)
+	var report Report
+	applyAccount(&report, cache, failedAt)
+	if len(report.Accounts) != 1 {
+		t.Fatalf("fresh wallet should keep the Codex account visible: %+v", report)
+	}
+	a := report.Accounts[0]
+	if len(a.Windows) != 0 {
+		t.Fatalf("expired quota windows remained visible: %+v", a.Windows)
+	}
+	if a.Credits == nil || a.Credits.Balance == nil || *a.Credits.Balance != 37.5 || !a.Credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("wallet value or original observation time lost after failed refresh: %+v (snapshot %+v)", a.Credits, failed)
+	}
+}
+
+func TestD726CodexWalletFallbackDoesNotBindToSessionLog(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	walletAt := acctNow.Add(23 * time.Hour)
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatalf("balance-only reading should complete: %v", err)
+	}
+	failedAt := acctNow.Add(24 * time.Hour)
+	if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), failedAt); err == nil {
+		t.Fatal("a failing Codex reported success")
+	}
+	logAt := failedAt.Add(time.Minute)
+	logAccount := Account{Source: "codex", Plan: "session-log plan", ObservedAt: logAt, Windows: []Window{{Kind: "weekly", ObservedAt: logAt}}}
+	report := Report{Accounts: []Account{logAccount}}
+	applyAccount(&report, cache, logAt)
+	if len(report.Accounts) != 2 {
+		t.Fatalf("expected separate log and wallet facts: %+v", report.Accounts)
+	}
+	var sawLog, sawWallet bool
+	for _, a := range report.Accounts {
+		switch {
+		case a.Plan == "session-log plan":
+			sawLog = len(a.Windows) == 1 && a.Credits == nil && a.Subscription == nil
+		case a.Credits != nil:
+			sawWallet = a.Subscription == nil && len(a.Windows) == 0 && a.Credits.Balance != nil && *a.Credits.Balance == 37.5 && a.Credits.ObservedAt.Equal(walletAt)
+		}
+	}
+	if !sawLog || !sawWallet {
+		t.Fatalf("session log and wallet were not kept separate: %+v", report.Accounts)
+	}
+}
+
+func TestD726CodexMissingRuntimeKeepsFreshWalletAfterWindowExpiry(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	failedAt := acctNow.Add(24 * time.Hour)
+	_ = RefreshCodexAccount(context.Background(), cache, "", failedAt)
+	if failed := loadAccount(cache); failed == nil || failed.Status == "ok" || failed.ErrorCode != "not_found" {
+		t.Fatalf("expected a recorded missing-runtime failure, got %+v", failed)
+	}
+	var report Report
+	applyAccount(&report, cache, failedAt)
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 0 {
+		t.Fatalf("expected wallet only after missing runtime, got %+v", report.Accounts)
+	}
+	credits := report.Accounts[0].Credits
+	if credits == nil || credits.Balance == nil || *credits.Balance != 37.5 || !credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("missing runtime dropped the fresh wallet: %+v", credits)
+	}
+}
+
+func TestD726CodexLoginSwitchDoesNotCarryWallet(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	writeLogin := func(token string) {
+		t.Helper()
+		if err := os.MkdirAll(CodexHome(), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(CodexHome(), "auth.json"), []byte(`{"access_token":"`+token+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeLogin("account-a")
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	partialAt := acctNow.Add(23*time.Hour + 30*time.Minute)
+	sameLogin, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, sameLogin, partialAt); err != nil {
+		t.Fatal(err)
+	}
+	partial := loadAccount(cache)
+	if partial.Usage == nil || !partial.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("same-login partial refresh dropped the wallet or rebound its clock: %+v", partial)
+	}
+	writeLogin("account-b")
+	accountB, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, accountB, acctNow.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s := loadAccount(cache)
+	if s == nil || s.Status != "ok" || len(s.Windows) == 0 || s.Usage != nil || s.UsageRead {
+		t.Fatalf("account B inherited account A's wallet: %+v", s)
+	}
+	var report Report
+	applyAccount(&report, cache, acctNow.Add(24*time.Hour))
+	for _, a := range report.Accounts {
+		if a.Credits != nil {
+			t.Fatalf("account B report inherited account A's wallet: %+v", report.Accounts)
+		}
+	}
+}
+
+func TestD726CodexAbsentAuthStillFencesWalletByVerifiedSubscription(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-a@example.com")
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	if saved := loadAccount(cache); saved.LoginGeneration != codexLoginAbsent || saved.Usage == nil {
+		t.Fatalf("fixture did not exercise an unbound local login generation: %+v", saved)
+	}
+	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-b@example.com")
+	accountB, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, accountB, acctNow.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s := loadAccount(cache)
+	if s == nil || s.Status != "ok" || s.SubscriptionRef == "" || s.Usage != nil || s.UsageRead {
+		t.Fatalf("account B inherited account A's wallet without an auth.json generation: %+v", s)
+	}
+	var report Report
+	applyAccount(&report, cache, acctNow.Add(24*time.Hour))
+	for _, a := range report.Accounts {
+		if a.Credits != nil {
+			t.Fatalf("account B report inherited account A's wallet: %+v", report.Accounts)
+		}
+	}
+}
+
+func TestD726CodexWalletSurvivesMissingRuntimeReturning(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	good, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	walletAt := acctNow.Add(23 * time.Hour)
+	balanceOnly := `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","credits":{"hasCredits":true,"unlimited":false,"balance":"37.5"}}}}`
+	balanceRead, _ := fakeCodex(t, balanceOnly)
+	if err := RefreshCodexAccount(context.Background(), cache, balanceRead, walletAt); err != nil {
+		t.Fatal(err)
+	}
+	missingAt := acctNow.Add(24 * time.Hour)
+	_ = RefreshCodexAccount(context.Background(), cache, "", missingAt)
+	missing := loadAccount(cache)
+	if missing.Usage == nil || !missing.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("missing-runtime snapshot lost the wallet: %+v", missing)
+	}
+	returnedAt := missingAt.Add(accountRetryAfter)
+	returned, _ := fakeCodex(t, acctResponse)
+	if err := RefreshCodexAccount(context.Background(), cache, returned, returnedAt); err != nil {
+		t.Fatal(err)
+	}
+	s := loadAccount(cache)
+	if s.Usage == nil || s.Usage.Balance == nil || *s.Usage.Balance != 37.5 || !s.Usage.ObservedAt.Equal(walletAt) {
+		t.Fatalf("returning same-login runtime lost or rebound the wallet clock: %+v", s)
+	}
+	var report Report
+	applyAccount(&report, cache, returnedAt)
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) == 0 || report.Accounts[0].Credits == nil ||
+		report.Accounts[0].Credits.Balance == nil || *report.Accounts[0].Credits.Balance != 37.5 ||
+		!report.Accounts[0].Credits.ObservedAt.Equal(walletAt) {
+		t.Fatalf("returning runtime report lost the wallet or old window state: snapshot=%+v report=%+v", s, report.Accounts)
+	}
+}
+
+func TestD726CodexSavedLoginWalletIsNotRelabeledInPassiveMode(t *testing.T) {
+	home, _, bin, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	if saved := loadAccount(cache); saved.Route != "oauth" || saved.Usage == nil || saved.Admission == nil ||
+		saved.Admission.Scope != consent.ScopeCodexAccountUsageSavedLogin {
+		t.Fatalf("OAuth wallet fixture lacks saved-login provenance: %+v", saved)
+	}
+	t.Setenv("MODELPLAN_READERS", "passive")
+	_ = RefreshCodexAccount(context.Background(), cache, "", acctNow.Add(10*time.Minute))
+	failed := loadAccount(cache)
+	if failed.Status == "ok" || failed.Usage == nil {
+		t.Fatalf("expected the no-binary refresh to exercise retained wallet handling: %+v", failed)
+	}
+	var persisted map[string]any
+	b, err := os.ReadFile(accountPath(cache))
+	if err != nil || json.Unmarshal(b, &persisted) != nil {
+		t.Fatalf("read persisted wallet provenance: %v", err)
+	}
+	usageAdmission, _ := persisted["usageAdmission"].(map[string]any)
+	if usageAdmission["scope"] != consent.ScopeCodexAccountUsageSavedLogin {
+		t.Fatalf("saved-login wallet was relabeled by runtime-only failure: %+v", persisted)
+	}
+	var report Report
+	applyAccount(&report, cache, acctNow.Add(10*time.Minute))
+	for _, a := range report.Accounts {
+		if a.Credits != nil {
+			t.Fatalf("passive mode displayed a saved-login wallet: %+v", report.Accounts)
+		}
+	}
+}
+
+// A successful partial response may add and update facts without restarting
+// the clock on a fact it did not observe.
+func TestD726_RetentionKeepsFactsUntilTheirOwnDeadline(t *testing.T) {
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	requests := int64(4)
+	before := displayReading{lastGoodAt: start, windows: []Window{
+		{Kind: "spend", Limit: "Monthly spend", UsedUSD: ptr(0), ObservedAt: start},
+		{Kind: "monthly", Limit: "Unlimited", Requests: &RequestUsage{Unlimited: true}, ObservedAt: start},
+		{Kind: "weekly", Limit: "Requests", Requests: &RequestUsage{Used: &requests}, ObservedAt: start, ResetsAt: readerTime(start.Add(7 * time.Hour))},
+	}}
+	now := start.Add(6 * time.Hour)
+	atSix := decideDisplay(before, displayAttempt{ok: true, windows: []Window{
+		{Kind: "five_hour", UsedPercent: ptr(44), ObservedAt: now},
+	}, observedAt: now}, now, displayBoundary{})
+	if len(atSix.windows) != 4 {
+		t.Fatalf("six hours: got %d facts, want 4", len(atSix.windows))
+	}
+	for i := 0; i < 3; i++ {
+		if atSix.windows[i].Limit != before.windows[i].Limit || !atSix.windows[i].ObservedAt.Equal(start) {
+			t.Fatalf("partial refresh rebound fact %d: %+v", i, atSix.windows[i])
+		}
+	}
+
+	atReset := decideDisplay(atSix, displayAttempt{}, start.Add(7*time.Hour), displayBoundary{})
+	if len(atReset.windows) != 3 || atReset.windows[0].Limit != "Monthly spend" || atReset.windows[1].Limit != "Unlimited" {
+		t.Fatalf("wrong facts at the count's reset: %+v", atReset.windows)
+	}
+	atCeiling := decideDisplay(atReset, displayAttempt{}, start.Add(24*time.Hour), displayBoundary{})
+	if len(atCeiling.windows) != 1 || atCeiling.windows[0].Kind != "five_hour" {
+		t.Fatalf("the two unreset facts expire on their own 24-hour clock: %+v", atCeiling.windows)
+	}
+}
+
+func TestD726KiroSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
+	isolateHome(t)
+	pro, _ := fakeKiro(t, `{"success":true,"data":{"planName":"KIRO PRO","billingCycleReset":"2026-12-20","usageBreakdowns":[{"resourceType":"CREDIT","displayName":"Credits","used":250,"limit":1000,"hasLimit":true},{"resourceType":"AGENTIC_REQUEST","displayName":"Agentic requests","percentage":40,"limit":500}]}}`)
+	free, _ := fakeKiro(t, `{"success":true,"data":{"planName":"KIRO FREE","billingCycleReset":"2026-12-20","usageBreakdowns":[{"resourceType":"AGENTIC_REQUEST","displayName":"Agentic requests","percentage":10,"limit":50}]}}`)
+	t.Setenv("MODELPLAN_KIRO", pro)
+	productionConsent(t, "kiro", true)
+	a := verifyRuntimeReplacement(t, "kiro", func() { t.Setenv("MODELPLAN_KIRO", free) })
+	if a.Plan != "KIRO FREE" {
+		t.Fatalf("replacement card has old plan %q", a.Plan)
+	}
+}
+
+func TestD726CopilotSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
+	_ = lcCopilot(t)
+	verifyRuntimeReplacement(t, "copilot", func() {
+		t.Setenv("MODELPLAN_TEST_COPILOT_QUOTA", `{"quotaSnapshots":{"chat":{"entitlementRequests":-1}}}`)
+	})
+}
+
+func TestD726AntigravitySwitchDoesNotBorrowPreviousAccount(t *testing.T) {
+	isolateHome(t)
+	var response atomic.Value
+	response.Store(antigravityFixture)
+	server, _ := antigravityTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, response.Load().(string))
+	})
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(fmt.Sprintf("%d %d language_server /app/language_server --app_data_dir antigravity --csrf_token %s --extension_server_port %d\n", server.PID, os.Getuid(), server.CSRF, server.Port)), nil
+	}
+	productionConsent(t, "antigravity", true)
+	verifyRuntimeReplacement(t, "antigravity", func() {
+		response.Store(`{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[{"modelOrAlias":{"model":"MODEL_GEMINI"},"quotaInfo":{"remainingFraction":0.75}}]}}}`)
+	})
+}
+
+func verifyRuntimeReplacement(t *testing.T, tool string, switchAccount func()) *Account {
+	t.Helper()
+	p := lcPaths(t.TempDir())
+	read := func(at time.Time, count int) *Account {
+		t.Helper()
+		if err := RefreshNative(context.Background(), p, at); err != nil {
+			t.Fatal(err)
+		}
+		account := replayAccount(ReadPermitted(p, at), "native:"+tool)
+		if account == nil || len(account.Windows) != count {
+			t.Fatalf("reading at %s: got %+v, want %d windows", at, account, count)
+		}
+		for _, window := range account.Windows {
+			if !window.ObservedAt.Equal(at) {
+				t.Fatalf("account borrowed an earlier window: %+v", window)
+			}
+		}
+		return account
+	}
+	read(now, 2)
+	switchAccount()
+	return read(now.Add(NativeEvery), 1)
+}
+
+func TestD726ClaudeWindowlessSuccessIsNotAFailure(t *testing.T) {
+	p := claudeTestPaths(t)
+	status, paths := http.StatusOK, []string{}
+	claudeTestServer(t, &status, &paths)
+	if err := RefreshNative(context.Background(), p, claudeTestNow); err != nil {
+		t.Fatal(err)
+	}
+	base := nativeClient
+	client := *base
+	client.Transport = readerFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/oauth/usage" {
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
+				Body: io.NopCloser(strings.NewReader(`{"five_hour":null,"seven_day":null}`)), Request: req}, nil
+		}
+		return base.Transport.RoundTrip(req)
+	})
+	nativeClient = &client
+	at := claudeTestNow.Add(5 * time.Minute)
+	if err := RefreshNative(context.Background(), p, at); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadReaderState(p.Cache, "claude")
+	if err != nil || len(state.Entries) != 1 {
+		t.Fatalf("Claude cache: %+v, %v", state, err)
+	}
+	entry := state.Entries[0]
+	if entry.Status != "ok" || entry.LastFailure != nil || state.Failures != 0 {
+		t.Fatalf("windowless success recorded as a failure: %+v", entry)
+	}
+	report := Report{}
+	applyManaged(&report, p, "claude", at)
+	if len(report.Accounts) != 1 || !report.Accounts[0].retained || !report.Accounts[0].ObservedAt.Equal(claudeTestNow) {
+		t.Fatalf("windowless reply renewed the retained account: %+v", report.Accounts)
+	}
+
+	expired := claudeTestNow.Add(QuotaWindowKeep)
+	if err := RefreshNative(context.Background(), p, expired); err != nil {
+		t.Fatal(err)
+	}
+	state, err = loadReaderState(p.Cache, "claude")
+	if err != nil || len(state.Entries) != 1 {
+		t.Fatalf("Claude cache after expiry: %+v, %v", state, err)
+	}
+	entry = state.Entries[0]
+	if entry.Account == nil || len(entry.Account.Windows) != 0 || !entry.Account.ObservedAt.Equal(expired) {
+		t.Fatalf("successful windowless response lost its observation clock after expiry: %+v", entry)
+	}
+}

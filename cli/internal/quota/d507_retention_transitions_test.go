@@ -72,11 +72,7 @@ func TestD507RetentionTransitions(t *testing.T) {
 			}
 
 			expired := observe(nativeKeep + 2*time.Minute)
-			if id == "zai" {
-				if expired.account == nil || len(expired.account.Windows) == 0 || !expired.account.retained {
-					t.Fatal("an unexpired GLM window disappeared at the previous age ceiling")
-				}
-			} else if expired.account != nil {
+			if expired.account != nil {
 				t.Fatal("a reading past the keep ceiling is shown")
 			}
 			for _, s := range expired.sources {
