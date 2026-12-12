@@ -149,7 +149,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
-  case deckConsent(tool: String, sources: Set<String>), deckDetent, teTourDone, teCheckUpdates, openReaderPermissions
+  case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
@@ -847,14 +847,14 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
-      // Plugin actions exist only for a host that sent `plugins`. A page stops its plugins when it hides, so
-      // `pluginsRunning` is accepted without focus; every other action needs the active page.
+      // A page can stop its plugins or restore the widget's live readings when it loses focus.
+      let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       guard Set(m.keys) == base.union(extra), ready, !blocked,
-        running ? pluginsSent : visibility.active, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+        running ? pluginsSent : visibility.active || resetsTape, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {
@@ -866,6 +866,14 @@ public final class CockpitBridgeState {
       case "openSettingsUpdate": intent = .openSettingsUpdate
       case "openReaderPermissions": intent = .openReaderPermissions
       case "deckDetent": intent = .deckDetent
+      case "deckTape":
+        guard let key = m["key"] as? String else { throw CockpitBridgeError.invalidMessage }
+        if key == "now" { intent = .deckTape(nil) }
+        else {
+          guard key.utf8.count == 13, key.utf8.allSatisfy({ (48...57).contains($0) }),
+                let millis = Int64(key) else { throw CockpitBridgeError.invalidMessage }
+          intent = .deckTape(Date(timeIntervalSince1970: Double(millis) / 1000))
+        }
       case "teTourDone": intent = .teTourDone
       case "teCheckUpdates": intent = .teCheckUpdates
       case "deckConsent":

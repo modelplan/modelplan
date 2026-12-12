@@ -187,6 +187,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
     public var newsClock = DockNewsClockStore()
@@ -315,13 +316,6 @@ public enum EngineDeadlineFacts {
         for kept in passRetained {
             keptBoundaries.append(kept.until)
             if let dims = DockStaleRule.dimsAt(observedAt: kept.observedAt, now: context.now) { keptBoundaries.append(dims) }
-        }
-        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
-            switch passDeadline {
-            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
-            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
-            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
-            }
         }
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
@@ -616,6 +610,19 @@ public enum EngineDeadlineFacts {
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
         }
+        if teWidgetEnabled {
+            let readTimes = passWindows.compactMap { fact in
+                reasons[fact.memberID]?.cardObservedAt(selectedWindowID: fact.windowID)
+            } + passRetained.map(\.observedAt)
+            keptBoundaries += readTimes.map { $0.addingTimeInterval(600) }
+        }
+        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
+            switch passDeadline {
+            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
+            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
+            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
+            }
+        }
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
@@ -643,11 +650,12 @@ public enum EngineDeadlineFacts {
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
     }
-    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    /// AUD-07: the row can carry an overage fact directly. Older producers supply a subscription-scoped forecast.
     private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
-        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+        guard member.account.valueState == .current,
               member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
-        var result = Set<String>()
+        var result = Set(member.account.windows.filter { $0.current && $0.full == true }.map(\.id))
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref else { return result }
         for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
             if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
         }

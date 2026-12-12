@@ -76,7 +76,7 @@ import ModelPlanOfficialDock
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
         try await store.update { $0.dockEdge = .right; $0.size = .medium; $0.dockDisplayID = "s1-synthetic"; $0.dockAlongFraction = 0.5; $0.language = .chinese; $0.autoHide = false }
-        let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+        let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
         defer { host.close() }; host.captureBackingScaleForChecks = 2; host.dockView.zaiMarkEnabled = true
         host.setDockContentProvider(S1SyntheticProvider(count: 0, now: now))
         let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }; await coordinator.reload(); host.setPresentationAllowed(true)
@@ -144,7 +144,7 @@ import ModelPlanOfficialDock
             let reference = try verified(item.file, hash: item.sha256, root: root)
             let store = try SettingsStore(url: tmp.appendingPathComponent("static-\(index).json"))
             try await store.update { $0.dockEdge = item.edge == "bottom" ? .bottom : .right; $0.size = item.size == 36 ? .small : item.size == 52 ? .large : .medium; $0.dockDisplayID = "s1-synthetic"; $0.dockAlongFraction = 0.5; $0.language = .chinese }
-            let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+            let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
             defer { host.close() }; host.captureBackingScaleForChecks = 2; host.dockView.zaiMarkEnabled = true
             let provider = S1SyntheticProvider(count: item.count, now: now); host.setDockContentProvider(provider)
             let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }; await coordinator.reload()
@@ -172,7 +172,7 @@ import ModelPlanOfficialDock
         for (state, status) in [("normal", DockQuotaStatus.normal), ("warning", .warning), ("critical", .critical)] {
             let store = try SettingsStore(url: tmp.appendingPathComponent("flame-\(state).json"))
             try await store.update { $0.dockEdge = .right; $0.size = .large; $0.dockDisplayID = "s1-synthetic"; $0.autoHide = false; $0.motion = .system; $0.showPercentages = false }
-            let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+            let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
             defer { host.close() }; host.captureBackingScaleForChecks = 2; host.setDockContentProvider(S1FlameComparisonProvider())
             let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }; await coordinator.reload(); host.setPresentationAllowed(true)
             host.installWorkingEffectsForChecks(pool: EffectResourcePool(), provider: try T2FlameFrameProvider.bundled(), systemReduceMotion: { false })

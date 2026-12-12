@@ -8,6 +8,7 @@ public struct DockInteractionEnvironment:Sendable {
     public var pressedOutside:Bool=false
     /// A widget carry (ring or body press that has moved) is held: the card closes and nothing opens (Pulse, G3-114).
     public var carrying:Bool=false
+    public var hoverDelay: TimeInterval = 0
     public var edge:DockEdge,contents:[String:DockCardContent]
     /// macrevb-1096-8: the ids the user's subscription order covers (Settings' catalogue). A plugin ring is in
     /// `catalogue` (hover, focus, card) but not here, so a reorder never sends its id to Settings. nil = `catalogue`.
@@ -76,8 +77,9 @@ public struct DockInteractionPresentation:Equatable,Sendable {
             if let retiredHover, env.hoveredID != retiredHover.id || env.hoverEventRevision != retiredHover.event { self.retiredHover = nil }
             let hover = retiredHover == nil && gesture.preview == nil ? env.hoveredID : nil
             let previousCard = cards.visibility.subscriptionID
-            try cards.step(catalogue:env.catalogue,hoveredID:hover,insideShared:env.insideShared,parentOwnsHide:env.parentOwnsHide,parentExpanded:env.parentExpanded,menuActuallyOpen:env.menuActuallyOpen,pressedOutside:env.pressedOutside,carrying:env.carrying,at:currentTime())
-            if previousCard != nil, cards.visibility.subscriptionID == nil, env.insideShared == false, let id = env.hoveredID {
+            try cards.step(catalogue:env.catalogue,hoveredID:hover,insideShared:env.insideShared,parentOwnsHide:env.parentOwnsHide,parentExpanded:env.parentExpanded,menuActuallyOpen:env.menuActuallyOpen,pressedOutside:env.pressedOutside,carrying:env.carrying,hoverDelay:env.hoverDelay,at:currentTime())
+            if previousCard != nil, cards.visibility.subscriptionID == nil, env.insideShared == false,
+               let id = env.hoveredID, cards.pendingHoverID != id {
                 retiredHover = (id, env.hoverEventRevision)
             }
             if !env.parentExpanded{gesture.cancel();gestureRevision=nil;overflowOpen=false}

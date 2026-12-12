@@ -115,6 +115,7 @@
         "TEDetentGateTests",
         "TEEntryRouterTests",
         "TEGlanceGeometryTests",
+        "TEWidgetLayoutTests",
         "U8ConsentJourneyTests",
         "WP15WidgetCardStateTests"
       ],

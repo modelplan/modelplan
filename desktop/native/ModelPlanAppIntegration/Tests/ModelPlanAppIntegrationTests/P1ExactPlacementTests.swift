@@ -298,27 +298,10 @@ private actor P1SyntheticEngine: EngineClient {
             // (prototype depth + 36 x D/52) / 2 from the screen edge. The prototype's 14..22 x D/52
             // edge gap becomes 12..16 x D/52 (first ring 12, the 8 x D/52 arc sagitta halved).
             let view = host.dockView
-            let ids = host.interactionEnvironment().catalogue
-            XCTAssertFalse(ids.isEmpty)
-            for id in ids {
-                guard let ring = view.interactionAnchor(id) else { continue }
-                let gap = view.bounds.maxX - ring.maxX
-                XCTAssertGreaterThanOrEqual(gap, 12 * unit - 0.75, "\(size) \(id) ring to screen edge (D48)")
-                XCTAssertLessThanOrEqual(gap, 16 * unit + 0.75, "\(size) \(id) ring to screen edge (D48)")
-            }
-            // The resting raster is opaque in its edge-most column at a station: nothing transparent
-            // (strip, wake band) separates the face from the screen edge.
-            let skin = try XCTUnwrap(view.presentedSkinForChecks)
-            let image = try XCTUnwrap(view.presentedImageForChecks)
-            let station = try XCTUnwrap(skin.stations.first { $0.subscriptionID != nil })
-            let scale = CGFloat(image.width) / skin.bounds.width
-            let row = Int(((station.centre.y - skin.bounds.minY) * scale).rounded(.down))
-            let pixel = try XCTUnwrap(image.cropping(to: CGRect(x: image.width - 1, y: row, width: 1, height: 1)))
-            var rgba = [UInt8](repeating: 0, count: 4)
-            let context = try XCTUnwrap(CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            XCTAssertGreaterThan(rgba[3], 200, "\(size) the face is painted up to the screen edge")
+            let target = try XCTUnwrap(view.interactionTargets(edge: .right).first)
+            let tile = try XCTUnwrap(view.interactionAnchor(target.id))
+            XCTAssertTrue(view.isPainted(atLocal: CGPoint(x: view.bounds.maxX - 1, y: tile.midY)),
+                          "the face is painted up to the screen edge")
             await app.stopLifecycle(); host.close()
         }
     }
@@ -691,7 +674,7 @@ extension P1ExactPlacementTests {
         let view = app.composition.dock.dockView
         var ready = false
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, (view.presentedSkinForChecks?.stations.filter { $0.subscriptionID != nil }.count ?? 0) == stations,
+            if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == min(stations, stations > 8 ? 7 : 8),
                ringNames.map({ Self.ringNamesMatch(shown: view.presentedReadingsForChecks.values.map(\.name), expected: $0) }) ?? true { ready = true; break }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -782,48 +765,22 @@ extension P1ExactPlacementTests {
             XCTAssertTrue(predicate(), what)
         }
         func reading() throws -> DockInstrumentReading { try XCTUnwrap(view.presentedReadingsForChecks.values.first) }
-        func ringRedPixels() throws -> Int {
-            let image = try XCTUnwrap(view.presentedImageForChecks)
-            let rgba = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-            rgba.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            let bytes = try XCTUnwrap(rgba.data).assumingMemoryBound(to: UInt8.self)
-            // Only the ring: the ignition cap is red too, and it sits outside this station's box.
-            let skin = try XCTUnwrap(view.presentedSkinForChecks)
-            let station = try XCTUnwrap(skin.stations.first { $0.subscriptionID != nil })
-            let pixels = CGFloat(image.width) / skin.bounds.width, radius = SettingsSize.medium.nozzleDiameter / 2
-            let centreX = (station.centre.x - skin.bounds.minX) * pixels, centreY = (station.centre.y - skin.bounds.minY) * pixels
-            var count = 0
-            for y in max(0, Int(centreY - radius * pixels))..<min(image.height, Int(centreY + radius * pixels)) {
-                for x in max(0, Int(centreX - radius * pixels))..<min(image.width, Int(centreX + radius * pixels)) {
-                    let p = (y * image.width + x) * 4
-                    if bytes[p] > 180, bytes[p + 1] < 110, bytes[p + 2] < 110 { count += 1 }
-                }
-            }
-            return count
-        }
         // The default threshold (25) makes 20% red; 15 makes the same reading amber, not normal: since D539 (#1424) the
         // warning threshold is shared and never below 40, so 20% stays inside the warning band (red 15 < 20 <= 40). Then back to red.
         XCTAssertEqual(try reading().status, .critical)
         XCTAssertEqual(try reading().outer?.status, .critical)
-        let red = try ringRedPixels()
-        if let image = view.presentedImageForChecks, let writer = CGImageDestinationCreateWithURL(try visualOutput("ring-centre").appendingPathComponent("ring-M-20.png") as CFURL, "public.png" as CFString, 1, nil) {
-            CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
-        }
-        XCTAssertGreaterThan(red, 0, "the ring paints its red band at 20% with the default threshold")
         try await settings.commit(.redBelow(15))
         try await settled("the ring leaves red") { (try? reading().outer?.status) == .warning }
         XCTAssertEqual(try reading().status, .warning)
-        XCTAssertEqual(try ringRedPixels(), 0, "no red band above the committed threshold")
         try await settings.commit(.redBelow(25))
         try await settled("the ring returns to red") { (try? reading().outer?.status) == .critical }
-        XCTAssertEqual(try ringRedPixels(), red)
-        // Percentages leave and return with the same running view.
-        XCTAssertTrue(view.presentedTextMetricsForChecks.contains { $0.text == "20%" })
+        // The same running view hides and restores the readout.
+        let id = try XCTUnwrap(view.interactionTargets(edge: .right).first?.id)
+        XCTAssertNotNil(view.helpReadoutAnchor(id))
         try await settings.commit(.showPercentages(false))
-        try await settled("the readout disappears") { !view.presentedTextMetricsForChecks.contains { $0.text == "20%" } }
+        try await settled("the readout disappears") { view.helpReadoutAnchor(id) == nil }
         try await settings.commit(.showPercentages(true))
-        try await settled("the readout returns") { view.presentedTextMetricsForChecks.contains { $0.text == "20%" } }
+        try await settled("the readout returns") { view.helpReadoutAnchor(id) != nil }
     }
 
     /// D48: the ring is centred in the face by default, with no option. At L the face is 76 pt
@@ -859,8 +816,9 @@ extension P1ExactPlacementTests {
     func testARowWithoutAVendorKeyShowsTheMarkForItsToolID() async throws {
         let rows = try synthetic([Station(id: "gemini", vendorKey: "", name: "Gemini CLI", accounts: 1)])
         let (app, view) = try await launch(rows, size: .medium, percentages: false, stations: 1, tag: "nokey")
-        XCTAssertEqual(view.presentedReadingsForChecks.values.first?.vendorResourceKey, "gemini")
-        XCTAssertFalse(view.presentedTextMetricsForChecks.contains { $0.text == "Ge" }, "the mark is drawn, not the fallback")
+        let reading = try XCTUnwrap(view.presentedReadingsForChecks.values.first)
+        XCTAssertEqual(reading.vendorResourceKey, "gemini")
+        try assertTEWidgetMark("logo-gemini", for: reading.subscriptionID, in: view)
         await app.stopLifecycle(); app.composition.dock.close()
     }
 

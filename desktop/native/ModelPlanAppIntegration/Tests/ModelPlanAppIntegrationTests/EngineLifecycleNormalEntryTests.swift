@@ -449,6 +449,7 @@ private actor LifecycleEngine: EngineClient {
     /// These journeys exercise an expanded widget. Auto-collapse is off by default since D114, but a new profile still records it off explicitly unless `freshDefaults` asks for
     /// the shipped defaults. A relaunch on an existing profile keeps whatever it saved.
     private func make(_ root: URL, topology: Topology, rows: WireRowsSnapshot? = nil, native: Bool = false, freshDefaults: Bool = false,
+                      isolatedResetNotificationLedger: URL? = nil,
                       beforePrepare: ((EngineDockMenuApplication) -> Void)? = nil, edit: ((inout SettingsPreferences) -> Void)? = nil)
         async throws -> EngineDockMenuApplication {
         let newProfile = !FileManager.default.fileExists(atPath: root.path)
@@ -459,7 +460,8 @@ private actor LifecycleEngine: EngineClient {
             applicationVersion: "test", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: native, bundleURL: root.appendingPathComponent("Synthetic.app"),
             dockEnvironment: topology.read,
-            makeClient: { _, store in LifecycleEngine(store: store, rows: rows) }, activateSettings: {})
+            makeClient: { _, store in LifecycleEngine(store: store, rows: rows) },
+            isolatedResetNotificationLedger: isolatedResetNotificationLedger, activateSettings: {})
         beforePrepare?(app)
         await app.prepare()
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
@@ -508,8 +510,9 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(place.edge, .right)
         XCTAssertEqual(place.sliverFrame.midY, topology.primary.visibleFrame.midY, accuracy: 0.5)
         XCTAssertNil(app.composition.store.snapshot.rows)
-        let skin = try XCTUnwrap(app.composition.dock.dockView.presentedSkinForChecks)
-        XCTAssertTrue(skin.stations.contains { $0.placeholderLabel != nil && $0.subscriptionID == nil })
+        let view = app.composition.dock.dockView
+        XCTAssertNotNil(view.emptyStationAnchor)
+        XCTAssertTrue(view.interactionTargets(edge: place.edge).isEmpty)
     }
 
     private func showDockRow(_ app: EngineDockMenuApplication) throws -> SettingsRowValue? {
@@ -1077,6 +1080,101 @@ private actor LifecycleEngine: EngineClient {
             XCTAssertNil(dock.detachedCardForChecks, "Esc closes the card held by VoiceOver focus")
             nozzle.setAccessibilityFocused(false)
         }
+    }
+
+    func testD678TEHoverCardOpensInwardWithTheTileGapAndTopAlignment() async throws {
+        let topology = Topology()
+        let (rows, ids) = try aliasedRows(memberCount: 3)
+        let root = profile()
+        let app = try await make(root, topology: topology, rows: rows, native: true,
+                                 isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json")) {
+            $0.dockEdge = .right
+            $0.size = .medium
+            for _ in 0..<16 { $0.onboarding.next() }
+        }
+        _ = start(app)
+        app.allowDockPresentation()
+        let dock = app.composition.dock, view = dock.dockView
+        let id = ids[1]
+        try await wait({
+            !app.lifecyclePaused && view.window?.isVisible == true && view.bounds.width == 56 && view.interactionAnchor(id) != nil
+        }, seconds: 10)
+        let window = try XCTUnwrap(view.window)
+        XCTAssertTrue(window === dock.nativePanel)
+        let local = try XCTUnwrap(view.interactionAnchor(id))
+        let tile = window.convertToScreen(view.convert(local, to: nil))
+        topology.pointer = CGPoint(x: tile.midX, y: tile.midY)
+        try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
+        try await wait({
+            dock.interactionControllerForChecks?.refresh()
+            return dock.cardPlateForChecks != nil
+        }, seconds: 5)
+
+        let plate = try XCTUnwrap(dock.cardPlateForChecks)
+        XCTAssertEqual(plate.width, 240, accuracy: 1)
+        XCTAssertEqual(tile.minX - plate.maxX, 2, accuracy: 1)
+        XCTAssertEqual(plate.maxY, tile.maxY, accuracy: 1)
+        XCTAssertTrue(topology.primary.visibleFrame.insetBy(dx: -1, dy: -1).contains(plate))
+        XCTAssertNil(dock.cardArrowForChecks)
+    }
+
+    func testD678TEOverflowOpensTheTwoHiddenSubscriptionsFromPointerAndAccessibility() async throws {
+        let topology = Topology()
+        let (rows, _) = try aliasedRows(memberCount: 9)
+        let app = try await make(profile(), topology: topology, rows: rows) {
+            $0.dockEdge = .right
+            $0.autoHide = false
+            $0.size = .medium
+        }
+        let dock = app.composition.dock
+        dock.cockpitEntryEnabled = true
+        var opened: [String] = []
+        dock.subscriptionCockpitRequested = { opened.append($0) }
+        app.allowDockPresentation()
+        await app.composition.start()
+
+        let view = dock.dockView
+        let tray = try XCTUnwrap(dock.detachedOverflowForChecks)
+        let env = dock.interactionEnvironment()
+        let order = try env.preferences.orderedIDs(in: env.catalogue)
+        XCTAssertEqual(order.count, 9)
+        let expected = Array(order.suffix(2))
+        XCTAssertEqual(env.overflowIDs, Set(expected))
+
+        func entries(_ root: NSView) -> [NSView] {
+            if root.accessibilityIdentifier().hasPrefix("dock.overflow.") { return [root] }
+            return root.subviews.flatMap(entries)
+        }
+        let node = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            .first { $0.accessibilityIdentifier() == "dock.overflow" })
+        XCTAssertEqual(node.accessibilityValue() as? String, "2")
+        dock.refreshDockContent()
+        let updatedNode = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            .first { $0.accessibilityIdentifier() == "dock.overflow" })
+        XCTAssertTrue(updatedNode === node, "The same overflow control keeps its accessibility identity across a repaint")
+        let lastTile = try XCTUnwrap(TEWidgetLayout(side: 56, count: 9).tiles.last)
+        let local = CGPoint(x: lastTile.midX, y: lastTile.midY)
+        let regions = try XCTUnwrap(view.registeredDragRegions(excluding: []))
+        XCTAssertFalse(regions.contains(local), "The overflow tile must not start a body drag")
+        let placement = try XCTUnwrap(dock.edgePresentation?.placement)
+        let global = CGPoint(x: placement.frame.minX + local.x, y: placement.frame.maxY - local.y)
+        topology.pointer = global
+        // The production pointer gate waits out the widget's arrival guard.
+        try await wait { view.permitsAction?(.overflow, .pointer) == true }
+        XCTAssertTrue(entries(tray).isEmpty)
+        XCTAssertTrue(view.performPointerDown(atLocal: local, global: global))
+        XCTAssertFalse(dock.hasPanelCarry, "A press on the overflow tile cannot start a widget drag")
+        view.performPointerUp(atLocal: local, global: global)
+        XCTAssertEqual(entries(tray).map { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
+        XCTAssertEqual(opened, expected)
+
+        XCTAssertTrue(node.accessibilityPerformPress())
+        XCTAssertTrue(entries(tray).isEmpty)
+        XCTAssertTrue(node.accessibilityPerformPress())
+        XCTAssertEqual(entries(tray).map { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
+        XCTAssertEqual(opened, expected + expected)
     }
 
     func testD18OverflowRowsKeepAccessibleActionsAcrossReopening() async throws {
