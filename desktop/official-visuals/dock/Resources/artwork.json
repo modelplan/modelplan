@@ -109,13 +109,13 @@
     },
     "te-widget-mark-silver": {
       "path": "TE/widget-mark-silver.png",
-      "sha256": "d70f557765126d2280e9d2bdf703c0b71e2c5ba3c2a518ac40d31877c9fcdf02",
-      "bytes": 2201
+      "sha256": "71f3c70f9c1f9c6e3d1f2a2cf1cddc60dc79c8e3113a5a009d69ee15a4188d73",
+      "bytes": 2382
     },
     "te-widget-mark-black": {
       "path": "TE/widget-mark-black.png",
-      "sha256": "12fa25da0719e1390e66e7ee3f581141e73c8852df74dd4a2d6144b4f3409d60",
-      "bytes": 2155
+      "sha256": "2089b437fd64ac285cc00e0a638d8888d95405493c907a1c577ea26692960e77",
+      "bytes": 2386
     }
   }
 }

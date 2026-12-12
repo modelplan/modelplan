@@ -60,6 +60,9 @@ for (const theme of ['day', 'night']) {
     const deck = page.locator('[data-role=te-deck]');
     await deck.evaluate(root => Promise.all(root.getAnimations().map(animation => animation.finished)));
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+    const title = deck.locator('.te-screen-title > b');
+    await expect(title).toHaveCSS('font-size', '14px');
+    await expect(title).toHaveCSS('font-weight', '700');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();
       const boxes = [...root.querySelectorAll('[data-grid]')].map(node => {
@@ -74,6 +77,13 @@ for (const theme of ['day', 'night']) {
     expect(geometry.boxes).toHaveLength(24);
     for (const edges of geometry.boxes) for (const edge of edges) expect(edge % 4).toBe(0);
     expect(geometry.wordmarkBottom).toBe(44);
+    const centers = role => deck.locator(role).evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.top + rect.height / 2 - node.closest('#cockpit').getBoundingClientRect().top;
+    }));
+    const rowCenters = [120, 168, 216, 264];
+    expect(await centers('[data-role=te-subscription]')).toEqual(rowCenters);
+    expect(await centers('.te-top > .te-reading')).toEqual(rowCenters);
     const bbox = async role => page.locator(`[data-role=${role}]`).boundingBox();
     const [all, alert, screen] = await Promise.all(['te-all', 'te-alert', 'te-screen'].map(bbox));
     expect(all.y).toBe(screen.y);
@@ -116,6 +126,44 @@ test('D700: a full window that allows overage leaves the subscription available'
   data.projection.rows = [copilot];
   expect(await receive('display', { data })).toBe(true);
   await expect(page.getByRole('heading', { name: 'Available: Copilot' })).toBeVisible();
+});
+
+test('D712: quota shows the complete overage reset beneath 0% on one line when there is room', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const row = data.projection.rows[0];
+  const account = row.accounts[0];
+  account.windows = [{ ...account.windows[0], full: true, remainingPercent: 0 }];
+  data.projection.rows = [row];
+  expect(await receive('display', { data })).toBe(true);
+  const cell = page.locator('[data-role=quota-value]');
+  await expect(cell.locator('[data-role=reading-number]')).toHaveText('0%');
+  const reset = cell.locator('small');
+  async function expectCompleteLine(text) {
+    await expect(reset).toHaveText(text);
+    expect(await reset.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const line = range.getBoundingClientRect();
+      return range.getClientRects().length === 1 && line.right <= node.getBoundingClientRect().right + 1;
+    })).toBe(true);
+  }
+  await expectCompleteLine('Overage · resets in 1h');
+  expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expectCompleteLine('超额按量 · 1时后恢复');
+});
+
+test('D712: shared keys show dim unlit lamps and the inverted-square reminders mark', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  const keys = page.locator('button.te-key:not([aria-pressed=true])');
+  expect(await keys.evaluateAll(buttons => buttons.every(button => {
+    const lamp = getComputedStyle(button, '::after');
+    return lamp.width === '3px' && lamp.height === '3px' && lamp.backgroundColor === 'rgba(0, 0, 0, 0.1)';
+  }))).toBe(true);
+  const alert = page.locator('[data-role=te-alert]');
+  await expect(alert.locator('svg rect')).toHaveAttribute('fill', 'currentColor');
+  await expect(alert.locator('svg path')).toHaveAttribute('d', 'M8 4.6v4.6M8 11v.6');
 });
 
 test('D692: a consent state shows no quota and clear erases the previous delivery', async ({ page }) => {
@@ -219,8 +267,8 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
   expect(await receive('display', { data: readings() })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
-  const pointer = dial.locator('i');
-  await expect(pointer).toHaveCSS('transition-duration', '0.14s');
+  const duration = () => dial.locator('i').evaluate(node => getComputedStyle(node, '::after').transitionDuration);
+  await expect.poll(duration).toBe('0.14s');
   const before = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
   await expect(page.getByText(/Compare only, nothing changes/)).toBeVisible();
@@ -231,7 +279,7 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
     .toEqual(['deckDetent']);
 
   expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: true })).toBe(true);
-  await expect(pointer).toHaveCSS('transition-duration', '0s');
+  await expect.poll(duration).toBe('0s');
   const reducedStart = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
   await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
@@ -292,6 +340,27 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
   await expect(heading).toHaveText('额度 · Codex');
 });
 
+test.describe('signed D24 shared controls', () => {
+  test.use({ timezoneId: 'UTC' });
+
+  test('uses centred Chinese tape days and parks the empty dial upright', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
+    const data = readings();
+    data.details.recentSessions = [];
+    expect(await receive('display', { data })).toBe(true);
+    await page.locator('[data-role=te-range-key][data-act="7d"]').press('Enter');
+    const days = page.locator('[data-role=tape-day]:not(:first-child)');
+    await expect(days).toHaveText(['四', '五', '六', '日', '一', '二']);
+    expect(await days.evaluateAll(nodes => nodes.map(node => Number.parseFloat(node.dataset.tapeLeft))))
+      .toEqual([14.286, 28.571, 42.857, 57.143, 71.429, 85.714]);
+    const dial = page.locator('[data-role=te-dial]');
+    await expect(dial).toBeDisabled();
+    await expect(page.locator('[data-role=te-detent].current')).toHaveCount(0);
+    expect(await dial.locator('i').evaluate(node => getComputedStyle(node, '::after').transform))
+      .toBe('matrix(1, 0, 0, 1, 0, 0)');
+  });
+});
+
 test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed back to now', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
@@ -315,18 +384,28 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
   await expect.poll(widgetTimes).toEqual([preview, 'now']);
   await tape.press('ArrowRight');
-  await expect.poll(widgetTimes, { timeout: 6000 }).toEqual([preview, 'now', preview, 'now']);
+  await expect.poll(widgetTimes).toEqual([preview, 'now', preview]);
+  // Verify the four-second timer and let its real finish handler run without waiting on the headless compositor.
+  const timerDuration = await page.locator('[data-role=te-screen]').evaluate(screen => {
+    const timer = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 4000);
+    if (!timer) return null;
+    const duration = timer.effect.getTiming().duration;
+    timer.finish();
+    return duration;
+  });
+  expect(timerDuration).toBe(4000);
+  await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now']);
   await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
   await tape.press('ArrowRight');
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now', preview]);
   expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now', preview, 'now']);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('button', { name: 'Next' }).press('Enter');
   await expect(page.locator('[data-role=tape-lane]')).toHaveText('Pending Test');
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
-  await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('button', { name: /^1 · Codex/ }).click();
+  await page.getByRole('button', { name: 'Next' }).press('Enter');
+  await page.getByRole('button', { name: /^1 · Codex/ }).press('Enter');
   await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
 });
 
@@ -436,13 +515,10 @@ test('D712: the low and medium recommendations clear the labels and lamps', asyn
       await expect(label).toHaveText(code);
       await expect(star).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      const [starRight, labelLeft, lampLeft] = await Promise.all([
-        star.evaluate(node => { const box = node.getBBox(); return box.x + box.width; }),
-        label.evaluate(node => node.getBBox().x),
-        lamp.evaluate(node => node.getBBox().x),
-      ]);
-      expect(starRight).toBeLessThan(labelLeft);
-      expect(starRight).toBeLessThan(lampLeft);
+      const [starBox, labelBox, lampBox] = await Promise.all([star, label, lamp].map(item => item.boundingBox()));
+      expect(starBox.x).toBeGreaterThan(labelBox.x + labelBox.width);
+      expect(starBox.x > lampBox.x + lampBox.width || starBox.x + starBox.width < lampBox.x ||
+        starBox.y > lampBox.y + lampBox.height || starBox.y + starBox.height < lampBox.y).toBe(true);
     }
   }
 });
@@ -470,7 +546,7 @@ test('TE-08: first-run All links to individual disclosures and never grants in b
   const grants = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckConsent')
     .map(({ key, sources }) => ({ key, sources })));
   await expect(page.getByRole('button', { name: /Allow/ })).toHaveCount(0);
-  await page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('button', { name: 'Codex', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('button', { name: 'Codex', exact: true }).press('Enter');
   await expect(page.getByRole('heading', { name: /Codex/ })).toBeVisible();
   await expect(page.getByText('Quota windows', { exact: true })).toBeVisible();
   await expect(page.getByText('The tool’s local runtime interface')).toBeVisible();
@@ -483,14 +559,16 @@ test('TE-08: first-run All links to individual disclosures and never grants in b
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
   expect(await grants()).toEqual([]);
-  await page.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+  await page.getByRole('button', { name: 'Subscriptions', exact: true }).press('Enter');
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow').at(-1)?.key))
+    .toBe('claude');
   expect(await grants()).toEqual([]);
   await page.getByRole('button', { name: /Allow and read/ }).press('Enter');
   expect(await grants()).toEqual([{ key: 'claude', sources: ['status'] }]);
   expect(await receive('detected', { tools: [
     { id: 'cursor', name: 'Cursor', detected: true },
   ] })).toBe(true);
-  await page.getByRole('button', { name: /1 · Cursor/ }).click();
+  await page.getByRole('button', { name: /1 · Cursor/ }).press('Enter');
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Subscriptions', exact: true })).toBeVisible();
 });
