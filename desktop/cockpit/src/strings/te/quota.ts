@@ -134,8 +134,8 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `储备 ${count} 次` : `Reserve ${count}`;
 }
 
-export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window: string, duration: string,
-    next: string | undefined, metered: boolean) {
-  return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完${next ? metered ? `，之后用 ${next}（按量）` : `，先用 ${next}` : ''}` :
-    `${name} ${window} out in ${duration}${next ? metered ? ` — then ${next} (PAYG)` : ` — use ${next} first` : ''}`;
+/** D756: a fact only. TE never recommends which subscription to use (models, ability and price differ). */
+export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window: string, duration: string) {
+  return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完（按当前速度）` :
+    `${name} ${window} out in ${duration} (at current pace)`;
 }
