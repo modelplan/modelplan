@@ -6,7 +6,7 @@ import { tapeSpan, tapeStep } from './tape.js';
 
 export function resetTape(c: TE) {
   c.tapeTimer?.cancel();
-  c.tapeOffset = 0; c.tapeHover = null;
+  c.tapeOffset = 0; c.tapeHover = null; c.gap = null;
 }
 
 export function scrub(c: TE, value: number) {
