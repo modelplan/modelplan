@@ -22,7 +22,7 @@ function localDay(now: Date, offset: number) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
 }
 
-function sameLocalDay(first: Date, second: Date) {
+export function sameLocalDay(first: Date, second: Date) {
   return localDay(first, 0).getTime() === localDay(second, 0).getTime();
 }
 

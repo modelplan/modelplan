@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { readFileSync } from 'node:fs';
+import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
+const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
 const bucket = (at, source, pricedTokens, unpricedTokens = 0) => ({
   at, source, pricedTokens, unpricedTokens, estimatedUsd: pricedTokens / 1e6,
 });
@@ -147,8 +150,9 @@ function sixSubscriptionUsageSample() {
 }
 
 test('All Usage keeps the same total when its subscription rows page past four', async ({ page }) => {
-  const data = pagedUsageSample(['codex', 'claude', 'cursor', 'gemini', 'antigravity'], [1, 2, 3, 4, 5]);
-  await openUsage(page, data);
+  const sources = ['codex', 'claude', 'cursor', 'gemini', 'antigravity'];
+  const data = pagedUsageSample(sources, [1, 2, 3, 4, 5]);
+  const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const chart = page.locator('[data-role=te-usage-chart]');
   const top = page.locator('[data-role=te-usage-rows]');
@@ -168,6 +172,36 @@ test('All Usage keeps the same total when its subscription rows page past four',
   await expect(chart.locator('h2 small')).toContainText('5M');
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
+
+  // Place the five independently priced requests on one day across all five subscriptions.
+  const requests = [...independentCost.window.days[0].requests, ...independentCost.window.days[1].requests];
+  const expected = independentCost.window.expected.last7d;
+  const displayCost = (usd) => `≈$${Number(usd.toPrecision(2))}`;
+  const hours = ['01:00', '03:00', '05:00', '07:00', '09:00'];
+  data.history.cost.hourly = requests.map((id, index) => {
+    const request = independentCost.requests[id];
+    return { ...bucket(`2026-11-04T${hours[index]}:00Z`, sources[index], request.totalTokens),
+      estimatedUsd: request.expectedUsd };
+  });
+  data.history.cost.daily = data.history.cost.hourly.map(record => ({ ...record, at: '2026-11-04' }));
+  expect(await receive('display', { data })).toBe(true);
+  const summary = chart.locator('h2 small');
+  const lastRequest = independentCost.requests[requests.at(-1)];
+  const lastHour = chart.getByTitle(new RegExp(`^09:00 · ${lastRequest.totalTokens / 1000}K `));
+  for (const bank of ['1/2', '2/2']) {
+    await expect(page.locator('[data-role=page-index]')).toHaveText(bank);
+    await expect(summary).toContainText(`${expected.tokens / 1000}K`);
+    await expect(summary).toContainText(displayCost(expected.usd));
+    await expect(lastHour).toBeVisible();
+    const bars = await chart.locator('[data-role=te-usage-bar]').evaluateAll(nodes => nodes.map(node => ({
+      id: node.title.split(' · ')[0], pos: node.getBoundingClientRect().x,
+    })));
+    assertChartOrder(bars, Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`), `Usage ${bank}`);
+    if (bank === '1/2') await page.locator('[data-role=te-next]').click();
+  }
+  await page.locator('[data-role=te-subscription]').first().click();
+  await expect(summary).toContainText(`${lastRequest.totalTokens / 1000}K`);
+  await expect(summary).toContainText(displayCost(lastRequest.expectedUsd));
 });
 
 test('D712: Usage page one labels and counts all six subscriptions', async ({ page }) => {
