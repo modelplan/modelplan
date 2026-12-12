@@ -124,6 +124,40 @@ private actor KeyEngine: EngineClient {
         return try XCTUnwrap(tools.first { ($0["id"] as? String) == "zai" })
     }
 
+    func testTEBlockedToolKeepsPerScopeRevocationForEveryAdmittedRoute() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-revoke-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root)
+        let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures.appendingPathComponent("WireRowsSnapshot.json"))) as? [String: Any])
+        var projection = try XCTUnwrap(object["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var row = try XCTUnwrap(rows.first)
+        row["id"] = "zai"
+        row["vendorKey"] = "zai"
+        row["reason"] = ["code": "not_signed_in", "text": ["en": "Sign in required", "zh": "需要登录"]]
+        rows[0] = row
+        projection["rows"] = rows
+        object["projection"] = projection
+        let blockedRows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        entry.acceptedRows(blockedRows)
+
+        let first = try zcodeRow(manager)
+        XCTAssertEqual(first["status"] as? String, "signed-out")
+        XCTAssertTrue(try XCTUnwrap(first["actions"] as? [String]).contains("revoke"), "blocked status must not hide revocation for two allowed routes")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a per-scope revocation confirmation") }
+        XCTAssertEqual(firstRevoke.intent.denyIDs, ["zai.local_history"])
+
+        entry.acceptedFacts(try zcodeFacts(key: .denied, history: .allowed))
+        manager.factsChanged()
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let secondRevoke) = entry.controller.phase else { return XCTFail("the remaining route stays withdrawable") }
+        XCTAssertEqual(secondRevoke.intent.denyIDs, [zaiScope])
+    }
+
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-key-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

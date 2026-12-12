@@ -106,7 +106,7 @@ import ModelPlanWire
                     actions.append("key")
                 }
                 if controller.undecidedHistoryScope(forTool: tool.tool) != nil { actions.append("history") }
-                if reading && (tool.canRead || admitted.count == 1) { actions.append("revoke") }
+                if reading && !admitted.isEmpty { actions.append("revoke") }
                 if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
             }
             if status == "signed-out" {
@@ -193,8 +193,7 @@ import ModelPlanWire
             }
         case "revoke":
             let admitted = admittedScopes(tool)
-            let confirmation = controller.requestToolChoice(tool, on: false) ??
-                (admitted.count == 1 ? controller.requestRevoke(admitted[0].scope) : nil)
+            let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
             if let confirmation { pending = .init(tool: tool, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)
