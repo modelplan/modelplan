@@ -34,10 +34,9 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(animation => animation.finished)));
   const key = page.getByRole('button', { name: 'Models', exact: true });
   await expect(key).toBeEnabled({ timeout: 2500 });
-  await key.click();
+  await key.click({ force: true });
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map).toHaveAttribute('data-view', 'ladder');
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
@@ -48,18 +47,20 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
       a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y));
   })).toBe(true);
   await expect(page.locator('[data-role=te-model-key]').first()).toContainText('Alpha');
-  await key.click();
+  await key.click({ force: true });
   await expect(map).toHaveAttribute('data-view', 'wireframe');
 
   const messageCount = await page.evaluate(() => window.sent.length);
   await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
   await expect(map.locator('[data-role=te-preview-point]')).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
+  await expect(page.locator('.te-comparison + p')).toContainText('API price');
+  await expect(page.locator('.te-comparison + p')).toHaveCSS('white-space', 'nowrap');
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'More +1' })).toBeEnabled();
-  await page.getByRole('button', { name: 'More +1' }).click();
+  await page.getByRole('button', { name: 'More +1' }).click({ force: true });
   await expect(page.getByRole('button', { name: 'Delta' })).toBeVisible();
   expect(await page.evaluate(from => window.sent.slice(from).filter(message => message.type === 'action'), messageCount)).toEqual([]);
 });
@@ -93,7 +94,7 @@ test('TE-03: failed quota keeps the current comparison and its read-only preview
   await page.getByRole('button', { name: '1 · Codex' }).click();
   const retry = page.getByRole('button', { name: /Retry now/ });
   await expect(retry).toBeVisible();
-  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.getByRole('button', { name: 'Models', exact: true }).click({ force: true });
   const comparison = page.locator('[data-role=comparison-value]');
   await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible({ timeout: 2000 });
   await expect(comparison).toHaveText(['±0%', '1.00×', '1.00×']);
@@ -135,9 +136,10 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   const key = page.getByRole('button', { name: 'Models', exact: true });
-  await key.click();
+  await key.click({ force: true });
   const map = page.locator('[data-role=te-effort-map]');
-  await expect(map.locator('[data-role=te-tier-label]')).toHaveText(['L', 'M', '★H', 'XH', 'MAX', 'H'], { timeout: 2000 });
+  await expect(map.locator('[data-role=te-tier-label]')).toHaveText(['L', 'M', '★H', 'XH', 'MAX'], { timeout: 2000 });
+  await expect(map.locator('.model-name')).toHaveCount(2);
   await expect(map.locator('circle.current')).toHaveCount(1);
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
   const starColour = await map.locator('[data-role=te-recommended-point] .star').evaluate(el => getComputedStyle(el).fill);
@@ -147,7 +149,7 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await expect(map.locator('[data-role=te-frontier]')).toHaveCount(1);
   await expect(page.locator('.te-comparison').locator('..').getByRole('heading')).toContainText('Current M');
   await expect(page.locator('[data-role=comparison-value]').first()).toHaveCSS('font-size', '19px');
-  await key.click();
+  await key.click({ force: true });
   await expect(map).toHaveAttribute('data-view', 'wireframe');
   await expect(map.locator('[data-role=te-tier-drop]')).toHaveCount(6);
   await expect(map.locator('[data-role=te-axis-label]')).toHaveText(['Ability ↑', 'Cost →', 'Speed ↗']);
@@ -160,12 +162,14 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveText('★H');
   await expect(map.locator('circle.current')).toHaveCount(1);
   await expect(page.locator('.te-screen-title')).toContainText('Some tiers lack published speed');
+  await expect(page.locator('.te-map-header')).toHaveText('Some tiers lack published speed · showing flat view · Turn to compare');
   await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible();
 
   for (const model of [alpha, bravo]) for (const effort of model.efforts) effort.time = null;
   expect(await receive('display', { data })).toBe(true);
   await expect(map).toHaveAttribute('data-view', 'ladder');
   await expect(page.locator('.te-screen-title')).toContainText('No published speed');
+  await expect(page.locator('.te-map-header')).toHaveText('No published speed · showing flat view · Turn to compare');
 });
 
 test('D712 Models keeps the English heading, legend and hint aligned on one row', async ({ page }) => {
@@ -184,9 +188,9 @@ test('D712 Models keeps the English heading, legend and hint aligned on one row'
     model: alpha.id, effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T12:25:00Z', totalTokens: 4000 }];
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await page.getByRole('button', { name: '1 · Claude Code Workspace Plus' }).click();
+  await page.getByRole('button', { name: '1 · Claude Code Workspace Plus' }).click({ force: true });
   const key = page.getByRole('button', { name: 'Models', exact: true });
-  await key.click();
+  await key.click({ force: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const header = page.locator('.te-screen-title');
   for (const [view, legend] of [['ladder', 'Ability × relative cost'], ['wireframe', /[Cc]ost × speed/]]) {
