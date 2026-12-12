@@ -112,17 +112,15 @@ private actor CardDismissalClient: EngineClient {
         let config = EngineClientConfiguration(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true)
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-05T12:00:00Z"))
         var pointer = CGPoint(x: 1430, y: 475)
-        var cardFrame: CGRect?
+        var elapsed = 0.0
         let app = EngineRowsEntry.make(configuration: config,
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"]),
             createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: {
                 var env = normalEntryTestEnvironment()
                 env.pointer = pointer
-                env.cardFrame = cardFrame
                 return env
-            }, deadlineNow: { now }, makeClient: { _, store in CardDismissalClient(store: store, rows: fixture) }, activateSettings: {})
+            }, deadlineNow: { now }, deadlineElapsed: { elapsed }, makeClient: { _, store in CardDismissalClient(store: store, rows: fixture) }, activateSettings: {})
         await app.prepare()
-        let refresh = CardMemberRefresh(); app.memberRefreshAdapter = refresh
         let dock = app.composition.dock
         XCTAssertTrue(dock.interactionBindingInstalled)
         XCTAssertFalse(dock.interactionControllerRunning, "The interaction controller must not start before presentation is allowed")
@@ -141,155 +139,69 @@ private actor CardDismissalClient: EngineClient {
             for child in view.subviews { if let found = button(child, id: id) { return found } }
             return nil
         }
-        // A drag release must not become a click.
         let memberID = "0123456789abcdef"
         let view = dock.dockView
-        let placement = try XCTUnwrap(dock.edgePresentation?.placement)
-        let anchor = try XCTUnwrap(view.interactionAnchor(memberID))
-        pointer = CGPoint(x: placement.frame.minX + anchor.midX - view.bounds.minX,
-            y: placement.frame.maxY - anchor.midY + view.bounds.minY)
-        XCTAssertNotNil(view.presentedReadingsForChecks[memberID]?.remainingPercent)
-        let nozzle = try XCTUnwrap(view.nozzleEventDelegate)
-        let target = try XCTUnwrap(dock.interactionEnvironment().targets.first { $0.id == memberID })
-        let start = CGPoint(x: target.along, y: target.along)
-        XCTAssertTrue(nozzle.beginNozzle(id: memberID, local: start))
-        nozzle.moveNozzle(local: CGPoint(x: target.along + 10, y: target.along + 10))
-        nozzle.endNozzle(global: .zero, currentID: memberID)
-        // This delegate-only gesture does not drive the edge carry; the resting pointer can open its card.
-        // DockCarryKeepsWidgetTests exercises card dismissal through the actual carry path.
-        XCTAssertTrue(refresh.requests.isEmpty, "Dragging must not request refresh")
-        let count = dock.dockView.refreshSweepCountForChecks
-        let observed = app.composition.presentedContent.snapshot.presentationRows[memberID]?.originalObservedAt
-        XCTAssertTrue(nozzle.beginNozzle(id: memberID, local: start))
-        nozzle.endNozzle(global: .zero, currentID: memberID)
-        for _ in 0..<100 { if !refresh.requests.isEmpty { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(refresh.requests, [memberID], "A click requests only the admitted member")
-        XCTAssertEqual(dock.dockView.refreshSweepCountForChecks, count + 1)
-        XCTAssertFalse(dock.dockView.refreshSweepAnimatingForChecks, "Reduce Motion keeps the sweep static")
-        XCTAssertTrue(dock.dockView.refreshSweepReadoutFramesForChecks.isEmpty, "G3-98: Reduce Motion never dims or changes the readout")
-        refresh.current = .deferred
-        XCTAssertTrue(nozzle.beginNozzle(id: memberID, local: start))
-        nozzle.endNozzle(global: .zero, currentID: memberID)
-        XCTAssertEqual(refresh.requests, [memberID], "A floor-deferred click must not send a request")
-        XCTAssertEqual(dock.dockView.refreshSweepCountForChecks, count + 2, "A deferred click still sweeps")
-        XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[memberID]?.originalObservedAt, observed)
-        // Hover opens a card without pinning; the next user action reaches the card.
-        nozzle.hoverNozzle(memberID)
-        for _ in 0..<100 { if !dock.card.isHidden { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertFalse(dock.card.isHidden)
-        let frame = try XCTUnwrap(dock.edgePresentation?.placement?.frame)
-        let cardTarget = CGRect(x: frame.minX - 312, y: frame.midY - 100, width: 300, height: 200)
-        cardFrame = cardTarget
-        pointer = CGPoint(x: frame.minX - 6, y: frame.midY)
-        nozzle.hoverNozzle(nil)
-        XCTAssertEqual(dock.interactionEnvironment().insideShared, true)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertFalse(dock.card.isHidden, "The transfer corridor retains the card")
-        pointer = CGPoint(x: cardTarget.midX, y: cardTarget.midY)
-        dock.interactionControllerForChecks?.refresh()
-        XCTAssertFalse(dock.card.isHidden)
-        pointer = CGPoint(x: 100, y: 100)
-        dock.interactionControllerForChecks?.refresh()
-        for _ in 0..<100 where !dock.card.isHidden { try await Task.sleep(for: .milliseconds(10)) }
+        let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
+        func hover() throws {
+            let tile = try dockTileFrame(dock, id: memberID)
+            pointer = CGPoint(x: tile.midX, y: tile.midY)
+            interaction.refresh()
+            elapsed += 0.301
+            interaction.refresh()
+            XCTAssertFalse(dock.card.isHidden)
+        }
+        func leaveTile() {
+            pointer = CGPoint(x: 100, y: 100)
+            interaction.refresh()
+            elapsed += 0.16
+            interaction.refresh()
+        }
+        try hover()
+        XCTAssertEqual(dock.card.bounds.width, 240)
+        XCTAssertNil(button(dock.card, id: "dock.card.enter"))
+        XCTAssertNil(button(dock.card, id: "dock.card.close"))
+        XCTAssertNil(dock.card.cockpitRowFrameForChecks, "The TE card routes through its tile")
+        leaveTile()
         XCTAssertTrue(dock.card.isHidden, "Leaving both surfaces closes the card after its grace")
-        cardFrame = nil
-        pointer = CGPoint(x: frame.midX, y: frame.midY)
-        nozzle.hoverNozzle(memberID)
-        for _ in 0..<100 { if !dock.card.isHidden { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertFalse(dock.card.isHidden)
-        // D37 (11-06): the production card is the prototype card: no Settings or Close buttons.
-        XCTAssertNil(button(dock.card, id: "dock.card.enter"), "The card has no Settings button")
-        XCTAssertNil(button(dock.card, id: "dock.card.close"), "The card has no Close button")
-        // D371 B4e: every card closes with the one cockpit footer row; a press routes that subscription to the cockpit.
-        let footerContent = try XCTUnwrap(dock.cardContent(for: memberID))
-        XCTAssertEqual(footerContent.cockpitLabel, "View in cockpit")
-        XCTAssertEqual(footerContent.cockpitTarget, footerContent.name)
-        // With the cockpit entry unavailable (release builds) the subscription card shows no footer row.
-        dock.cockpitEntryEnabled = false
-        XCTAssertEqual(try XCTUnwrap(dock.cardContent(for: memberID)).cockpitLabel, "", "no cockpit entry: no footer row")
-        dock.cockpitEntryEnabled = true
-        XCTAssertNotNil(dock.card.cockpitRowFrameForChecks, "the shown subscription card has the footer row")
-        var routed: [String] = []
-        dock.subscriptionCockpitRequested = { routed.append($0) }
-        XCTAssertTrue(dock.card.pressCockpitRowForChecks())
-        XCTAssertEqual(routed, [memberID], "the footer row opens the cockpit on this subscription")
-        dock.subscriptionCockpitRequested = nil
-        // The footer press closes the card (it hands over to the cockpit); a fresh hover brings it back for the focus check.
-        XCTAssertTrue(dock.card.isHidden, "Pressing the footer row closes the card")
-        pointer = CGPoint(x: 100, y: 100)
-        nozzle.hoverNozzle(nil)
-        dock.interactionControllerForChecks?.refresh()
-        let footerPlacement = try XCTUnwrap(dock.edgePresentation?.placement)
-        let footerAnchor = try XCTUnwrap(view.interactionAnchor(memberID))
-        pointer = CGPoint(x: footerPlacement.frame.minX + footerAnchor.midX - view.bounds.minX,
-                          y: footerPlacement.frame.maxY - footerAnchor.midY + view.bounds.minY)
-        nozzle.hoverNozzle(memberID)
-        dock.interactionControllerForChecks?.refresh()
-        for _ in 0..<100 { if !dock.card.isHidden { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertFalse(dock.card.isHidden, "A fresh hover reopens the card after the footer press")
-        nozzle.hoverNozzle(nil)
-        let focused = try XCTUnwrap((dock.dockView.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+
+        let focused = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             .first { $0.accessibilityIdentifier() == "dock.subscription." + memberID })
         focused.setAccessibilityFocused(true)
-        for _ in 0..<100 { if !dock.card.isHidden { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertFalse(dock.card.isHidden, "Focusing the ring opens the card")
-        let beforeAccessiblePress = dock.dockView.refreshSweepCountForChecks
-        XCTAssertTrue(focused.accessibilityPerformPress(), "VoiceOver activation reaches the ring action")
-        XCTAssertEqual(dock.dockView.refreshSweepCountForChecks, beforeAccessiblePress + 1)
-        XCTAssertEqual(refresh.requests, [memberID], "The deferred floor applies to VoiceOver too")
-        // D37: Esc closes the keyboard-held card; the ring keeps keyboard focus and the card stays closed.
-        XCTAssertFalse(dock.card.isHidden)
-        XCTAssertEqual(dock.dockView.keyboardTargetID, memberID)
-        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
-            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-        dock.dockView.keyDown(with: escape)
-        XCTAssertTrue(dock.card.isHidden, "Esc closes the card held by keyboard focus")
-        XCTAssertEqual(dock.dockView.keyboardTargetID, memberID, "Esc keeps the ring's focus")
-        dock.interactionControllerForChecks?.refresh()
-        try await Task.sleep(for: .milliseconds(350))
-        dock.interactionControllerForChecks?.refresh()
-        XCTAssertTrue(dock.card.isHidden, "The closed card does not reopen while focus stays on the same ring")
+        interaction.refresh()
+        XCTAssertFalse(dock.card.isHidden, "VoiceOver focus opens the tile's card")
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        view.keyDown(with: escape)
+        XCTAssertTrue(dock.card.isHidden, "Esc closes the keyboard-held card")
+        XCTAssertEqual(view.keyboardTargetID, memberID, "Esc keeps the tile's focus")
+        elapsed += 0.35
+        interaction.refresh()
+        XCTAssertTrue(dock.card.isHidden, "The card does not reopen under unchanged focus")
         focused.setAccessibilityFocused(false)
-        var navigations = 0
-        dock.showSettings = { navigations += 1 }; dock.showConsole = { navigations += 1 }
-        // A fresh pointer entry onto the same verified member reopens the card after Escape.
-        // Hover callbacks alone cannot move the sampled pointer used by the production controller.
-        pointer = CGPoint(x: 100, y: 100)
-        nozzle.hoverNozzle(nil)
-        dock.interactionControllerForChecks?.refresh()
-        let returnPlacement = try XCTUnwrap(dock.edgePresentation?.placement)
-        let returnAnchor = try XCTUnwrap(view.interactionAnchor(memberID))
-        pointer = CGPoint(x: returnPlacement.frame.minX + returnAnchor.midX - view.bounds.minX,
-                          y: returnPlacement.frame.maxY - returnAnchor.midY + view.bounds.minY)
-        nozzle.hoverNozzle(memberID)
-        dock.interactionControllerForChecks?.refresh()
-        for _ in 0..<100 { if !dock.card.isHidden { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertFalse(dock.card.isHidden, "The same member reopens its card")
 
-        for (language, settings, close) in [(SettingsLanguage.english, "Settings", "Close"), (.chinese, "设置", "关闭")] {
+        try hover()
+        var routed: [String] = []
+        dock.subscriptionCockpitRequested = { routed.append($0) }
+        XCTAssertTrue(focused.accessibilityPerformPress())
+        XCTAssertEqual(routed, [memberID], "VoiceOver activation routes the TE tile's subscription")
+        XCTAssertTrue(dock.card.isHidden, "Handing over to the Deck closes the card")
+        dock.subscriptionCockpitRequested = nil
+
+        var navigations = 0
+        dock.showSettings = { navigations += 1 }
+        for (language, settings, close) in [(SettingsLanguage.english, "Settings…", "Close"), (.chinese, "设置…", "关闭")] {
+            leaveTile()
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
-            nozzle.hoverNozzle(nil); nozzle.hoverNozzle(memberID)
-            for _ in 0..<100 { if !dock.card.isHidden { break }; try await Task.sleep(for: .milliseconds(10)) }
+            try hover()
             XCTAssertNil(button(dock.card, id: "dock.card.enter"))
             XCTAssertNil(button(dock.card, id: "dock.card.close"))
-            // Owner HIG decision 11-06: the widget menu has Settings… (no Close; a menu closes itself).
-            let menu = dock.menu()
-            let menuSettings = settings + "…"
-            let actions = menu.items.filter { $0.title == menuSettings || $0.title == close }
-            XCTAssertEqual(actions.map(\.title), [menuSettings])
-            let settingsItem = try XCTUnwrap(actions.first { $0.title == menuSettings })
-            let beforeSettings = navigations
-            _ = try XCTUnwrap(settingsItem.target as? NSObject).perform(try XCTUnwrap(settingsItem.action), with: settingsItem)
-            XCTAssertEqual(navigations, beforeSettings + 1)
+            let actions = dock.menu().items.filter { $0.title == settings || $0.title == close }
+            XCTAssertEqual(actions.map(\.title), [settings])
+            let item = try XCTUnwrap(actions.first)
+            let before = navigations
+            _ = try XCTUnwrap(item.target as? NSObject).perform(try XCTUnwrap(item.action), with: item)
+            XCTAssertEqual(navigations, before + 1)
             XCTAssertTrue(dock.card.isHidden)
-            nozzle.hoverNozzle(nil); nozzle.hoverNozzle(memberID)
-            for _ in 0..<100 { if !dock.card.isHidden { break }; try await Task.sleep(for: .milliseconds(10)) }
-            if let closeItem = actions.last, closeItem.title == close,
-               let target = closeItem.target as? NSObject, let action = closeItem.action {
-                _ = target.perform(action, with: closeItem)
-                XCTAssertTrue(dock.card.isHidden)
-                XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.showDock, true)
-            }
         }
         await app.composition.stop()
     }

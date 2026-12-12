@@ -173,7 +173,7 @@ private actor RingCardClient: EngineClient {
 @MainActor final class RingCardHostTimingTests: XCTestCase {
     private var pointer = CGPoint(x: 700, y: 450), elapsed = 0.0, pressed = false, cardFrame: CGRect?
 
-    private func widget() async throws -> (dock: StaticDockPreviewHost, id: String, ring: CGRect) {
+    private func widget() async throws -> (dock: StaticDockPreviewHost, id: String, tile: CGRect) {
         _ = NSApplication.shared
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("g3-120-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -210,135 +210,95 @@ private actor RingCardClient: EngineClient {
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, id = "aaaaaaaaaaaaaaaa"
         XCTAssertEqual(dock.edgePresentation?.state, .expanded)
-        let placement = try XCTUnwrap(dock.edgePresentation?.placement), anchor = try XCTUnwrap(dock.dockView.interactionAnchor(id))
-        let ring = try XCTUnwrap(StaticDockPreviewHost.interactionGlobal(anchor, view: dock.dockView, frame: placement.frame, expanded: true))
-        return (dock, id, ring)
+        return (dock, id, try dockTileFrame(dock, id: id))
     }
     private func tick(_ dock: StaticDockPreviewHost, _ seconds: TimeInterval) {
         elapsed += seconds; dock.interactionControllerForChecks?.refresh()
     }
 
-    /// Fails before G3-120: only a tracking event could name the ring, so a widget that opened under a
-    /// resting pointer (no mouse-moved yet) never opened its card; and the card then waited out a ring dwell.
-    func testARingUnderARestingPointerOpensItsCardOnTheFirstSampleWithoutAnyHoverEvent() async throws {
-        let (dock, id, ring) = try await widget()
-        pointer = CGPoint(x: ring.midX, y: ring.midY)
+    private func hover(_ tile: CGRect, on dock: StaticDockPreviewHost) {
+        pointer = CGPoint(x: tile.midX, y: tile.midY)
         tick(dock, 0)
-        XCTAssertFalse(dock.card.isHidden, "the sampled ring opens its card at once, no dwell")
+        tick(dock, 0.301)
+        XCTAssertFalse(dock.card.isHidden)
+    }
+
+    func testATEWidgetUnderARestingPointerOpensItsCardAfterTheDwellWithoutAHoverEvent() async throws {
+        let (dock, id, tile) = try await widget()
+        pointer = CGPoint(x: tile.midX, y: tile.midY)
+        tick(dock, 0)
+        tick(dock, 0.299)
+        XCTAssertTrue(dock.card.isHidden, "The tile waits for the TE hover dwell")
+        tick(dock, 0.002)
+        XCTAssertFalse(dock.card.isHidden)
         XCTAssertEqual(dock.interactionControllerForChecks?.presentation?.card.subscriptionID, id)
     }
 
-    /// Fails before G3-120: the whole widget body held an open card, so a pointer resting on the widget away
-    /// from the ring kept the card up indefinitely ("stays up far too long").
-    func testThePointerRestingOnTheWidgetBodyAwayFromTheRingClosesTheCardOnTheNextSample() async throws {
-        let (dock, id, ring) = try await widget()
+    func testThePointerRestingOnTheWidgetBodyAwayFromTheTileClosesTheCardOnTheNextSample() async throws {
+        let (dock, _, tile) = try await widget()
         let placement = try XCTUnwrap(dock.edgePresentation?.placement)
-        pointer = CGPoint(x: ring.midX, y: ring.midY)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        tick(dock, 0.251)
-        XCTAssertFalse(dock.card.isHidden)
-        // A painted point of the widget body, well clear of the ring and of every ring unit.
-        let hold = ring.insetBy(dx: -40, dy: -40)
-        var body: CGPoint?
-        search: for rect in placement.globalHoverRects {
-            for y in stride(from: rect.minY + 2, to: rect.maxY - 2, by: 2) {
-                for x in stride(from: rect.minX + 2, to: rect.maxX - 2, by: 2) {
-                    let p = CGPoint(x: x, y: y)
-                    guard !hold.contains(p), abs(p.y - ring.midY) > 60 || abs(p.x - ring.midX) > 60,
-                          let local = StaticDockPreviewHost.interactionLocal(p, view: dock.dockView, frame: placement.frame),
-                          dock.dockView.ringUnitID(atLocal: local) == nil else { continue }
-                    body = p; break search
-                }
-            }
-        }
-        pointer = try XCTUnwrap(body, "the widget paints body away from its ring")
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(nil)
-        XCTAssertEqual(dock.interactionEnvironment().insideShared, false, "the widget body is not the card's hold")
+        let view = dock.dockView
+        hover(tile, on: dock)
+        let bounds = view.bounds
+        let body = stride(from: bounds.minY + 2, to: bounds.maxY - 2, by: 2).lazy
+            .map { CGPoint(x: bounds.midX, y: $0) }
+            .first { view.isPainted(atLocal: $0) && view.ringUnitID(atLocal: $0) == nil }
+        let local = try XCTUnwrap(body, "TE paints a top key and body outside the tile")
+        let global = try XCTUnwrap(StaticDockPreviewHost.interactionGlobal(CGRect(origin: local, size: CGSize(width: 1, height: 1)),
+                                                                         view: view, frame: placement.frame, expanded: true))
+        pointer = CGPoint(x: global.midX, y: global.midY)
+        XCTAssertEqual(dock.interactionEnvironment().insideShared, false, "The body does not hold the card")
         tick(dock, 0.1)
-        XCTAssertFalse(dock.card.isHidden, "the first outside sample only arms the close")
+        XCTAssertFalse(dock.card.isHidden, "The first outside sample arms the close")
         tick(dock, 0.16)
-        XCTAssertTrue(dock.card.isHidden, "closed by the next 150 ms sample off the ring and card")
+        XCTAssertTrue(dock.card.isHidden)
     }
 
-    func testTheBandBetweenRingAndCardHoldsTheCard() async throws {
-        let (dock, id, ring) = try await widget()
+    func testTheBandBetweenTileAndCardHoldsTheCard() async throws {
+        let (dock, _, tile) = try await widget()
         let edge = try XCTUnwrap(dock.edgePresentation?.placement?.edge)
-        pointer = CGPoint(x: ring.midX, y: ring.midY)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        tick(dock, 0.251)
-        XCTAssertFalse(dock.card.isHidden)
-        // The card sits 12 pt inward of its ring (detached host: its frame is the injected card frame).
-        let card: CGRect, path: [CGPoint]
-        switch edge {
-        case .left:
-            card = CGRect(x: ring.maxX + 12, y: ring.midY - 100, width: 300, height: 200)
-            path = stride(from: ring.maxX + 2, through: card.midX, by: 6).map { CGPoint(x: $0, y: ring.midY + 30) }
-        case .bottom:
-            card = CGRect(x: ring.midX - 150, y: ring.maxY + 12, width: 300, height: 200)
-            path = stride(from: ring.maxY + 2, through: card.midY, by: 6).map { CGPoint(x: ring.midX + 30, y: $0) }
-        default:
-            card = CGRect(x: ring.minX - 12 - 300, y: ring.midY - 100, width: 300, height: 200)
-            path = stride(from: ring.minX - 2, through: card.midX, by: -6).map { CGPoint(x: $0, y: ring.midY + 30) }
-        }
+        XCTAssertEqual(edge, .right)
+        hover(tile, on: dock)
+        let card = CGRect(x: tile.minX - 2 - 240, y: tile.maxY - 200, width: 240, height: 200)
         cardFrame = card
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(nil)
-        for p in path {
-            pointer = p
-            XCTAssertEqual(dock.interactionEnvironment().insideShared, true, "\(p): ring, band and card hold the card")
-            tick(dock, 0.1)
-            XCTAssertFalse(dock.card.isHidden, "\(p)")
+        let gap = CGPoint(x: tile.minX - 1, y: tile.midY)
+        for point in [gap, CGPoint(x: card.midX, y: tile.midY)] {
+            pointer = point
+            XCTAssertEqual(dock.interactionEnvironment().insideShared, true)
+            tick(dock, 0.3)
+            XCTAssertFalse(dock.card.isHidden)
         }
-        tick(dock, 1)
-        XCTAssertFalse(dock.card.isHidden, "resting on the card keeps it")
         pointer = CGPoint(x: 700, y: 450)
         tick(dock, 0.1); tick(dock, 0.16)
-        XCTAssertTrue(dock.card.isHidden, "off ring, band and card: closed on the next sample")
-        cardFrame = nil
+        XCTAssertTrue(dock.card.isHidden)
     }
 
-    /// Fails before G3-120: an outside click waited out the grace like a slow leave.
     func testAPressOutsideClosesTheCardAtOnce() async throws {
-        let (dock, id, ring) = try await widget()
-        pointer = CGPoint(x: ring.midX, y: ring.midY)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        tick(dock, 0.251)
-        XCTAssertFalse(dock.card.isHidden)
+        let (dock, _, tile) = try await widget()
+        hover(tile, on: dock)
         pointer = CGPoint(x: 200, y: 400); pressed = true
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(nil)
         tick(dock, 0)
-        XCTAssertTrue(dock.card.isHidden, "an outside press closes at once")
-        pressed = false
+        XCTAssertTrue(dock.card.isHidden, "An outside press closes at once")
     }
 
-    /// T4 (post-merge sampling 11-17): the card closed on an outside press only when a 150 ms sample saw the button
-    /// down. A click pressed and released between two samples was missed, so the card waited out the leave deadline.
-    /// The mouse-down monitor reports the press for an immediate sample. Fails before: the card is still shown.
+    /// The mouse-down monitor samples a press that would occur entirely between pointer samples.
     func testAnOutsideClickBetweenTwoSamplesClosesTheCardAtOnce() async throws {
-        let (dock, id, ring) = try await widget()
-        pointer = CGPoint(x: ring.midX, y: ring.midY)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        tick(dock, 0.251)
-        XCTAssertFalse(dock.card.isHidden)
+        let (dock, _, tile) = try await widget()
+        hover(tile, on: dock)
         pointer = CGPoint(x: 200, y: 400)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(nil)
         tick(dock, 0.01)
-        XCTAssertFalse(dock.card.isHidden, "precondition: one outside sample only arms the close")
-        // Pressed and released before the next sample: no sample ever sees the button down.
+        XCTAssertFalse(dock.card.isHidden, "One outside sample only arms the close")
         elapsed += 0.05
         dock.observeMouseDown()
         XCTAssertFalse(pressed)
-        XCTAssertTrue(dock.card.isHidden, "the outside press closes the card at once, not at the leave deadline")
+        XCTAssertTrue(dock.card.isHidden, "The outside press closes before the leave deadline")
     }
 
-    /// T4: a press on the card's own ring is not an outside press; the card stays.
-    func testAPressOnTheOpenCardsRingKeepsTheCard() async throws {
-        let (dock, id, ring) = try await widget()
-        pointer = CGPoint(x: ring.midX, y: ring.midY)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        tick(dock, 0.251)
-        XCTAssertFalse(dock.card.isHidden)
+    func testAPressOnTheOpenCardsTileKeepsTheCard() async throws {
+        let (dock, _, tile) = try await widget()
+        hover(tile, on: dock)
         dock.observeMouseDown()
-        XCTAssertFalse(dock.card.isHidden, "a press on the ring holds the card")
+        XCTAssertFalse(dock.card.isHidden, "A sampled press inside the tile is not an outside click")
     }
 
     /// #960 post-merge sampling (P3): a ring carry released or cancelled through the panel route (hasPanelCarry)

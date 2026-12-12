@@ -807,7 +807,7 @@ private actor LifecycleEngine: EngineClient {
         let workspace = start(app)
         app.allowDockPresentation()
         let before = try expanded(app)
-        XCTAssertEqual(app.composition.dock.dockView.layer?.contentsScale, 2)
+        XCTAssertEqual(app.composition.dock.dockView.presentationBackingScale, 2)
         topology.fullscreen = true; app.composition.dock.refreshPresence()
         XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame)
         topology.fullscreen = false; app.composition.dock.refreshPresence()
@@ -816,7 +816,7 @@ private actor LifecycleEngine: EngineClient {
             visibleFrame: CGRect(x: 0, y: 70, width: 1280, height: 693))
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let resized = try expanded(app)
-        XCTAssertEqual(app.composition.dock.dockView.layer?.contentsScale, 1)
+        XCTAssertEqual(app.composition.dock.dockView.presentationBackingScale, 1)
         XCTAssertEqual(resized.edge, .bottom)
         XCTAssertEqual(resized.alongFraction, 0.62, accuracy: 0.001)
         // A resolution change need not cross a logical size band. Backing scale and
