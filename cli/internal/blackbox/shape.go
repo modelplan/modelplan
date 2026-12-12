@@ -32,6 +32,11 @@ type profile struct {
 // placeholder name ("?1", "?2" in sorted order), so a new field shows up without its name or value.
 // Account, user, email and plan-name keys are deliberately not listed.
 var profiles = map[string]profile{
+	"copilot.quota": {keys: map[string]kind{
+		"quotaSnapshots": plain, "premium_interactions": plain, "chat": plain,
+		"completions": plain, "usedRequests": plain, "entitlementRequests": plain,
+		"remainingPercentage": plain, "resetDate": stamp, "unlimited": plain,
+	}},
 	"claude.usage": {
 		keys: map[string]kind{
 			"five_hour": plain, "seven_day": plain, "limits": plain, "utilization": plain, "resets_at": stamp,
