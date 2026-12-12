@@ -1124,6 +1124,14 @@
       "type": "WireCockpitModelCost",
       "optional": [
         {
+          "field": "trend",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "estimatedUsd",
           "omission": true,
           "null": true,

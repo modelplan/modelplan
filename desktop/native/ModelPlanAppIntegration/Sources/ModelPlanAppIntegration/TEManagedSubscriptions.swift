@@ -170,6 +170,8 @@ import ModelPlanWire
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else { openOriginal?(tool); return }
+            guard window.attachedSheet == nil,
+                  let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: eligible) else { return }
             let prompt = NSAlert()
             prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
             prompt.informativeText = row.location + "\n" + text("Quota windows, remaining amounts, and reset times stay on this Mac.",
@@ -177,10 +179,12 @@ import ModelPlanWire
             prompt.addButton(withTitle: text("Allow and read", "同意并读取"))
             prompt.addButton(withTitle: text("Cancel", "取消"))
             prompt.beginSheetModal(for: window) { [weak window] reply in
-                guard reply == .alertFirstButtonReturn else { return }
                 Task { @MainActor in
-                    guard window?.isVisible == true else { return }
-                    await controller.allowDeckQuota(forTool: tool, disclosedSources: eligible)
+                    guard reply == .alertFirstButtonReturn, window?.isVisible == true else {
+                        controller.cancelConfirmation(id: confirmation.id)
+                        return
+                    }
+                    await controller.confirm(confirmation.id)
                 }
             }
         case "history":
