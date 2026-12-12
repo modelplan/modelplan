@@ -15,7 +15,9 @@ export function validDetection(v:unknown):v is DetectedTool[]{
  const ids=new Set<string>();
  for(const x of v){
   if(!x||typeof x!=='object'||Array.isArray(x))return false;
-  if(Object.keys(x).some(key=>!['detected','id','name','quotaSources','quotaLocations'].includes(key)))return false;
+  const keys=Object.keys(x);
+  if(!['detected','id','name'].every(key=>keys.includes(key))||
+    keys.some(key=>!['detected','id','name','quotaSources','quotaLocations'].includes(key)))return false;
   const {id,name,detected,quotaSources,quotaLocations}=x as Record<string,unknown>;
   if(typeof id!=='string'||!TOOL_ID.test(id)||ids.has(id)||typeof detected!=='boolean'||typeof name!=='string'||!name.trim()||name.length>48||CONTROL.test(name))return false;
   if(quotaSources!==undefined&&(!detected||!Array.isArray(quotaSources)||quotaSources.length>2||
