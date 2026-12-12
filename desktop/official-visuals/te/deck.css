@@ -281,6 +281,17 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-pages .te-key { background:var(--te-page); color:var(--te-page-text) }
 .te-deck .te-pages .te-key:disabled { opacity:1 }
 .te-deck .te-pages .te-key, .te-deck [data-role=te-close], .te-deck [data-role=te-next], .te-deck [data-role=te-alert] { display:inline-flex; justify-content:center; align-items:center; gap:7px }
+/* Prototype PI21 quota bar and IC_AWAY22 close mark. Keep the labels and hit areas. */
+.te-deck :is([data-role=te-close], [data-role=te-page-key][data-act=page0]) > svg { display:none }
+.te-deck :is([data-role=te-close], [data-role=te-page-key][data-act=page0])::before {
+  content:''; width:14px; height:14px; flex:none; background:currentColor; mask:var(--te-key-icon) center / contain no-repeat;
+}
+.te-deck [data-role=te-close] {
+  --te-key-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M1 1.6H13' stroke='black' stroke-width='1.2'/%3E%3Cpath d='M3.5 11 7 6.5 10.5 11' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.te-deck [data-role=te-page-key][data-act=page0] {
+  --te-key-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Crect x='1' y='5.5' width='3.6' height='3'/%3E%3Crect x='5.2' y='5.5' width='3.6' height='3'/%3E%3Crect x='9.9' y='6' width='3.1' height='2' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
+}
 .te-deck .te-models .te-key { background:var(--te-model); color:var(--te-page-text); padding:4px }
 .te-deck[data-finish=black] .te-models .te-key { color:var(--te-function-text) }
 .te-deck .te-model-window, .te-deck .te-dot { background:var(--te-model-screen); border-radius:3px; color:var(--te-ink);
@@ -339,6 +350,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   transform-origin:1.2px 20px; transform:rotate(var(--te-detent, -100deg));
   transition:transform 140ms cubic-bezier(.3,1.35,.5,1);
 }
+.te-deck .te-dial:disabled i::after { transform:rotate(0deg) }
 .te-deck[data-reduce-motion=true] .te-dial i::after { transition:none }
 .te-deck .te-top[data-where=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-where=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }

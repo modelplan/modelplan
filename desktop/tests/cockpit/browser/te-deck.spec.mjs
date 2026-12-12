@@ -299,6 +299,27 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
   await expect(heading).toHaveText('额度 · Codex');
 });
 
+test.describe('signed D24 shared controls', () => {
+  test.use({ timezoneId: 'UTC' });
+
+  test('uses centred Chinese tape days and parks the empty dial upright', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
+    const data = readings();
+    data.details.recentSessions = [];
+    expect(await receive('display', { data })).toBe(true);
+    await page.locator('[data-role=te-range-key][data-act="7d"]').press('Enter');
+    const days = page.locator('[data-role=tape-day]:not(:first-child)');
+    await expect(days).toHaveText(['四', '五', '六', '日', '一', '二']);
+    expect(await days.evaluateAll(nodes => nodes.map(node => Number.parseFloat(node.dataset.tapeLeft))))
+      .toEqual([14.286, 28.571, 42.857, 57.143, 71.429, 85.714]);
+    const dial = page.locator('[data-role=te-dial]');
+    await expect(dial).toBeDisabled();
+    await expect(page.locator('[data-role=te-detent].current')).toHaveCount(0);
+    expect(await dial.locator('i').evaluate(node => getComputedStyle(node, '::after').transform))
+      .toBe('matrix(1, 0, 0, 1, 0, 0)');
+  });
+});
+
 test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed back to now', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
