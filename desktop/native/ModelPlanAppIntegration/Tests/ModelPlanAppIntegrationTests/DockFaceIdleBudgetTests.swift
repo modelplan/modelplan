@@ -78,6 +78,28 @@ import ModelPlanWire
         XCTAssertFalse(rowsInSettings.contains { $0.key == .skin })
     }
 
+    func testD695IneligibleTETilesDoNotClaimActivation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-activation-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let rows = try HostPairedProjectionTests.rows(weekly: 75)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+        await app.prepare()
+        app.allowDockPresentation()
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.composition.start()
+
+        let dock = app.composition.dock
+        let id = try XCTUnwrap(dock.dockView.presentedReadingsForChecks.keys.first)
+        XCTAssertFalse(dock.activateTETile("unknown"), "An unknown member cannot consume a press")
+        dock.setPresentationAllowed(false)
+        XCTAssertFalse(dock.activateTETile(id), "A withdrawn presentation cannot consume a press")
+    }
+
     func testD678PendingAndFailedRowsPaintDistinctReadoutsAtEveryTESize() async throws {
         for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
             try await checkTEReadStates(size: size, side: side)

@@ -438,6 +438,9 @@ struct StatusNoticePresentation {
         composition.dock.showSettings = settingsHost.action
         composition.dock.resetPosition = { [weak self] in self?.resetPositions() }
         composition.dock.showConsole = { [weak self] in self?.showConsole(openPoint: NSEvent.mouseLocation) }
+        composition.dock.teWidgetEntryRequested = { [weak self] id, point in
+            self?.teWidgetEntry(subscriptionID: id, at: point) ?? false
+        }
         // D204 (G3-94): the ignition itself toggles an attached cockpit and brings a detached one to the front.
         composition.dock.pressIgnition = { [weak self] point in self?.pressIgnition(at: point) }
     }
@@ -1629,9 +1632,10 @@ struct StatusNoticePresentation {
     }
 
     /// D695: the widget's entries; a tile names its subscription, the top key passes nil (the Deck on 全部).
-    public func teWidgetEntry(subscriptionID: String?, at point: CGPoint) {
-        guard usesTEMenuBar, cockpitEntryEnabled, !terminating, !lifecyclePaused || inLaunchPause else { return }
+    @discardableResult public func teWidgetEntry(subscriptionID: String?, at point: CGPoint) -> Bool {
+        guard cockpitEntryEnabled, !terminating, !lifecyclePaused || inLaunchPause else { return false }
         teEntry.handle(subscriptionID.map(TEEntry.widgetTile) ?? .widgetTopKey, display: teDisplay(at: point), point: point)
+        return true
     }
     /// D695: ⌘↩ and 收起 / ⌘W from the TE Deck, and Glance's own keys.
     func teDeckKey(_ entry: TEEntry) {

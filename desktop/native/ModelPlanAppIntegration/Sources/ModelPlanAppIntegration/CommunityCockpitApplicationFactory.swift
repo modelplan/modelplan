@@ -133,6 +133,12 @@ import ModelPlanResources
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
         owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
+        application.selectTEDeckScope = { [weak owner] scope in
+            switch scope {
+            case .all: owner?.coordinator?.selectScope("all")
+            case .subscription(let id): owner?.coordinator?.selectScope(id)
+            }
+        }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.openPoint = { [weak application] in application?.cockpitOpenPoint }
