@@ -357,3 +357,64 @@ func TestCopilotLegacyNativeRecoveryKeepsBackoff(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestD726_F02CopilotNativeSignOutThenRPCFailure(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "current cache"
+		if legacy {
+			name = "legacy signed-out cache"
+		}
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			bin, _ := fakeCopilot(t)
+			t.Setenv("MODELPLAN_COPILOT", bin)
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "copilot", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			refresh := func(at time.Time) {
+				t.Helper()
+				if err := RefreshNative(ctx, p, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			refresh(now)
+			prior := loadCopilotState(p.Cache)
+			if prior.Good == nil || len(prior.Good.Windows) == 0 {
+				t.Fatal("account A supplied no quota")
+			}
+			t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
+			signedOut := now.Add(10 * time.Minute)
+			refresh(signedOut)
+			if st := copilotNativeStatus(t, p, signedOut); st.Reason != "not_signed_in" {
+				t.Fatal(st)
+			}
+			state := loadCopilotState(p.Cache)
+			if state.Good != nil || state.GoodGeneration != "" {
+				t.Fatal("explicit sign-out did not erase account A")
+			}
+			if legacy {
+				// Before #1736 the persisted sign-out recorded the cause but kept the payload.
+				state.Good, state.GoodGeneration = prior.Good, prior.GoodGeneration
+				if !saveCopilotState(p.Cache, state) {
+					t.Fatal("could not write legacy signed-out state")
+				}
+			}
+			t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
+			t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_CODE", "-32000")
+			t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic quota RPC failure")
+			at := signedOut.Add(30 * time.Minute)
+			refresh(at)
+			if st := copilotNativeStatus(t, p, at); st.Reason != "rpc_error" {
+				t.Fatal(st)
+			}
+			if result := ReadCopilotCache(ctx, p.Cache, at); result.Reading != nil {
+				t.Fatalf("account A reappeared in the Copilot cache: %+v", result.Reading)
+			}
+			if card := lcObserveAt(p, "copilot", "native:copilot", at); card.account != nil {
+				t.Fatalf("account A reappeared after account B signed in: %+v", card.account)
+			}
+		})
+	}
+}
