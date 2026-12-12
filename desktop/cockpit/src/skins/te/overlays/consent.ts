@@ -66,7 +66,7 @@ export function consentPanel(c: TE) {
   // #1756: Glance has no consent confirmation of its own (the grant needs the Deck in front); its primary key hands
   // the disclosure to the Deck instead, so the shown button always works.
   const confirm = sources.length && c.glance ?
-    `<button type="button" data-primary data-act="expand" data-role="consent-to-deck">${teConsentWords[c.appearance.locale].allowInDeck}</button>` :
+    `<button type="button" data-primary data-act="consent-to-deck" data-role="consent-to-deck" data-tool="${html(tool.id)}">${teConsentWords[c.appearance.locale].allowInDeck}</button>` :
     sources.length ?
     `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${teConsentWords[c.appearance.locale].allowRead}</button>` :
     '';

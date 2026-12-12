@@ -155,6 +155,8 @@ public enum CockpitIntent: Equatable, Sendable {
   /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到操控台 key and ⌘↩, its last Esc (after its own layers),
   /// and ⌘W. The host routes them to the entry state machine; a Deck page never sends them (`admitsGlanceActions`).
   case glanceToDeck, glanceEscape, glanceDismiss
+  /// #1756: Glance's "Allow in the Deck" on this tool's consent disclosure: the Deck opens on that disclosure.
+  case glanceConsent(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
   case openFieldAt(String)
   case scopeSelect(String)
@@ -735,6 +737,19 @@ public final class CockpitBridgeState {
     guard ready, !blocked, admitsGlanceActions else { throw CockpitBridgeError.unavailable }
     return try envelope("glance", extra: ["offersDeck": offersDeck])
   }
+  /// #1756 (TE Deck): open this tool's consent disclosure (Glance handed it over). No receipt: presentation only.
+  public func consentReview(tool: String) throws -> String {
+    guard ready, !blocked else { throw CockpitBridgeError.unavailable }
+    guard Self.isToolID(tool) else { throw CockpitBridgeError.invalidMessage }
+    return try envelope("consentReview", extra: ["tool": tool])
+  }
+  /// An engine tool key as the page checks it (lowercase letters and digits, then also - and _; 1-32).
+  static func isToolID(_ value: String) -> Bool {
+    let scalars = Array(value.unicodeScalars)
+    return (1...32).contains(scalars.count) && scalars.enumerated().allSatisfy { index, c in
+      (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || (index > 0 && (c == "_" || c == "-"))
+    }
+  }
   public func setVisibility(_ value: CockpitVisibility) throws -> String {
     guard ready, !blocked else { throw CockpitBridgeError.unavailable }
     if !value.visible || value.occluded { cancelDeadlineReports() }
@@ -859,9 +874,9 @@ public final class CockpitBridgeState {
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
       let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
-      let focusedField = action == "openField" && m["key"] != nil
+      let focusedField = action == "openField" && m["key"] != nil, glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       guard Set(m.keys) == base.union(extra), ready, !blocked,
@@ -879,6 +894,9 @@ public final class CockpitBridgeState {
       case "glanceToDeck" where admitsGlanceActions: intent = .glanceToDeck
       case "glanceEscape" where admitsGlanceActions: intent = .glanceEscape
       case "glanceDismiss" where admitsGlanceActions: intent = .glanceDismiss
+      case "glanceConsent" where admitsGlanceActions:
+        guard let key = m["key"] as? String, Self.isToolID(key) else { throw CockpitBridgeError.invalidMessage }
+        intent = .glanceConsent(key)
       case "deckDetent": intent = .deckDetent
       case "deckTape":
         guard let key = m["key"] as? String else { throw CockpitBridgeError.invalidMessage }

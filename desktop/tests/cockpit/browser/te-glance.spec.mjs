@@ -289,7 +289,7 @@ for (const theme of ['day', 'night']) {
   });
 }
 
-test('#1756: Glance hands the consent disclosure to the Deck and never grants by itself', async ({ page }) => {
+test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to the Deck and never grants by itself', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   for (const row of data.projection.rows) { row.consent = 'unset'; row.accounts = []; }
@@ -304,7 +304,7 @@ test('#1756: Glance hands the consent disclosure to the Deck and never grants by
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();
-  const sent = await actions(page);
-  expect(sent.filter(action => action === 'glanceToDeck').length).toBeGreaterThanOrEqual(1);
-  expect(sent).not.toContain('deckConsent');
+  const sent = await page.evaluate(() => window.sent.filter(message => message.type === 'action').map(({ action, key }) => ({ action, key })));
+  expect(sent.length).toBeGreaterThanOrEqual(1);
+  for (const message of sent) expect(message).toEqual({ action: 'glanceConsent', key: first.id });
 });

@@ -556,6 +556,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .glanceToDeck: route?(.glanceToDeck)
         case .glanceEscape: route?(.glanceEscape)
         case .glanceDismiss: route?(.glanceDismiss)
+        // macrevb-1756-1: the Deck opens on this tool's consent disclosure, whatever it showed before, where the grant works.
+        case .glanceConsent(let tool):
+            coordinator?.requestConsentReview(tool)
+            route?(.glanceToDeck)
         case .retryReadings: owner?.retryReadings?()
         case .openSettingsSubscriptions: owner?.settingsSubscriptions?()
         case .openSettingsRow(let key): owner?.settingsRow?(key)
@@ -865,7 +869,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
-             .glanceToDeck,.glanceEscape,.glanceDismiss:
+             .glanceToDeck,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()

@@ -82,9 +82,12 @@ import ModelPlanWire
   func discard()
   /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
   func setEngineBusy(_ busy: Bool)
+  /// #1756: open this tool's consent disclosure (Glance handed it to the Deck). False while the page cannot take it yet.
+  func reviewConsent(_ tool: String) -> Bool
 }
 public extension CockpitPageSurface {
   func setEngineBusy(_ busy: Bool) {}
+  func reviewConsent(_ tool: String) -> Bool { false }
   var onFrozenClose: (() -> Void)? { get { nil } set {} }
   var onShown: (() -> Void)? { get { nil } set {} }
   var onDataRendered: (() -> Void)? { get { nil } set {} }
@@ -493,6 +496,18 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private var glanceOffersDeck = false
 
+  /// #1756: a consent disclosure Glance handed to the Deck, held until a Deck page can show it.
+  public private(set) var consentReviewRequest: String?
+  /// Opens this tool's consent disclosure on the Deck page now, or on the next page once it is ready.
+  public func requestConsentReview(_ tool: String) {
+    guard CockpitBridgeState.isToolID(tool) else { return }
+    if let page, page.reviewConsent(tool) { consentReviewRequest = nil } else { consentReviewRequest = tool }
+  }
+  private func deliverConsentReview() {
+    guard let tool = consentReviewRequest, let page, page.reviewConsent(tool) else { return }
+    consentReviewRequest = nil
+  }
+
   /// Glance is about to grow: the page becomes visible and is fed the last reply for this delivery; `drawn` runs once
   /// that is on screen, at once when there is nothing to draw yet, or when the page goes away. A Deck that is not
   /// presented leaves the fresh query to Glance.
@@ -515,8 +530,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func glanceReady() {
     guard glancePresented, let page = glancePage, page.queryTicket != nil else { return }
-    let shown = lastReply.map { displayOnGlance($0.data, delivery: $0.delivery) } ?? false
-    if !shown { let drawn = glanceDrawn; glanceDrawn = nil; drawn?() }
+    // macrevb-1756-2: with nothing cached the open keeps waiting (the window's own cap ends the wait), so a first reply
+    // that lands within it is drawn before Glance grows.
+    if let last = lastReply { displayOnGlance(last.data, delivery: last.delivery) }
     // A presented Deck's own query feeds both; otherwise Glance asks for fresh data now.
     if !presented { refresh() }
   }
@@ -655,6 +671,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       if !self.presented { CockpitTimingLog.record("prewarm ready buildMs=\(self.warmBuiltAt.map { CockpitTimingLog.ms(since: $0) } ?? -1)") }
       else { CockpitTimingLog.record("open ready clickMs=\(CockpitTimingLog.sinceClick())") }
       self.trace(self.presented ? "page.ready" : "warm.ready")
+      self.deliverConsentReview()
       self.refresh()
     }
     newPage.onShown = { [weak self] in
@@ -710,7 +727,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       self.page = nil
       self.presented = false; self.presentedPageRendered = false
       self.openingReply = nil; self.openingFreshPending = false; self.openingShown = false
-      if wasPresented { self.capCachedReply(); self.onClosed?() }
+      if wasPresented { self.capCachedReply(); self.consentReviewRequest = nil; self.onClosed?() }
       else if !self.releasingWarmPage {
         self.warmFailures += 1
         CockpitTimingLog.record("prewarm ended failures=\(self.warmFailures)")
@@ -971,7 +988,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func consume(_ event: EngineClientEvent) async {
     switch event {
     case .clearPrivateViews(let invalidation):
-      cancelQuery(); presentedPageRendered = false
+      cancelQuery(); presentedPageRendered = false; consentReviewRequest = nil
       lastReply = nil; importState = nil
       // The engine's first floor arrives as a clear with no previous session; nothing private was shown yet, so a
       // restored scope (CKP-SHELL-50) stays, and is still checked against the first reply. After a session, a consent or

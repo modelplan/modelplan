@@ -952,3 +952,24 @@ test('D692 audit: first-run and review disclose the concrete managed and eligibl
   await page.getByRole('button', { name: /Allow and read/ }).click();
   expect(await intents('deckConsent')).toEqual([expect.objectContaining({ key: 'claude', sources: ['status'] })]);
 });
+
+test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another page; a tool not pending is ignored', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  expect(await receive('detected', { tools: [
+    { id: 'kimi', name: 'Kimi', detected: true, quotaSources: ['runtime'] },
+    { id: 'grok', name: 'Grok', detected: true, quotaSources: ['status'] },
+  ] })).toBe(true);
+  const pageKey = page.locator('[data-role=te-page-key]').nth(1);
+  if (await pageKey.isEnabled()) await pageKey.click();
+  const grants = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckConsent'));
+  expect(await receive('consentReview', { tool: 'grok' })).toBe(true);
+  await expect(page.getByRole('heading', { name: /Grok/ })).toBeVisible();
+  await expect(page.getByText('The tool’s status-line readings')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toBeVisible();
+  expect(await grants()).toEqual([]);
+  expect(await receive('consentReview', { tool: 'codex' })).toBe(true);
+  await expect(page.getByRole('heading', { name: /Grok/ })).toBeVisible();
+  await page.getByRole('button', { name: /Allow and read/ }).click();
+  expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
+});
