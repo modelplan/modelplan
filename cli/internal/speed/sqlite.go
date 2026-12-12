@@ -35,8 +35,10 @@ type DBCursor struct {
 	Seen    map[string]int64 `json:"seen,omitempty"`    // hashed ids counted near Mark → start ms
 	Day     string           `json:"day"`               // local date of the last read
 	Checked time.Time        `json:"checked"`
-	More    bool             `json:"more,omitempty"`   // the last read stopped at dbBatch rows
-	Anchor  string           `json:"anchor,omitempty"` // hash of the row at RowID: the same database
+	More    bool             `json:"more,omitempty"` // the last read stopped at dbBatch rows
+	// ZCodeEndpoints: the retained, already indexed cohort was checked once for recorded regional pricing.
+	ZCodeEndpoints bool   `json:"zcodeEndpoints,omitempty"`
+	Anchor         string `json:"anchor,omitempty"` // hash of the row at RowID: the same database
 	// After a reset, rows up to ResetRow that started no later than ResetMark (the newest request
 	// counted before it) are never counted again, except the requests still running then.
 	ResetRow     int64   `json:"resetRow,omitempty"`
@@ -68,15 +70,23 @@ const (
 
 // dbRow is one request as a database reports it.
 type dbRow struct {
-	rowid      int64
-	key        string // the request's own id, or a fingerprint when it has none
-	session    string
-	model      string
-	start, end int64 // unix ms; end 0 while running
-	out        int64
+	rowid         int64
+	key           string // the request's own id, or a fingerprint when it has none
+	session       string
+	model         string
+	priceProvider string // reviewed publication endpoint, when the request records it
+	start, end    int64  // unix ms; end 0 while running
+	out           int64
 	TokenKinds
 	cwd string
 	np  nativeProject
+	// timed: the database records the request's own timing (ZCode). durMs: its duration, ttftMs: the
+	// wait for the first token, firstAt: when the first token came (unix ms); 0 when unrecorded.
+	timed                  bool
+	durMs, ttftMs, firstAt int64
+	// linked: the request also sits in a Claude Code transcript (an OpenCode claude-agent row naming its session), which
+	// counts it: this source leaves it out, or takes it out when it was counted before its link was written.
+	linked bool
 }
 
 // openRO opens an existing database for reading only.
@@ -169,7 +179,7 @@ func hashID(s string) string {
 // row with the given rowid (its own id and start), so a replaced database is recognised.
 // postClear is the FROM … WHERE clause of the requests at or below a row number (first parameter)
 // that started at or after a time (second parameter, unix ms): see preClear and below.
-func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now time.Time, read func(db *sql.DB, after int64, pending []int64) ([]dbRow, error)) bool {
+func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now time.Time, read func(db *sql.DB, after int64, pending []int64) ([]dbRow, error), relink ...func(db *sql.DB, after int64) ([]dbRow, error)) bool {
 	if l.Stores == nil {
 		l.Stores = map[string]DBCursor{}
 	}
@@ -326,6 +336,11 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		if r.rowid > c.RowID {
 			c.RowID = r.rowid
 		}
+		if r.linked {
+			// The Claude transcript counts it. Counted before its link was read: take it out, once.
+			l.uncountLinked(&c, source, parser, r, since)
+			continue
+		}
 		if r.start <= 0 || r.start < cleared {
 			// No readable start, or from before the tool's history was cleared: only the row
 			// position moves on. No id hash, start or mark is kept, so the clear's erasure holds.
@@ -365,6 +380,14 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		}
 		l.addDBRow(source, parser, r)
 	}
+	// A link can be written after the request was counted, without touching its row: the recent rows are asked again.
+	if len(relink) != 0 && relink[0] != nil && len(c.Seen) > 0 && c.RowID > 0 {
+		if late, err := relink[0](db, c.RowID); err == nil {
+			for _, r := range late {
+				l.uncountLinked(&c, source, parser, r, since)
+			}
+		}
+	}
 	for id, at := range c.Seen {
 		if at < c.Mark-look || len(c.Seen) > maxSeenRows {
 			delete(c.Seen, id)
@@ -401,13 +424,38 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	return true
 }
 
-// addDBRow: one finished request as a one-request turn. Its time is end to end (the request's
-// start to its end, the wait for the first token included), so it is never an eligible
-// generation sample; tokens, days, sessions and projects count as for the logs.
+// dbRequest: a finished request. Tokens, days, sessions and projects count as for the logs. Time,
+// two tiers (Tokei docs/output-speed.md): a database that records the first token (ZCode
+// first_token_at, time_to_first_token_ms) gives generation time = duration - wait, an eligible
+// generation sample; a timed row without a usable first token keeps only the end-to-end time
+// (start to end, the wait included), which is never a generation sample. A database that records
+// no timing (OpenCode) gives neither.
+func dbRequest(r dbRow, cfg config, end time.Time) request {
+	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end, priceProvider: r.priceProvider}
+	if !r.timed {
+		return q
+	}
+	dur := time.Duration(r.durMs) * time.Millisecond
+	if dur <= 0 {
+		dur = end.Sub(time.UnixMilli(r.start))
+	}
+	ttft := time.Duration(r.ttftMs) * time.Millisecond
+	if ttft <= 0 && r.firstAt >= r.start && r.firstAt > 0 {
+		ttft = time.Duration(r.firstAt-r.start) * time.Millisecond
+	}
+	if ttft > 0 && dur > ttft {
+		q.ttft, q.gen = ttft, dur-ttft
+	} else if dur > 0 {
+		q.e2e = dur
+	}
+	return q
+}
+
 func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 	at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
 	cfg := config{model: clip(r.model)}
-	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+	q := dbRequest(r, cfg, end)
+	q.slot = slotted(source) || q.priceProvider != ""
 	t := turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}, cwd: r.cwd, np: r.np}
 	l.add(source, parser, t)
 	if r.session != "" {
@@ -443,7 +491,7 @@ func (l *PerfLedger) liveDB(source string, r dbRow, now time.Time) {
 		last = time.UnixMilli(r.end)
 	}
 	cfg := config{model: clip(r.model)}
-	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: last}
+	q := dbRequest(r, cfg, last)
 	var qs []request
 	if r.end > 0 {
 		qs = []request{q}
@@ -462,6 +510,18 @@ func nullCount(n sql.NullInt64) *int64 {
 type dbSession struct {
 	id, cwd string
 	np      nativeProject
+	name    string // the tool's own session title when it keeps one apart from np.Title (OpenCode)
+}
+
+// title: the session's own title, "" for none or a placeholder the tool gives an unnamed session.
+func (s dbSession) title() string {
+	if s.np.Title != "" {
+		return s.np.Title
+	}
+	if openCodePlaceholder(s.name) {
+		return ""
+	}
+	return s.name
 }
 
 // reattributeDB recomputes, once, the project of this source's sessions recorded under an older project rule,
@@ -472,12 +532,21 @@ func (l *PerfLedger) reattributeDB(path, source string, sessions func(db *sql.DB
 		return false
 	}
 	stale := map[string][]*PerfSession{}
+	lacking := map[string][]*PerfSession{} // b11-owner-16: current-rule sessions with no title or project yet
 	for i := range l.Sessions {
-		if s := &l.Sessions[i]; s.Source == source && s.ProjectRule < projectRule {
-			stale[s.Key] = append(stale[s.Key], s)
+		s := &l.Sessions[i]
+		switch {
+		case s.Source != source:
+		default:
+			if s.ProjectRule < projectRule {
+				stale[s.Key] = append(stale[s.Key], s)
+			}
+			if l.needsBackfill(s) {
+				lacking[s.Key] = append(lacking[s.Key], s)
+			}
 		}
 	}
-	if len(stale) == 0 {
+	if len(stale) == 0 && len(lacking) == 0 {
 		return false
 	}
 	db, err := openRO(path)
@@ -489,10 +558,14 @@ func (l *PerfLedger) reattributeDB(path, source string, sessions func(db *sql.DB
 	if err != nil {
 		return false
 	}
+	changed := false
 	for _, r := range rows {
 		key := fileKey(source + ":" + r.id)
 		for _, s := range stale[key] {
 			l.attribute(s, key, source, r.cwd, r.np, s.GrantEpoch)
+		}
+		for _, s := range lacking[key] {
+			changed = l.backfillSession(s, sessionHint{cwd: r.cwd, np: r.np, title: r.title()}) || changed
 		}
 	}
 	for key, ss := range stale {
@@ -502,5 +575,5 @@ func (l *PerfLedger) reattributeDB(path, source string, sessions func(db *sql.DB
 			}
 		}
 	}
-	return true
+	return changed || len(stale) > 0
 }

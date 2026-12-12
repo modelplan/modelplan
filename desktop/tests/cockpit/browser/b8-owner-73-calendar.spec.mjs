@@ -33,7 +33,7 @@ async function open(page,{locale='zh-CN',range='7d'}={}){
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
  expect(await receive(send('display',{data:data()}))).toBe(true);
- await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  const cal=page.locator('.pg-calendar .cal-page');await expect(cal).toHaveAttribute('data-view',range);
  return {cal};
 }
@@ -94,13 +94,13 @@ test('b8-owner-73 dot: the key shows ONE dot for the newest phase; an older conf
  // B is a newer announcement; X is an older, still-live confirmed event (before the fix any confirmed event made the dot solid).
  await loadOnly(page,id=>[event(id,'x','confirmed',{publishedAt:iso(local(2,4,0)),confirmedAt:iso(local(2,4,44)),confirmedAtBasis:'published'}),
   event(id,'b','announced',{publishedAt:iso(local(2,12,44)),schedule:{from:iso(local(3,16,0)),through:iso(local(3,16,0)),precision:'deadline'}})]);
- await expect(page.locator('.ck-eng .ek .ek-news')).toHaveCount(1);
- await expect(page.locator('.ck-eng .ek .ek-news')).toHaveClass(/hollow/);
+ await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveCount(1);
+ await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveClass(/hollow/);
 });
 
 test('b8-owner-73 dot: a confirmation that names its announcement is the one solid dot',async({page})=>{
  await loadOnly(page,id=>[event(id,'a','announced',{publishedAt:iso(local(2,9,0)),schedule:{from:iso(local(2,20,0)),through:iso(local(2,20,0)),precision:'deadline'}}),
   event(id,'c','confirmed',{confirms:'a',publishedAt:iso(local(2,20,40)),confirmedAt:iso(local(2,20,40)),confirmedAtBasis:'published'})]);
- await expect(page.locator('.ck-eng .ek .ek-news')).toHaveCount(1);
- await expect(page.locator('.ck-eng .ek .ek-news')).toHaveClass(/solid/);
+ await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveCount(1);
+ await expect(page.locator('[data-role=quota-panel] .ek .ek-news')).toHaveClass(/solid/);
 });

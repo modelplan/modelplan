@@ -20,11 +20,12 @@ Each case runs: first read, files rewritten unchanged, engine restart, read, tra
 | antigravity | hub descriptor (2.34), GetUserStatus | http_5xx, network | covered |
 | antigravity | hub descriptor (2.34), quota summary groups | http_5xx, network | known failure: period labels until #1348 (b8-owner-1) |
 | kiro | ACP runtime | rpc_error | known failure: period labels until a follow-up naming Kiro's two monthly pools (D417) |
-| copilot | runtime getQuota | rpc_error | known failure: lifecycle until a follow-up giving Copilot's failed getQuota RPC its own code (it reports schema_changed, as for an unsupported sign-in) |
+| copilot | runtime getQuota | rpc_error | covered |
 | codex | app-server account/rateLimits | rpc_error | covered |
 | claude | saved login in the macOS Keychain only | none | gap: needs the Keychain; Linux CI cannot run it |
 | gemini | token refresh scope (D232) | none | gap: no lifecycle fixture for the refresh-token exchange |
 | kimi | API key (KIMI_API_KEY) | none | gap: no lifecycle fixture |
+| deepseek | API key (DEEPSEEK_API_KEY), balance only | none | gap: the harness asserts quota windows; a prepaid balance has none |
 | zai | ZCode sign-in, BigModel (China) family | none | gap: no lifecycle fixture |
 | zai | manual key pasted in Settings | none | gap: no lifecycle fixture |
 | antigravity | hub descriptor (2.34), weekly-only quota summary | none | gap: fixture arrives with #1348 |

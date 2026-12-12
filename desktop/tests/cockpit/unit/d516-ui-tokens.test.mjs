@@ -12,6 +12,7 @@ import {dirname,resolve,relative,join} from 'node:path';
 const desktop=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 const read=p=>readFileSync(resolve(desktop,p),'utf8');
 const tokens=JSON.parse(read('shared/ui-tokens.json'));
+const colours={...tokens.skins.rocket.colours,...tokens.colours};
 const baseline=JSON.parse(read('tests/cockpit/unit/ui-raw-hex-baseline.json'));
 const walk=(dir,pred,out=[])=>{for(const e of readdirSync(resolve(desktop,dir),{withFileTypes:true})){const p=join(dir,e.name);if(e.isDirectory()){if(!['node_modules','.build','.tmp','generated'].includes(e.name))walk(p,pred,out);}else if(pred(p))out.push(p);}return out;};
 const HEX=/#[0-9a-fA-F]{6}\b/g;
@@ -25,10 +26,10 @@ test('generated token files match shared/ui-tokens.json',()=>{
 });
 
 test('the day column and the dark column exist for every token and the red text variant is #ff5f5f',()=>{
- for(const [name,t] of Object.entries(tokens.colours)){assert.match(t.dark,/^#[0-9a-f]{6}$/,name);assert.match(t.day,/^#[0-9a-f]{6}$/,name);}
- assert.equal(tokens.colours['status.crit.text'].dark,'#ff5f5f');
- assert.equal(tokens.colours['status.crit'].dark,'#ef4444');
- assert.equal(tokens.colours.info.dark,'#9fd2ff');
+ for(const [name,t] of Object.entries(colours)){assert.match(t.dark,/^#[0-9a-f]{6}$/,name);assert.match(t.day,/^#[0-9a-f]{6}$/,name);}
+ assert.equal(colours['status.crit.text'].dark,'#ff5f5f');
+ assert.equal(colours['status.crit'].dark,'#ef4444');
+ assert.equal(colours.info.dark,'#9fd2ff');
 });
 
 test('retired near-duplicate hexes (STANDARD 3, rule 4) appear nowhere in the cockpit sources',()=>{
@@ -39,7 +40,7 @@ test('retired near-duplicate hexes (STANDARD 3, rule 4) appear nowhere in the co
 });
 
 test('raw hex in cockpit CSS and TS cannot grow (ratchet); status, info and ink values are never written raw',()=>{
- const values=new Set(Object.values(tokens.colours).flatMap(t=>[t.dark,t.day]));
+ const values=new Set(Object.values(colours).flatMap(t=>[t.dark,t.day]));
  const over=[],tokenRaw=[];
  for(const f of cockpitFiles()){const found=(read(f).match(HEX)||[]).map(h=>h.toLowerCase());
   if(found.length>(baseline[f]??0))over.push(f+' '+found.length+' > '+(baseline[f]??0));
@@ -58,15 +59,18 @@ test('--blue is one colour and the legacy palette no longer reaches the cockpit 
  assert.doesNotMatch(style,/--red:#|--blue:#|--gold:#/);
 });
 
-test('three hint levels, one token each; amber is never a hint colour',()=>{
+test('three hint levels, one token each; amber is a hint colour only for the run-out warning (D667 supersedes D516 there)',()=>{
  const css=read('cockpit/prototype/prototype-tokens.css');
  assert.match(css,/--hint-alert:var\(--st-crit-text\)/);assert.match(css,/--hint-notice:var\(--trial\)/);assert.match(css,/--hint-normal:var\(--ink-2\)/);
  const mfd=read('cockpit/prototype/prototype-mfd.css'),eng=read('cockpit/prototype/prototype-engine.css'),ck=read('cockpit/web/cockpit.css');
  assert.match(mfd,/\.al-red,\.al-amber\{color:var\(--hint-alert\)\}\.al-blue\{color:var\(--hint-notice\)\}/);
  assert.match(ck,/\.al-grey\{color:var\(--hint-normal-label\)\}/);
  assert.match(eng,/\.qtxt\.warn,\.ck-eng \.qtxt\.crit\{color:var\(--hint-alert\)\}/);
- assert.match(ck,/\.ql2\.warn,\.ck-eng \.qlines \.ql2\.crit\{color:var\(--hint-alert\)\}/);
- for(const sel of ['.ql2','.qtxt','.ag-run span','.w7-run span','.mo-m.runout','.cp-l.warn'])for(const line of (ck+eng).split('\n').filter(l=>l.includes(sel)))assert.doesNotMatch(line.split(sel)[1]??'',/^[^{]*\{[^}]*color:var\(--st-mid\)/,sel);
+ // D667 (owner 2026-12-09): "预计 … 后用完" is the amber warning, red text stays for credits being drawn (.ql2.crit).
+ assert.match(ck,/\.ck-eng \.qlines \.ql2\.warn\{color:var\(--st-mid\)\}\.ck-eng \.qlines \.ql2\.crit\{color:var\(--hint-alert\)\}/);
+ for(const sel of ['.ag-run span','.w7-run span','.mo-m.runout','.cp-l.warn'])assert.ok((ck+eng).split('\n').some(l=>l.includes(sel)&&/^[^{]*\{[^}]*color:var\(--st-mid\)/.test(l.split(sel)[1]??'')),'D667 run-out amber: '+sel);
+ // Amber stays off every other hint: plain .qtxt lines and the crit line never take it.
+ for(const sel of ['.qtxt.crit','.ql2.crit'])for(const line of (ck+eng).split('\n').filter(l=>l.includes(sel)))assert.doesNotMatch(line.split(sel)[1]??'',/^[^{]*\{[^}]*color:var\(--st-mid\)/,sel);
 });
 
 const swiftFiles=()=>walk('native',p=>p.endsWith('.swift')&&!/\/(Tests|ShellTests|InstrumentProof|WindowInputProof|LogicChecks|S1GalleryCore|\.build)\//.test(p)&&!p.endsWith('UIToken.swift'));
@@ -87,7 +91,7 @@ test('every native module that uses UIToken carries the generated file; pure RGB
   assert.ok(ok,f+' needs a UIToken.swift in its module');}
  const ring=read('native/ModelPlanDock/Logic/DockPluginRing.swift');
  const have=[...ring.matchAll(/case \.(warning|critical|normal)[^\n]*c\(0x([0-9a-f]{6})\)/g)].map(m=>[m[1],'#'+m[2]]);
- const want={warning:tokens.colours['status.warn'].dark,critical:tokens.colours['status.crit'].dark,normal:tokens.colours['status.ok'].dark};
+ const want={warning:colours['status.warn'].dark,critical:colours['status.crit'].dark,normal:colours['status.ok'].dark};
  for(const [k,v] of have)assert.equal(v,want[k],'DockPluginStatusColour '+k);
  assert.ok(have.length>=2);
 });

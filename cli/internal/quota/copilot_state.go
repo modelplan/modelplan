@@ -89,16 +89,42 @@ func copilotNext(state string) string {
 		return "Open Copilot; IDE-only quota reading is not supported yet"
 	case "denied":
 		return "Retry Copilot in Settings"
+	case "not_signed_in":
+		return "Sign in to Copilot"
 	case "expired_login":
 		return "Open Copilot to refresh its sign-in"
-	case "not_supported_yet":
-		return "Report the Copilot runtime version for reader support"
+	case "unsupported_login":
+		return "Use a supported Copilot user sign-in"
+	case "method_missing":
+		return "Update the Copilot CLI to a version that supports quota reads"
+	case "malformed_reply":
+		return "Copilot returned an unreadable quota response"
 	case "consent_required", "privacy_blocked", "off":
 		return "Review Copilot consent and privacy settings"
 	case "stale", "rate_limited":
 		return "Wait until the next eligible Copilot read"
 	default:
 		return "Check Copilot connectivity and wait until the next eligible read"
+	}
+}
+
+func copilotAvailability(status, code string) string {
+	switch code {
+	case "schema_changed":
+		return "method_missing"
+	case "login_expired":
+		return "expired_login"
+	case "parse_error":
+		return "malformed_reply"
+	case "not_signed_in", "unsupported_login", "rpc_error", "timeout":
+		return code
+	case "runtime_missing":
+		if status == toolcli.RuntimeMissing {
+			return status
+		}
+		return "not_detected"
+	default:
+		return "upstream_changed"
 	}
 }
 func copilotAdmission(ctx context.Context) (CopilotAccess, string) {
@@ -248,7 +274,11 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 	if last, ok := copilotAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
-	if now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
+	next := s.NextAt
+	if IsManualRefresh(ctx) {
+		next = runtimeRetryDeadline(next, s.AttemptAt, s.ErrorCode)
+	}
+	if now.Before(next) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
 	// A supplied generation permits an authentication hold until a proven tool
@@ -285,12 +315,7 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 			wait = time.Hour
 		}
 		s.NextAt = now.Add(wait).UTC()
-		s.Availability = "upstream_changed"
-		for _, state := range []string{toolcli.RuntimeMissing, "not_detected", "expired_login", "not_supported_yet"} {
-			if e.Error == copilotNext(state) {
-				s.Availability = state
-			}
-		}
+		s.Availability = copilotAvailability(e.Status, s.ErrorCode)
 	}
 	if !publishReaderCache(access.Publish, func() bool { return saveCopilotState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot result cache unavailable"}

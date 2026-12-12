@@ -9,7 +9,7 @@ public enum SettingsError: Error, Equatable {
 public enum SettingsTheme: String, Codable, CaseIterable, Sendable { case system, day, night }
 /// D604 (owner 2026-12-07): the night cockpit's colourway. Deep graphite is the default; grey is the original side-frame grey.
 /// Settings > Appearance; the quota widget is unchanged by it.
-public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey }
+public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey, teSystem, teSilver, teBlack }
 public enum SettingsSize: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
     public var nozzleDiameter: CGFloat {
@@ -17,7 +17,7 @@ public enum SettingsSize: String, Codable, CaseIterable, Sendable {
         switch self { case .small: return table.small; case .medium: return table.medium; case .large: return table.large }
     }
 }
-public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on }
+public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on, off }
 public enum PercentageMode: String, Codable, CaseIterable, Sendable { case remaining, used }
 public enum PercentagePin: String, Codable, CaseIterable, Sendable { case auto, fiveHour = "5h", week }
 public enum HoverMagnification: String, Codable, CaseIterable, Sendable { case none, subtle, strong }
@@ -90,6 +90,17 @@ public struct ShortcutChord: Codable, Equatable, Sendable {
     }
 }
 
+public struct TESurfacePreferences: Codable, Equatable, Sendable {
+    public init() {}
+
+    public var appearance: SettingsTheme = .system
+    public var contrast = false
+    public var keySounds = false
+    public var haptics = true
+    public var selfTest = true
+    public var tourSeen: Bool?
+}
+
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
 /// The file is separate from Core's CommunityPreferences (locale/favourites); neither store overwrites the other.
 public struct SettingsPreferences: Codable, Sendable {
@@ -110,6 +121,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public var showAllModels = false
     /// D604: the cockpit colourway; a missing key in a saved file means graphite.
     public var skin: SettingsSkin = .graphite
+    public var te = TESurfacePreferences()
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved
     /// file without this key, shows the widget expanded. A saved value, either way, is kept as it is.
@@ -129,6 +141,9 @@ public struct SettingsPreferences: Codable, Sendable {
     public var openAtLogin = true
     /// Saved preference only; observing/performing update checks belongs to the application service.
     public var automaticUpdates = true
+    /// D531: which update builds this copy is offered. Missing reads the channel this build was packaged for (#1393
+    /// P1-1: a beta build keeps its testers on the beta feed; stable otherwise); any other stored value fails closed.
+    public var updateChannel: UpdateChannel = UpdateChannel.installed
     /// D377: automatic is the default: the icon alone, a compact number below the alert line, a red dot when used up.
     public var menuDisplay: MenuDisplay = .automatic
     public var openShortcut = ShortcutChord.unassigned
@@ -149,9 +164,9 @@ public struct SettingsPreferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin
+        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin, te
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
-        case openAtLogin, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
+        case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
     }
     /// Missing v1 choices adopt defaults; malformed preferences fail closed. Progress recovery is flow-owned.
@@ -166,12 +181,13 @@ public struct SettingsPreferences: Codable, Sendable {
         percentageMode = try value(.percentageMode, percentageMode); showPercentages = try value(.showPercentages, showPercentages)
         redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
-        skin = try value(.skin, skin)
+        skin = try value(.skin, skin); te = try value(.te, te)
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)
         openAtLogin = try value(.openAtLogin, openAtLogin)
         automaticUpdates = try value(.automaticUpdates, automaticUpdates)
+        updateChannel = try value(.updateChannel, updateChannel)
         menuDisplay = try value(.menuDisplay, menuDisplay); openShortcut = try value(.openShortcut, openShortcut)
         dockShortcut = try value(.dockShortcut, dockShortcut)
         followsSystemLanguage = try value(.followsSystemLanguage, followsSystemLanguage)
@@ -334,4 +350,19 @@ public actor SettingsStore {
         current = candidate; revision &+= 1
         return snapshot()
     }
+}
+
+/// D531: the update channel. Stable is offered only builds without a Sparkle channel tag; beta also
+/// gets items tagged `beta` in the same feed (Sparkle 2 `allowedChannels`).
+public enum UpdateChannel: String, CaseIterable, Codable, Sendable {
+    case stable, beta
+    /// The Sparkle channels this choice allows, beyond the default channel every copy reads.
+    public var sparkleChannels: Set<String> { self == .beta ? ["beta"] : [] }
+    /// #1393 P1-1: the channel a copy reads until its user picks one: `ModelPlanUpdateChannel` in Info.plist, which
+    /// package-neutral.sh writes from the release run's channel; stable for anything else (D5 builds have no updater).
+    public static func packaged(info: [String: Any]?) -> UpdateChannel {
+        (info?["ModelPlanUpdateChannel"] as? String).flatMap(UpdateChannel.init(rawValue:)) ?? .stable
+    }
+    /// This app's packaged channel.
+    public static let installed = packaged(info: Bundle.main.infoDictionary)
 }

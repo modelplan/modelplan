@@ -211,10 +211,22 @@ import ModelPlanEngineClient
         context.capabilities.updateServiceAvailable = true
         app.settingsHost.application.update(context: context)
         await app.prepare()
-        XCTAssertTrue(app.settingsHost.application.editor.context.capabilities.updateServiceAvailable)
+        // D531/D5 (#1393): prepare() reports the update capability only for a real update service; this entry has none,
+        // so an advertised capability does not survive it and the update rows stay unavailable.
+        XCTAssertNil(app.updateService)
+        XCTAssertFalse(app.settingsHost.application.editor.context.capabilities.updateServiceAvailable)
         let menu = try XCTUnwrap(app.liveStatusMenu)
         XCTAssertFalse(menu.items.contains { $0.title == "Check for updates" || $0.title == "检查更新" })
         XCTAssertTrue(menu.items.contains { $0.title == "Quit ModelPlan" })
+        // The menu never offers the action even when the capability is advertised after launch (D532: the reminder is the
+        // gear lamp and About, not a menu item).
+        context = app.settingsHost.application.editor.context
+        context.capabilities.updateServiceAvailable = true
+        app.settingsHost.application.update(context: context)
+        app.renderMenu()
+        let rerendered = try XCTUnwrap(app.liveStatusMenu)
+        XCTAssertFalse(rerendered.items.contains { $0.title == "Check for updates" || $0.title == "检查更新" })
+        XCTAssertTrue(rerendered.items.contains { $0.title == "Quit ModelPlan" })
     }
 
     func testSuspendAlsoRetiresAnEntryStillQueuedOnTheMainActor() async throws {

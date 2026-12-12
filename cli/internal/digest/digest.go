@@ -81,8 +81,9 @@ type Model struct {
 	HarnessEvidence *HarnessEvidence    `json:"harnessEvidence"`
 	Efforts         []Effort            `json:"efforts"`
 	// Price and Evaluation are read by price.go (client-v1.6), never by the struct decoder.
-	Price      *Price `json:"-"`
-	Evaluation string `json:"-"`
+	Price            *Price            `json:"-"`
+	PricesByProvider map[string]*Price `json:"-"`
+	Evaluation       string            `json:"-"`
 }
 
 type Units struct {
@@ -140,6 +141,7 @@ type MultiplierHorizon struct {
 	Selection string `json:"selection"`
 }
 type Digest struct {
+	CheckedAt time.Time `json:"-"` // check time of the verified cache state that supplied this digest
 	// Optional same-publication calendar supplement, not part of the client
 	// multiplier pack and never used for billing or recommendation calculations.
 	CalendarIntervals []MultiplierWindow `json:"-"`

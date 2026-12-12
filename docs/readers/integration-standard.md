@@ -158,6 +158,22 @@ Every new adapter picks its references by these rules, so nobody chooses the ref
 3. **Reader PR (ported from the primary).** The body carries `Reference:`, a `Ported from:` block that cites the primary for every part the PR touches, and `Deviations:`. The gate checks this against the table entry from step 2.
 4. **Route registry.** Fill the tool's routes in `cli/internal/quota/routes.registry.json` with the primary as `authority` (full commit, licence, files), then migrate each route to a pilot entry with its replay when a defect or an upstream change touches it.
 
+### 3b. Pinned source selection (D507 amendment, owner 2026-12-04, row D563)
+
+b9-owner-105 showed that pinning a reference's transport and parser is not enough: our Codex reader asked only `codex app-server` while every reference that shows live Codex quota reads the saved sign-in first, and no check compared the two. So each shipped provider also pins the reference function that **chooses the source**: which routes are tried, in what order, and which failures move to the next route.
+
+- Where: `cli/internal/quota/routes.registry.json` `selections`, one entry per shipped provider (every native reader and Codex): `order` (our route ids), `fallbackOn` / `stopOn` (fixed failure classes), `ours` (our function), `guards` (the tests that exercise the order), `authority` and `alsoCovered` (each reference function pinned by repo, full commit, path, symbol, lines and the sha256 of its normalized body), and `deviations` (each way ours differs, with the decision row that allows it). `scripts/merge-gates/reference-map.json` names the authority's first function as each tool's `selection`.
+- Checks: `TestD507EveryShippedProviderHasAPinnedSelection` (Go) and `node scripts/route-selectors.mjs --check` run on every PR; a PR touching a pin or a privacy rule (registry, reference map, `docs/readers/`, `cli/internal/consent/`) also runs `--check --online`, which proves each stored body hash at its pinned commit and warns when the reference's default branch has changed the function.
+- Weekly: `node scripts/route-selectors.mjs --upstream` (Linux, no credentials) lists each pinned function as unchanged, changed, moved or missing at the reference's default branch, plus every recorded deviation; exit 10 means a selector changed. Review the upstream change against ours, then port it, record a deviation, or move the pin with `--pin <provider>`. Deviations never fail CI; the weekly report keeps them visible.
+- Replays: a selection change that the owner can see goes through `TestD507RouteReplays` at the displayed row (Codex: `testdata/replay/codex.oauth/`, including b9-owner-105).
+- Owner-Mac freshness: `scripts/freshness/install.sh --out <dir>` installs two launchd agents on the Mac it runs on (nightly, and after a vendor app or CLI changes); `node scripts/freshness/evaluate.mjs <dir>` (Linux) names every admitted reader whose reading is not fresh, tagged when a vendor upgrade preceded it. The agent records only `modelplan doctor readers --json`, vendor bundle versions and CLI size/mtime; it opens no credential file and starts no vendor tool itself.
+
+### 3c. Offline route contracts (D702)
+
+Each route in `cli/internal/quota/routes.registry.json` names an authority at a full commit, its function, the local samples, and the allowed differences. The test package, name and optional subtest tell the runner which replay must actually pass. An inline sample points to the Go test that constructs it.
+
+`node scripts/merge-gates/route-contracts.mjs --base origin/main` runs the same selection as local preflight and the required hosted CLI check. Shared reader, scheduling and projection paths select all applicable route contracts. The hosted check uses the queue's comparison base when it tests a combined tree. A reference citation alone supplies no replay result.
+
 ## 4. Decision procedure
 
 To add or repair a reader:

@@ -10,7 +10,8 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
+import { bindGroup, bindPr, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
+import ciChecks from "../ci-ok/checks.json" with { type: "json" };
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
@@ -325,11 +326,17 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
   const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
+  // D663 (owner 2026-12-09, supersedes D482/D566 and macrev2-1254 for this case only): at the Codex fallback (the CODEX-FALLBACK
+  // marker for this head: Codex has no quota or did not answer) a (ghglm) verdict counts for EVERY head, sensitive heads, explicit
+  // labels (review:gpt, review:codex) and REVIEW-TIER included. Sol stays eligible and its verdict still counts. The tier keeps
+  // the importantMinTier floor. Outside the fallback nothing changes. codexDecided marks it for D567 (stale advisory GLM verdicts).
+  const d663 = (why) => ({ tier: Math.max(reviewRouting.importantMinTier, base), cls: NORMAL, why: `D663: Codex fallback, GLM counts (${why})`, codexDecided: true });
+  if (codexDecides && fallback && route.cls === IMPORTANT) return d663(route.why);
   if (codexDecides && Array.isArray(files)) {
     const s = files.length ? sensitiveReview({ files }) : null;
-    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
+    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return fallback ? d663(s.why) : { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
     if (route.cls === IMPORTANT && s && !s.sensitive && !EXPLICIT_IMPORTANT.test(route.why))
-      return { tier, cls: fallback ? NORMAL : IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
+      return { tier, cls: IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
   }
   return { tier, cls: route.cls, why: route.why };
 }
@@ -658,7 +665,10 @@ export function evidenceState(pr, items, head, tiers = new Map(), { designTouchi
 // naming at least one app allowed for the touched area (scripts/merge-gates/reference-map.json), or "Reference: none (<reason>)". D243 step 3 (owner 2026-11-13): advisory only. A
 // missing or malformed line is reported in the status description ("info:"), drafts too, and never fails.
 const REFERENCE_MAP = referenceMap;
-const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => ({ ...g, re: g.paths.map((p) => new RegExp(p, "i")) }));
+const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => {
+  const paths = g.portGate ? [...g.paths, ...REFERENCE_MAP.routeShared] : g.paths;
+  return { ...g, re: paths.map((p) => new RegExp(p, "i")) };
+});
 const NONE_MIN = REFERENCE_MAP.noneReasonMinLength;
 export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy", zcode: "ZCode", openusage: "OpenUsage" });
 const REFERENCE_LINE = /^\s*\*{0,2}Reference(?::\*{0,2}|\*{0,2}:)\s*/i;
@@ -808,8 +818,8 @@ export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGat
 // matches nothing is a new adapter: its tool needs an entry first. A shared file changed for one tool is attributed with a body line
 // "Tool: <tool>/<aspect>".
 const rx = (list) => (list ?? []).map((p) => new RegExp(p, "i"));
-const TOOL_SCOPE = rx(REFERENCE_MAP.toolScope);
-const TOOL_SHARED = rx(REFERENCE_MAP.shared);
+const TOOL_SCOPE = rx([...REFERENCE_MAP.toolScope, ...REFERENCE_MAP.routeShared]);
+const TOOL_SHARED = rx([...REFERENCE_MAP.shared, ...REFERENCE_MAP.routeShared]);
 const TOOL_ASPECTS = (REFERENCE_MAP.tools ?? []).flatMap((t) => Object.entries(t.aspects).map(([aspect, a]) => ({ tool: t.tool, aspect, re: rx(a.paths), primary: a.primary, secondary: a.secondary ?? null })));
 const TOOL_EXEMPT = /(_test\.go|\.md)$|\/testdata\//;
 export const NEW_ADAPTER = "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)";
@@ -978,7 +988,9 @@ const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 export function latestRuns(runs, scope = () => true) {
   const by = new Map();
   for (const r of runs) {
-    if (SELF_WORKFLOWS.includes(r.path) || String(r.path ?? "").split("@")[0] === CI_OK_WORKFLOW || !scope(r)) continue;
+    const path = String(r.path ?? "").split("@")[0];
+    // Both gates run their main-branch rules and share the report-only workflow list.
+    if (Object.hasOwn(ciChecks.ignore, path) || !scope(r)) continue;
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
@@ -1231,9 +1243,12 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
   // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
   const declared = parseVisualChange(pr.body);
-  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head) };
-  const vis = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  // D681: ordinary PRs only report; a content/skin split PR (extra.visual.strict) must show zero pixel change.
+  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head), strict: skinSplit(pr) };
+  const judged = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  const vis = extra.visual.strict ? judged : reportOnlyVisual(judged);
   if (vis?.note && vis.state !== FAILURE) notes.push(vis.note);
+  if (vis?.report) notes.push(vis.report);
   if (vis?.state === FAILURE) return res(FAILURE, say(vis.why), extra);
   if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
@@ -1665,7 +1680,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now, queueMac, macExempt });
     if (ci.state !== SUCCESS) return ci;
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
-    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    const upto = decls(at >= 0 ? at : i);
+    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
+    const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
     return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
   };
   const legs = [
@@ -1678,7 +1695,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
   // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
-  const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  // D681: report-only unless a PR of the group is a content/skin split (its decl.strict).
+  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }

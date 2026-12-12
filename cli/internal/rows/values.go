@@ -54,9 +54,14 @@ func buildAccounts(in Input, c *candidate) []Account {
 			list = []AccountInput{{}}
 		}
 		for _, raw := range list {
-			a := Account{Route: safeRoute(raw.Route), AccountLocator: safeRef(p.AccountLocator, in.IdentityOff), SubscriptionRef: safeRef(raw.SubscriptionRef, in.IdentityOff), Plan: planValue(c.id, raw.PlanID, c.declared), Beta: raw.Beta, ValueState: ValueStateNone, Windows: []Window{}}
+			a := Account{Route: safeRoute(raw.Route), SourceDetail: safeSourceDetail(raw.SourceDetail), AccountLocator: safeRef(p.AccountLocator, in.IdentityOff), SubscriptionRef: safeRef(raw.SubscriptionRef, in.IdentityOff), Plan: planValue(c.id, raw.PlanID, c.declared), Beta: raw.Beta, ValueState: ValueStateNone, Windows: []Window{}}
+			if c.declared != "" {
+				a.Plan = declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared])
+			}
 			if c.declared != "" {
 				a.Route = RouteManual
+			} else if apiAccountTools[c.id] {
+				a.Kind = AccountKindAPI
 			}
 			discard := p.LoginChanged || p.GenerationChanged
 			if !discard {
@@ -83,9 +88,21 @@ func buildAccounts(in Input, c *candidate) []Account {
 						if unit == "money" && isoCurrency(raw.Credits.Currency) {
 							a.Credits.Currency = raw.Credits.Currency
 						}
+						if unit == "money" && a.Kind == AccountKindAPI {
+							// Pulse DeepSeekBaseline.usedFraction: a peak of zero is no denominator.
+							if peak := finite(raw.Credits.Peak, 0, 1e15); peak != nil && *peak > 0 {
+								a.Credits.Baseline = peak
+								a.Credits.BaselineSince = observed(raw.Credits.PeakSince, in.Now)
+							}
+						}
 					}
 				}
 				a.Windows = buildWindows(raw.Windows, a, in.Now)
+				if a.Kind == AccountKindAPI {
+					// D544 invariant: an API account never carries a quota window, a reset or reset cards.
+					a.Windows = []Window{}
+					a.ResetCards = nil
+				}
 				has := a.Credits != nil || a.ResetCards != nil && a.ResetCards.State != ResetCardUnknown
 				for _, w := range a.Windows {
 					has = has || w.RemainingPercent != nil
@@ -104,6 +121,9 @@ func buildAccounts(in Input, c *candidate) []Account {
 				// Old subscription identity and values cannot follow a changed login/grant.
 				a.SubscriptionRef = nil
 				a.Plan = planValue(c.id, "", c.declared)
+				if c.declared != "" {
+					a.Plan = declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared])
+				}
 			}
 			for i := range a.Windows {
 				a.Windows[i].Current = a.ValueState == ValueStateCurrent && a.Windows[i].RemainingPercent != nil && a.Windows[i].ValidUntil != nil && in.Now.Before(*a.Windows[i].ValidUntil)

@@ -240,3 +240,28 @@ class MacosHarnessTests(unittest.TestCase):
         self.assertIn('cleanup',summary.read_text())
         self.assertIn('failed',summary.read_text())
         self.assertEqual(manifest.read_bytes(),original)
+
+    def test_failure_diagnostics_name_the_category_and_scrub_source_paths(self):
+        import io, contextlib
+        try:
+            raise ValueError('source repository is dirty: ?? '+str(mac.REPO)+'/x')
+        except ValueError as exc:
+            err=io.StringIO()
+            with contextlib.redirect_stderr(err):
+                mac.diagnose(exc)
+        text=err.getvalue()
+        self.assertIn('U14 failure: ValueError: source repository is dirty',text)
+        self.assertNotIn(str(mac.REPO),text)
+        self.assertIn('$SOURCE',text)
+
+    def test_shared_dirty_check_reports_a_deleted_package_resolved(self):
+        import subprocess, candidate
+        repo=self.root/'repo2';repo.mkdir()
+        def g(*a):return subprocess.run(['git','-C',str(repo),*a],check=True,capture_output=True,text=True).stdout
+        g('init','-q');g('config','user.email','a@b');g('config','user.name','a')
+        (repo/'a').mkdir();(repo/'a/Package.resolved').write_text('{}');(repo/'f').write_text('x')
+        g('add','.');g('commit','-q','-m','x')
+        (repo/'a/Package.resolved').unlink()
+        self.assertEqual([l.split()[-1] for l in candidate.dirty_paths(repo)],['a/Package.resolved'])
+        (repo/'f').write_text('y');(repo/'new').write_text('z')
+        self.assertEqual(sorted(line.split()[-1] for line in candidate.dirty_paths(repo)),['a/Package.resolved','f','new'])

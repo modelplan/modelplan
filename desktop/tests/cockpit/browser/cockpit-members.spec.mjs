@@ -31,10 +31,10 @@ function fixture(rows=3){
  data.details.publishedModels=models;
  return data;
 }
-const keys=page=>page.locator('.eng-keys .ek[data-sub]');
+const keys=page=>page.locator('.eng-keys [data-role=scope-key][data-sub]');
 const memberKeys=page=>keys(page).evaluateAll(es=>es.map(e=>e.dataset.scope));
-const columns=page=>page.locator('.eng-cols .ec[data-col]:not(.pl-col)');
-const lit=page=>page.evaluate(()=>[...document.querySelectorAll('.eng-keys .ek[data-sub]')].filter(k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on')).map(k=>k.dataset.scope));
+const columns=page=>page.locator('[data-role=subscription-column][data-col]:not(.pl-col)');
+const lit=page=>page.evaluate(()=>[...document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]')].filter(k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on')).map(k=>k.dataset.scope));
 
 test('CKP-SHELL-36 the cockpit shows one key and one column per widget member, and none for a row without the dock surface',async({page})=>{
  const data=fixture(3),menuOnly=structuredClone(data.projection.rows[0]);
@@ -58,7 +58,7 @@ test('CKP-SHELL-36 the saved widget order is the cockpit order; unnamed members 
  expect(await receive(send('appearance',{...appearance,memberOrder:reversed}))).toBe(true);
  await expect.poll(()=>memberKeys(page)).toEqual(reversed);
  // The number keys follow the shown order, not the emitted one.
- await page.keyboard.press('1');await expect.poll(()=>lit(page)).toEqual([reversed[0]]);
+ await page.keyboard.press('Alt+1');await expect.poll(()=>lit(page)).toEqual([reversed[0]]);
  // Naming only the last emitted member moves it first; the others keep their emitted order after it.
  expect(await receive(send('appearance',{...appearance,memberOrder:[emitted[2],'ffffffffffffffff']}))).toBe(true);
  await expect.poll(()=>memberKeys(page)).toEqual([emitted[2],emitted[0],emitted[1]]);
@@ -73,7 +73,7 @@ test('CKP-SHELL-36 a member hidden in Settings loses its key and column, the num
  expect(await receive(send('appearance',{...appearance,hiddenMembers:[emitted[0]]}))).toBe(true);
  await expect.poll(()=>memberKeys(page)).toEqual([emitted[1],emitted[2]]);
  await expect(columns(page)).toHaveCount(2);
- await page.keyboard.press('1');await expect.poll(()=>lit(page)).toEqual([emitted[1]]);
+ await page.keyboard.press('Alt+1');await expect.poll(()=>lit(page)).toEqual([emitted[1]]);
  // Hiding the selected member returns the cockpit to All.
  expect(await receive(send('appearance',{...appearance,hiddenMembers:[emitted[0],emitted[1]]}))).toBe(true);
  await expect(page.locator('#cockpit')).toHaveAttribute('data-scope','all');
@@ -87,7 +87,7 @@ test('CKP-SHELL-37 with no widget member the record strip and the faders are sti
  for(const r of data.projection.rows)r.surfaces=['menu','settings'];
  await open(page,data);
  await expect(keys(page)).toHaveCount(0);
- await expect(page.locator('.ck-eng .ec-empty')).toHaveCount(1);
+ await expect(page.locator('[data-role=quota-panel] .ec-empty')).toHaveCount(1);
  for(const sel of ['.ck-tape','.dk-fad .fd-chs','.ck-head [data-settings]'])await expect(page.locator(sel),sel).toBeVisible();
  // The HUD has no engine to describe, so it stays hidden (setEmpty, since 0fd1e9dec; same as c-hud.spec.mjs empty state).
  await expect(page.locator('.hud')).toBeHidden();

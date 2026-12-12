@@ -17,6 +17,14 @@ import (
 // unit table and plausibility rule for a five-hour reset. Team scope, the BigModel balance and
 // the per-model usage charts are not ported.
 
+// zaiNoLimitsCode: the answer carried no usable limit. It is not in the reader vocabulary (ReaderErrorCode
+// shows it as "other"), and readingSurvivesFailure keeps the last good reading for it.
+const zaiNoLimitsCode = "no_limits"
+
+// zaiEmptyRetry: after an empty answer the next read comes at the normal cadence, not after the
+// 30-minute failure back-off, so a transient empty answer is corrected soon (b10-owner-146).
+const zaiEmptyRetry = NativeEvery
+
 var zaiHosts = map[string]string{
 	"global":      "https://api.z.ai",
 	"bigmodel-cn": "https://open.bigmodel.cn",
@@ -132,16 +140,21 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 		if l.Type != "TOKENS_LIMIT" && l.Type != "TIME_LIMIT" && l.Type != "CREDIT_LIMIT" {
 			continue // a kind this reader does not know
 		}
-		if l.Unit == nil || l.Number == nil || l.Percentage == nil {
+		if l.Unit == nil || l.Number == nil {
 			e.Error = "unsupported quota entry"
 			return e
 		}
-		used := float64(*l.Percentage)
+		// Token Monitor derives usage from the counters before considering the percentage.
+		var used *float64
+		if l.Percentage != nil {
+			percentage := float64(*l.Percentage)
+			used = &percentage
+		}
 		if l.Usage != nil && *l.Usage > 0 {
 			var spent *int64
 			switch {
 			case l.Remaining != nil:
-				x := *l.Usage - *l.Remaining
+				x := *l.Usage - max(0, min(*l.Usage, *l.Remaining))
 				if l.CurrentValue != nil && *l.CurrentValue > x {
 					x = *l.CurrentValue
 				}
@@ -150,15 +163,20 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 				spent = l.CurrentValue
 			}
 			if spent != nil {
-				used = math.Round(float64(max(0, min(*l.Usage, *spent)))/float64(*l.Usage)*1000) / 10
+				percentage := float64(max(0, min(*l.Usage, *spent))) / float64(*l.Usage) * 100
+				used = &percentage
 			}
 		}
-		used = math.Max(0, math.Min(100, used))
+		if used == nil {
+			e.Error = "unsupported quota entry"
+			return e
+		}
+		*used = max(0, min(100, *used))
 		minutes := 0
 		if m, ok := zaiUnit[*l.Unit]; ok && *l.Number > 0 {
 			minutes = *l.Number * m
 		}
-		w := Window{Kind: "unknown", UsedPercent: &used, ResetMode: "fixed", ObservedAt: now.UTC()}
+		w := Window{Kind: "unknown", UsedPercent: used, ResetMode: "fixed", ObservedAt: now.UTC()}
 		if l.Type == "TIME_LIMIT" {
 			w.Limit = "MCP"
 			if *l.Unit == 5 && *l.Number == 1 {
@@ -181,6 +199,13 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 	}
 	sort.SliceStable(tokens, func(i, j int) bool { return length(tokens[i]) < length(tokens[j]) })
 	e.Windows = append(tokens, times...)
+	if len(e.Windows) == 0 {
+		// HTTP 200 with no usable limit entry (an empty "limits" array, or only kinds this reader does not
+		// know) is not a reading: Pulse reports .noLimitsReported and its cache keeps the banked reading
+		// (ZaiUsageService.swift, UsageCache.swift; b10-owner-146). Never an ok entry with zero windows.
+		e.ErrorCode, e.Error = zaiNoLimitsCode, "no usable limits in the answer"
+		return e
+	}
 	for _, p := range []string{r.Data.PlanName, r.Data.Plan, r.Data.PlanType, r.Data.PackageName, r.Data.Level} {
 		if p = label(strings.TrimSpace(p)); p != "" {
 			e.Plan = p

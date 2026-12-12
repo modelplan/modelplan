@@ -57,6 +57,10 @@ func (w *Window) evalRequests(now time.Time) {
 
 type Window struct {
 	Origin string `json:"-"`
+	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
+	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
+	savedLogin         bool
+	scopedCodexRuntime bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -188,6 +192,24 @@ type Credits struct {
 	Unit       string    `json:"unit,omitempty"`     // money | credits; absent for legacy readings
 	ObservedAt time.Time `json:"observedAt"`
 	AgeMinutes *int      `json:"ageMinutes,omitempty"`
+	// DeepSeek (D543; the fields follow the reply that deepseek.go reads): the prepaid balance is money and nothing else.
+	// Granted and ToppedUp split Balance; Peak is the highest balance seen since it last rose (the ring's
+	// "since top-up" basis, never a guess), PeakSince when that was seen; Exhausted is the vendor's own
+	// is_available=false; Wallets lists every currency the account holds (Balance is the chosen one).
+	Granted   *float64   `json:"grantedBalance,omitempty"`
+	ToppedUp  *float64   `json:"toppedUpBalance,omitempty"`
+	Peak      *float64   `json:"peakBalance,omitempty"`
+	PeakSince *time.Time `json:"peakSince,omitempty"`
+	Exhausted bool       `json:"exhausted,omitempty"`
+	Wallets   []Wallet   `json:"wallets,omitempty"`
+}
+
+// Wallet is one currency's money in a multi-currency prepaid account.
+type Wallet struct {
+	Currency string   `json:"currency"`
+	Balance  float64  `json:"balance"`
+	Granted  *float64 `json:"grantedBalance,omitempty"`
+	ToppedUp *float64 `json:"toppedUpBalance,omitempty"`
 }
 
 // CreditsFresh: a balance read this recently is quoted without its age.
@@ -224,19 +246,22 @@ type Account struct {
 	ResetCards *rows.ResetCards `json:"-"`
 	// ReportedModels (D98): model ids the tool itself lists for this account (Codex model/list), native ids as
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
-	ReportedModels []string  `json:"-"`
-	Beta           bool      `json:"beta,omitempty"` // reader has not completed real-account verification
-	Source         string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
-	Plan           string    `json:"plan,omitempty"`
-	Region         string    `json:"region,omitempty"`
-	Generation     string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
-	ObservedAt     time.Time `json:"observedAt"`
-	Stale          bool      `json:"stale"`
+	ReportedModels   []string  `json:"-"`
+	Beta             bool      `json:"beta,omitempty"` // reader has not completed real-account verification
+	Source           string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
+	Plan             string    `json:"plan,omitempty"`
+	DeclaredPlanName string    `json:"-"` // optional local.json display text, never a matching key
+	Region           string    `json:"region,omitempty"`
+	Generation       string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
+	ObservedAt       time.Time `json:"observedAt"`
+	Stale            bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
 	retained bool
-	Harness  *Harness `json:"harness,omitempty"`
-	Windows  []Window `json:"windows"`
-	Cards    []Card   `json:"cards,omitempty"`
+	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
+	sourceDetail string
+	Harness      *Harness `json:"harness,omitempty"`
+	Windows      []Window `json:"windows"`
+	Cards        []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on
@@ -402,6 +427,72 @@ func Read(p Paths, now time.Time) Report {
 		Evaluate(&r.Accounts[i], now)
 	}
 	return r
+}
+
+type displayReading struct {
+	windows    []Window
+	lastGoodAt time.Time
+	stale      bool
+	reason     string
+}
+
+type displayAttempt struct {
+	ok         bool
+	code       string
+	windows    []Window // A balance-only answer supplies no windows.
+	observedAt time.Time
+}
+
+type displayBoundary struct {
+	accountChanged bool
+	consentRevoked bool
+}
+
+// decideDisplay reconciles windows for a single admitted subscription. Window
+// values and clocks travel together so a failed read cannot renew the old data.
+func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
+	if boundary.consentRevoked {
+		return displayReading{}
+	}
+	if boundary.accountChanged {
+		previous = displayReading{}
+	}
+	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
+	for _, window := range previous.windows {
+		if displayWindowCurrent(window, now) {
+			current.windows = append(current.windows, window)
+		}
+	}
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) {
+		for _, window := range attempt.windows {
+			if !displayWindowCurrent(window, now) {
+				continue
+			}
+			replaced := false
+			for i, old := range current.windows {
+				if old.Kind == window.Kind && old.Limit == window.Limit && old.WindowMinutes == window.WindowMinutes {
+					current.windows[i] = window
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				current.windows = append(current.windows, window)
+			}
+			current.lastGoodAt = attempt.observedAt
+		}
+	}
+	current.stale = len(current.windows) > 0 && (current.lastGoodAt.Equal(previous.lastGoodAt) ||
+		now.Sub(current.lastGoodAt) > staleAfter)
+	if len(current.windows) == 0 {
+		current.lastGoodAt = time.Time{}
+	}
+	return current
+}
+
+func displayWindowCurrent(window Window, now time.Time) bool {
+	return finite(window.UsedPercent, 0, 1000) != nil &&
+		(window.ResetsAt == nil || window.ResetsAt.After(now))
 }
 
 // Evaluate fills the derived fields and the account's headroom.
@@ -629,6 +720,28 @@ const (
 // withHistory is w, which replaces older, keeping older's readings (and older itself) as samples.
 // Without a reset time, the later of the two inferred cycle starts holds: a merge never brings
 // back readings from before a drop either side has seen.
+// Provenance names the reading behind a window for the derived quota-history ledgers, which keep
+// it per cycle so a scoped Forget can find what that scope produced (AUD-01).
+func (w Window) Provenance() string {
+	switch {
+	case w.savedLogin:
+		return ProvenanceSavedLogin
+	case w.scopedCodexRuntime:
+		return ProvenanceCodexRuntime
+	case w.Origin == "runtime" || w.Origin == "local_history":
+		return w.Origin
+	}
+	return ProvenanceOther
+}
+
+const (
+	ProvenanceSavedLogin   = "saved_login"
+	ProvenanceCodexRuntime = "codex_runtime"
+	ProvenanceOther        = "other"
+	// ProvenanceUnknown marks a cycle that was begun before the ledgers tracked provenance.
+	ProvenanceUnknown = "unknown"
+)
+
 func withHistory(w, older Window) Window { return mergeHistory(w, older, true) }
 
 // mergeHistory is withHistory; spaced false keeps every reading of the cycle unthinned, for a

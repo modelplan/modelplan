@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
 	"github.com/modelplan/modelplan/cli/internal/appserver"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/connections"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detach"
@@ -82,6 +83,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        environment variable (zai: Z_AI_API_KEY, opencodego:
                                        OPENCODE_API_KEY; cursor: read-only editor sign-in; kimi: KIMI_CODE_API_KEY, --region china|international;
                                        minimax: MINIMAX_CODING_API_KEY, --region international|china;
+                                       deepseek: DEEPSEEK_API_KEY (API balance);
                                        kiro asks kiro-cli); the key is never
                                        stored. Providers without one stay on CodexBar
   modelplan codexbar [status|enable <provider…>|disable [provider…]|fetch|refresh]
@@ -169,14 +171,16 @@ func printStaticFlagUsage(w io.Writer, fs *flag.FlagSet) {
 	})
 }
 
-const diagnosticsUsage = "usage: modelplan diagnostics --share [--app-version VERSION]\n"
+const diagnosticsUsage = "usage: modelplan diagnostics --share [--app-version VERSION] [--blackbox PREVIEW_ID]\n" +
+	"       modelplan diagnostics blackbox on|off|status|preview\n"
 
 func diagnosticsCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("diagnostics", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // flag errors can contain untrusted argument values
 	share := fs.Bool("share", false, "")
 	appVersion := fs.String("app-version", "", "")
-	fs.Bool("json", false, "") // output is always JSON
+	blackBox := fs.String("blackbox", "", "") // a preview id from "diagnostics blackbox preview"
+	fs.Bool("json", false, "")                // output is always JSON
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, diagnosticsUsage)
@@ -186,6 +190,9 @@ func diagnosticsCmd(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if !*share || fs.NArg() != 0 {
+		if fs.NArg() > 0 && fs.Arg(0) == "blackbox" && !*share {
+			return blackboxCmd(fs.Args()[1:], stdout, stderr)
+		}
 		fmt.Fprint(stderr, diagnosticsUsage)
 		return exitUsage
 	}
@@ -194,7 +201,16 @@ func diagnosticsCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "diagnostics: cache_unavailable")
 		return exitErr
 	}
-	return printJSON(stdout, diagnostics.CollectFeedback(st.Dir, version, *appVersion, time.Now()))
+	feedback := diagnostics.CollectFeedback(st.Dir, version, *appVersion, time.Now())
+	if *blackBox != "" {
+		b, err := blackbox.Previewed(st.Dir, *blackBox, time.Now())
+		if err != nil {
+			fmt.Fprintln(stderr, "diagnostics: blackbox_preview_unavailable (run: modelplan diagnostics blackbox preview)")
+			return exitErr
+		}
+		feedback.BlackBox = b
+	}
+	return printJSON(stdout, feedback)
 }
 
 func env(k, def string) string {
@@ -785,6 +801,11 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		a := in.Account(now)
 		if !preview && consent.Allowed("claude", consent.Local) {
 			quota.AttachRecent(st.Dir, &a)
+			// PRIV-09: statusline() runs this inside consent.Publish under the reader lock, with the fence
+			// it loaded after taking that lock. The Allowed check above is therefore the current admission,
+			// and a Forget can neither commit (consent lock) nor run its cleanup (reader lock) until this
+			// write is done. Do not wrap it in LocalWrite: that takes the reader lock again and the write
+			// is dropped as busy (macrevb-1583-1).
 			_ = history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{a}}, now)
 			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
 		}

@@ -135,6 +135,8 @@ type CockpitCost struct {
 	Currency string `json:"currency"` // USD
 	// PricesAsOf is the newest asOf date among the prices used, null when none was used.
 	PricesAsOf *string `json:"pricesAsOf" null:"coalesced" schema:"maxLength=10"`
+	// PublicationStale describes the check time of the publication used for this estimate.
+	PublicationStale *bool `json:"publicationStale,omitempty" null:"forbidden"`
 	// Daily holds the last 30 local days per source; Hourly the last 48 local hours per source.
 	// A day or hour without usage is not listed.
 	Daily  []CockpitCostBucket `json:"daily" schema:"maxItems=480"`
@@ -165,6 +167,8 @@ type CockpitCostModels struct {
 // CockpitModelCost is one model's use from one source in a range. Model is a published model
 // ID or "unknown". EstimatedUsd is null when none of its tokens had a price.
 type CockpitModelCost struct {
+	// Trend holds observed tokens at hourly (today) or daily (7 and 30 days) resolution.
+	Trend          []int64  `json:"trend,omitempty" null:"forbidden" schema:"maxItems=30"`
 	Model          string   `json:"model" schema:"minLength=1,maxLength=128"`
 	Source         string   `json:"source"`
 	EstimatedUsd   *float64 `json:"estimatedUsd" null:"coalesced" schema:"minimum=0"`
@@ -231,8 +235,8 @@ type CockpitUsageProject struct {
 	Effort          *string            `json:"effort" null:"coalesced"`
 }
 
-// CockpitUsageSession: one tool thread. Title is the tool's own generated or user-set title, never the first
-// message, and present only while project labels are on. A folded background review is CockpitBackgroundReview,
+// CockpitUsageSession: one tool thread. Title is the tool's own generated or user-set title (a Codex thread with no name:
+// its first message, one bounded line), and present only while project labels are on. A folded background review is CockpitBackgroundReview,
 // never a session row.
 type CockpitUsageSession struct {
 	SessionRef      string              `json:"sessionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`

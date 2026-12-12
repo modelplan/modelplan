@@ -132,7 +132,7 @@ test('D386 + D494 all eleven running models precede unused scoped Models rows',a
  expect(ids.slice(0,11).sort()).toEqual(Array.from({length:11},(_,i)=>'running-'+i).sort()); // D494 (owner 11-29): a model with a session running now leads
  expect(ids.slice(11).some(id=>id.startsWith('front-'))).toBe(true);
  for(let i=0;i<11;i++){const row=page.locator(`.md-row[data-model="running-${i}"]`);await row.click();await expect(row).toHaveClass(/\bsel\b/);}
- await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  const chart=(await page.locator('.pg-tune [data-fill="fc"]').getAttribute('data-models')).split(' ');
  expect(chart.filter(id=>id.startsWith('front-'))).toHaveLength(10);
  expect(chart).toContain('running-10'); // The selected list model may join the capped chart field.
@@ -143,13 +143,13 @@ const mixed=()=>[model('gpt-a',50,.3),model('gpt-b',45,.2),{...model('claude-a',
 test('a clicked subscription scope immediately narrows the HUD',async({page})=>{
  await open(page,{published:mixed(),edit:keepRows(['codex','claude'])});
  expect((await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).sort()).toEqual(['claude-a','gpt-a','gpt-b']);
- await page.locator('.eng-keys .ek[data-sub]').nth(1).click();
+ await page.locator('.eng-keys [data-role=scope-key][data-sub]').nth(1).click();
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['claude-a']);
  await page.locator('.eng-krow [data-all]').click();
  expect((await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).sort()).toEqual(['claude-a','gpt-a','gpt-b']);
- await page.keyboard.press('2');
+ await page.keyboard.press('Alt+2');
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['claude-a']);
- await page.keyboard.press('0');
+ await page.keyboard.press('Alt+0');
  expect((await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).sort()).toEqual(['claude-a','gpt-a','gpt-b']);
 });
 test('subscription-list and session-tape scope picks immediately update the HUD',async({page})=>{
@@ -162,19 +162,19 @@ test('subscription-list and session-tape scope picks immediately update the HUD'
  await page.locator('.sa-list .sa').nth(1).click();
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['claude-a']);
  await page.locator('.eng-krow [data-all]').click();
- await page.locator('.ck-tape .t-observed').first().click();
+ await page.locator('[data-role=session-timeline] .t-observed').first().click();
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['claude-a']);
 });
 test('CKP-PORT-04 D86 one GPT subscription: All lists only that plan\'s models, on the HUD and the 模型 page',async({page})=>{
  await open(page,{published:mixed(),edit:keepRows(['codex'])});
  expect((await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).sort()).toEqual(['gpt-a','gpt-b']);
- await page.getByRole('button',{name:'Models',exact:true}).click(); await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.getByRole('button',{name:'Models',exact:true}).click(); await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  const ids=await page.locator('.pg-tune [data-fill="fc"]').getAttribute('data-models');expect(ids.split(' ').sort()).toEqual(['gpt-a','gpt-b']);
 });
 test('CKP-PORT-04 D86 two subscriptions: All is the union of both and nothing else',async({page})=>{
  await open(page,{published:mixed(),edit:keepRows(['codex','claude'])});
  expect((await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).sort()).toEqual(['claude-a','gpt-a','gpt-b']);
- await page.getByRole('button',{name:'Models',exact:true}).click(); await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.getByRole('button',{name:'Models',exact:true}).click(); await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  const ids=await page.locator('.pg-tune [data-fill="fc"]').getAttribute('data-models');expect(ids.split(' ').sort()).toEqual(['claude-a','gpt-a','gpt-b']);
 });
 test('CKP-PORT-04 D86 a published plan model list narrows All to the models that plan lists',async({page})=>{
@@ -188,7 +188,7 @@ const reported=ids=>data=>{keepRows(['codex'])(data);data.projection.rows[0].acc
 test('CKP-FAD-25 D98 the tool-reported models decide All before the published plan list, on the HUD and the 模型 page',async({page})=>{
  await open(page,{published:mixed(),edit:reported(['gpt-b'])});
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['gpt-b']);
- await page.getByRole('button',{name:'Models',exact:true}).click(); await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.getByRole('button',{name:'Models',exact:true}).click(); await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  expect(await page.locator('.pg-tune [data-fill="fc"]').getAttribute('data-models')).toBe('gpt-b');
 });
 test('CKP-FAD-25 D98 without a reported list the published plan list still decides',async({page})=>{

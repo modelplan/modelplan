@@ -9,6 +9,11 @@
 // Rule: every changed pixel must lie inside the union of the areas the PR body declares on a `Visual-change:` line
 // (names or aliases from desktop/tests/cockpit/visual-areas.json; `none` declares nothing). No line declares nothing,
 // so any change fails. A trusted comment line `VISUAL-ACCEPT @ <head sha>` accepts every change at that head.
+// D681 (owner 2026-12-10; D674, D670): the rocket scenes report only. For an ordinary PR every result above (a change
+// outside the declaration, an unreadable or unbound report, a missing run) is reported in the status info and never blocks
+// (reportOnlyVisual). The one blocking rule left: a PR labelled `skin-split` or titled as the content/skin split is the
+// "pure refactor" proof and must show zero changed pixels on the rocket scenes; its Visual-change line and VISUAL-ACCEPT
+// do not apply, and a report that is missing, unreadable or for another comparison fails it too (skinSplit, judgeVisual strict).
 // Each box carries `cover`: changed-pixel counts keyed by the "+"-joined set of areas containing the pixel ("" = in
 // no area). A box is outside the declaration when any of its keys shares no area with it.
 
@@ -35,6 +40,13 @@ export function parseVisualChange(body) {
       if (name !== "none") areas.add(name);
   }
   return { present, areas: [...areas] };
+}
+
+export const SPLIT_LABEL = "skin-split";
+const SPLIT_TITLE = /content\s*\/\s*skin\s+split|\bskin[- ]split\b/i;
+export function skinSplit(pr) {
+  const labels = (pr?.labels ?? []).map((l) => (typeof l === "string" ? l : l?.name));
+  return labels.includes(SPLIT_LABEL) || SPLIT_TITLE.test(String(pr?.title ?? ""));
 }
 
 const ACCEPT_LINE = /^\s*VISUAL-ACCEPT @ ([0-9a-f]{40})\s*$/;
@@ -91,8 +103,13 @@ export const boxText = (scene, b) => `${scene} ${b[0]},${b[1]} ${b[2]}x${b[3]} (
 
 // The decision for one record. declared: the names on the Visual-change lines; accepted: a trusted VISUAL-ACCEPT at
 // the head. Returns { state: "success"|"failure", why, outside: [box text] }.
-export function judgeVisual(record, { declared = [], present = false, accepted = false } = {}) {
+export function judgeVisual(record, { declared = [], present = false, accepted = false, strict = false } = {}) {
   if (!record?.ok) return { state: "failure", why: record?.why ?? "visual report unreadable", outside: [] };
+  if (strict) {
+    const boxes = SCENES.flatMap((scene) => record.scenes.get(scene).boxes.map((b) => boxText(scene, b)));
+    return boxes.length ? { state: "failure", why: `visual change on a content/skin split PR (D681): zero pixel change required; ${boxes.join("; ")}`, outside: boxes }
+      : { state: "success", why: "visual: no pixel change", outside: [] };
+  }
   const { known, unknown } = resolveDeclared(declared, record.meta.areas);
   const allowed = new Set(known);
   const outside = [];
@@ -142,6 +159,12 @@ export function visualState(visual, bind, { required = false } = {}) {
   return b.note ? { ...v, why: `${v.why}; ${b.note}`, note: b.note } : v;
 }
 
+// D681: what an ordinary (not skin-split) PR's visual result becomes: a failure or a pending state is reported and passes.
+export function reportOnlyVisual(v) {
+  if (!v || v.state === "success") return v;
+  return { state: "success", why: `visual report-only (D681): ${v.why}`, outside: v.outside ?? [], report: `visual report-only (D681): ${v.why}` };
+}
+
 const short = (sha) => String(sha ?? "none").slice(0, 8);
 export const OTHER_BASE = "visual report is for another base — re-run U11";
 // R11 ruling (#1320 round 3, amended): no ancestry proof, no search over earlier merges. A merge group's report counts
@@ -186,6 +209,6 @@ export function bindGroup(groupSha, steps) {
     if (!groupSha || run.head_sha !== groupSha || mismatch(meta, base, groupSha))
       return { state: "failure", problem: `visual report is for another comparison ${detail(meta, base, groupSha)}` };
     const vs = steps.map((s) => s.decl ?? { declared: [], present: false, accepted: false });
-    return { declared: [...new Set(vs.flatMap((v) => v.declared))], present: vs.some((v) => v.present), accepted: vs.some((v) => v.accepted) };
+    return { declared: [...new Set(vs.flatMap((v) => v.declared))], present: vs.some((v) => v.present), accepted: vs.some((v) => v.accepted), strict: vs.some((v) => v.strict) };
   };
 }

@@ -277,7 +277,7 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 		}
 		head := []string{s.c(bold+";"+hi, sourceName(q, a.Source))}
 		if a.Plan != "" {
-			head = append(head, rows.PlanLabel(a.Source, a.Plan))
+			head = append(head, rows.PlanDisplayLabel(a.Source, a.Plan, a.DeclaredPlanName, s.T != EN))
 		}
 		if h := a.Harness; h != nil {
 			if h.Model != "" {
@@ -318,7 +318,12 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			if x.Limit != "" {
 				kind += " " + LimitName(a.SafeLimit(x.Limit))
 			}
-			line := fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(x.Pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(x.Pace), q.Pace[x.Pace]))
+			var line string
+			if x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
+				line = fmt.Sprintf("  %s %s", kind, s.c(hi, fmt.Sprintf("$%.2f", *x.UsedUSD)))
+			} else {
+				line = fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(x.Pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(x.Pace), q.Pace[x.Pace]))
+			}
 			if x.Stale && !a.Stale {
 				line += " " + s.c(warn, q.Stale)
 			}

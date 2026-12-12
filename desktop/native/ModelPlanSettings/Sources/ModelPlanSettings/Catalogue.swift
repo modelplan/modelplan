@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 public struct SettingsText: Equatable, Sendable {
     public let english: String, chinese: String
@@ -17,7 +18,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case visible, alias, source, projectNames, retention, clearCLI, clearAppCache, privacyStatement
     case appVersion, cliStatus, architecture, diagnostics, exportDiagnostics, readerDetails, refreshHistory, feedback, exportDiagnosticsAbout, licenses, consentHelp
     case dockEdge, dockDisplay, dockPosition, detectedReaders, optionalReaders
-    case updateStatus, websiteLink, methodologyLink, privacyLink, repositoryLink
+    case updateStatus, updateChannel, websiteLink, methodologyLink, privacyLink, repositoryLink
     case loginSystemSettings, notificationSystemSettings
 }
 public enum SettingAvailability: Equatable, Sendable {
@@ -54,15 +55,20 @@ public struct SettingsSubscription: Sendable {
     /// The engine's tool id for this subscription's row (`codex`, `zai`, `opencodego`, ...). `vendor` is the
     /// row's vendor key (`openai`, `glm`, `opencode`, ...) and is not a tool id (macrev2-803-2).
     public let tool: String
+    public let readRoute: RowsRoute?
+    public let observedAt: Date?
+    public let payAsYouGo: Bool
     public var persistenceDisabledReason: SettingsText? {
         isUnstable ? .init("Unverified account — changes can't be saved yet", "未验证账号，暂不能保存设置") : nil
     }
     public init(id: String, name: SettingsText, plan: String = "", vendor: String = "",
                 modelNames: [String] = [], toolNames: [String] = [], source: SubscriptionSourceState = .unavailable,
-                isUnstable: Bool = false, causeCode: String? = nil, tool: String = "") {
+                isUnstable: Bool = false, causeCode: String? = nil, tool: String = "",
+                readRoute: RowsRoute? = nil, observedAt: Date? = nil, payAsYouGo: Bool = false) {
         self.id = id; self.name = name; self.plan = plan; self.vendor = vendor
         self.modelNames = modelNames; self.toolNames = toolNames; self.source = source; self.isUnstable = isUnstable
         self.causeCode = causeCode
+        self.readRoute = readRoute; self.observedAt = observedAt; self.payAsYouGo = payAsYouGo
         self.tool = tool.isEmpty ? SubscriptionRowModel.toolID(vendor: vendor) : tool
     }
 }
@@ -129,6 +135,8 @@ public struct SettingsDisplayChoice: Equatable, Sendable {
     public init(id: String, name: String) { self.id = id; self.name = name }
 }
 public struct SettingsPageContext: Sendable {
+    /// The host has admitted the official cockpit bundle for this app.
+    public var supportsTESkin = false
     /// True only for the shipping normal-entry v1 surface.
     public var v1NormalEntry = false
     /// SET-9-26: the service state, not the toggle, decides when a v1 fallback row appears.
@@ -144,7 +152,7 @@ public struct SettingsPageContext: Sendable {
     public var unavailableControls: [SettingKey: SettingsText] = [:]
     public mutating func configureV1NormalEntry() {
         v1NormalEntry = true
-        let dock = SettingsText("Unavailable until Quota Widget supports this setting.", "额度挂件支持此设置前不可用。")
+        let dock = SettingsText("Unavailable until Quota Gauges support this setting.", "额度仪表支持此设置前不可用。")
         let members = SettingsText("Unavailable until subscription controls are connected.", "订阅控件接通前不可用。")
         let services = SettingsText("Unavailable until first-run services are connected.", "首次运行服务接通前不可用。")
         let shortcuts = SettingsText("Unavailable until shortcuts can be registered.", "快捷键可注册前不可用。")
@@ -158,18 +166,19 @@ public struct SettingsPageContext: Sendable {
         for key in [SettingKey.menuDisplay, .projectNames] { unavailableControls[key] = surfaces }
         unavailableControls[.automaticUpdates] = .init("Unavailable until an update service is connected.", "更新服务接通前不可用。")
         unavailableControls[.updateStatus] = .init("Unavailable until an update service is connected.", "更新服务接通前不可用。")
+        unavailableControls[.updateChannel] = .init("Unavailable until an update service is connected.", "更新服务接通前不可用。")
         unavailableControls[.clearAppCache] = .init("Unavailable until app cache clearing is supported.", "支持清除应用缓存前不可用。")
         unavailableControls[.resetHints] = .init("Unavailable until help hints are connected.", "帮助提示接通前不可用。")
     }
-    /// The Quota Widget settings whose effect the widget itself applies. Each becomes usable in
+    /// The Quota Gauges settings whose effect the widget itself applies. Each becomes usable in
     /// v1 only once the widget reports that it consumes that key; until then the row keeps its
     /// visible reason. The saved preferences are never changed here.
     public static let widgetConsumedKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow, .yellowBelow]
-    /// Called by the Quota Widget host with the keys it applies (from the committed
+    /// Called by the Quota Gauges host with the keys it applies (from the committed
     /// `SettingsPreferences`: `magnification`, `showPercentages`, `sliverAlert`,
     /// `showOverFullscreen`, `redBelow`). Keys outside `widgetConsumedKeys` are ignored.
     public mutating func observeWidgetConsumers(_ keys: Set<SettingKey>) {
-        let dock = SettingsText("Unavailable until Quota Widget supports this setting.", "额度挂件支持此设置前不可用。")
+        let dock = SettingsText("Unavailable until Quota Gauges support this setting.", "额度仪表支持此设置前不可用。")
         for key in Self.widgetConsumedKeys {
             if keys.contains(key) { unavailableControls.removeValue(forKey: key) }
             else if v1NormalEntry { unavailableControls[key] = dock }
@@ -245,47 +254,47 @@ public enum SettingsCatalogue {
     }
     private static let definitions: [Definition] = [
         .init(.theme,"Theme","主题","Follow the system or choose day/night.","跟随系统或选择日间、夜间。"),
-        .init(.size,"Quota Widget size","额度挂件大小","Choose small, medium or large.","选择小、中、大。"),
+        .init(.size,"Quota Gauges size","额度仪表大小","Choose small, medium or large.","选择小、中、大。"),
         .init(.motion,"Reduce motion","减少动态效果","Follow accessibility settings or always reduce motion.","跟随辅助功能设置或始终减少动态。"),
         .init(.transparency,"Reduce transparency","减少透明度","Follow accessibility settings or use solid surfaces.","跟随辅助功能设置或使用不透明表面。"),
         .init(.percentageMode,"Percentage basis","百分比含义","Show remaining or used quota.","显示剩余或已用额度。"),
-        .init(.showPercentages,"Quota Widget percentages","额度挂件百分比","Keep notification indicators when numbers are hidden.","隐藏数字后仍保留提示点。"),
+        .init(.showPercentages,"Quota Gauges percentages","额度仪表百分比","Keep notification indicators when numbers are hidden.","隐藏数字后仍保留提示点。"),
         .init(.percentagePin,"Percentage window","百分比窗口","Select the tightest, 5-hour or weekly window per subscription.","为每个订阅选择最紧的、5小时或每周窗口。"),
         .init(.redBelow,"Critical threshold","变红阈值","Red at remaining quota ≤ the threshold, even when displaying used quota.","剩余额度 ≤ 阈值时变红，即使显示已用额度也一样。"),
         .init(.yellowBelow,"Warning threshold","变黄阈值","Yellow at or below this remaining quota, or when the forecast runs out before reset.","剩余额度不高于阈值，或预计在重置前用完时变黄。"),
         .init(.sliverAlert,"Sliver alert color","细条提示色","Allow the collapsed strip to indicate attention.","允许收起的细条提示需关注状态。"),
         .init(.showAllModels,"Show all models","显示全部模型","Off: the cockpit shows your own plans' models, up to 12. On: every published model.","关闭：驾驶舱只显示你自己订阅的模型，最多 12 个；开启：显示所有已发布的模型。"),
-        .init(.skin,"Cockpit colourway","驾驶舱配色","Deep graphite or the original side-frame grey. Changes the cockpit only; the Quota Widget keeps its look.","深石墨或原侧框灰。只改变驾驶舱，额度挂件保持原样。"),
-        .init(.showDock,"Show Quota Widget","显示额度挂件","Same as Show Quota Widget in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度挂件」相同；关闭后可在那里重新打开。"),
-        .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Widget menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度挂件右键菜单里的「自动收起」相同。"),
-        .init(.reveal,"Reveal dwell","展开停留时间","Wait before revealing the edge Quota Widget.","在边缘停留后展开。"),
+        .init(.skin,"Cockpit skin","驾驶舱外观","Choose Rocket graphite/grey or TE following the system, silver or black. A new skin opens the next time you show the cockpit.","选择火箭石墨／灰，或机械面板的跟随系统、银／黑。下次打开驾驶舱时应用新皮肤。"),
+        .init(.showDock,"Show Quota Gauges","显示额度仪表","Same as Show Quota Gauges in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度仪表」相同；关闭后可在那里重新打开。"),
+        .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Gauges menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度仪表右键菜单里的「自动收起」相同。"),
+        .init(.reveal,"Reveal dwell","展开停留时间","Wait before revealing the edge Quota Gauges.","在边缘停留后展开。"),
         .init(.magnification,"Hover magnification","悬停放大","Choose none, subtle or strong.","选择不放大、轻微或明显。"),
         .init(.fullscreen,"Show over full-screen apps","全屏应用上显示","Off by default.","默认关闭。"),
         .init(.captureHiding,"Hide from capture","录屏时隐藏","Unavailable: hiding from arbitrary recorders is not supported.","不可用：不支持对任意录屏程序隐藏。"),
         .init(.dockDisplay,"Preferred display","偏好显示器","Keep the selected display when it reconnects.","重新连接后恢复所选显示器。"),
         .init(.dockPosition,"Preferred along-edge position","偏好沿边位置","Bottom to top on sides; left to right on bottom.","侧边从下到上；底边从左到右。"),
-        .init(.dockEdge,"Preferred Quota Widget edge","偏好额度挂件边缘","Choose right, bottom, left or top (below the menu bar).","选择右侧、底部、左侧或顶部（菜单栏下方）。"),
+        .init(.dockEdge,"Preferred Quota Gauges edge","偏好额度仪表边缘","Choose right, bottom, left or top (below the menu bar).","选择右侧、底部、左侧或顶部（菜单栏下方）。"),
         .init(.detectedReaders,"Detected readers","已检测读取器","Read-only local reader status.","本地读取器的只读状态。"),
         .init(.optionalReaders,"Local reader choices","本地读取器选择","Legacy app choices only; not shared CLI authorization.","仅为旧版本地选择，不代表 CLI 共享授权。"),
         .init(.activeDisplay,"Follow active display","跟随当前显示器","Use the display selected by the display coordinator.","使用显示器协调器选定的显示器。"),
-        .init(.order,"Subscription order","订阅顺序","One shared order for the Quota Widget and cockpit; hidden entries remain editable.","额度挂件与驾驶舱共用顺序；隐藏项仍可编辑。"),
+        .init(.order,"Subscription order","订阅顺序","One shared order for the Quota Gauges and cockpit; hidden entries remain editable.","额度仪表与驾驶舱共用顺序；隐藏项仍可编辑。"),
         .init(.login,LoginSetting.title.english,LoginSetting.title.chinese,"Start ModelPlan after signing in to your Mac.","登录 Mac 后自动启动 ModelPlan。"),
         .init(.automaticUpdates,"Check for updates automatically","自动检查更新","Show available versions quietly in Overview and the menu.","有可用版本时，在总览和菜单中轻声提醒。"),
         .init(.menuDisplay,"Menu-bar display","菜单栏显示","Automatic: the icon, a number only when the quota runs low. Or choose icon only, the tightest percentage or two windows.","自动：平时只显示图标，额度偏低时才显示数字；也可选仅图标、最紧的百分比或并列两个窗口。"),
         .init(.openShortcut,"Open cockpit shortcut","打开驾驶舱快捷键","Global registration can fail; local matching remains available.","全局注册可能失败；应用内匹配仍可用。"),
-        .init(.dockShortcut,"Find Quota Widget shortcut","找到额度挂件快捷键","Shows where the Quota Widget is. Text editing and composition do not trigger shortcuts.","显示额度挂件的位置；文本编辑与输入法组合期间不触发。"),
+        .init(.dockShortcut,"Find Quota Gauges shortcut","找到额度仪表快捷键","Shows where the Quota Gauges are. Text editing and composition do not trigger shortcuts.","显示额度仪表的位置；文本编辑与输入法组合期间不触发。"),
         .init(.language,"Language","语言","Follow the system language, or choose Chinese or English.","跟随系统语言，或选择中文或英文。"),
-        .init(.opening,"Cockpit opening","打开驾驶舱方式","Open quickly when ignition is unavailable.","点火不可用时使用快速打开。"),
+        .init(.opening,"Cockpit opening","打开驾驶舱方式","Open quickly when the Launch button is unavailable.","启动键不可用时使用快速打开。"),
         .init(.cockpitSize,"Cockpit size","驾驶舱大小","Auto draws the cockpit as large as the screen allows, up to 100 %. On a screen too short for a fixed size, the whole cockpit is drawn smaller to fit.","自动：在屏幕放得下的前提下尽量大，最大 100%。固定大小在屏幕放不下时，整个驾驶舱会再缩小以适配。"),
         .init(.countdown,"Countdown beat","倒数节奏","Three beats follow the 200 ms hold boundary.","按住200毫秒后开始三拍倒数。"),
-        .init(.resetHints,"Show hints again","重新显示提示","Reset the first-use hints and the cockpit and Quota Widget open budgets.","重置首次提示及打开驾驶舱、额度挂件展开的提示预算。"),
+        .init(.resetHints,"Show hints again","重新显示提示","Reset the first-use hints and the cockpit and Quota Gauges open budgets.","重置首次提示及打开驾驶舱、额度仪表展开的提示预算。"),
         .init(.notificationConsent,"Enable notifications","开启通知","Ask for permission only after explicit opt-in.","仅在主动开启后请求通知权限。"),
         .init(.forecast,"May not last to reset","可能撑不到重置","Notify for a new forecast episode.","新出现的耗尽风险可通知。"),
         .init(.reset,"Quota reset","额度重置","Notify when a reset is read.","读取到重置时通知。"),
         .init(.official,"Official reset","官方重置","Notify once per official event.","每个官方事件仅通知一次。"),
         .init(.expiring,"Resets expiring","额外重置即将过期","Expired resets are never revived after wake.","已过期的重置不再重新显示。"),
         .init(.stale,"Data stopped arriving","数据停止更新","Notify once per stale-data episode.","每次数据停滞仅通知一次。"),
-        .init(.visible,"Subscription visibility","订阅可见性","Apply to both Quota Widget and cockpit.","同时用于额度挂件与驾驶舱。"),
+        .init(.visible,"Subscription visibility","订阅可见性","Apply to both Quota Gauges and cockpit.","同时用于额度仪表与驾驶舱。"),
         .init(.alias,"Subscription alias","订阅别名","Commit only completed text, never an active IME composition.","仅提交已完成的文本，不提交输入法组合内容。"),
         .init(.source,"Data source status","数据来源状态","Read-only status; this app does not enable readers.","只读状态；本应用不开启读取器。"),
         .init(.projectNames,"Project names","项目名称","Shown by default; hiding also applies to notifications.","默认显示；隐藏时通知也不显示名称。"),
@@ -307,6 +316,7 @@ public enum SettingsCatalogue {
         .init(.feedback,"Send feedback","发送反馈","Shows the exact versions, reader ids and error codes first; after you confirm, your browser opens a public issue form with them filled in. GitHub receives them when the page opens; publishing is up to you.","先列出版本、读取器标识和错误代码，原样展示；你确认后，浏览器才会打开已填好这些内容的公开问题表单。页面打开时网站就会收到这些内容，是否发布由你决定。"),
         .init(.licenses,"Third-party notices","第三方声明","The app adapter supplies bundled license notices.","由应用适配器提供随包许可证声明。"),
         .init(.updateStatus,"App updates","应用更新","Check for a newer public version.","检查是否有新的公开版本。"),
+        .init(.updateChannel,"Update channel","更新渠道","Stable gets tested releases. Beta gets new builds first and may have problems.","正式版只收到测试过的版本；测试版会先收到新版本，可能有问题。"),
         .init(.websiteLink,"Website","网站","Open the public ModelPlan website.","打开 ModelPlan 公开网站。"),
         .init(.methodologyLink,"Methodology","方法说明","Read how the published recommendations are worked out.","了解公开推荐的方法。"),
         .init(.privacyLink,"Privacy","隐私政策","Read what stays on this Mac.","了解哪些数据保留在本机。"),
@@ -339,7 +349,7 @@ public enum SettingsCatalogue {
                     // ALR-52 (WP-11; supersedes SET-9-18/SET-9-29): v1 offers only the kinds it sends,
                     // "Quota reset" and "Official reset"; the forecast shows on the ALERT lamp instead.
                     if c.v1NormalEntry, let kind = NotificationKind(rawValue: key.rawValue), !NotificationKind.delivered.contains(kind) { return nil }
-                    if c.v1NormalEntry && [.automaticUpdates, .updateStatus].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
+                    if c.v1NormalEntry && [.automaticUpdates, .updateStatus, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
                     // No dead control: the export row appears once the app can write the file.
                     if c.v1NormalEntry && [.exportDiagnostics, .exportDiagnosticsAbout].contains(key) && !c.capabilities.diagnosticsExportAvailable { return nil }
                     guard let d = byKey[key] else { return nil }
@@ -355,6 +365,9 @@ public enum SettingsCatalogue {
                     let subtitle: SettingsText
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if key == .skin && !c.supportsTESkin {
+                        subtitle = .init("Choose Rocket graphite or grey. The change applies the next time you open the cockpit.",
+                                         "选择火箭石墨或灰色。下次打开驾驶舱时应用。")
                     } else if [.dockDisplay, .dockPosition, .dockEdge].contains(key) {
                         let current = SettingsDockPlacementText.current(c.dockPlacementObservation, displays: c.displays)
                         subtitle = .init(current.english + " " + d.subtitle.english, current.chinese + " " + d.subtitle.chinese)
@@ -377,7 +390,7 @@ public enum SettingsCatalogue {
         case .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
         case .login: return .available // The local choice stays editable even when service actions are unavailable.
         case .clearAppCache: return c.capabilities.appCacheClearAvailable ? .available : .cacheUnavailable
-        case .updateStatus: return c.capabilities.updateServiceAvailable ? .available : .serviceUnavailable
+        case .updateStatus, .updateChannel: return c.capabilities.updateServiceAvailable ? .available : .serviceUnavailable
         case .exportDiagnostics, .exportDiagnosticsAbout: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
         default: return .available
         }
@@ -406,7 +419,7 @@ public enum SettingsCatalogue {
         case .theme: return choices(p.theme)
         case .size: return choices(p.size)
         case .motion: return choices(p.motion)
-        case .transparency: return choices(p.transparency)
+        case .transparency: return .choice(p.transparency.rawValue, options: ["system", "on"])
         case .percentageMode: return choices(p.percentageMode)
         case .showPercentages: return .toggle(p.showPercentages)
         case .percentagePin: return perSub(options: PercentagePin.allCases.map(\.rawValue)) { (p.subscriptionSettings[$0.id]?.percentagePin ?? .auto).rawValue }
@@ -414,7 +427,10 @@ public enum SettingsCatalogue {
         case .yellowBelow: return .choice(String(p.effectiveYellowBelow), options: p.yellowBelowChoices.map(String.init))
         case .sliverAlert: return .toggle(p.sliverAlert)
         case .showAllModels: return .toggle(p.showAllModels)
-        case .skin: return choices(p.skin)
+        case .skin:
+            let available = c.supportsTESkin ? SettingsSkin.allCases : [.graphite, .grey]
+            return .choice(available.contains(p.skin) ? p.skin.rawValue : SettingsSkin.graphite.rawValue,
+                           options: available.map(\.rawValue))
         case .showDock: return .toggle(p.showDock)
         case .autoHide: return .toggle(p.autoHide)
         case .reveal: return .choice(String(p.revealMilliseconds), options: [100,150,300].map(String.init))
@@ -481,6 +497,7 @@ public enum SettingsCatalogue {
         case .privacyLink: return .link(SettingsPublicLink.privacy.url)
         case .repositoryLink: return .link(SettingsPublicLink.repository.url)
         case .updateStatus: return .text(c.updateState.rawValue)
+        case .updateChannel: return choices(p.updateChannel)
         case .exportDiagnostics, .exportDiagnosticsAbout: return .action(nil)
         }
     }

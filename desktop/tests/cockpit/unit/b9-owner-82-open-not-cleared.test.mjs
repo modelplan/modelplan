@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const view=readFileSync(new URL('../../../cockpit/src/view.ts',import.meta.url),'utf8');
+const view=readFileSync(new URL('../../../cockpit/src/skins/rocket/view.ts',import.meta.url),'utf8');
 
 test('a clear on a hidden or never-painted page waits instead of saying cleared',()=>{
  assert.match(view,/clear\(\)\{const seen=pageShown&&\(painted\|\|root\.dataset\.engineWait==='cleared'\);/);

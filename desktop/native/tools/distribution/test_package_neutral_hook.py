@@ -43,6 +43,10 @@ class PackageNeutralFixture:
         (visuals / 'LICENSE.md').write_text('Synthetic visuals license')
         (visuals / 'icons').mkdir()
         (visuals / 'icons/AppIcon.icns').write_bytes(b'icns synthetic')
+        te = visuals / 'te'
+        te.mkdir()
+        for pixels in (16, 32):
+            (te / f'menubar-mark-v2-{pixels}.png').write_bytes(f'synthetic TE {pixels}'.encode())
         (self.repo / 'THIRD-PARTY-TRADEMARKS.md').write_text('Synthetic trademark notice')
         self.archives = root / 'archives'
         self.archives.mkdir()
@@ -110,7 +114,11 @@ elif name == 'npm':
     for edition in ('community', 'official'):
         out = cockpit / '.tmp' / edition
         out.mkdir(parents=True, exist_ok=True)
-        (out / 'index.html').write_text('synthetic ' + edition + ' cockpit')
+        page = ('synthetic ' + edition + ' cockpit').encode()
+        (out / 'index.html').write_bytes(page)
+        import hashlib
+        (out / 'bundle-manifest.json').write_text(json.dumps({'schemaVersion': 1, 'edition': edition, 'interfaceOnly': True,
+                                                             'files': {'index.html': hashlib.sha256(page).hexdigest()}}))
 elif name == 'python3':
     if args and args[0].endswith('/check-bundle-pins.py'):
         variable = 'PACKAGING_APP_PIN_EXIT' if '--app' in args else 'PACKAGING_PIN_EXIT'
@@ -209,6 +217,7 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertEqual([p.name for p in integration.rglob('*') if p.is_file()], ['fixture.txt'])
         self.assertEqual((resources / 'VISUAL-LICENSE.md').read_text(), 'Synthetic visuals license')
         self.assertFalse((resources / 'AppIcon.icns').exists())
+        self.assertFalse((resources / 'TE').exists())
         self.assertNotIn('CFBundleIconFile', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'THIRD-PARTY-TRADEMARKS.md').is_file())
 
@@ -218,6 +227,8 @@ class PackageNeutralHookTests(unittest.TestCase):
         resources = self.fixture.output / 'ModelPlan.app' / 'Contents' / 'Resources'
         self.assertEqual((resources / 'VISUAL-LICENSE.md').read_text(), 'Synthetic visuals license')
         self.assertEqual((resources / 'AppIcon.icns').read_bytes(), b'icns synthetic')
+        for pixels in (16, 32):
+            self.assertEqual((resources / f'TE/menubar-mark-v2-{pixels}.png').read_bytes(), f'synthetic TE {pixels}'.encode())
         self.assertIn('<key>CFBundleIconFile</key><string>AppIcon</string>', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle' / 'fixture.txt').is_file())
         self.assertTrue((resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle/Resources/tray@2x.png').is_file())
@@ -398,6 +409,57 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(any(c['command'] == 'swift' for c in self.fixture.commands()))
         self.assertFalse(any(c['command'] == 'codesign' for c in self.fixture.commands()))
+
+    def test_owner_test_parts_compile_the_pin_in_but_keep_the_entry_closed_and_the_page_outside(self):
+        """D665: the build job's owner test parts are not a runnable owner test app; the page lies beside the app."""
+        result = self.fixture.run(arguments=('--owner-test-parts',), environment={'MODELPLAN_EDITION': 'official'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(self.info()['ModelPlanCockpitEntryEnabled'], False)
+        self.assertNotIn('ModelPlanOwnerTestBuild', self.info())
+        resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
+        self.assertFalse((resources / 'Cockpit').exists())
+        self.assertFalse((resources / 'build-edition.json').exists())
+        self.assertEqual((self.fixture.output / 'Cockpit/official/index.html').read_text(), 'synthetic official cockpit')
+        self.assertEqual(sorted(p.name for p in (self.fixture.output / 'Cockpit').iterdir()), ['official'])
+        commands = self.fixture.commands()
+        checks = [c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/check-bundle-pins.py')]
+        # The pins are generated from the fresh build before the App is compiled; the packaged-page check belongs to
+        # assembly (owner_test_parts.py), since this app ships no page.
+        self.assertEqual(len(checks), 1)
+        self.assertIn('--write', checks[0]['args'])
+        pins = commands.index(checks[0])
+        self.assertLess(pins, next(i for i, c in enumerate(commands) if c['command'] == 'swift'))
+        identity = next(c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/write-consent-bundle-identity.py'))
+        self.assertEqual(identity['args'][identity['args'].index('--mode') + 1], 'unverified')
+
+    def test_assembled_parts_equal_the_owner_test_package(self):
+        """D665: owner_test_parts.py assemble yields the same Info.plist and resources as package-neutral --owner-test."""
+        import importlib.util, plistlib
+        spec = importlib.util.spec_from_file_location('owner_test_parts', Path(__file__).with_name('owner_test_parts.py'))
+        parts_tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(parts_tool)
+        full = self.fixture.run(arguments=('--owner-test',), environment={'MODELPLAN_EDITION': 'official'})
+        self.assertEqual(full.returncode, 0, full.stderr)
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = PackageNeutralFixture(Path(folder))
+            result = fixture.run(arguments=('--owner-test-parts',), environment={'MODELPLAN_EDITION': 'official'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            parts = Path(folder) / 'parts'
+            parts.mkdir()
+            shutil.copytree(fixture.output / 'ModelPlan.app', parts / 'ModelPlan.app', symlinks=True)
+            shutil.copytree(fixture.output / 'Cockpit', parts / 'Cockpit', symlinks=True)
+            # The stubbed swift build cannot compile the generated pin in; append it as the real build would carry it.
+            manifest = (parts / 'Cockpit/official/bundle-manifest.json').read_bytes()
+            with (parts / 'ModelPlan.app/Contents/MacOS/ModelPlan').open('ab') as executable:
+                executable.write(hashlib.sha256(manifest).hexdigest().encode())
+            parts_tool.assemble(parts, Path(folder) / 'assembled')
+            assembled = Path(folder) / 'assembled/ModelPlan.app'
+            reference = self.fixture.output / 'ModelPlan.app'
+            self.assertEqual(plistlib.loads((assembled / 'Contents/Info.plist').read_bytes()),
+                             plistlib.loads((reference / 'Contents/Info.plist').read_bytes()))
+            def tree(app):
+                root = app / 'Contents/Resources'
+                return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            self.assertEqual(tree(assembled), tree(reference))
 
 
 if __name__ == '__main__':

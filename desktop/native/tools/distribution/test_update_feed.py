@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: MIT
+"""Synthetic feeds only: no key, archive or network."""
+import base64
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+spec = importlib.util.spec_from_file_location('update_feed', Path(__file__).with_name('update_feed.py'))
+feed_module = importlib.util.module_from_spec(spec); spec.loader.exec_module(feed_module)
+NS = feed_module.NS
+FEED = 'https://updates.example.invalid/macos/appcast.xml'
+SIG = base64.b64encode(bytes(64)).decode()
+
+
+def add(previous, version, channel='stable', **overrides):
+    values = dict(feed=FEED, version=version, display_version='1.0.' + version, channel=channel,
+                  archive_url=f'https://updates.example.invalid/macos/ModelPlan-{version}.zip', length=10,
+                  signature=SIG, notes_en='Fixes.', notes_zh='修复。')
+    values.update(overrides)
+    return feed_module.add_item(previous, **values)
+
+
+def versions(data, channel=None):
+    root = ET.fromstring(data)
+    return [(item.findtext(f'{{{NS}}}version'), item.findtext(f'{{{NS}}}channel'))
+            for item in root.find('channel').findall('item')]
+
+
+class UpdateFeedTests(unittest.TestCase):
+    def test_one_feed_carries_stable_and_beta_newest_first(self):
+        data = add(None, '10')
+        data = add(data, '11', 'beta')
+        data = add(data, '12')
+        self.assertEqual(versions(data), [('12', None), ('11', 'beta'), ('10', None)])
+
+    def test_build_number_must_rise_across_channels(self):
+        data = add(add(None, '10'), '11', 'beta')
+        for version in ('11', '10', '9'):
+            with self.assertRaisesRegex(ValueError, 'increase'):
+                add(data, version)
+
+    def test_rejects_unsigned_insecure_or_unlocalized_items(self):
+        with self.assertRaisesRegex(ValueError, 'signature'):
+            add(None, '1', signature='c2hvcnQ=')
+        for url in ('http://updates.example.invalid/a.zip', 'https://user:pw@updates.example.invalid/a.zip',
+                    'https://updates.example.invalid/a.zip?id=1'):
+            with self.assertRaisesRegex(ValueError, 'HTTPS'):
+                add(None, '1', archive_url=url)
+        with self.assertRaisesRegex(ValueError, 'channel'):
+            add(None, '1', 'nightly')
+        with self.assertRaisesRegex(ValueError, 'Chinese'):
+            add(None, '1', notes_zh='  ')
+        with self.assertRaisesRegex(ValueError, 'nonempty'):
+            add(None, '1', length=0)
+
+    def test_notes_are_escaped_text_and_no_remote_notes_link(self):
+        data = add(None, '1', notes_en='<script>alert(1)</script>')
+        self.assertNotIn(b'<script>', data)
+        self.assertNotIn(b'releaseNotesLink', data)
+        langs = [d.get(feed_module.XML_LANG) for d in ET.fromstring(data).iter('description')]
+        self.assertEqual(langs, ['en', 'zh-Hans', 'zh-Hant'])
+
+    def test_previous_feed_is_validated_before_merging(self):
+        good = add(None, '1')
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            feed_module.add_item(good, **{**dict(feed=FEED.replace('appcast', 'other'), version='2', display_version='1.0.2',
+                                 channel='stable', archive_url='https://updates.example.invalid/2.zip', length=1,
+                                 signature=SIG, notes_en='a', notes_zh='b')})
+        tampered = good.replace(SIG.encode(), b'AAAA')
+        with self.assertRaisesRegex(ValueError, 'signature'):
+            add(tampered, '2')
+        linked = good.replace(b'</item>', b'<sparkle:releaseNotesLink>https://x.invalid/</sparkle:releaseNotesLink></item>')
+        with self.assertRaisesRegex(ValueError, 'release-notes'):
+            add(linked, '2')
+
+    def test_keeps_at_most_twenty_items(self):
+        data = None
+        for version in range(1, 26):
+            data = add(data, str(version))
+        kept = versions(data)
+        self.assertEqual(len(kept), feed_module.MAX_ITEMS)
+        self.assertEqual(kept[0][0], '25')
+
+    def test_withdraw_removes_one_build_for_rollback(self):
+        data = add(add(None, '10'), '11')
+        data = feed_module.withdraw(data, feed=FEED, version='11')
+        self.assertEqual(versions(data), [('10', None)])
+        with self.assertRaisesRegex(ValueError, 'not in the feed'):
+            feed_module.withdraw(data, feed=FEED, version='11')
+        # The fix ships as a new, higher build, never as a downgrade.
+        with self.assertRaisesRegex(ValueError, 'increase'):
+            add(data, '10')
+        self.assertEqual(versions(add(data, '12'))[0], ('12', None))
+
+    def test_display_version_shape(self):
+        for good in ('1.0.0', '1.2.3-beta.1', '1.2.3-rc.2'):
+            add(None, '1', display_version=good)
+        for bad in ('1.0', 'v1.0.0', '1.0.0 ', '1.0.0-dev'):
+            with self.assertRaisesRegex(ValueError, 'display version'):
+                add(None, '1', display_version=bad)
+
+
+class ChannelFeedTests(unittest.TestCase):
+    """R1393-9: beta copies read appcast-beta.xml, stable copies appcast.xml; a beta release never touches the stable feed."""
+    STABLE = 'https://updates.example.invalid/macos/appcast.xml'
+
+    def item(self, version, channel):
+        return dict(version=version, display_version='1.0.' + version, channel=channel,
+                    archive_url=f'https://updates.example.invalid/macos/ModelPlan-1.0.{version}-{version}-arm64.zip',
+                    length=10, signature=SIG, notes_en='Fixes.', notes_zh='修复。')
+
+    def test_beta_feed_sits_next_to_the_configured_feed(self):
+        self.assertEqual(feed_module.beta_feed_url(self.STABLE), 'https://updates.example.invalid/macos/appcast-beta.xml')
+        for bad in ('https://updates.example.invalid/macos/feed.xml', 'http://updates.example.invalid/macos/appcast.xml'):
+            with self.assertRaises(ValueError):
+                feed_module.beta_feed_url(bad)
+
+    def test_a_beta_release_writes_only_the_beta_feed_and_a_stable_release_writes_both(self):
+        self.assertEqual([name for name, _ in feed_module.feed_files(self.STABLE, 'beta')], ['appcast-beta.xml'])
+        self.assertEqual([name for name, _ in feed_module.feed_files(self.STABLE, 'stable')], ['appcast.xml', 'appcast-beta.xml'])
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            written = feed_module.write_feeds(out / 'stable', feed=self.STABLE, **self.item('10', 'stable'))
+            self.assertEqual(sorted(path.name for path in written), ['appcast-beta.xml', 'appcast.xml'])
+            stable = ET.fromstring((out / 'stable/appcast.xml').read_bytes())
+            self.assertEqual(stable.findtext('channel/link'), self.STABLE)
+            beta = ET.fromstring((out / 'stable/appcast-beta.xml').read_bytes())
+            self.assertEqual(beta.findtext('channel/link'), feed_module.beta_feed_url(self.STABLE))
+            self.assertEqual(versions((out / 'stable/appcast-beta.xml').read_bytes()), [('10', None)])
+            written = feed_module.write_feeds(out / 'beta', feed=self.STABLE, **self.item('11', 'beta'))
+            self.assertEqual([path.name for path in written], ['appcast-beta.xml'])
+            self.assertFalse((out / 'beta/appcast.xml').exists())
+            self.assertEqual(versions((out / 'beta/appcast-beta.xml').read_bytes()), [('11', 'beta')])
+
+
+class SignEntryTests(unittest.TestCase):
+    """P1-1 (#1393 pre-review): the production sign entry publishes a build only on the channel it was packaged for,
+    so a copy's default channel (ModelPlanUpdateChannel) is always the feed its updates arrive in."""
+    STABLE = 'https://updates.example.invalid/macos/appcast.xml'
+    BASE = 'https://updates.example.invalid/macos'
+
+    def run_sign(self, channel, **info_change):
+        import argparse, plistlib, types
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / 'ModelPlan.app/Contents').mkdir(parents=True)
+        info = {'SUFeedURL': self.STABLE, 'CFBundleShortVersionString': '1.1.0-beta.1', 'CFBundleVersion': '42',
+                'ModelPlanUpdateChannel': 'beta'}
+        info.update(info_change)
+        info = {k: v for k, v in info.items() if v is not None}
+        (root / 'ModelPlan.app/Contents/Info.plist').write_bytes(plistlib.dumps(info))
+        archive = root / 'ModelPlan-1.1.0-beta.1-42-arm64.zip'; archive.write_bytes(b'PK-zip')
+        (root / 'en.md').write_text('Fixes.'); (root / 'zh.md').write_text('修复。')
+        original = feed_module.load_release_module
+        feed_module.load_release_module = lambda: types.SimpleNamespace(sign_archive=lambda *a: SIG)
+        self.addCleanup(setattr, feed_module, 'load_release_module', original)
+        args = argparse.Namespace(app=root / 'ModelPlan.app', archive=archive, archive_url=f'{self.BASE}/{archive.name}',
+                                  download_base=self.BASE, tool=root / 'sign_update', feed=self.STABLE, channel=channel,
+                                  notes_en=root / 'en.md', notes_zh=root / 'zh.md', output_dir=root / 'out')
+        feed_module.sign(args)
+        return sorted(p.name for p in (root / 'out').iterdir())
+
+    def test_a_beta_package_signs_into_the_beta_feed(self):
+        self.assertEqual(self.run_sign('beta'), ['appcast-beta.xml'])
+
+    def test_the_package_channel_must_be_the_published_channel(self):
+        for channel, change in (('stable', {}), ('beta', {'ModelPlanUpdateChannel': 'stable'}),
+                                ('beta', {'ModelPlanUpdateChannel': None}), ('beta', {'SUFeedURL': self.BASE + '/other.xml'})):
+            with self.subTest(channel=channel, change=change):
+                with self.assertRaises(ValueError):
+                    self.run_sign(channel, **change)
+
+
+class UpdateWorkflowShapeTests(unittest.TestCase):
+    """D531: the updater path of macos-release.yml keeps the EdDSA key in one approved job, after notarization."""
+    def setUp(self):
+        root = Path(__file__).resolve().parents[4]
+        self.assertFalse((root / '.github/workflows/macos-update.yml').exists(), 'one release workflow signs and feeds')
+        self.text = (root / '.github/workflows/macos-release.yml').read_text()
+        self.before, self.feed = self.text.split('\n  feed:\n', 1)
+
+    def test_manual_only_and_the_feed_is_fixed_in_the_repository(self):
+        self.assertIn('workflow_dispatch:', self.text)
+        for trigger in ('\n  push:', '\n  pull_request', '\n  schedule:', 'merge_group'):
+            self.assertNotIn(trigger, self.text)
+        self.assertIn('MODELPLAN_UPDATE_FEED_URL: https://updates.modelplan.ai/macos/appcast.xml\n', self.text)
+        self.assertNotIn('vars.MODELPLAN_UPDATE', self.text)
+
+    def test_only_the_approved_feed_job_reads_the_key_and_only_after_notarization(self):
+        self.assertNotIn('SPARKLE_ED25519_PRIVATE_KEY', self.before)
+        self.assertIn('environment: macos-update', self.feed)
+        self.assertIn('needs: [build, sign]', self.feed)
+        self.assertEqual(self.text.count('secrets.SPARKLE_ED25519_PRIVATE_KEY'), 1)
+        self.assertIn('SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}', self.feed)
+        self.assertIn('name: modelplan-macos-developer-id', self.feed)
+        self.assertLess(self.feed.index('update_publish.py receipt'), self.feed.index('update_feed.py sign'))
+
+    def test_r1393_feed_files_per_channel_and_approval_digests_in_the_run_summary(self):
+        self.assertIn('--output-dir "$RUNNER_TEMP/update-artifact"', self.feed)
+        self.assertNotIn('--output "$RUNNER_TEMP/update-artifact/appcast.xml"', self.feed)
+        self.assertIn('appcast*.xml > SHA256SUMS', self.feed)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', self.feed)
+        # #1393 P1-1: the package's default channel is the channel it is published on.
+        self.assertIn("MODELPLAN_UPDATE_CHANNEL: ${{ inputs.channel }}", self.before)
+        self.assertIn('--channel "$CHANNEL"', self.feed)
+        self.assertIn('"$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json', self.feed)
+
+    def test_ghglm_1393_2_no_bare_array_expansion_for_bash_3_2(self):
+        """macos-latest runs /bin/bash 3.2, where an empty array under set -u is unbound: no bare "${name[@]}"."""
+        import re
+        self.assertEqual(re.findall(r'"\$\{\w+\[@\]\}"', self.text), [])
+
+    def test_ghglm_1393_7_the_draft_tag_names_the_build(self):
+        """A second dispatch of the same version from a later commit must not collide after the key was used."""
+        self.assertIn('gh release create "macos-v$VERSION-b$BUILD"', self.feed)
+        self.assertNotIn('gh release create "macos-v$VERSION" ', self.feed)
+
+    def test_draft_only_one_release_per_feed_and_no_upload(self):
+        """CR-1796701374: the feed job writes a one-release appcast and a draft; CI uploads nothing."""
+        self.assertIn('--draft', self.feed)
+        for gone in ('previous-appcast', '--previous', '--bootstrap', 'update_publish.py upload', 'R2_UPDATES', '\n  publish:'):
+            self.assertNotIn(gone, self.text)
+        for publisher in ('wrangler', 'aws s3', 'rclone', 'git push'):
+            self.assertNotIn(publisher, self.text)
+
+if __name__ == '__main__':
+    unittest.main()

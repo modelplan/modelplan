@@ -30,26 +30,26 @@ function stripData(){
  return data;
 }
 
-for(const [locale,head] of [['en','Nothing running · recent'],['zh-CN','现在没有运行中的会话 · 最近']])
-test(`D467 tape: idle header over last-seen sessions in ink-3, running sessions first (${locale})`,async({page})=>{
+// D667 (supersedes the D467 idle header and last-seen rows): with nothing running the strip is one quiet line in ink-3, the
+// last session seen after it; it takes one line, and the big screen takes the rest. A running session brings back the rows.
+for(const [locale,quiet,last] of [['en','No sessions running','Last: '],['zh-CN','没有运行中的会话','最近：']])
+test(`D467 / D667 tape: one quiet line with the last session when nothing runs, running rows otherwise (${locale})`,async({page})=>{
  await page.setViewportSize({width:636,height:890});
  const data=stripData();data.details.sessions.forEach(s=>{s.state='idle';});
  const {send,receive}=await open(page,data);
  expect(await receive(send('appearance',{...appearance,locale}))).toBe(true);
- const tape=page.locator('.ck-tape');
- await expect(tape.locator('.t-head')).toHaveText(head);
- await expect(tape.locator('.t-observed')).toHaveCount(3);
- const first=await tape.locator('.t-head').evaluate(e=>e.nextElementSibling.dataset.state);expect(first).toBe('idle');
- const [muted,row]=await tape.evaluate(t=>[getComputedStyle(t.querySelector('.t-head')).color,getComputedStyle(t.querySelector('.t-observed')).color]);
- expect(row,'idle rows share the header ink-3').toBe(muted);
- // The header takes one of the five lines: five lines hold it and four rows; the overflow line counts the rest.
- for(let i=4;i<=8;i++)data.details.sessions.push({...data.details.sessions[0],sessionRef:'000000000000000'+i,state:'idle',lastObservedAt:ago(i)});
- expect(await receive(send('display',{data}))).toBe(true);
- await expect(tape.locator('.t-head')).toHaveCount(1);
- expect(await tape.locator('.tl').count(),'header + rows + overflow stay within the strip').toBeLessThanOrEqual(5);
- // One running session: no header, the running line leads.
+ const tape=page.locator('[data-role=session-timeline]');
+ await expect(tape.locator('.tl')).toHaveCount(1);await expect(tape.locator('.t-observed')).toHaveCount(0);
+ await expect(tape.locator('.t-quiet .t-none')).toHaveText(quiet);
+ const recent=tape.locator('.t-quiet .t-recent');await expect(recent).toHaveCount(1);await expect(recent).toContainText(last);await expect(recent).toContainText('Claude');
+ const [muted,line]=await tape.evaluate(t=>[getComputedStyle(t.querySelector('.t-none')).color,getComputedStyle(t.querySelector('.t-recent')).color]);
+ expect(line,'the last session shares the quiet ink-3').toBe(muted);
+ const [one,mfd]=await Promise.all([tape.boundingBox(),page.locator('[data-role=screen]').boundingBox()]);expect(one.height).toBeLessThanOrEqual(31);
+ // One running session: no quiet line, the running row leads.
  const run=stripData();
  expect(await receive(send('display',{data:run}))).toBe(true);
- await expect(tape.locator('.t-head')).toHaveCount(0);
+ await expect(tape.locator('.t-quiet')).toHaveCount(0);
  await expect(tape.locator('.t-observed').first()).toHaveAttribute('data-state','running');
+ const [two,mfd2]=await Promise.all([tape.boundingBox(),page.locator('[data-role=screen]').boundingBox()]);
+ expect(Math.round(two.height-one.height),'one more line').toBe(16);expect(Math.round(mfd.height-mfd2.height),'the big screen gave it up').toBe(16);
 });

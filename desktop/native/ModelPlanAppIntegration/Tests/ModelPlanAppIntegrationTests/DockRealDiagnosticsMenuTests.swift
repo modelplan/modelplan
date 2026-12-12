@@ -96,6 +96,7 @@ import XCTest
             createsNativePanels: false, bundleURL: root.appendingPathComponent("Synthetic.app"), cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, makeSettingsSurface: { _ in surface }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        app.displayList = { [] } // D635: one display, so no Move to items
         await app.prepare()
         app.allowDockPresentation()
         let delivery = try await app.composition.client.start()
@@ -111,10 +112,10 @@ import XCTest
         XCTAssertEqual(row()?.accounts.first?.windows.first?.remainingPercent, 75)
         let editor = app.settingsHost.application.editor
         let english = try items().map(\.title)
-        XCTAssertEqual(english, ["Time range", "Open Cockpit", "Show Quota Widget", "Find Quota Widget", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Time range", "Open Cockpit", "Bring Cockpit Back", "Center", "Show Quota Gauges", "Find Quota Gauges", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         let chinese = try items().map(\.title)
-        XCTAssertEqual(chinese, ["时间段", "打开驾驶舱", "显示额度挂件", "找到额度挂件", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(chinese, ["时间段", "打开驾驶舱", "找回驾驶舱", "居中", "显示额度仪表", "找到额度仪表", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
 
         // Backdate the synthetic fixture and reservation to exercise a second
         // real reader call without changing the production refresh interval.

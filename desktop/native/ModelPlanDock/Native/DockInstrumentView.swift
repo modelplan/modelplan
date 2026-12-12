@@ -485,7 +485,9 @@ enum DockGripInk {
                     throw DockArtworkError.invalidManifest
                 }
             }
-            let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.subscriptionID, $0) })
+            // D667: a used-up ring's centre says when it comes back, in this view's language.
+            let wall = Date(), chinese = locale.hasPrefix("zh")
+            let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.subscriptionID, DockRestoreText.applied($0, now: wall, chinese: chinese)) })
             // Only the prepared supplier promises that renderer identity denotes
             // the same immutable skin. Data withdrawal still retires all readings.
             let matchingMaterial = reusesPreparedMaterial && officialRenderer === renderer &&
@@ -506,6 +508,10 @@ enum DockGripInk {
             imageUsesHoverViewport = false
             appliedGeometryScale = factor
             let result = try renderer.render(skin: skin, readings: values, notices: notices, scale: renderScale, cachedBackground: backing)
+            // D667: the quota-restore moment. A ring that comes back from used up relights with the 0.6 s sweep, at the same
+            // time as the cockpit cell; `animatesPoses` is off under Reduce Motion, so the ring then simply appears lit.
+            let restored = restoredRings(values)
+            if animatesPoses, refreshSweepRing == nil, let id = restored.sorted().first { refreshSweepRing = (id, now) }
             #if DEBUG
             officialPaintsForChecks += 1
             #endif
@@ -543,7 +549,11 @@ enum DockGripInk {
     public func replaceReading(_ reading: DockInstrumentReading) throws -> Bool {
         let id = reading.subscriptionID
         guard !failed, readings[id] != nil, readoutHolds.isEmpty, refreshSweepRing == nil, refreshSweepOriginal == nil else { return false }
-        var next = readings; next[id] = reading
+        // D667: a ring coming back from used up takes the full pass, which plays the relight sweep.
+        if usedUpRings.contains(id), let left = reading.remainingPercent, left > 0 { return false }
+        let shown = DockRestoreText.applied(reading, now: Date(), chinese: locale.hasPrefix("zh"))
+        if DockRestoreText.isUsedUp(shown) { usedUpRings.insert(id) }
+        var next = readings; next[id] = shown
         if community { readings = next; refreshNodes(); needsDisplay = true; return true }
         guard let skin, let renderer = officialRenderer, let background = backgroundImage, restingInstrumentImage != nil else { return false }
         let resting = try renderer.render(skin: skin, readings: next, notices: notices, scale: scale, cachedBackground: background)
@@ -638,6 +648,17 @@ enum DockGripInk {
     /// per member, so refreshing another ring never releases one still waiting.
     private struct ReadoutHold { let started: TimeInterval; let outgoing: DockInstrumentReading; var resolvedAt: TimeInterval? }
     private var readoutHolds: [String: ReadoutHold] = [:]
+    /// D667: rings last seen used up. The first reading above 0 after one relights that ring; a "--" in between (the reset
+    /// passed, the next read not in yet) keeps the memory.
+    private var usedUpRings = Set<String>()
+    private func restoredRings(_ values: [String: DockInstrumentReading]) -> Set<String> {
+        var restored = Set<String>()
+        for (id, reading) in values {
+            if DockRestoreText.isUsedUp(reading) { usedUpRings.insert(id) }
+            else if let left = reading.remainingPercent, left > 0, usedUpRings.remove(id) != nil { restored.insert(id) }
+        }
+        return restored
+    }
     /// The ring of the latest click sweeps for 0.6 s; earlier holds keep their own clocks.
     private var refreshSweepRing: (id: String, started: TimeInterval)?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -952,7 +973,7 @@ enum DockGripInk {
             node.setAccessibilityRole(.group)
             node.setAccessibilityParent(self)
             node.setAccessibilityIdentifier("dock." + key)
-            node.setAccessibilityLabel(locale.hasPrefix("zh") ? "移动额度挂件" : "Move Quota Widget")
+            node.setAccessibilityLabel(locale.hasPrefix("zh") ? "移动额度仪表" : "Move Quota Gauges")
             node.setAccessibilityFrameInParentSpace(accessibilityParentRect(rect))
             node.focus = { [weak self, weak node] focused in
                 guard let self, let node, self.nodes[key] === node else { return }

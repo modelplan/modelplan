@@ -15,7 +15,7 @@ globalThis.document??={documentElement:{}};
 setLanguage('zh-CN');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
 linkCompiledStudy();
-const {historyView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+const {historyView}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 const {cardUsageIn}=await import('../../../cockpit/.tmp/compiled/src/model-card.js');
 const {costView,windowTokens}=await import('../../../cockpit/.tmp/compiled/src/prototype-cost.js');
 

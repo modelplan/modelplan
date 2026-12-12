@@ -76,7 +76,7 @@ func Validate(in Input, out Projection) error {
 				return fail("declared id provenance")
 			}
 			declaredPlan = plan
-			if row.Name != (Name{EN: plan, ZH: plan, UserAuthored: true}) || row.VendorKey != nil || row.Consent != ConsentNotRequired {
+			if row.Name != *declaredPlanValue(plan, in.DeclaredPlanNames[plan]).Name || row.VendorKey != nil || row.Consent != ConsentNotRequired {
 				return fail("declared name/consent")
 			}
 		default:
@@ -229,6 +229,9 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 		seenActivity[v.SessionRef] = true
 	}
+	if safeSourceDetail(a.SourceDetail) != a.SourceDetail {
+		return fail("account source detail")
+	}
 	if a.Route == "" || safeRoute(a.Route) != a.Route {
 		return fail("account route")
 	}
@@ -241,11 +244,11 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 	}
 	if declared != "" {
-		if !reflect.DeepEqual(a.Plan, planValue("", "", declared)) {
+		if !reflect.DeepEqual(a.Plan, declaredPlanValue(declared, in.DeclaredPlanNames[declared])) {
 			return fail("declared plan")
 		}
 	} else if a.Plan.ID == "unknown" {
-		if a.Plan.Name != nil {
+		if a.Plan.Name != nil && *a.Plan.Name != unknownPlanName {
 			return fail("unknown plan name")
 		}
 	} else {

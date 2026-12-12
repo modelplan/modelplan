@@ -10,7 +10,8 @@
   --lamp-amber:radial-gradient(circle at 50% 40%,#f7dca6,#eac17b 45%,#b98a3f);--lamp-red:radial-gradient(circle at 50% 40%,color-mix(in srgb,var(--st-low) 45%,#fff),var(--st-low) 45%,color-mix(in srgb,var(--st-low) 68%,#000));
 
 
-  --lcd-glass:radial-gradient(130% 120% at 25% 0%,#05080f,#03060a 72%);
+  /* D667: one flat black glass for every screen (no vignette). */
+  --lcd-glass:#03060a;
   --lcd-ink-2:#c6ced7;--lcd-ghost:#ffffff0c;--lcd-rule:#ffffff12;--lcd-glare:#ffffff0a;
   --port-bg:radial-gradient(ellipse at 50% 30%,#14202c,#070a0f 75%);
   --well-in:inset 0 2px 4px #000c,inset 0 0 0 1px #000;
@@ -32,6 +33,8 @@
   --shell-shadow:0 30px 70px #000c,inset 0 0 0 1px #ffffff12,inset 0 1px 0 #ffffff1a;
   --hair:#9c968d33;
   --key-1:#2c2e31;--key-2:#202124;--key-p1:#222326;--key-p2:#1a1b1d;
+  /* D667: the flat CSS keys (page tabs, subscription keys, the big screen's display bar) in the strip keys' family. */
+  --key-edge:inset 0 1px 0 #ffffff12,0 0 0 1px #0b0c0e;--key-edge-on:inset 0 1px 2px #00000099,0 0 0 1px #0b0c0e;
   --close-1:#5a1a22;--close-2:#43101a;--close-h1:#6a2029;--close-h2:#4f1620;--close-p1:#3a0e16;--close-p2:#2c0a11;--close-off1:#4a1a22;--close-off2:#39131a;--close-ink:#efe9de;--close-edge:#1a0508;
   --caution-1:#252629;--caution-2:#1c1d20;--deadfront-ink:#1d1e21;
   --raised:inset 0 1px 0 #ffffff1c,inset 0 -1px 0 #0006,0 1px 2px #000a,0 0 0 1px #0b0c0e;
@@ -63,6 +66,7 @@
   --shell-shadow:0 30px 70px #0007,inset 0 0 0 1px #0000003d,inset 0 1px 0 #ffffff99;
   --hair:#0000002b;
   --key-1:#d2d6da;--key-2:#bfc4c9;--key-p1:#b2b7bc;--key-p2:#a7adb3;
+  --key-edge:inset 0 1px 0 #ffffffb3,0 0 0 1px #868c93;--key-edge-on:inset 0 1px 2px #00000040,0 0 0 1px #868c93;
   --close-1:#7a2630;--close-2:#5c1a23;--close-h1:#8a2d38;--close-h2:#6a202a;--close-p1:#521620;--close-p2:#43101a;--close-off1:#6c2a33;--close-off2:#55202a;--close-ink:#f6f1e7;--close-edge:#3a0e14;
   --caution-1:#c6cace;--caution-2:#b4b9be;--deadfront-ink:#9aa0a7;
   --raised:inset 0 1px 0 #ffffffb3,inset 0 -1px 0 #00000026,0 1px 2px #0000004d,0 0 0 1px #868c93;

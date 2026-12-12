@@ -52,7 +52,10 @@ public struct CockpitAppearance: Equatable, Sendable {
   public enum Profile: String, Sendable { case full }
   /// D604 (owner 2026-12-07): the night colourway from Settings > Appearance. Graphite is the page's default, so the wire
   /// carries `skin` only for grey and an absent field means graphite (like `memberOrder`).
-  public enum Skin: String, Sendable { case graphite, grey }
+  public enum Skin: String, Sendable {
+    case graphite, grey, teSystem, teSilver, teBlack
+    public var usesTE: Bool { self == .teSystem || self == .teSilver || self == .teBlack }
+  }
   public let theme: Theme, locale: Locale, profile: Profile
   public let reduceMotion: Bool, reduceTransparency: Bool, shutterClosed: Bool, detached: Bool
   public let redBelow: Int
@@ -71,8 +74,14 @@ public struct CockpitAppearance: Equatable, Sendable {
   /// Subscription visibility from Settings; session data remains available to the tape.
   public let hiddenMembers: [String]
   public let skin: Skin
-  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite) {
+  public let teContrast: Bool, teKeySounds: Bool, teSelfTest: Bool, teMotionOff: Bool, teTour: Bool
+  fileprivate var teFields: [String: Bool] {
+    guard skin.usesTE else { return [:] }
+    return ["teContrast": teContrast, "teKeySounds": teKeySounds, "teSelfTest": teSelfTest, "teMotionOff": teMotionOff, "teTour": teTour]
+  }
+  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite, teContrast: Bool = false, teKeySounds: Bool = false, teSelfTest: Bool = false, teMotionOff: Bool = false, teTour: Bool = false) {
     self.skin = skin
+    self.teContrast = teContrast; self.teKeySounds = teKeySounds; self.teSelfTest = teSelfTest; self.teMotionOff = teMotionOff; self.teTour = teTour
     self.showProjectNames = showProjectNames; self.showUsedPercent = showUsedPercent; self.showAllModels = showAllModels; self.size = size
     var seen = Set<String>()
     self.memberOrder = Array(memberOrder.filter { $0 != "all" && CockpitMemberScopes.isValidKey($0) && seen.insert($0).inserted }.prefix(256))
@@ -106,6 +115,8 @@ public struct CockpitShellState: Equatable, Sendable {
   public let profile: Profile
   public let tier: Tier
   public let scope: String
+  /// Explicit app selection, including a repeated selection of the same member on a TE page.
+  public let scopeRevision: Int?
   /// CKP-SHELL-50: the app's range, sent with the shell so the page has it before its first render.
   public let range: CockpitRange
   /// A native member read is in flight; the Overview refresh waits for it.
@@ -115,14 +126,16 @@ public struct CockpitShellState: Equatable, Sendable {
   /// D532 option B: an app update is waiting; the page lights a small blue lamp on the gear. Sent only when true.
   public let updateAvailable: Bool
   public let attached: Bool, forcedClosed: Bool
-  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false) {
+  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil) {
     self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy; self.updateAvailable = updateAvailable
+    self.scopeRevision = scopeRevision
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
   }
   var fields: [String: Any] {
     var out: [String: Any] = ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
     if updateAvailable { out["updateAvailable"] = true }
+    if let scopeRevision { out["scopeRevision"] = scopeRevision }
     return out
   }
 }
@@ -136,6 +149,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
+  case deckConsent(tool: String, sources: Set<String>), deckDetent, teTourDone, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
@@ -179,7 +193,7 @@ public struct CockpitNewsLookEvent: Equatable, Sendable {
 }
 /// A typed public page, never a URL from the page: native builds the address from these fields.
 public struct CockpitWebsiteLink: Equatable, Sendable {
-  public enum Page: String, Sendable { case plans, effort, methodology }
+  public enum Page: String, Sendable { case effort, methodology }
   public let page: Page, value: String
   public init?(page: String?, value: String?) {
     guard let page = page.flatMap(Page.init(rawValue:)), let value, (1...64).contains(value.utf8.count),
@@ -190,7 +204,6 @@ public struct CockpitWebsiteLink: Equatable, Sendable {
   public var url: URL {
     var parts = URLComponents(); parts.scheme = "https"; parts.host = "modelplan.ai"; parts.path = "/" + page.rawValue
     switch page {
-    case .plans: parts.queryItems = [.init(name: "seller", value: value)]
     case .effort: parts.queryItems = [.init(name: "model", value: value)]
     case .methodology: parts.fragment = value
     }
@@ -323,9 +336,9 @@ enum FlatReply {
         try nested(1)
         nestedItemLimit = nestedItems
         guard i - start <= nestedBytes else { throw CockpitBridgeError.limit }
-      } else if key == "capabilities" || key == "ids", i < a.count, a[i] == 91 {
-        // Flat arrays of strings only: the ready capabilities and the cautionAck identities (G3-56).
-        let limit = key == "ids" ? CockpitCautionIdentities.maxCount : 3
+      } else if ["capabilities", "ids", "sources"].contains(key), i < a.count, a[i] == 91 {
+        // Ready capabilities, action identities and the disclosed Deck sources are flat string arrays.
+        let limit = key == "ids" ? CockpitCautionIdentities.maxCount : key == "sources" ? 2 : 3
         i += 1; white()
         var count = 0
         while i < a.count, a[i] != 93 {
@@ -489,13 +502,14 @@ public final class CockpitBridgeState {
     guard !loaded else { throw CockpitBridgeError.unavailable }
     guard CockpitMemberScopes.isValidKey(shell.scope) else { throw CockpitBridgeError.invalidMessage }
     loaded = true
-    var extra: [String: Any] = [
-      "appearance": [
+    var presentation: [String: Any] = [
         "theme": appearance.theme.rawValue, "locale": appearance.locale.rawValue,
         "reduceMotion": appearance.reduceMotion, "reduceTransparency": appearance.reduceTransparency,
         "showProjectNames": appearance.showProjectNames,
-      ],
-      "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
+    ]
+    for (key, value) in appearance.teFields { presentation[key] = value }
+    var extra: [String: Any] = [
+      "appearance": presentation, "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
     // G3-56: sent only when there is something to restore, so a page that has none sees the unchanged contract.
     if CockpitCautionIdentities.valid(ackedCautions), !ackedCautions.isEmpty { extra["ackedCautions"] = ackedCautions }
@@ -515,6 +529,7 @@ public final class CockpitBridgeState {
       "reduceMotion": appearance.reduceMotion, "reduceTransparency": appearance.reduceTransparency,
       "showProjectNames": appearance.showProjectNames, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
+    for (key, value) in appearance.teFields { extra[key] = value }
     // D244: absent means the default order, so a reset in Settings reaches an open page too.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }
@@ -675,15 +690,25 @@ public final class CockpitBridgeState {
   public func detected(_ tools: [CockpitDetectedTool], idle: Bool = false) throws -> String {
     guard ready, !blocked else { throw CockpitBridgeError.unavailable }
     guard tools.count <= 32, Set(tools.map(\.id)).count == tools.count, tools.allSatisfy(\.isValid) else { throw CockpitBridgeError.invalidMessage }
-    var extra: [String: Any] = ["tools": tools.map { ["id": $0.id, "name": $0.name, "detected": $0.detected] as [String: Any] }]
+    var extra: [String: Any] = ["tools": tools.map { tool in
+      var item: [String: Any] = ["id": tool.id, "name": tool.name, "detected": tool.detected]
+      if !tool.quotaSources.isEmpty { item["quotaSources"] = tool.quotaSources }
+      return item
+    }]
     // macrevb-1463-1: no reading path is allowed, so the engine will not answer; the page shows the guide, not "Reading".
     if idle { extra["idle"] = true }
     let raw = try envelope("detected", extra: extra)
     detectedToolIDs = Set(tools.filter(\.detected).map(\.id))
+    deckQuotaSources = Dictionary(uniqueKeysWithValues: tools.filter { $0.detected && !$0.quotaSources.isEmpty }
+      .map { ($0.id, Set($0.quotaSources)) })
     return raw
   }
   /// b8-owner-55: the tool ids the host last sent as detected.
   public private(set) var detectedToolIDs: Set<String> = []
+  private var deckQuotaSources: [String: Set<String>] = [:]
+  func stillDisclosesDeckQuota(forTool tool: String, sources: Set<String>) -> Bool {
+    ready && !blocked && !disposed && !sources.isEmpty && deckQuotaSources[tool] == sources
+  }
   /// Plugin columns: one reading for a running plugin. Only after `plugins`, and only to a visible, unoccluded page.
   public func pluginData(id: String, data: [String: Any]) throws -> String {
     guard ready, !blocked, pluginsSent, visibility.visible, !visibility.occluded else { throw CockpitBridgeError.unavailable }
@@ -722,6 +747,7 @@ public final class CockpitBridgeState {
     blocked = true
     historyTools.removeAll()
     scopeMembers.removeAll()
+    deckQuotaSources.removeAll()
     latestDisplayRequest = nil; cancelDeadlineReports()
     pending.removeAll()
     return try envelope("clear", receipt: "cleared")
@@ -749,7 +775,7 @@ public final class CockpitBridgeState {
     else { return nil }
     return n
   }
-  public func accept(_ raw: String, source: CockpitMessageSource) throws -> CockpitReceipt {
+  public func accept(_ raw: String, source: CockpitMessageSource, admitsDeckConsent: Bool = false) throws -> CockpitReceipt {
     guard !disposed, source.mainFrame, source.origin == "modelplan-cockpit://bundle" else {
       throw CockpitBridgeError.invalidMessage
     }
@@ -822,7 +848,7 @@ public final class CockpitBridgeState {
       let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // Plugin actions exist only for a host that sent `plugins`. A page stops its plugins when it hides, so
       // `pluginsRunning` is accepted without focus; every other action needs the active page.
       guard Set(m.keys) == base.union(extra), ready, !blocked,
@@ -836,6 +862,15 @@ public final class CockpitBridgeState {
       case "openSettingsSubscriptions": intent = .openSettingsSubscriptions
       // D532 option B: the gear with the update lamp opens Settings on About; it carries nothing.
       case "openSettingsUpdate": intent = .openSettingsUpdate
+      case "openReaderPermissions": intent = .openReaderPermissions
+      case "deckDetent": intent = .deckDetent
+      case "teTourDone": intent = .teTourDone
+      case "deckConsent":
+        guard admitsDeckConsent, let key = m["key"] as? String, key != "all",
+          let sources = m["sources"] as? [String], !sources.isEmpty, sources.count <= 2,
+          Set(sources).count == sources.count, stillDisclosesDeckQuota(forTool: key, sources: Set(sources))
+        else { throw CockpitBridgeError.invalidMessage }
+        intent = .deckConsent(tool: key, sources: Set(sources))
       case "scopeSelect":
         guard let key=m["key"] as? String, scopeMembers.contains(key),
           earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }
@@ -960,7 +995,10 @@ public struct CockpitDetectedTool: Equatable, Sendable {
   public let id: String
   public let name: String
   public let detected: Bool
-  public init(id: String, name: String, detected: Bool) { self.id = id; self.name = name; self.detected = detected }
+  public let quotaSources: [String]
+  public init(id: String, name: String, detected: Bool, quotaSources: [String] = []) {
+    self.id = id; self.name = name; self.detected = detected; self.quotaSources = quotaSources
+  }
   /// The page's own check (src/first-run-detection.ts); the host drops a tool that would fail it.
   public var isValidForPage: Bool { isValid }
   var isValid: Bool {
@@ -969,6 +1007,7 @@ public struct CockpitDetectedTool: Equatable, Sendable {
       (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || (index > 0 && (c == "_" || c == "-"))
     }
     let trimmed = name.trimmingCharacters(in: .whitespaces)
-    return idOK && !trimmed.isEmpty && name.count <= 48 && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
+    return quotaSources.count <= 2 && Set(quotaSources).count == quotaSources.count &&
+      quotaSources.allSatisfy { $0 == "runtime" || $0 == "status" } && idOK && !trimmed.isEmpty && name.count <= 48 && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
   }
 }

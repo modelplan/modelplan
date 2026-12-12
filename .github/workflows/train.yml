@@ -10,6 +10,8 @@
 # Coalescing: one train at a time (concurrency main-train for main's protected ref only, never cancelled). GitHub keeps one pending run and replaces it
 # with the newest push, so a train always starts on the newest main commit and the commits it replaced acquire no
 # evidence (deliberately unlike the run_id groups workflow-policy.mjs requires elsewhere; see trainProblems there).
+# Every called workflow's own group is keyed by run_id outside pull requests, so a newer train never cancels a running
+# train's legs. A hosted leg GitHub could not start ("not acquired") is requeued by train-ok.yml's requeue job (D648).
 #
 # This workflow decides nothing. train-ok.yml reads the jobs of each finished run (scripts/train/train.mjs, policy.json:
 # exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
@@ -41,7 +43,7 @@ jobs:
   native:
     name: train-native
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: native
       os: macos-latest
@@ -50,7 +52,7 @@ jobs:
   native-headless:
     name: train-native-headless
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: native-headless
       os: macos-latest
@@ -58,7 +60,7 @@ jobs:
   perf:
     name: train-perf
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: perf
       os: macos-latest
@@ -66,7 +68,7 @@ jobs:
   transport:
     name: train-transport
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: transport
       os: macos-15
@@ -74,7 +76,7 @@ jobs:
   sequences:
     name: train-sequences
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: sequences
       os: macos-15

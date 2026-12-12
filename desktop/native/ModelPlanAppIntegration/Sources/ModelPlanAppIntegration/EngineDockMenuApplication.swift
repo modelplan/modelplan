@@ -22,7 +22,7 @@ struct StatusNoticePresentation {
 }
 
 /// The rows-backed normal Dock/menu lifecycle. Legacy probe entry remains separate.
-@MainActor public final class EngineDockMenuApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@MainActor public final class EngineDockMenuApplication: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     public let composition: EngineDockMenuComposition
     private let scopeBinding: EngineScopeConsentBinding
     public var scopeConsentEntry: ScopeConsentEntry { scopeBinding.entry }
@@ -31,11 +31,35 @@ struct StatusNoticePresentation {
     public let foundationStore: SettingsStore
     private let contextSource: EngineSettingsContext
     private let appBundleURL: URL
+    private let edition: ProductionEdition
     private var lastAboutConnectionReady = false
     private var forecastCheckedSession: String?
     private var status: NSStatusItem?
     private var statusClickMonitor: Any?
     private var statusPressPending = false
+    private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
+        in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
+    private var usesTEMenuBar: Bool {
+        guard edition == .official, let skin = composition.latestSettings?.effective.skin.rawValue else { return false }
+        return skin == "teSystem" || skin == "teSilver" || skin == "teBlack"
+    }
+    /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
+    /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
+    private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
+    /// The Glance surface (TE phase 3, part 2). Until one is attached the mark's left click is consumed and Open Glance
+    /// is disabled.
+    var teGlance: TEGlanceSurface? {
+        didSet {
+            teEntry.glanceAvailable = teGlance != nil
+            teGlance?.onClosed = { [weak self] in self?.teEntry.glanceDidClose(); self?.refreshStatusTooltip() }
+            if !syncingTEGlance { renderMenu() }
+        }
+    }
+    private var syncingTEGlance = false
+    /// The mark as the last click on it saw it (Glance opens under that copy).
+    private var teMarkRect: CGRect?
+    /// D695: the Deck selection a widget tile or the widget's top key asks for, attached with the TE Deck's scope channel.
+    var selectTEDeckScope: ((TEDeckScope) -> Void)?
     private(set) var liveStatusMenu: NSMenu?
     /// CKP-SHELL-50 / MENU-52 (WP-09): the app's one range, kept across restarts. The status menu's selector, the
     /// cockpit's title bar and its big-screen keys show it and ask to change it; the cockpit factory hands it to the page.
@@ -52,6 +76,101 @@ struct StatusNoticePresentation {
     /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
     private let applicationMinimizeItem = NSMenuItem(title: "Close cockpit", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
+    /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
+    private static let moveItemTag = 0x635
+    /// D635: the displays the Move to items list (name, frame); a seam for tests.
+    var displayList: @MainActor () -> [(name: String, frame: CGRect)] = { NSScreen.screens.map { ($0.localizedName, $0.frame) } }
+    private lazy var windowMinimizeItem = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "")
+    private lazy var windowZoomItem = NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    private lazy var windowFillItem: NSMenuItem = { let item = NSMenuItem(title: "Fill", action: #selector(windowFill(_:)), keyEquivalent: ""); item.target = self; return item }()
+    private lazy var windowCenterItem: NSMenuItem = { let item = NSMenuItem(title: "Center", action: #selector(windowCenter(_:)), keyEquivalent: ""); item.target = self; return item }()
+    private lazy var windowBringAllItem: NSMenuItem = { let item = NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""); item.target = NSApplication.shared; return item }()
+    private(set) lazy var applicationWindowMenu: NSMenu = {
+        let menu = NSMenu(title: "Window")
+        menu.delegate = self
+        for item in [windowMinimizeItem, windowZoomItem, windowFillItem, .separator(), windowCenterItem, .separator(), windowBringAllItem] { menu.addItem(item) }
+        refreshWindowMenu(menu)
+        return menu
+    }()
+    /// Titles in the app's language, and one Move to item per display when there are several (placed before Bring All to Front).
+    func refreshWindowMenu(_ menu: NSMenu) {
+        let english = (composition.latestSettings?.effective.language ?? .fallback) == .english
+        menu.title = CockpitPlacementText.windowMenu(english)
+        windowMinimizeItem.title = CockpitPlacementText.minimize(english)
+        windowZoomItem.title = CockpitPlacementText.zoom(english)
+        windowFillItem.title = CockpitPlacementText.fill(english)
+        windowCenterItem.title = CockpitPlacementText.center(english)
+        windowBringAllItem.title = CockpitPlacementText.bringAllToFront(english)
+        for item in menu.items where item.tag == Self.moveItemTag { menu.removeItem(item) }
+        let displays = displayList()
+        guard displays.count > 1 else { return }
+        var at = menu.index(of: windowCenterItem) + 1
+        for display in displays {
+            let item = NSMenuItem(title: CockpitPlacementText.moveTo(english, display.name), action: #selector(windowMoveToDisplay(_:)), keyEquivalent: "")
+            item.target = self; item.tag = Self.moveItemTag; item.representedObject = NSValue(rect: display.frame)
+            menu.insertItem(item, at: at); at += 1
+        }
+    }
+    public func menuNeedsUpdate(_ menu: NSMenu) { if menu === applicationWindowMenu { refreshWindowMenu(menu) } }
+    /// The window a Window menu command acts on, and whether that is the cockpit (an open cockpit with no other key window).
+    var windowCommandTargetProvider: @MainActor () -> NSWindow? = { NSApp.keyWindow ?? NSApp.mainWindow }
+    private var windowCommandTarget: NSWindow? { windowCommandTargetProvider() }
+    private var windowCommandActsOnCockpit: Bool {
+        guard let console, console.isShowing else { return false }
+        return windowCommandTarget == nil || console.ownsWindow(windowCommandTarget)
+    }
+    @objc func windowCenter(_ sender: Any?) {
+        if windowCommandActsOnCockpit { console?.centerCockpit(onDisplay: nil) } else { windowCommandTarget?.center() }
+    }
+    @objc func windowFill(_ sender: Any?) {
+        guard !windowCommandActsOnCockpit, let window = windowCommandTarget, window.styleMask.contains(.resizable),
+              let area = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        window.setFrame(area, display: true, animate: true)
+    }
+    @objc func windowMoveToDisplay(_ sender: NSMenuItem) {
+        guard let frame = (sender.representedObject as? NSValue)?.rectValue else { return }
+        moveWindowCommandTarget(toDisplay: frame)
+    }
+    /// Move to <display>: the cockpit (attached or detached) is centred there; any other window keeps its size and is centred there too.
+    func moveWindowCommandTarget(toDisplay frame: CGRect) {
+        if windowCommandActsOnCockpit { console?.centerCockpit(onDisplay: frame); return }
+        guard let window = windowCommandTarget, let screen = NSScreen.screens.first(where: { $0.frame == frame }) else { return }
+        let area = screen.visibleFrame
+        window.setFrameOrigin(CGPoint(x: (area.midX - window.frame.width / 2).rounded(), y: (area.midY - window.frame.height / 2).rounded()))
+    }
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(windowCenter(_:)), #selector(windowMoveToDisplay(_:)): return windowCommandActsOnCockpit || windowCommandTarget != nil
+        case #selector(windowFill(_:)): return !windowCommandActsOnCockpit && windowCommandTarget?.styleMask.contains(.resizable) == true
+        default: return true
+        }
+    }
+    /// D635: the menu bar icon menu's cockpit placement items, attached or detached. Center and Move to need an open cockpit
+    /// (like the Attach item); Bring Cockpit Back opens a closed one.
+    func cockpitPlacementMenuItems(english: Bool, available: Bool) -> [DockMenuPresentationItem] {
+        let live = available && cockpitEntryEnabled
+        let showing = live && console?.isShowing == true
+        var items: [DockMenuPresentationItem] = [
+            .init(title: CockpitPlacementText.bringBack(english), accessibilityID: "status.bringCockpitBack",
+                  action: live ? { [weak self] in self?.bringCockpitBack() } : nil),
+            .init(title: CockpitPlacementText.center(english), accessibilityID: "status.centerCockpit",
+                  action: showing ? { [weak self] in self?.console?.centerCockpit(onDisplay: nil) } : nil),
+        ]
+        let displays = displayList()
+        if displays.count > 1 {
+            for (index, display) in displays.enumerated() {
+                items.append(.init(title: CockpitPlacementText.moveTo(english, display.name), accessibilityID: "status.moveCockpit.\(index)",
+                                   action: showing ? { [weak self] in self?.console?.centerCockpit(onDisplay: display.frame) } : nil))
+            }
+        }
+        return items
+    }
+    /// 找回驾驶舱: an open cockpit comes to the front (a mostly off-screen detached one is pulled back); a closed one opens.
+    func bringCockpitBack() {
+        guard !terminating, !lifecyclePaused else { return }
+        if let console, console.isShowing { console.bringCockpitBack() } else { showConsole() }
+    }
     private(set) lazy var applicationMenu: NSMenu = {
         let root = NSMenu()
         let application = NSMenuItem(title: "ModelPlan", action: nil, keyEquivalent: "")
@@ -64,6 +183,9 @@ struct StatusNoticePresentation {
         submenu.addItem(applicationQuitItem)
         application.submenu = submenu
         root.addItem(application)
+        let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+        window.submenu = applicationWindowMenu
+        root.addItem(window)
         return root
     }()
     private var statusMenuComponent: DockStatusMenu?
@@ -100,13 +222,14 @@ struct StatusNoticePresentation {
     private var showSettingsObserver: UUID?
     private var showRequestInFlight = false
     private var helpRevealTask: Task<Void, Never>?
-    /// D56 Find Quota Widget: one spotlight for the status menu, the shortcut and the end of first run.
+    /// D56 Find Quota Gauges: one spotlight for the status menu, the shortcut and the end of first run.
     let spotlight = QuotaWidgetSpotlight()
     private var showFeedback: ShowQuotaWidgetOutcome?, hideFeedback: ShowQuotaWidgetOutcome?
     private var autoCollapseFailed = false
     /// True only for a sealed owner-test package; a release package never offers or applies these.
     private var memberRefreshInFlight = Set<String>()
     private var unavailableMemberRefreshes = Set<String>()
+    private var providerReadHistory = ProviderReadHistory()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
             composition.dock.ringRefreshAvailable = memberRefreshAdapter != nil
@@ -149,12 +272,12 @@ struct StatusNoticePresentation {
     private var console: (any EngineRowsConsoleSurface)?
     private var firstRunFlow: CommunityConnectionFlow?
     /// First run v1 (owner OK 2026-11-12, D216). Setup is "active" from launch until Done saves it: the guide window is
-    /// up, the menu bar icon says "setting up", and the Quota Widget and the cockpit prewarm wait.
+    /// up, the menu bar icon says "setting up", and the Quota Gauges and the cockpit prewarm wait.
     /// It starts at the real launch (`beginSetupAtLaunch`), so compositions that never launch the guide are unchanged.
     var setupActive: Bool { setupLaunched && settings.editor.snapshot?.preferences.onboarding.completed == false }
     private(set) var setupLaunched = false
     /// The launch's setup: if the saved mark says setup is not finished, the guide window, the "setting up" menu bar
-    /// state and the held Quota Widget and prewarm all start here, before the reader is asked for anything.
+    /// state and the held Quota Gauges and prewarm all start here, before the reader is asked for anything.
     func beginSetupAtLaunch() async {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
         setupLaunched = true; renderMenu()
@@ -176,7 +299,7 @@ struct StatusNoticePresentation {
     var cockpitDetection: CockpitDetectionBridge?
     private var prewarmReleased = false
     private var setupScanObserver: UUID?
-    /// Done with nothing read yet: the widget appears when the first tool is read, then Find Quota Widget runs once.
+    /// Done with nothing read yet: the widget appears when the first tool is read, then Find Quota Gauges runs once.
     private(set) var pendingFirstWidget: Bool?
     /// Injection point for the OS login service; the normal entry supplies the live adapter.
     public var loginServiceAdapter: CommunityLoginServiceAdapter?
@@ -192,6 +315,9 @@ struct StatusNoticePresentation {
     /// Settings → Diagnostics → Export diagnostics…. The normal entry (a real .app) shows what is included, a save
     /// panel, and writes the zip; nil hides the row (v1 shows no dead control). Tests inject a recorder.
     public var exportDiagnostics: (@MainActor (SettingsLanguage, SettingsAbout) -> Void)?
+    /// D531: the app updater. nil (the default build, D5) hides every update row; the normal entry supplies Sparkle
+    /// only when the build compiled it in and the bundle carries a valid feed and key. Tests inject a recorder.
+    public var updateService: (any AppUpdateServing)?
     private let engineConfiguration: EngineClientConfiguration
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
@@ -240,6 +366,7 @@ struct StatusNoticePresentation {
         self.foundationStore = settingsStore
         self.cockpitRange = CockpitRangeState(memory: FileCockpitRangeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-range.json")))
         self.appBundleURL = bundleURL
+        self.edition = edition
         self.cockpitEntryEnabled = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
         self.makeSettingsSurface = makeSettingsSurface; self.makeConsole = makeConsole; self.activateSettings = activateSettings
         let contextSource = EngineSettingsContext(bundle: bundleURL, executable: configuration.executableURL)
@@ -268,6 +395,7 @@ struct StatusNoticePresentation {
         }
         composition.settingsDidChange = { [weak self] value in
             guard let self, !self.terminating else { return }
+            self.applyUpdatePreferences(value.snapshot.preferences)
             if self.liveStatusMenu != nil { self.renderMenu() }
             self.console?.applySettings(value)
             self.dockHelp?.refresh()
@@ -291,7 +419,11 @@ struct StatusNoticePresentation {
         #endif
         composition.menuDidChange = { [weak self] in
             guard let self else { return }
-            if self.composition.provider.dockContent.status == .cleared { self.unavailableMemberRefreshes.removeAll() }
+            if self.composition.provider.dockContent.status == .cleared {
+                self.unavailableMemberRefreshes.removeAll(); self.providerReadHistory.reset()
+            }
+            let delivered = self.composition.provider.dockContent
+            self.providerReadHistory.observe(delivered.menuRows + delivered.dockRows)
             self.updateMemberRefreshCapability()
             self.updateForecastProducerCapability()
             self.updateReaderKeyCapability()
@@ -374,7 +506,7 @@ struct StatusNoticePresentation {
         let readers: [SettingsReaderDiagnostic] = composition.accountMembers.members.compactMap { member in
             guard let row = admitted[member.id] else { return nil }
             return .init(name: .init(member.name(english: true), member.name(english: false)),
-                         source: row.sourceName.isEmpty ? nil : .init(EngineDockContentProvider.sourceName(member.account.route, english: true), EngineDockContentProvider.sourceName(member.account.route, english: false)),
+                         source: row.sourceName.isEmpty ? nil : .init(EngineDockContentProvider.sourceName(member.account, tool: member.rowID, english: true), EngineDockContentProvider.sourceName(member.account, tool: member.rowID, english: false)),
                          lastRead: row.originalObservedAt, nextRefresh: nil)
         }
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
@@ -459,8 +591,8 @@ struct StatusNoticePresentation {
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
     public func presentSettingsRow(_ key: String) async {
-        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
-        scopeConsentEntry.view.revealConnectTarget(key)
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
+                                   teSubscriptionsAllowed: key != "supported" && key != "detected", subscriptionFocus: key)
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
@@ -474,10 +606,12 @@ struct StatusNoticePresentation {
         guard let status, status.isVisible, status.button != nil else { return nil }
         return cockpitPlacement?.anchor
     }
-    /// The status item's display even when the item is squeezed out: the clicked copy's display while that click is
-    /// current, else the display `placement` picks, else the button window's.
+    /// D627 (owner 12-08): the display the attached cockpit uses: the clicked copy's display while that click is
+    /// current, else the display of the trigger (`cockpitActedDisplayPoint`: the widget's for every open that is not a
+    /// click on the icon). Never the status item window's own display, which follows the last active menu bar.
     var cockpitStatusScreen: CGRect? {
-        cockpitPlacement?.display?.frame ?? status?.button?.window?.screen?.frame
+        if let display = cockpitPlacement?.display { return display.frame }
+        return cockpitActedDisplayPoint().flatMap { StatusItemAnchor.display(at: $0, in: statusDisplays()) }?.frame
     }
     private var cockpitPlacement: StatusItemAnchor.Placement? {
         guard let button = status?.button else { return nil }
@@ -493,8 +627,6 @@ struct StatusNoticePresentation {
     }
     /// D518: where the icon was last seen fully shown, per display (`StatusItemAnchor.Sightings`).
     private(set) var statusSightings = StatusItemAnchor.Sightings()
-    /// D518: the display (`Sightings.key`) the cockpit was last attached to.
-    private(set) var lastAttachedDisplay: String?
     private var lastStatusDiagnostic = ""
     /// D518: every reported copy updates the sightings; a change is logged for the diagnostics export (build 8 proves
     /// whether the one status window moves between menu bars: frame, screen number, drawn, occlusion, the table).
@@ -513,23 +645,14 @@ struct StatusNoticePresentation {
         lastStatusDiagnostic = line
         DiagnosticsLog.shared.info("cockpit", line)
     }
-    /// D518: the target of an open from its raw acted-on point. A current click on the icon keeps its display; any
-    /// other open picks the display that shows the icon (`StatusItemAnchor.choose`).
+    /// D627 (owner 12-08, supersedes D518's "a display that shows the icon"): the target of an open is its own acted-on
+    /// display, never another display that shows the icon, the display last attached to or the active menu bar's. A
+    /// click on the icon is remembered as a sighting on its display (the icon there, `placement`).
     private func chooseTarget(_ raw: StatusItemAnchor.Acted) -> StatusItemAnchor.Acted {
-        let displays = statusDisplays(), menuHeight = NSStatusBar.system.thickness
         if let click = statusClickAnchor {
-            statusSightings.observe(click: click, displays: displays, menuHeight: menuHeight)
-            return raw
+            statusSightings.observe(click: click, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness)
         }
-        let (current, _, hosted) = statusCopiesNow()
-        let point = StatusItemAnchor.actedPoint(raw, displays: displays, pointer: statusPointerLocation())
-        let acted = StatusItemAnchor.display(at: point, in: displays)
-        let active = current.flatMap { $0.drawn ? StatusItemAnchor.menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) : nil }
-        let sightings = statusItemHidden ? liveSightings(hosted) : statusSightings
-        guard let chosen = StatusItemAnchor.choose(acted: acted, lastAttached: lastAttachedDisplay, activeMenuBar: active,
-                                                   sightings: sightings, displays: displays, menuHeight: menuHeight),
-              chosen != acted else { return raw }
-        return StatusItemAnchor.Acted(display: chosen.id, point: CGPoint(x: chosen.frame.midX, y: chosen.frame.midY))
+        return raw
     }
     /// macrev2-1362-4: while AppKit's own check says the item is hidden everywhere, the remembered table is not trusted,
     /// but the window server's live hosted copies are (they carry their own on-screen state).
@@ -585,22 +708,33 @@ struct StatusNoticePresentation {
     var statusPointerLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
     private func cockpitActedDisplayPoint() -> CGPoint? {
         let displays = statusDisplays()
-        // D518 scenario 9: the display the cockpit is on was unplugged: choose again (from the pointer).
+        // D518 scenario 9: the display the cockpit is on was unplugged: placed again, on the widget's display (D627).
         if let acted = cockpitActed, !Self.connected(acted, displays) {
-            let again = chooseTarget(.at(statusPointerLocation(), displays: displays))
-            cockpitActed = again
-            if let display = StatusItemAnchor.display(at: StatusItemAnchor.actedPoint(again, displays: displays, pointer: statusPointerLocation()), in: displays) {
-                lastAttachedDisplay = StatusItemAnchor.Sightings.key(display)
-            }
+            cockpitActed = .at(widgetActedPoint(), displays: displays)
         }
-        return StatusItemAnchor.actedPoint(cockpitActed, displays: displays, pointer: statusPointerLocation())
+        // D627: no recorded open (a put back, a detached cockpit's home): the widget's display.
+        return StatusItemAnchor.actedPoint(cockpitActed, displays: displays, pointer: widgetActedPoint())
+    }
+    /// Test seam for the widget's frame on screen (production: the widget panel's, nil while it is hidden).
+    var statusWidgetFrame: (@MainActor () -> CGRect?)?
+    /// D627 (owner 12-08): where an open that is neither a click on the icon nor the widget's red button acts (shortcut,
+    /// menu item, auto open, reopen, put back): the widget's display, at the widget's centre. Only with no widget on any
+    /// display (turned off or hidden) the pointer's display. Never the key window's or the active menu bar's display.
+    private func widgetActedPoint() -> CGPoint {
+        let frame: CGRect?
+        if let seam = statusWidgetFrame { frame = seam() } else { frame = composition.dock.widgetScreenFrame }
+        if let frame, frame.width > 0, frame.height > 0 {
+            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            if StatusItemAnchor.display(at: centre, in: statusDisplays()) != nil { return centre }
+        }
+        return statusPointerLocation()
     }
     private static func connected(_ acted: StatusItemAnchor.Acted, _ displays: [StatusItemAnchor.Display]) -> Bool {
         if let id = acted.display { return displays.contains { $0.id == id } }
         return StatusItemAnchor.display(at: acted.point, in: displays) != nil
     }
     private func actedNow(openPoint: CGPoint?) -> StatusItemAnchor.Acted {
-        .at(openPoint ?? statusClickAnchor?.point ?? statusPointerLocation(), displays: statusDisplays())
+        .at(openPoint ?? statusClickAnchor?.point ?? widgetActedPoint(), displays: statusDisplays())
     }
     /// Test seam for the press point; production reads the window server (`StatusItemAnchor.eventScreenPoint`).
     var statusPressLocation: @MainActor (NSEvent) -> CGPoint? = { StatusItemAnchor.eventScreenPoint($0) }
@@ -612,13 +746,13 @@ struct StatusNoticePresentation {
     var statusDisplays: @MainActor () -> [StatusItemAnchor.Display] = { StatusItemAnchor.Display.system() }
 
     /// Build 14c (G3-79): the screen point the latest open came from (the widget's ignition click). Nil for the menu
-    /// bar icon, the status menu and shortcuts. A detached open goes to its display; attached (b8-owner-20) the cockpit
-    /// opens on that display, under the icon there, else from the notch, else left of the leftmost status item; it never
-    /// moves to another display (build 6 moved it to the display that showed the icon).
+    /// bar icon, the status menu and shortcuts. A detached open goes to its display; attached (D627) the cockpit opens
+    /// on that display, under the icon there, else from the notch, else left of the leftmost status item; it never
+    /// moves to another display.
     var cockpitOpenPoint: CGPoint?
     /// D88: `fromStatusItem` is the menu bar icon's own click: the attached cockpit grows out of the icon.
     /// `openPoint` is the click that opened it elsewhere (the widget's ignition): a detached cockpit with no remembered
-    /// place opens on that display; an attached one still opens under the icon (G3-128).
+    /// place opens on that display, and so does an attached one (D627).
     public func showConsole(fromStatusItem: Bool = false, openPoint: CGPoint? = nil) {
         // Only the status item's own click knows which copy of the item was pressed.
         if !fromStatusItem { statusClickAnchor = nil }
@@ -638,16 +772,14 @@ struct StatusNoticePresentation {
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
         cockpitOpenPoint = openPoint
-        // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
-        if console?.isShowing != true || cockpitActed == nil {
-            // D518: the display that shows the icon (a click: the clicked one); remembered as the last attached one.
-            let target = chooseTarget(acted)
-            cockpitActed = target
-            let displays = statusDisplays()
-            if console?.isDetached != true,
-               let display = StatusItemAnchor.display(at: StatusItemAnchor.actedPoint(target, displays: displays, pointer: statusPointerLocation()), in: displays) {
-                lastAttachedDisplay = StatusItemAnchor.Sightings.key(display)
-            }
+        if console?.isDetached == true {
+            // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
+            // opened it.
+            cockpitActed = nil
+        } else if console?.isShowing != true || cockpitActed == nil {
+            // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
+            // D627: the trigger's display (a click: the clicked one; the red button: the widget's; else the widget's).
+            cockpitActed = chooseTarget(acted)
         }
         composition.dock.acknowledgeCockpitOpening()
         if console == nil {
@@ -662,10 +794,21 @@ struct StatusNoticePresentation {
     }
     /// D88: the cockpit opened, closed, detached or was put back: the icon highlight and the one-time
     /// detach / put-back hints follow.
+    /// Sol G1 (D695): the Deck became visible without a press (a slow open completing, a Space change); a Glance on its
+    /// display closes. Called from the page's open and every presentation change.
+    func teDeckBecameVisible() {
+        // isShowing, not isVisibleToUser: at the page's open the window server may not have reported it yet.
+        guard usesTEMenuBar, let console, console.isShowing else { return }
+        teEntry.deckBecameVisible(display: teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+    }
     private func cockpitPresentationChanged() {
+        teDeckBecameVisible()
         // The user closed a cockpit opened before the lifecycle started: the ready does not bring it back. A hide by
         // the launch pause itself runs while paused and keeps the open.
         if console?.isShowing != true, !lifecyclePaused { launchOpen = nil }
+        // D627: detached, the cockpit forgets the display and the click it was opened with; its put back goes to the
+        // widget's display.
+        if console?.isDetached == true { cockpitActed = nil; statusClickAnchor = nil }
         // A closed cockpit forgets the click; the next open reads the item again.
         if console?.isShowing != true, launchOpen == nil { statusClickAnchor = nil }
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
@@ -674,8 +817,8 @@ struct StatusNoticePresentation {
         // b8-owner-27: the attach item's checkmark follows a detach or put back made anywhere else.
         renderMenu()
     }
-    /// D204 v3 (G3-94): attached to the menu bar, the ignition toggles the cockpit like a menu bar popover (G3-128: it
-    /// opens under the status item, on the status item's display, whichever display the widget is on). Detached, it always brings the cockpit to the front like a Dock icon
+    /// D204 v3 (G3-94): attached to the menu bar, the ignition toggles the cockpit like a menu bar popover (D627: it
+    /// opens on the widget's display, under the icon there, else from that menu bar's right edge). Detached, it always brings the cockpit to the front like a Dock icon
     /// (covered or on another Space: moved to the current Space; minimised: restored; closed: opened at its last
     /// position) and never closes it; the detached cockpit closes from its own title-strip close key.
     /// G3-94 was the attached case: the ignition's mouse-down closed the cockpit as an outside click, then its action
@@ -696,6 +839,9 @@ struct StatusNoticePresentation {
     func toggleConsole() {
         // A second click during launch takes the kept open back, like closing an open cockpit.
         if launchOpen != nil, lifecyclePaused { launchOpen = nil; statusClickAnchor = nil; refreshStatusTooltip(); return }
+        // b9-owner-81: a detached cockpit that is open but not in front (covered, another app active) comes to the front
+        // like the widget's red ignition does; only a click on one already in front closes it.
+        if let console, console.isShowing, console.isDetached, !console.isInFront { showConsole(fromStatusItem: true); return }
         if let console, console.isShowing { console.requestClose(); refreshStatusTooltip() } else { showConsole(fromStatusItem: true) }
     }
     /// OS accessibility changes are presentation facts, never saved user choices.
@@ -738,6 +884,10 @@ struct StatusNoticePresentation {
                 }
             }
         }
+        if updateService == nil, let bundle = Bundle(url: appBundleURL),
+           bundle.bundleURL.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL, bundle.bundleURL.pathExtension == "app" {
+            updateService = AppUpdateServiceFactory.make(bundle: bundle)
+        }
         let observedAuthorization = await notificationAuthorizationService?.authorization() ?? .unavailable
         guard !terminating else { return }
         notificationConsumer.observeAuthorization(observedAuthorization)
@@ -767,6 +917,11 @@ struct StatusNoticePresentation {
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
+        context.capabilities.updateServiceAvailable = updateService != nil
+        if updateService != nil {
+            for key in [SettingKey.automaticUpdates, .updateStatus, .updateChannel] { context.unavailableControls.removeValue(forKey: key) }
+            context.updateState = .notChecked
+        }
         // The choice stays visible; a service macOS refuses gets an honest reason and the fallback row.
         if context.capabilities.login != .unavailable { context.unavailableControls.removeValue(forKey: .login) }
         else if context.capabilities.loginTranslocated { context.unavailableControls[.login] = .init("macOS is running ModelPlan from a temporary copy. Move it to Applications, then reopen it from there.", "macOS 正从临时副本运行 ModelPlan。请把它移到“应用程序”文件夹，再从那里重新打开。") }
@@ -830,6 +985,17 @@ struct StatusNoticePresentation {
         if let preferences = settings.editor.snapshot?.preferences {
             registerShortcuts(openCockpit: preferences.openShortcut, toggleDock: preferences.dockShortcut)
         }
+        // macrev2-1393-2 / ghglm-1393-1: the updater starts after the store has loaded, so a cold launch (no snapshot
+        // before the reload) still starts it, once, with the saved choices. If the store could not be read, it starts
+        // without scheduled checks on the packaged channel, so "Check for updates" still works.
+        if let updateService {
+            updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
+            if let preferences = settings.editor.snapshot?.preferences {
+                updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+            } else {
+                updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
+            }
+        }
         if dockHelp == nil, !dockHelpSetupInProgress {
             dockHelpSetupInProgress = true
             let help = await DockHelpCoordinator.restored(dock: composition.dock, application: settings, statusAnchor: { [weak self] in
@@ -843,7 +1009,11 @@ struct StatusNoticePresentation {
                 return DockStatusHelpAnchor(frame: frame, sharing: window.sharingType, collection: window.collectionBehavior)
             }, cockpitAnchor: { [weak self] in self?.console?.attachmentHintAnchor },
                statusRequestID: { [weak self] in self?.statusHelpRequestID },
-               statusDidDismiss: { [weak self] id in self?.statusHelpDidDismiss(id) })
+               statusDidDismiss: { [weak self] id in self?.statusHelpDidDismiss(id) },
+               tourSupport: .init(cockpitTourFrames: { [weak self] in self?.console?.tourAnchorFrames ?? [:] },
+                                  refreshCockpitTourFrames: { [weak self] in self?.console?.refreshTourAnchors() },
+                                  openCockpit: { [weak self] in self?.showConsole() },
+                                  hasSubscription: { [weak self] in self?.hasReadings == true }))
             dockHelpSetupInProgress = false
             if terminating { await help?.dispose(); return }
             if dockHelp == nil { dockHelp = help }
@@ -864,7 +1034,7 @@ struct StatusNoticePresentation {
     }
 
     func allowDockPresentation() {
-        // Owner 11-12: no Quota Widget until Done; Done reveals it (`.revealDock`).
+        // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
         guard !terminating, !setupActive else { return }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
@@ -967,7 +1137,7 @@ struct StatusNoticePresentation {
         guard !terminating, !lifecyclePaused || (action == .openCockpit && inLaunchPause) else { return }
         switch action {
         case .openCockpit: showConsole()
-        // D56: the SET-9-05 widget slot is the Find Quota Widget shortcut.
+        // D56: the SET-9-05 widget slot is the Find Quota Gauges shortcut.
         case .toggleDock: findQuotaWidget()
         }
     }
@@ -998,6 +1168,7 @@ struct StatusNoticePresentation {
         case .openPublicLink(let link): if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache): clearAppCache()
+        case .checkForUpdates: updateService?.checkNow()
         case .exportDiagnostics:
             guard let exportDiagnostics, let preferences = settings.editor.snapshot?.preferences else { return }
             exportDiagnostics(preferences.language, settings.editor.context.about)
@@ -1016,7 +1187,8 @@ struct StatusNoticePresentation {
                     if hasReadings { revealFirstWidget(find: find) } else { pendingFirstWidget = find }
                 case .returnToSettings: Task { [weak self] in await self?.settingsHost.present() }
                 case .openCockpit: showConsole()
-                case .latchOptionHelp: showHelp()
+                // D641: "See what's here" starts the four-step tour; a build without the cockpit entry keeps the Help map.
+                case .latchOptionHelp: if dockHelp?.startTourFromFirstRun() != true { showHelp() }
                 case .closeFirstRunPopup: break
                 }
             }
@@ -1027,6 +1199,20 @@ struct StatusNoticePresentation {
         }
     }
     var hasReadings: Bool { composition.provider.dockContent.dockRows.contains { !$0.accounts.isEmpty } }
+    /// D531: the updater's outcome reaches Settings > About and the cockpit gear's update lamp (D532 option B).
+    private func observeUpdate(_ state: SettingsUpdateState, version: String?) {
+        guard !terminating else { return }
+        let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
+        if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
+        var context = settings.editor.context
+        guard context.updateState != state || context.availableUpdateVersion != version else { return }
+        context.updateState = state; context.availableUpdateVersion = version
+        settings.update(context: context)
+    }
+    /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
+    func applyUpdatePreferences(_ preferences: SettingsPreferences) {
+        updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+    }
     private func revealFirstWidget(find: Bool) {
         pendingFirstWidget = nil
         allowDockPresentation()
@@ -1143,6 +1329,7 @@ struct StatusNoticePresentation {
         MainThreadHangWatchdog.shared.startIfEnabled()
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = applicationMenu
+        NSApp.windowsMenu = applicationWindowMenu // D635
         startCrashFeedbackCheck()
         if accessibilityObserver == nil {
             accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -1413,7 +1600,15 @@ struct StatusNoticePresentation {
             statusPressPending = false
             let press = statusPress; statusPress = nil
             if onStatusItem {
-                if setupActive { Task { await reopenSetup() } } else {
+                if setupActive { Task { await reopenSetup() } }
+                else if usesTEMenuBar {
+                    // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
+                    // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
+                    teMarkRect = press?.rect
+                    teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
+                    teMarkRect = nil
+                }
+                else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
                     if let press { statusClickAnchor = press }
                     toggleConsole()
@@ -1433,6 +1628,115 @@ struct StatusNoticePresentation {
         return true
     }
 
+    /// D695: the widget's entries; a tile names its subscription, the top key passes nil (the Deck on 全部).
+    public func teWidgetEntry(subscriptionID: String?, at point: CGPoint) {
+        guard usesTEMenuBar, cockpitEntryEnabled, !terminating, !lifecyclePaused || inLaunchPause else { return }
+        teEntry.handle(subscriptionID.map(TEEntry.widgetTile) ?? .widgetTopKey, display: teDisplay(at: point), point: point)
+    }
+    /// D695: ⌘↩ and 收起 / ⌘W from the TE Deck, and Glance's own keys.
+    func teDeckKey(_ entry: TEEntry) {
+        guard usesTEMenuBar, !terminating else { return }
+        teEntry.handle(entry, display: teDisplay(at: console?.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+    }
+    private func teDisplay(at point: CGPoint?) -> CGRect? {
+        point.flatMap { StatusItemAnchor.display(at: $0, in: statusDisplays())?.frame }
+    }
+    /// The display of the status item copy AppKit reports (the menu opened from it).
+    private var teStatusDisplay: CGRect? {
+        teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+    }
+    /// The TE skin has a Glance; any other skin has none (and an open one goes away at once).
+    private func syncTEGlance() {
+        let wanted = usesTEMenuBar && !terminating
+        guard wanted != (teGlance != nil) else { return }
+        syncingTEGlance = true
+        defer { syncingTEGlance = false }
+        if wanted { teGlance = makeTEGlance() }
+        else { teGlance?.handOffToDeck(); teGlance = nil; teEntry.glanceDidClose() }
+    }
+    private func makeTEGlance() -> TEGlanceWindow {
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { [weak self] in self?.composition.latestSettings?.effective.reduceMotion ?? false }
+        environment.finish = { [weak self] in
+            switch self?.composition.latestSettings?.effective.skin.rawValue {
+            case "teBlack": return .black
+            case "teSilver": return .silver
+            default: return NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .silver
+            }
+        }
+        environment.anchor = { [weak self] origin, display in self?.teGlanceAnchor(origin: origin, display: display) }
+        environment.visibleFrame = { display in
+            (NSScreen.screens.first { screen in display.map { screen.frame == $0 } ?? false } ?? NSScreen.main)?.visibleFrame
+        }
+        environment.isMarkPress = { [weak self] event in
+            guard let number = self?.status?.button?.window?.windowNumber else { return false }
+            return event.windowNumber == number
+        }
+        environment.route = { [weak self] entry in
+            guard let self else { return }
+            let glance = (self.teGlance as? TEGlanceWindow)?.placement?.frame
+            self.teEntry.handle(entry, display: self.teDisplay(at: glance.map { CGPoint(x: $0.midX, y: $0.midY) }))
+        }
+        return TEGlanceWindow(environment: environment)
+    }
+    /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
+    /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
+    private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
+        guard origin == .mark else { return nil }
+        return Self.glanceMarkAnchor(click: teMarkRect, reported: status?.button?.window.map(\.frame), display: display)
+    }
+    /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
+    /// else the copy AppKit reports now; nil when neither is on that display.
+    static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?) -> CGRect? {
+        for rect in [click, reported].compactMap({ $0 }) {
+            if let display, !display.contains(CGPoint(x: rect.midX, y: rect.midY)) { continue }
+            return rect
+        }
+        return nil
+    }
+    private func makeTEEntry() -> TEEntryCoordinator {
+        var performers = TEEntryCoordinator.Performers()
+        performers.showGlance = { [weak self] origin, offers, display in
+            self?.teGlance?.show(origin: origin, offersDeck: offers, display: display); self?.refreshStatusTooltip() }
+        performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
+        performers.expandGlance = { [weak self] scope in
+            guard let self else { return }
+            self.teGlance?.handOffToDeck()
+            self.showConsole()
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.openDeck = { [weak self] origin, scope, point in
+            guard let self else { return }
+            if origin == .widget, let point { self.showConsole(openPoint: point) } else { self.showConsole() }
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.revealDeck = { [weak self] scope in
+            guard let self else { return }
+            // D204: brought forward where it is (minimised: restored; another Space: onto this one); never moved to
+            // the entry's display.
+            self.showConsole()
+            self.console?.flashEdge()
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.flashDeck = { [weak self] scope in
+            guard let self else { return }
+            self.console?.flashEdge()
+            if let scope { self.selectTEDeckScope?(scope) }
+        }
+        performers.shrinkDeck = { [weak self] display in
+            guard let self else { return }
+            self.console?.requestClose()
+            self.teGlance?.show(origin: .mark, offersDeck: false, display: display)
+            self.refreshStatusTooltip()
+        }
+        performers.closeDeck = { [weak self] in self?.console?.requestClose(); self?.refreshStatusTooltip() }
+        return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers, deckFacts: { [weak self] in
+            guard let self, let console = self.console, console.isShowing else { return .closed }
+            return .init(showing: true, visibleToUser: console.isVisibleToUser,
+                         display: self.teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+        }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
+    }
+
     /// D44: opening the running app again from Spotlight or Launchpad opens the cockpit.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Owner 11-12 (E6): while setup is not finished, opening the app again returns to the guide, not the cockpit.
@@ -1446,8 +1750,9 @@ struct StatusNoticePresentation {
         self.status = nil
         if let statusClickMonitor { NSEvent.removeMonitor(statusClickMonitor) }
         statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; cockpitActed = nil; launchActed = nil
-        statusSightings.expire(); lastAttachedDisplay = nil
+        statusSightings.expire()
         noticeIndicator.removeFromSuperview(); usedUpDot.removeFromSuperview()
+        teGlance?.handOffToDeck(); teEntry.glanceDidClose()
         status.menu = nil
         NSStatusBar.system.removeStatusItem(status)
     }
@@ -1462,12 +1767,29 @@ struct StatusNoticePresentation {
 
     /// G3-122: a render that arrived while the status menu was open.
     private(set) var statusRenderHeld = false
+    static func teStatusMenu(language: SettingsLanguage, deck: (() -> Void)?, glance: (() -> Void)?,
+                             close: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void) -> [DockMenuPresentationItem] {
+        func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
+        return [
+            .init(title: label("Open Deck", "打开操控台"), accessibilityID: "status.openDeck", action: deck),
+            .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
+            .init(title: label("Close", "收起"), accessibilityID: "status.close", keyEquivalent: "w", action: close),
+            .init(title: nil),
+            .init(title: label("Settings…", "设置…"), keyEquivalent: ",", action: settings),
+            .init(title: label("About ModelPlan", "关于 ModelPlan"), action: about),
+            .init(title: nil),
+            .init(title: label("Quit ModelPlan", "退出 ModelPlan"), keyEquivalent: "q",
+                  target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
+        ]
+    }
+
     func renderHeldStatusMenu() {
         guard statusRenderHeld, statusMenuComponent?.isActuallyOpen != true else { return }
         renderMenu()
     }
     func renderMenu() {
         guard !terminating else { return }
+        syncTEGlance()
         let language = composition.latestSettings?.effective.language ?? .fallback
         let component: DockStatusMenu
         if let current = statusMenuComponent { component = current }
@@ -1495,7 +1817,7 @@ struct StatusNoticePresentation {
         MainThreadActivityBreadcrumb.push("renderMenu"); defer { MainThreadActivityBreadcrumb.pop() }
         let menu = component.menu
         let canRetry = lifecyclePaused && (lifecycleController?.canRetry ?? false)
-        let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Widget is visible.", "说明暂不可用，请在额度挂件可见时重试。").value(language) : nil
+        let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Gauges are visible.", "说明暂不可用，请在额度仪表可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         if composition.provider.dockContent.status == .cleared { LivePrivateMenus.scrub(menu) }
@@ -1544,7 +1866,8 @@ struct StatusNoticePresentation {
         // Some reader failures publish an admitted provider row without any
         // account. Such failures still need the same Diagnostics action.
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
-            guard row.state == .failed, row.accounts.isEmpty else { return nil }
+            // D636: never read on this Mac -> Settings only.
+            guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id) else { return nil }
             return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
         }
         for member in composition.accountMembers.members {
@@ -1559,7 +1882,7 @@ struct StatusNoticePresentation {
                 if member.row.consent == .denied || member.row.consent == .unset || member.row.state == .needsConsent || member.row.state == .needsKeychain {
                     condition = .permission
                 } else if member.row.state == .failed {
-                    condition = .failed
+                    condition = providerReadHistory.hasRead(member.rowID) ? .failed : .normal
                 } else { condition = .normal }
             }
             let provider = english ? member.row.name.en : member.row.name.zh
@@ -1594,6 +1917,8 @@ struct StatusNoticePresentation {
                                    checked: !console.isDetached,
                                    action: { [weak self] in self?.toggleCockpitAttachment() }))
         }
+        // D635: find, centre or move the cockpit, attached or detached.
+        if cockpitEntryEnabled { menuItems += cockpitPlacementMenuItems(english: english, available: available) }
         menuItems += [
             .init(title: showTitle, accessibilityID: "status.showQuotaWidget", checked: widgetShown,
                   action: showAvailability == .ready ? { [weak self] in Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) } } : nil),
@@ -1624,17 +1949,41 @@ struct StatusNoticePresentation {
                 .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
             ]
         }
+        if usesTEMenuBar && !setupActive {
+            statusRangeSelector = nil
+            menuItems = Self.teStatusMenu(language: language,
+                deck: available && cockpitEntryEnabled ? { [weak self] in
+                    guard let self else { return }
+                    self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
+                } : nil,
+                glance: available && teGlance != nil ? { [weak self] in
+                    guard let self else { return }
+                    self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
+                } : nil,
+                close: teEntry.canHandle(.menuClose) ? { [weak self] in
+                    self?.teEntry.handle(.menuClose)
+                    self?.refreshStatusTooltip()
+                } : nil,
+                settings: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil,
+                about: { [weak self] in self?.showAbout() })
+        }
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            Self.configureStatusButton(button,image:CommunityMenuBarResources.statusImage(),barThickness:NSStatusBar.system.thickness); button.contentTintColor = nil
+            let te = usesTEMenuBar
+            let image = te ? teStatusImage ?? CommunityMenuBarResources.statusImage() : CommunityMenuBarResources.statusImage()
+            Self.configureStatusButton(button, image: image, barThickness: NSStatusBar.system.thickness,
+                                       replacingImage: te != statusUsesTEImage)
+            statusUsesTEImage = te
+            button.contentTintColor = nil
         }
         if let status, let button = status.button {
             applyStatusContent(to: button, item: status, detail: detail)
             // MENU-06: place the dot after the title is set, against the icon, not the text end.
-            noticeIndicator.attach(to: button)
+            if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
+            else { noticeIndicator.attach(to: button) }
         }
         dockHelp?.refresh()
         #if MODELPLAN_U6_DRIVE
@@ -1670,11 +2019,12 @@ struct StatusNoticePresentation {
     }
     static let statusFallbackTitle = "MP"
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
-    static func configureStatusButton(_ button:NSButton,image:NSImage?,barThickness:CGFloat) {
+    private var statusUsesTEImage = false
+    static func configureStatusButton(_ button:NSButton,image:NSImage?,barThickness:CGFloat,replacingImage:Bool=false) {
         let side=min(16,max(0,barThickness.isFinite ? barThickness : 0))
         // Every menu render calls this; a button that already shows the image at this size is left alone, so a
         // refresh does not re-measure the item (and move the notice dot) while the pointer is on it.
-        if image != nil,let current=button.image,current.isTemplate,current.size == NSSize(width:side,height:side),button.imageScaling == .scaleProportionallyDown{return}
+        if !replacingImage,image != nil,let current=button.image,current.isTemplate,current.size == NSSize(width:side,height:side),button.imageScaling == .scaleProportionallyDown{return}
         let sized=image?.copy() as? NSImage
         sized?.size=NSSize(width:side,height:side);sized?.isTemplate=true
         button.image=sized;button.imageScaling = .scaleProportionallyDown;button.imagePosition = .imageLeading
@@ -1696,7 +2046,8 @@ struct StatusNoticePresentation {
         let title: String
         var autoMode: StatusAutoMode?
         var autoReading: StatusAutoReading?
-        if setUp { title = "\u{00B7}\u{00B7}\u{00B7}" }
+        if usesTEMenuBar { title = "" }
+        else if setUp { title = "\u{00B7}\u{00B7}\u{00B7}" }
         else if composition.latestSettings?.snapshot.preferences.menuDisplay == .automatic {
             // D377 option C + D476: the icon alone, a compact number when red or amber (none when crowded), a red dot when used up.
             let now = composition.currentDate()
@@ -1750,6 +2101,7 @@ struct StatusNoticePresentation {
         if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
         button.setAccessibilityElement(true); button.setAccessibilityRole(.button)
         button.setAccessibilityIdentifier("status.item")
+        let detail = usesTEMenuBar && !setUp ? "ModelPlan" : detail
         statusTooltip = detail
         let tooltip = statusTooltipHidden ? nil : detail
         if button.toolTip != tooltip { button.toolTip = tooltip }
@@ -1804,7 +2156,7 @@ struct StatusNoticePresentation {
         statusHelpRequestID = requestID
         if requestHelpMap?() == true { helpMapUnavailable = false; renderMenu(); return }
         // G3-12: the map is drawn over the visible widget. When the widget is hidden or
-        // collapsed and presentation is allowed, show it as Show Quota Widget does, then retry.
+        // collapsed and presentation is allowed, show it as Show Quota Gauges does, then retry.
         guard composition.dock.canPresentForHelp, settings.editor.snapshot != nil else {
             helpMapUnavailable = true; statusHelpRequestID = nil; renderMenu(); return
         }
@@ -1840,7 +2192,7 @@ struct StatusNoticePresentation {
         composition.dock.revealForUser(highlight: highlight)
         return true
     }
-    /// D56 Find Quota Widget, from the status menu, the shortcut or the end of first run. The
+    /// D56 Find Quota Gauges, from the status menu, the shortcut or the end of first run. The
     /// widget is turned on if it is off (as Help does), slides out if collapsed, and the rest of its
     /// display dims. Afterwards the normal auto-collapse rules apply again.
     func findQuotaWidget() {
@@ -1861,13 +2213,13 @@ struct StatusNoticePresentation {
     func showFeedbackText(_ language: SettingsLanguage) -> String? {
         if autoCollapseFailed { return SettingsText("Could not change Auto-Collapse. Check Settings and try again.", "无法更改自动收起，请检查设置后重试。").value(language) }
         switch hideFeedback {
-        case .changed: return SettingsText("Settings changed. Hide Quota Widget again if you still want it hidden.", "设置已更改；如仍要隐藏额度挂件，请再次选择隐藏。").value(language)
-        case .failed, .unavailable: return SettingsText("Could not hide Quota Widget. Check Settings and try again.", "无法隐藏额度挂件，请检查设置后重试。").value(language)
+        case .changed: return SettingsText("Settings changed. Hide Quota Gauges again if you still want it hidden.", "设置已更改；如仍要隐藏额度仪表，请再次选择隐藏。").value(language)
+        case .failed, .unavailable: return SettingsText("Could not hide Quota Gauges. Check Settings and try again.", "无法隐藏额度仪表，请检查设置后重试。").value(language)
         case .ready, nil: break
         }
         switch showFeedback {
-        case .changed: return SettingsText("Settings changed. Choose Show Quota Widget again.", "设置已更改，请再次选择「显示额度挂件」。").value(language)
-        case .failed, .unavailable: return SettingsText("Could not change Show Quota Widget. Check Settings and try again.", "无法更改「显示额度挂件」，请检查设置后重试。").value(language)
+        case .changed: return SettingsText("Settings changed. Choose Show Quota Gauges again.", "设置已更改，请再次选择「显示额度仪表」。").value(language)
+        case .failed, .unavailable: return SettingsText("Could not change Show Quota Gauges. Check Settings and try again.", "无法更改「显示额度仪表」，请检查设置后重试。").value(language)
         case .ready, nil: return nil
         }
     }
@@ -1879,7 +2231,7 @@ struct StatusNoticePresentation {
         autoCollapseFailed = outcome != .ready
         renderMenu()
     }
-    /// The status menu's checkable Show Quota Widget item (G3-18): unchecking turns the widget
+    /// The status menu's checkable Show Quota Gauges item (G3-18): unchecking turns the widget
     /// off, checking turns it on and reveals it. The app keeps running either way.
     func setDockShown(_ shown: Bool, commit: (@MainActor (SettingsEditor) async throws -> SettingsSnapshot)? = nil) async {
         guard ShowQuotaWidgetRequest.availability(paused: terminating,
@@ -1907,7 +2259,7 @@ struct StatusNoticePresentation {
             await self.commitBounded(.dockPosition(SettingsPreferences().dockAlongFraction))
         }
     }
-    /// The cockpit menu's Quota Widget Size choice: the same stored setting as Settings.
+    /// The cockpit menu's Quota Gauges Size choice: the same stored setting as Settings.
     func setWidgetSize(_ size: SettingsSize) async {
         guard !terminating, !lifecyclePaused else { return }
         await commitBounded(size)
@@ -1977,7 +2329,7 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
+    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
     @objc private func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {

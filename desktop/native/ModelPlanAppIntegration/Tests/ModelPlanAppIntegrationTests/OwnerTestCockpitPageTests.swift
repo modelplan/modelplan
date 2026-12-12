@@ -25,7 +25,7 @@ extension CommunityCockpitEntryTests {
         return repo
     }
 
-    static func ownerTestShapedApp(at root: URL, helper: URL, ownerTest: Bool, official: URL) throws -> URL {
+    static func ownerTestShapedApp(at root: URL, helper: URL, ownerTest: Bool, official: URL, edition: String = "official") throws -> URL {
         let app = root.appendingPathComponent("ModelPlan Community.app"), contents = app.appendingPathComponent("Contents")
         let fm = FileManager.default
         for dir in ["MacOS", "Helpers", "Resources"] {
@@ -37,7 +37,8 @@ extension CommunityCockpitEntryTests {
         let digest = SHA256.hash(data: try Data(contentsOf: bundled)).map { String(format: "%02x", $0) }.joined()
         try Data((digest + "\n").utf8).write(to: contents.appendingPathComponent("Resources/modelplan.sha256"))
         try fm.copyItem(at: official, to: contents.appendingPathComponent("Resources/Cockpit"))
-        try Data(#"{"edition": "official", "stage": "owner-test"}"#.utf8).write(to: contents.appendingPathComponent("Resources/build-edition.json"))
+        try JSONSerialization.data(withJSONObject: ["edition": edition, "stage": "owner-test"])
+            .write(to: contents.appendingPathComponent("Resources/build-edition.json"))
         var info: [String: Any] = ["CFBundleIdentifier": "org.modelplan.community.swift.scaffold", "CFBundleExecutable": "ModelPlanCommunity",
                                    "CFBundlePackageType": "APPL", "ModelPlanCockpitEntryEnabled": true,
                                    "ModelPlanPublicSource": String(repeating: "a", count: 40), "ModelPlanBundledHelperSHA256": digest]
@@ -77,7 +78,81 @@ extension CommunityCockpitEntryTests {
         }
     }
 
+    @MainActor func testD709ReleasePackageKeepsOriginalGreyOrDefaultGraphiteAtOpenAndLive() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("release-skin-" + UUID().uuidString)
+            .resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let helper = root.appendingPathComponent("synthetic-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        #if MODELPLAN_TEST_ONLY_SPI
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard NSScreen.main != nil,
+              let pin = CommunityCockpitApplicationFactory.manifestPins["official"],
+              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path)
+        else { throw XCTSkip("The packaged rendering check needs a display and the canonical official bundle pins") }
+        #else
+        let official = root.appendingPathComponent("synthetic-page")
+        try FileManager.default.createDirectory(at: official, withIntermediateDirectories: true)
+        #endif
+
+        for expected in [CockpitAppearance.Skin.graphite, .grey] {
+            let fixture = root.appendingPathComponent(expected.rawValue)
+            let bundle = try Self.ownerTestShapedApp(at: fixture, helper: helper, ownerTest: false, official: official)
+            let support = fixture.appendingPathComponent("support")
+            if expected == .grey {
+                let oldStore = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, preferredLanguages: ["en"])
+                _ = try await oldStore.update { $0.skin = .grey }
+            }
+            let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, preferredLanguages: ["en"])
+            let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: settings)
+            let snapshot = await settings.snapshot()
+            XCTAssertEqual(snapshot.preferences.skin.rawValue, expected.rawValue)
+            let rows = try SettingsCatalogue.rows(preferences: snapshot.preferences, context: .init(), pane: .appearance)
+            XCTAssertFalse(rows.contains { $0.key == .skin })
+            owner.adoptAppearance(snapshot, applied: nil)
+            XCTAssertEqual(owner.appearance.skin, expected, "saved appearance at open")
+
+            #if MODELPLAN_TEST_ONLY_SPI
+            // Model the post-admission page of the release package with the real official manifest pin.
+            // The unverified fixture's admission refusal has its own test below.
+            let verified = try VerifiedCockpitBundle(root: bundle.appendingPathComponent("Contents/Resources/Cockpit"),
+                                                    manifestSHA256: pin, allowOfficial: true)
+            let page = try owner.makePage(context: .init(sessionID: UUID(), storeEpoch: "release-skin", generation: 1), verified: verified)
+            defer { page.discard() }
+            page.open()
+            try await assertReleaseRocketSkin(expected, locale: .en, page: page)
+            #endif
+
+            let coordinator = SettingsApplicationCoordinator(store: settings) { _ in }
+            _ = try await settings.update { $0.language = .chinese }
+            await coordinator.reload()
+            let applied = try XCTUnwrap(coordinator.latest)
+            let live = owner.cockpitAppearance(applied)
+            XCTAssertEqual(live.locale, .zhCN)
+            XCTAssertEqual(live.skin, expected, "saved appearance after an unrelated Settings update")
+            #if MODELPLAN_TEST_ONLY_SPI
+            page.updateAppearance(live)
+            try await assertReleaseRocketSkin(expected, locale: .zhCN, page: page)
+            #endif
+        }
+    }
+
     #if MODELPLAN_TEST_ONLY_SPI
+    @MainActor private func assertReleaseRocketSkin(_ expected: CockpitAppearance.Skin, locale: CockpitAppearance.Locale,
+                                                    page: CockpitWindowController) async throws {
+        let web = try XCTUnwrap(page.verificationWebView)
+        let probe = "document.querySelector('#cockpit.ck') && document.documentElement.lang === '\(locale.rawValue)' ? document.documentElement.dataset.skin : ''"
+        let deadline = ContinuousClock.now + .seconds(10)
+        var actual: String?
+        repeat {
+            actual = try? await web.evaluateJavaScript(probe) as? String
+            if actual == expected.rawValue { break }
+            try await Task.sleep(for: .milliseconds(30))
+        } while ContinuousClock.now < deadline
+        XCTAssertEqual(actual, expected.rawValue)
+    }
+
     /// The production page factory (`CockpitConsoleOwner.makePage`, which every menu and Dock route reaches through
     /// the coordinator) on the packaged shapes, then the real WKWebView page from the canonical official build.
     @MainActor func testOwnerTestPackageLoadsTheRealCockpitPageAndReleaseShapeRefusesIt() async throws {
@@ -109,7 +184,7 @@ extension CommunityCockpitEntryTests {
             while ContinuousClock.now < deadline {
                 if let web = page.verificationWebView {
                     let result: Any? = try? await web.evaluateJavaScript(
-                        "document.querySelector('#cockpit.ck')&&window.modelPlanCockpit?window.modelPlanCockpit.state():'none'")
+                        "document.querySelector('#cockpit[data-role=te-deck]')&&window.modelPlanCockpit?window.modelPlanCockpit.state():'none'")
                     if let value = result as? String, value != "none" { state = value; break }
                 }
                 try await Task.sleep(for: .milliseconds(50))
@@ -232,10 +307,109 @@ extension CommunityCockpitEntryTests {
         }
     }
 
+
+    /// D500: Auto fits the TE Deck on a short screen and restores full scale on a larger display.
+    @MainActor func testD66AutoSizeFollowsTheScreenTheCockpitOpensOn() async throws {
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
+              FileManager.default.isExecutableFile(atPath: path),
+              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("d66-" + UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
+        let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
+        let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
+        let page = try owner.makePage(context: context, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
+        defer { page.discard() }
+        let air = CGRect(x: 0, y: 0, width: 1470, height: 490), external = CGRect(x: 0, y: 0, width: 2560, height: 1415)
+        page.verificationPlacement = (usable: air, anchor: CGRect(x: 1100, y: air.maxY, width: 28, height: 24))
+        page.open()
+        let window = try XCTUnwrap(page.window), web = try XCTUnwrap(page.verificationWebView)
+        for (screen, expected) in [(air, CGFloat(480) / 528), (external, 1), (air, CGFloat(480) / 528)] {
+            page.verificationPlacement = (usable: screen, anchor: CGRect(x: 1100, y: screen.maxY, width: 28, height: 24))
+            XCTAssertEqual(page.verificationLayout?.usesTE, true)
+            XCTAssertEqual(page.verificationLayout?.scale, expected, "\(Int(screen.width)) pt wide")
+            XCTAssertEqual(page.verificationLayout?.scale ?? 0, expected, accuracy: 1e-9, "\(Int(screen.width)) pt wide")
+            XCTAssertEqual(window.frame.width, 580 * expected, accuracy: 1)
+            XCTAssertEqual(web.pageZoom, expected, accuracy: 1e-6)
+            XCTAssertEqual(page.verificationShellState?.tier, .tall)
+        }
+    }
+
+    /// CKP-SHELL-07 / D66 through the normal entry (re-review of #712): the Settings "Cockpit size" a person commits
+    /// reaches the real cockpit. The setting goes through the settings store and SettingsApplicationCoordinator into the
+    /// console's applySettings, the page is opened by the coordinator, and the drawn scale and page zoom follow it, at
+    /// open and live when the setting changes on an open cockpit.
+    @MainActor func testCockpitSizeSettingReachesTheRealCockpitAtOpenAndLive() async throws {
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
+              FileManager.default.isExecutableFile(atPath: path),
+              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("size-setting-" + UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
+        _ = try await settings.update { $0.cockpitSize = .percent90 }
+        var applied: [SettingsApplication] = []
+        let settingsApp = SettingsApplicationCoordinator(store: settings) { applied.append($0) }
+        await settingsApp.reload()
+        let client = RouteClient(); await client.suspendCockpit()
+        let composition = EngineDockMenuComposition(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:]), createsNativePanels: false, makeClient: { _, _ in client })
+        let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
+        // A screen with room for the full TE Deck lets the saved preference alone set the scale.
+        let air = CGRect(x: 0, y: 0, width: 1470, height: 1100)
+        var page: CockpitWindowController?
+        let coordinator = EngineCockpitCoordinator { context in
+            let made = try owner.makePage(context: context, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
+            made.verificationPlacement = (usable: air, anchor: CGRect(x: 1100, y: air.maxY, width: 28, height: 24))
+            page = made; return made
+        }
+        coordinator.bind(client: client); owner.coordinator = coordinator
+        let surface = SharedEngineCockpitConsole(owner: owner, composition: composition, isForeground: { true }, activate: {})
+        surface.applySettings(try XCTUnwrap(applied.last))
+        let sessionID = UUID()
+        await coordinator.consume(.context(EngineDeliveryContext(sessionID: "s-" + sessionID.uuidString.lowercased(), floor: .init(storeEpoch: "synthetic-owner-test", generation: 1), revision: 1)))
+        surface.show()
+        for _ in 0..<500 where page?.window == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let opened = try XCTUnwrap(page, "the coordinator opens the real page")
+        let window = try XCTUnwrap(opened.window), web = try XCTUnwrap(opened.verificationWebView)
+        XCTAssertEqual(opened.verificationLayout?.usesTE, true)
+        XCTAssertEqual(opened.verificationLayout?.scale, 0.9, "the committed 90 % draws the cockpit at 90 %, not Auto's 100 %")
+        XCTAssertEqual(window.frame.width, 580 * 0.9, accuracy: 1)
+        XCTAssertEqual(web.pageZoom, 0.9, accuracy: 1e-6)
+        // Live: a change on the open cockpit redraws it without reopening.
+        _ = try await settings.update { $0.cockpitSize = .percent100 }
+        await settingsApp.reload()
+        surface.applySettings(try XCTUnwrap(applied.last))
+        XCTAssertTrue(page === opened, "the same page, not a new one")
+        XCTAssertEqual(opened.verificationLayout?.scale, 1, "100 % applies to the open cockpit")
+        XCTAssertEqual(window.frame.width, 580, accuracy: 1)
+        XCTAssertEqual(web.pageZoom, 1, accuracy: 1e-6)
+        _ = try await settings.update { $0.cockpitSize = .automatic }
+        await settingsApp.reload()
+        surface.applySettings(try XCTUnwrap(applied.last))
+        XCTAssertEqual(opened.verificationLayout?.scale, 1, "back to Auto: 100 % on this screen (D500)")
+        XCTAssertEqual(window.frame.width, 580, accuracy: 1)
+        surface.hide(); await coordinator.shutdown(); await composition.stop()
+    }
+
+
+
+
+    #endif
+}
+
+#if MODELPLAN_TEST_ONLY_SPI
+extension FrozenRocketCockpitTests {
     /// G3-43 / CKP-SHELL-02, -04 on the real page and panel: the drag region covers the strip the page really
     /// painted, leaves the shutter alone, and dragging it detaches and moves the same cockpit.
     @MainActor func testG3_43TitleStripDragDetachesAndMovesTheRealCockpit() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -243,7 +417,7 @@ extension CommunityCockpitEntryTests {
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("g3-43-" + UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
         let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
         let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
         let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
@@ -281,100 +455,10 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(window.frame.size, start.size, "the same cockpit, not a resized one")
     }
 
-    /// D500 on the real page and panel: Auto draws the room-bound 95.6 % (909 / 951) on the Air's 919 pt and 100 % when the same cockpit is placed
-    /// on an external display, and back; the page zoom follows.
-    @MainActor func testD66AutoSizeFollowsTheScreenTheCockpitOpensOn() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
-              FileManager.default.isExecutableFile(atPath: path),
-              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
-            throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
-        }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("d66-" + UUID().uuidString).resolvingSymlinksInPath()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
-        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
-        let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
-        let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
-        let page = try owner.makePage(context: context, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
-        defer { page.discard() }
-        let air = CGRect(x: 0, y: 0, width: 1470, height: 919), external = CGRect(x: 0, y: 0, width: 2560, height: 1415)
-        page.verificationPlacement = (usable: air, anchor: CGRect(x: 1100, y: air.maxY, width: 28, height: 24))
-        page.open()
-        let window = try XCTUnwrap(page.window), web = try XCTUnwrap(page.verificationWebView)
-        for (screen, expected) in [(air, CGFloat(909) / 951), (external, 1), (air, CGFloat(909) / 951)] {
-            page.verificationPlacement = (usable: screen, anchor: CGRect(x: 1100, y: screen.maxY, width: 28, height: 24))
-            XCTAssertEqual(page.verificationLayout?.scale, expected, "\(Int(screen.width)) pt wide")
-            XCTAssertEqual(page.verificationLayout?.scale ?? 0, expected, accuracy: 1e-9, "\(Int(screen.width)) pt wide")
-            XCTAssertEqual(window.frame.width, 636 * expected, accuracy: 1)
-            XCTAssertEqual(web.pageZoom, expected, accuracy: 1e-6)
-            XCTAssertEqual(page.verificationShellState?.tier, .tall)
-        }
-    }
-
-    /// CKP-SHELL-07 / D66 through the normal entry (re-review of #712): the Settings "Cockpit size" a person commits
-    /// reaches the real cockpit. The setting goes through the settings store and SettingsApplicationCoordinator into the
-    /// console's applySettings, the page is opened by the coordinator, and the drawn scale and page zoom follow it, at
-    /// open and live when the setting changes on an open cockpit.
-    @MainActor func testCockpitSizeSettingReachesTheRealCockpitAtOpenAndLive() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
-              FileManager.default.isExecutableFile(atPath: path),
-              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
-            throw XCTSkip("The real page needs the canonical official cockpit and the synthetic-test CLI")
-        }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("size-setting-" + UUID().uuidString).resolvingSymlinksInPath()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
-        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
-        _ = try await settings.update { $0.cockpitSize = .percent90 }
-        var applied: [SettingsApplication] = []
-        let settingsApp = SettingsApplicationCoordinator(store: settings) { applied.append($0) }
-        await settingsApp.reload()
-        let client = RouteClient(); await client.suspendCockpit()
-        let composition = EngineDockMenuComposition(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:]), createsNativePanels: false, makeClient: { _, _ in client })
-        let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
-        // An Air-width screen, tall enough for the 951 pt body (905 canopy + 46 bell row, D500) at 100 %, so Auto is 100 %
-        // and only the setting, never the height fit, sets the scale.
-        let air = CGRect(x: 0, y: 0, width: 1470, height: 1100)
-        var page: CockpitWindowController?
-        let coordinator = EngineCockpitCoordinator { context in
-            let made = try owner.makePage(context: context, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
-            made.verificationPlacement = (usable: air, anchor: CGRect(x: 1100, y: air.maxY, width: 28, height: 24))
-            page = made; return made
-        }
-        coordinator.bind(client: client); owner.coordinator = coordinator
-        let surface = SharedEngineCockpitConsole(owner: owner, composition: composition, isForeground: { true }, activate: {})
-        surface.applySettings(try XCTUnwrap(applied.last))
-        let sessionID = UUID()
-        await coordinator.consume(.context(EngineDeliveryContext(sessionID: "s-" + sessionID.uuidString.lowercased(), floor: .init(storeEpoch: "synthetic-owner-test", generation: 1), revision: 1)))
-        surface.show()
-        for _ in 0..<500 where page?.window == nil { try await Task.sleep(for: .milliseconds(10)) }
-        let opened = try XCTUnwrap(page, "the coordinator opens the real page")
-        let window = try XCTUnwrap(opened.window), web = try XCTUnwrap(opened.verificationWebView)
-        XCTAssertEqual(opened.verificationLayout?.scale, 0.9, "the committed 90 % draws the cockpit at 90 %, not Auto's 100 %")
-        XCTAssertEqual(window.frame.width, 636 * 0.9, accuracy: 1)
-        XCTAssertEqual(web.pageZoom, 0.9, accuracy: 1e-6)
-        // Live: a change on the open cockpit redraws it without reopening.
-        _ = try await settings.update { $0.cockpitSize = .percent100 }
-        await settingsApp.reload()
-        surface.applySettings(try XCTUnwrap(applied.last))
-        XCTAssertTrue(page === opened, "the same page, not a new one")
-        XCTAssertEqual(opened.verificationLayout?.scale, 1, "100 % applies to the open cockpit")
-        XCTAssertEqual(window.frame.width, 636, accuracy: 1)
-        XCTAssertEqual(web.pageZoom, 1, accuracy: 1e-6)
-        _ = try await settings.update { $0.cockpitSize = .automatic }
-        await settingsApp.reload()
-        surface.applySettings(try XCTUnwrap(applied.last))
-        XCTAssertEqual(opened.verificationLayout?.scale, 1, "back to Auto: 100 % on this screen (D500)")
-        XCTAssertEqual(window.frame.width, 636, accuracy: 1)
-        surface.hide(); await coordinator.shutdown(); await composition.stop()
-    }
-
     /// G3-53 / CKP-PORT-09 on the real page and panel: a real click on the porthole shutter closes and reopens it
     /// at both heights, and the page draws the closed cap. Owner Build 12: "开关窗也没效果".
     @MainActor func testG3_53ShutterClickClosesAndReopensTheRealCockpit() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -384,7 +468,7 @@ extension CommunityCockpitEntryTests {
                                                   ("full", CGRect(x: 0, y: 0, width: 1680, height: 1026), .tall, 691)] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("g3-53-" + UUID().uuidString).resolvingSymlinksInPath()
             defer { try? FileManager.default.removeItem(at: root) }
-            let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+            let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
             let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
             let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
             let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
@@ -450,7 +534,7 @@ extension CommunityCockpitEntryTests {
     /// CKP-MFD-55/56 (WP-11) on the real page and panel, GUI leg: a real click on the ALERT lamp opens the alert list
     /// (title "Alerts · N" and one row per alert, or "No alerts"); a second click returns to the page it came from.
     @MainActor func testCKP_MFD_55LampClickOpensAndClosesTheRealAlertList() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -459,7 +543,7 @@ extension CommunityCockpitEntryTests {
         let usable = CGRect(x: 0, y: 0, width: 1680, height: 1026)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ckp-mfd-55-" + UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
         let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
         let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
@@ -516,7 +600,7 @@ extension CommunityCockpitEntryTests {
     /// reserve, scaled as one page (WebKit page zoom, not a bitmap), with the strip and shutter still hit where drawn.
     /// Covers 1470x956 with the Dock at the bottom, the lowest full scale (about 70 % with the whole flame, D454) and a live switch to 80 %.
     @MainActor func testD51ScaledFullCockpitKeepsCrispTextAndHitTargets() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -531,7 +615,7 @@ extension CommunityCockpitEntryTests {
         for (name, usable, live, expected) in cases {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("d51-" + UUID().uuidString).resolvingSymlinksInPath()
             defer { try? FileManager.default.removeItem(at: root) }
-            let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+            let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
             let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
             let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
             let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
@@ -593,7 +677,7 @@ extension CommunityCockpitEntryTests {
     /// 540.6 pt window gave WebKit a 540 pt page, 635.3 CSS px. At Auto and at 80/85/90/100 %, on the Air with the
     /// Dock and on a 1280x800 screen, every painted hull part must lie inside the page the window really shows.
     @MainActor func testG3_65WindowHoldsTheWholePaintedHullAtEveryScale() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -606,7 +690,7 @@ extension CommunityCockpitEntryTests {
         for (screen, usable, sizes) in screens {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("g365-" + UUID().uuidString).resolvingSymlinksInPath()
             defer { try? FileManager.default.removeItem(at: root) }
-            let app = try Self.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+            let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root, helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
             let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
             let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
             let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
@@ -643,5 +727,5 @@ extension CommunityCockpitEntryTests {
             }
         }
     }
-    #endif
 }
+#endif

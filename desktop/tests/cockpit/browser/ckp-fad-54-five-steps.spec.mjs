@@ -61,11 +61,11 @@ const solSession=(n,effort,rate,state='running',minutesAgo=1)=>({sessionRef:Stri
 const row=(page,level)=>page.locator(`.sc-l[data-level="${level}"]`).first().evaluate(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2;});
 const centre=l=>l.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};});
 
-test('CKP-FAD-50/55 cards: use large (tokens until ≈cost exists), share bar in the subscription colour, "212M 17%", effort line; one session lamp, no heading (D467)',async({page})=>{
+test('CKP-FAD-50/55 cards: use large (tokens until ≈cost exists), share bar in the subscription colour, "17%" only (unpriced, D667), effort line; one session lamp, no heading (D467)',async({page})=>{
  await open(page);
  const sol=card(page,'Sol 6.1');
  await expect(sol.locator('.fd-strip')).toHaveAttribute('data-card','normal');
- expect(await lines(sol)).toEqual(['Sol 6.1','212M','212M 17%','High Med']); // ★ is a drawn glyph
+ expect(await lines(sol)).toEqual(['Sol 6.1','212M','17%','High Med']); // ★ is a drawn glyph
  await expect(sol.locator('.cd-rec .g-star')).toHaveCount(1);
  await expect(sol.locator('.eb')).toHaveCount(0); // CKP-FAD-04 superseded: no ability bars
  const bar=await sol.locator('.cd-bar').evaluate(e=>({w:getComputedStyle(e,'::before').width,full:e.getBoundingClientRect().width,colour:getComputedStyle(e,'::before').backgroundColor}));
@@ -167,13 +167,13 @@ test('CKP-FAD-54 the five steps, with their timings',async({page})=>{
  const sol=card(page,'Sol 6.1'),strip=sol.locator('.fd-strip'),travel=sol.locator('[role=slider]'),ghost=sol.locator('.fd-ghost'),lever=sol.locator('.fd-cap');
  // 1 normal: use on the card, the user's page on the screen.
  const normal=await lines(sol);
- await expect(page.locator('.mfd-page.pg-overview')).toHaveCount(1);
+ await expect(page.locator('[data-role=screen-page][data-page-id=overview]')).toHaveCount(1);
  const frame=await lever.getAttribute('data-frame');
  // 2 click: frame, content unchanged; the effort page comes in over 150 ms; page keys dim; Back · Fast below.
  await strip.click();
  await expect(sol).toHaveClass(/\bsel\b/);
  expect(await lines(sol)).toEqual(normal);
- const screen=page.locator('.mfd-page.pg-compare');
+ const screen=page.locator('[data-role=screen-page][data-page-id=compare]');
  await expect(screen).toHaveCount(1);
  expect(await screen.evaluate(e=>{const s=getComputedStyle(e);return [s.animationName,s.animationDuration];})).toEqual(['cd-page-in','0.15s']);
  await expect(page.locator('.mfd-pk')).toHaveClass(/\bdark\b/);
@@ -200,12 +200,12 @@ test('CKP-FAD-54 the five steps, with their timings',async({page})=>{
  // 5 cancel: the first Esc cancels only the trial (stays on the effort page); the ghost glides back over 280 ms, then hides.
  await page.keyboard.press('Escape');
  await expect(strip).toHaveAttribute('data-card','normal');
- await expect(page.locator('.mfd-page.pg-compare')).toHaveCount(1);
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toHaveCount(1);
  expect(await ghost.evaluate(e=>({back:e.classList.contains('back'),d:getComputedStyle(e).transitionDuration}))).toEqual({back:true,d:expect.stringContaining('0.28s')});
  await expect(ghost).toBeHidden({timeout:2000});
  // The second Esc returns to the page underneath and deselects; the page keys come back.
  await page.keyboard.press('Escape');
- await expect(page.locator('.mfd-page.pg-overview')).toHaveCount(1);
+ await expect(page.locator('[data-role=screen-page][data-page-id=overview]')).toHaveCount(1);
  await expect(page.locator('.fd-ch.sel')).toHaveCount(0);
  await expect(page.locator('.mfd-pk')).not.toHaveClass(/\bdark\b/);
  expect(await page.locator('#cockpit').getAttribute('data-sel-model')).toBeNull();
@@ -237,8 +237,8 @@ test('CKP-FAD-50 / LBL-2.2-51 the card follows the app range: 7d, 30d, Today',as
  data.history.models.recent30d={entities:1,totalObservedOutputTokens:2000e6,top:[{name:'sol',observedOutputTokens:999e6,observedRequests:9,share:.5}]};
  const receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw),sol=card(page,'Sol 6.1');
  expect(await receive(send('display',{data}))).toBe(true);
- expect((await lines(sol)).slice(1,3)).toEqual(['212M','212M 17%']);
- for(const [range,big,use] of [['30d','999M','999M 50%'],['7d','212M','212M 17%']]){
+ expect((await lines(sol)).slice(1,3)).toEqual(['212M','17%']);
+ for(const [range,big,use] of [['30d','999M','50%'],['7d','212M','17%']]){
   expect(await receive(send('shell',{...shell,range}))).toBe(true);
   await expect(sol.locator('.cd-big')).toHaveText(big);
   expect((await lines(sol)).slice(1,3)).toEqual([big,use]);
@@ -256,18 +256,18 @@ test('CKP-FAD-54 a second click on the card, or a click on empty fader space, de
  await opus.locator('.fd-strip').click(); // another card = the first is deselected
  await expect(page.locator('.fd-ch.sel')).toHaveCount(1);await expect(opus).toHaveClass(/\bsel\b/);
  await opus.locator('.fd-strip').click();
- await expect(page.locator('.fd-ch.sel')).toHaveCount(0);await expect(page.locator('.mfd-page.pg-compare')).toHaveCount(0);
- await sol.locator('.fd-strip').click();await expect(page.locator('.mfd-page.pg-compare')).toHaveCount(1);
+ await expect(page.locator('.fd-ch.sel')).toHaveCount(0);await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toHaveCount(0);
+ await sol.locator('.fd-strip').click();await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toHaveCount(1);
  const leds=await sol.locator('.fd-leds').evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+4,y:r.top+r.height/2};});
  await page.mouse.click(leds.x,leds.y); // the lamp row beside the lamp: empty space
- await expect(page.locator('.fd-ch.sel')).toHaveCount(0);await expect(page.locator('.mfd-page.pg-compare')).toHaveCount(0);
+ await expect(page.locator('.fd-ch.sel')).toHaveCount(0);await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toHaveCount(0);
 });
 
 test('CKP-FAD-54 Reduce Motion: the effort page switches without the fade and the ghost does not glide',async({page})=>{
  await open(page,{reduceMotion:true});
  const sol=card(page,'Sol 6.1');
  await sol.locator('.fd-strip').click();
- expect(await page.locator('.mfd-page.pg-compare').evaluate(e=>getComputedStyle(e).animationName)).toBe('none');
+ expect(await page.locator('[data-role=screen-page][data-page-id=compare]').evaluate(e=>getComputedStyle(e).animationName)).toBe('none');
  await sol.locator('[role=slider]').focus();await page.keyboard.press('ArrowUp');
  await expect(sol.locator('.fd-strip')).toHaveAttribute('data-card','try');
  await page.keyboard.press('Escape');
@@ -307,7 +307,7 @@ test('G3-134 an unlisted model with a readable name gets a card: its name, "Unli
  await expect(slider).toBeHidden();await expect(slider).toHaveAttribute('tabindex','-1');await expect(slider).not.toHaveAttribute('role','slider');
  await expect(slider).not.toHaveAttribute('aria-valuenow',/.*/);await expect(card3.getByRole('slider')).toHaveCount(0);
  await card3.locator('.fd-strip').click();
- await expect(page.locator('.mfd-page.pg-compare')).toHaveCount(0);
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toHaveCount(0);
  await expect(page.locator('.fd-ch.sel')).toHaveCount(0);
  // The published models keep their cards.
  await expect(card(page,'Sol 6.1')).toHaveCount(1);

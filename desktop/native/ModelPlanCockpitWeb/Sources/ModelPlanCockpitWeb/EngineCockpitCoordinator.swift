@@ -23,8 +23,17 @@ import ModelPlanWire
   var onDisplayAbandoned: (() -> Void)? { get set }
   /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
+  /// D641: the first-run tour's cockpit targets on screen (shutter, expand, cap); `refreshTourAnchors()` updates them.
+  var tourAnchorFrames: [String: CGRect] { get }
+  func refreshTourAnchors()
   /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
   var cockpitFrame: CGRect? { get }
+  /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
+  var isVisibleToUser: Bool { get }
+  /// D695: flash the window's edge (the Deck is already visible where the user asked for it).
+  func flashEdge()
+  /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
+  var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
   var entersWithRack: Bool { get }
   /// CKP-SHELL-20: build and load the page without showing it or taking focus.
@@ -33,6 +42,7 @@ import ModelPlanWire
   func requestClose()
   func updateAppearance(_ appearance: CockpitAppearance)
   func updateScope(_ key:String)
+  func selectScopeFromApp(_ key: String)
   /// CKP-SHELL-50: the app's range; before the page loads it only sets what the load carries (no repaint, no flicker).
   func updateRange(_ value: CockpitRange)
   /// WP-22 (macrevb-1062-3): the enlarged field's selection by public model id; nil clears it.
@@ -41,6 +51,10 @@ import ModelPlanWire
   func fieldClosed()
   /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
   func setAttached(_ attached: Bool)
+  /// D635: Center and Move to <display> (the display's frame; nil = where it is) from the Window menu and the menu bar menu.
+  func centerCockpit(onDisplay displayFrame: CGRect?)
+  /// D635: Bring Cockpit Back: to the front, pulled back onto a display when it is mostly off-screen.
+  func bringCockpitBack()
   /// G3-56: the acknowledged caution identities to restore; applied before the page loads.
   func setAckedCautions(_ ids:[String])
   /// D136: the favourite model ids to restore; applied before the page loads.
@@ -79,16 +93,24 @@ public extension CockpitPageSurface {
   var onRenderVerified: (() -> Void)? { get { nil } set {} }
   var onDisplayAbandoned: (() -> Void)? { get { nil } set {} }
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
+  var tourAnchorFrames: [String: CGRect] { [:] }
+  func refreshTourAnchors() {}
   var cockpitFrame: CGRect? { nil }
+  var isVisibleToUser: Bool { true }
+  func flashEdge() {}
+  var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
   func requestClose() { discard() }
   func updateAppearance(_ appearance: CockpitAppearance) {}
   func updateScope(_ key:String) {}
+  func selectScopeFromApp(_ key: String) { updateScope(key) }
   func updateRange(_ value: CockpitRange) {}
   func selectModel(_ id:String?) {}
   func fieldClosed() {}
   func setAttached(_ attached: Bool) {}
+  func centerCockpit(onDisplay displayFrame: CGRect?) {}
+  func bringCockpitBack() {}
   func setAckedCautions(_ ids:[String]) {}
   func setPinnedModels(_ ids:[String]) {}
   func setPlugins(_ json: Data) {}
@@ -195,7 +217,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func selectScope(_ key: String) {
     guard CockpitMemberScopes.isValidKey(key), !CockpitMemberScopes.isIndexedFallback(key), !hiddenMembers.contains(key),
       scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
-    selectedScope = key; page?.updateScope(key)
+    selectedScope = key; page?.selectScopeFromApp(key)
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.
@@ -387,8 +409,17 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onShellChanged: (() -> Void)?
   /// D88: the presented page's detach / put-back key, for the one-time hints.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? { presented ? page?.attachmentHintAnchor : nil }
+  /// D641: the presented page's tour targets.
+  public var tourAnchorFrames: [String: CGRect] { presented ? page?.tourAnchorFrames ?? [:] : [:] }
+  public func refreshTourAnchors() { if presented { page?.refreshTourAnchors() } }
   /// G3-80: the presented page's window frame.
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
+  /// D695: the presented page's window can be seen by the user.
+  public var isVisibleToUser: Bool { presented ? page?.isVisibleToUser ?? false : false }
+  /// D695: the presented page's edge flash.
+  public func flashEdge() { if presented { page?.flashEdge() } }
+  /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
+  public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
 
   public init(downstream: (any EngineClientEventConsumer)? = nil, makePage: @escaping PageFactory) {
     self.downstream = downstream
@@ -687,11 +718,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     onIntent?(intent)
   }
+  private var lastAppearance: CockpitAppearance?
   public func updateAppearance(_ appearance: CockpitAppearance) {
     hiddenMembers = Set(appearance.hiddenMembers)
     if hiddenMembers.contains(selectedScope) {
       selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all")
     }
+    if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
+    lastAppearance = appearance
     page?.updateAppearance(appearance)
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
@@ -700,6 +734,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func fieldClosed() { page?.fieldClosed() }
   /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
   public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
+  public func centerCockpit(onDisplay displayFrame: CGRect?) { guard presented else { return }; page?.centerCockpit(onDisplay: displayFrame) }
+  public func bringCockpitBack() { guard presented else { return }; page?.bringCockpitBack() }
   /// User close retains the page until its normal transition completes.
   /// Privacy/shutdown continue to use close() for immediate disposal.
   public func requestClose() {

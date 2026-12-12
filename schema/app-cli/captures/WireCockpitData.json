@@ -396,6 +396,7 @@
       "basis": "synthetic",
       "currency": "USD",
       "pricesAsOf": "synthetic",
+      "publicationStale": false,
       "daily": [
         {
           "at": "synthetic",
@@ -417,6 +418,9 @@
       "models": {
         "today": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -426,6 +430,9 @@
         ],
         "recent7d": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -435,6 +442,9 @@
         ],
         "recent30d": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -924,6 +934,7 @@
         },
         "accounts": [
           {
+            "kind": "subscription",
             "today": {
               "observedOutputTokens": 12000,
               "generationTps": 42,
@@ -960,6 +971,7 @@
             },
             "refreshNotBefore": "2026-10-29T12:00:00.123456789Z",
             "route": "saved_login_api",
+            "sourceDetail": "cli",
             "subscriptionRef": "0123456789abcdef",
             "accountLocator": "0123456789abcdef",
             "plan": {
@@ -973,7 +985,9 @@
             "credits": {
               "balance": 42.5,
               "unit": "synthetic",
-              "currency": "USD"
+              "currency": "USD",
+              "baseline": 42.5,
+              "baselineSince": "2026-10-29T12:00:00.123456789Z"
             },
             "valueState": "current",
             "observedAt": "2026-10-29T12:00:00.123456789Z",
@@ -1080,6 +1094,7 @@
         {
           "tool": "codex",
           "account": {
+            "kind": "subscription",
             "today": {
               "observedOutputTokens": 12000,
               "generationTps": 42,
@@ -1116,6 +1131,7 @@
             },
             "refreshNotBefore": "2026-10-29T12:00:00.123456789Z",
             "route": "saved_login_api",
+            "sourceDetail": "cli",
             "subscriptionRef": "0123456789abcdef",
             "accountLocator": "0123456789abcdef",
             "plan": {
@@ -1129,7 +1145,9 @@
             "credits": {
               "balance": 42.5,
               "unit": "synthetic",
-              "currency": "USD"
+              "currency": "USD",
+              "baseline": 42.5,
+              "baselineSince": "2026-10-29T12:00:00.123456789Z"
             },
             "valueState": "current",
             "observedAt": "2026-10-29T12:00:00.123456789Z",

@@ -38,6 +38,9 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 	if !known {
 		return errors.New("scope unavailable")
 	}
+	if adapter := readerAdapters[definition.Tool]; adapter != nil && definition.Class != consent.Local && scope != adapter.ConsentScope() {
+		return errors.New("reader scope does not match selected adapter")
+	}
 	admission := admissionFor(p)
 	if !admission.State().AllowsScope(scope, admission.Mode()) || !consent.CurrentFence(admission.Fence()) {
 		return errors.New("reader not permitted")
@@ -81,7 +84,7 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 	}
 	if scope == consent.ScopeCodexRuntimeUsage {
 		home, _ := os.UserHomeDir()
-		return RefreshCodexAccountDiscover(ctx, p.Cache, home, now)
+		return refreshCodexAccount(ctx, p, codexDiscover(p.Cache, home), now)
 	}
 	return RefreshNativeProviders(context.WithValue(ctx, refreshScopeKey{}, scope), p, now, []string{definition.Tool})
 }

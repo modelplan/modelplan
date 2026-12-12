@@ -39,12 +39,12 @@ async function open(page,{locale='zh-CN',data=band(),range}={}){
  return {send,receive,data};
 }
 
-const cols=page=>page.locator('.eng-cols > .ec[data-col]:not(.pl-col)');
+const cols=page=>page.locator('[data-role=subscription-column][data-col]:not(.pl-col)');
 const PAGES=page=>page.locator('.pg-calendar .cal-page');
 async function openCalendar(page,locale,range,only){
  const {send,receive}=await open(page,{locale});
  if(only){await cols(page).nth(1).locator('.ec-strip').click({position:{x:2,y:60}});}
- else await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ else await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  expect(await receive(send('shell',{...shell,range}))).toBe(true);
  const cal=PAGES(page);await expect(cal).toHaveAttribute('data-view',range);
  return {cal,send,receive};
@@ -74,17 +74,19 @@ test(`D466 D145 D138 the 日历 tab never shows a plain day list: ${range}, ${on
  }
 });
 
-// b8-owner-2 (build-7 report): the 日历 page had an empty bottom key bar; it carries the 今天 / 7天 / 30天 key like the other pages.
+// b8-owner-2 (build-7 report) / D667: the 日历 page has no bottom bar of its own (its only option was the range); the strip's
+// 今天 / 7天 / 30天 keys are the one range and drive the calendar view.
 for(const locale of ['zh-CN','en'])
-test(`b8-owner-2 the calendar footer has the range key wired to the app range (${locale})`,async({page})=>{
+test(`b8-owner-2 / D667 the calendar has no second range key; the strip keys drive its view (${locale})`,async({page})=>{
  const {cal,send,receive}=await openCalendar(page,locale,'today',false);
- const key=page.locator('.mfd-ok [data-opt="range"]');await expect(key).toHaveCount(1);
+ await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);await expect(page.locator('.mfd-ok')).toBeHidden();
+ const key=page.locator('.ck-range');
  const labels=locale==='en'?['Today','7d','30d']:['今天','7天','30天'];
- expect(await key.locator('b[data-choice]').allTextContents()).toEqual(labels);
- await expect(key.locator('b[data-choice="today"]')).toHaveClass(/\bon\b/);
- await key.locator('b[data-choice="30d"]').click();
+ expect(await key.locator('.rk-label').allTextContents()).toEqual(labels);
+ await expect(key.locator('[data-role=range-key][data-range-key="today"]')).toHaveAttribute('aria-checked','true');
+ await key.locator('[data-role=range-key][data-range-key="30d"]').click();
  const asked=await page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='rangeSelect'));
  expect(asked.length).toBeGreaterThan(0);expect(JSON.stringify(asked.at(-1))).toContain('30d');
  await expect(cal).toHaveAttribute('data-view','30d');
- await expect(key.locator('b[data-choice="30d"]')).toHaveClass(/\bon\b/);
+ await expect(key.locator('[data-role=range-key][data-range-key="30d"]')).toHaveAttribute('aria-checked','true');
 });

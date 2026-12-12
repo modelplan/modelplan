@@ -35,7 +35,7 @@ test('browser rejects malformed/unknown input; private HTML is text and clear pr
   const {send}=await open(page);
   const data=sample();data.projection.rows[0].name.en='<img src=x onerror="window.__xss=true"> PRIVATE-CANARY';
   await display(page,send,data);
-  await expect(page.locator('.ck-eng')).toContainText('PRIVATE-CANARY');
+  await expect(page.locator('[data-role=quota-panel]')).toContainText('PRIVATE-CANARY');
   expect(await page.evaluate(()=>window.__xss)).toBeUndefined();
   expect(await page.locator('.private-content img').count()).toBe(0);
   for(const raw of ['{','null',send('plugin/install'),send('display',{data:{...sample(),credentials:'forbidden'}})])expect(await receive(page,raw)).toBe(false);
@@ -239,7 +239,7 @@ test('fixed keyboard-reachable actions have current context; reduced motion has 
   const event=await page.evaluate(()=>window.__events.filter(e=>e.type==='action').at(-1));
   expect(event.action).toBe('openSettings');expect(event.generation).toBe('41');
   expect(await page.evaluate(()=>document.getAnimations().length)).toBe(0);
-  const subscription=page.getByRole('button',{name:/^Codex · Shortcut key 1$/});await expect(subscription).toBeVisible();await subscription.focus();await page.keyboard.press('Enter');
+  const subscription=page.getByRole('button',{name:/^Codex · Shortcut key ⌥1$/});await expect(subscription).toBeVisible();await subscription.focus();await page.keyboard.press('Enter');
   const scopeEvent=await page.evaluate(()=>window.__events.filter(e=>e.type==='action').at(-1));
   expect(scopeEvent.action).toBe('scopeSelect');expect(scopeEvent.key).toBe(sample().projection.rows[0].accounts[0].subscriptionRef);expect(scopeEvent.generation).toBe('41');
   expect(await page.locator('svg,canvas,img').count()).toBe(0);

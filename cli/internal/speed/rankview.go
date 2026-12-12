@@ -3,6 +3,8 @@ package speed
 import (
 	"sort"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 // Usage rankings (owner decision D470): every session and every project ranked by one measure, total tokens
@@ -499,7 +501,7 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 			if r.Source == "codex" && unnamedModel(model) {
 				model = FallbackModel(d) // the dated approximation the row's model shows (modelApprox)
 			}
-			usd, ok := p.Request(r.Source, model, r.Tier, r.Buckets)
+			usd, ok := requestAt(p, r.Source, model, r.Tier, r.At, r.Buckets)
 			c.add(usd, r.Buckets.Sum(), ok)
 		}
 		c.settle()
@@ -514,12 +516,25 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 			row.TokenKinds = *d.Kinds
 		}
 		b, known := rowBuckets(&row)
-		if !known {
-			c.add(0, max(b.Sum(), d.ObservedOutputTokens), false)
-			continue
+		var reported *int64
+		if regional, ok := p.(ProviderPricer); ok && s.Source == "zcode" && len(d.EndpointBuckets) > 0 {
+			var accounted tokenacct.Buckets
+			for _, bucket := range d.EndpointBuckets {
+				usd, ok, _ := regional.AggregateForProvider(s.Source, d.Model, bucket.Provider, bucket.Buckets)
+				c.add(usd, bucket.Sum(), ok)
+				accounted.Add(bucket.Buckets)
+			}
+			b, known, reported = leaveSlots(b, known, row.TotalTokens, accounted)
 		}
-		usd, ok, _ := p.Aggregate(s.Source, d.Model, b)
-		c.add(usd, b.Sum(), ok)
+		if known {
+			usd, ok, _ := p.Aggregate(s.Source, d.Model, b)
+			c.add(usd, b.Sum(), ok)
+		} else {
+			c.add(0, b.Sum(), false)
+		}
+		if reported != nil {
+			c.add(0, max(*reported-b.Sum(), 0), false)
+		}
 	}
 	c.settle()
 	return c

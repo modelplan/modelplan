@@ -29,7 +29,7 @@ function fixture(extra={}) {
 
 
 // CKP-SHELL-50 (WP-09): the totals follow the app's range, which starts at 7d; the overview cases are about the 30-day total.
-const to30=page=>page.locator('[data-opt="range"] b').nth(2).click();
+const to30=page=>page.locator('[data-role=range-key][data-range-key="30d"]').click();// D667: the strip's keys are the one range
 const label=page=>page.locator('.ov-top .lbl').first().textContent();
 test('D63 a record shorter than 30 days labels the 30-day total with its start',async({page})=>{
  await open(page,fixture().data);
@@ -54,12 +54,12 @@ for(const back of [29,40])test(`D63 a record of ${back+1} days keeps the plain 3
 });
 test('D63 the Subscription usage block names a record shorter than its window',async({page})=>{
  await open(page,fixture({dailyFrom:localDay(2)}).data);
- await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();
+ await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();
  await expect(page.locator('.sp-stats .stat-h')).toHaveText('7d usage · Linked tools · Recorded since Nov 2');
 });
 test('D63 a full week of record keeps the plain 7-day heading',async({page})=>{
  await open(page,fixture({dailyFrom:localDay(6)}).data);
- await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();
+ await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();
  await expect(page.locator('.sp-stats .stat-h')).toHaveText('7d usage · Linked tools');
 });
 test('D63 a calendar-invalid first day is not shown as a shifted date',async({page})=>{

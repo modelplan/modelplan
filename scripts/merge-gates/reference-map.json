@@ -1,5 +1,5 @@
 {
-  "_doc": "Path areas that must name the reference app they follow (docs/readers/integration-standard.md section 3). To cover a new area add one group: paths are regexes tested against each changed path (case-insensitive); apps are the allowed references (keys of REFERENCE_APPS in rules.mjs). A PR touching several groups needs an allowed app for each. A group with portGate true is enforced, not advisory (D507): the PR body also needs a 'Ported from:' block and a 'Deviations:' block, every cited <app>@<sha> <path> must exist in the app's repo at that sha, and 'Reference: none (...)' passes only with the reference-none-ok label. 'Reference: none (<reason>)' needs a reason of at least 20 characters. 'dirs' lists the directories that carry a generated AGENTS.md and CLAUDE.md (node scripts/merge-gates/reference-docs.mjs --write regenerates them; the merge-gates test fails when they drift). 'hint' says which files in a shared directory belong to the group. Per-tool rule (D507, owner 2026-12-02): 'toolScope' lists the paths the rule covers; in them every changed path must match an aspect of a 'tools' entry (aspect -> path regexes, a primary reference, a secondary), or a 'shared' regex (tool-independent code), or be a test or Markdown file. A path matching a tool aspect needs that aspect's PRIMARY app in the PR's 'Ported from:' block; citing only the secondary needs a Deviations line naming the primary and why. A path matching nothing is a new adapter and fails until its tool has an entry here (docs/readers/integration-standard.md section 3a). A shared file changed for one tool may be attributed with a body line 'Tool: <tool>/<aspect>' (e.g. 'Tool: kimi/quota'). Pins in 'pins' are the 2026-12-02 survey; the gate checks the cited app, not the sha. antigravity_state.go is shared: it is ModelPlan's own cache, lock and consent layer around the reader, not a port of Token Monitor probe.js.",
+  "_doc": "Path areas that must name the reference app they follow (docs/readers/integration-standard.md section 3). To cover a new area add one group: paths are regexes tested against each changed path (case-insensitive); apps are the allowed references (keys of REFERENCE_APPS in rules.mjs). A PR touching several groups needs an allowed app for each. A group with portGate true is enforced, not advisory (D507): the PR body also needs a 'Ported from:' block and a 'Deviations:' block, every cited <app>@<sha> <path> must exist in the app's repo at that sha, and 'Reference: none (...)' passes only with the reference-none-ok label. 'Reference: none (<reason>)' needs a reason of at least 20 characters. 'dirs' lists the directories that carry a generated AGENTS.md and CLAUDE.md (node scripts/merge-gates/reference-docs.mjs --write regenerates them; the merge-gates test fails when they drift). 'hint' says which files in a shared directory belong to the group. Per-tool rule (D507, owner 2026-12-02): 'toolScope' lists the paths the rule covers; in them every changed path must match an aspect of a 'tools' entry (aspect -> path regexes, a primary reference, a secondary), or a 'shared' regex (tool-independent code), or be a test or Markdown file. A path matching a tool aspect needs that aspect's PRIMARY app in the PR's 'Ported from:' block; citing only the secondary needs a Deviations line naming the primary and why. A path matching nothing is a new adapter and fails until its tool has an entry here (docs/readers/integration-standard.md section 3a). A shared file changed for one tool may be attributed with a body line 'Tool: <tool>/<aspect>' (e.g. 'Tool: kimi/quota'). Pins in 'pins' are the 2026-12-02 survey; the gate checks the cited app, not the sha. antigravity_state.go is shared: it is ModelPlan's own cache, lock and consent layer around the reader, not a port of Token Monitor probe.js. Each shipped tool's 'selection' (D507 amendment, owner 2026-12-04, row D563) names the reference function that chooses its sources (order and fallback); it must equal the first pinned function of the provider's selection in cli/internal/quota/routes.registry.json, and node scripts/route-selectors.mjs --check fails when they differ. It maps no paths, so it does not change the per-tool rule.",
   "noneReasonMinLength": 20,
   "repos": {
     "CodexBar": "https://github.com/steipete/CodexBar",
@@ -18,6 +18,7 @@
       "portGate": true,
       "paths": [
         "^cli/internal/(quota|detect|localusage|speed|consent)/",
+
         "^desktop/native/.*/Sources/.*ReaderCause[^/]*\\.swift$",
         "^desktop/cockpit/src/(.*/)?reader-?causes?[^/]*$"
       ],
@@ -31,6 +32,9 @@
         "OpenUsage"
       ],
       "dirs": [
+        "cli/internal/readers",
+        "cli/internal/rows",
+        "cli/internal/appserver",
         "cli/internal/quota",
         "cli/internal/detect",
         "cli/internal/localusage",
@@ -89,6 +93,12 @@
     "Tokei": "22da3252"
   },
   "tokeiRule": "Tokei has no licence file: may be cited as behaviour for definitions (speed, cache hit) but never as primary or secondary for code.",
+  "routeShared": [
+    "^cli/internal/readers/",
+    "^cli/internal/rows/",
+    "^cli/internal/appserver/(refresh[^/]*|automatic_refresh|live_refresh_policy|observe_loop|backend|account_today|wire/(?:types|results|null_policy|redact)|member_(?:deadline|refresh)|shared_(?:rows|backend)|credential(?:s|_broker)|readerkey)\\.go$",
+    "^cli/internal/quota/(production|quota_native|reader_client|readerattempt|refresh_schedule|scope_execute|report_rows)\\.go$"
+  ],
   "toolScope": [
     "^cli/internal/(quota|detect|localusage|speed)/"
   ],
@@ -96,7 +106,7 @@
     "^cli/internal/detect/(catalogue|detect|seen)\\.go$",
     "^cli/internal/detect/opencodego_lock_(other|unix)\\.go$",
     "^cli/internal/localusage/(accounting|cache_namespace|history_[a-z]+|production|projection)\\.go$",
-    "^cli/internal/quota/(admission_policy|browser_session|cache_memo|capture_provenance|connect|day_rate|doctor_readers|erase_scope|forget_identity|identity|manualkey[a-z_]*|member_refresh|production|quota|quota_native|reader_client|reader_errors|readerattempt|readerstate|refresh_outcome|refresh_schedule|report_rows|reportedmodels|scope_execute|sources)\\.go$",
+    "^cli/internal/quota/(admission_policy|browser_session|cache_memo|capture_provenance|connect|day_rate|doctor_readers|erase_claude_quota_history|erase_quota_history|erase_scope|forget_identity|identity|ledger_feeds|manualkey[a-z_]*|member_refresh|production|quota|quota_native|reader_client|reader_errors|readerattempt|readerstate|refresh_outcome|refresh_schedule|report_rows|reportedmodels|scope_execute|sources)\\.go$",
     "^cli/internal/quota/(codexbar-pin|routes\\.registry)\\.json$",
     "^cli/internal/quota/antigravity_state\\.go$",
     "^cli/internal/speed/(accounting[a-z_]*|admission|cleared|cost|daily|day_memo|fileid_[a-z]+|history|hourly|jsonreduce|live|lock[a-z_]*|perf[a-z_]*|project|projectid|rankview|speed|sqlite|summary|tokens)\\.go$"
@@ -156,6 +166,12 @@
             "file": "Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ForkCoverage.swift"
           }
         }
+      },
+      "selection": {
+        "app": "CodexBar",
+        "sha": "a26ca57b",
+        "file": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
+        "symbol": "resolveStrategies"
       }
     },
     {
@@ -207,6 +223,12 @@
             "file": "Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ClaudeProjects.swift"
           }
         }
+      },
+      "selection": {
+        "app": "Pulse",
+        "sha": "7e248229",
+        "file": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+        "symbol": "fetch(source:"
       }
     },
     {
@@ -290,6 +312,12 @@
             "symbol": "zcodeReading"
           }
         }
+      },
+      "selection": {
+        "app": "TokenMonitor",
+        "sha": "9c63e554",
+        "file": "src/shared/providers/zai/limits.js",
+        "symbol": "fetchZaiLimits"
       }
     },
     {
@@ -337,6 +365,12 @@
             "file": "Sources/Pulse/Usage/KimiCLIStore.swift"
           }
         }
+      },
+      "selection": {
+        "app": "CodexBar",
+        "sha": "a26ca57b",
+        "file": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
+        "symbol": "resolveStrategies"
       }
     },
     {
@@ -352,6 +386,12 @@
             "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift"
           }
         }
+      },
+      "selection": {
+        "app": "Pulse",
+        "sha": "fd98328a",
+        "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift",
+        "symbol": "fetch"
       }
     },
     {
@@ -382,6 +422,12 @@
             "file": "Sources/Pulse/Usage/Readers/MiniMaxCodeSessionReader.swift"
           }
         }
+      },
+      "selection": {
+        "app": "CodexBar",
+        "sha": "a26ca57b",
+        "file": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
+        "symbol": "resolveStrategies"
       }
     },
     {
@@ -443,6 +489,12 @@
             "symbol": "antigravityVerdict"
           }
         }
+      },
+      "selection": {
+        "app": "TokenMonitor",
+        "sha": "9c63e554",
+        "file": "src/shared/providers/antigravity/limits.js",
+        "symbol": "fetchAntigravityLimits"
       }
     },
     {
@@ -479,6 +531,12 @@
             "file": "Sources/Pulse/Usage/Readers/GeminiSessionReader.swift"
           }
         }
+      },
+      "selection": {
+        "app": "CodexBar",
+        "sha": "a26ca57b",
+        "file": "Sources/CodexBarCore/Providers/Gemini/GeminiProviderDescriptor.swift",
+        "symbol": "resolveStrategies"
       }
     },
     {
@@ -515,6 +573,12 @@
             "file": "Sources/Pulse/Usage/Readers/CopilotLogReader.swift"
           }
         }
+      },
+      "selection": {
+        "app": "CodexBar",
+        "sha": "a26ca57b",
+        "file": "Sources/CodexBarCore/Providers/Copilot/CopilotProviderDescriptor.swift",
+        "symbol": "resolveStrategies"
       }
     },
     {
@@ -565,6 +629,12 @@
             "file": "Sources/CodexBarCore/Providers/Cursor/CursorLocalJSONReader.swift"
           }
         }
+      },
+      "selection": {
+        "app": "Pulse",
+        "sha": "7e248229",
+        "file": "Sources/Pulse/Providers/CursorUsageService.swift",
+        "symbol": "fetch"
       }
     },
     {
@@ -596,6 +666,12 @@
             "symbol": "kiro"
           }
         }
+      },
+      "selection": {
+        "app": "Pulse",
+        "sha": "7e248229",
+        "file": "Sources/Pulse/Providers/KiroUsageService.swift",
+        "symbol": "fetch"
       }
     },
     {
@@ -649,6 +725,12 @@
             "file": "Sources/CodexBarCore/Providers/OpenCode/OpenCodeLocalHistoryAdapter.swift"
           }
         }
+      },
+      "selection": {
+        "app": "CodexBar",
+        "sha": "a26ca57b",
+        "file": "Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoProviderDescriptor.swift",
+        "symbol": "resolveStrategies"
       }
     },
     {
@@ -734,6 +816,12 @@
             "file": "src/shared/clientSources.js"
           }
         }
+      },
+      "selection": {
+        "app": "Pulse",
+        "sha": "7e248229",
+        "file": "Sources/Pulse/Providers/GrokUsageService.swift",
+        "symbol": "fetch()"
       }
     },
     {

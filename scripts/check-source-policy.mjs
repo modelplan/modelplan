@@ -1,4 +1,4 @@
-import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, workflowProblems } from "./workflow-policy.mjs";
+import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, trustedMacCaptureProblems, trustedMacPinProblems, workflowProblems } from "./workflow-policy.mjs";
 import assert from "node:assert/strict";
 import { verifyPortholePack } from "./check-porthole-pack.mjs";
 import { readFile } from "node:fs/promises";
@@ -13,13 +13,11 @@ const policy = JSON.parse(await read("source-policy.json"));
 verifyFontPack(root);
 verifyPortholePack(root);
 execFileSync(process.execPath, [resolve(root, "scripts/quota-colour.mjs"), "--check"]);
-const tracked = execFileSync(
-  "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\0")
-  .filter(Boolean);
+const gitList = (...args) =>
+  execFileSync("git", ["ls-files", ...args, "-z"], { cwd: root, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+const tracked = gitList("--cached", "--others", "--exclude-standard");
 const reserved = policy.reservedVisuals;
 const inReserved = (p) => p.startsWith(reserved.prefix);
 for (const p of tracked) {
@@ -125,7 +123,16 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     continue;
   }
   if (p === "desktop/native/tools/package-neutral.sh") {
-    assert.equal(code.split("official-visuals").length, 3, "one native visual license reference and one app icon reference");
+    assert.equal(code.split("official-visuals").length, 4, "one native visual license, app icon and TE template reference");
+    const officialIconBlock = [
+      'if [ "$edition" = official ]; then',
+      '    cp "$repo_root/desktop/official-visuals/icons/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"',
+      '    mkdir -p "$app/Contents/Resources/TE"',
+      '    for size in 16 32; do',
+      '        cp "$repo_root/desktop/official-visuals/te/menubar-mark-v2-$size.png" "$app/Contents/Resources/TE/"',
+      '    done',
+    ].join("\n");
+    assert.ok(code.includes(officialIconBlock), "the two reserved TE template representations are copied in the official branch");
     assert.ok(code.includes('cp "$repo_root/desktop/official-visuals/icons/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"'), "exact native app icon copy");
     assert.ok(code.includes('cp "$repo_root/desktop/official-visuals/LICENSE.md" "$app/Contents/Resources/VISUAL-LICENSE.md"'), "exact native visual license copy");
     continue;
@@ -141,8 +148,8 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     assert.ok(code.includes('"desktop/official-visuals/runtime/field-scene/launch-field.js"'), "exact three.js attribution path");
     continue;
   }
-  assert.ok(["desktop/build.mjs", "desktop/cockpit/build.mjs"].includes(p), "community build must not read the reserved visuals: " + p);
-  const end = p === "desktop/cockpit/build.mjs" ? "} else {" : "} else if (external) {";
+  assert.ok(p === "desktop/cockpit/build.mjs", "community build must not read the reserved visuals: " + p);
+  const end = "} else {";
   const branch = code.slice(code.indexOf("if (official) {"), code.indexOf(end));
   assert.ok(
     code.indexOf("if (official) {") >= 0 && code.split("official-visuals").length === branch.split("official-visuals").length,
@@ -193,11 +200,17 @@ for (const p of tracked.filter(isWorkflowFile)) {
   }
 }
 {
+  const files = {};
+  for (const p of tracked.filter(isWorkflowFile)) files[p] = (await read(p)).toString();
+  const problems = [...trustedMacCaptureProblems(files[".github/workflows/trusted-mac.yml"]), ...trustedMacPinProblems(files)];
+  assert.deepEqual(problems, [], "trusted-mac capture and pin (D715): " + problems.join(", "));
+}
+{
   const problems = guiGuardProblems((await read(".github/workflows/trusted-mac.yml")).toString());
   assert.deepEqual(problems, [], "trusted-mac GUI guard (D94): " + problems.join(", "));
 }
 assert.ok(
-  !(await read("desktop/build.mjs"))
+  !(await read("desktop/cockpit/build.mjs"))
     .toString()
     .includes("kit('kit/tokens.css')"),
   "community build must not silently load official visual kit",

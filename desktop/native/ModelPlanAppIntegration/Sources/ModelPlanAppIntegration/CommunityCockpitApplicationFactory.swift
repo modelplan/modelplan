@@ -43,6 +43,8 @@ import ModelPlanResources
     public static var verificationCockpitTrace: ((String) -> Void)?
     /// False measures the open without a prewarmed page, as before CKP-SHELL-20.
     static var verificationPrewarm = true
+    /// D709 report fixtures use the archived Rocket page in the pinned official bundle.
+    static var verificationFrozenRocket = false
     /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
     static var verificationResourcePlugin = false
     /// The resource journey's synthetic reader (the installed app reads this Mac with SystemResourceReader).
@@ -120,6 +122,12 @@ import ModelPlanResources
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
+            let openedForGlance = coordinator.onOpened
+            coordinator.onOpened = { [weak application] in
+                openedForGlance?()
+                application?.teDeckBecameVisible()
+            }
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
@@ -142,10 +150,62 @@ import ModelPlanResources
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })
             }
         }
+        if owner.usesTE && makeSettingsSurface == nil {
+            application.settingsHost.makeTEWindow = { [weak owner] in
+                guard let owner else { return nil }
+                owner.prepare()
+                await owner.awaitPreparedBundle()
+                guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
+                return TEAuxiliaryPanel(bundle: bundle)
+            }
+            application.settingsHost.showTEReplay = { [weak application] in application?.showConsole() }
+            application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
+        }
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
+        owner.deckConsent = { [weak application, weak owner] tool, sources in
+            guard let application, let owner, let page = owner.currentPage, let window = page.window,
+                  page.isInFront, window.attachedSheet == nil else { return }
+            let controller = application.scopeConsentEntry.controller
+            guard let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: sources) else { return }
+            let english = owner.appearance.locale == .en
+            let name = SettingsConnectionTool(rawValue: tool)?.title ?? tool
+            let paths = sources.sorted().map { source in
+                source == "runtime"
+                    ? (english ? "Local runtime interface" : "本机运行时接口")
+                    : (english ? "The tool’s status-line readings" : "该工具的状态栏读数")
+            }
+            let disclosure = english
+                ? "ModelPlan reads quota windows, remaining amounts and reset times. These readings stay on this Mac."
+                : "ModelPlan 读取额度窗口、余量和重置时间。这些读数只保存在这台 Mac 上。"
+            let alert = NSAlert()
+            alert.messageText = (english ? "Allow quota reading for " : "允许读取额度 · ") + name
+            alert.informativeText = (paths + [disclosure]).joined(separator: "\n")
+            alert.addButton(withTitle: english ? "Allow and read" : "同意并读取").keyEquivalent = ""
+            alert.addButton(withTitle: english ? "Cancel" : "取消").keyEquivalent = "\u{1b}"
+            alert.window.defaultButtonCell = nil
+            Task { @MainActor [weak owner, weak page, weak window] in
+                guard let page, let window, owner?.currentPage === page, page.isInFront,
+                      window.attachedSheet == nil else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                let reply = await alert.beginSheetModal(for: window)
+                guard reply == .alertFirstButtonReturn, owner?.currentPage === page, window.isVisible,
+                      page.stillDisclosesDeckQuota(forTool: tool, sources: sources) else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                await controller.confirm(confirmation.id)
+            }
+        }
+        owner.finishTETour = { [weak application] in
+            Task { @MainActor in
+                _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
+            }
+        }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -248,6 +308,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var refreshMember: ((String) -> Void)?
+    var finishTETour: (() -> Void)?
+    var deckConsent: ((String, Set<String>) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
     var currentSize: (() -> SettingsSize?)?
@@ -259,7 +321,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     weak var presence: PulseDockPresence?
     /// The presence tracks windows weakly; the owner keeps the current page's adapter alive.
     private var presenceWindow: DetachedCockpitPresence?
-    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Widget Size, Help.
+    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
     func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
         let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
             actions: .init(settings: { [weak self] in self?.settings?() },
@@ -274,7 +336,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var pageFailure: ((CockpitWindowFailure) -> Void)?
     var anchor: (() -> CGRect?)?
     var statusScreen: (() -> CGRect?)?
-    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (G3-128: attached is always
+    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (D627: attached goes to
     /// the menu bar icon's display).
     var openPoint: (() -> CGPoint?)?
     /// D204 (G3-94): the widget ignition's frame on screen; its press is not an outside click.
@@ -282,8 +344,31 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var widgetFrame: (() -> CGRect?)?
     var verifiedBundle: VerifiedCockpitBundle?
     let shell = CockpitShellSession()
-    var appearance=CockpitAppearance(theme:.night,locale:.en,profile:.full)
-    init(bundle: URL,settingsStore: SettingsStore) { self.bundle=bundle;self.settingsStore=settingsStore }
+    var appearance: CockpitAppearance
+    private let ownerDeckSkin: CockpitAppearance.Skin?
+    private(set) var teFeel = TESurfacePreferences()
+    var usesTE: Bool { ownerDeckSkin != nil }
+    private let teStartup = Date()
+    private var teStartupWindow: Bool { usesTE && teFeel.selfTest && (0..<5).contains(Date().timeIntervalSince(teStartup)) }
+
+    func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
+        guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
+        switch preferences.te.appearance {
+        case .day: return .teSilver
+        case .night: return .teBlack
+        case .system: return .teSystem
+        }
+    }
+    init(bundle: URL, settingsStore: SettingsStore) {
+        self.bundle = bundle; self.settingsStore = settingsStore
+        let ownerTest = Bundle(url: bundle)?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
+        var skin: CockpitAppearance.Skin? = ownerTest ? .teSystem : nil
+        #if MODELPLAN_TEST_ONLY_SPI
+        if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
+        #endif
+        ownerDeckSkin = skin
+        appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin ?? .graphite)
+    }
     /// G3-42: hashing the helper and every bundle file took the main thread on each click. The app's identity and
     /// bundle are checked once per launch, away from the click; every served file is still checked again as it loads.
     /// WP-17 (CKP-SHELL-54): a click or the prewarm before this finishes waits for it (`awaitPreparedBundle`) instead of
@@ -358,16 +443,18 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .night:theme = .night
         case .system:theme=NSApplication.shared.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? .night:.day
         }
+        teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:snapshot.preferences.skin == .grey ? .grey:.graphite)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
+        teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:e.skin == .grey ? .grey:.graphite)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -565,7 +652,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private let schedule: CockpitArm
     init(owner:CockpitConsoleOwner,composition:EngineDockMenuComposition,
          isForeground: @escaping @MainActor () -> Bool = { NSApp.isActive },
-         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate() } },
+         activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate(ignoringOtherApps: true) } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
          noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
          slowDeadline: Duration = SharedEngineCockpitConsole.defaultSlowDeadline,
@@ -649,8 +736,26 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         let value=FieldPayload(language:owner.appearance.locale == .en ? "en":"zh",reduceMotion:owner.appearance.reduceMotion,lowPower:lowPower,models:models,mine:mine,onlyMine:onlyMine,focus:focus,asOf:asOf)
         return (try? JSONEncoder().encode(value)).flatMap { String(data:$0,encoding:.utf8) }
     }
+    /// Designer ruling (#1706 open item): knob detents reach the approved haptic below at most every 40 ms; the resting
+    /// detent always does (`TEDetentGate`).
+    private var detentGate = TEDetentGate()
+    private var detentSettle: CockpitConsoleTimer?
     func handle(_ intent:CockpitIntent) {
         guard wantsVisible else { return }
+        if case .deckDetent = intent, !admitDetent() { return }
+        dispatch(intent)
+    }
+    private func admitDetent() -> Bool {
+        detentSettle?.cancel(); detentSettle = nil
+        if detentGate.detent(atMs: now()) { return true }
+        detentSettle = CockpitConsoleTimer(cancel: schedule(TEDetentGate.minimumMs) { [weak self] in
+            guard let self else { return }
+            self.detentSettle = nil
+            if self.wantsVisible, self.detentGate.settle(atMs: self.now()) { self.dispatch(.deckDetent) }
+        })
+        return false
+    }
+    private func dispatch(_ intent:CockpitIntent) {
         switch intent {
         case .chooseSetup,.openSettings:owner.settings?()
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
@@ -660,6 +765,18 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .deckConsent(let tool, let sources):
+            owner.deckConsent?(tool, sources)
+        case .deckDetent:
+            if !owner.appearance.reduceMotion && owner.teFeel.haptics {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        case .teTourDone:
+            if owner.usesTE, owner.appearance.teTour { owner.finishTETour?() }
+        case .openReaderPermissions:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                NSWorkspace.shared.open(url)
+            }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
@@ -700,8 +817,17 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.updateAppearance(owner.appearance)
     }
     var isDetached: Bool { owner.shell.detached }
+    var isInFront: Bool { owner.coordinator?.isInFront ?? true }
+    var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
+    var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
+    func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
+    func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
+    func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
+    func ownsWindow(_ window: NSWindow?) -> Bool { CockpitWindowController.owns(window) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
+    var tourAnchorFrames: [String: CGRect] { wantsVisible ? owner.coordinator?.tourAnchorFrames ?? [:] : [:] }
+    func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
         // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.

@@ -26,7 +26,7 @@ func TestKiroPlanKeepsPlus(t *testing.T) {
 	if p := planValue("kiro", "KIRO SOMETHING", ""); p.ID != "unknown" {
 		t.Errorf("unknown kiro plan = %+v", p)
 	}
-	if got := PlanLabel("native:kiro", "KIRO SOMETHING"); got != "KIRO SOMETHING" {
+	if got := PlanLabel("native:kiro", "KIRO SOMETHING"); got != "Unknown plan" {
 		t.Errorf("unknown kiro label = %q", got)
 	}
 	if p := planValue("cursor", "KIRO PRO+", ""); p.ID != "unknown" {

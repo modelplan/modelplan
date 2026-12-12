@@ -51,7 +51,7 @@ test('CKP-SHELL-21 every try control stays local: zero requests and only whiteli
  const strips=page.locator('.fd-ch:not(.empty) .fd-strip');expect(await strips.count()).toBeGreaterThan(0);
  for(const strip of await strips.all()){
   await strip.click();
-  const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
+  const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
   for(const key of await screen.locator('[data-mfd^="try:"]').all())await key.click();
   const fast=screen.locator('[data-mfd="fast"]');if(await fast.count())await fast.first().click();
  }
@@ -99,7 +99,7 @@ for(const [tier,height] of [['tall',890]]){
   await page.locator('[data-opt="chart"] b',{hasText:/^Bars$/}).click();await expect(page.locator('.pg-overview svg.ov-heat')).toHaveCount(0);
   // Compare: a fader press opens it, a try key inside it reaches the compare module, and its chart fills its measured area.
   await page.locator('.fd-strip[aria-label^="Synthetic lineup-1:"]').click();
-  const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
+  const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
   const key=screen.locator('.cmp-lad [data-mfd="try:Low"]');await key.click();
   await expect(screen.locator('svg.cmp-chart .pc-band-trial')).toHaveCount(1);
   await expect.poll(()=>page.evaluate(()=>{const area=document.querySelector('[data-fill="cmp"]'),svg=area?.querySelector('svg.cmp-chart');if(!svg||!area.clientWidth)return null;return {width:Math.abs(svg.getBoundingClientRect().width-area.clientWidth)<=1,height:svg.getBoundingClientRect().height<=area.clientHeight+1};})).toEqual({width:true,height:true});
@@ -164,7 +164,8 @@ for(const theme of ['night','day'])test(`THM-10-02 metal text reaches 4.5:1 and 
   for(const colour of behind)expect(contrast(ink,colour),`${text} on ${surface} ${theme}`).toBeGreaterThanOrEqual(4.5);
  }
  const lcd=await surfaceColours(page,'.fd-strip');
- for(const level of ['ok','mid','low']){
+ // D667: bars are green (ok) or red (a run-out before the reset); amber is only the run-out words, never a bar.
+ for(const level of ['ok','low']){
   const bar=page.locator(`.qcell.lv-${level} .qbar i.on`).first();await expect(bar).toHaveCount(1);
   const [paint]=await bar.evaluate(e=>{const c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});c.canvas.width=c.canvas.height=1;c.fillStyle=getComputedStyle(e).backgroundColor;c.fillRect(0,0,1,1);return [[...c.getImageData(0,0,1,1).data].slice(0,3)];});
   for(const colour of lcd)expect(contrast(paint,colour),`${level} bar ${paint} on LCD ${colour} in ${theme}`).toBeGreaterThanOrEqual(3);
@@ -174,6 +175,6 @@ for(const theme of ['night','day'])test(`THM-10-02 metal text reaches 4.5:1 and 
 // COL-2.1-15: the grey-logo vendors keep identity colours close to their real brand colours on the engine keys.
 test('COL-2.1-15 Cursor, Copilot and OpenCode keys carry their brand-near accents',async({page})=>{
  await open(page,{data:fixture(['cursor','copilot','opencode','glm'])});
- const accents=await page.locator('.eng-keys .ek[data-sub] .bl').evaluateAll(l=>l.map(e=>e.getAttribute('style')));
+ const accents=await page.locator('.eng-keys [data-role=scope-key][data-sub] .bl').evaluateAll(l=>l.map(e=>e.getAttribute('style')));
  expect(accents.slice(0,3).map(s=>/--v:\s*(#[0-9a-f]{6})/i.exec(s)?.[1].toLowerCase())).toEqual(['#eef2f6','#c08cff','#b5d65a']);
 });

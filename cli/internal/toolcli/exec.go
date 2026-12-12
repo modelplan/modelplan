@@ -82,14 +82,27 @@ func CodexAppPaths(home string) []string {
 	return out
 }
 
-// codexAppAllowed: p is, as spelled, exactly one of CodexAppPaths, and the file it names stays
-// inside that same bundle. Nothing else inside another app is ever run.
+// GeminiAppAgyPaths is the agy CLI the Gemini desktop app carries, where CodexBar looks for it
+// (a26ca57b5 Sources/CodexBarCore/PathEnvironment.swift:136-137) and Pulse after ~/.gemini/bin/agy
+// (e66568f Sources/Pulse/Providers/AntigravityCLIUsage.swift:locateCLI): the system Applications folder, then the user's.
+// Owner decision D634 (2026-12-08): this exact file is the second exception to the bundle rule, with the same
+// guards as any agy run (no self-update, no browser, no credentials). Neither reference app checks a signature.
+func GeminiAppAgyPaths(home string) []string {
+	out := []string{"/Applications/Gemini.app/Contents/Helpers/agy"}
+	if home != "" {
+		out = append(out, filepath.Join(home, "Applications", "Gemini.app", "Contents", "Helpers", "agy"))
+	}
+	return out
+}
+
+// codexAppAllowed: p is, as spelled, exactly one of CodexAppPaths or GeminiAppAgyPaths, and the file it
+// names stays inside that same bundle. Nothing else inside another app is ever run.
 func codexAppAllowed(p string) bool {
 	if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
 		return false
 	}
 	home, _ := os.UserHomeDir()
-	for _, allowed := range CodexAppPaths(home) {
+	for _, allowed := range append(CodexAppPaths(home), GeminiAppAgyPaths(home)...) {
 		if p != allowed {
 			continue
 		}

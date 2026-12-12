@@ -60,6 +60,15 @@ const confirmedLifetime = 24 * time.Hour
 // client can show it awaiting confirmation; a confirmation replaces it sooner.
 const awaitingLifetime = 24 * time.Hour
 
+// scheduleEnd is the end of the announced window. A date-only marker
+// denotes the entire final calendar day.
+func scheduleEnd(s *Schedule) time.Time {
+	if s.Precision == "date" {
+		return s.Through.AddDate(0, 0, 1)
+	}
+	return s.Through
+}
+
 // absentRetention is how long a memo entry outlives its record's absence
 // from the projected publication. An entry is never dropped while the
 // publication still carries the record, however old it is, so a remembered
@@ -234,8 +243,19 @@ func sourceLinks(r record) []Link {
 	return out
 }
 
+// observedOnAIhot reports whether the record was observed on AIhot. AIhot identities are
+// stable (the producer keeps them: modelplans.ai server/reset-announcements.ts), so such a
+// record keeps its upstream id even when the publication adds an instant. The D559 fallback
+// shows the same AIhot id, so a publication taking over a fallback event keeps the identity
+// clients deduplicate notifications by (macrev2-1484-5). Producer records observed on AIhot
+// carry no instant today, so no published id changes.
+func observedOnAIhot(r record) bool {
+	u, err := url.Parse(r.ObservationURL)
+	return err == nil && u.Scheme == "https" && u.User == nil && strings.ToLower(u.Hostname()) == "aihot.news"
+}
+
 func eventID(r record) (string, bool) {
-	if r.At == nil || r.URL == "" {
+	if r.At == nil || r.URL == "" || observedOnAIhot(r) {
 		return r.ID, publicID.MatchString(r.ID)
 	}
 	u, err := url.Parse(r.URL)
@@ -286,6 +306,14 @@ func Project(d *digest.Digest, projection rows.Projection, now time.Time) ([]Eve
 
 // ProjectWithMemo is Project with a process memo for confirmation times.
 func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time, memo *Memo) ([]Event, int) {
+	return projectRoutes(d, projection, now, memo, publicationRoutes)
+}
+
+// publicationRoutes maps a record's provider to the tool row that shows it. The verified
+// publication carries Codex resets only.
+var publicationRoutes = map[string]string{"openai": "codex"}
+
+func projectRoutes(d *digest.Digest, projection rows.Projection, now time.Time, memo *Memo, routes map[string]string) ([]Event, int) {
 	if d == nil || !publicationID.MatchString(d.PublicationID) {
 		return nil, 0
 	}
@@ -302,7 +330,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 	defer func() { memo.retain(present, now) }()
 	for _, raw := range d.Resets {
 		var r record
-		if json.Unmarshal(raw, &r) != nil || r.Provider != "openai" {
+		if json.Unmarshal(raw, &r) != nil || routes[r.Provider] == "" {
 			continue
 		}
 		if id, ok := eventID(r); ok {
@@ -332,7 +360,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 		}
 		// V1 has no reviewed mapping for free-form scope. The coordinator's
 		// explicit fallback is row-wide; never export or parse the raw text.
-		row, ok := byTool["codex"]
+		row, ok := byTool[routes[r.Provider]]
 		if !ok {
 			continue
 		}
@@ -352,13 +380,14 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 				continue
 			}
 			if r.Schedule.Through.Before(r.Schedule.From) ||
-				(r.Schedule.Through.Equal(r.Schedule.From) && r.Schedule.Precision != "deadline" && r.Schedule.Precision != "approximate") {
+				(r.Schedule.Precision == "window" && r.Schedule.Through.Equal(r.Schedule.From)) {
 				continue
 			}
-			if !r.Schedule.Through.After(r.PublishedAt) {
+			end := scheduleEnd(r.Schedule)
+			if !end.After(r.PublishedAt) {
 				continue
 			}
-			expiry = r.Schedule.Through.Add(awaitingLifetime)
+			expiry = end.Add(awaitingLifetime)
 		}
 		if !expiry.After(r.PublishedAt) {
 			continue
@@ -400,7 +429,7 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 		known[e.ID] = e
 	}
 	for _, r := range standalone {
-		if e, ok := confirmedEvent(r, byTool, d.PublicationID, now, memo); ok {
+		if e, ok := confirmedEvent(r, byTool[routes[r.Provider]], d.PublicationID, now, memo); ok {
 			known[e.ID] = e
 		}
 	}
@@ -420,9 +449,8 @@ func ProjectWithMemo(d *digest.Digest, projection rows.Projection, now time.Time
 // confirmedEvent admits a confirmed record that is its own event. Without a
 // published confirmation time it is admitted only while it is recent: within
 // confirmedLifetime of the later of its post and its announced window end.
-func confirmedEvent(r record, byTool map[string]rows.Row, publicationID string, now time.Time, memo *Memo) (Event, bool) {
-	row, ok := byTool["codex"]
-	if !ok {
+func confirmedEvent(r record, row rows.Row, publicationID string, now time.Time, memo *Memo) (Event, bool) {
+	if row.ID == "" {
 		return Event{}, false
 	}
 	plans, ok := knownPlan(r.PlanIDs, row)

@@ -67,6 +67,8 @@ const (
 // codexHandOff: the saved sign-in cannot be used as it is, so Codex's own runtime reads instead.
 // The reason is a fixed word (missing, unreadable, no_tokens, expired, unauthorized, base_url,
 // custom_provider, passive).
+var errCodexAccountChanged = errors.New("Codex account changed during refresh")
+
 type codexHandOff struct{ reason string }
 
 func (e codexHandOff) Error() string { return "codex sign-in handed to the runtime: " + e.reason }
@@ -272,16 +274,32 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	if err != nil {
 		return nil, err
 	}
-	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient) // one guard for both stages
+	r := &rlResponse{loginCurrent: func() bool {
+		current, err := loadCodexSignIn(home, now)
+		if err != nil || in.account != current.account || in.email != current.email {
+			return false
+		}
+		return in.account != "" || in.email != "" || in.access == current.access
+	}}
+	if !IdentityOff() {
+		r.identity = in.email
+	}
+	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient)
 	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)
 	if err != nil {
-		return nil, err
+		return r, err
 	}
-	main := whamMainSnapshot(body, now)
+	if codexLaunchRefused(ctx) != nil {
+		return nil, errCodexLaunchRevoked
+	}
+	if !r.loginCurrent() {
+		return nil, errCodexAccountChanged
+	}
+	main := whamUsageSnapshot(body, now, true)
 	if main == nil {
-		return nil, codeError("schema_changed", "schema_changed")
+		return r, codeError("schema_changed", "schema_changed")
 	}
-	r := &rlResponse{RateLimitsByLimitID: map[string]*rlSnapshot{"codex": main}}
+	r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": main}
 	for id, snap := range whamAdditional(body, now) {
 		if _, taken := r.RateLimitsByLimitID[id]; !taken {
 			r.RateLimitsByLimitID[id] = snap
@@ -293,9 +311,6 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 		r.RateLimitResetCredit = codexResetCredits(raw)
 	} else if errors.Is(err, errCodexLaunchRevoked) {
 		return nil, err
-	}
-	if !IdentityOff() {
-		r.identity = in.email
 	}
 	return r, nil
 }
@@ -327,6 +342,14 @@ func codexOAuthGet(ctx context.Context, client *http.Client, url string, in *cod
 		return nil, codeError(code, code) // never err.Error(): a URL error quotes the request
 	}
 	defer resp.Body.Close()
+	noteReaderRateLimit(ctx, resp)
+	label := "codex.usage"
+	if resetCredits {
+		label = "codex.reset_credits"
+	}
+	if resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return nil, codexHandOff{"unauthorized"}
@@ -340,8 +363,10 @@ func codexOAuthGet(ctx context.Context, client *http.Client, url string, in *cod
 		return nil, codeError(code, code)
 	}
 	if len(body) > nativeMaxBody {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
 		return nil, codeError("schema_changed", "schema_changed")
 	}
+	blackboxAnswer(ctx, label, resp.StatusCode, resp.Header.Get("Content-Type"), body) // D692: shape only
 	return body, nil
 }
 

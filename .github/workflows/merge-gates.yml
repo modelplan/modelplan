@@ -39,7 +39,7 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
-    # requested (D481, macrev2-1310-3): only a PR GUI run's start re-evaluates (the job's if: below), so a newer
+    # requested: only a PR GUI run's start re-evaluates (the job's if: below), so a newer
     # same-head PR GUI run turns the gate pending as soon as it is queued; every other run re-evaluates on completion.
     types: [completed, requested]
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in
@@ -165,6 +165,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/merge-gates
+            scripts/ci-ok
             desktop/native/verification
             desktop/native/tools/ci
       # The runner image may carry no (or an old) Node; hosted images already have it.
@@ -196,3 +197,5 @@ jobs:
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           # D587 WP1: "train" judges merge groups without their macOS and GUI legs (scripts/merge-gates/queue-mac.mjs).
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
+          # V3-4: "on" arms the WP4 review loop and, with it, the qualified-resolver rule for Codex P0/P1 threads (codex.mjs resolverRule).
+          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}

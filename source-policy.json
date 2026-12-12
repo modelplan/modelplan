@@ -50,6 +50,8 @@
       "desktop/official-visuals/icons/previews/tray-outline-dark-2x.png": "df93f36900ca50ca8f0f18f256bc9bbe34a8927ba7ed31cd6a9fcce3d8772e6e",
       "desktop/official-visuals/icons/previews/tray-outline-light-1x.png": "420aa449ec8962d1b8345bd2473111294170ee4f756c38945bd4b29632e88344",
       "desktop/official-visuals/icons/previews/tray-outline-light-2x.png": "29b7c2771a57e94ec2c7a42273c8a7e8b8734ee26657aea9033c1df9e8d74fb3",
+      "desktop/official-visuals/te/menubar-mark-v2-32.png": "0d00f8b87e896a4014f0a56b870ed50e2bf3750bfb1b3a213f66038cc336a146",
+      "desktop/official-visuals/te/menubar-mark-v2-16.png": "77967fe45a63c19f1283d533d4798e46d9662ce96b615a66ce38468262f63889",
       "desktop/official-visuals/icons/tray-outline.png": "4cca64d77f4a3d80e33b37398a1ef2502619f8107263d819ff86ad8ba19d1e6e",
       "desktop/official-visuals/icons/tray-outline@2x.png": "44355868b3f7a30bb828d62d1ab3a276d86bddbb2b8e4c9dc45633dcf42d3da8",
       "desktop/official-visuals/cockpit/bells/assets/bell-night-1x.png": "5df3729ce43c32762d67cb857a1db14aa7b9f15a47e522801a25010acf9f1641",
@@ -1906,7 +1908,8 @@
       "desktop/official-visuals/cockpit/hull/assets/grey/title-edge-2x.png": "4cea6a305fd607bd0b4a878fff4a10a7f6a93d5b3551202a97aca5f76de1b8a5",
       "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open.png": "eb15ebdd5ff2699995f0b9884fcef4caf4cfd03b61a253b28e936de9eb18224e",
       "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open@2x.png": "4a0912f8fcb11578b8dda5664802c6df7ffb072ff46e26f908c830566aafb354",
-      "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open-grey@3x.png": "5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4"
+      "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open-grey@3x.png": "5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4",
+      "desktop/official-visuals/runtime/porthole-3d/porthole-fleet.bin": "310ecb5d9642c5d7480d9323cf55b2028ab8a7981db34201ba3399344fe0ddc1"
     },
     "historicalMit": {
       "desktop/official-visuals/HISTORICAL-MIT.txt": "6d98a3aa9160bbfd0ee9420a2cec649267ea4c3513436c32306b922666555abe",

@@ -34,7 +34,7 @@ function band(){
  data.details.subscriptions[0].resetCards={state:'complete',count:1,truncated:false,sources:[],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(NOW+50*H).replace('.000Z','Z')}]};
  return data;
 }
-async function open(page,{locale='zh-CN',data=band(),range}={}){
+async function open(page,{locale='zh-CN',data=band(),range,prior}={}){
  await page.clock.setFixedTime(new Date(NOW));
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
@@ -42,18 +42,19 @@ async function open(page,{locale='zh-CN',data=band(),range}={}){
  expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range:range??'today'},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
+ if(prior)expect(await receive(send('display',{data:prior}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  return {send,receive,data};
 }
-const cols=page=>page.locator('.eng-cols > .ec[data-col]:not(.pl-col)');
+const cols=page=>page.locator('[data-role=subscription-column][data-col]:not(.pl-col)');
 
 test('D466 no 日历 key or Calendar column with the calendar plugin on; short key names, tier only for a shared name',async({page})=>{
  const {send,receive,data}=await open(page);
  await expect(page.locator('.eng-keys .pl-key[data-plugin="calendar"],.eng-cols .pl-col[data-plugin="calendar"]')).toHaveCount(0);
  await expect(page.locator('.eng-keys .pl-key[data-plugin="resources"]')).toHaveCount(1);
- const names=page.locator('.eng-keys .ek[data-sub] .ek-name');
+ const names=page.locator('.eng-keys [data-role=scope-key][data-sub] .ek-name');
  await expect(names).toHaveText(['Codex','ZCode']);
- await expect(page.locator('.eng-keys .ek[data-sub]').nth(1)).toHaveAttribute('data-hc',/ZCode \/ GLM/);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]').nth(1)).toHaveAttribute('data-hc',/ZCode \/ GLM/);
  // Two Codex subscriptions: the tier (plan) tells them apart.
  const second=structuredClone(data.projection.rows[0]);second.accounts[0].subscriptionRef='00000000000000aa';second.accounts[0].accountLocator='00000000000000aa';second.accounts[0].plan={...second.accounts[0].plan,id:'plus',name:{en:'Plus',zh:'Plus'}};
  data.projection.rows[0].accounts.push(second.accounts[0]);data.subscriptions.push({subscriptionRef:'00000000000000aa',accounts:[{tool:'codex',account:structuredClone(second.accounts[0])}]});
@@ -155,14 +156,14 @@ for(const locale of ['zh-CN','en'])test(`D466 strip hover: the card opens to the
  const from={x:s.x+s.width/2,y:s.y+s.height/2},to={x:l.x+l.width/2,y:l.y+l.height/2};
  for(let i=1;i<=24;i++){await page.mouse.move(from.x+(to.x-from.x)*i/24,from.y+(to.y-from.y)*i/24);await expect(page.locator('.ec-next')).toHaveCount(1);}
  await link.click();
- await expect(page.locator('.mfd-pk .pk[data-mfd="page:calendar"]')).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]')).toHaveAttribute('aria-pressed','true');
  const asked=await page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='rangeSelect').map(m=>m.key));
  expect(asked.at(-1)).toBe('7d');
  expect(await receive(send('shell',{...shell,range:'7d'}))).toBe(true);
  await expect(page.locator('.pg-calendar .cal-chip')).toHaveText(zh?'只看 ZCode✕':'Only ZCode✕');
  // Codex: nothing in 24 h, so the card says so and lists what comes after.
  await page.mouse.move(2,2);
- await page.locator('.mfd-pk .pk[data-mfd="page:overview"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:overview"]').click();
  await cols(page).nth(0).locator('.ec-strip').hover();
  await expect(page.locator('.ec-next .ln.quiet')).toHaveText(zh?'没有重置，也没有高峰':'Nothing in the next 24 h');
 });
@@ -173,8 +174,8 @@ test('D466 keyboard: Tab walks the band column by column and ends each column on
  await cols(page).nth(0).locator('.qcell[tabindex="0"]').first().focus();
  const stops=[];
  for(let i=0;i<14;i++){
-  stops.push(await page.evaluate(()=>{const e=document.activeElement,c=e.closest('.ec[data-col]');if(!c)return null;
-   return {col:[...document.querySelectorAll('.eng-cols > .ec[data-col]')].indexOf(c),kind:e.classList.contains('ec-strip')?'strip':e.classList.contains('qcell')?'cell':e.classList.contains('qrow-t')?'range':e.classList.contains('qrow-r')?'reserve':'other'};}));
+  stops.push(await page.evaluate(()=>{const e=document.activeElement,c=e.closest('[data-role=subscription-column][data-col]');if(!c)return null;
+   return {col:[...document.querySelectorAll('[data-role=subscription-column][data-col]')].indexOf(c),kind:e.classList.contains('ec-strip')?'strip':e.classList.contains('qcell')?'cell':e.classList.contains('qrow-t')?'range':e.classList.contains('qrow-r')?'reserve':'other'};}));
   // macOS WebKit's default Tab skips buttons. Option-Tab walks the full focus order.
   await page.keyboard.press(process.platform==='darwin'?'Alt+Tab':'Tab');
  }
@@ -185,16 +186,16 @@ test('D466 keyboard: Tab walks the band column by column and ends each column on
  expect(seq[firstStrip+1].col).toBe(1);
  expect(seq.slice(0,firstStrip).every(x=>x.kind!=='strip'),'the strip comes after the cells').toBe(true);
  // Arrows: Right moves to the same row of the next column; Down to the next item of the column.
- const a=cols(page).nth(0).locator('.qcell[data-row="second"]');await a.focus();
+ const a=cols(page).nth(0).locator('[data-role=quota-cell][data-row="second"]');await a.focus();
  await page.keyboard.press('ArrowRight');
- expect(await page.evaluate(()=>{const e=document.activeElement;return [[...document.querySelectorAll('.eng-cols > .ec[data-col]')].indexOf(e.closest('.ec')),e.dataset.row];})).toEqual([1,'second']);
+ expect(await page.evaluate(()=>{const e=document.activeElement;return [[...document.querySelectorAll('[data-role=subscription-column][data-col]')].indexOf(e.closest('.ec')),e.dataset.row];})).toEqual([1,'second']);
  await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowDown');
- expect(await page.evaluate(()=>[[...document.querySelectorAll('.eng-cols > .ec[data-col]')].indexOf(document.activeElement.closest('.ec')),document.activeElement.dataset.row??document.activeElement.className.split(' ')[1]])).toEqual([0,expect.anything()]);
+ expect(await page.evaluate(()=>[[...document.querySelectorAll('[data-role=subscription-column][data-col]')].indexOf(document.activeElement.closest('.ec')),document.activeElement.dataset.row??document.activeElement.className.split(' ')[1]])).toEqual([0,expect.anything()]);
  // Enter on a strip: the filtered calendar.
  await cols(page).nth(1).locator('.ec-strip').focus();
  await expect(page.locator('.ec-next')).toBeVisible();
  await page.keyboard.press('Enter');
- await expect(page.locator('.mfd-pk .pk[data-mfd="page:calendar"]')).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]')).toHaveAttribute('aria-pressed','true');
 });
 
 for(const via of ['strip','link'])test(`D466 ${via}: opens the 日历 tab filtered to that subscription, "只看 X ✕" shows all again`,async({page})=>{
@@ -202,7 +203,7 @@ for(const via of ['strip','link'])test(`D466 ${via}: opens the 日历 tab filter
  const z=cols(page).nth(1).locator('.ec-strip');
  if(via==='strip')await z.click({position:{x:2,y:60}});// the hit area is wider than the visible bar
  else{await z.hover();await page.locator('.ec-next .ln.link').click();}
- const tab=page.locator('.mfd-pk .pk[data-mfd="page:calendar"]');
+ const tab=page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]');
  await expect(tab).toHaveAttribute('aria-pressed','true');
  await expect(page.locator('.mfd-pk .pk-seg')).toBeHidden();// a fixed page, not a plugin screen: no "‹ 总览 │ 日历" switch
  const asked=await page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='rangeSelect').map(m=>m.key));
@@ -224,7 +225,7 @@ for(const via of ['strip','link'])test(`D466 ${via}: opens the 日历 tab filter
 
 test('D466 the 日历 tab follows the range switch: 24 h agenda, week grid with the day list, dated list; multi-day = one chip',async({page})=>{
  const {send,receive}=await open(page);
- await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  const cal=page.locator('.pg-calendar .cal-page');
  await expect(cal).toHaveAttribute('data-view','today');
  await expect(cal.locator('.cal-ag .ag-lane')).toHaveCount(1);// D499: one day column, not one lane per subscription
@@ -253,16 +254,16 @@ test('D466 the 日历 tab follows the range switch: 24 h agenda, week grid with 
 
 for(const locale of ['zh-CN','en'])test(`D466 five page keys and the Resources switch fit without clipping (${locale})`,async({page})=>{
  const {send,receive}=await open(page,{locale});
- const keys=page.locator('.dk-mfd .mfd-pk > .pk');
+ const keys=page.locator('[data-role=screen] .mfd-pk > .pk');
  await expect(keys).toHaveCount(5);
  expect(await keys.evaluateAll(ks=>ks.map(k=>k.dataset.mfd))).toEqual(['page:overview','page:sub','page:tune','page:where','page:calendar']);
- const clipped=()=>page.evaluate(()=>[...document.querySelectorAll('.dk-mfd .mfd-pk > .pk:not([hidden]) span, .dk-mfd .mfd-pk .pk-seg:not([hidden]) [role=tab]')].filter(e=>e.getClientRects().length&&e.scrollWidth>e.clientWidth+.5).map(e=>e.textContent));
- const widths=()=>page.evaluate(()=>[...document.querySelectorAll('.dk-mfd .mfd-pk > .pk, .dk-mfd .mfd-pk > .pk-seg')].filter(e=>!e.hidden&&e.getClientRects().length).map(e=>Math.round(e.getBoundingClientRect().width)));
+ const clipped=()=>page.evaluate(()=>[...document.querySelectorAll('[data-role=screen] .mfd-pk > .pk:not([hidden]) span, [data-role=screen] .mfd-pk .pk-seg:not([hidden]) [role=tab]')].filter(e=>e.getClientRects().length&&e.scrollWidth>e.clientWidth+.5).map(e=>e.textContent));
+ const widths=()=>page.evaluate(()=>[...document.querySelectorAll('[data-role=screen] .mfd-pk > .pk, [data-role=screen] .mfd-pk > .pk-seg')].filter(e=>!e.hidden&&e.getClientRects().length).map(e=>Math.round(e.getBoundingClientRect().width)));
  expect(await clipped()).toEqual([]);
  const none=await widths();expect(none).toHaveLength(5);expect(new Set(none).size).toBe(1);
  expect(await receive(send('pluginData',{id:'resources',data:{samples:[reading(NOW-5000),reading(NOW)]}}))).toBe(true);
  await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
- await expect(page.locator('.dk-mfd .mfd-pk .pk-seg')).toBeVisible();
+ await expect(page.locator('[data-role=screen] .mfd-pk .pk-seg')).toBeVisible();
  expect(await clipped()).toEqual([]);
  const opened=await widths();expect(opened).toHaveLength(5);expect(new Set(opened).size).toBe(1);
  const fit=await page.evaluate(()=>{const s=document.querySelector('.mfd-pk .pk-seg').getBoundingClientRect();return [...document.querySelectorAll('.mfd-pk .pk-seg [role=tab]')].every(h=>{const r=h.getBoundingClientRect();return r.left>=s.left-.5&&r.right<=s.right+.5;});});
@@ -275,13 +276,29 @@ test('D466 the agenda news line and the key dot retire together at the look dead
  const data=band(),at=local(27,0,29);
  data.details.resetEvents=[{version:1,id:'codex-banked-1127',provider:'openai',rowId:'codex',kind:'reset_credit',status:'confirmed',publishedAt:iso(at-H),confirmedAt:iso(at),expiresAt:iso(at+28*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
  const {send,receive}=await open(page,{data});
- await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  const news=page.locator('.pg-calendar .cal-news');
- await expect(news).toHaveCount(1);await expect(news).toContainText('+1');await expect(news).toHaveAttribute('data-news','codex-banked-1127#confirmed');
- await expect(page.locator('.eng-keys .ek[data-sub] .ek-news')).toHaveCount(1);
+ await expect(news).toHaveCount(1);await expect(news).not.toContainText('+1');await expect(news).toHaveAttribute('data-news','codex-banked-1127#confirmed');
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub] .ek-news')).toHaveCount(1);
  expect(await receive(send('tick',{nowUnixMs:String(NOW+30*60_000),reason:'deadline'}))).toBe(true);
  await expect(page.locator('.pg-calendar .cal-news')).toHaveCount(0);
- await expect(page.locator('.eng-keys .ek[data-sub] .ek-news')).toHaveCount(0);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub] .ek-news')).toHaveCount(0);
+});
+
+// 12-03 design: the "+1" needs a reserve count read after the confirmation that exceeds the one read before it; the key dot then asks no more.
+test('12-03 the agenda news line says +1 once this Mac has read the new count, and retires at the look deadline',async({page})=>{
+ const data=band(),at=local(27,0,29);
+ data.details.resetEvents=[{version:1,id:'codex-banked-1127',provider:'openai',rowId:'codex',kind:'reset_credit',status:'confirmed',publishedAt:iso(at-H),confirmedAt:iso(at),expiresAt:iso(at+28*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
+ const prior=structuredClone(data);prior.details.resetEvents=[];
+ prior.details.subscriptions[0].resetCards={state:'complete',count:0,truncated:false,sources:[{source:'saved_login',observedAt:iso(at-2*H)}],items:[]};
+ data.details.subscriptions[0].resetCards.sources=[{source:'saved_login',observedAt:iso(NOW-60_000)}];
+ const {send,receive}=await open(page,{data,prior});
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
+ const news=page.locator('.pg-calendar .cal-news');
+ await expect(news).toHaveCount(1);await expect(news).toContainText('+1');
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub] .ek-news')).toHaveCount(0);
+ expect(await receive(send('tick',{nowUnixMs:String(NOW+30*60_000),reason:'deadline'}))).toBe(true);
+ await expect(page.locator('.pg-calendar .cal-news')).toHaveCount(0);
 });
 
 // The banked reset's chip stays on its issue day after its news clock; it turns muted (the calendar is a record).
@@ -289,7 +306,7 @@ test('D466 the banked reset chip on the week retires with its news clock and sta
  const data=band(),at=local(27,0,29);
  data.details.resetEvents=[{version:1,id:'codex-banked-1127',provider:'openai',rowId:'codex',kind:'reset_credit',status:'confirmed',publishedAt:iso(at-H),confirmedAt:iso(at),expiresAt:iso(at+28*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
  const {send,receive}=await open(page,{data,range:'7d'});
- await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  await expect(page.locator('.pg-calendar .w7-chip.credit.news')).toHaveCount(1);
  expect(await receive(send('tick',{nowUnixMs:String(NOW+30*60_000),reason:'deadline'}))).toBe(true);
  await expect(page.locator('.pg-calendar .w7-chip.credit.news')).toHaveCount(0);
@@ -300,7 +317,7 @@ test('D466 the banked reset chip on the week retires with its news clock and sta
 const event=(o)=>({version:1,provider:'openai',rowId:'codex',status:'announced',publishedAt:iso(NOW-H),expiresAt:iso(NOW+20*24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'},...o});
 const weekChips=(page,sel)=>page.locator(`.pg-calendar ${sel}`);
 async function toWeek(page,{send,receive,locale}={}){
- await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  expect(await receive(send('shell',{...shell,range:'7d'}))).toBe(true);
  await expect(page.locator('.pg-calendar .cal-wk7')).toBeVisible();
  void locale;
@@ -310,12 +327,12 @@ async function toWeek(page,{send,receive,locale}={}){
 // calendar, and its lane in Today.
 test('macrev2-1291-7 with 17 subscriptions the last column still has its strip, opens its own filtered calendar, and Today lists all 17',async({page})=>{
  const {send,receive}=await open(page,{data:many(17)});
- for(let i=0;i<2;i++)await page.locator('[data-bpage="1"]').click();
- await expect(page.locator('.eng-pgn')).toHaveText('3/3');
+ for(let i=0;i<2;i++)await page.locator('[data-role=subscription-page-key][data-bpage="1"]').click();
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','2');
  const last=cols(page).last();
  await expect(last.locator('.ec-strip')).toHaveCount(1);
  await last.locator('.ec-strip').click();
- await expect(page.locator('.mfd-pk .pk[data-mfd="page:calendar"]')).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]')).toHaveAttribute('aria-pressed','true');
  expect(await receive(send('shell',{...shell,range:'7d'}))).toBe(true);
  await expect(page.locator('.pg-calendar .cal-chip')).toHaveText('只看 订阅17✕');
  await page.locator('.pg-calendar .cal-chip').click();

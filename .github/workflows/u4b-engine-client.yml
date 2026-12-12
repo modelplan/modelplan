@@ -96,7 +96,7 @@ jobs:
     name: transport (ubuntu-latest)
     needs: queue-scope
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: transport
       os: ubuntu-latest
@@ -105,7 +105,7 @@ jobs:
   transport:
     needs: [queue-scope, mac-tail]
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@b8843dd6641819d3f38ade2e193cc1d7d74f8414
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: transport
       os: macos-15

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import Darwin
 import Foundation
 import XCTest
@@ -16,9 +17,8 @@ import ModelPlanCockpitWeb
 ///
 /// Same entry as the normal-entry tests: `EngineRowsEntry.make` with `cockpitEntryEnabled: true`, the production page
 /// factory and console, the real CLI app-server on a synthetic home with one seeded Codex subscription, and the real
-/// WKWebView page of the owner-test shaped package. Opens go through `showConsole()` (the entry the other G3-123
-/// tests use; a status item is not created, so the icon rack entrance is not part of these numbers). Detached cycles
-/// press the page's own detach key through `verificationDetach` after the first attached open.
+/// WKWebView page of the official owner-test package. Opens use the D695 Open Deck command, and count only after
+/// the TE quota screen shows a real reading. Detached cycles use the native attachment action.
 extension CommunityCockpitEntryTests {
     private final class PerfProbe {
         var made: [CockpitWindowController] = []
@@ -50,6 +50,7 @@ extension CommunityCockpitEntryTests {
         // The hook receives the bare line; ModelPlan.log carries it after "timing ", the form summarize_timing.py reads.
         CockpitTimingLog.verificationLine = { probe.timing.append((line: $0, at: ContinuousClock.now)) }
         CommunityCockpitApplicationFactory.verificationPage = { [weak probe] page in
+            page.verificationIgnoreDesktopOcclusion = true
             probe?.made.append(page)
             page.onRendered = { [weak probe] in probe?.renders.append(ContinuousClock.now) }
         }
@@ -64,15 +65,31 @@ extension CommunityCockpitEntryTests {
     }
 
     /// A fresh synthetic home with one Codex reading, a completed onboarding and the production entry on it.
-    @MainActor private static func perfEntry(root: URL, app: URL, helper: URL) async throws -> (make: () -> EngineDockMenuApplication, environment: [String: String]) {
-        let environment = try await Self.syntheticHome(root, helper: helper)
-        try Self.seedCodexSubscription(root)
+    @MainActor static func teMeasurementEntry(root: URL, app: URL, helper: URL,
+                                             runningCodex: Bool = false) async throws -> () -> EngineDockMenuApplication {
+        let environment = try await Self.syntheticHome(root, helper: helper, runningCodex: runningCodex)
+        if !runningCodex { try Self.seedCodexSubscription(root) }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
-        return ({
+        return {
             EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-wp17",
                 allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
-                createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true)
-        }, environment)
+                createsNativePanels: false, bundleURL: app, edition: .official)
+        }
+    }
+
+    static let teQuotaDrawnScript = "document.querySelector('#cockpit.te-deck [data-role=quota-value][data-remaining]') !== null"
+
+    @MainActor static func openTEDeck(_ entry: EngineDockMenuApplication) {
+        entry.teEntry.handle(.menuOpenDeck, display: NSScreen.main?.frame)
+    }
+
+    @MainActor static func waitForTEQuota(in page: CockpitWindowController, until deadline: ContinuousClock.Instant) async throws -> WKWebView? {
+        while ContinuousClock.now < deadline {
+            if let web = page.verificationWebView,
+               (try? await web.evaluateJavaScript(teQuotaDrawnScript)) as? Bool == true { return web }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
     }
 
     private static func perfWrite(_ lines: [String], _ name: String, in directory: URL) throws {
@@ -151,22 +168,32 @@ extension CommunityCockpitEntryTests {
             let root = package.appendingPathComponent("cold-\(run)")
             let probe = PerfProbe(), restore = Self.perfHooks(probe)
             defer { restore() }
-            let setup = try await Self.perfEntry(root: root, app: app, helper: helper)
+            let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper)
             let launch = ContinuousClock.now
-            let entry = setup.make()
+            let entry = makeEntry()
+            addTeardownBlock { @MainActor [weak entry] in await entry?.composition.stop() }
             await entry.prepare()
             await entry.composition.start()
-            entry.showConsole()
+            Self.openTEDeck(entry)
             var handshake = -1, firstRender = -1, data = -1
-            for _ in 0..<6000 where data < 0 {
+            let deadline = ContinuousClock.now + .seconds(30)
+            while data < 0, ContinuousClock.now < deadline {
                 if handshake < 0, entry.composition.store.snapshot.delivery != nil { handshake = Self.perfMs(launch) }
                 if firstRender < 0, let first = probe.renders.first, first > launch { firstRender = Self.perfMs(launch, first) }
                 if let web = probe.made.last?.verificationWebView,
-                   (try? await web.evaluateJavaScript(Self.engineDrawnScript)) as? Bool == true { data = Self.perfMs(launch) }
+                   (try? await web.evaluateJavaScript(Self.teQuotaDrawnScript)) as? Bool == true { data = Self.perfMs(launch) }
                 try await Task.sleep(for: .milliseconds(5))
             }
             if firstRender < 0, let first = probe.renders.first(where: { $0 > launch }) { firstRender = Self.perfMs(launch, first) }
             print("WP17-COLD run=\(run) handshakeMs=\(handshake) firstRenderedMs=\(firstRender) firstRenderedWithDataMs=\(data)")
+            if data < 0 {
+                let window = probe.made.last?.window
+                let shown = probe.timed("open shown", after: launch) != nil
+                let replied = probe.timed("open display=", after: launch) != nil
+                print("WP17-COLD-STATE shown=\(shown) engineReply=\(replied) ordered=\(window?.isVisible == true) "
+                    + "miniaturized=\(window?.isMiniaturized == true) screenVisible=\(window?.occlusionState.contains(.visible) == true) "
+                    + "appHidden=\(NSApp.isHidden)")
+            }
             if data >= 0 {
                 coldValid += 1
                 cold += ["timing launch stage=main uptimeMs=0 sinceStartMs=0",
@@ -176,6 +203,11 @@ extension CommunityCockpitEntryTests {
             }
             if let page = probe.made.last { try await Self.perfClose(page, probe) }
             await entry.composition.stop()
+            guard data >= 0 else {
+                try Self.perfWrite(cold, "cold-start.log", in: out)
+                XCTFail("Cold start \(run): the official TE Deck never drew a quota reading")
+                return
+            }
             try? FileManager.default.removeItem(at: root)
             try await Task.sleep(for: .seconds(1))
         }
@@ -186,9 +218,10 @@ extension CommunityCockpitEntryTests {
         let root = package.appendingPathComponent("warm")
         let probe = PerfProbe(), restore = Self.perfHooks(probe)
         defer { restore() }
-        let setup = try await Self.perfEntry(root: root, app: app, helper: helper)
+        let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper)
         let sessionStart = ContinuousClock.now
-        let entry = setup.make()
+        let entry = makeEntry()
+        addTeardownBlock { @MainActor [weak entry] in await entry?.composition.stop() }
         await entry.prepare()
         await entry.composition.start()
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -208,9 +241,10 @@ extension CommunityCockpitEntryTests {
         func cycle(detached: Bool) async throws -> [String]? {
             try await settle()
             let click = ContinuousClock.now
-            entry.showConsole()
+            Self.openTEDeck(entry)
             for _ in 0..<1500 where probe.timed("open stage=animation-complete", after: click) == nil { try await Task.sleep(for: .milliseconds(10)) }
             guard let page = probe.made.last, page.verificationWebView != nil else { return nil }
+            let drawn = try await Self.waitForTEQuota(in: page, until: .now + .seconds(10)) != nil
             try await Task.sleep(for: .milliseconds(1500))
             let attachmentOK = page.isAttached != detached
             try await Self.perfClose(page, probe)
@@ -218,7 +252,7 @@ extension CommunityCockpitEntryTests {
             let bare = probe.timing.filter { $0.at > click }.map(\.line)
             // A cycle counts only with the stages the report needs.
             let complete = ["open stage=window-visible", "open stage=animation-complete", "close stage=gone"].allSatisfy { stage in bare.contains { $0.hasPrefix(stage) } }
-            return attachmentOK && complete && page.verificationFrozen ? bare.map { "timing " + $0 } : nil
+            return drawn && attachmentOK && complete && page.verificationFrozen ? bare.map { "timing " + $0 } : nil
         }
         func section(_ name: String, detached: Bool) async throws {
             _ = try await cycle(detached: detached) // the first open and close warms the page and does not count
@@ -237,10 +271,11 @@ extension CommunityCockpitEntryTests {
         // Idle CPU, cockpit open and untouched for 60 s: this App, its WebContent and the GPU process, per second.
         try await settle()
         let idleClick = ContinuousClock.now
-        entry.showConsole()
+        Self.openTEDeck(entry)
         for _ in 0..<1500 where probe.timed("open stage=animation-complete", after: idleClick) == nil { try await Task.sleep(for: .milliseconds(10)) }
         let idlePage = try XCTUnwrap(probe.made.last, "the cockpit is open for the idle measurement")
-        let web = try XCTUnwrap(idlePage.verificationWebView)
+        let idleWeb = try await Self.waitForTEQuota(in: idlePage, until: .now + .seconds(30))
+        let web = try XCTUnwrap(idleWeb, "measure idle CPU only while the TE Deck draws a quota reading")
         try await Task.sleep(for: .seconds(3))
         let processes = BudgetProcesses.of(web)
         var labelled: [(pid: pid_t, label: String)] = [(pid: processes.app, label: "app")]
@@ -264,7 +299,7 @@ extension CommunityCockpitEntryTests {
         // Detached: open attached, press the page's detach key, close; the next opens are detached.
         try await settle()
         let detachClick = ContinuousClock.now
-        entry.showConsole()
+        Self.openTEDeck(entry)
         for _ in 0..<1500 where probe.timed("open stage=animation-complete", after: detachClick) == nil { try await Task.sleep(for: .milliseconds(10)) }
         let detachPage = try XCTUnwrap(probe.made.last, "the cockpit is open to be detached")
         try await Task.sleep(for: .milliseconds(1500))

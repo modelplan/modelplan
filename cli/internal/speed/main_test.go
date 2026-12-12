@@ -16,6 +16,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("XDG_CONFIG_HOME", "")
+	os.Unsetenv("MODELPLAN_READERS")
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

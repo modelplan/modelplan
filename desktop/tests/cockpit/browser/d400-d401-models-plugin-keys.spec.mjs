@@ -25,20 +25,20 @@ async function open(page){
 }
 // What the owner sees of the lower panel and the keys.
 const snap=page=>page.evaluate(()=>{
- const shown=e=>!!e&&!e.hidden&&e.getClientRects().length>0,pg=document.querySelector('.dk-mfd .mfd-page');
+ const shown=e=>!!e&&!e.hidden&&e.getClientRects().length>0,pg=document.querySelector('[data-role=screen] .mfd-page');
  const lit=sel=>[...document.querySelectorAll(sel)].filter(k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on')).map(k=>k.dataset.plugin||k.dataset.sub||(k.hasAttribute('data-all')?'all':k.dataset.mfd||k.className));
  return {
   page:shown(pg)?[...pg.classList].find(c=>c.startsWith('pg-')):null,
   view:pg?.querySelector('.fc')?'chart':pg?.querySelector('.md-list')?'list':null,
-  selected:[...document.querySelectorAll('.dk-mfd .md-row.sel')].map(e=>e.dataset.model),
+  selected:[...document.querySelectorAll('[data-role=screen] .md-row.sel')].map(e=>e.dataset.model),
   pageKeys:lit('.dk-mfd .mfd-pk > .pk'),
-  switchShown:shown(document.querySelector('.dk-mfd .mfd-pk .pk-seg')),
-  back:document.querySelectorAll('.dk-mfd .mfd-back').length,
+  switchShown:shown(document.querySelector('[data-role=screen] .mfd-pk .pk-seg')),
+  back:document.querySelectorAll('[data-role=screen] .mfd-back').length,
   subs:lit('.eng-keys .ek[data-sub]'),all:lit('.ek[data-all]'),plugins:lit('.eng-keys .pl-key'),
  };});
 const hud=page=>page.locator('.hud .hp').first();
 const tab=page=>page.locator('[data-mfd="page:tune"]');
-const choice=(page,v)=>page.locator(`.mfd-ok [data-opt="models"] [data-choice="${v}"]`).click();
+const choice=(page,v)=>page.locator(`.mfd-page .md-seg [data-mfd="mview:${v}"]`/* D667: the page's own 列表 | 图 (the bar no longer repeats it) */).click();
 test('D400 a HUD click selects the model and keeps the list/chart choice the user last used',async({page})=>{
  await open(page);
  await hud(page).click();let s=await snap(page);
@@ -71,7 +71,7 @@ test('D400 both entries give the same page state and the same return behaviour',
 const key=(page,id)=>page.locator(`.eng-keys .pl-key[data-plugin="${id}"]`);
 test('D401 selecting a plugin deselects the subscription: only the plugin key is lit',async({page})=>{
  await open(page);
- await page.keyboard.press('1');let s=await snap(page);expect(s.subs.length).toBe(1);const sub=s.subs[0];
+ await page.keyboard.press('Alt+1');let s=await snap(page);expect(s.subs.length).toBe(1);const sub=s.subs[0];
  for(const id of ['resources']){
   await key(page,id).click();s=await snap(page);
   expect(s.subs,`${id}: no subscription lit`).toEqual([]);expect(s.all,`${id}: All not lit`).toEqual([]);expect(s.plugins).toEqual([id]);expect(s.pageKeys).toEqual([]);
@@ -81,14 +81,14 @@ test('D401 selecting a plugin deselects the subscription: only the plugin key is
 });
 test('D401 the overview, the switch and the same key all restore the previous selection',async({page})=>{
  await open(page);
- await page.keyboard.press('1');const sub=(await snap(page)).subs[0];
+ await page.keyboard.press('Alt+1');const sub=(await snap(page)).subs[0];
  await key(page,'resources').click();await page.getByRole('tab',{name:'Overview'}).click();expect((await snap(page)).subs).toEqual([sub]);
  await key(page,'resources').click();await key(page,'resources').click();expect((await snap(page)).subs).toEqual([sub]);
  await key(page,'resources').click();const s=await snap(page);expect(s.plugins).toEqual(['resources']);expect(s.subs).toEqual([]);
  // Pressing the remembered subscription key brings it back (it is not toggled off); another one selects that one.
- await page.locator(`.eng-keys .ek[data-sub="${sub}"]`).click();let t=await snap(page);expect(t.subs).toEqual([sub]);expect(t.plugins).toEqual([]);
- await key(page,'resources').click();await page.locator('.eng-keys .ek[data-sub]').nth(1).click();t=await snap(page);expect(t.subs.length).toBe(1);expect(t.subs[0]).not.toBe(sub);expect(t.plugins).toEqual([]);
- await key(page,'resources').click();await page.locator('.ek[data-all]').click();t=await snap(page);expect(t.all).toEqual(['all']);expect(t.subs).toEqual([]);
+ await page.locator(`.eng-keys [data-role=scope-key][data-sub="${sub}"]`).click();let t=await snap(page);expect(t.subs).toEqual([sub]);expect(t.plugins).toEqual([]);
+ await key(page,'resources').click();await page.locator('.eng-keys [data-role=scope-key][data-sub]').nth(1).click();t=await snap(page);expect(t.subs.length).toBe(1);expect(t.subs[0]).not.toBe(sub);expect(t.plugins).toEqual([]);
+ await key(page,'resources').click();await page.locator('[data-role=scope-key][data-all]').click();t=await snap(page);expect(t.all).toEqual(['all']);expect(t.subs).toEqual([]);
 });
 test('D401 with All selected a plugin leaves nothing but the plugin key lit, and All returns',async({page})=>{
  await open(page);

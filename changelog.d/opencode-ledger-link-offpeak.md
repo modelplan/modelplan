@@ -1,0 +1,1 @@
+OpenCode usage in the cockpit now counts a Claude agent request once even when its Claude session link is written after the request was read, prices DeepSeek requests at the time they were made (published off-peak hours, dated fallback tariff) in both the daily and hourly cost, and no longer reads session titles from the OpenCode database while project labels are off.

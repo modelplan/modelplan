@@ -3,6 +3,7 @@ package appserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
@@ -35,7 +36,14 @@ type SharedConfig struct {
 	// Activity is an admitted, cache-only observer, independent of quota refresh/rate.
 	Activity         func(context.Context, consent.Admission, logindex.Ticket, time.Time) []rows.ActivityInput
 	ResetPublication func() (*digest.Digest, error)
-	Detect           func() detect.Report
+	// ResetFallback returns publication-shaped AIhot records while the publication is stale or
+	// failing, nil otherwise, and never blocks (D559). Optional.
+	ResetFallback func(has func(row string) bool) []json.RawMessage
+	// ResetFallbackWake reports the next instant the fallback needs a view built (the
+	// publication turning stale, a feed's retry coming due) so an idle engine is woken for it,
+	// once per distinct instant (A05). ok is false when there is none. Optional; cheap.
+	ResetFallbackWake func() (at time.Time, ok bool)
+	Detect            func() detect.Report
 	// LaterInstalled records each detection report and returns the tools detected now that
 	// were absent when this Mac's engine first looked (D238). Optional.
 	LaterInstalled func(detect.Report) map[string]bool
@@ -79,9 +87,11 @@ type SharedBackend struct {
 	reportedAt    time.Time
 	config        SharedConfig
 	resetMemo     *resetevents.Memo
+	fallbackMemo  *resetevents.Memo
 	perfMemo      speed.PerfReadMemo
 	todayDeadline atomic.Pointer[time.Time]
 	changes       chan struct{}
+	watchWake     chan struct{}
 	// changeSeq counts every change notification; a view built under one count is not reused
 	// after the next (WP-17).
 	changeSeq atomic.Uint64
@@ -118,7 +128,8 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &SharedBackend{config: config, resetMemo: resetevents.NewMemo(), changes: make(chan struct{}, 1)}
+	b := &SharedBackend{config: config, resetMemo: resetevents.NewMemo(), fallbackMemo: resetevents.NewMemo(),
+		changes: make(chan struct{}, 1), watchWake: make(chan struct{}, 1)}
 	if !config.ReadOnly {
 		_ = consent.RetryCleanup(consent.Path(), config.Cleanup)
 		// Engine-start migration: apply D240 (and close what v0.5.60's grant left open) before
@@ -128,9 +139,12 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityAPIAccountsV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
+	}
+	if b.config.ResetFallback != nil {
+		caps = append(caps, CapabilityResetEventFallbackV1)
 	}
 	return caps
 }
@@ -355,15 +369,40 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	projection := rows.Build(in)
 	var resetEvents *[]rows.ResetEvent
 	var publicModels []digest.Model
+	var publicCheckedAt time.Time
 	var publicSpeedTiers []digest.SpeedTier
+	var publicMultipliers []digest.MultiplierWindow
 	droppedResetConfirmations := 0
+	var publicationAt time.Time
 	if !changed && b.config.ResetPublication != nil {
 		if d, err := b.config.ResetPublication(); err == nil && d != nil {
 			publicModels = d.Models
+			publicCheckedAt = d.CheckedAt
 			publicSpeedTiers = d.Speed
+			publicMultipliers = d.Multipliers
 			events, dropped := resetevents.ProjectWithMemo(d, projection, in.Now, b.resetMemo)
 			droppedResetConfirmations = dropped
 			resetEvents = &events
+			publicationAt, _ = time.Parse(time.RFC3339, d.PublishedAt)
+		}
+	}
+	// D559: while the publication is stale or failing, AIhot-reported events are added; the
+	// publication's own events and times always win (MergeFallback).
+	if !changed && b.config.ResetFallback != nil {
+		if records := b.config.ResetFallback(func(row string) bool {
+			for _, r := range projection.Rows {
+				if r.ID == row && r.Kind == rows.KindTool {
+					return true
+				}
+			}
+			return false
+		}); len(records) > 0 {
+			var published []rows.ResetEvent
+			if resetEvents != nil {
+				published = *resetEvents
+			}
+			merged := resetevents.MergeFallback(published, resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), publicationAt)
+			resetEvents = &merged
 		}
 	}
 	facts := wire.ConsentFacts{TextVersion: consent.TextVersion, Scopes: []wire.ConsentScope{}}
@@ -451,7 +490,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// Evaluation time is not a displayed fact; keeping it would make every
 	// otherwise identical backend view look changed to rows subscribers.
 	report.EvaluatedAt = time.Time{}
-	return View{QuotaReport: report, PublicModels: publicModels, PublicSpeedTiers: publicSpeedTiers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline}
+	return View{QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline}
 }
 
 func (b *SharedBackend) paths(admission consent.Admission) quota.Paths {
@@ -629,10 +668,15 @@ func (b *SharedBackend) codexLocalStamps(admission consent.Admission, ticket log
 // stateFileStamp is the index of the cache's state.json in watchedStamps.
 const stateFileStamp = 1
 
+func sharedWatchFiles(paths quota.Paths) [5]string {
+	return [5]string{consent.Path(), filepath.Join(paths.Cache, "state.json"), paths.LocalFile,
+		filepath.Join(paths.Cache, "observed"), filepath.Join(paths.Cache, "observed", "readers")}
+}
+
 // watchedStamps is the metadata of every file whose change makes a new snapshot: the consent
 // store, the reader state, the local file, the observed captures and the permitted Codex rollouts.
-func watchedStamps(paths quota.Paths, codexStamps []localFileStamp) []fileStamp {
-	files := []string{consent.Path(), filepath.Join(paths.Cache, "state.json"), paths.LocalFile, filepath.Join(paths.Cache, "observed"), filepath.Join(paths.Cache, "observed", "readers")}
+func watchedStamps(paths quota.Paths, codexStamps []localFileStamp, admission consent.Admission) []fileStamp {
+	files := sharedWatchFiles(paths)
 	current := make([]fileStamp, 0, len(files)+len(codexStamps))
 	for _, file := range files {
 		info, err := os.Stat(file)
@@ -647,11 +691,13 @@ func watchedStamps(paths quota.Paths, codexStamps []localFileStamp) []fileStamp 
 		observed.path = stamp.path
 		current = append(current, observed)
 	}
+	if paths.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
+		current = append(current, fileStamp{path: quota.CodexLoginGeneration(paths.CodexHome)})
+	}
 	return current
 }
 
-// viewReuseWindow bounds how long a view may answer requests in place of a new one, about the
-// watch loop's own poll interval, so nothing it does not watch can be older than that.
+// viewReuseWindow independently bounds how long a view may answer requests in place of a new one.
 const viewReuseWindow = 250 * time.Millisecond
 
 // viewToken is what a view depends on that can be checked without building it (WP-17).
@@ -667,7 +713,7 @@ func (b *SharedBackend) captureViewToken() viewToken {
 	t := viewToken{seq: b.changeSeq.Load(), at: time.Now()}
 	admission, ticket := b.capture()
 	t.stamp = stampOf(admission.Fence())
-	t.inputs = watchedStamps(b.watchPaths(admission, ticket), b.codexLocalStamps(admission, ticket))
+	t.inputs = watchedStamps(b.watchPaths(admission, ticket), b.codexLocalStamps(admission, ticket), admission)
 	t.detection = b.config.Detect()
 	return t
 }
@@ -706,7 +752,10 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 		return
 	}
 	go func() {
-		defer b.cleanupBusy.Store(false)
+		defer func() {
+			b.cleanupBusy.Store(false)
+			signalWatch(b.watchWake)
+		}()
 		_ = consent.RetryCleanup(consent.Path(), b.config.Cleanup)
 		if consent.Capture().AnyCleanupPending() {
 			delay := 2 * time.Duration(b.cleanupDelay.Load())
@@ -742,11 +791,18 @@ func (b *SharedBackend) laterPending(detection detect.Report) bool {
 // armAccountTodayDeadline is called only for the server's accepted subscriber
 // view. Incidental Get calls must not consume or postpone a withdrawal.
 func (b *SharedBackend) armAccountTodayDeadline(deadline time.Time) {
-	if deadline.IsZero() {
-		b.todayDeadline.Store(nil)
-		return
+	var next *time.Time
+	if !deadline.IsZero() {
+		next = &deadline
 	}
-	b.todayDeadline.Store(&deadline)
+	old := b.todayDeadline.Swap(next)
+	if deadline.IsZero() {
+		if old != nil {
+			signalWatch(b.watchWake)
+		}
+	} else if old == nil || !old.Equal(deadline) {
+		signalWatch(b.watchWake)
+	}
 }
 
 func (b *SharedBackend) Changes(ctx context.Context) <-chan struct{} {
@@ -771,36 +827,115 @@ func (b *SharedBackend) Changes(ctx context.Context) <-chan struct{} {
 				}
 			}()
 		}
-		go func() {
-			ticker := time.NewTicker(200 * time.Millisecond)
-			defer ticker.Stop()
-			var w watchState
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					b.pollWatch(&w, b.now())
-				}
-			}
-		}()
+		go b.watchChanges(ctx)
 	})
 	return b.changes
 }
 
-// watchState is what one change watcher keeps between its 200 ms polls.
-type watchState struct {
-	last           []fileStamp
-	codexStamps    []localFileStamp
-	nextCodexCheck time.Time
+const (
+	idleWatchInterval     = 2 * time.Second
+	fallbackWatchInterval = 200 * time.Millisecond // platforms without native events
+)
+
+// Native events only wake a scan. The live consent, filesystem stamps and
+// deadline decisions still belong to the shared backend.
+type nativeFileWatch interface {
+	events() <-chan struct{}
+	sync(paths map[string]struct{}, consentDir string) bool
+	close()
 }
 
-// pollWatch is one poll of the change watcher: metadata of the watched inputs, the permitted
-// Codex rollouts at most once a second, and the subscriber's Today deadline.
+func signalWatch(wake chan struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+func (b *SharedBackend) watchChanges(ctx context.Context) {
+	steps := b.IdleSteps()
+	var events <-chan struct{}
+	if watch := newNativeFileWatch(); watch != nil {
+		defer watch.close()
+		steps.watch.files = watch
+		events = watch.events()
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		case <-b.watchWake:
+		case _, open := <-events:
+			if !open {
+				steps.watch.files = nil
+				events = nil
+			}
+			// An append to an already selected Codex rollout is itself a
+			// metadata change, even inside the ordinary one-second interval.
+			steps.watch.nextCodexCheck = time.Time{}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		now := b.now()
+		steps.Watch(now)
+		next := steps.NextWatch(now)
+		if !steps.watch.consentWatched {
+			next = minWatchTime(next, now.Add(fallbackWatchInterval))
+		}
+		timer.Reset(next.Sub(b.now()))
+	}
+}
+
+type watchState struct {
+	last           []fileStamp
+	fence          consent.Fence
+	codexStamps    []localFileStamp
+	nextCodexCheck time.Time
+	fallbackWoken  bool      // a wake was signalled for fallbackAt
+	fallbackAt     time.Time // the fallback deadline last signalled
+	fallbackNext   time.Time
+	cleanupPending bool
+	files          nativeFileWatch
+	consentWatched bool
+}
+
+// Watch the named files and their parent directories so atomic replacement is
+// visible, including when the target did not exist at registration. Protected
+// paths are taken only from the currently admitted metadata inputs.
+func (w *watchState) watchFiles(paths quota.Paths, admission consent.Admission) {
+	names := make(map[string]struct{})
+	add := func(path string) {
+		if filepath.IsAbs(path) {
+			names[filepath.Clean(path)] = struct{}{}
+			names[filepath.Dir(path)] = struct{}{}
+		}
+	}
+	files := sharedWatchFiles(paths)
+	for _, file := range files {
+		add(file)
+	}
+	auth := paths.CodexHome != "" && admission.Allows("codex", consent.Runtime)
+	if (auth || len(w.codexStamps) > 0) && consent.CurrentFence(admission.Fence()) {
+		for _, rollout := range w.codexStamps {
+			add(rollout.path)
+		}
+		if auth {
+			add(filepath.Join(paths.CodexHome, "auth.json"))
+		}
+	}
+	w.consentWatched = w.files.sync(names, filepath.Dir(files[0]))
+}
+
+// pollWatch reconciles watched metadata, due cleanup and the subscriber's deadlines.
 func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	admission, ticket := b.capture()
 	paths := b.watchPaths(admission, ticket)
 	b.retryPendingCleanup(admission, now)
+	w.cleanupPending = admission.AnyCleanupPending()
 	tool, decided := admission.State().Tools["codex"]
 	localAllowed := admission.Allows("codex", consent.Local) && !admission.CleanupPending("codex") && (!decided || tool.Allowed && tool.ConsentTextVersion == consent.TextVersion)
 	if !localAllowed || paths.CodexHome == "" {
@@ -812,10 +947,38 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 		w.codexStamps = b.codexLocalStamps(admission, ticket)
 		w.nextCodexCheck = now.Add(time.Second)
 	}
-	current := watchedStamps(paths, w.codexStamps)
+	if w.files != nil {
+		w.watchFiles(paths, admission)
+	} else {
+		w.consentWatched = false
+	}
+	current := watchedStamps(paths, w.codexStamps, admission)
+	fence := admission.Fence()
+	changed := w.fence != fence || !reflect.DeepEqual(w.last, current)
+	if changed {
+		// An atomic consent replacement can land between capture and the
+		// stamp scan. Retry before signalling or recording a mixed sample.
+		live, _ := consent.Current()
+		if live.Fence() != fence {
+			w.nextCodexCheck = time.Time{}
+			signalWatch(b.watchWake)
+			return
+		}
+	}
 	deadline := b.todayDeadline.Load()
 	due := deadline != nil && !now.Before(*deadline) &&
 		b.todayDeadline.CompareAndSwap(deadline, nil)
+	w.fallbackNext = time.Time{}
+	if fn := b.config.ResetFallbackWake; fn != nil {
+		if at, ok := fn(); !ok {
+			w.fallbackWoken = false
+		} else if at.After(now) {
+			w.fallbackNext = at
+		} else if !w.fallbackWoken || !w.fallbackAt.Equal(at) {
+			w.fallbackWoken, w.fallbackAt = true, at
+			due = true
+		}
+	}
 	// The first sample has no earlier stamp to compare: a write between the scheduler's read and this tick would
 	// otherwise be taken as the baseline, so the first sample wakes once.
 	if len(current) > stateFileStamp && (len(w.last) <= stateFileStamp || w.last[stateFileStamp] != current[stateFileStamp]) {
@@ -823,8 +986,9 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 			(*fn)()
 		}
 	}
-	if due || !reflect.DeepEqual(w.last, current) {
+	if due || changed {
 		w.last = current
+		w.fence = fence
 		b.notify()
 	}
 }
@@ -836,12 +1000,41 @@ type IdleSteps struct {
 	b        *SharedBackend
 	watch    watchState
 	consumed uint64
+	rounds   uint64
 }
 
 func (b *SharedBackend) IdleSteps() *IdleSteps { return &IdleSteps{b: b, consumed: b.changeSeq.Load()} }
 
 // Watch runs one change-watcher poll at now.
-func (s *IdleSteps) Watch(now time.Time) { s.b.pollWatch(&s.watch, now) }
+func (s *IdleSteps) Watch(now time.Time) {
+	s.rounds++
+	s.b.pollWatch(&s.watch, now)
+}
+
+// WatchRounds reports the number of actual metadata scans.
+func (s *IdleSteps) WatchRounds() uint64 { return s.rounds }
+
+// NextWatch reports the next idle rescan or earlier deadline after Watch.
+func (s *IdleSteps) NextWatch(now time.Time) time.Time {
+	b := s.b
+	next := minWatchTime(now.Add(idleWatchInterval), s.watch.fallbackNext)
+	if deadline := b.todayDeadline.Load(); deadline != nil {
+		next = minWatchTime(next, *deadline)
+	}
+	if s.watch.cleanupPending && !b.cleanupBusy.Load() {
+		if deadline := b.cleanupNext.Load(); deadline != 0 {
+			next = minWatchTime(next, time.Unix(0, deadline))
+		}
+	}
+	return next
+}
+
+func minWatchTime(next, deadline time.Time) time.Time {
+	if !deadline.IsZero() && deadline.Before(next) {
+		return deadline
+	}
+	return next
+}
 
 // Activity runs one activity observation at now.
 func (s *IdleSteps) Activity(ctx context.Context, now time.Time) { s.b.observeActivity(ctx, now) }
@@ -908,7 +1101,10 @@ func (b *SharedBackend) activityFor(stamp Stamp) []rows.ActivityInput {
 }
 
 // Notify coalesces a completed shared reader operation into a fresh snapshot.
-func (b *SharedBackend) Notify() { b.notify() }
+func (b *SharedBackend) Notify() {
+	b.notify()
+	signalWatch(b.watchWake)
+}
 func (b *SharedBackend) AcceptCredential(ctx context.Context, stamp Stamp, need CredentialNeed, result wire.CredentialResult) error {
 	if b.CredentialSink == nil {
 		return ProtocolError{wire.CodeCredentialRejected}

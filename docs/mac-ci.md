@@ -95,7 +95,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
-| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head |
+| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; D655: not in the main train, which runs train-native-headless itself |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
 | `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
@@ -179,7 +179,8 @@ owner's ordinary Macs. It routes to the label `modelplan-mac-nongui`, which only
 so the GUI Mac is never selected; the job also refuses to start on a runner whose name contains `gui`.
 The owner gate is the same as above. Unset or any other value, or an outside actor, uses hosted `macos-15`,
 the oldest supported macOS. `U11 native cockpit` calls the task at a pinned commit, so enabling it needs
-that commit admitted by the runner group as well.
+that commit admitted by the runner group as well. It runs for merge groups and main only: a pull_request never starts
+it (D587 WP5), so no PR head reaches an owner Mac through this variable.
 
 On a reused Mac the job keeps everything it writes in its runner temp: `HOME`, `CFFIXED_USER_HOME`,
 `TMPDIR`, the XDG, Codex, Claude, ModelPlan, Go and npm caches are redirected there, the checkout keeps no
@@ -214,14 +215,38 @@ publisher-only: creation, update, deletion and non_fast_forward rules, bypass fo
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
 
+A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
+on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
+both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
+then attributed over the first-parent range from `green`: only when GitHub records every commit in it as a pull
+request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
+outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push, an unreadable diff,
+infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
+passes the red. All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
+classes and failing step names only, never runner names or groups. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
+revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
+train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
+
+A newer push never cancels a running train: `main-train` only replaces the one pending run, and every called workflow's
+own group is keyed by `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
+GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
+not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08: every cancelled leg of every started
+train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
+newest train run on the same commit when those are its only failures, no train is waiting or running, and the run is below
+attempt 3. Those jobs used no minutes; the passed jobs carry into the new attempt, which is judged as usual. A product
+failure, a job that ran, or a cancel without that annotation is never requeued. Switch: `TRAIN_REQUEUE=off` stops it.
+
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.
 
 ## Test build walkthrough
 
-`test-build-walkthrough.yml` is a separate manual workflow on a hosted `macos-15`: it never uses the
-pinned reusable workflow or the dedicated group. It walks a packaged owner test app with synthetic
-data and uploads screenshots and a manifest. See
+`test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
+pinned reusable workflow or the dedicated group. It runs daily (TG-05) at main's head, binding its title and the packaged
+app to the commit it was triggered at, and by manual dispatch with a full candidate sha (the fallback for a commit with no
+scheduled run of its own). Either way `build-check` accepts only a green main run titled with exactly the build's sha; a
+scheduled run must also have been triggered at that sha. It walks a packaged owner test app with synthetic
+data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
 
 ## Cockpit perf measurement
@@ -231,8 +256,11 @@ with `perf=true` (`gh workflow run desktop.yml -R modelplan/modelplan --ref <bra
 every other job, and a PR or the merge queue never runs it. It builds the official cockpit and the synthetic-test CLI, runs
 `CommunityCockpitEntryTests/testWP17CockpitMeasurement` (skipped unless `MODELPLAN_PERF_OUT` is set) and turns the app's own
 timing lines into `perf-summary.json` and `perf-summary.md` with `desktop/native/tools/perf/perf_report.py` (median, p90 and n
-per section, printed against the budgets in the step summary, uploaded as the `wp17-perf-<sha>` artifact). It reports only
-and fails only when fewer than 10 samples (60 idle seconds) were taken. A run on the GUI Mac needs a new `trusted-mac.yml`
+per section, printed against the budgets in the step summary, uploaded as the `wp17-perf-<sha>` artifact). Since D653 it enforces
+the budgets (CKP-SHELL-19/53/54, values unchanged): an over-budget median or p90 (visible 200 ms, animation 400 ms) or idle CPU mean (10%)
+prints one `PERF OVER BUDGET` line per metric and fails the step, as does fewer than 10 samples (60 idle seconds); `--report-only` keeps
+the old report-only behaviour for a local run. The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
+are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
 ## Nightly GUI run (D169, D193)

@@ -596,7 +596,7 @@ import ModelPlanWire
         column.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -(Self.boxWidth + Self.markSize + 2 * row.spacing)).isActive = true
     }
     /// The vendor's own mark, drawn in the label colour like the rest of the page; two letters
-    /// when no checked mark is available (as on the Quota Widget, G3-32).
+    /// when no checked mark is available (as on the Quota Gauges, G3-32).
     private func markView(_ tool: String) -> NSView {
         let view: NSView
         if let image = markImage?(tool) {

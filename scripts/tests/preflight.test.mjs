@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { WEBKIT_CAP, freePort, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, withSnapshot } from "../preflight.mjs";
+import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, withSnapshot } from "../preflight.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -94,6 +94,37 @@ test("a deleted Go package is skipped; surviving importers of it are checked", (
   assert.equal(only.find((x) => x.name === "go").kind, "note");
 });
 
+test("go test runs -short with a per-package timeout and a long step cap", () => {
+  const c = selectChecks({ changed: ["cli/internal/quota/a.go"], goAvailable: true });
+  const t = c.find((x) => x.name.startsWith("go test"));
+  assert.deepEqual(t.args, ["test", ...GO_TEST_FLAGS, "./internal/quota"]);
+  assert.ok(GO_TEST_FLAGS.includes("-short") && GO_TEST_FLAGS.includes("-timeout"));
+  assert.ok(t.timeoutMs > 600000 && t.perPackage);
+});
+
+test("reverse dependencies of changed Go packages are tested, transitively", () => {
+  const goImporters = { "internal/a": ["internal/b"], "internal/b": ["internal/c"], "internal/c": [], "internal/d": ["internal/c"], "cmd/x": ["internal/d"], "internal/z": [] };
+  assert.deepEqual(goAffectedDirs(["internal/c"], goImporters).sort(), ["cmd/x", "internal/a", "internal/b", "internal/c", "internal/d"]);
+  assert.deepEqual(goAffectedDirs(["internal/z"], goImporters), ["internal/z"]);
+  const goExistingDirs = new Set(Object.keys(goImporters));
+  const c = selectChecks({ changed: ["cli/internal/c/c.go"], goAvailable: true, goExistingDirs, goImporters });
+  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./cmd/x", "./internal/a", "./internal/b", "./internal/c", "./internal/d"]);
+});
+
+test("cli/go.mod or go.sum changes test every package; without go it is a note", () => {
+  for (const f of ["cli/go.mod", "cli/go.sum"]) {
+    const c = selectChecks({ changed: [f, "cli/internal/a/a.go"], goAvailable: true });
+    assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args, ["test", ...GO_TEST_FLAGS, "./..."]);
+    assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./..."]);
+    assert.equal(selectChecks({ changed: [f] }).find((x) => x.name === "go").kind, "note");
+  }
+});
+
+test("goPackageLines keeps per-package results and timeouts only", () => {
+  const out = "ok  \tx/internal/a\t1.2s\nnoise\npanic: test timed out after 10m0s\nFAIL\tx/internal/b\t600.0s\n--- FAIL: TestX (0.00s)\n?   \tx/cmd\t[no test files]";
+  assert.deepEqual(goPackageLines(out).map((l) => l.split(/\s/)[0]), ["ok", "panic:", "FAIL", "---", "?"]);
+});
+
 test("skill source or packaged copy changes run the skill copy check; other changes do not", () => {
   for (const f of ["skills/model-plan/SKILL.md", "claude-code/skills/model-plan/reference.md", "codex/skills/setup/SKILL.md", "scripts/package-skill.mjs"]) {
     const c = selectChecks({ changed: [f] }).find((x) => x.name === "skill copies");
@@ -117,6 +148,15 @@ test("cockpit changes run the related WebKit specs one file at a time after an o
   assert.ok(c.findIndex((x) => x.name === "cockpit official build") < c.findIndex((x) => x.name === "webkit spec"));
   assert.ok(c.filter((x) => x.name === "webkit spec").every((x) => x.cwd === "desktop/cockpit" && x.args.length === 5));
   assert.ok(!names(selectChecks({ changed: ["README.md"], browserSpecs: specs })).includes("webkit spec"));
+});
+
+test("D700: frozen rocket specs never gate local preflight", () => {
+  const c = selectChecks({
+    changed: [`${B}c-hud.spec.mjs`, "desktop/cockpit/web/cockpit.css"],
+    browserSpecs: specs,
+    rocketSpecs: ["c-hud.spec.mjs"],
+  });
+  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$"]);
 });
 
 test("a changed browser spec always runs and ranks first; unrelated specs are left out", () => {
@@ -239,4 +279,63 @@ test("runGrouped reports status and output of a normal run", async () => {
   assert.equal(r.status, 3);
   assert.equal(r.timedOut, false);
   assert.match(r.stdout, /hi/);
+});
+
+// ---- pr-format (D664 item 1) ----
+test("pr-format: a visual path change without a Visual-change line fails; with it (or none) it passes", () => {
+  const paths = ["desktop/cockpit/src/cockpit.css"];
+  assert.equal(prFormatReport("## What\nrestyle", paths).fails.length, 1);
+  assert.match(prFormatReport("## What\nrestyle", paths).fails[0], /Visual-change/);
+  assert.deepEqual(prFormatReport("Visual-change: header", paths).fails, []);
+  assert.deepEqual(prFormatReport("**Visual-change:** none", paths).fails, []);
+  assert.deepEqual(prFormatReport("no line at all", ["docs/readme.md"]).fails, []);
+});
+
+test("pr-format: reader paths list Reference, Ported from and Deviations in what the body must contain", () => {
+  const needs = prFormatReport(null, ["cli/internal/quota/codex.go"]).needs.join("\n");
+  assert.match(needs, /Reference:/);
+  assert.match(needs, /Ported from:/);
+  assert.match(needs, /Deviations:/);
+  assert.doesNotMatch(prFormatReport(null, ["docs/x.md"]).needs.join("\n"), /Reference:|Visual-change/);
+  assert.match(prFormatReport(null, ["docs/x.md"]).needs.join("\n"), /D<n>/);
+});
+
+test("pr-format: no draft never fails; it only lists what the body must contain", () => {
+  const r = prFormatReport(null, ["desktop/cockpit/src/cockpit.css"]);
+  assert.deepEqual(r.fails, []);
+  assert.match(r.needs.join("\n"), /Visual-change:/);
+});
+
+test("pr-format: the body draft is found by flag, env, .pr-body.md, then .git/PR_BODY.md", () => {
+  const has = (...ps) => (p) => ps.includes(p);
+  assert.equal(prBodyFile("/r", {}, has(), [], "/r/.git"), null);
+  assert.equal(prBodyFile("/r", {}, has("/r/.git/PR_BODY.md"), [], "/r/.git"), "/r/.git/PR_BODY.md");
+  assert.equal(prBodyFile("/r", {}, has("/r/.pr-body.md", "/r/.git/PR_BODY.md"), [], "/r/.git"), "/r/.pr-body.md");
+  assert.equal(prBodyFile("/r", { PR_BODY_FILE: "b.md" }, has("/r/.pr-body.md"), [], "/r/.git"), "/r/b.md");
+  assert.equal(prBodyFile("/r", { PR_BODY_FILE: "b.md" }, has(), ["--pr-body", "x.md"], "/r/.git"), "/r/x.md");
+});
+
+test("pr-format: third-party notices run when their inputs change and go is available, else a recorded skip", () => {
+  assert.ok(NOTICE_INPUTS.test("cli/go.mod") && NOTICE_INPUTS.test("LICENSES/x") && !NOTICE_INPUTS.test("docs/x.md"));
+  const ran = selectChecks({ changed: ["cli/go.mod"], goAvailable: true }).find((c) => c.name === "pr-format: third-party notices");
+  assert.deepEqual([ran.kind, ran.cmd, ran.args], ["run", "python3", ["scripts/third-party-notices.py"]]);
+  const skip = selectChecks({ changed: ["cli/go.mod"], goAvailable: false }).find((c) => c.name === "pr-format: third-party notices");
+  assert.deepEqual([skip.kind, skip.skipped], ["note", true]);
+  assert.equal(selectChecks({ changed: ["docs/x.md"], goAvailable: true }).some((c) => c.name === "pr-format: third-party notices"), false);
+});
+
+test("pr-format: the notices step never downloads modules and a failing go list is a recorded SKIP", async () => {
+  const step = selectChecks({ changed: ["desktop/x.swift"], goAvailable: true }).find((c) => c.name === "pr-format: third-party notices");
+  assert.equal(step.env.GOPROXY, "off");
+  // Fake go that always fails, as with an empty module cache and GOPROXY=off: the real script reports it as a failed go command.
+  const bin = mkdtempSync(join(tmpdir(), "fakego-"));
+  writeFileSync(join(bin, "go"), "#!/bin/sh\necho 'module lookup disabled by GOPROXY=off' >&2\nexit 1\n", { mode: 0o755 });
+  const r = await runGrouped("python3", [...step.args], { cwd: join(fileURLToPath(import.meta.url), "..", "..", ".."), env: { ...process.env, ...step.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.notEqual(r.status, 0);
+  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  assert.match(out, NOTICE_GO_FAILURE);
+  assert.match(stepSkip(step, out), /Go module cache missing; CI runs this check/);
+  // A real notice problem (catalog out of date) is not skipped.
+  assert.equal(stepSkip(step, "notice check failed: notice catalog out of date"), null);
+  assert.equal(stepSkip({ name: "x" }, out), null);
 });

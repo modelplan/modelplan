@@ -33,7 +33,7 @@ test('Codex working light and record strip follow the same turn, including its e
  expect(await receive(send('load',{appearance,shell:{...shell,attached:false}}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- const bell=page.locator('.ck-base .bz').first(),line=page.locator('.ck-tape .t-observed').first();
+ const bell=page.locator('.ck-base .bz').first(),line=page.locator('[data-role=session-timeline] [data-session]').first();// D667: an idle session is the quiet line's last-session link
  await expect(bell).toHaveClass('bz work');
  const sheet=bell.locator('.bz-sheet');
  await expect(sheet).toBeVisible();

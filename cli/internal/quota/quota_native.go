@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -44,11 +46,14 @@ const (
 // variable ("" for a reader that asks the agent's own CLI, which keeps the sign-in) and the fetch,
 // which returns a cache entry (Status ok or error, never the key).
 type nativeReader struct {
-	Name     string
-	Regions  []string
-	KeyEnv   string
-	Collect  func(ctx context.Context, c *http.Client, cache string, now time.Time) codexbarEntry
-	Fetch    func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry
+	Name    string
+	Regions []string
+	KeyEnv  string
+	Collect func(ctx context.Context, c *http.Client, cache string, now time.Time) codexbarEntry
+	Fetch   func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry
+	// Balance: a prepaid-balance reader (DeepSeek, D543). It returns the sanitised balance beside the entry; the
+	// balance is kept in nativeSnap.Balances, never in the entry, and the reading has no windows.
+	Balance  func(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits)
 	Managed  func(context.Context, *http.Client, readerContext) readerOutcome
 	Profiles func() []ReaderProfile
 	Budget   *nativeReadBudget
@@ -105,19 +110,48 @@ func legacyNativeReader(p Paths, provider string) bool {
 	return true
 }
 
+// readerAdapter is the contract for native quota providers. Discovery returns
+// only paths or process metadata. Read supplies the existing admitted collector
+// and ParseWindows returns window facts or a bounded reader error code.
+type readerAdapter interface {
+	Detect(context.Context) adapterTarget
+	ConsentScope() string
+	DiagnosticRoute() string
+	Read() *nativeReader
+	ParseWindows(json.RawMessage, time.Time) codexbarEntry
+}
+
+type adapterTarget struct {
+	profiles []ReaderProfile
+	runtime  string
+}
+
+var readerAdapters = map[string]readerAdapter{}
+
+func registerReaderAdapter(adapter readerAdapter) {
+	scope, ok := consent.Definition(adapter.ConsentScope())
+	if !ok || scope.Class == consent.Local {
+		panic("invalid reader adapter scope")
+	}
+	if readerAdapters[scope.Tool] != nil {
+		panic("duplicate reader adapter")
+	}
+	readerAdapters[scope.Tool] = adapter
+	nativeReaders[scope.Tool] = adapter.Read()
+}
+
 // nativeReaders: the registry. A provider without one stays on CodexBar.
 var nativeReaders = map[string]*nativeReader{
 	"antigravity": antigravityReader,
 	"grok":        grokReader,
 	"gemini":      geminiReader,
-	"claude":      claudeAccountReader,
 	"zai":         zaiReader,
 	"kimi":        kimiReader,
 	"cursor":      cursorReader,
 	"minimax":     minimaxReader,
+	"deepseek":    deepseekReader,
 	"opencodego":  opencodegoReader,
 	"kiro":        kiroReader,
-	"copilot":     copilotReader,
 }
 
 // NativeReader: the provider has a native reader, with its regions and default key variable.
@@ -135,7 +169,17 @@ type nativeSnap struct {
 	SchemaVersion int                              `json:"schemaVersion"`
 	ObservedAt    time.Time                        `json:"observedAt"`
 	Providers     []codexbarEntry                  `json:"providers"`
+	Balances      map[string]*Credits              `json:"balances,omitempty"`
+	BalanceMarks  map[string]*balanceMarks         `json:"balanceMarks,omitempty"`
 	ZaiMembership map[string]*consent.CaptureStamp `json:"zaiMembership,omitempty"`
+}
+
+// balance: the cached prepaid balance of a provider; nil-safe.
+func (s *nativeSnap) balance(provider string) *Credits {
+	if s == nil {
+		return nil
+	}
+	return s.Balances[provider]
 }
 
 func nativePath(cache string) string { return filepath.Join(cache, "observed", "native.json") }
@@ -148,11 +192,83 @@ func loadNative(cache string) *nativeSnap {
 	if status != "" {
 		return nil
 	}
+	return decodeNativeSnapshot(b)
+}
+
+func decodeNativeSnapshot(b []byte) *nativeSnap {
 	var s nativeSnap
 	if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return nil
 	}
 	return &s
+}
+
+// nativeMemory keeps, per cache folder, the last snapshot this process loaded or published with the size
+// and modification time of the file it came from (b12-owner-1). It is used only when the file is there but
+// cannot be read right now, and only while the file is still the very one remembered: a Forget, a key
+// change or another writer changes size or time, so an erased reading is never brought back.
+var nativeMemory sync.Map // cache folder -> nativeMemo
+
+type nativeMemo struct {
+	size int64
+	mod  time.Time
+	snap *nativeSnap
+}
+
+func rememberNative(cache string, s *nativeSnap) {
+	if cache == "" || s == nil {
+		return
+	}
+	if info, err := os.Lstat(nativePath(cache)); err == nil && info.Mode().IsRegular() {
+		nativeMemory.Store(cache, nativeMemo{size: info.Size(), mod: info.ModTime(), snap: s})
+	}
+}
+
+var readKeptNativeSnapshot = readBounded
+
+// loadNativeKept is loadNative for a round that rewrites native.json: a snapshot that could not be read
+// (a transient error, a half-seen file) must not read as "nothing was cached", or the round would publish a
+// snapshot that forgot every provider's last good reading. It retries once, then falls back to the
+// snapshot this process remembers if the file is unchanged since.
+func loadNativeKept(cache string) (*nativeSnap, error) {
+	if cache == "" {
+		return nil, nil
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		b, status := readKeptNativeSnapshot(nativePath(cache), 256<<10)
+		switch status {
+		case "":
+			if s := decodeNativeSnapshot(b); s != nil {
+				rememberNative(cache, s)
+				return s, nil
+			}
+		case "unreadable":
+		default:
+			return nil, nil // missing, unsafe or too large: there is nothing to keep
+		}
+		if attempt == 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if m, ok := nativeMemory.Load(cache); ok {
+		if info, err := os.Lstat(nativePath(cache)); err == nil && info.Mode().IsRegular() &&
+			info.Size() == m.(nativeMemo).size && info.ModTime().Equal(m.(nativeMemo).mod) {
+			return m.(nativeMemo).snap, nil
+		}
+	}
+	b, status := readKeptNativeSnapshot(nativePath(cache), 256<<10)
+	if status == "" {
+		s := decodeNativeSnapshot(b)
+		rememberNative(cache, s)
+		return s, nil
+	}
+	if status == "unreadable" {
+		// An existing snapshot that cannot be read right now (b12-owner-1, audit MP-08): a cold engine
+		// has no memory of it, and replacing it would erase every provider's last good reading. The
+		// round waits; a corrupt file (parsed badly) is the one case that is rewritten.
+		return nil, fmt.Errorf("native snapshot unreadable, refresh deferred: %w", consent.ErrReaderBusy)
+	}
+	return nil, nil
 }
 
 // NativeDue: a native provider runs and its cached reading is missing or old enough.
@@ -187,7 +303,14 @@ func NativeDue(p Paths, now time.Time) bool {
 		}
 	}
 	for _, x := range on {
-		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || x.Provider == "antigravity" && antigravityRetryDue(p) || x.Provider == "zai" && zcodeGenerationRetryDue(p, now) {
+		if x.Provider == "zai" {
+			next, _, err := zaiRefreshDeadlines(p, by[x.Provider])
+			if err == nil && !now.Before(next) {
+				return true
+			}
+			continue
+		}
+		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || x.Provider == "antigravity" && antigravityRetryDue(p) {
 			return true
 		}
 	}
@@ -261,6 +384,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		file := ZCodeProviderConfig(home)
 		if _, err := os.Lstat(file); err == nil && home != "" && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode) &&
 			zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) == zcodeProviderKeyed {
+			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
 			return fmt.Errorf("zai route moved to the provider key: %w", consent.ErrReaderBusy)
 		}
 	}
@@ -270,6 +394,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// The memory-only keyless classification moved the route to the saved login during
 			// this check (first read after each engine start). Nothing was read or sent: defer
 			// with a quick retry, whose fresh plan follows the new route (#1182 sampling).
+			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
 			return fmt.Errorf("zai route moved to the saved login: %w", consent.ErrReaderBusy)
 		}
 		return errors.New("reader scope does not match selected route")
@@ -307,10 +432,27 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
+		for _, x := range on {
+			if route := nativeBlackboxRoute(p, x); route != "" && blackbox.Enabled(p.Cache) {
+				blackboxSkip(ctx, p.Cache, x.Provider, route, "busy")
+			}
+		}
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
 	var refreshErr error
+	// D692: black-box rounds for this refresh. Each is written after the publication; one whose
+	// reading was not published while consent changed keeps only a consent skip, no answers (D692-3).
+	var pendingRounds []nativeBlackboxRound
+	defer func() {
+		for _, pending := range pendingRounds {
+			r := pending.round
+			if !r.Committed() && !consent.CurrentFence(state.Fence()) {
+				r.Discard("consent")
+			}
+			r.Finish()
+		}
+	}()
 	sort.Strings(managed)
 	for _, provider := range managed {
 		if err := refreshManaged(ctx, p, provider, now); err != nil {
@@ -335,7 +477,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	generations := manualKeyGenerations(p.Cache)
 	previous := map[string]codexbarEntry{}
-	old := loadNative(p.Cache)
+	old, keptErr := loadNativeKept(p.Cache)
+	if keptErr != nil {
+		unlockSnapshot()
+		return keptErr
+	}
 	if old != nil {
 		for _, entry := range old.Providers {
 			previous[entry.Provider] = entry
@@ -352,7 +498,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
-		ZaiMembership: zaiMembership(p.Cache, old, state)}
+		ZaiMembership: zaiMembership(p.Cache, old, state), Balances: map[string]*Credits{}, BalanceMarks: map[string]*balanceMarks{}}
+	if old != nil {
+		for provider, c := range old.Balances {
+			s.Balances[provider] = c
+		}
+		for provider, m := range old.BalanceMarks {
+			s.BalanceMarks[provider] = m
+		}
+	}
 	if selected != nil {
 		ids := []string{}
 		for provider := range previous {
@@ -371,10 +525,32 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
-		// Antigravity "not running" is a quick re-check, and Settings Retry (a changed login generation) is
-		// due at once: neither waits behind the outer failure reservation (the reader keeps its own gates).
-		retry := x.Provider == "antigravity" && antigravityRetryDue(p) || x.Provider == "zai" && zcodeGenerationRetryDue(p, now)
-		if !retry && (!n.budgetDue(p.Cache, now) || !legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now)) {
+		roundCtx, bb := ctx, (*blackbox.Round)(nil)
+		if route := nativeBlackboxRoute(p, x); route != "" {
+			roundCtx, bb = blackbox.Begin(ctx, p.Cache, x.Provider, blackboxTrigger(ctx))
+			bb.Route(route)
+		}
+		retry := x.Provider == "antigravity" && antigravityRetryDue(p)
+		due := retry || n.budgetDue(p.Cache, now) && legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now)
+		if x.Provider == "zai" {
+			auto, manual, err := zaiRefreshDeadlines(p, previous[x.Provider])
+			if err != nil && !diagnostic {
+				return err
+			}
+			if IsManualRefresh(ctx) {
+				auto = manual
+			}
+			due = err == nil && !now.Before(auto)
+		}
+		runtimeBudget := x.Provider == "kiro" || x.Provider == "copilot" || x.Provider == "antigravity"
+		if runtimeBudget && IsManualRefresh(ctx) && !retry {
+			_, at, err := runtimeRefreshDeadlines(p, x.Provider, previous[x.Provider])
+			if err != nil {
+				return err
+			}
+			due = n.budgetDue(p.Cache, now) && !now.Before(at)
+		}
+		if !due {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
 				// projection can change its generation or availability.
@@ -386,31 +562,48 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				}
 				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
 			}
+			bb.Skip("not_due")
+			bb.Cache("unchanged", "")
+			pendingRounds = pend(pendingRounds, x.Provider, bb)
 			continue
 		}
 		reserve := 5 * time.Minute
 		if x.Provider == "antigravity" {
 			reserve = antigravityRecheck // the reader's own gates hold the other states for five minutes or more
 		}
-		if err := reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve)); err != nil {
+		attemptCtx := roundCtx
+		var reserveErr error
+		if x.Provider == "zai" || runtimeBudget {
+			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
+		} else {
+			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
+		}
+		if reserveErr != nil {
+			bb.Skip("busy")
+			pendingRounds = pend(pendingRounds, x.Provider, bb)
 			if !diagnostic {
-				return err
+				return reserveErr
 			}
-			refreshErr = err
+			refreshErr = reserveErr
+			if old, ok := previous[x.Provider]; ok {
+				s.Providers = append(s.Providers, old)
+			}
 			continue
 		}
 		if err := n.reserveBudget(p.Cache, now); err != nil {
 			return err
 		}
-		readerCtx := productionReaderContext(ctx, p, x.Provider)
+		readerCtx := productionReaderContext(attemptCtx, p, x.Provider)
 		// PRIV-05: the fence check above runs once per provider; a revocation can commit between it and
 		// the request. keyCtx binds the same fence to every outgoing key request (the read transport asks
 		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
 		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
 		fence := state.Fence()
-		keyCtx := readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(fence) })
+		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool { return consent.CurrentFence(fence) })
 		loginRoute := zcodeLoginRoute(p, x.Provider)
 		var key string
+		var bal *Credits
+		retainedBalance := false
 		var hasManual bool
 		var stampScope string // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
@@ -443,6 +636,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 			} else if n.Collect != nil {
 				e = n.Collect(readerCtx, nativeClient, p.Cache, now)
+			} else if n.Balance != nil {
+				e, bal = n.Balance(keyCtx, nativeClient, x.Region, key, now)
 			} else if x.Provider == "opencodego" {
 				switch openCodeGoSource(p, x.KeyEnv) {
 				case openCodeGoFromStore:
@@ -469,7 +664,24 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
 			// provider's request-budget reservation stays, and the next due read uses the new key.
 			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
+				if x.Provider == "zai" {
+					if err := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, now.Add(nativeRetryAfter)); err != nil {
+						return err
+					}
+				}
+				bb.Result(ReaderErrorCode(e.ErrorCode), e.ErrorCode == zaiNoLimitsCode, 0)
+				bb.Cache("dropped", "key_changed")
+				pendingRounds = pend(pendingRounds, x.Provider, bb)
 				continue
+			}
+		}
+		emptyLimits := e.Status != "ok" && e.ErrorCode == zaiNoLimitsCode
+		attemptOK, attemptWindows := e.Status == "ok", 0
+		if bb != nil && attemptOK {
+			for _, w := range e.Windows {
+				if w.ObservedAt.Equal(now) {
+					attemptWindows++
+				}
 			}
 		}
 		if e.Status == "ok" {
@@ -482,8 +694,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// out, expired, consent, runtime missing, ...) clears it (Token Monitor 0afcf6fe: grouped refresh keeps
 		// the last valid reading and its timestamp). The sign-in, provider-file and pasted-key routes keep their
 		// own retained readings; a detected key keeps the reading only when it is still the same subscription.
-		if e.Status != "ok" && !loginRoute && !hasManual && !legacyConfigRoute(p, x.Provider) {
-			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key, stampScope) {
+		if e.Status != "ok" && x.Provider != "zai" && !hasManual && !legacyConfigRoute(p, x.Provider) {
+			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key, stampScope, n.Balance != nil && s.Balances[x.Provider] != nil) {
+				retainedBalance = true
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
 				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
 			}
@@ -498,7 +711,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			e.Admission = state.CaptureStamp(scope)
 		}
+		agyCLI := x.Provider == "antigravity" && e.Source == "cli" // D563: kept for the label only
 		e.Provider, e.Source = x.Provider, "api"
+		if agyCLI {
+			e.Source = "cli"
+		}
 		if x.Provider == "kimi" || x.Provider == "minimax" {
 			e.Region, e.KeyEnv = x.Region, x.KeyEnv
 		}
@@ -506,13 +723,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.Source = "runtime"
 		}
 		if x.Provider == "zai" && hasManual {
-			e.ManualKeyGeneration = generations["zai"] // S8: read with this pasted key
-			old := previous[x.Provider]
-			if readingSurvivesFailure(e.ErrorCode) && old.ManualKeyGeneration == e.ManualKeyGeneration &&
-				old.ManualKeyGeneration != 0 && captureAllowed(p, x.Provider, old.Admission, false) {
-				e.ObservedAt, e.Windows, e.Plan = old.ObservedAt, old.Windows, old.Plan
-				e.Admission, e.SubscriptionRef = old.Admission, old.SubscriptionRef
-			}
+			e.ManualKeyGeneration = generations["zai"]
 		}
 		if x.Provider == "zai" && !loginRoute && !IdentityOff() {
 			// One row (owner 2026-11-14): Settings says when the entered key differs from a detected one.
@@ -524,12 +735,37 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
 		}
+		if x.Provider == "zai" && !loginRoute && (hasManual || !legacyConfigRoute(p, x.Provider)) {
+			old := previous[x.Provider]
+			sameAccount := old.ManualKeyGeneration == e.ManualKeyGeneration &&
+				(hasManual && e.ManualKeyGeneration != 0 || !hasManual && retainedReadingShown(p, x, old))
+			e = decideNativeZai(old, e, now, displayBoundary{
+				accountChanged: !sameAccount || len(old.Windows) > 0 && !captureAllowed(p, x.Provider, old.Admission, false),
+				consentRevoked: e.ErrorCode == "consent_required",
+			})
+		}
+
+		if n.Balance != nil {
+			// Balances and their since-top-up marks only, never the key, bound to the key's reference
+			// (macrevb-1447-1). They are written once, in the fenced publish below (macrevb-1447-2). A definite
+			// failure clears them; a transient one keeps the same key's balance, stale.
+			if e.Status == "ok" && bal != nil {
+				s.BalanceMarks[x.Provider] = advanceBalanceMarks(s.BalanceMarks[x.Provider], e.SubscriptionRef, bal, now)
+				s.Balances[x.Provider] = bal
+			} else if !retainedBalance {
+				delete(s.Balances, x.Provider)
+				delete(s.BalanceMarks, x.Provider)
+			}
+		}
 		if e.Error != "" {
 			e.Error = clean(e.Error, home)
 		}
 		next := now.Add(NativeEvery)
 		if e.Status != "ok" {
 			next = now.Add(nativeRetryAfter)
+			if emptyLimits {
+				next = now.Add(zaiEmptyRetry) // b10-owner-146
+			}
 			if x.Provider == "antigravity" && e.ErrorCode == "runtime_missing" {
 				next = now.Add(antigravityRecheck) // not running is not a failure
 			}
@@ -537,13 +773,28 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if err := n.finishBudget(p.Cache, next); err != nil {
 			return err
 		}
-		if err := reserveReaderAttempt(p.Cache, x.Provider, next); err != nil {
+		var finishErr error
+		if x.Provider == "zai" || runtimeBudget {
+			finishErr = finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
+		} else {
+			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
+		}
+		if finishErr != nil {
 			if !diagnostic {
-				return err
+				return finishErr
 			}
-			refreshErr = err
+			refreshErr = finishErr
 		}
 		s.Providers = append(s.Providers, e)
+		if bb != nil {
+			if !bb.Asked() && e.ErrorCode != "network" && e.ErrorCode != "timeout" {
+				// The reader's own gate (its state file's back-off) answered from its cache: nothing was sent.
+				bb.Skip("reader_gate")
+			}
+			bb.Result(e.ErrorCode, emptyLimits || attemptOK && attemptWindows == 0, attemptWindows)
+			blackboxCache(bb, attemptOK && attemptWindows > 0, previous[x.Provider].Windows, e.Windows, now)
+			pendingRounds = pend(pendingRounds, x.Provider, bb) // card and line after the publication below
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 		return err
@@ -585,9 +836,25 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			nativePublishHook()
 		}
 		b, _ := json.MarshalIndent(s, "", "  ")
-		return writeAtomic(nativePath(p.Cache), append(b, '\n'))
+		if err := writeAtomic(nativePath(p.Cache), append(b, '\n')); err != nil {
+			return err
+		}
+		rememberNative(p.Cache, s)
+		// D692-3: under the consent publication lock, after its fence check: these rounds' readings were
+		// kept under unchanged consent, so their answers may stay in the black box.
+		for _, pending := range pendingRounds {
+			pending.round.Commit()
+		}
+		return nil
 	}); err != nil {
 		return err
+	}
+	if len(pendingRounds) > 0 {
+		// D692-7: the card each round led to, from the production projection of what was just published.
+		for _, pending := range pendingRounds {
+			pending.round.Card(nativeProjectedCard(p, pending.provider, now))
+			pending.round.Finish()
+		}
 	}
 	return refreshErr
 }
@@ -629,6 +896,10 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError(transportErrorCode(err), "request failed")
 	}
 	defer resp.Body.Close()
+	noteReaderRateLimit(ctx, resp)
+	if resp.StatusCode != http.StatusOK {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+	}
 	switch {
 	case resp.StatusCode == http.StatusForbidden && isEntitlementError(io.LimitReader(resp.Body, 16<<10)):
 		// The key is good and the account has no plan: a quiet state, not an error. Read from the
@@ -646,8 +917,11 @@ func getJSONHeaders(ctx context.Context, c *http.Client, url string, headers map
 		return codeError(transportErrorCode(err), "response cut off")
 	}
 	if len(b) > nativeMaxBody {
+		blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
 		return codeError("schema_changed", "response too large")
 	}
+	// D692: the answer's shape, taken before parsing (never its bytes); kept only on an odd round.
+	blackboxAnswer(ctx, blackboxLabel(url), resp.StatusCode, resp.Header.Get("Content-Type"), b)
 	if json.Unmarshal(b, v) != nil {
 		return codeError("parse_error", "unreadable response")
 	}
@@ -743,10 +1017,10 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		st := SourceStatus{Source: "native:" + x.Provider}
 		e, ok := by[x.Provider]
 		e, ok = nativeJoin(p, x, e, ok, now)
+		bal := s.balance(x.Provider)
 		if ok && x.Provider == "zai" {
-			account := Account{Windows: append([]Window(nil), e.Windows...)}
-			pruneReaderWindows(&account, now)
-			e.Windows = account.Windows
+			e.Windows = decideDisplay(displayReading{windows: e.Windows, lastGoodAt: e.ObservedAt},
+				displayAttempt{}, now, displayBoundary{}).windows
 		}
 		switch {
 		case x.Blocked == "no-native-reader":
@@ -755,7 +1029,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "native readers are off (MODELPLAN_NATIVE)"
 		case x.Blocked != "" && x.Blocked != "no-key":
 			st.Status, st.Reason = "off", x.Blocked
-		case x.Blocked == "no-key" && (!ok || x.Provider == "kimi" || x.Provider == "minimax"):
+		case x.Blocked == "no-key" && (!ok || x.Provider == "kimi" || x.Provider == "minimax" || x.Provider == "deepseek"):
 			st.Status, st.Reason = "missing", x.KeyEnv+" is not set where modelplan runs"
 			if x.Provider == "opencodego" {
 				st.ErrorCode = "no_key" // settles the row ("No OpenCode Go key found, Add key"), never "Reading…"
@@ -764,6 +1038,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "the selected Kimi key or region changed; refresh required"
 		case x.Provider == "cursor" && ok && (e.CursorState == "" || e.CursorState != cursorState()):
 			st.Status, st.Reason = "missing", "Cursor sign-in state changed or is unavailable; refresh required"
+		case x.Provider == "deepseek" && ok && !deepseekCacheMatches(p.Cache, x, e):
+			st.Status, st.Reason = "missing", "the DeepSeek key changed; refresh required"
 		case x.Provider == "minimax" && ok && !minimaxCacheMatches(p.Cache, x, e):
 			st.Status, st.Reason = "missing", "MiniMax key, region or identity setting changed; refresh required"
 		case !ok && readingLost(p, x.Provider, by[x.Provider]):
@@ -778,7 +1054,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "not read yet"
 		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter:
 			st.Status, st.Reason = "stale", "Kimi reading older than 60 minutes"
-		case now.Sub(e.ObservedAt) > readingKeep(p, x.Provider) || e.ObservedAt.After(now.Add(5*time.Minute)):
+		case now.Sub(e.ObservedAt) > readingKeep(p, x.Provider) && (x.Provider != "zai" || len(e.Windows) == 0) || e.ObservedAt.After(now.Add(5*time.Minute)):
 			st.Status, st.Reason = "stale", fmt.Sprintf("last reading older than %d hours", int(readingKeep(p, x.Provider)/time.Hour))
 		case e.Status == toolcli.RuntimeMissing || strings.HasPrefix(e.Error, toolcli.RuntimeMissing+":"):
 			st.Status, st.Reason = toolcli.RuntimeMissing, toolcli.RuntimeNextStep
@@ -786,16 +1062,16 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
-			if readingSurvivesFailure(e.ErrorCode) && len(e.Windows) > 0 && retainedReadingShown(p, x, e) {
+			if (x.Provider == "zai" || readingSurvivesFailure(e.ErrorCode)) && (len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
 				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
-					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true}
+					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 				pruneReaderWindows(&account, now)
-				if len(account.Windows) > 0 {
+				if len(account.Windows) > 0 || account.Credits != nil {
 					r.Accounts = append(r.Accounts, account)
 				}
 			}
-		case len(e.Windows) == 0:
+		case len(e.Windows) == 0 && bal == nil:
 			st.Status, st.Reason = "empty", "no usage windows"
 		default:
 			st.Status = "ok"
@@ -809,11 +1085,32 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if x.Provider == "cursor" {
 				basis = "cursor-auth"
 			}
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels,
-				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now)})
+			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
+				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		r.Sources = append(r.Sources, st)
 	}
+}
+
+func decideNativeZai(old, entry codexbarEntry, now time.Time, boundary displayBoundary) codexbarEntry {
+	attempt := displayAttempt{ok: entry.Status == "ok", code: entry.ErrorCode, windows: entry.Windows, observedAt: entry.ObservedAt}
+	reading := decideDisplay(displayReading{windows: old.Windows, lastGoodAt: old.ObservedAt}, attempt, now, boundary)
+	entry.Windows = reading.windows
+	if len(entry.Windows) > 0 && !attempt.ok {
+		entry.ObservedAt, entry.Plan = reading.lastGoodAt, old.Plan
+		entry.Admission, entry.SubscriptionRef = old.Admission, old.SubscriptionRef
+		entry.ReadingGeneration = old.ReadingGeneration
+	}
+	return entry
+}
+
+// nativeSourceDetail: an Antigravity reading the agy CLI answered (D563) is labelled "cli"; the route (and with it
+// the account's identity in every surface) stays runtime_rpc.
+func nativeSourceDetail(provider string, e codexbarEntry) string {
+	if provider == "antigravity" && e.Source == "cli" {
+		return "cli"
+	}
+	return ""
 }
 
 // openCodeStoreIdentityBasis (PRIV-11): a reference made for the key read from OpenCode's own store (D529) is
@@ -862,8 +1159,7 @@ func zaiTransientFailure(code string) bool {
 // readingSurvivesFailure (D506, after Pulse UsageCache): one retention rule for every legacy reader. A
 // failed read keeps the last good reading, marked stale, unless its code is a definite state that says the
 // account is gone or may no longer be read: signed out, consent or privacy withdrawn, the key, plan or
-// runtime gone, or a sign-in kind the reader does not support (Copilot reports that one as schema_changed,
-// and a signed-out Copilot as unsupported_login). A rejected or expired credential (D507) keeps the reading,
+// runtime gone, or a sign-in kind the reader does not support. A rejected or expired credential (D507) keeps the reading,
 // stale, with the re-auth reason: the account is unresolved, not gone. An account switch is caught
 // separately (the key's subscription reference or the login generation differs) and never borrows the
 // reading. Windows whose reset has passed still drop.
@@ -915,6 +1211,10 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 			ok = blocked == "" && state.LoginGeneration == access.LoginGeneration
 			if ok {
 				e = zaiConfigCachedEntryScope(state, now, access.LoginGeneration, zaiConfigScope(ctx))
+			}
+		case ok && e.SubscriptionRef != "" && !IdentityOff():
+			if key := nativeDetectedKey(p, x); key != "" {
+				ok = lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
 			}
 		}
 	}
@@ -993,8 +1293,8 @@ func legacyConfigRoute(p Paths, provider string) bool {
 // legacyReadingSurvives: the cached reading may stand in for this failed read. It must be one this
 // admission may show, and for a detected key the reference of the key sent now must be the reading's own
 // (lookup only; nothing is allocated for a failed read). With identity off a key reading is not kept.
-func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, scope string) bool {
-	if !readingSurvivesFailure(code) || len(old.Windows) == 0 || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
+func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, scope string, hasBalance bool) bool {
+	if !readingSurvivesFailure(code) || (len(old.Windows) == 0 && !hasBalance) || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
 		!readingGenerationAccepted(p, x.Provider, old.ReadingGeneration, key) {
 		return false
 	}
@@ -1256,7 +1556,7 @@ func zcodeHeldReading(p Paths, ctx context.Context, now time.Time, failed codexb
 		return codexbarEntry{}, false
 	}
 	s := loadZaiConfigState(p.Cache)
-	if s.Good == nil || s.GoodGeneration == "" || s.Good.ObservedAt.IsZero() || now.Sub(s.Good.ObservedAt) > zcodeKeep || s.Good.ObservedAt.After(now.Add(5*time.Minute)) {
+	if s.Good == nil || s.GoodGeneration == "" || s.Good.ObservedAt.IsZero() || s.Good.ObservedAt.After(now.Add(5*time.Minute)) {
 		return codexbarEntry{}, false
 	}
 	// macrevb-1413-7: an unresolved stamp proves nothing about the account, so the account it stands
@@ -1383,4 +1683,139 @@ func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
 		return nil
 	}
 	return &ref
+}
+
+// The reader black box (D692): which round each ZCode / Z.ai and Codex read belongs to, and what it did.
+// Rounds exist only while the owner has the black box on (blackbox.Enabled); otherwise every call here
+// is a no-op on a nil round.
+
+func init() { blackbox.SetCodes(append(append([]string{}, readerErrorCodes...), zaiNoLimitsCode)) }
+
+const zaiQuotaPath = "/api/monitor/usage/quota/limit"
+
+// blackboxLabel names the answers whose shape the black box may keep; any other request records its
+// status only.
+func blackboxLabel(url string) string {
+	if strings.HasSuffix(url, zaiQuotaPath) {
+		return "zai.quota_limit"
+	}
+	return ""
+}
+
+func blackboxTrigger(ctx context.Context) string {
+	fallback := blackbox.TriggerAuto
+	if IsManualRefresh(ctx) {
+		fallback = blackbox.TriggerManual
+	}
+	return blackbox.TriggerOf(ctx, fallback)
+}
+
+// blackboxAnswer records one HTTP answer on the round carried by ctx.
+func blackboxAnswer(ctx context.Context, label string, status int, contentType string, body []byte) {
+	r := blackbox.From(ctx)
+	if label == "" || body == nil {
+		r.Status(status)
+		return
+	}
+	r.Response(label, status, contentType, body)
+}
+
+// blackboxSkip writes a round in which nothing was asked.
+func blackboxSkip(ctx context.Context, cache, provider, route, reason string) {
+	_, r := blackbox.Begin(ctx, cache, provider, blackboxTrigger(ctx))
+	r.Route(route)
+	r.Skip(reason)
+	r.Finish()
+}
+
+// zaiBlackboxRoute: the route words of the ZCode / Z.ai rows.
+func zaiBlackboxRoute(p Paths, x Selection) string {
+	if zcodeLoginRoute(p, x.Provider) {
+		return "saved-login"
+	}
+	if _, has, err := loadManualKeyChecked(p.Cache, x.Provider); err == nil && has {
+		return "pasted-key"
+	}
+	if g, ok := p.ReaderAccessGrant(x.Provider); ok && g.ConfigSource != nil {
+		return "provider-file"
+	}
+	return "detected-key"
+}
+
+type nativeBlackboxRound struct {
+	provider string
+	round    *blackbox.Round
+}
+
+func nativeBlackboxRoute(p Paths, selection Selection) string {
+	if selection.Provider == "zai" {
+		return zaiBlackboxRoute(p, selection)
+	}
+	if adapter := readerAdapters[selection.Provider]; adapter != nil {
+		return adapter.DiagnosticRoute()
+	}
+	return ""
+}
+
+func pend(rounds []nativeBlackboxRound, provider string, r *blackbox.Round) []nativeBlackboxRound {
+	if r == nil {
+		return rounds
+	}
+	return append(rounds, nativeBlackboxRound{provider: provider, round: r})
+}
+
+// nativeProjectedCard uses the same consent-checked projection as the card.
+func nativeProjectedCard(p Paths, provider string, now time.Time) (string, int) {
+	var r Report
+	applyNative(&r, p, now)
+	source := "native:" + provider
+	status := ""
+	for _, s := range r.Sources {
+		if s.Source == source {
+			status = s.Status
+		}
+	}
+	for _, a := range r.Accounts {
+		if a.Source != source || len(a.Windows) == 0 {
+			continue
+		}
+		if provider != "zai" {
+			if a.retained || status != "ok" || now.Sub(a.ObservedAt) > staleAfter {
+				return "stale", len(a.Windows)
+			}
+			return "fresh", len(a.Windows)
+		}
+		published := decideDisplay(displayReading{}, displayAttempt{
+			ok: true, windows: a.Windows, observedAt: a.ObservedAt,
+		}, now, displayBoundary{})
+		if published.stale || a.retained || status != "ok" {
+			return "stale", len(published.windows)
+		}
+		return "fresh", len(published.windows)
+	}
+	if status == "empty" {
+		return "no_usage_windows", 0
+	}
+	return "unreadable", 0
+}
+
+// blackboxCache reports the change to the cached windows. The published card
+// can separately show a different source, such as Codex session logs.
+func blackboxCache(r *blackbox.Round, attemptOK bool, before, after []Window, now time.Time) {
+	current := decideDisplay(displayReading{windows: after}, displayAttempt{}, now, displayBoundary{})
+	switch {
+	case attemptOK && len(current.windows) > 0:
+		r.Cache("replaced", "fresh_read")
+	case len(current.windows) > 0:
+		r.Cache("kept_last_good", "failure_kept")
+	case len(before) > 0:
+		previous := decideDisplay(displayReading{windows: before}, displayAttempt{}, now, displayBoundary{})
+		if len(previous.windows) == 0 {
+			r.Cache("cleared", "reset")
+		} else {
+			r.Cache("cleared", "definite_failure")
+		}
+	default:
+		r.Cache("none", "no_previous")
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 // The performance ledger, <cache>/observed/perf.json, runs beside speed.json and never merges with
@@ -84,7 +85,7 @@ type PerfSession struct {
 	// ProjectKind: repo | workspace | independent | home | none (projectid.go); "" for a session recorded before it.
 	ProjectKind string `json:"projectKind,omitempty"`
 	// Title: the tool's own generated or user-set session title, only while project labels are on (D470 3).
-	// Never the first message. Local only, like the label.
+	// A Codex thread with no name is titled by its first message (b8-owner-64). Local only, like the label.
 	Title string `json:"title,omitempty"`
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
@@ -106,6 +107,13 @@ type SessionDay struct {
 	// Kinds are the day's input, cache-read and cache-write sums (CKP-STRIP-16): each is unknown, never zero, unless
 	// every recorded request supplied it. Absent for days recorded before they were kept, which read as unknown.
 	Kinds *TokenKinds `json:"tokenKinds,omitempty"`
+	// EndpointBuckets record only the portion read with a verified provider.
+	EndpointBuckets []sessionEndpointBucket `json:"endpointBuckets,omitempty"`
+}
+
+type sessionEndpointBucket struct {
+	Provider string `json:"provider"`
+	tokenacct.Buckets
 }
 
 // PerfRow is one local day of one configuration, as one parser read it.
@@ -127,6 +135,11 @@ type PerfRow struct {
 	EligibleRequests     int   `json:"eligibleRequests"`
 	EligibleOutputTokens int64 `json:"eligibleOutputTokens"`
 	GenMs                int64 `json:"genMs"`
+	// End to end: requests whose first token is unknown, timed from start to end with the wait
+	// included. Never part of the generation rate above.
+	EndToEndRequests     int   `json:"endToEndRequests,omitempty"`
+	EndToEndOutputTokens int64 `json:"endToEndOutputTokens,omitempty"`
+	EndToEndMs           int64 `json:"endToEndMs,omitempty"`
 	// Finished turns under this one configuration, tools included; a turn whose requests ran under
 	// more than one configuration is only counted as excluded.
 	Turns                    int   `json:"turns"`
@@ -143,6 +156,9 @@ type PerfRow struct {
 	// Responses: on response-accounting rows only, each counted response in the row, so a
 	// price can be applied per request (cost.go). Never stored; rebuilt from the ledger.
 	Responses []Response `json:"-"`
+	// Slots retain known token kinds by half hour of the request's end and, for
+	// ZCode, by verified price provider. Older rows have day totals only.
+	Slots []CostSlot `json:"slots,omitempty"`
 }
 
 // PerfPath is the ledger file.
@@ -165,7 +181,7 @@ func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache,
 func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	b, err := os.ReadFile(PerfPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return PerfLedger{SchemaVersion: LedgerSchema}, true
+		return PerfLedger{SchemaVersion: ledgerWriteSchema}, true
 	}
 	if err == nil {
 		idlework.Open()
@@ -178,12 +194,12 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	if json.Unmarshal(b, &l) != nil || (l.SchemaVersion != 1 && l.SchemaVersion != LedgerSchema) || l.Since.IsZero() {
 		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
 	}
-	if l.SchemaVersion == 1 {
-		// The one migration of a v1 ledger: the non-idempotent ZCode split runs here and only here. The next write
-		// stamps schema 2, which a v1-only build refuses to write, so it can never append unsplit rows to a split ledger.
-		l.splitZCodeV1()
-		l.SchemaVersion, l.zsplit = LedgerSchema, true // readers see it at once; the next write keeps it
-	}
+	// The ZCode split of saved /1 usage runs only for a schema 1 file (a schema 2 file is never split again). The
+	// next write keeps it and stamps ledgerWriteSchema: a schema 2 file goes back to 1 while the pinned engine reads
+	// only 1, and a schema 1 file moves to 2 once ledgerWriteSchema does.
+	split := l.SchemaVersion == 1 && l.splitZCodeV1()
+	l.zsplit = split || l.SchemaVersion != ledgerWriteSchema // readers see it at once; the next write keeps it
+	l.SchemaVersion = ledgerWriteSchema
 	return l, true
 }
 
@@ -266,6 +282,32 @@ func (l *PerfLedger) scanFresh(path, source, parser string, p, fresh parser, now
 			t.np.Thread = thread
 		}
 		l.addSession(fileKey(path), source, t)
+	}
+	// b11-owner-16: a session already recorded that this read gave no turn to is still given the title and project
+	// its tool keeps (a Codex thread by the id in the file name; a Claude title written after the last turn).
+	if thread != "" && l.backfillCodexThread(fileKey(path), thread) {
+		changed = true
+	}
+	if cp, ok := p.(*claudeParser); ok && l.titles && l.titleSessions(fileKey(path), source, cp.customTitle, cp.aiTitle) {
+		changed = true
+	}
+	return changed
+}
+
+// titleSessions: a transcript's own title entries, read in this pass, reach the sessions of that transcript even when
+// no turn finished in it. A user-set title replaces the stored one; a generated one only fills an empty title.
+func (l *PerfLedger) titleSessions(key, source, custom, ai string) bool {
+	changed := false
+	for i := range l.Sessions {
+		s := &l.Sessions[i]
+		if s.Key != key || s.Source != source {
+			continue
+		}
+		if t := cleanTitle(custom); t != "" && s.Title != t {
+			s.Title, changed = t, true
+		} else if t := cleanTitle(ai); t != "" && s.Title == "" {
+			s.Title, changed = t, true
+		}
 	}
 	return changed
 }
@@ -428,6 +470,9 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 			x.Kinds = &TokenKinds{}
 		}
 		x.Kinds.add(q.TokenKinds, x.ObservedRequests == 0)
+		if source == "zcode" && q.priceProvider != "" {
+			x.addEndpoint(q)
+		}
 		x.ObservedRequests++
 		x.ObservedOutputTokens += q.out
 		if e := q.end.UTC().Truncate(time.Minute); e.After(s.LastAt) {
@@ -437,6 +482,20 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if e := t.at.Add(t.dur).UTC().Truncate(time.Minute); t.dur > 0 && e.After(s.LastAt) {
 		s.LastAt = e
 	}
+}
+
+func (d *SessionDay) addEndpoint(q request) {
+	slot, ok := slotOf(q)
+	if !ok {
+		return
+	}
+	for i := range d.EndpointBuckets {
+		if bucket := &d.EndpointBuckets[i]; bucket.Provider == slot.Provider {
+			bucket.Add(slot.buckets())
+			return
+		}
+	}
+	d.EndpointBuckets = append(d.EndpointBuckets, sessionEndpointBucket{Provider: slot.Provider, Buckets: slot.buckets()})
 }
 
 // start: the earliest time a live turn of source counts from: its grant, or the tool's last clear.
@@ -474,6 +533,9 @@ func (l *PerfLedger) addTurn(source, parser string, t turn, hourly bool) {
 		r.TokenKinds.add(q.TokenKinds, r.ObservedRequests == 0)
 		r.ObservedRequests++
 		r.ObservedOutputTokens += q.out
+		if q.slot {
+			r.addSlot(q)
+		}
 		if hourly {
 			l.addHourly(source, q, t.at)
 		}
@@ -484,6 +546,10 @@ func (l *PerfLedger) addTurn(source, parser string, t turn, hourly bool) {
 			r.EligibleRequests++
 			r.EligibleOutputTokens += q.out
 			r.GenMs += q.gen.Milliseconds()
+		} else if q.e2eEligible() {
+			r.EndToEndRequests++
+			r.EndToEndOutputTokens += q.out
+			r.EndToEndMs += q.e2e.Milliseconds()
 		}
 		r.seen(q.end)
 	}
@@ -633,10 +699,17 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 	}
 }
 
-// LedgerSchema is the schema of perf.json and daily-long.json. 1 was written before the ZCode cache split and the source-row
-// reconciliation, which are not idempotent: a build that only knows 1 refuses to read or write 2, so it cannot mix
-// unsplit rows into a ledger that already was migrated. A v1 file is migrated once, on load, and written as 2.
+// LedgerSchema is the newest schema of perf.json and daily-long.json this build reads (1 and 2). 1 was written before
+// the ZCode cache split and the source-row reconciliation, which are not idempotent: a build that only knows 1
+// refuses to read or write 2, so it cannot mix unsplit rows into a ledger that already was migrated.
 const LedgerSchema = 2
+
+// ledgerWriteSchema is the schema this build writes into perf.json and daily-long.json. It stays 1 while a supported
+// engine reads only 1: the app's bundled engine (desktop/native/consent-cli-pin.json, v0.5.82) shares the profile
+// with the standalone CLI, and a schema 2 file would stop it reading or updating that history (audit A02). It moves
+// to 2 in a later CLI release, once the app pin and the plugin pins (codex/cli-pin.json) all name an engine that
+// reads 2 (v0.5.83 or later) and that app has shipped. A var only so tests cover both settings.
+var ledgerWriteSchema = 1
 
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
 const projectRule = 2

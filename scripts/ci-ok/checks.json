@@ -1,5 +1,5 @@
 {
-  "_doc": "WP3 (owner D551-D554, 2026-12-03): which workflow results each fail-closed check judges. ci-ok.yml runs two jobs, linux-ok and mac-ok, on every pull_request and merge_group event (no paths: filter, so both always report). Each judges the workflow runs and commit statuses of its class at the same SHA (and, in the merge queue, at every earlier entry of the group, because the ruleset merges a group on its head's checks). A workflow run not listed here is judged by linux-ok (fail closed); `ignore` lists the only runs neither check judges. scripts/tests/ci-ok.test.mjs checks this table against .github/workflows and QUEUE_WORKFLOWS.",
+  "_doc": "WP3 (owner D551-D554, 2026-12-03): which workflow results each fail-closed check judges. ci-ok.yml runs two jobs, linux-ok and mac-ok, on every pull_request and merge_group event (no paths: filter, so both always report). Each judges the workflow runs and commit statuses of its class at the same SHA (and, in the merge queue, at every earlier entry of the group, because the ruleset merges a group on its head's checks). A workflow run not listed here is judged by linux-ok (fail closed); `ignore` lists the only runs neither check judges. WP3.1: linux-ok judges the Linux workflows through their final `result` job (producers below) and is published as one check run per tested commit. scripts/tests/ci-ok.test.mjs checks this table against .github/workflows and QUEUE_WORKFLOWS.",
   "workflows": {
     ".github/workflows/ci.yml": "linux",
     ".github/workflows/repo-checks.yml": "linux",
@@ -15,6 +15,7 @@
     ".github/workflows/mac-compile-runner-smoke.yml": "mac",
     ".github/workflows/mac-compile-trigger.yml": "mac",
     ".github/workflows/macos-distribution.yml": "mac",
+    ".github/workflows/macos-updater-compile.yml": "mac",
     ".github/workflows/official-dock.yml": "mac",
     ".github/workflows/u10-candidate.yml": "mac",
     ".github/workflows/u11-native.yml": "mac",
@@ -30,9 +31,47 @@
   "ignore": {
     ".github/workflows/ci-ok.yml": "these two checks themselves",
     ".github/workflows/merge-gates-probe.yml": "the old gate's event relay (rules.mjs SELF_WORKFLOWS); it tests nothing",
-    ".github/workflows/merge-gates.yml": "the old gate itself (rules.mjs SELF_WORKFLOWS)"
+    ".github/workflows/merge-gates.yml": "the old gate itself (rules.mjs SELF_WORKFLOWS)",
+    ".github/workflows/rocket-widget-report.yml": "D709: report-only run of the frozen Rocket tests; its result stays visible in Actions and is no input to linux-ok or mac-ok in any state"
   },
   "statuses": {
     "mac-compile": "mac"
+  },
+  "producers": {
+    "_doc": "WP3.1 (merge-pipeline-v2): the Linux-producing workflows. Each has an always-run final job `result` (scripts/ci-ok/final.mjs) over every job it expects, and linux-ok believes that job only: green when it succeeded and no other job of the run failed or was cancelled; red when it failed, was cancelled or skipped, or the run ended without it; pending while it has not finished. Each runs on every pull_request and merge_group event (no paths: filter; `scope` names the job that decides the scope inside the workflow and, in a group, may claim to reuse the PR head's result, which linux-ok re-verifies). `mac` lists the macOS legs and their tail plumbing (a job name equal to one, or starting with it and ' / '): outside the result job's needs; linux-ok still judges them directly (a failure fails, a running leg is pending, their caps apply) until WP3.2 gives them to mac-ok with the shared cover reader.",
+    ".github/workflows/ci.yml": {
+      "scope": "queue-reuse",
+      "mac": [
+        "mac-tail",
+        "claude-code-macos"
+      ]
+    },
+    ".github/workflows/repo-checks.yml": {
+      "scope": null,
+      "mac": [
+        "mac-tail",
+        "notices-macos"
+      ]
+    },
+    ".github/workflows/u11-cockpit.yml": {
+      "scope": "queue-scope",
+      "mac": []
+    },
+    ".github/workflows/official-visuals.yml": {
+      "scope": "queue-scope",
+      "mac": []
+    },
+    ".github/workflows/u11a-aggregate.yml": {
+      "scope": "queue-scope",
+      "mac": []
+    },
+    ".github/workflows/u14-harness.yml": {
+      "scope": "queue-scope",
+      "mac": []
+    },
+    ".github/workflows/transport-fuzz.yml": {
+      "scope": "queue-scope",
+      "mac": []
+    }
   }
 }
