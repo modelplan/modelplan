@@ -125,6 +125,43 @@ test('D700: a full window that allows overage leaves the subscription available'
   await expect(page.getByRole('heading', { name: 'Available: Copilot' })).toBeVisible();
 });
 
+test('D712: quota shows the complete overage reset beneath 0% on one line when there is room', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const row = data.projection.rows[0];
+  const account = row.accounts[0];
+  account.windows = [{ ...account.windows[0], full: true, remainingPercent: 0 }];
+  data.projection.rows = [row];
+  expect(await receive('display', { data })).toBe(true);
+  const cell = page.locator('[data-role=quota-value]');
+  await expect(cell.locator('[data-role=reading-number]')).toHaveText('0%');
+  const reset = cell.locator('small');
+  async function expectCompleteLine(text) {
+    await expect(reset).toHaveText(text);
+    expect(await reset.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const line = range.getBoundingClientRect();
+      return range.getClientRects().length === 1 && line.right <= node.getBoundingClientRect().right + 1;
+    })).toBe(true);
+  }
+  await expectCompleteLine('Overage · resets in 1h');
+  expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expectCompleteLine('超额按量 · 1时后恢复');
+});
+
+test('D712: shared keys show dim unlit lamps and the inverted-square reminders mark', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  const keys = page.locator('button.te-key:not([aria-pressed=true])');
+  expect(await keys.evaluateAll(buttons => buttons.every(button => {
+    const lamp = getComputedStyle(button, '::after');
+    return lamp.width === '3px' && lamp.height === '3px' && lamp.backgroundColor === 'rgba(0, 0, 0, 0.1)';
+  }))).toBe(true);
+  const alert = page.locator('[data-role=te-alert]');
+  await expect(alert.locator('svg path')).toHaveAttribute('fill-rule', 'evenodd');
+});
+
 test('D692: a consent state shows no quota and clear erases the previous delivery', async ({ page }) => {
   const { receive, send } = await open(page);
   const data = readings();
@@ -226,8 +263,8 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
   expect(await receive('display', { data: readings() })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
-  const pointer = dial.locator('i');
-  await expect(pointer).toHaveCSS('transition-duration', '0.14s');
+  const duration = () => dial.locator('i').evaluate(node => getComputedStyle(node, '::after').transitionDuration);
+  await expect.poll(duration).toBe('0.14s');
   const before = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
   await expect(page.getByText(/Compare only, nothing changes/)).toBeVisible();
@@ -238,7 +275,7 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
     .toEqual(['deckDetent']);
 
   expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: true })).toBe(true);
-  await expect(pointer).toHaveCSS('transition-duration', '0s');
+  await expect.poll(duration).toBe('0s');
   const reducedStart = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
   await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
