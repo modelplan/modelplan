@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT
+import type { TEPage } from '../page.js';
+import { pageHeading, rowBrand } from '../page.js';
+import { whereHTML } from '../where.js';
+
+export function createWherePage(): TEPage {
+  return {
+    id: 'where',
+    render(c, v) {
+      return { ...whereHTML(v.model?.data, [...v.rows], v.selected, v.range, v.appearance, v.now, row => rowBrand(c, row)),
+        heading: pageHeading(c, v) };
+    },
+  };
+}
