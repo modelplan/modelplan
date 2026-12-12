@@ -108,12 +108,16 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-sub[data-act="2"] { top:196px }
 .te-deck .te-sub[data-act="3"] { top:244px }
 .te-deck [data-role=te-next] { top:292px }
-.te-deck [data-role=te-alert] { top:372px }
+.te-deck [data-role=te-alert] { top:372px; --te-alert-ink:var(--te-function) }
+.te-deck [data-role=te-alert][data-down=true] { --te-alert-ink:var(--te-key-pressed) }
 .te-deck .te-key:not([data-role=te-range-key]) { position:relative }
 .te-deck > .te-key:not([data-role=te-range-key]) { position:absolute }
-.te-deck .te-key[aria-pressed=true]:not([data-role=te-range-key])::after {
+.te-deck:not(.te-panel) .te-key::after {
   content:''; position:absolute; width:3px; height:3px; top:6px; right:6px;
-  background:var(--te-accent); border-radius:50%; box-shadow:var(--te-orange-glow);
+  background:rgb(0 0 0 / .1); border-radius:50%; pointer-events:none;
+}
+.te-deck:not(.te-panel) .te-key[aria-pressed=true]:not([data-role=te-range-key])::after {
+  background:var(--te-accent); box-shadow:var(--te-orange-glow);
 }
 .te-deck .te-running-lamp { display:none; position:absolute; width:3px; height:3px; top:6px; right:6px;
   background:var(--te-ink); border-radius:50%; box-shadow:var(--te-white-glow) }
@@ -129,7 +133,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 }
 .te-deck .te-range { position:absolute; top:20px; left:188px; width:244px; height:24px; display:flex;
   border-radius:6px; background:var(--te-track); box-shadow:inset 0 1px 2px rgba(0,0,0,.24) }
-.te-deck .te-range .te-key { width:80px; height:24px; background:none; color:var(--te-print); box-shadow:none }
+.te-deck .te-range .te-key { position:relative; width:80px; height:24px; background:none; color:var(--te-print); box-shadow:none }
 .te-deck .te-range .te-key[aria-pressed=true] { background:var(--te-lever); color:#f2f2ee; box-shadow:0 1px 1px rgba(0,0,0,.4) }
 .te-deck .te-screen { position:absolute; left:104px; top:52px; width:456px; height:360px; padding:4px;
   border-radius:7px; background:var(--te-frame); color:var(--te-ink); overflow:hidden;
@@ -149,8 +153,18 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading {
   height:48px; grid-template-rows:minmax(0,1fr);
 }
-.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value small {
+.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value small:not(.te-overage-reset) {
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+/* Fill an unused neighbouring window column before wrapping an overage reset. */
+.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value:has(.te-overage-reset) {
+  gap:1px; padding-block:0;
+}
+.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-overage-reset {
+  overflow-wrap:anywhere; line-height:10px;
+}
+.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value:has(+ .te-missing) .te-overage-reset {
+  width:calc(200% + 8px);
 }
 .te-deck .te-top[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
 .te-deck .te-reading.te-window-list { display:block }
@@ -425,7 +439,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-panel .te-panel-about nav > div { display:flex; gap:12px; align-items:center; justify-content:space-between }
 .te-panel .te-panel-about nav span { white-space:nowrap }
 .te-panel .te-panel-about nav button { height:24px }
-.te-deck[data-self-test=true] .te-key::after { content:''; position:absolute; width:3px; height:3px; top:6px; right:6px;
+.te-deck[data-self-test=true]:not(.te-panel) .te-key::after { content:''; position:absolute; width:3px; height:3px; top:6px; right:6px;
   background:var(--te-ink); border-radius:50%; box-shadow:var(--te-white-glow) }
 .te-deck[data-self-test=true] .te-dot circle { fill:var(--te-ink) }
 .te-deck[data-self-test=true] .te-bar i { background:var(--te-ink) }

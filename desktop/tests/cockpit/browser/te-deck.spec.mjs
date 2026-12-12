@@ -159,7 +159,8 @@ test('D712: shared keys show dim unlit lamps and the inverted-square reminders m
     return lamp.width === '3px' && lamp.height === '3px' && lamp.backgroundColor === 'rgba(0, 0, 0, 0.1)';
   }))).toBe(true);
   const alert = page.locator('[data-role=te-alert]');
-  await expect(alert.locator('svg path')).toHaveAttribute('fill-rule', 'evenodd');
+  await expect(alert.locator('svg rect')).toHaveAttribute('fill', 'currentColor');
+  await expect(alert.locator('svg path')).toHaveAttribute('d', 'M8 4.6v4.6M8 11v.6');
 });
 
 test('D692: a consent state shows no quota and clear erases the previous delivery', async ({ page }) => {

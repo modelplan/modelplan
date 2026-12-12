@@ -25,7 +25,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
-  const description = !reset ? '' : window.full && remaining <= 0 ? teOverageReset(c.appearance.locale, reset) :
+  const overage = window.full && remaining <= 0;
+  const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset) :
     teResetText(c.appearance.locale, reset, remaining === 0);
   const label = showLabel ? c.local(window.wire.label) : '';
   const unit = /^\d+$/.test(number) ? '%' : '';
@@ -34,7 +35,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       <span class="te-reading-clip"><b><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${label || description ? `<small>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+      ${label || description ? `<small${overage ? ' class="te-overage-reset"' : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
 }
 
 export function windowRow(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string {
