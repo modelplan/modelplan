@@ -34,7 +34,7 @@ export function refresh(c: TE) {
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
-  const { reminders, unreadLabel } = paintReminderKey(c, now);
+  const reminderView = paintReminderKey(c, now);
   if (c.glance) paintExpand(c);
   paintKeys(c, selected, detectionList, visible, visiblePending);
   const showingPreview = paintDot(c, key, displayedEffort);
@@ -54,7 +54,7 @@ export function refresh(c: TE) {
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
-  const lowerHTML = c.alerts ? remindersHTML(c, reminders, unreadLabel) :
+  const lowerHTML = c.alerts ? remindersHTML(c, reminderView, now) :
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   c.top.setAttribute('aria-label', heading);

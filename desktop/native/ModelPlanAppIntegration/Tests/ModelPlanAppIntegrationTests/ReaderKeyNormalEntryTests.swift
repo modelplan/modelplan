@@ -151,7 +151,7 @@ private actor KeyEngine: EngineClient {
         guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a per-scope revocation confirmation") }
         XCTAssertEqual(firstRevoke.intent.denyIDs, ["zai.local_history"])
 
-        entry.acceptedFacts(try zcodeFacts(key: .denied, history: .allowed))
+        entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .denied))
         manager.factsChanged()
         manager.perform(tool: "zai", action: "revoke", window: window)
         guard case .confirmation(let secondRevoke) = entry.controller.phase else { return XCTFail("the remaining route stays withdrawable") }

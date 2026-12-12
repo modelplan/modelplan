@@ -596,6 +596,10 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
   const data = readings();
   const [codex, claude, , gemini] = data.projection.rows;
+  const subscriptionRef = '00000000000000c1';
+  const [account] = claude.accounts;
+  account.subscriptionRef = subscriptionRef;
+  data.subscriptions.push({ subscriptionRef, accounts: [{ tool: claude.id, account }] });
   Object.assign(gemini.accounts[0].windows[0], { full: false, remainingPercent: 22 });
   codex.accounts[0].windows[0].remainingPercent = 0;
   codex.accounts[0].windows[0].resetsAt = '2026-11-04T15:00:00Z';
@@ -603,11 +607,12 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   await page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' }).click();
   await expect(page.locator('[data-role=te-quota-gap]')).toContainText('Codex');
 
-  expect(await receive('shell', { ...shell, scope: claude.accounts[0].subscriptionRef, scopeRevision: 1 })).toBe(true);
+  expect(await receive('shell', { ...shell, scope: subscriptionRef, scopeRevision: 1 })).toBe(true);
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);
   await expect(page.locator('[data-role=te-quota-gap]')).toHaveCount(0);
   await expect(page.locator('.te-gap-reading[aria-pressed="true"]')).toHaveCount(0);
-  await expect(page.locator('.te-lower')).not.toContainText('Codex');
+  await expect(page.locator('.te-lower h2')).toHaveText('Claude Code · Synthetic plan');
+  await expect(page.locator('.te-lower [data-role=tape-lane]')).toHaveText(['5 hours', 'Week']);
 });
 
 test('TE a changed vendor format checks for updates only when the host can do so', async ({ page }) => {

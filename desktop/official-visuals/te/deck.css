@@ -99,6 +99,8 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-reading { min-height:48px; position:relative }
 .te-deck .te-top[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
 .te-deck .te-reading.te-window-list { display:block }
+.te-deck .te-reading:has(> strong + .te-missing) > strong { grid-column:1 / 3 }
+.te-deck .te-reading > strong + .te-missing { display:none }
 .te-deck .te-window-row { display:grid; grid-template-columns:96px 116px minmax(0,1fr); gap:8px; min-height:46px; align-items:center }
 .te-deck .te-window-label { white-space:nowrap }
 .te-deck .te-window-label b { font-size:14px }
@@ -136,6 +138,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-top[data-usage=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-usage=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-labels, .te-deck .te-usage-row { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
+.te-deck:lang(en) :is(.te-usage-labels,.te-usage-row) { grid-template-columns:88px minmax(0,1fr) 108px 80px }
 .te-deck .te-usage-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck .te-usage-labels small { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-usage-header-meta { display:flex; gap:8px; align-items:baseline; white-space:nowrap }
@@ -180,7 +183,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-tape-days span { position:absolute; transform:translateX(-50%); white-space:nowrap }
 .te-deck .te-tape-days span:first-child { left:-74px!important; transform:none }
 .te-deck .te-tape-lane { display:grid; grid-template-columns:74px minmax(0,1fr); height:12px; align-items:center }
-.te-deck .te-tape-lane > span { color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-tape-lane > span { color:var(--te-muted); white-space:nowrap }
 .te-deck .te-tape-track { height:7px; position:relative }
 .te-deck .te-tape-track > span, .te-deck .te-tape-overlay > i { position:absolute; display:block }
 .te-deck .te-tape-track .te-tape-available { height:6px; background:var(--te-ink) }
@@ -206,12 +209,16 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-comparison .te-bar { grid-column:1 / -1; width:100%; height:6px }
 .te-deck .te-comparison .needle::after { width:100%; height:100%; inset:0; background:none; outline:1px solid var(--te-accent) }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
-.te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr); align-items:baseline; gap:5px;
-  margin-bottom:6px; color:var(--te-ink); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-reminders li i { text-align:center; color:var(--te-glass); background:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-reminders li[data-level=grey] { color:var(--te-muted) }
-.te-deck .te-reminders li[data-level=grey] i, .te-deck .te-reminders li[data-level=blue] i { color:var(--te-muted); background:transparent }
+.te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
+  min-height:22px; color:var(--te-muted); font:500 12px/1.35 'DM Sans',system-ui,sans-serif }
+.te-deck .te-reminders li[data-unread=true] { color:var(--te-ink) }
 .te-deck .te-reminders li[data-newest=true] span { font-weight:700 }
+.te-deck .te-reminders li i { position:relative; display:block; height:11px; font-style:normal; text-align:center }
+.te-deck .te-reminders li[data-unread=true]:not([data-forecast=true]) i::before {
+  content:''; position:absolute; top:5px; left:4px; width:5px; height:5px; border-radius:50%; background:var(--te-ink) }
+.te-deck .te-reminders li[data-forecast=true] i { color:var(--te-glass); background:var(--te-ink); font:700 11px/1 'DM Sans',system-ui,sans-serif }
+.te-deck .te-reminders li[data-forecast=true][data-unread=false] i { background:var(--te-muted) }
+.te-deck .te-reminders time, .te-deck .te-unread-count { color:var(--te-muted); font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-reminder-lamp { position:absolute; top:6px; right:6px; width:3px; height:3px; border-radius:50%;
   background:var(--te-ink); box-shadow:var(--te-white-glow) }
 .te-deck [data-unread="0"] .te-reminder-lamp, .te-deck [data-role=te-alert][aria-pressed=true] .te-reminder-lamp { display:none }
@@ -236,7 +243,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-model-window, .te-deck .te-dot { background:var(--te-model-screen); border-radius:3px; color:var(--te-ink);
   font:500 10px/1.3 'DM Sans',system-ui,sans-serif; overflow:hidden }
 .te-deck .te-model-window { display:grid; align-content:space-between; text-align:left; padding:3px 4px; height:32px }
-.te-deck .te-model-window > span:first-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-model-window > span:first-child { white-space:nowrap }
 .te-deck .te-model-bottom { display:flex; justify-content:space-between }
 .te-deck .te-model-window .star { color:var(--te-accent) }
 .te-deck .te-dot { position:absolute; top:420px; left:356px; width:76px; height:88px; padding:2px; border:2px solid var(--te-frame) }
@@ -268,7 +275,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck[data-reduce-motion=true] .te-dial i { transition:none }
 .te-deck .te-top[data-where=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-where=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
-.te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(130px,1fr) 88px 100px 66px; gap:4px }
+.te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(124px,1fr) 88px 120px 66px; gap:4px }
 .te-deck .te-where-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck .te-where-session { min-height:48px; padding-top:4px; align-items:baseline; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-where-session b { display:block; color:var(--te-ink); font:700 14px/20px 'DM Sans',system-ui,sans-serif }

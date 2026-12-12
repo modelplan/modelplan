@@ -99,7 +99,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.gap = c.gap?.row === row.id && c.gap.window === window.wire.id ? null : { row: row.id, window: window.wire.id };
     c.alerts = false; c.preview = null; c.more = false;
   }
-  else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('openSettingsUpdate');
+  else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('teCheckUpdates');
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
   else if (action === 'model3' && c.models.length > 3) {
     c.more = c.screenPage !== 3 || !c.more;
@@ -170,11 +170,12 @@ export function wireInput(c: TE) {
       return;
     }
     const key = event.key.toLowerCase();
-    if (key === 'enter' && event.repeat) { event.preventDefault(); return; }
+    if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
     const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
       { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
       if (c.preview) c.preview = null;
+      else if (c.gap) c.gap = null;
       else if (c.alerts) c.alerts = false;
       else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
       else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
