@@ -592,6 +592,24 @@ test('TE an exhausted window opens its gap without switching the subscription', 
   await expect(gap).toHaveCount(0);
 });
 
+test('SOL-1715-3: an app-owned scope change closes a different subscription gap', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
+  const data = readings();
+  const [codex, claude, , gemini] = data.projection.rows;
+  Object.assign(gemini.accounts[0].windows[0], { full: false, remainingPercent: 22 });
+  codex.accounts[0].windows[0].remainingPercent = 0;
+  codex.accounts[0].windows[0].resetsAt = '2026-11-04T15:00:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' }).click();
+  await expect(page.locator('[data-role=te-quota-gap]')).toContainText('Codex');
+
+  expect(await receive('shell', { ...shell, scope: claude.accounts[0].subscriptionRef, scopeRevision: 1 })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);
+  await expect(page.locator('[data-role=te-quota-gap]')).toHaveCount(0);
+  await expect(page.locator('.te-gap-reading[aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator('.te-lower')).not.toContainText('Codex');
+});
+
 test('TE a changed vendor format checks for updates only when the host can do so', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
