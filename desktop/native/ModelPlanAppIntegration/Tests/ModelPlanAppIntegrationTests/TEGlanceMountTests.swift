@@ -123,7 +123,9 @@ import ModelPlanWire
             account["subscriptionRef"] = ref; account["accountLocator"] = ref
             account["valueState"] = "current"; account["observedAt"] = now; account["freshUntil"] = later
             var window = (account["windows"] as? [[String: Any]])?.first ?? [:]
-            window["id"] = "five"; window["role"] = "session"; window["durationSeconds"] = 18_000
+            window["id"] = "session:18000:main:main"; window["role"] = "session"; window["durationSeconds"] = 18_000
+            window["limitKey"] = "main"; window["poolKey"] = "main"
+            window.removeValue(forKey: "modelScope")
             window["label"] = ["en": "5 hours", "zh": "5时"]; window["current"] = true; window["remainingPercent"] = 61
             window["observedAt"] = now; window["validUntil"] = later; window["resetsAt"] = later
             account["windows"] = [window]
@@ -155,10 +157,12 @@ import ModelPlanWire
     /// bank pager (1/2 ›) render; closing empties the page (nothing private stays in a hidden Glance).
     func testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply() async throws {
         guard NSScreen.main != nil else { throw XCTSkip("needs a display for the Glance panel") }
-        guard !CommunityCockpitApplicationFactory.manifestPins.isEmpty else { throw XCTSkip("Build both cockpit editions and generate their pins") }
+        guard CommunityCockpitApplicationFactory.manifestPins["official"] != nil else {
+            throw XCTSkip("Generate the build-time pins for the canonical cockpit, as the hosted desktop cockpit tests do")
+        }
         let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
-            throw XCTSkip("Build the canonical official cockpit first (U11 native does)")
+            throw XCTSkip("Build the canonical official cockpit before running this package journey")
         }
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-webkit-" + UUID().uuidString)
@@ -174,7 +178,7 @@ import ModelPlanWire
         owner.adoptAppearance(await store.snapshot(), applied: nil)
         owner.prepare()
         await owner.awaitPreparedBundle()
-        XCTAssertNotNil(owner.verifiedBundle, "the owner-test package is admitted")
+        _ = try XCTUnwrap(owner.verifiedBundle, "the owner-test package is admitted")
         let coordinator = EngineCockpitCoordinator { [weak owner] context in
             guard let owner else { throw CockpitBridgeError.unavailable }
             return try owner.makePage(context: context, executable: executable)
@@ -221,18 +225,19 @@ import ModelPlanWire
             data: data), delivery: delivery))))
         let drawn = """
             const root = document.querySelector('[data-role=te-deck][data-form=glance]');
-            const rows = root ? root.querySelectorAll('.te-glance-row').length : 0;
+            const rows = [...(root?.querySelectorAll('.te-glance-row') ?? [])];
+            const readings = rows.filter(row => row.querySelector('[data-role=quota-value][data-remaining="61"]')).length;
             const pager = root?.querySelector('[data-role=page-index]')?.textContent?.replace(/\\s+/g, ' ').trim() ?? '';
-            return rows + '|' + pager;
+            return rows.length + '|' + readings + '|' + pager;
             """
         var seen = ""
         let deadline = ContinuousClock.now + .seconds(20)
         while ContinuousClock.now < deadline {
             seen = (try? await web.callAsyncJavaScript(drawn, arguments: [:], in: nil, contentWorld: .page)) as? String ?? ""
-            if seen.hasPrefix("4|"), seen.contains("1/2") { break }
+            if seen.hasPrefix("4|4|"), seen.contains("1/2") { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertTrue(seen.hasPrefix("4|"), "one bank of four quota rows on the Glance screen (saw \(seen))")
+        XCTAssertTrue(seen.hasPrefix("4|4|"), "one bank of four quota rows showing the engine's 61% (saw \(seen))")
         XCTAssertTrue(seen.contains("1/2"), "the bank pager reads 1/2 › (saw \(seen))")
         await waitFor(.open, glance)
         XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)
