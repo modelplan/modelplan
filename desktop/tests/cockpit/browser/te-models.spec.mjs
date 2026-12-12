@@ -31,7 +31,7 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true }, shell })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   const key = page.getByRole('button', { name: 'Models', exact: true });
@@ -59,8 +59,10 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'More +1' })).toBeEnabled();
-  await page.getByRole('button', { name: 'More +1' }).click({ force: true });
+  const more = page.getByRole('button', { name: 'More +1' });
+  await expect(more).toBeEnabled();
+  await expect(more.locator('.te-model-window')).toHaveCSS('background-color', 'rgb(10, 10, 11)');
+  await more.click({ force: true });
   await expect(page.getByRole('button', { name: 'Delta' })).toBeVisible();
   expect(await page.evaluate(from => window.sent.slice(from).filter(message => message.type === 'action'), messageCount)).toEqual([]);
 });

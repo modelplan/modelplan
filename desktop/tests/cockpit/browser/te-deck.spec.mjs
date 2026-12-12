@@ -85,6 +85,15 @@ test('D712: a PAYG DeepSeek row shows its verified daily and weekly API spend', 
   await expect(deepseek).toContainText('没有重置');
 });
 
+test('D24: the silver More key keeps a black window when unavailable', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN' } });
+  expect(await receive('display', { data: readings() })).toBe(true);
+  const more = page.getByRole('button', { name: '更多', exact: true });
+  await expect(more).toBeDisabled();
+  await expect(more.locator('.te-model-window')).toHaveCSS('background-color', 'rgb(10, 10, 11)');
+  await expect(more).toHaveCSS('opacity', '1');
+});
+
 for (const theme of ['day', 'night']) {
   test(`D700: GRIDALL and GRID22 at 1x (${theme})`, async ({ page }, testInfo) => {
     const { receive } = await open(page, theme);

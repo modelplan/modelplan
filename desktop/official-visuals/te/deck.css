@@ -254,6 +254,9 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-model-window, .te-deck .te-dot { background:var(--te-model-screen); border-radius:3px; color:var(--te-ink);
   font:500 10px/1.3 'DM Sans',system-ui,sans-serif; overflow:hidden }
 .te-deck .te-model-window { display:grid; align-content:space-between; text-align:left; padding:3px 4px; height:32px }
+.te-deck[data-finish=silver] [data-role=te-model-key][data-act=model3] .te-model-window { background:var(--te-glass) }
+.te-deck[data-finish=silver] [data-role=te-model-key][data-act=model3]:disabled { opacity:1 }
+.te-deck[data-finish=silver] [data-role=te-model-key][data-act=model3]:disabled .te-model-window { color:var(--te-muted) }
 .te-deck .te-model-window > span:first-child { white-space:nowrap }
 .te-deck .te-model-bottom { display:flex; justify-content:space-between }
 .te-deck .te-model-window .star { color:var(--te-accent) }
