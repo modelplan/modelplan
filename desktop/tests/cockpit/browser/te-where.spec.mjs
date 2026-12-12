@@ -404,3 +404,23 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
   await keys.nth(1).click();
   await expect(effort).toHaveText('L');
 });
+
+test('ghglm-1709-8: Where names models supplied by either published list', async ({ page }) => {
+  const data = usageData();
+  const [current] = data.details.publication.models;
+  data.details.publishedModels = [{ ...current, name: 'Old Alpha' }, { ...current, id: 'extra-0', name: 'Charlie' }];
+  data.history.usage.today.sessions[0].model = 'extra-0';
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where' }).click();
+  const sessions = page.locator('[data-role=te-where-sessions]');
+  await expect(sessions).toContainText('Charlie', { timeout: 2000 });
+  await expect(sessions).toContainText('Alpha');
+  await expect(sessions).not.toContainText('Old Alpha');
+});
