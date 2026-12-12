@@ -82,6 +82,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
     private let presence: PulseDockPresence
     var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
+    var checkTEUpdates: (() -> Void)?
     var showTEReplay: (() -> Void)?
     var openTEPublicLink: ((URL) -> Void)?
     private var teWindow: TEAuxiliaryPanel?
@@ -241,9 +242,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                         Task { await self?.present(paneID: "subscriptions", origin: .userInitiated,
                                                    teSubscriptionsAllowed: false, subscriptionFocus: tool) }
                     }
-                    management.checkForUpdates = { [weak self] in
-                        Task { await self?.present(paneID: "about", origin: .userInitiated) }
-                    }
+                    management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
                     teSubscriptions = management
                     if teConsentObserver == nil {
                         teConsentObserver = entry.controller.observe { [weak self] in self?.teSubscriptions?.factsChanged() }
