@@ -63,7 +63,11 @@ export function consentPanel(c: TE) {
   const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||
     teConsentWords[c.appearance.locale].unknownSource;
   const manage = `<button type="button" ${sources.length ? 'class="te-outline"' : 'data-primary'} data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}${sources.length ? '' : '<span aria-hidden="true"> ⏎</span>'}</button>`;
-  const confirm = sources.length ?
+  // #1756: Glance has no consent confirmation of its own (the grant needs the Deck in front); its primary key hands
+  // the disclosure to the Deck instead, so the shown button always works.
+  const confirm = sources.length && c.glance ?
+    `<button type="button" data-primary data-act="consent-to-deck" data-role="consent-to-deck" data-tool="${html(tool.id)}">${teConsentWords[c.appearance.locale].allowInDeck}</button>` :
+    sources.length ?
     `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${teConsentWords[c.appearance.locale].allowRead}</button>` :
     '';
   const later = `<button type="button" class="te-outline" data-act="all">${c.text('notNow')} Esc</button>`;

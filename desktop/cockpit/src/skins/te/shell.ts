@@ -13,6 +13,7 @@ import { moveForm, refresh } from './screen.js';
 import { after, createTE } from './state.js';
 import { resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
+import { pendingTools } from './overlays/consent.js';
 
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm) {
   const c = createTE(root, actions, form);
@@ -74,6 +75,14 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       return Number.isFinite(next) ? next : null;
     },
     glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
+    // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
+    consentReview(tool: string) {
+      if (c.glance || !pendingTools(c).some(entry => entry.id === tool)) return;
+      if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
+      c.scope = 'consent:' + tool;
+      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
+      c.refresh();
+    },
     tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';

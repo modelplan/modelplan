@@ -286,6 +286,7 @@
           "SettingsPluginsRefreshTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "TEGlanceMountTests",
           "TEGlanceWindowTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
@@ -309,6 +310,7 @@
           "IgnitionHoldEntryTests",
           "S04FirstUseHintJourneyTests",
           "StatusItemLaunchTests",
+          "TEGlanceMountTests",
           "WP17LaunchOpenTests"
         ]
       }
@@ -372,7 +374,8 @@
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
-          "SettingsPluginsRefreshTests"
+          "SettingsPluginsRefreshTests",
+          "TEGlanceMountTests"
         ]
       }
     },
@@ -479,10 +482,12 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry}.swift",
+        "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
       ],
       "classes": {
         "app-integration": [
+          "TEGlanceMountTests",
           "TEGlanceWindowTests"
         ]
       }

@@ -2739,6 +2739,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private func endWidgetPress() { widgetPress?.hold.release(); widgetPress = nil }
   /// D695: a TE entry found the Deck already visible on its display: an orange edge (#df604c, 2 pt) fades out over
   /// 300 ms (Reduce Motion 150 ms). Nothing moves and focus is not taken (prototype flash19).
+  /// #1756: open this tool's consent disclosure on the TE Deck (Glance's "Allow in the Deck").
+  public func reviewConsent(_ tool: String) -> Bool {
+    guard usesTE, web != nil, !ending, bridge.ready, !bridge.blocked, let raw = try? bridge.consentReview(tool: tool) else { return false }
+    send(raw)
+    return true
+  }
   public func flashEdge() {
     guard shown, !ending, closeTask == nil, let view = window?.contentView else { return }
     view.wantsLayer = true
