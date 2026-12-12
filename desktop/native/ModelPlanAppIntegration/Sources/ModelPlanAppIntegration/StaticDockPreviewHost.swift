@@ -2816,7 +2816,7 @@ struct DockHelpInteraction: Equatable {
         let blocked = !blocking.isEmpty
         let usedUp = blocked || (reading.remainingPercent == 0 && !reading.atOverageLimit)
         let liveReading = !stale && !loading && !failed
-        let hardForecast = liveReading && !usedUp ? DockInstrumentProjection.earliestGeneralHardLimitForecast(in: shown, now: at) : nil
+        let hardForecast = liveReading && !usedUp ? reading.widgetHardLimitForecast : nil
         let overage = liveReading && !usedUp && hardForecast == nil && paidWindow != nil && reading.remainingPercent != nil
         let reset: Date?
         if blocked {

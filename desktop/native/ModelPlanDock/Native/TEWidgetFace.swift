@@ -82,8 +82,10 @@ import AppKit
     func stateDescription(_ row: DockInstrumentReading) -> String? {
         switch state(row) {
         case .ready:
-            if row.atOverageLimit { return TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) }
-            return TEWidgetTime.earlyRunOut(until: row.widgetRunOutAt, now: now, chinese: chinese)
+            if let estimate = TEWidgetTime.earlyRunOut(until: row.widgetRunOutAt, now: now, chinese: chinese) {
+                return estimate
+            }
+            return row.atOverageLimit ? TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) : nil
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
         case .failed: return chinese ? "读不到" : "Could not read"

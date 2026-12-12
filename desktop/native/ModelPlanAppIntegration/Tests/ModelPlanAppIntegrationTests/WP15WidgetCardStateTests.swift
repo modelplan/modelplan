@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import Foundation
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -277,7 +278,11 @@ actor WP15Engine: EngineClient {
             let sessionTile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
             XCTAssertEqual(sessionTile.selectedWindowID, WP15Rows.session)
             XCTAssertTrue(sessionTile.atOverageLimit)
-            XCTAssertNil(sessionTile.widgetRunOutAt)
+            XCTAssertEqual(sessionTile.remainingPercent, 0)
+            XCTAssertEqual(sessionTile.widgetRunOutAt, forecast)
+            let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
+            XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("0% · Est. out in 20m"))
             let sessionCard = try card(app, member)
 
             for content in [weeklyCard, sessionCard] {
@@ -295,31 +300,45 @@ actor WP15Engine: EngineClient {
 
     func testTECardUsesTheEarliestOrdinaryHardLimitUnderEitherPin() async throws {
         let member = WP15Rows.Member.tight
+        let forecast = base.addingTimeInterval(20 * 60)
         for resetKnown in [true, false] {
             let snapshot = try WP15Rows.snapshot([member], base: base, weeklyRemaining: 8,
                                                  weeklyResetKnown: resetKnown, weeklyForecastMinutes: 20)
             let (app, _) = try await launch([member], snapshot: snapshot)
             let editor = app.settingsHost.application.editor
-            let view = app.composition.dock.dockView
-            for (pin, windowID, minutes) in [
-                (SettingsB20Edit.percentagePin(member.ref, .fiveHour), WP15Rows.session, 40.0),
-                (SettingsB20Edit.percentagePin(member.ref, .week), WP15Rows.weekly, 20.0),
+            let dock = app.composition.dock
+            let view = dock.dockView
+            for (pin, windowID, liveValue, previewValue) in [
+                (SettingsB20Edit.percentagePin(member.ref, .fiveHour), WP15Rows.session, 9.0, 6.75),
+                (SettingsB20Edit.percentagePin(member.ref, .week), WP15Rows.weekly, 8.0, 4.0),
             ] {
                 _ = try await editor.commit(pin)
-                let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
-                XCTAssertFalse(tile.atOverageLimit)
-                XCTAssertEqual(tile.selectedWindowID, windowID)
-                XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(minutes * 60))
+                func checkForecast(minutes: Double, remaining: Double, tapeOffset: Double = 0) throws {
+                    let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
+                    XCTAssertFalse(tile.atOverageLimit)
+                    XCTAssertEqual(tile.selectedWindowID, windowID)
+                    XCTAssertEqual(try XCTUnwrap(tile.remainingPercent), remaining, accuracy: 0.0001)
+                    XCTAssertEqual(tile.widgetRunOutAt, forecast)
+                    let conclusion = "Est. out in \(Int(minutes))m"
+                    let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+                    let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
+                    XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("\(Int(remaining.rounded()))% · \(conclusion)"))
 
-                let content = try card(app, member)
-                XCTAssertEqual(content.rows.first?.value, "Est. out in 20m")
-                let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
-                XCTAssertEqual(try XCTUnwrap(band.usableThrough), 20.0 / (7 * 24 * 60), accuracy: 0.0001)
-                if resetKnown {
-                    XCTAssertEqual(try XCTUnwrap(band.restoresAt), 58.0 / (7 * 24), accuracy: 0.0001)
-                } else {
-                    XCTAssertNil(band.restoresAt)
+                    let content = try card(app, member)
+                    XCTAssertEqual(content.rows.first?.value, conclusion)
+                    let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
+                    XCTAssertEqual(try XCTUnwrap(band.usableThrough), minutes / (7 * 24 * 60), accuracy: 0.0001)
+                    if resetKnown {
+                        XCTAssertEqual(try XCTUnwrap(band.restoresAt), (58 * 60 - tapeOffset) / (7 * 24 * 60), accuracy: 0.0001)
+                    } else {
+                        XCTAssertNil(band.restoresAt)
+                    }
                 }
+                try checkForecast(minutes: 20, remaining: liveValue)
+                dock.setTETapePreview(base.addingTimeInterval(10 * 60))
+                try checkForecast(minutes: 10, remaining: previewValue, tapeOffset: 10)
+                dock.setTETapePreview(nil)
+                try checkForecast(minutes: 20, remaining: liveValue)
             }
         }
     }
