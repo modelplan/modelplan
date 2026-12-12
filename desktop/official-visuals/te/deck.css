@@ -142,6 +142,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-top { position:relative; height:232px }
 .te-deck .te-screen-title { height:40px; margin-left:-22px; padding-left:22px; padding-right:1px; position:relative;
   display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-rule); background:rgb(255 255 255 / .02) }
+.te-deck .te-screen-title > b { font:700 14px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
 .te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:40px; pointer-events:none }
