@@ -39,10 +39,10 @@ import ModelPlanWire
         try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: button.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
-    private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
-    private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) {
+    /// An async test runs on the main queue: a nested run loop cannot drain Glance's main-queue finish, so it yields.
+    private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) async {
         let deadline = Date().addingTimeInterval(3)
-        while glance.phase != phase, Date() < deadline { wait(0.02) }
+        while glance.phase != phase, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
 
@@ -83,26 +83,26 @@ import ModelPlanWire
         XCTAssertEqual(content.shows, 1)
         XCTAssertEqual(glance.currentProgress(), 0, accuracy: 0.001, "no empty plate before the page drew")
         content.ready?()
-        waitFor(.open, glance)
+        await waitFor(.open, glance)
         // Click again: it closes through the state machine, and the page forgets what it showed.
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
-        waitFor(.hidden, glance)
+        await waitFor(.hidden, glance)
         XCTAssertEqual(content.hides, 1)
         // Click, then a press elsewhere: the production click-away route closes it.
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
         content.ready?()
-        waitFor(.open, glance)
+        await waitFor(.open, glance)
         glance.press(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-        waitFor(.hidden, glance)
+        await waitFor(.hidden, glance)
         XCTAssertEqual(content.hides, 2)
         // The page's 展开 key (its glanceToDeck action) becomes the Deck through the state machine.
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
         content.ready?()
-        waitFor(.open, glance)
+        await waitFor(.open, glance)
         content.route?(.glanceToDeck)
         XCTAssertEqual(glance.phase, .hidden, "Glance hands off to the Deck")
         XCTAssertEqual(console.shows, 1, "the Deck opens")
@@ -234,11 +234,11 @@ import ModelPlanWire
         }
         XCTAssertTrue(seen.hasPrefix("4|"), "one bank of four quota rows on the Glance screen (saw \(seen))")
         XCTAssertTrue(seen.contains("1/2"), "the bank pager reads 1/2 › (saw \(seen))")
-        waitFor(.open, glance)
+        await waitFor(.open, glance)
         XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)
 
         entry.handle(.markClick)
-        waitFor(.hidden, glance)
+        await waitFor(.hidden, glance)
         var emptied = false
         for _ in 0..<200 where !emptied {
             let rows = (try? await web.callAsyncJavaScript("return document.querySelectorAll('.te-glance-row .te-reading-name').length",
