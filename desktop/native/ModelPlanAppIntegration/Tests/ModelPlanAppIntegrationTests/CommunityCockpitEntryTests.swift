@@ -368,12 +368,16 @@ final class CommunityCockpitEntryTests:XCTestCase {
             return data
         }
         try record(old, used: 80).write(to: log)
-        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en-US"])
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en-US"])
+        var pointer = CGPoint(x: 700, y: 400), elapsed = 0.0
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: binary),
             applicationVersion: "g313-synthetic", allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"], offline: true),
-            settingsStore: settings, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
+            settingsStore: settings, createsNativePanels: false, dockEnvironment: {
+                var environment = normalEntryTestEnvironment(); environment.pointer = pointer; return environment
+            }, deadlineElapsed: { elapsed }, activateSettings: {})
         do {
             await app.prepare()
+            app.allowDockPresentation()
             await app.composition.start()
             var memberID: String?
             var oldCard: DockCardContent?
@@ -386,11 +390,21 @@ final class CommunityCockpitEntryTests:XCTestCase {
             }
             let id = try XCTUnwrap(memberID, "the real CLI must deliver a retained Codex card")
             let before = try XCTUnwrap(oldCard)
+            let dock = app.composition.dock
+            let tile = try dockTileFrame(dock, id: id)
+            pointer = CGPoint(x: tile.midX, y: tile.midY)
+            let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
+            interaction.refresh()
+            elapsed += 0.301
+            interaction.refresh()
+            let openedCard = try XCTUnwrap(dock.detachedCardForChecks)
+            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Wk" && $0.value == "20%" })
+            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
             // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header is the age only, no stale badge, and the kept weekly reading
             // stays (dim after an hour) until its window resets.
             XCTAssertEqual(before.sourceAndAge, "Updated 3 h ago")
             XCTAssertEqual(before.stateLabel, "")
-            XCTAssertTrue(before.rows.contains { $0.label == "Weekly" && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")
+            XCTAssertTrue(before.rows.contains { $0.id == weekly.id && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")
             let file = try FileHandle(forWritingTo: log)
             try file.seekToEnd()
             let updatedAt = Date()
@@ -399,13 +413,15 @@ final class CommunityCockpitEntryTests:XCTestCase {
             var recovered: DockCardContent?
             for _ in 0..<300 {
                 if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
-                   card.rows.contains(where: { $0.label == "Weekly" && $0.value == "70%" && $0.tone != .unknown }) {
+                   card.rows.contains(where: { $0.id == weekly.id && $0.value == "70%" && $0.tone != .unknown }) {
                     recovered = card; break
                 }
                 try await Task.sleep(for: .milliseconds(50))
             }
             let after = try XCTUnwrap(recovered, "new local observation did not automatically recover the card")
             XCTAssertEqual(after.sourceAndAge, "Updated just now")
+            XCTAssertTrue(dock.detachedCardForChecks === openedCard)
+            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "70%")
             let observed = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
             XCTAssertLessThan(abs(observed.timeIntervalSince(updatedAt)), 2)
             // R-01: two more real local observations show 4% then 3% on the
@@ -419,13 +435,15 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 var current: DockCardContent?
                 for _ in 0..<300 {
                     if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
-                       card.rows.contains(where: { $0.label == "Weekly" && $0.value == expected }) {
+                       card.rows.contains(where: { $0.id == weekly.id && $0.value == expected }) {
                         current = card; break
                     }
                     try await Task.sleep(for: .milliseconds(50))
                 }
                 let card = try XCTUnwrap(current, "subscribed card did not deliver \(expected)")
                 XCTAssertEqual(card.sourceAndAge, "Updated just now")
+                XCTAssertTrue(dock.detachedCardForChecks === openedCard)
+                XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), expected)
                 let actual = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
                 XCTAssertLessThan(abs(actual.timeIntervalSince(nextAt)), 2)
             }

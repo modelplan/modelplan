@@ -76,52 +76,23 @@ private actor V05SyntheticClient: EngineClient {
         defer { app.composition.dock.close() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, id = "aaaaaaaaaaaaaaaa"
-        let placement = try XCTUnwrap(dock.edgePresentation?.placement), anchor = try XCTUnwrap(dock.dockView.interactionAnchor(id))
-        pointer = CGPoint(x: placement.frame.minX + anchor.midX - dock.dockView.bounds.minX, y: placement.frame.maxY - anchor.midY + dock.dockView.bounds.minY)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        let tile = try dockTileFrame(dock, id: id)
+        pointer = CGPoint(x: tile.midX, y: tile.midY)
+        let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
+        interaction.refresh()
+        elapsed += 0.301
+        interaction.refresh()
         XCTAssertFalse(dock.card.isHidden)
-        // G3-31: the card uses the accepted r7 plate width and ten-segment bar measurements.
-        XCTAssertEqual(dock.card.frame.width, 304, accuracy: 0.5)
-        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
-        let bar = try XCTUnwrap(views(dock.card).first { $0.accessibilityIdentifier().hasPrefix("dock.card.quota.") })
-        XCTAssertEqual(bar.intrinsicContentSize, NSSize(width: 78, height: 7))
-        // G3-05 / G3-31 (R64 D-3, D-4): the prototype card look on the real card.
-        // Plate 304 with 10/11 padding, a dark readout window inset 11 pt, the 78 pt bar grid with
-        // content-sized label/percent columns (D388), header name 13 semibold.
-        let lcd = try XCTUnwrap(dock.card.readoutWindowForChecks, "the card has a readout window")
-        XCTAssertEqual(lcd.minX, 11, accuracy: 0.5); XCTAssertEqual(lcd.width, 304 - 22, accuracy: 0.5)
-        let quotaRow = try XCTUnwrap(dock.cardContent(for: id)?.rows.first { $0.kind == .quota || $0.kind == .extraQuota })
-        // The grid line itself (a time that does not fit the column wraps onto the next line).
-        let rowFrame = try XCTUnwrap(dock.card.rowFrameForChecks(quotaRow.id))
-        let cells = dock.card.rowCellsForChecks(quotaRow.id).filter { $0.minY < rowFrame.minY + 18 }
-        XCTAssertGreaterThanOrEqual(cells.count, 3)
-        guard cells.count >= 3 else { return }
-        // D388: the label and percent columns size to the card's content (capped at the approved 56/34);
-        // the bar keeps the approved 78 pt ten-segment width and the 5 pt grid gaps.
-        XCTAssertEqual(cells[1].width.rounded(), 78, "the bar column keeps the approved width")
-        let labels = views(dock.card).compactMap { $0 as? NSTextField }.filter { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.") && $0.accessibilityIdentifier().hasSuffix(".label") }
-        let widest = labels.map { ceil($0.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: 10_000, height: 10_000)).width ?? 0) }.max() ?? 0
-        XCTAssertEqual(cells[0].width, min(widest, 56), accuracy: 1.5, "the label column is the card's widest label (D388)")
-        XCTAssertLessThanOrEqual(cells[2].width, 34, "the percent column hugs its content (D388)")
-        XCTAssertEqual(cells[1].minX - cells[0].maxX, 5, accuracy: 0.5); XCTAssertEqual(cells[2].minX - cells[1].maxX, 5, accuracy: 0.5)
-        XCTAssertEqual(cells[0].minX, lcd.minX + 7, accuracy: 0.5, "rows start inside the window's 7 pt padding")
-        XCTAssertGreaterThanOrEqual(rowFrame.height, 18)
-        let nameField = try XCTUnwrap(views(dock.card).compactMap { $0 as? NSTextField }.first { $0.accessibilityIdentifier() == "dock.card.text.name" })
-        XCTAssertEqual(nameField.font?.pointSize, 13)
-        XCTAssertTrue(views(dock.card).compactMap { $0 as? NSButton }.filter { ["dock.card.enter", "dock.card.close"].contains($0.accessibilityIdentifier()) }.isEmpty, "D37: no card buttons")
-        // Material: flat plate #101b24 and window #03060a (face.css #card.c7), read back from the drawn card.
-        let rep = try XCTUnwrap(dock.card.bitmapImageRepForCachingDisplay(in: dock.card.bounds))
-        dock.card.cacheDisplay(in: dock.card.bounds, to: rep)
-        func colour(_ point: CGPoint) throws -> NSColor { try XCTUnwrap(rep.colorAt(x: Int(point.x * CGFloat(rep.pixelsWide) / dock.card.bounds.width), y: Int(point.y * CGFloat(rep.pixelsHigh) / dock.card.bounds.height))?.usingColorSpace(.sRGB)) }
-        let plate = try colour(CGPoint(x: 5, y: lcd.midY)), window = try colour(CGPoint(x: lcd.minX + 3, y: lcd.midY))
-        XCTAssertEqual(plate.redComponent * 255, 0x10, accuracy: 3); XCTAssertEqual(plate.greenComponent * 255, 0x1b, accuracy: 3); XCTAssertEqual(plate.blueComponent * 255, 0x24, accuracy: 3)
-        XCTAssertEqual(window.redComponent * 255, 0x03, accuracy: 3); XCTAssertEqual(window.greenComponent * 255, 0x06, accuracy: 3); XCTAssertEqual(window.blueComponent * 255, 0x0a, accuracy: 3)
-        // M-1: the ring whose card is open glows; closing the card clears it.
-        XCTAssertEqual(dock.dockView.hotNozzleForChecks, id)
+        XCTAssertEqual(dock.card.bounds.width, 240, accuracy: 0.5)
+        let quota = try XCTUnwrap(dock.cardContent(for: id)?.rows.first { $0.kind == .quota })
+        XCTAssertEqual(dockCardText("row." + quota.id + ".value", in: dock.card), "42%")
         func textFields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(textFields) }
         for (language, label, forbidden) in [(SettingsLanguage.english, "Reserve", ["unit not reported", "reading available", "check read access in settings"]), (.chinese, "储备", ["未报告单位", "已读到用量", "在设置检查读取权限"])] {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
+            interaction.refresh()
+            elapsed += 0.301
+            interaction.refresh()
+            XCTAssertFalse(dock.card.isHidden)
             let texts = textFields(dock.card).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
             XCTAssertTrue(texts.contains(label), "The real card must retain the reserve row")
             for phrase in forbidden { XCTAssertFalse(texts.contains { $0.localizedCaseInsensitiveContains(phrase) }, "Diagnostic copy must not appear on the card") }

@@ -40,7 +40,7 @@ private actor B2Client: EngineClient {
 /// v1 gate G1, batch 2 (test-only): the open-card ring glow (PROTO-HOT-GLOW) and the card's dark plate and LCD
 /// under both themes (THM-2.4-07). The Settings window leg of THM-2.4-07 is in NativeSettingsWindowTests.
 @MainActor final class G1CardThemeAndGlowTests: XCTestCase {
-    private func openCard(theme: SettingsTheme) async throws -> (app: EngineDockMenuApplication, dock: StaticDockPreviewHost, id: String) {
+    private func openCard(theme: SettingsTheme, tileHover: Bool = false) async throws -> (app: EngineDockMenuApplication, dock: StaticDockPreviewHost, id: String) {
         _ = NSApplication.shared
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("g1-b2-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -75,10 +75,19 @@ private actor B2Client: EngineClient {
         addTeardownBlock { @MainActor in app.composition.dock.close() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, id = "aaaaaaaaaaaaaaaa"
-        let placement = try XCTUnwrap(dock.edgePresentation?.placement), anchor = try XCTUnwrap(dock.dockView.interactionAnchor(id))
-        pointer = CGPoint(x: placement.frame.minX + anchor.midX - dock.dockView.bounds.minX, y: placement.frame.maxY - anchor.midY + dock.dockView.bounds.minY)
-        try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        if tileHover {
+            let tile = try dockTileFrame(dock, id: id)
+            pointer = CGPoint(x: tile.midX, y: tile.midY)
+            let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
+            interaction.refresh()
+            elapsed += 0.301
+            interaction.refresh()
+        } else {
+            let placement = try XCTUnwrap(dock.edgePresentation?.placement), anchor = try XCTUnwrap(dock.dockView.interactionAnchor(id))
+            pointer = CGPoint(x: placement.frame.minX + anchor.midX - dock.dockView.bounds.minX, y: placement.frame.maxY - anchor.midY + dock.dockView.bounds.minY)
+            try XCTUnwrap(dock.dockView.nozzleEventDelegate).hoverNozzle(id)
+            elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        }
         XCTAssertFalse(dock.card.isHidden)
         return (app, dock, id)
     }
@@ -104,20 +113,21 @@ private actor B2Client: EngineClient {
         XCTAssertNil(dock.dockView.hotGlowForChecks); XCTAssertNil(dock.dockView.hotNozzleForChecks)
     }
 
-    /// THM-2.4-07: the hover card keeps its dark plate and dark LCD window in the day and the night theme.
-    func testCardLcdStaysDarkInDayAndNightThemes() async throws {
+    /// THM-2.4-07: both TE finishes give the real hover card its dark plate and legible ink.
+    func testTECardPlateStaysDarkInDayAndNightThemes() async throws {
         for theme in [SettingsTheme.day, .night] {
-            let (_, dock, _) = try await openCard(theme: theme)
-            let lcd = try XCTUnwrap(dock.card.readoutWindowForChecks, "\(theme)")
-            let rep = try XCTUnwrap(dock.card.bitmapImageRepForCachingDisplay(in: dock.card.bounds))
-            dock.card.cacheDisplay(in: dock.card.bounds, to: rep)
-            func colour(_ point: CGPoint) throws -> [Double] {
-                let c = try XCTUnwrap(rep.colorAt(x: Int(point.x * CGFloat(rep.pixelsWide) / dock.card.bounds.width), y: Int(point.y * CGFloat(rep.pixelsHigh) / dock.card.bounds.height))?.usingColorSpace(.sRGB))
-                return [c.redComponent, c.greenComponent, c.blueComponent].map { Double($0) * 255 }
-            }
-            let plate = try colour(CGPoint(x: 5, y: lcd.midY)), window = try colour(CGPoint(x: lcd.minX + 3, y: lcd.midY))
-            for (got, want) in zip(plate, [0x10, 0x1b, 0x24]) { XCTAssertEqual(got, Double(want), accuracy: 3, "plate \(theme)") }
-            for (got, want) in zip(window, [0x03, 0x06, 0x0a]) { XCTAssertEqual(got, Double(want), accuracy: 3, "LCD \(theme)") }
+            let (_, dock, _) = try await openCard(theme: theme, tileHover: true)
+            let card = dock.card
+            XCTAssertEqual(card.bounds.width, 240)
+            let rep = try XCTUnwrap(card.bitmapImageRepForCachingDisplay(in: card.bounds))
+            card.cacheDisplay(in: card.bounds, to: rep)
+            let plate = try XCTUnwrap(rep.colorAt(x: Int(5 * CGFloat(rep.pixelsWide) / card.bounds.width),
+                                                  y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            XCTAssertLessThan(max(plate.redComponent, plate.greenComponent, plate.blueComponent), 0.35, "\(theme)")
+            let title = try XCTUnwrap(card.subviews.compactMap { $0 as? NSTextField }
+                .first { $0.accessibilityIdentifier() == "dock.card.text.name" })
+            let ink = try XCTUnwrap(title.textColor?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(min(ink.redComponent, ink.greenComponent, ink.blueComponent), 0.85, "\(theme)")
         }
     }
 }
