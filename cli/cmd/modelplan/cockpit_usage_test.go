@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 func usageFixture(now time.Time) speed.PerfView {
@@ -112,7 +114,7 @@ func TestCockpitUsageProjectFirstObservedAt(t *testing.T) {
 	}
 }
 
-func TestCockpitUsageMP07ScopesProjectsBeforeCappingSessions(t *testing.T) {
+func TestCockpitUsageMP07AndD698ScopeProjectsAndModelsBeforeCappingSessions(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	const codex, claude, unverified = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
 	v := usageFixture(now)
@@ -135,9 +137,25 @@ func TestCockpitUsageMP07ScopesProjectsBeforeCappingSessions(t *testing.T) {
 	add(codex, "codex", "small", "Capped session project", 250)
 	add(unverified, "codex", "unverified", "Unverified project", 100)
 	add(codex, "gemini", "shared", "Denied project", 100_000)
+	for i := range v.Ledger.Sessions {
+		s := &v.Ledger.Sessions[i]
+		if s.Source != "codex" {
+			s.Days[0].Model = "other-alias"
+			continue
+		}
+		s.Days[0].Model, s.Days[0].EffortStatus, s.Days[0].Effort = "alpha-alias", "reported", "high"
+		if s.ProjectRef == "small" {
+			s.Days[0].Model, s.Days[0].Effort = "beta-alias", "low"
+		}
+	}
+	models := []digest.Model{
+		{ID: "public-alpha", HarnessIDs: map[string][]string{"codex": {"alpha-alias"}}},
+		{ID: "public-beta", HarnessIDs: map[string][]string{"codex": {"beta-alias"}}},
+		{ID: "public-other", HarnessIDs: map[string][]string{"claude-code": {"other-alias"}, "gemini": {"other-alias"}}},
+	}
 	allowed := map[string]bool{"codex": true, "claude-code": true}
 	groups := map[string][]wire.CockpitAccount{codex: {}, claude: {}}
-	u := cockpitUsage(v, allowed, groups, true, nil, nil)
+	u := cockpitUsage(v, allowed, groups, true, models, nil)
 	for _, w := range []wire.CockpitUsageWindow{u.Today, u.Recent7d, u.Recent30d} {
 		if len(w.Sessions) >= w.SessionCount || len(w.Sessions) == 0 {
 			t.Fatal("expected a nonempty capped session ranking")
@@ -167,6 +185,25 @@ func TestCockpitUsageMP07ScopesProjectsBeforeCappingSessions(t *testing.T) {
 			small.Label == nil || *small.Label != "Capped session project" || small.Tokens != 250 || small.Sessions != 1 {
 			t.Fatalf("wrong project totals: %+v", scope.Projects)
 		}
+		var scopeJSON struct {
+			Models []struct {
+				Model  string
+				Tokens int64
+				Effort string
+			}
+		}
+		record, err := json.Marshal(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(record, &scopeJSON); err != nil {
+			t.Fatal(err)
+		}
+		if got := scopeJSON.Models; len(got) != 2 ||
+			got[0].Model != "public-alpha" || got[0].Tokens != 12_000 || got[0].Effort != "high" ||
+			got[1].Model != "public-beta" || got[1].Tokens != 250 || got[1].Effort != "low" {
+			t.Fatalf("capped model scope lost or included another subscription's model: %+v", got)
+		}
 	}
 	off := cockpitUsage(v, allowed, groups, false, nil, nil)
 	for _, scope := range *off.Today.SubscriptionProjects {
@@ -176,6 +213,139 @@ func TestCockpitUsageMP07ScopesProjectsBeforeCappingSessions(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCockpitUsageD698RanksCappedModelObservations(t *testing.T) {
+	raw, err := os.ReadFile("../../../testdata/cost-fixture/independent-cost.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Requests map[string]struct {
+			TotalTokens int64
+			Output      int64
+		}
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
+	yesterday := now.AddDate(0, 0, -1)
+	const codex, claude = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	models := []digest.Model{
+		{ID: "alpha", HarnessIDs: map[string][]string{"codex": {"alpha-alias"}}},
+		{ID: "bravo", HarnessIDs: map[string][]string{"codex": {"bravo-alias"}}},
+	}
+	allowed := map[string]bool{"codex": true, "claude-code": true}
+	groups := map[string][]wire.CockpitAccount{codex: {}, claude: {}}
+	day := func(at time.Time, model, effort string, output int64, total *int64) speed.SessionDay {
+		d := speed.SessionDay{Day: at.Format("2006-01-02"), Model: model, EffortStatus: "reported",
+			Effort: effort, ObservedRequests: 1, ObservedOutputTokens: output}
+		if total != nil {
+			d.Kinds = &speed.TokenKinds{TotalTokens: total}
+		}
+		return d
+	}
+	run := func(responses []speed.SessionResponse, days ...speed.SessionDay) *wire.CockpitUsage {
+		v := usageFixture(now)
+		v.Ledger.Sessions = nil
+		large := int64(1_000_000)
+		for i := 0; i < speed.RankCap+1; i++ {
+			v.Ledger.Sessions = append(v.Ledger.Sessions, speed.PerfSession{
+				Ref: fmt.Sprintf("%016x", i), Source: "claude-code", SubscriptionRef: claude,
+				FirstAt: now, LastAt: now, Days: []speed.SessionDay{day(now, "unknown", "", 1, &large)},
+			})
+		}
+		v.Ledger.Sessions = append(v.Ledger.Sessions, speed.PerfSession{
+			Ref: "cccccccccccccccc", Key: "scoped-thread", Source: "codex", SubscriptionRef: codex, FirstAt: yesterday, LastAt: now,
+			ProjectRef: "codex-project", ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, Days: days,
+		})
+		v.Ledger.UsageSessions = map[string][]speed.SessionResponse{"scoped-thread": responses}
+		return cockpitUsage(v, allowed, groups, true, models, nil)
+	}
+	scope := func(t *testing.T, w wire.CockpitUsageWindow) wire.CockpitUsageProjectScope {
+		t.Helper()
+		if len(w.Sessions) == 0 || w.OtherSessions.Count == 0 {
+			t.Fatal("expected populated and capped shared session list")
+		}
+		for _, s := range w.Sessions {
+			if s.SubscriptionRef != nil && *s.SubscriptionRef == codex {
+				t.Fatal("the Codex session must be below the shared cap")
+			}
+		}
+		for _, s := range *w.SubscriptionProjects {
+			if s.SubscriptionRef == codex {
+				return s
+			}
+		}
+		t.Fatal("capped verified Codex subscription has no model scope")
+		return wire.CockpitUsageProjectScope{}
+	}
+	checkModel := func(t *testing.T, got wire.CockpitUsageScopedModel, id, effort string, tokens int64) {
+		t.Helper()
+		if got.Model != id || got.Tokens != tokens || got.Effort == nil || *got.Effort != effort {
+			t.Fatalf("want %s %s with %d tokens, got %+v", id, effort, tokens, got)
+		}
+	}
+	t.Run("D698-2 credits each model its own range usage", func(t *testing.T) {
+		alpha, bravo := fixture.Requests["outputOnly"], fixture.Requests["cacheWrite"]
+		u := run(nil, day(yesterday, "bravo-alias", "high", bravo.Output, &bravo.TotalTokens),
+			day(now, "alpha-alias", "low", alpha.Output, &alpha.TotalTokens))
+		today := scope(t, u.Today)
+		if today.Models == nil || len(*today.Models) != 1 {
+			t.Fatalf("today must include only the model used today: %+v", today)
+		}
+		checkModel(t, (*today.Models)[0], "alpha", "low", alpha.TotalTokens)
+
+		for _, w := range []wire.CockpitUsageWindow{u.Recent7d, u.Recent30d} {
+			s := scope(t, w)
+			if s.Models == nil || len(*s.Models) != 2 {
+				t.Fatalf("expected both models from one capped session: %+v", s.Models)
+			}
+			checkModel(t, (*s.Models)[0], "bravo", "high", bravo.TotalTokens)
+			checkModel(t, (*s.Models)[1], "alpha", "low", alpha.TotalTokens)
+			if !(*s.Models)[0].LastObservedAt.Before((*s.Models)[1].LastObservedAt) {
+				t.Fatal("the earlier model must carry the observation date for its own configuration")
+			}
+			if s.SessionCount != 1 || len(s.Projects) != 1 || s.Projects[0].Sessions != 1 ||
+				s.Projects[0].Tokens != alpha.TotalTokens+bravo.TotalTokens {
+				t.Fatalf("model ranking changed the scoped project totals: %+v", s)
+			}
+		}
+	})
+	t.Run("D698-3 preserves observations without attributing unmeasured tokens", func(t *testing.T) {
+		observed := fixture.Requests["outputOnly"].Output
+		u := run(nil, day(now, "alpha-alias", "low", observed, nil))
+		for _, w := range []wire.CockpitUsageWindow{u.Today, u.Recent7d, u.Recent30d} {
+			s := scope(t, w)
+			if s.Models == nil || len(*s.Models) != 1 {
+				t.Fatalf("an output-only observation must retain its model key: %+v", s.Models)
+			}
+			checkModel(t, (*s.Models)[0], "alpha", "low", 0)
+			if s.SessionCount != 0 || len(s.Projects) != 0 || s.OtherProjects != 0 {
+				t.Fatalf("model-only observations must not enter scoped project counts: %+v", s)
+			}
+			if w.Tokens.Complete || w.Tokens.Output != observed+speed.RankCap+1 || w.Tokens.Total != 1_000_000*(speed.RankCap+1) {
+				t.Fatalf("known output must not be treated as a complete token total: %+v", w.Tokens)
+			}
+		}
+	})
+	t.Run("accounting responses recover only their observed model", func(t *testing.T) {
+		bravo := fixture.Requests["cacheWrite"]
+		alpha := fixture.Requests["outputOnly"]
+		responses := []speed.SessionResponse{
+			{Source: "codex", Model: "bravo-alias", Response: speed.Response{At: now,
+				Buckets: tokenacct.Buckets{Output: bravo.Output, Input: bravo.TotalTokens - bravo.Output}}},
+		}
+		u := run(responses, day(now, "bravo-alias", "high", bravo.Output, nil),
+			day(now, "alpha-alias", "low", alpha.Output, &alpha.TotalTokens))
+		s := scope(t, u.Today)
+		if s.Models == nil || len(*s.Models) != 2 {
+			t.Fatalf("expected both recorded configurations, got %+v", s.Models)
+		}
+		checkModel(t, (*s.Models)[0], "bravo", "high", bravo.TotalTokens)
+		checkModel(t, (*s.Models)[1], "alpha", "low", alpha.TotalTokens)
+	})
 }
 
 // macrevb-1303-4: at the full cap (200 projects and 200 sessions in every range) with long Unicode names and titles,
@@ -252,6 +422,10 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 	for _, scope := range scopes {
 		if scope.SessionCount != len(scope.Projects)+scope.OtherProjects {
 			t.Fatalf("scoped project counts drifted under the wire budget: %+v", scope)
+		}
+		if scope.Models == nil || len(*scope.Models) != 1 || (*scope.Models)[0].Model != "public-model" ||
+			(*scope.Models)[0].Effort == nil || *(*scope.Models)[0].Effort != "high" {
+			t.Fatalf("the leading observed model was lost under the wire budget: %+v", scope.Models)
 		}
 	}
 }

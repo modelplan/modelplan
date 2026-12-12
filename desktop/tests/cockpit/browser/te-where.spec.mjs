@@ -233,7 +233,7 @@ async function openWhere(page, data, instant = now) {
   };
 }
 
-test('MP-07 Where shows subscription project totals even when its sessions were all capped', async ({ page }) => {
+test('MP-07 and D698: capped subscriptions retain project totals, model order and observed effort', async ({ page }) => {
   const data = usageData();
   const ref1 = data.subscriptions[0].subscriptionRef;
   const today = data.history.usage.today;
@@ -242,12 +242,20 @@ test('MP-07 Where shows subscription project totals even when its sessions were 
   today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
   today.projects = [{ ...today.projects[0], tokens: tokens(21_000), sessions: 4 }];
   today.tokens = tokens(21_000);
+  const costFixture = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
+  const modelTokens = costFixture.requests.outputOnly.totalTokens;
   today.subscriptionProjects = [
     { subscriptionRef: ref1, sessionCount: 3, otherProjects: 0,
-      projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 12_000, sessions: 3 }] },
+      projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 12_000, sessions: 3 }],
+      models: [
+        { model: 'model-b', tokens: modelTokens, effort: 'high', lastObservedAt: last },
+        { model: 'model-a', tokens: 12_000 - modelTokens, effort: 'low', lastObservedAt: last },
+      ] },
     { subscriptionRef: ref2, sessionCount: 1, otherProjects: 0,
       projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 9_000, sessions: 1 }] },
   ];
+  data.details.recentSessions = [];
+  data.details.sessions = [];
   const { receive, sessions, projects } = await openWhere(page, data);
   await expect(projects.locator('li strong')).toHaveText('21K');
   await page.getByRole('button', { name: '1 · Codex' }).click();
@@ -259,6 +267,21 @@ test('MP-07 Where shows subscription project totals even when its sessions were 
   await expect(projects.locator('li small')).toHaveText('3 sessions');
   await expect(projects.locator('h2')).toContainText('Today · 3 sessions');
   await expect(projects.locator('h2')).not.toHaveAttribute('aria-description', 'From the listed sessions');
+  const keys = page.locator('[data-role=te-model-key]');
+  const dial = page.locator('[data-role=te-dial]');
+  for (const name of ['Usage', 'Where']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(keys.first()).toHaveAttribute('title', 'Bravo');
+    await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
+    const plotted = await keys.evaluateAll(nodes => nodes.filter(node => !node.disabled)
+      .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
+    assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' capped subscription model keys');
+    await expect(dial).toBeEnabled();
+    await expect(page.locator('[data-role=te-detent].current')).toHaveText('H');
+    await keys.nth(1).click();
+    await expect(page.locator('[data-role=te-detent].current')).toHaveText('L');
+    await keys.first().click();
+  }
   expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
   await expect(projects.locator('li b')).toHaveText('Project name hidden');
   await expect(projects.locator('li strong')).toHaveText('12K');
@@ -267,6 +290,118 @@ test('MP-07 Where shows subscription project totals even when its sessions were 
   expect(await receive('display', { data })).toBe(true);
   await expect(projects).toContainText('Project totals unavailable');
   await expect(projects.locator('li')).toHaveCount(0);
+});
+
+test('D698: the rich history-only fixture orders and enables scoped model keys on Usage and Where', async ({ page }) => {
+  const data = usageData();
+  const independent = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
+  const priced = independent.requests.outputOnly;
+  const [claude, codex] = data.history.usage.today.sessions;
+  claude.model = 'model-b';
+  claude.effort = 'high';
+  claude.tokens = { ...tokens(priced.totalTokens), input: priced.input, output: priced.output };
+  claude.costState = 'priced';
+  claude.costUsd = priced.expectedUsd;
+  data.details.recentSessions = [];
+  data.details.sessions = [];
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  const keys = page.locator('[data-role=te-model-key]');
+  const dial = page.locator('[data-role=te-dial]');
+  for (const name of ['Usage', 'Where']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(keys.first()).toHaveAttribute('title', 'Bravo');
+    await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
+    const plotted = await keys.evaluateAll(nodes => nodes.filter(node => !node.disabled)
+      .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
+    assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' model keys');
+    await expect(dial).toBeEnabled();
+    await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
+  }
+  await expect(page.locator('[data-role=te-where-sessions] [data-reading]').first()).toHaveText('10K');
+  await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
+  await expect(keys.first()).toHaveAttribute('title', 'Alpha');
+  await expect(keys.nth(1)).toBeDisabled();
+  await expect(dial).toBeEnabled();
+
+  // One session arrives through both slices. Its lifetime count must not replace or add to the range count.
+  data.details.recentSessions = [{ source: codex.source, model: codex.model, effort: codex.effort,
+    totalTokens: 80_000, subscriptionRef: codex.subscriptionRef, sessionRef: codex.sessionRef, projectLabel: null,
+    lastObservedAt: codex.lastObservedAt }];
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(keys.first()).toHaveAttribute('title', 'Bravo');
+});
+
+test('D698-2 and D698-3: both pages use each observed configuration below the shared session cap', async ({ page }) => {
+  const data = usageData();
+  const { requests } = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
+  const { outputOnly: alpha, cacheWrite: bravo } = requests;
+  const ref1 = data.subscriptions[0].subscriptionRef;
+  const usage = data.history.usage;
+  const [claude, codex] = usage.today.sessions;
+  const mixed = alpha.totalTokens + bravo.totalTokens;
+  const modelAlpha = { model: 'model-a', tokens: alpha.totalTokens, effort: 'low', lastObservedAt: start };
+  const modelBravo = { model: 'model-b', tokens: bravo.totalTokens, effort: 'high', lastObservedAt: '2026-11-03T12:00:00Z' };
+  data.details.recentSessions = [];
+  data.details.sessions = [];
+  usage.recent7d = { ...usage.today, sessions: [claude], tokens: tokens(9_000 + mixed), projectCount: 1,
+    otherSessions: { ...other, count: 1, tokens: tokens(mixed) },
+    subscriptionProjects: [{ subscriptionRef: ref1, sessionCount: 1, otherProjects: 0,
+      projects: [{ kind: 'repo', label: 'Mixed model work', tokens: mixed, sessions: 1 }],
+      models: [modelBravo, modelAlpha] }] };
+  const oldTokens = { ...tokens(0), output: alpha.output, complete: false };
+  usage.today = { ...usage.today, sessions: [claude], otherSessions: { ...other, count: 1, tokens: oldTokens },
+    tokens: { ...claude.tokens, output: oldTokens.output, complete: false },
+    subscriptionProjects: [{ subscriptionRef: ref1, sessionCount: 0, projects: [], otherProjects: 0,
+      models: [{ ...modelAlpha, tokens: 0 }] }] };
+
+  const { receive, sessions, projects } = await openWhere(page, data);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const keys = page.locator('[data-role=te-model-key]');
+  const dial = page.locator('[data-role=te-dial]');
+  const effort = page.locator('[data-role=te-detent].current');
+  const go = name => page.getByRole('button', { name, exact: true }).click();
+  await expect(sessions.getByRole('row')).toHaveCount(0);
+  await expect(projects.locator('li')).toHaveCount(0);
+  await expect(projects.locator('h2')).toContainText('0 sessions');
+  for (const name of ['Usage', 'Where']) {
+    await go(name);
+    await expect(keys.first()).toHaveAttribute('title', 'Alpha');
+    await expect(keys.nth(1)).toBeDisabled();
+    await expect(dial).toBeEnabled();
+    await expect(effort).toHaveText('L');
+  }
+
+  await go('7 days');
+  for (const name of ['Usage', 'Where']) {
+    await go(name);
+    await expect(keys.first()).toHaveAttribute('title', 'Bravo');
+    await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
+    const plotted = await keys.evaluateAll(nodes => nodes.filter(node => !node.disabled)
+      .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
+    assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' mixed-session keys in own-token order');
+    await keys.first().click();
+    await expect(effort).toHaveText('H');
+    await keys.nth(1).click();
+    await expect(effort).toHaveText('L');
+    await keys.first().click();
+  }
+  await expect(sessions.getByRole('row')).toHaveCount(0);
+
+  // With the thread listed, its representative model and effort still describe the whole session.
+  usage.recent7d.sessions.push({ ...codex, effort: 'medium', tokens: tokens(mixed) });
+  usage.recent7d.otherSessions = other;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(sessions.getByRole('row')).toHaveCount(1);
+  await keys.nth(1).click();
+  await expect(effort).toHaveText('L');
 });
 
 test('MP1707-4 Where labels the selected project subtotal from capped legacy sessions', async ({ page }) => {

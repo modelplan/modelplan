@@ -209,6 +209,15 @@ type CockpitUsageProjectScope struct {
 	SessionCount    int                         `json:"sessionCount" schema:"minimum=0"`
 	Projects        []CockpitUsageScopedProject `json:"projects" schema:"maxItems=200"`
 	OtherProjects   int                         `json:"otherProjects" schema:"minimum=0"`
+	// Models is omitted by older engines. It uses the subscription's sessions before the shared cap.
+	Models *[]CockpitUsageScopedModel `json:"models,omitempty" schema:"maxItems=128" null:"forbidden"`
+}
+
+type CockpitUsageScopedModel struct {
+	Model          string    `json:"model" schema:"minLength=1,maxLength=128"`
+	Tokens         int64     `json:"tokens" schema:"minimum=0"`
+	Effort         *string   `json:"effort" null:"coalesced"`
+	LastObservedAt time.Time `json:"lastObservedAt"`
 }
 
 type CockpitUsageScopedProject struct {
