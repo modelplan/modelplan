@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teTapeWords } from '../../strings/te/quota.js';
+import { teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
@@ -32,7 +32,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const stamp = (at: number) => new Date(at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   const tick = (at: number) => `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(new Date(at)
     .toLocaleDateString(locale, range === '30d' ? { month: 'numeric', day: 'numeric' } :
-      { weekday: locale === 'zh-CN' ? 'narrow' : 'short' }))}</span>`;
+      { weekday: teTapeWeekdayWidth[locale] }))}</span>`;
   const firstTick = new Date(now);
   // D24 bandHeader19 labels the middle of each following local day.
   firstTick.setHours(range === '7d' ? 36 : 24, 0, 0, 0);
