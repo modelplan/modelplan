@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
+import { teEdgeWords, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
@@ -25,7 +25,8 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
 }
 
 export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
-    range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string) {
+    range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string,
+    gap?: { row: QuotaRow; window: QuotaWindow }) {
   const review = (key: keyof typeof teTapeWords.en) => teTapeWords[locale][key];
   const span = tapeSpan(range), end = now + span;
   const x = (at: number) => (Math.max(0, Math.min(1, (at - now) / span)) * 100).toFixed(3) + '%';
@@ -79,8 +80,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         return `<button type="button" class="te-tape-announced" data-act="tape-note" data-tip="${escapeHTML(detail)}"
           aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}"></button>`;
       }).join('');
+    const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
+      item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     return `<div class="te-tape-lane" data-role="tape-lane"><span>${escapeHTML(label)}</span>
-      <div class="te-tape-track">${bands}${peaks}${resets}${marks}</div></div>`;
+      <div class="te-tape-track">${bands}${peaks}${gapBand}${resets}${marks}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" tabindex="0" role="group" aria-label="${review("tapeLabel")}">

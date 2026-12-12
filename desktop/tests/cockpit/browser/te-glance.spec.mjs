@@ -99,7 +99,7 @@ for (const theme of ['day', 'night']) {
     await expect(available).toBeVisible();
     expect(await available.evaluate(node => node.scrollWidth <= node.clientWidth && node.getClientRects().length === 1 &&
       node.getBoundingClientRect().height < 24)).toBe(true);
-    expect(await available.innerText()).toMatch(/^Available: Codex, .+ \+\d$/);
+    expect(await available.innerText()).toMatch(/^Available: Codex \+\d, .+ \(PAYG\)$/);
     // Design review #1716 r3: a window at its limit that may run over (AUD-07) reads 0%, with "Overage · resets in 1h" below.
     await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('0%');
     await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('Overage · resets in 1h');
@@ -160,7 +160,7 @@ test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver an
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
     const line = page.getByRole('heading', { name: /^能用：/ });
     expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height < 24)).toBe(true);
-    expect(await line.innerText()).toMatch(/^能用：Codex、.+ 等 4 家$/);
+    expect(await line.innerText()).toMatch(/^能用：Codex 等 \d 家、.+（按量）$/);
     await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('超额按量 · 1时后恢复');
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
   }

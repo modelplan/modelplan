@@ -52,6 +52,7 @@ export interface TE {
   tapeTimer: Animation | undefined;
   tapeDrag: number | null;
   widgetTapeMinute: number | null;
+  gap: { row: string; window: string } | null;
   note: string;
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
@@ -87,7 +88,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     keyPress: new WeakMap(),
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], formMotion: undefined, screenMotion: undefined, screenPage: 0,
-    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0,
+    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
     tapeDrag: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
     rows: [], models: [],

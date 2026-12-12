@@ -259,6 +259,14 @@ public enum DockInstrumentProjection {
     public static func isAtOverageLimit(_ window: DockQuotaWindowInput, in input: DockInstrumentInput, now: Date) -> Bool {
         input.dataState == .fresh && input.fullWindowIDs.contains(window.id) && admittedRemaining(window, in: input, now: now) == 0
     }
+
+    /// An overage exception applies to its own window. Any exhausted plan-wide hard limit still blocks use.
+    public static func blockingGeneralWindows(in input: DockInstrumentInput, now: Date) -> [DockQuotaWindowInput] {
+        guard input.dataState == .fresh else { return [] }
+        return input.windows.filter { window in
+            window.isGeneral && !input.fullWindowIDs.contains(window.id) && admittedRemaining(window, in: input, now: now) == 0
+        }
+    }
     /// D544: the id of an API account's one balance ring (it has no quota window, reset or forecast).
     public static let apiBalanceWindowID = "balance"
     public static func evaluate(_ input: DockInstrumentInput, now: Date, redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow)) throws -> DockInstrumentReading {
@@ -324,6 +332,7 @@ public enum DockInstrumentProjection {
             guard let remaining, remaining > 0,
                   let candidate = candidates.first(where: { $0.id == window.id }),
                   candidate.runsOutBeforeReset(now: now),
+                  blockingGeneralWindows(in: input, now: now).isEmpty,
                   !general.contains(where: { isAtOverageLimit($0, in: input, now: now) }) else { return nil }
             return candidate.runOutAt
         }

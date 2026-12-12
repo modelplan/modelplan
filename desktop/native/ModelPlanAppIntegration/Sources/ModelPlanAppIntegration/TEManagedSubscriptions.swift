@@ -106,7 +106,7 @@ import ModelPlanWire
                     actions.append("key")
                 }
                 if controller.undecidedHistoryScope(forTool: tool.tool) != nil { actions.append("history") }
-                if reading && (tool.canRead || admitted.count == 1) { actions.append("revoke") }
+                if reading && !admitted.isEmpty { actions.append("revoke") }
                 if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
             }
             if status == "signed-out" {
@@ -176,14 +176,13 @@ import ModelPlanWire
             prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
             prompt.informativeText = row.location + "\n" + text("Quota windows, remaining amounts, and reset times stay on this Mac.",
                                                                "只在这台 Mac 上保留额度窗口、余量和重置时间")
-            prompt.addButton(withTitle: text("Allow and read", "同意并读取"))
-            prompt.addButton(withTitle: text("Cancel", "取消"))
+            prompt.addButton(withTitle: text("Allow and read", "同意并读取")).keyEquivalent = ""
+            prompt.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
+            prompt.window.defaultButtonCell = nil
             prompt.beginSheetModal(for: window) { [weak window] reply in
                 Task { @MainActor in
-                    guard reply == .alertFirstButtonReturn, window?.isVisible == true else {
-                        controller.cancelConfirmation(id: confirmation.id)
-                        return
-                    }
+                    defer { controller.cancelConfirmation(id: confirmation.id) }
+                    guard reply == .alertFirstButtonReturn, window?.isVisible == true else { return }
                     await controller.confirm(confirmation.id)
                 }
             }
@@ -193,8 +192,7 @@ import ModelPlanWire
             }
         case "revoke":
             let admitted = admittedScopes(tool)
-            let confirmation = controller.requestToolChoice(tool, on: false) ??
-                (admitted.count == 1 ? controller.requestRevoke(admitted[0].scope) : nil)
+            let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
             if let confirmation { pending = .init(tool: tool, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)
