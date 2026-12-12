@@ -363,6 +363,9 @@ actor WP15Engine: EngineClient {
             _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(member.ref, .fiveHour))
             let view = app.composition.dock.dockView
             let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
+            let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
+            let help = try XCTUnwrap(node.accessibilityHelp())
             let content = try card(app, member)
             let band = content.rows.first { $0.id == "te.availability" }?.availability
             if fixture.session == 0 {
@@ -371,16 +374,17 @@ actor WP15Engine: EngineClient {
                 XCTAssertEqual(band?.usableThrough, fixture.recoveryHours == nil ? nil : 0)
                 let basis = content.rows.first { $0.id == "te.basis" }?.value
                 if let hours = fixture.recoveryHours {
-                    XCTAssertEqual(basis, hours == 58 ? "in 2d 10h" : "in 2h")
+                    let recovery = hours == 58 ? "in 2d 10h" : "in 2h"
+                    XCTAssertEqual(basis, recovery)
+                    XCTAssertTrue(help.hasSuffix("0% · Used up · \(recovery)"))
                 } else {
                     XCTAssertNil(basis)
+                    XCTAssertTrue(help.hasSuffix("0% · Used up"))
                 }
             } else {
                 XCTAssertEqual(content.rows.first?.value, "Est. out in 40m")
                 XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
-                let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-                let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
-                XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("9% · Est. out in 40m"))
+                XCTAssertTrue(help.hasSuffix("9% · Est. out in 40m"))
                 XCTAssertEqual(try XCTUnwrap(band?.usableThrough), 40.0 / (7 * 24 * 60), accuracy: 0.0001)
             }
             if let hours = fixture.recoveryHours {

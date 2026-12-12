@@ -85,6 +85,13 @@ import AppKit
             if let estimate = TEWidgetTime.earlyRunOut(until: row.widgetRunOutAt, now: now, chinese: chinese) {
                 return estimate
             }
+            if let hardLimit = row.widgetHardLimit, hardLimit.isExhausted {
+                let usedUp = chinese ? "额度用完" : "Used up"
+                guard let recovery = TEWidgetTime.after(until: hardLimit.restoresAt, now: now, chinese: chinese) else {
+                    return usedUp
+                }
+                return "\(usedUp) · \(recovery)"
+            }
             return row.atOverageLimit ? TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) : nil
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
@@ -122,8 +129,10 @@ import AppKit
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
         let type: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
         let state = state(row)
-        let overage = state == .ready && row.atOverageLimit
-        let used = DockRestoreText.isUsedUp(row)
+        let blocked = state == .ready && row.widgetHardLimit?.isExhausted == true
+        let overage = state == .ready && row.atOverageLimit && !blocked && !runsOut
+        let used = blocked || DockRestoreText.isUsedUp(row)
+        let recoveryAt = blocked ? row.widgetHardLimit?.restoresAt : row.selectedResetAt
         let ink = runsOut ? plate : state == .ready ? light : muted
         let secondaryInk = runsOut ? plate.withAlphaComponent(0.72) : muted
         let markBox = CGRect(x: tile.minX + 4, y: tile.minY + 3, width: markSide, height: markSide)
@@ -155,9 +164,9 @@ import AppKit
         if !used {
             restore = nil
         } else if chinese {
-            restore = TEWidgetTime.after(until: row.selectedResetAt, now: now, chinese: true, compact: true)
+            restore = TEWidgetTime.after(until: recoveryAt, now: now, chinese: true, compact: true)
         } else {
-            restore = TEWidgetTime.duration(until: row.selectedResetAt, now: now, chinese: false, compact: true)
+            restore = TEWidgetTime.duration(until: recoveryAt, now: now, chinese: false, compact: true)
         }
         let value = row.readout == "--" ? "—" : accessibilityReadout(row)
         let readout = readoutRect(in: tile)
