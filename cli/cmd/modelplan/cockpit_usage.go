@@ -4,7 +4,6 @@ package main
 import (
 	"encoding/json"
 	"math"
-	"sort"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
@@ -63,17 +62,17 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 		u := view.UsageCappedWithProjectScopes(pricer, limit, verified)
 		out := &wire.CockpitUsage{Measure: u.Measure, Today: conv(u.Today), Recent7d: conv(u.Recent7d), Recent30d: conv(u.Recent30d)}
 		for scopedLimit := limit; ; scopedLimit /= 2 {
-			out.Today.SubscriptionProjects = cockpitProjectScopes(u.Today.ProjectScopes, labels, scopedLimit, models)
-			out.Recent7d.SubscriptionProjects = cockpitProjectScopes(u.Recent7d.ProjectScopes, labels, scopedLimit, models)
-			out.Recent30d.SubscriptionProjects = cockpitProjectScopes(u.Recent30d.ProjectScopes, labels, scopedLimit, models)
+			out.Today.SubscriptionProjects = cockpitProjectScopes(u.Today.ProjectScopes, labels, scopedLimit)
+			out.Recent7d.SubscriptionProjects = cockpitProjectScopes(u.Recent7d.ProjectScopes, labels, scopedLimit)
+			out.Recent30d.SubscriptionProjects = cockpitProjectScopes(u.Recent30d.ProjectScopes, labels, scopedLimit)
 			if b, err := json.Marshal(out); err == nil && len(b) <= cockpitUsageBudget {
 				return out
 			}
 			if limit > cockpitUsageMinRows {
 				break
 			}
-			// At the floor for the global lists, trim scoped projects and models. Each scope keeps
-			// its session count and omitted project count, plus its leading model when one is known.
+			// Keep the existing minimum for the global lists. At that floor, decrease only scoped project rows;
+			// the scope metadata is bounded and still reports the full session and omitted project counts.
 			if scopedLimit == 0 {
 				return out
 			}
@@ -81,7 +80,7 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 	}
 }
 
-func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit int, models []digest.Model) *[]wire.CockpitUsageProjectScope {
+func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit int) *[]wire.CockpitUsageProjectScope {
 	scopes = scopes[:min(len(scopes), 128)]
 	out := make([]wire.CockpitUsageProjectScope, 0, len(scopes))
 	for _, scope := range scopes {
@@ -92,50 +91,10 @@ func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit i
 			projects = append(projects, wire.CockpitUsageScopedProject{Kind: kind, Label: usageProjectLabel(row.Label, kind, labels),
 				Tokens: row.Tokens.Total, Sessions: row.Sessions})
 		}
-		entry := wire.CockpitUsageProjectScope{SubscriptionRef: scope.SubscriptionRef, SessionCount: scope.SessionCount,
-			Projects: projects, OtherProjects: len(scope.Projects) - count}
-		if uses := cockpitScopedModels(scope.SessionRows, models, min(max(1, limit), 128)); len(uses) != 0 {
-			entry.Models = &uses
-		}
-		out = append(out, entry)
+		out = append(out, wire.CockpitUsageProjectScope{SubscriptionRef: scope.SubscriptionRef, SessionCount: scope.SessionCount,
+			Projects: projects, OtherProjects: len(scope.Projects) - count})
 	}
 	return &out
-}
-
-func cockpitScopedModels(sessions []speed.UsageRow, models []digest.Model, limit int) []wire.CockpitUsageScopedModel {
-	byModel := map[string]wire.CockpitUsageScopedModel{}
-	latestRef := map[string]string{}
-	for _, session := range sessions {
-		if session.ModelApprox {
-			continue
-		}
-		id := usageModel(session.Model, session.Source, models)
-		if id == nil {
-			continue
-		}
-		entry := byModel[*id]
-		entry.Model = *id
-		entry.Tokens += min(session.Tokens.Total, math.MaxInt64-entry.Tokens)
-		// Pick the reported effort from the latest session, with a stable tie-break at minute precision.
-		if session.LastAt.After(entry.LastObservedAt) || (session.LastAt.Equal(entry.LastObservedAt) &&
-			(latestRef[*id] == "" || session.Ref < latestRef[*id])) {
-			entry.LastObservedAt = session.LastAt.UTC()
-			entry.Effort = usageEffort(session.Configs)
-			latestRef[*id] = session.Ref
-		}
-		byModel[*id] = entry
-	}
-	out := make([]wire.CockpitUsageScopedModel, 0, len(byModel))
-	for _, entry := range byModel {
-		out = append(out, entry)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Tokens != out[j].Tokens {
-			return out[i].Tokens > out[j].Tokens
-		}
-		return out[i].Model < out[j].Model
-	})
-	return out[:min(len(out), limit)]
 }
 
 // cockpitUsageBudget: the encoded size the usage ranking may take in a cockpit update (a quarter of the 1 MiB

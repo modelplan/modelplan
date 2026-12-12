@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 0418e874e0b597eac22d51c9cf4b56b0ad0426fe5e35b42122e5253c4f275f46
+// Schema SHA-256: 9394a5079d809837b053a4981251acf7e048e9d51666a9f18c4a89f9039fd604
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -425,18 +425,10 @@ export type WireCockpitUsageProject = {
 };
 
 export type WireCockpitUsageProjectScope = {
-  readonly "models"?: ReadonlyArray<WireCockpitUsageScopedModel>;
   readonly "otherProjects": number;
   readonly "projects": ReadonlyArray<WireCockpitUsageScopedProject>;
   readonly "sessionCount": number;
   readonly "subscriptionRef": string;
-};
-
-export type WireCockpitUsageScopedModel = {
-  readonly "effort": string | null;
-  readonly "lastObservedAt": string;
-  readonly "model": string;
-  readonly "tokens": number;
 };
 
 export type WireCockpitUsageScopedProject = {
@@ -2844,13 +2836,6 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitUsageProjectScope": {
     "additionalProperties": false,
     "properties": {
-      "models": {
-        "items": {
-          "$ref": "#/$defs/CockpitUsageScopedModel"
-        },
-        "maxItems": 128,
-        "type": "array"
-      },
       "otherProjects": {
         "minimum": 0,
         "type": "integer"
@@ -2877,41 +2862,6 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "sessionCount",
       "projects",
       "otherProjects"
-    ],
-    "type": "object"
-  },
-  "CockpitUsageScopedModel": {
-    "additionalProperties": false,
-    "properties": {
-      "effort": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "lastObservedAt": {
-        "format": "date-time",
-        "type": "string"
-      },
-      "model": {
-        "maxLength": 128,
-        "minLength": 1,
-        "type": "string"
-      },
-      "tokens": {
-        "minimum": 0,
-        "type": "integer"
-      }
-    },
-    "required": [
-      "model",
-      "tokens",
-      "effort",
-      "lastObservedAt"
     ],
     "type": "object"
   },

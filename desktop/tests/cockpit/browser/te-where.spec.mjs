@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { readFileSync } from 'node:fs';
-import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
@@ -233,7 +231,7 @@ async function openWhere(page, data, instant = now) {
   };
 }
 
-test('MP-07 and D698: capped subscriptions retain project totals, model order and observed effort', async ({ page }) => {
+test('MP-07 Where shows subscription project totals even when its sessions were all capped', async ({ page }) => {
   const data = usageData();
   const ref1 = data.subscriptions[0].subscriptionRef;
   const today = data.history.usage.today;
@@ -242,20 +240,12 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
   today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
   today.projects = [{ ...today.projects[0], tokens: tokens(21_000), sessions: 4 }];
   today.tokens = tokens(21_000);
-  const costFixture = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
-  const modelTokens = costFixture.requests.outputOnly.totalTokens;
   today.subscriptionProjects = [
     { subscriptionRef: ref1, sessionCount: 3, otherProjects: 0,
-      projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 12_000, sessions: 3 }],
-      models: [
-        { model: 'model-b', tokens: modelTokens, effort: 'high', lastObservedAt: last },
-        { model: 'model-a', tokens: 12_000 - modelTokens, effort: 'low', lastObservedAt: last },
-      ] },
+      projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 12_000, sessions: 3 }] },
     { subscriptionRef: ref2, sessionCount: 1, otherProjects: 0,
       projects: [{ kind: 'repo', label: 'Shared workshop', tokens: 9_000, sessions: 1 }] },
   ];
-  data.details.recentSessions = [];
-  data.details.sessions = [];
   const { receive, sessions, projects } = await openWhere(page, data);
   await expect(projects.locator('li strong')).toHaveText('21K');
   await page.getByRole('button', { name: '1 · Codex' }).click();
@@ -267,21 +257,6 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
   await expect(projects.locator('li small')).toHaveText('3 sessions');
   await expect(projects.locator('h2')).toContainText('Today · 3 sessions');
   await expect(projects.locator('h2')).not.toHaveAttribute('aria-description', 'From the listed sessions');
-  const keys = page.locator('[data-role=te-model-key]');
-  const dial = page.locator('[data-role=te-dial]');
-  for (const name of ['Usage', 'Where']) {
-    await page.getByRole('button', { name, exact: true }).click();
-    await expect(keys.first()).toHaveAttribute('title', 'Bravo');
-    await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
-    const plotted = await keys.evaluateAll(nodes => nodes.filter(node => !node.disabled)
-      .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
-    assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' capped subscription model keys');
-    await expect(dial).toBeEnabled();
-    await expect(page.locator('[data-role=te-detent].current')).toHaveText('H');
-    await keys.nth(1).click();
-    await expect(page.locator('[data-role=te-detent].current')).toHaveText('L');
-    await keys.first().click();
-  }
   expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
   await expect(projects.locator('li b')).toHaveText('Project name hidden');
   await expect(projects.locator('li strong')).toHaveText('12K');
@@ -290,52 +265,4 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
   expect(await receive('display', { data })).toBe(true);
   await expect(projects).toContainText('Project totals unavailable');
   await expect(projects.locator('li')).toHaveCount(0);
-});
-
-
-test('D698: the rich history-only fixture orders and enables scoped model keys on Usage and Where', async ({ page }) => {
-  const data = usageData();
-  const independent = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
-  const priced = independent.requests.outputOnly;
-  const [claude, codex] = data.history.usage.today.sessions;
-  claude.model = 'model-b';
-  claude.effort = 'high';
-  claude.tokens = { ...tokens(priced.totalTokens), input: priced.input, output: priced.output };
-  claude.costState = 'priced';
-  claude.costUsd = priced.expectedUsd;
-  data.details.recentSessions = [];
-  data.details.sessions = [];
-  await page.setViewportSize({ width: 580, height: 528 });
-  await page.clock.setFixedTime(now);
-  await page.goto('/?skin=te&pageId=' + pageId);
-  const send = commands();
-  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
-  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  expect(await receive('display', { data })).toBe(true);
-  const keys = page.locator('[data-role=te-model-key]');
-  const dial = page.locator('[data-role=te-dial]');
-  for (const name of ['Usage', 'Where']) {
-    await page.getByRole('button', { name, exact: true }).click();
-    await expect(keys.first()).toHaveAttribute('title', 'Bravo');
-    await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
-    const plotted = await keys.evaluateAll(nodes => nodes.filter(node => !node.disabled)
-      .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
-    assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' model keys');
-    await expect(dial).toBeEnabled();
-    await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
-  }
-  await expect(page.locator('[data-role=te-where-sessions] [data-reading]').first()).toHaveText('10K');
-  await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
-  await expect(keys.first()).toHaveAttribute('title', 'Alpha');
-  await expect(keys.nth(1)).toBeDisabled();
-  await expect(dial).toBeEnabled();
-
-  // One session arrives through both slices. Its lifetime count must not replace or add to the range count.
-  data.details.recentSessions = [{ source: codex.source, model: codex.model, effort: codex.effort,
-    totalTokens: 80_000, subscriptionRef: codex.subscriptionRef, sessionRef: codex.sessionRef, projectLabel: null,
-    lastObservedAt: codex.lastObservedAt }];
-  expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'All', exact: true }).click();
-  await expect(keys.first()).toHaveAttribute('title', 'Bravo');
 });

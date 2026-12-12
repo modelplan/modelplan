@@ -112,7 +112,7 @@ func TestCockpitUsageProjectFirstObservedAt(t *testing.T) {
 	}
 }
 
-func TestCockpitUsageMP07AndD698ScopeProjectsAndModelsBeforeCappingSessions(t *testing.T) {
+func TestCockpitUsageMP07ScopesProjectsBeforeCappingSessions(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	const codex, claude, unverified = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
 	v := usageFixture(now)
@@ -135,25 +135,9 @@ func TestCockpitUsageMP07AndD698ScopeProjectsAndModelsBeforeCappingSessions(t *t
 	add(codex, "codex", "small", "Capped session project", 250)
 	add(unverified, "codex", "unverified", "Unverified project", 100)
 	add(codex, "gemini", "shared", "Denied project", 100_000)
-	for i := range v.Ledger.Sessions {
-		s := &v.Ledger.Sessions[i]
-		if s.Source != "codex" {
-			s.Days[0].Model = "other-alias"
-			continue
-		}
-		s.Days[0].Model, s.Days[0].EffortStatus, s.Days[0].Effort = "alpha-alias", "reported", "high"
-		if s.ProjectRef == "small" {
-			s.Days[0].Model, s.Days[0].Effort = "beta-alias", "low"
-		}
-	}
-	models := []digest.Model{
-		{ID: "public-alpha", HarnessIDs: map[string][]string{"codex": {"alpha-alias"}}},
-		{ID: "public-beta", HarnessIDs: map[string][]string{"codex": {"beta-alias"}}},
-		{ID: "public-other", HarnessIDs: map[string][]string{"claude-code": {"other-alias"}, "gemini": {"other-alias"}}},
-	}
 	allowed := map[string]bool{"codex": true, "claude-code": true}
 	groups := map[string][]wire.CockpitAccount{codex: {}, claude: {}}
-	u := cockpitUsage(v, allowed, groups, true, models, nil)
+	u := cockpitUsage(v, allowed, groups, true, nil, nil)
 	for _, w := range []wire.CockpitUsageWindow{u.Today, u.Recent7d, u.Recent30d} {
 		if len(w.Sessions) >= w.SessionCount || len(w.Sessions) == 0 {
 			t.Fatal("expected a nonempty capped session ranking")
@@ -182,25 +166,6 @@ func TestCockpitUsageMP07AndD698ScopeProjectsAndModelsBeforeCappingSessions(t *t
 		if shared.Label == nil || *shared.Label != "Shared workshop" || shared.Tokens != 12_000 || shared.Sessions != 8 ||
 			small.Label == nil || *small.Label != "Capped session project" || small.Tokens != 250 || small.Sessions != 1 {
 			t.Fatalf("wrong project totals: %+v", scope.Projects)
-		}
-		var scopeJSON struct {
-			Models []struct {
-				Model  string
-				Tokens int64
-				Effort string
-			}
-		}
-		record, err := json.Marshal(scope)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(record, &scopeJSON); err != nil {
-			t.Fatal(err)
-		}
-		if got := scopeJSON.Models; len(got) != 2 ||
-			got[0].Model != "public-alpha" || got[0].Tokens != 12_000 || got[0].Effort != "high" ||
-			got[1].Model != "public-beta" || got[1].Tokens != 250 || got[1].Effort != "low" {
-			t.Fatalf("capped model scope lost or included another subscription's model: %+v", got)
 		}
 	}
 	off := cockpitUsage(v, allowed, groups, false, nil, nil)
@@ -287,10 +252,6 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 	for _, scope := range scopes {
 		if scope.SessionCount != len(scope.Projects)+scope.OtherProjects {
 			t.Fatalf("scoped project counts drifted under the wire budget: %+v", scope)
-		}
-		if scope.Models == nil || len(*scope.Models) != 1 || (*scope.Models)[0].Model != "public-model" ||
-			(*scope.Models)[0].Effort == nil || *(*scope.Models)[0].Effort != "high" {
-			t.Fatalf("the leading observed model was lost under the wire budget: %+v", scope.Models)
 		}
 	}
 }

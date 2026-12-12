@@ -1834,40 +1834,12 @@
     {
       "file": "WireCockpitUsageProjectScope.json",
       "type": "WireCockpitUsageProjectScope",
-      "optional": [
-        {
-          "field": "models",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        }
-      ],
+      "optional": [],
       "required": [
         "subscriptionRef",
         "sessionCount",
         "projects",
         "otherProjects"
-      ]
-    },
-    {
-      "file": "WireCockpitUsageScopedModel.json",
-      "type": "WireCockpitUsageScopedModel",
-      "optional": [
-        {
-          "field": "effort",
-          "omission": true,
-          "null": true,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "coalesced"
-        }
-      ],
-      "required": [
-        "model",
-        "tokens",
-        "lastObservedAt"
       ]
     },
     {
