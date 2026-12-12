@@ -694,6 +694,7 @@ public final class CockpitBridgeState {
     var extra: [String: Any] = ["tools": tools.map { tool in
       var item: [String: Any] = ["id": tool.id, "name": tool.name, "detected": tool.detected]
       if !tool.quotaSources.isEmpty { item["quotaSources"] = tool.quotaSources }
+      if !tool.quotaLocations.isEmpty { item["quotaLocations"] = tool.quotaLocations }
       return item
     }]
     // macrevb-1463-1: no reading path is allowed, so the engine will not answer; the page shows the guide, not "Reading".
@@ -1001,8 +1002,11 @@ public struct CockpitDetectedTool: Equatable, Sendable {
   public let name: String
   public let detected: Bool
   public let quotaSources: [String]
-  public init(id: String, name: String, detected: Bool, quotaSources: [String] = []) {
+  /// Display-only route codes for the native Settings handoff.
+  public let quotaLocations: [String]
+  public init(id: String, name: String, detected: Bool, quotaSources: [String] = [], quotaLocations: [String] = []) {
     self.id = id; self.name = name; self.detected = detected; self.quotaSources = quotaSources
+    self.quotaLocations = quotaLocations
   }
   /// The page's own check (src/first-run-detection.ts); the host drops a tool that would fail it.
   public var isValidForPage: Bool { isValid }
@@ -1012,7 +1016,9 @@ public struct CockpitDetectedTool: Equatable, Sendable {
       (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || (index > 0 && (c == "_" || c == "-"))
     }
     let trimmed = name.trimmingCharacters(in: .whitespaces)
-    return quotaSources.count <= 2 && Set(quotaSources).count == quotaSources.count &&
+    let locationsOK = quotaLocations.isEmpty || (detected && quotaLocations.count <= 3 &&
+      Set(quotaLocations).count == quotaLocations.count && quotaLocations.allSatisfy { ["runtime", "status", "saved-login"].contains($0) })
+    return locationsOK && quotaSources.count <= 2 && Set(quotaSources).count == quotaSources.count &&
       quotaSources.allSatisfy { $0 == "runtime" || $0 == "status" } && idOK && !trimmed.isEmpty && name.count <= 48 && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
   }
 }

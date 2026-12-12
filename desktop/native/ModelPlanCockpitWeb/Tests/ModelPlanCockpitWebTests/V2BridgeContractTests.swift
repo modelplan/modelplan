@@ -174,6 +174,21 @@ final class V2BridgeContractTests: XCTestCase {
             XCTAssertThrowsError(try value.accept(encode(object), source: source))
         }
     }
+    func testManagedQuotaLocationsAreDisclosedWithoutAdmittingADeckGrant() throws {
+        let value = try state()
+        let load = try value.load(.init(theme: .night, locale: .en, profile: .full),
+                                  shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+        _ = try value.accept(encode(receipt(load)), source: source)
+        let raw = try value.detected([.init(id: "codex", name: "Codex", detected: true, quotaLocations: ["saved-login", "runtime"])])
+        let message = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        let tool = try XCTUnwrap((message["tools"] as? [[String: Any]])?.first)
+        XCTAssertEqual(tool["quotaLocations"] as? [String], ["saved-login", "runtime"])
+        XCTAssertNil(tool["quotaSources"])
+        XCTAssertFalse(value.stillDisclosesDeckQuota(forTool: "codex", sources: ["runtime"]))
+        XCTAssertThrowsError(try value.detected([.init(id: "codex", name: "Codex", detected: true,
+                                                        quotaLocations: ["/Users/synthetic/private.json"])]))
+    }
+
     func testDeckConsentRejectsBulkAndRequiresExactlyTheDisclosedSources() throws {
         let value = try state()
         let load = try value.load(.init(theme: .night, locale: .en, profile: .full),
