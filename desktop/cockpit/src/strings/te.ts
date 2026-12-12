@@ -324,14 +324,20 @@ export const teWhereWords = {
 
 export const teModelWords = {
   en: {
-    ladder: "Effort ladder", wireframe: "3D effort ladder", relativeCost: "Relative cost →", ability: "Ability ↑",
-    speed: "Speed ↗", noSpeed: "No published speeds for these tiers", empty: "No published tiers for models used in this range",
-    current: "Current ", switchView: "Press Models again to switch view",
+    ladder: "Effort ladder", wireframe: "3D effort ladder", costAxis: "Cost →", ability: "Ability ↑",
+    speed: "Speed ↗", noSpeed: "No published speed · showing flat view",
+    partialSpeed: "Some tiers lack published speed · showing flat view", empty: "No published tiers for models used in this range",
+    current: "Current ", view3D: "3D", ladderLegend: "Ability × relative cost",
+    wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best-value frontier",
+    compareHint: "Turn to compare", see3D: "Turn to compare · Models → 3D", seeFlat: "Turn to compare · Models → Flat",
   },
   "zh-CN": {
-    ladder: "档位梯子图", wireframe: "立体档位梯子图", relativeCost: "相对成本 →", ability: "能力 ↑",
-    speed: "速度 ↗", noSpeed: "这些档位没有已发布的速度", empty: "这个范围内用过的型号没有已发布的档位",
-    current: "当前 ", switchView: "再按「模型」切换视图",
+    ladder: "档位梯子图", wireframe: "立体档位梯子图", costAxis: "成本 →", ability: "能力 ↑",
+    speed: "速度 ↗", noSpeed: "没有已发布的速度，先看平面",
+    partialSpeed: "部分档位没有已发布的速度，先看平面", empty: "这个范围内用过的型号没有已发布的档位",
+    current: "当前 ", view3D: "立体", ladderLegend: "能力 × 成本（相对）",
+    wireframeLegend: "成本 × 速度 = 地板 · 能力 = 高度", frontier: "最划算的边界",
+    compareHint: "转旋钮比较", see3D: "转旋钮比较 · 再按「模型」看立体", seeFlat: "转旋钮比较 · 再按「模型」看平面",
   },
 } as const;
 

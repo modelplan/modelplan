@@ -176,13 +176,14 @@ import ModelPlanWire
             prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
             prompt.informativeText = row.location + "\n" + text("Quota windows, remaining amounts, and reset times stay on this Mac.",
                                                                "只在这台 Mac 上保留额度窗口、余量和重置时间")
-            prompt.addButton(withTitle: text("Allow and read", "同意并读取")).keyEquivalent = ""
-            prompt.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
-            prompt.window.defaultButtonCell = nil
+            prompt.addButton(withTitle: text("Allow and read", "同意并读取"))
+            prompt.addButton(withTitle: text("Cancel", "取消"))
             prompt.beginSheetModal(for: window) { [weak window] reply in
                 Task { @MainActor in
-                    defer { controller.cancelConfirmation(id: confirmation.id) }
-                    guard reply == .alertFirstButtonReturn, window?.isVisible == true else { return }
+                    guard reply == .alertFirstButtonReturn, window?.isVisible == true else {
+                        controller.cancelConfirmation(id: confirmation.id)
+                        return
+                    }
                     await controller.confirm(confirmation.id)
                 }
             }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 func TestCopilotAdmissionBeforeIO(t *testing.T) {
@@ -154,12 +156,20 @@ func copilotNativeStatus(t *testing.T, p Paths, at time.Time) SourceStatus {
 	t.Fatal("native Copilot source missing")
 	return SourceStatus{}
 }
-func TestCopilotNativeDispatchPublishesFailureAndPreservesHistory(t *testing.T) {
-	for _, tc := range []struct{ state, auth string }{
-		{"expired_login", `{"isAuthenticated":false}`},
-		{"not_supported_yet", `{"isAuthenticated":true,"authType":"api-key"}`},
+func TestD726_D721_CopilotNativeFailureReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, code, auth, rpcCode string
+		keepOnCard                       bool
+	}{
+		{"ordinary quota RPC", "rpc_error", "rpc_error", "", "-32000", true},
+		{"missing method", "method_missing", "schema_changed", "", "-32601", false},
+		{"login expired", "expired_login", "login_expired", "", "401", true},
+		{"logged out", "not_signed_in", "not_signed_in", `{"isAuthenticated":false}`, "", false},
+		{"unsupported login", "unsupported_login", "unsupported_login", `{"isAuthenticated":true,"authType":"api-key"}`, "", false},
+		{"bad fields", "malformed_reply", "parse_error", `{"authType":"user"}`, "", true},
+		{"unknown auth type", "malformed_reply", "parse_error", `{"isAuthenticated":true,"authType":"future-type"}`, "", true},
 	} {
-		t.Run(tc.state, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			isolateHome(t)
 			bin, log := fakeCopilot(t)
 			t.Setenv("MODELPLAN_COPILOT", bin)
@@ -175,16 +185,29 @@ func TestCopilotNativeDispatchPublishesFailureAndPreservesHistory(t *testing.T) 
 				t.Fatal(st)
 			}
 			t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", tc.auth)
-			if err := RefreshNative(ctx, p, now.Add(10*time.Minute)); err != nil {
+			if tc.rpcCode != "" {
+				t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_CODE", tc.rpcCode)
+				t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
+			}
+			at := now.Add(10 * time.Minute)
+			if err := RefreshNative(ctx, p, at); err != nil {
 				t.Fatal(err)
 			}
-			st := copilotNativeStatus(t, p, now.Add(10*time.Minute))
-			if st.Status != "unavailable" || st.Reason != statusErrorCode(tc.state) {
+			st := copilotNativeStatus(t, p, at)
+			if st.Status != "unavailable" || st.Reason != tc.code {
 				t.Fatal(st)
 			}
-			for _, account := range Read(p, now.Add(10*time.Minute)).Accounts {
-				if account.Source == "native:copilot" {
-					t.Fatal("failed native source presented as a current account", account)
+			card := lcObserveAt(p, "copilot", "native:copilot", at)
+			if (card.account != nil) != tc.keepOnCard {
+				t.Fatalf("display reading = %+v, want retained = %t", card.account, tc.keepOnCard)
+			}
+			if card.account != nil && (!card.account.Stale || !card.account.ObservedAt.Equal(now)) {
+				t.Fatalf("failure refreshed the last good observation: %+v", card.account)
+			}
+			if tc.code == "rpc_error" {
+				if card.row == nil || len(card.row.Accounts) != 1 || card.row.Accounts[0].LastFailure == nil ||
+					card.row.Accounts[0].LastFailure.Code != rows.CodeRPCError || card.row.NextStep == nil || card.row.NextStep.Action != rows.ActionRefresh {
+					t.Fatalf("transient quota failure should offer retry with the old reading: %+v", card.row)
 				}
 			}
 			// Both caches retain original-age historical numbers, while the dispatched
@@ -194,7 +217,7 @@ func TestCopilotNativeDispatchPublishesFailureAndPreservesHistory(t *testing.T) 
 			if len(snap.Providers) != 1 || snap.Providers[0].Status != "error" || !snap.Providers[0].ObservedAt.Equal(now) || len(snap.Providers[0].Windows) != 2 {
 				t.Fatal(snap)
 			}
-			result := ReadCopilotCache(ctx, p.Cache, now.Add(10*time.Minute))
+			result := ReadCopilotCache(ctx, p.Cache, at)
 			if result.Availability != tc.state || result.Freshness != "stale" || result.Reading == nil || !result.ObservedAt.Equal(now) || len(result.Reading.Windows) != 2 {
 				t.Fatal(result)
 			}
@@ -202,8 +225,12 @@ func TestCopilotNativeDispatchPublishesFailureAndPreservesHistory(t *testing.T) 
 				t.Fatal(good)
 			}
 			calls, _ := os.ReadFile(log)
-			if bytes.Count(calls, []byte(`"method":"account.getQuota"`)) != 1 {
-				t.Fatal("quota called for unsupported/expired auth")
+			wantCalls := 1
+			if tc.rpcCode != "" {
+				wantCalls++
+			}
+			if bytes.Count(calls, []byte(`"method":"account.getQuota"`)) != wantCalls || bytes.Count(calls, []byte(`"method":"models.list"`)) != 1 {
+				t.Fatalf("unexpected SDK calls: %s", calls)
 			}
 		})
 	}
@@ -253,10 +280,10 @@ func TestCopilotCaptureGenerationIsNotAttemptGeneration(t *testing.T) {
 		t.Fatal(current)
 	}
 	result = ReadCopilotCache(ctxB, p.Cache, now.Add(10*time.Minute))
-	if result.Reading != nil || !result.ObservedAt.IsZero() || result.Availability != "expired_login" {
+	if result.Reading != nil || !result.ObservedAt.IsZero() || result.Availability != "not_signed_in" {
 		t.Fatal("attempt generation rebound A quota to B or lost B's failure", result)
 	}
-	if st := copilotNativeStatus(t, p, now.Add(10*time.Minute)); st.Reason != "unsupported_login" {
+	if st := copilotNativeStatus(t, p, now.Add(10*time.Minute)); st.Reason != "not_signed_in" {
 		t.Fatal(st)
 	}
 	snap := loadNative(p.Cache)
