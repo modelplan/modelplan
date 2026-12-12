@@ -85,7 +85,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.scope = 'consent:' + id;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
-  else if (action === 'consent') {
+  else if (action === 'consent' && !c.glance) {
     const tool = consentTool(c);
     const sources = button?.dataset.sources;
     if (tool && tool.id === button?.dataset.tool && sources && sources === consentSources(c, tool.id).join(',')) {

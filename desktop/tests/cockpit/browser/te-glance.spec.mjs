@@ -285,3 +285,23 @@ for (const theme of ['day', 'night']) {
     await expect(rows).toHaveText(first);
   });
 }
+
+test('#1756: Glance hands the consent disclosure to the Deck and never grants by itself', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  for (const row of data.projection.rows) { row.consent = 'unset'; row.accounts = []; }
+  data.subscriptions = [];
+  data.details.recentSessions = [];
+  expect(await receive('detected', { tools: data.projection.rows.map(row => ({ id: row.id, name: row.name.en, detected: true, quotaSources: ['runtime'] })) })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  const first = data.projection.rows[0];
+  await page.getByRole('row').filter({ hasText: first.name.en }).getByRole('button', { name: first.name.en, exact: true }).click();
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
+  const handoff = page.getByRole('button', { name: /Allow in the Deck/ });
+  await expect(handoff).toBeVisible();
+  await page.keyboard.press('Enter');
+  await handoff.click();
+  const sent = await actions(page);
+  expect(sent.filter(action => action === 'glanceToDeck').length).toBeGreaterThanOrEqual(1);
+  expect(sent).not.toContain('deckConsent');
+});

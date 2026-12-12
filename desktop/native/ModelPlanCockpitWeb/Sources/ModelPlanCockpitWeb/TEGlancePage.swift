@@ -32,6 +32,40 @@ import ModelPlanWire
   func discard()
 }
 
+/// #1756: the page's freshness clock while Glance stays open. The TE renderer ages its readings only on a host `tick`,
+/// so each deadline the page reports (after a display, a tick, an appearance or a news/seen answer) is armed here and
+/// answered with a tick at that time; a hidden Glance arms nothing.
+@MainActor final class TEGlanceFreshness {
+  typealias Arm = (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void
+  var now: () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+  var arm: Arm = { delay, fire in
+    let timer = Timer(timeInterval: delay, repeats: false) { _ in MainActor.assumeIsolated { fire() } }
+    RunLoop.main.add(timer, forMode: .common)
+    return { timer.invalidate() }
+  }
+  /// Sends one `tick` to the page.
+  var tick: () -> Void = {}
+  /// True while Glance shows the page; false cancels the armed deadline.
+  var active = false { didSet { if !active { stop() } } }
+  private var cancel: (() -> Void)?
+  private(set) var armedFor: UInt64?
+  /// The page's next deadline (Unix ms; nil: nothing changes on its own).
+  func accept(_ deadline: UInt64?) {
+    stop()
+    guard active, let deadline else { return }
+    armedFor = deadline
+    let current = now()
+    let delay = deadline > current ? Double(deadline - current) / 1000 : 0
+    // A deadline already past is answered after a short pause, so a page reporting it again never spins.
+    cancel = arm(max(delay, 0.25)) { [weak self] in
+      guard let self, self.active, self.armedFor == deadline else { return }
+      self.cancel = nil; self.armedFor = nil
+      self.tick()
+    }
+  }
+  func stop() { cancel?(); cancel = nil; armedFor = nil }
+}
+
 @MainActor private final class TEGlanceMessageProxy: NSObject, WKScriptMessageHandler {
   weak var owner: TEGlancePage?
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -60,6 +94,7 @@ import ModelPlanWire
   private var sending = false
   private var clearWaiters: [CheckedContinuation<Void, Never>] = []
   private var clearDeadline: Task<Void, Never>?
+  let freshness: TEGlanceFreshness
   public var onReady: (() -> Void)?
   public var onRendered: (() -> Void)?
   public var onIntent: ((CockpitIntent) -> Void)?
@@ -83,6 +118,7 @@ import ModelPlanWire
     bridge = state
     let messages = TEGlanceMessageProxy()
     proxy = messages
+    freshness = TEGlanceFreshness()
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(BundleScheme(bundle), forURLScheme: "modelplan-cockpit")
@@ -98,6 +134,11 @@ import ModelPlanWire
     web.navigationDelegate = self
     web.uiDelegate = self
     web.setAccessibilityIdentifier("te.glance.page")
+    freshness.tick = { [weak self] in self?.sendTick() }
+  }
+  private func sendTick() {
+    guard shown, !ending, let raw = try? bridge.tick(nowUnixMs: freshness.now(), reason: .deadline) else { return }
+    send(raw)
   }
 
   private var shell: CockpitShellState {
@@ -114,6 +155,7 @@ import ModelPlanWire
     guard !ending else { return }
     let wasShown = self.shown
     self.shown = shown
+    freshness.active = shown
     if shown { self.offersDeck = offersDeck; load() }
     guard bridge.ready, !bridge.blocked else { return }
     if shown {
@@ -185,6 +227,7 @@ import ModelPlanWire
     guard !ending else { return }
     ending = true
     shown = false
+    freshness.active = false
     clearDeadline?.cancel(); clearDeadline = nil
     outbox.removeAll()
     if let raw = bridge.unload() {
@@ -254,11 +297,15 @@ import ModelPlanWire
         onReady?()
       }
     case .rendered:
+      if let buffered = bridge.takeBufferedDeadline() { freshness.accept(buffered.value) }
       onRendered?()
     case .action(let intent):
       onIntent?(intent)
-    case .deadlinePending, .nextDeadline, .answerDeadline, .unsolicitedDeadline:
-      // Glance keeps no refresh clock of its own: it is fed at every open and by the Deck's replies.
+    case .nextDeadline(let value), .answerDeadline(let value), .unsolicitedDeadline(let value):
+      // #1756: readings age on their own deadlines while Glance stays open (the renderer moves only on a tick).
+      freshness.accept(value)
+    case .deadlinePending:
+      // An early report for a display not yet rendered; the bridge hands it over with the rendered receipt.
       break
     }
   }

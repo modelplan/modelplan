@@ -2,6 +2,7 @@
 export const teConsentWords = {
   en: {
     allowRead: 'Allow and read ⏎',
+    allowInDeck: 'Allow in the Deck ⏎',
     chooseOne: 'Choose a tool to review what ModelPlan reads and where it reads from.',
     reads: 'Reads',
     quotaWindows: 'Quota windows',
@@ -20,6 +21,7 @@ export const teConsentWords = {
   },
   'zh-CN': {
     allowRead: '同意并读取 ⏎',
+    allowInDeck: '到操控台同意 ⏎',
     chooseOne: '选择一个工具，查看 ModelPlan 读取什么、从哪里读取',
     reads: '要读',
     quotaWindows: '额度窗口',
