@@ -953,6 +953,18 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 		w.consentWatched = false
 	}
 	current := watchedStamps(paths, w.codexStamps, admission)
+	fence := admission.Fence()
+	changed := w.fence != fence || !reflect.DeepEqual(w.last, current)
+	if changed {
+		// An atomic consent replacement can land between capture and the
+		// stamp scan. Retry before signalling or recording a mixed sample.
+		live, _ := consent.Current()
+		if live.Fence() != fence {
+			w.nextCodexCheck = time.Time{}
+			signalWatch(b.watchWake)
+			return
+		}
+	}
 	deadline := b.todayDeadline.Load()
 	due := deadline != nil && !now.Before(*deadline) &&
 		b.todayDeadline.CompareAndSwap(deadline, nil)
@@ -974,9 +986,9 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 			(*fn)()
 		}
 	}
-	if due || w.fence != admission.Fence() || !reflect.DeepEqual(w.last, current) {
+	if due || changed {
 		w.last = current
-		w.fence = admission.Fence()
+		w.fence = fence
 		b.notify()
 	}
 }
