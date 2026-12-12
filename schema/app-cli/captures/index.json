@@ -755,6 +755,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "publicationStale",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1115,6 +1123,14 @@
       "file": "WireCockpitModelCost.json",
       "type": "WireCockpitModelCost",
       "optional": [
+        {
+          "field": "trend",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "estimatedUsd",
           "omission": true,
@@ -1816,6 +1832,36 @@
       ]
     },
     {
+      "file": "WireCockpitUsageProjectScope.json",
+      "type": "WireCockpitUsageProjectScope",
+      "optional": [],
+      "required": [
+        "subscriptionRef",
+        "sessionCount",
+        "projects",
+        "otherProjects"
+      ]
+    },
+    {
+      "file": "WireCockpitUsageScopedProject.json",
+      "type": "WireCockpitUsageScopedProject",
+      "optional": [
+        {
+          "field": "label",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "kind",
+        "tokens",
+        "sessions"
+      ]
+    },
+    {
       "file": "WireCockpitUsageSession.json",
       "type": "WireCockpitUsageSession",
       "optional": [
@@ -1922,6 +1968,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "subscriptionProjects",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [

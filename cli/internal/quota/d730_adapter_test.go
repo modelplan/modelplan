@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+)
+
+func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
+	body, err := os.ReadFile("routes.registry.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry struct {
+		Routes []struct {
+			ID, Reader, Scope, Adapter string
+		}
+	}
+	if err := json.Unmarshal(body, &registry); err != nil {
+		t.Fatal(err)
+	}
+	if len(readerAdapters) != 2 || readerAdapters["claude"] == nil || readerAdapters["copilot"] == nil {
+		t.Errorf("D726 step 2 must register Claude and Copilot, got %d adapters", len(readerAdapters))
+	}
+	want := map[string]string{
+		"claude.saved_login": consent.ScopeClaudeAccountUsageSavedLogin,
+		"copilot.runtime":    consent.ScopeCopilotRuntimeUsage,
+	}
+	for _, route := range registry.Routes {
+		scope, migrated := want[route.ID]
+		if !migrated {
+			if route.Adapter != "" {
+				t.Errorf("%s declares adapter %q before its D726 stage", route.ID, route.Adapter)
+			}
+			continue
+		}
+		if route.Adapter != route.Reader || route.Scope != scope {
+			t.Errorf("%s: got adapter %q and scope %q, want %q and %q", route.ID, route.Adapter, route.Scope, route.Reader, scope)
+		}
+		if adapter := readerAdapters[route.Reader]; adapter == nil || adapter.ConsentScope() != route.Scope || nativeReaders[route.Reader] == nil {
+			t.Errorf("%s: compiled adapter and consent scope differ from registry", route.ID)
+		}
+		delete(want, route.ID)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing adapter routes: %v", want)
+	}
+}
+
+func TestD730_AdapterBlackboxRecordsThePublishedCard(t *testing.T) {
+	const tool = "claude"
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	d := lcManaged(tool)(t)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(at time.Time, state, decision, code string) blackbox.Record {
+		t.Helper()
+		if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), scope, at); err != nil {
+			t.Fatal(err)
+		}
+		record := lastRecord(t, cache)
+		card := lcObserveAt(lcPaths(cache), tool, d.source, at)
+		if card.account == nil || record.Route != "saved-login" || record.Card != state || record.CardWindows != len(card.account.Windows) ||
+			record.Cache != decision || record.Code != code {
+			t.Fatalf("round does not describe the card: %+v", record)
+		}
+		return record
+	}
+	record := verify(d.at, "fresh", "replaced", "")
+	if len(record.Responses) == 0 || record.Responses[len(record.Responses)-1].Shape == nil {
+		t.Fatalf("round has no scrubbed response shape: %+v", record)
+	}
+	d.fault(lcHTTP401)
+	verify(d.at.Add(5*time.Minute), "stale", "kept_last_good", "http_401")
+	productionConsent(t, tool, false)
+	if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), scope, d.at.Add(time.Hour)); err == nil {
+		t.Fatal("revoked route admitted a read")
+	}
+	if got := lcObserveAt(lcPaths(cache), tool, d.source, d.at.Add(time.Hour)); got.account != nil {
+		t.Fatalf("the revoked account is still displayed: %+v", got.account)
+	}
+	assertRingClean(t, cache, "synthetic-access-token")
+}
+
+func TestD730_CopilotRecordsRetainedCardAfterRPCFailure(t *testing.T) {
+	d := lcCopilot(t)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(at time.Time, state, code string) blackbox.Record {
+		t.Helper()
+		if err := ExecuteScopeRefresh(context.Background(), lcPaths(cache), consent.ScopeCopilotRuntimeUsage, at); err != nil {
+			t.Fatal(err)
+		}
+		record := lastRecord(t, cache)
+		card := lcObserveAt(lcPaths(cache), "copilot", d.source, at)
+		if card.account == nil || record.Provider != "copilot" || record.Route != "stdio" || record.Card != state ||
+			record.CardWindows != len(card.account.Windows) || record.Code != code || record.Skip != "" {
+			t.Fatalf("runtime round does not describe the card: %+v", record)
+		}
+		return record
+	}
+	fresh := verify(d.at, "fresh", "")
+	if len(fresh.Responses) != 1 || fresh.Responses[0].Shape == nil {
+		t.Fatalf("Copilot quota shape missing: %+v", fresh)
+	}
+	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
+	failed := verify(d.at.Add(10*time.Minute), "stale", "rpc_error")
+	if failed.Cache != "kept_last_good" || failed.Windows == nil || *failed.Windows != 0 {
+		t.Fatalf("failed attempt confused with retained quota: %+v", failed)
+	}
+	assertRingClean(t, cache, "synthetic private RPC message")
+}

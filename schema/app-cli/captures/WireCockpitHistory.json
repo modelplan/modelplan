@@ -162,6 +162,7 @@
     "basis": "synthetic",
     "currency": "USD",
     "pricesAsOf": "synthetic",
+    "publicationStale": false,
     "daily": [
       {
         "at": "synthetic",
@@ -183,6 +184,9 @@
     "models": {
       "today": [
         {
+          "trend": [
+            1
+          ],
           "model": "synthetic",
           "source": "synthetic",
           "estimatedUsd": 42.5,
@@ -192,6 +196,9 @@
       ],
       "recent7d": [
         {
+          "trend": [
+            1
+          ],
           "model": "synthetic",
           "source": "synthetic",
           "estimatedUsd": 42.5,
@@ -201,6 +208,9 @@
       ],
       "recent30d": [
         {
+          "trend": [
+            1
+          ],
           "model": "synthetic",
           "source": "synthetic",
           "estimatedUsd": 42.5,
@@ -329,7 +339,22 @@
         "model": "synthetic",
         "modelApprox": false,
         "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-      }
+      },
+      "subscriptionProjects": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "sessionCount": 1,
+          "projects": [
+            {
+              "kind": "repo",
+              "label": "synthetic",
+              "tokens": 1,
+              "sessions": 1
+            }
+          ],
+          "otherProjects": 1
+        }
+      ]
     },
     "recent7d": {
       "tokens": {
@@ -448,7 +473,22 @@
         "model": "synthetic",
         "modelApprox": false,
         "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-      }
+      },
+      "subscriptionProjects": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "sessionCount": 1,
+          "projects": [
+            {
+              "kind": "repo",
+              "label": "synthetic",
+              "tokens": 1,
+              "sessions": 1
+            }
+          ],
+          "otherProjects": 1
+        }
+      ]
     },
     "recent30d": {
       "tokens": {
@@ -567,7 +607,22 @@
         "model": "synthetic",
         "modelApprox": false,
         "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-      }
+      },
+      "subscriptionProjects": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "sessionCount": 1,
+          "projects": [
+            {
+              "kind": "repo",
+              "label": "synthetic",
+              "tokens": 1,
+              "sessions": 1
+            }
+          ],
+          "otherProjects": 1
+        }
+      ]
     }
   }
 }

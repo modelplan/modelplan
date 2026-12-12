@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+
+// Spec 1.3 (速览 352 × 396) and D695: the Glance form of the TE page (form=glance), drawn by the same renderer as the Deck.
+const now = new Date('2026-11-04T12:00:00Z');
+
+function readings() {
+  const data = sampleWithDetails();
+  const ref = data.subscriptions[0].subscriptionRef;
+  data.details.recentSessions = [{ sessionRef: '00000000000000a1', subscriptionRef: ref, source: 'codex', model: 'model-a',
+    effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T11:59:00Z', totalTokens: 1000 }];
+  for (const [index, row] of data.projection.rows.entries()) {
+    const stamp = '2026-11-04T11:55:00Z';
+    row.expiresAt = null;
+    row.state = 'fresh';
+    for (const account of row.accounts) {
+      account.observedAt = stamp;
+      account.freshUntil = '2026-11-04T13:00:00Z';
+      account.valueState = 'current';
+      const seed = account.windows[0];
+      account.windows = [
+        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5时' } },
+        { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' } },
+      ];
+      for (const window of account.windows) {
+        window.current = true;
+        window.validUntil = account.freshUntil;
+        window.resetsAt = account.freshUntil;
+        window.remainingPercent = 79 - index * 19;
+      }
+    }
+  }
+  const codex = data.projection.rows[0].accounts[0];
+  codex.windows.push({ ...codex.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 0,
+    label: { en: 'Extra model', zh: '专项型号' } });
+  const gemini = data.projection.rows[3].accounts[0];
+  gemini.windows = [{ ...gemini.windows[0], full: true, remainingPercent: 0 }];
+  return data;
+}
+
+
+async function open(page, theme = 'day', locale = 'en') {
+  await page.setViewportSize({ width: 352, height: 396 });
+  await page.clock.setFixedTime(now);
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, theme, locale }, shell })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  return { receive, send };
+}
+const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(message => message.action));
+
+for (const theme of ['day', 'night']) {
+  test(`D695 spec 1.3: the Glance form sits on the 4 pt grid at 352 × 396 (${theme})`, async ({ page }, testInfo) => {
+    await open(page, theme);
+    const glance = page.locator('[data-role=te-deck]');
+    await expect(glance).toHaveAttribute('data-form', 'glance');
+    await expect(glance).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+    const layout = await glance.evaluate(root => {
+      const origin = root.getBoundingClientRect();
+      const box = node => { const r = node.getBoundingClientRect(); return [r.left - origin.left, r.top - origin.top, r.right - origin.left, r.bottom - origin.top]; };
+      const shown = [...root.querySelectorAll('[data-grid]')].filter(node => node.getClientRects().length);
+      const mark = root.querySelector('[data-role=wordmark]');
+      return {
+        size: [origin.width, origin.height], grid: shown.map(box),
+        roles: Object.fromEntries(['te-alert', 'te-expand', 'te-screen'].map(role => [role, box(root.querySelector(`[data-role=${role}]`))])),
+        brand: box(root.querySelector('.te-brand')),
+        keys: [...root.querySelectorAll('[data-role=te-subscription]')].map(box),
+        baseline: mark.ownerSVGElement.getBoundingClientRect().top + Number(mark.getAttribute('y')) - origin.top,
+        hidden: ['te-close', 'te-all', 'te-next', 'te-dial', 'te-dot', 'te-range-key', 'te-page-key', 'te-model-key']
+          .filter(role => [...root.querySelectorAll(`[data-role=${role}]`)].some(node => node.getClientRects().length)),
+      };
+    });
+    expect(layout.size).toEqual([352, 396]);
+    for (const edges of layout.grid) for (const edge of edges) expect(edge % 4).toBe(0);
+    expect(layout.brand).toEqual([12, 12, 36, 36]);
+    expect(layout.baseline).toBe(32);
+    expect(layout.roles['te-alert']).toEqual([180, 12, 256, 36]);
+    expect(layout.roles['te-expand']).toEqual([264, 12, 340, 36]);
+    expect(layout.roles['te-screen']).toEqual([12, 44, 340, 340]);
+    expect(layout.keys).toEqual([[12, 348, 88, 384], [96, 348, 172, 384], [180, 348, 256, 384], [264, 348, 340, 384]]);
+    expect(layout.hidden).toEqual([]);
+    // One line per subscription, its tightest window only (prototype compactSVG).
+    const rows = page.locator('.te-glance-row');
+    await expect(rows).toHaveCount(4);
+    for (const row of await rows.all()) await expect(row.locator('[data-role=quota-value]')).toHaveCount(1);
+    // Must-check §2: nothing is cut off. The window column reads 5h, never "5 ho…".
+    expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5h', '5h', '5h', '5h']);
+    expect(await page.locator('.te-glance-row .te-window-name').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
+    // Design review #1716 (1): the availability line is one line; names that do not fit are counted ("+N").
+    const available = page.getByRole('heading', { name: /^Available:/ });
+    await expect(available).toBeVisible();
+    expect(await available.evaluate(node => node.scrollWidth <= node.clientWidth && node.getClientRects().length === 1 &&
+      node.getBoundingClientRect().height < 24)).toBe(true);
+    expect(await available.innerText()).toMatch(/^Available: Codex \+\d, .+ \(PAYG\)$/);
+    // Design review #1716 r3: a window at its limit that may run over (AUD-07) reads 0%, with "Overage · resets in 1h" below.
+    await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('0%');
+    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('Overage · resets in 1h');
+    await glance.evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-1x.png`), scale: 'css' });
+  });
+}
+
+test('D695: 展开 becomes 到操控台 when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
+  const { receive } = await open(page);
+  const expand = page.locator('[data-role=te-expand]');
+  await expect(expand).toHaveText('Expand');
+  expect(await receive('glance', { offersDeck: true })).toBe(true);
+  await expect(expand).toHaveText('To Deck');
+  expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
+  await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
+  await expand.click();
+  await page.locator('[data-role=te-deck]').press('Meta+Enter');
+  expect(await actions(page)).toEqual(['glanceToDeck', 'glanceToDeck']);
+});
+
+test('D695: Esc closes a layer first and only then asks to close Glance; ⌘W closes it; Deck-only keys do nothing', async ({ page }) => {
+  await open(page);
+  const glance = page.locator('[data-role=te-deck]');
+  await page.locator('[data-role=te-alert]').click();
+  await expect(page.locator('[data-role=te-alert]')).toHaveAttribute('aria-pressed', 'true');
+  await glance.press('Escape');
+  await expect(page.locator('[data-role=te-alert]')).toHaveAttribute('aria-pressed', 'false');
+  expect(await actions(page)).toEqual([]);
+  await glance.press('Escape');
+  for (const key of ['t', 'q', 'w', 'e']) await glance.press(key);
+  await glance.press('Meta+w');
+  expect(await actions(page)).toEqual(['glanceEscape', 'glanceDismiss']);
+});
+
+test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
+  for (const theme of ['day', 'night']) {
+    await page.setViewportSize({ width: 352, height: 396 });
+    await page.clock.setFixedTime(now);
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await page.goto('/?skin=te&form=glance&pageId=' + pageId);
+    const send = commands();
+    const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+    expect(await receive('load', { appearance: { ...appearance, theme, locale: 'zh-CN' }, shell })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    expect(await receive('display', { data: readings() })).toBe(true);
+    expect(await receive('glance', { offersDeck: true })).toBe(true);
+    const expand = page.locator('[data-role=te-expand]');
+    await expect(expand).toHaveText('到操控台');
+    // One line, not cut: the key's text sits on a single line box.
+    expect(await expand.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
+    })).toBe(true);
+    expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
+    const line = page.getByRole('heading', { name: /^能用：/ });
+    expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height < 24)).toBe(true);
+    expect(await line.innerText()).toMatch(/^能用：Codex 等 \d 家、.+（按量）$/);
+    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('超额按量 · 1时后恢复');
+    await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
+  }
+});
+
+test('Design review #1716 r2: the cell bar follows the actual remaining amount; at 100% all 12 cells light and the needle stays', async ({ page }, testInfo) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const gemini = data.projection.rows[3].accounts[0];
+  gemini.windows = [{ ...gemini.windows[0], full: false, remainingPercent: 100 }];
+  const claude = data.projection.rows[1].accounts[0];
+  claude.windows = claude.windows.map(window => ({ ...window, full: true, remainingPercent: 30 }));
+  expect(await receive('display', { data })).toBe(true);
+  const row = index => page.locator('.te-glance-row').nth(index);
+  await expect(row(3).locator('[data-role=reading-number]')).toHaveText('100%');
+  await expect(row(3).locator('.te-bar .lit')).toHaveCount(12);
+  await expect(row(3).locator('.te-bar .needle')).toHaveCount(1);
+  // A window the engine calls full (it may run over) but with 30% left reads and draws 30%: 4 of 12 cells.
+  await expect(row(1).locator('[data-role=reading-number]')).toHaveText('30%');
+  await expect(row(1).locator('.te-bar .lit')).toHaveCount(4);
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
+  await page.screenshot({ path: testInfo.outputPath('te-glance-silver-100-1x.png'), scale: 'css' });
+});
+
+test('Design review #1716 r3: a subscription past its limit on overage goes last in the availability line, marked PAYG', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = [data.projection.rows[3], data.projection.rows[0]];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: /^Available:/ })).toHaveText('Available: Codex, Gemini CLI (PAYG)');
+});
+
+test('Codex review #1716: an exhausted hard limit wins over an overage-enabled window; the subscription is not available', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const gemini = data.projection.rows[3].accounts[0];
+  const seed = gemini.windows[0];
+  gemini.windows = [{ ...seed, id: 'five', full: true, remainingPercent: 0 },
+    { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' }, full: false, remainingPercent: 0 }];
+  data.projection.rows = [data.projection.rows[0], data.projection.rows[3]];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.getByRole('heading', { name: /^Available:/ })).toHaveText('Available: Codex');
+});
+
+test('Codex review #1716: Glance reads the plan-wide window, never a model-scoped one in its place', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const codex = data.projection.rows[0].accounts[0];
+  const seed = codex.windows[0];
+  codex.windows = [
+    { ...seed, id: 'month', role: 'monthly', durationSeconds: 2_592_000, label: { en: 'Month', zh: '月' }, remainingPercent: 60 },
+    { ...seed, id: 'scoped', poolKey: 'models', durationSeconds: 18_000, label: { en: 'Extra model', zh: '专项型号' }, remainingPercent: 0 },
+  ];
+  expect(await receive('display', { data })).toBe(true);
+  const row = page.locator('.te-glance-row').first();
+  await expect(row.locator('.te-window-name')).toHaveText('30d');
+  await expect(row.locator('[data-role=reading-number]')).toHaveText('60%');
+});
+
+test('D695: keys 1–4 select a subscription in Glance like on the Deck', async ({ page }) => {
+  await open(page);
+  await page.locator('[data-role=te-subscription]').nth(1).click();
+  await expect(page.locator('[data-role=te-subscription]').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  expect((await page.evaluate(() => window.sent.filter(m => m.type === 'action')))[0]).toMatchObject({ action: 'scopeSelect' });
+});
+
+for (const theme of ['day', 'night']) {
+  test(`D695: Glance title pages six subscriptions by pointer and keyboard (${theme})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, theme, 'zh-CN');
+    const data = readings();
+    for (const [index, [id, name]] of [['kimi', 'Kimi'], ['antigravity', 'Antigravity']].entries()) {
+      const subscriptionRef = '000000000000001' + index;
+      const row = structuredClone(data.projection.rows[0]);
+      Object.assign(row, { id, vendorKey: id, name: { en: name, zh: name } });
+      Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
+      data.projection.rows.push(row);
+      data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+    }
+    const pager = page.locator('[data-role=page-index]');
+    const rows = page.locator('.te-glance-row .te-reading-name');
+    const keys = page.locator('[data-role=te-subscription]');
+    const marker = expected => expect(pager).toHaveText(expected, { timeout: 1500 });
+    const first = ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI'];
+    const second = ['Kimi', 'Antigravity'];
+    const finish = theme === 'day' ? 'silver' : 'black';
+    const capture = async bank => {
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: testInfo.outputPath(`glance-${finish}-${bank}.png`), scale: 'css' });
+    };
+
+    await expect(pager).toHaveCount(0);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(rows).toHaveText(first);
+    await expect.soft(pager).toHaveText('1/2 ›', { timeout: 1500 });
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(rows).toHaveText(second);
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(rows).toHaveText(first);
+
+    await capture('1-of-2');
+    await pager.click();
+    await marker('2/2 ›');
+    await expect(rows).toHaveText(second);
+    await expect(keys.nth(0)).toHaveAccessibleName('1 · Kimi');
+    await expect(keys.nth(1)).toHaveAccessibleName('2 · Antigravity');
+    await expect(keys.nth(2)).toBeDisabled();
+    await expect(keys.nth(3)).toBeDisabled();
+    await capture('2-of-2');
+    await expect(pager).toHaveAccessibleName(/翻页.*2\/2/);
+    await pager.focus();
+    await page.keyboard.press('Space');
+    await marker('1/2 ›');
+    await expect(pager).toBeFocused();
+    await page.keyboard.press('Enter');
+    await marker('2/2 ›');
+    await expect(pager).toBeFocused();
+
+    data.projection.rows.splice(4);
+    data.subscriptions.splice(1);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(pager).toHaveCount(0);
+    await expect(rows).toHaveText(first);
+  });
+}

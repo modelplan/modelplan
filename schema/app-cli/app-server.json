@@ -387,6 +387,9 @@
             }
           ],
           "maxLength": 10
+        },
+        "publicationStale": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1075,6 +1078,13 @@
         },
         "source": {
           "type": "string"
+        },
+        "trend": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 30,
+          "type": "array"
         },
         "unpricedTokens": {
           "minimum": 0,
@@ -2221,6 +2231,78 @@
       ],
       "type": "object"
     },
+    "CockpitUsageProjectScope": {
+      "additionalProperties": false,
+      "properties": {
+        "otherProjects": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageScopedProject"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "sessionCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subscriptionRef": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionRef",
+        "sessionCount",
+        "projects",
+        "otherProjects"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageScopedProject": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "repo",
+            "workspace",
+            "independent",
+            "home",
+            "none"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessions": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "tokens",
+        "sessions"
+      ],
+      "type": "object"
+    },
     "CockpitUsageSession": {
       "additionalProperties": false,
       "properties": {
@@ -2469,6 +2551,13 @@
             "$ref": "#/$defs/CockpitUsageSession"
           },
           "maxItems": 200,
+          "type": "array"
+        },
+        "subscriptionProjects": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageProjectScope"
+          },
+          "maxItems": 128,
           "type": "array"
         },
         "tokens": {

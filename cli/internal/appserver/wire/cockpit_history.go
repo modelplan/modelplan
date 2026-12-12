@@ -135,6 +135,8 @@ type CockpitCost struct {
 	Currency string `json:"currency"` // USD
 	// PricesAsOf is the newest asOf date among the prices used, null when none was used.
 	PricesAsOf *string `json:"pricesAsOf" null:"coalesced" schema:"maxLength=10"`
+	// PublicationStale describes the check time of the publication used for this estimate.
+	PublicationStale *bool `json:"publicationStale,omitempty" null:"forbidden"`
 	// Daily holds the last 30 local days per source; Hourly the last 48 local hours per source.
 	// A day or hour without usage is not listed.
 	Daily  []CockpitCostBucket `json:"daily" schema:"maxItems=480"`
@@ -165,6 +167,8 @@ type CockpitCostModels struct {
 // CockpitModelCost is one model's use from one source in a range. Model is a published model
 // ID or "unknown". EstimatedUsd is null when none of its tokens had a price.
 type CockpitModelCost struct {
+	// Trend holds observed tokens at hourly (today) or daily (7 and 30 days) resolution.
+	Trend          []int64  `json:"trend,omitempty" null:"forbidden" schema:"maxItems=30"`
 	Model          string   `json:"model" schema:"minLength=1,maxLength=128"`
 	Source         string   `json:"source"`
 	EstimatedUsd   *float64 `json:"estimatedUsd" null:"coalesced" schema:"minimum=0"`
@@ -195,6 +199,23 @@ type CockpitUsageWindow struct {
 	OtherProjects    CockpitUsageOther        `json:"otherProjects"`
 	OtherSessions    CockpitUsageOther        `json:"otherSessions"`
 	BackgroundReview *CockpitBackgroundReview `json:"backgroundReview" null:"coalesced"`
+	// SubscriptionProjects is omitted by older engines and empty when no subscriptions have attributable usage.
+	SubscriptionProjects *[]CockpitUsageProjectScope `json:"subscriptionProjects,omitempty" schema:"maxItems=128" null:"forbidden"`
+}
+
+// CockpitUsageProjectScope ranks projects within one verified subscription using its full session history for this window.
+type CockpitUsageProjectScope struct {
+	SubscriptionRef string                      `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	SessionCount    int                         `json:"sessionCount" schema:"minimum=0"`
+	Projects        []CockpitUsageScopedProject `json:"projects" schema:"maxItems=200"`
+	OtherProjects   int                         `json:"otherProjects" schema:"minimum=0"`
+}
+
+type CockpitUsageScopedProject struct {
+	Kind     CockpitProjectKind `json:"kind"`
+	Label    *string            `json:"label" null:"coalesced"`
+	Tokens   int64              `json:"tokens" schema:"minimum=0"`
+	Sessions int                `json:"sessions" schema:"minimum=1"`
 }
 
 // CockpitUsageTokens: Total is the sum of the days whose parts are all known; Complete is false when some day was

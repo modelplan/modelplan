@@ -82,6 +82,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
     private let presence: PulseDockPresence
     var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
+    var checkTEUpdates: (() -> Void)?
+    var showTEReplay: (() -> Void)?
     var openTEPublicLink: ((URL) -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var teObserver: UUID?
@@ -114,6 +116,14 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         case .link(let link): openTEPublicLink?(link.url)
         case .subscriptions:
             Task { await present(paneID: "subscriptions", origin: .userInitiated) }
+        case .replayTour:
+            Task { [weak self] in
+                guard let self, self.canPresent(), self.teWindow?.window?.isKeyWindow == true else { return }
+                if (try? await self.application.editor.commit(TESurfaceEdit.tourSeen(false))) != nil {
+                    self.teWindow?.close()
+                    self.showTEReplay?()
+                }
+            }
         case .manage(let tool, let action):
             if let window = teWindow?.window { teSubscriptions?.perform(tool: tool, action: action, window: window) }
         case .set(let key, let value):
@@ -232,9 +242,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                         Task { await self?.present(paneID: "subscriptions", origin: .userInitiated,
                                                    teSubscriptionsAllowed: false, subscriptionFocus: tool) }
                     }
-                    management.checkForUpdates = { [weak self] in
-                        Task { await self?.present(paneID: "about", origin: .userInitiated) }
-                    }
+                    management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
                     teSubscriptions = management
                     if teConsentObserver == nil {
                         teConsentObserver = entry.controller.observe { [weak self] in self?.teSubscriptions?.factsChanged() }
