@@ -55,9 +55,10 @@ export interface TEPage {
   dispose?(): void;
 }
 
-/** Models keeps the 3D / flat choice to itself. */
+/** Models owns the transition between the lineup and the selected effort ladder. */
 export interface ModelsPage extends TEPage {
-  readonly wireframe: boolean;
+  readonly ladder: boolean;
+  enterLadder(): void;
   onReselect(): void;
   onLeave(): void;
   clear(): void;

@@ -2,6 +2,7 @@
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
+import { hasModelLadder } from './model-lineup.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, wipePage } from './screen.js';
@@ -22,6 +23,7 @@ export function select(c: TE, index: number) {
   const row = c.rows[position];
   if (!row) return;
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
+  c.pages.models.onLeave();
   c.scope = row.id;
   c.actions.action('scopeSelect', c.scope);
   c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
@@ -31,8 +33,12 @@ const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.current || !key.model.efforts.some(level => level.effort === key.current) ||
-      !key.model.efforts.some(level => level.effort === effort) || effort === (c.preview ?? key.current)) return;
-  if (!c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
+      !key.model.efforts.some(level => level.effort === effort)) return;
+  if (c.screenPage === 3 && !hasModelLadder(key)) return;
+  const entered = c.screenPage === 3 && !c.pages.models.ladder;
+  if (entered) c.pages.models.enterLadder();
+  if (effort === (c.preview ?? key.current) && !entered) return;
+  if (effort !== (c.preview ?? key.current) && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.current ? null : effort;
   c.alerts = false; c.more = false;
   c.refresh();
@@ -47,7 +53,7 @@ export function stepDial(c: TE, step: number) {
   const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
   if (next) previewEffort(c, key, next);
 }
-export function act(c: TE, action: string, button?: HTMLButtonElement) {
+export function act(c: TE, action: string, button?: HTMLElement | SVGElement) {
   if (!c.active) return;
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
@@ -61,7 +67,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c);
     return;
   }
-  const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
+  const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousLadder = c.pages.models.ladder;
   if (action === 'close') {
     moveForm(c, false);
     return;
@@ -69,6 +75,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (action === 'expand') { c.actions.action('glanceToDeck'); return; }
   else if (action === 'all' || action === 'next') {
     resetTape(c);
+    c.pages.models.onLeave();
     c.scope = 'all'; c.actions.action('scopeSelect', 'all'); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
     if (action === 'next') {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
@@ -96,6 +103,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action.startsWith('consent-review:')) {
     const id = action.slice('consent-review:'.length);
     if (!pendingTools(c).some(tool => tool.id === id)) return;
+    c.pages.models.onLeave();
     c.scope = 'consent:' + id;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
@@ -126,16 +134,24 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (c.screenPage !== 3) c.pages.models.onLeave();
     c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
   }
-  else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
-    const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
-    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+  else if (action === 'model-enter') {
+    if (c.screenPage !== 3 || c.pages.models.ladder || !hasModelLadder(dialModel(c))) return;
+    c.pages.models.enterLadder();
+  }
+  else if (action === 'model-point' || /^model[0-2]$/.test(action) || action.startsWith('extra:')) {
+    const entry = action === 'model-point' ? c.models.find(item => item.model.id === button?.dataset.modelId) :
+      c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
+    if (!entry) return;
+    if (c.screenPage !== 3 || entry.model.id !== c.modelID) c.pages.models.onLeave();
+    else if (!c.alerts && hasModelLadder(entry)) c.pages.models.enterLadder();
+    c.modelID = entry.model.id; c.more = false; c.alerts = false; c.preview = null;
   }
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
   if ((previousPage !== 0 || c.screenPage !== 0) &&
-    (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
+    (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.ladder !== previousLadder) &&
     c.screen.dataset.consent !== 'true') wipePage(c);
   if (action.startsWith('consent-review:')) {
     c.lower.querySelector<HTMLElement>('[data-role=consent-title]')?.focus({ preventScroll: true });
@@ -175,9 +191,12 @@ export function wireInput(c: TE) {
   document.addEventListener('visibilitychange', clearKeyboardNavigation, { signal });
   signal.addEventListener('abort', clearKeyboardNavigation, { once: true });
   c.root.addEventListener('click', event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>('[data-act]');
-    if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
-    if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
+    const button = (event.target as Element).closest<HTMLElement | SVGElement>('[data-act]');
+    if (!event.isTrusted || !button?.dataset.act) return;
+    if (button instanceof HTMLButtonElement) {
+      if (button.disabled) return;
+      if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
+    }
     if (button.dataset.act === 'tape-note') {
       c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
       c.noteTimer = after(c, c.screen, 6000, () => { c.note = ''; c.refresh(); });
@@ -203,11 +222,16 @@ export function wireInput(c: TE) {
       return;
     }
     const key = event.key.toLowerCase();
-    if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
+    if ((key === 'enter' || key === 'l' || key === 'q' || key === 'w' || key === 'e') && event.repeat) {
+      event.preventDefault(); return;
+    }
     const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
       { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
-      if (c.preview) c.preview = null;
+      if (c.screenPage === 3 && c.pages.models.ladder && !c.more && !c.alerts) {
+        c.pages.models.onLeave(); c.preview = null;
+      }
+      else if (c.preview) c.preview = null;
       else if (c.gap) c.gap = null;
       else if (c.alerts) c.alerts = false;
       else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
@@ -215,6 +239,11 @@ export function wireInput(c: TE) {
       else if (c.more) c.more = false;
       else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
       c.refresh();
+    } else if ((key === 'enter' || key === ' ') && target instanceof SVGElement && target.dataset.act === 'model-point') {
+      c.act('model-point', target);
+    } else if (key === 'enter' && c.screenPage === 3 && !c.alerts && !c.more &&
+      (!(target instanceof HTMLButtonElement) || target.dataset.act === 'page3')) {
+      c.act(c.pages.models.ladder ? 'dial' : 'model-enter');
     } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
       if (c.preview) c.act('dial');
       else {
