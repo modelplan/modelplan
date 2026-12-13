@@ -15,6 +15,7 @@ const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Arr
 export function select(c: TE, index: number) {
   const position = c.page * PAGE_SIZE + index;
   if (c.rows.every(row => row.consent)) {
+    if (c.managedSubscriptions) return;
     const tool = pendingTools(c)[position];
     if (tool) c.act('consent-review:' + tool.id);
     return;
@@ -96,6 +97,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action.startsWith('consent-review:')) {
     const id = action.slice('consent-review:'.length);
     if (!pendingTools(c).some(tool => tool.id === id)) return;
+    if (c.managedSubscriptions) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }

@@ -137,6 +137,7 @@ actor S4RowsClient: EngineClient {
             return account
         }
         row["accounts"]=accounts;row["surfaces"]=["dock","menu","settings"]
+        row["state"]="fresh";row["expiresAt"]="2099-01-01T00:00:00Z"
         projection["rows"]=[row];root["projection"]=projection
         func snapshot() throws -> WireRowsSnapshot { try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:root)) }
         let initial=try snapshot(), directory=FileManager.default.temporaryDirectory.appendingPathComponent("s4-unstable-"+UUID().uuidString)
@@ -678,6 +679,7 @@ actor S4RowsClient: EngineClient {
         var root=try JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as! [String:Any]
         var projection=root["projection"] as! [String:Any],row=(projection["rows"] as! [[String:Any]])[0]
         var account=(row["accounts"] as! [[String:Any]])[0]
+        row["state"]="fresh";row["expiresAt"]="2099-01-01T00:00:00Z"
         account["plan"]=["id":"unknown"];account["valueState"]="none"
         account["credits"]=["balance":55,"unit":"credits"];account.removeValue(forKey:"observedAt")
         var window=(account["windows"] as! [[String:Any]])[0]

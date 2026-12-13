@@ -33,8 +33,13 @@ export interface QuotaRow {
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 const needsConsent = (row: WireRow) => row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset' || row.reason.code === 'consent_changed';
 
-export function quotaRows(data: WireCockpitData, now: number): QuotaRow[] {
+export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
   const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+  // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
+  if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
+    if (consent || row.state === 'off' || row.state === 'unsupported') return false;
+    return !failed || account?.valueState === 'current' || account?.valueState === 'retained';
+  });
   const consentRows = data.projection.rows.filter(row => needsConsent(row) && !rows.some(member => member.row === row));
   const order = memberOrder();
   const positions = new Map(data.projection.rows.map((row, index) => [row.id, index]));

@@ -330,8 +330,17 @@ public enum EngineDeadlineFacts {
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
-            let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
+            let hasReading = member.account.valueState == .current || member.account.valueState == .retained
+            let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
+            if teWidgetEnabled {
+                let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
+                    row.reason.code.rawValue == "consent_changed"
+                let lastFailure = member.account.lastFailure?.code.rawValue
+                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
+                    (lastFailure != nil && lastFailure != "ok")
+                if needsConsent || row.state == .off || row.state == .unsupported || (unreadable && !hasReading) { continue }
+            }
             // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
             // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
             let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
@@ -605,7 +614,7 @@ public enum EngineDeadlineFacts {
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)

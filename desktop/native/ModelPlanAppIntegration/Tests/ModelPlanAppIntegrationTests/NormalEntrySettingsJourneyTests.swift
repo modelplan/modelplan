@@ -240,15 +240,22 @@ actor SettingsJourneyClient: EngineClient {
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
-        rows[0]["surfaces"] = ["dock", "menu"]; rows[0]["expiresAt"] = "2027-01-01T00:00:00Z"
+        rows[0]["state"] = "fresh"
+        rows[0]["surfaces"] = ["dock", "menu"]; rows[0]["expiresAt"] = "2099-01-01T00:00:00Z"
         projection["rows"] = rows; root["projection"] = projection
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        let observed = try XCTUnwrap(fixture.projection.rows.first?.accounts.first?.observedAt?.rawValue)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let wall = try XCTUnwrap(formatter.date(from: observed)).addingTimeInterval(5 * 60)
         let configuration = EngineClientConfiguration(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true)
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900), visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
         var pointer = CGPoint(x: 700, y: 450), elapsed = 0.0
         let app = EngineRowsEntry.make(configuration: configuration,
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["zh-CN"]),
-            createsNativePanels: false, dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: pointer) }, deadlineElapsed:{elapsed}, makeClient: { _, store in SettingsJourneyClient(store: store, rows: fixture) }, activateSettings: {})
+            createsNativePanels: false, dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: pointer) },
+            deadlineNow: { wall }, deadlineElapsed: { elapsed },
+            makeClient: { _, store in SettingsJourneyClient(store: store, rows: fixture) }, activateSettings: {})
         await app.prepare()
         // Preserve the fresh Chinese language while opening the real interactive surface.
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.autoHide(false))
@@ -281,11 +288,11 @@ actor SettingsJourneyClient: EngineClient {
             return view.subviews.lazy.compactMap(field).first
         }
         let age = try XCTUnwrap(field(dock.card)?.stringValue)
-        XCTAssertTrue(age.contains("读数时间未知") || age.contains("未读取") || age.contains("刚刚") || age.contains("分钟前") || age.contains("小时前"), "Fresh Chinese entry must render the actual card age in Chinese: \(age)")
+        XCTAssertEqual(age, "5 分钟前更新", "Fresh Chinese entry must render the actual card age in Chinese")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         XCTAssertFalse(dock.card.isHidden, "The hovered card must survive the language change")
         let englishAge = try XCTUnwrap(field(dock.card)?.stringValue)
-        XCTAssertTrue(englishAge.contains("Reading time unknown") || englishAge.contains("Not read yet") || englishAge.contains("just now") || englishAge.contains(" ago"), "The same card must follow an explicit English choice: \(englishAge)")
+        XCTAssertEqual(englishAge, "Updated 5 min ago", "The same reading age must follow an explicit English choice")
         await app.composition.stop()
     }
 

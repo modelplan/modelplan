@@ -1176,3 +1176,36 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
   await page.getByRole('button', { name: /Allow and read/ }).click();
   expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
 });
+
+test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions and leave pending tools to Subscriptions', async ({ page }) => {
+  test.setTimeout(120_000);
+  for (const form of ['deck', 'glance']) {
+    await page.setViewportSize(form === 'deck' ? { width: 580, height: 528 } : { width: 352, height: 396 });
+    await page.clock.setFixedTime(now);
+    await page.goto('/?skin=te&form=' + form + '&pageId=' + pageId);
+    const send = commands();
+    const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+    const data = readings();
+    const [codex, claude, cursor, gemini] = data.projection.rows;
+    claude.state = 'failed';
+    claude.accounts[0].valueState = 'none';
+    cursor.state = 'needs_consent'; cursor.consent = 'unset'; cursor.accounts = [];
+    gemini.surfaces = ['settings']; gemini.accounts = [];
+    expect(await receive('load', { appearance, shell })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    expect(await receive('seen', { ids: [] })).toBe(true);
+    expect(await receive('display', { data })).toBe(true);
+    expect(await receive('detected', { tools: [{ id: 'cursor', name: 'Cursor', detected: true }] })).toBe(true);
+    const screen = page.locator('[data-role=te-screen]');
+    const subscriptionKey = name => page.getByRole('button', { name: new RegExp(' · ' + name + '$') });
+    await expect(subscriptionKey('Codex')).toBeVisible();
+    await expect(screen.getByText('Cursor', { exact: true })).toHaveCount(0);
+    await expect(screen.getByText('Claude Code', { exact: true })).toHaveCount(0);
+    await expect(screen.getByText('Gemini CLI', { exact: true })).toHaveCount(0);
+    expect(await receive('seen', { ids: ['claude#' + claude.accounts[0].route] })).toBe(true);
+    await expect(screen.getByText('Claude Code', { exact: true })).toHaveCount(0);
+    claude.accounts[0].valueState = 'retained';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(subscriptionKey('Claude Code')).toBeVisible();
+  }
+});
