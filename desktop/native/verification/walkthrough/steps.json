@@ -343,6 +343,10 @@
       ],
       "actions": [
         {
+          "op": "remember",
+          "target": "window-of:ax:dock.ignition"
+        },
+        {
           "op": "click",
           "target": "ax:dock.ignition",
           "button": "right"
@@ -1873,53 +1877,11 @@
       "requirement": "G3-42"
     },
     {
-      "id": "cockpit-detach",
-      "title": "Cockpit detached",
-      "expected": "Uncheck Attach to menu bar in the status menu to detach the Deck.",
-      "requires": [
-        "cockpit-reopen"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "await",
-          "target": "ax:status.attachToMenuBar",
-          "timeout": 12
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "status.attachToMenuBar"
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {
-        "crop": "window:ModelPlan",
-        "window": "window:ModelPlan"
-      },
-      "checks": [
-        {
-          "opened": "label:Quota"
-        }
-      ],
-      "requirement": "G3-43"
-    },
-    {
       "id": "cockpit-drag-title",
-      "title": "Detached cockpit dragged by its title strip",
+      "title": "Tear off by dragging the Deck title",
       "expected": "Dragging the left part of the title strip moves the detached window (G3-43).",
       "requires": [
-        "cockpit-detach"
+        "cockpit-reopen"
       ],
       "actions": [
         {
@@ -1959,37 +1921,29 @@
     },
     {
       "id": "cockpit-put-back",
-      "title": "Cockpit put back",
-      "expected": "Attach to menu bar returns the displaced Deck to its anchored position.",
+      "title": "Drag the Deck back to its menu-bar position",
+      "expected": "Releasing the Deck in the catch zone restores the original frame and keeps Quota visible.",
       "requires": [
         "cockpit-drag-title"
       ],
       "actions": [
         {
-          "op": "remember",
-          "target": "window:ModelPlan"
-        },
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "await",
-          "target": "ax:status.attachToMenuBar",
-          "timeout": 12
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "status.attachToMenuBar"
-        },
-        {
-          "op": "park"
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "toRemembered": true
         },
         {
           "op": "wait",
-          "seconds": 1
+          "seconds": 2
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 8
+        },
+        {
+          "op": "park"
         }
       ],
       "shot": {
@@ -1998,7 +1952,7 @@
       },
       "checks": [
         {
-          "moved": "window:ModelPlan"
+          "sameFrame": "window:ModelPlan"
         },
         {
           "opened": "label:Quota"

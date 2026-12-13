@@ -64,8 +64,8 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
 hovers it to recover the previous placement. A click on the real menu-bar item opens Glance. The Widget top key opens
-the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk checks
-attachment and close, scrolls the effort knob to an actual preview, and checks Command-A against both accessibility
+the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk drags the
+Deck away from the menu bar and back to its original frame, scrolls the effort knob to an actual preview, and checks Command-A against both accessibility
 selection and the previous Deck crop. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
 
 ## Output

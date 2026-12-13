@@ -336,6 +336,13 @@ class DogfoodSeed(unittest.TestCase):
         self.assertEqual(d.profile_actions(actions, "synthetic"), [{"op": "a"}, {"op": "when", "then": [{"op": "c"}]}, {"op": "d", "profiles": ["synthetic"]}])
         self.assertEqual(d.profile_actions(actions, "dogfood"), [{"op": "a"}, {"op": "when", "then": [{"op": "b", "profiles": ["dogfood"]}, {"op": "c"}]}])
 
+    def test_collapse_remembers_the_current_placement_and_captures_the_localized_edge(self):
+        steps = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        collapsed = steps["widget-collapse"]
+        self.assertEqual(collapsed["actions"][0], {"op": "remember", "target": w.WIDGET_WINDOW})
+        self.assertEqual(collapsed["shot"]["window"], "window-of:label:显示额度仪表")
+        self.assertIn({"sameFrame": w.WIDGET_WINDOW}, steps["widget-reveal"]["checks"])
+
     def test_refreshed_live_sessions_end_by_the_refresh_once_each(self):
         """macrevc-1298-3, with a controlled clock: seed, let the original samples expire, refresh, and read the rollouts
         the way the live reader does (live.go setLive: last activity within 5 minutes and not after now)."""
@@ -465,7 +472,7 @@ class Script(unittest.TestCase):
         ids = {s["id"] for s in self.STEPS}
         self.assertTrue({"first-run-window", "card-third-tile", "card-empty-quota", "drag-carry", "drag-snap",
                          "widget-collapse", "widget-reveal", "cockpit-open", "cockpit-toggle-close", "cockpit-reopen",
-                         "cockpit-detach", "cockpit-put-back", "cockpit-drag-title", "air-1440x900", "air-1470x956"} <= ids)
+                         "cockpit-put-back", "cockpit-drag-title", "air-1440x900", "air-1470x956"} <= ids)
 
     def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
         seed = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))

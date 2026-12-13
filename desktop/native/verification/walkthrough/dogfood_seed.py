@@ -239,6 +239,8 @@ def retarget(value, mapping):
         return {k: retarget(v, mapping) for k, v in value.items()}
     if isinstance(value, list):
         return [retarget(v, mapping) for v in value]
+    if isinstance(value, str) and value.startswith("window-of:") and value not in mapping:
+        return "window-of:" + retarget(value.removeprefix("window-of:"), mapping)
     return mapping.get(value, value) if isinstance(value, str) else value
 
 

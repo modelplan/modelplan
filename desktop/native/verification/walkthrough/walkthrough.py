@@ -474,8 +474,14 @@ class Walkthrough:
         """Use the center of the TE title drag region in CockpitShellLayout (580 × 528)."""
         frame = self.need(action["window"])["frame"]
         start = (frame[0] + frame[2] * 100 / 580, frame[1] + frame[3] * 32 / 528)
+        if action.get("toRemembered"):
+            if self.remembered is None:
+                raise WalkthroughError("no Deck origin remembered before the drag")
+            dx, dy = self.remembered[0] - frame[0], self.remembered[1] - frame[1]
+        else:
+            dx, dy = action["by"]
         self.host.helper("down", *start)
-        self.host.helper("held", start[0] + action["by"][0], start[1] + action["by"][1], action.get("seconds", 1.0))
+        self.host.helper("held", start[0] + dx, start[1] + dy, action.get("seconds", 1.0))
         self.host.helper("up")
 
     def op_setDisplay(self, action):
@@ -500,7 +506,7 @@ class Walkthrough:
         self.measures["display"] = "%dx%d" % size
 
     def op_toggleCockpit(self, action):
-        """Use the widget's Deck key to open, and the Deck's own Close key to close."""
+        """Use the widget or the menu-bar Open Deck item, and the Deck's own Close key."""
         # The cockpit's window, as the checks measure it, not just its page: the app prewarms the next page while the
         # cockpit is closed, and a page caught mid-prewarm once passed for an open cockpit, so the Air 1470x956 step
         # never clicked the icon and found nothing to measure (build 6a084a0e). "Open" must also hold a moment later.
@@ -512,7 +518,14 @@ class Walkthrough:
         if shown == (action["want"] == "open"):
             return
         if action["want"] == "open":
-            self.op_click({"target": WIDGET_KEY})
+            if resolve(self.full_tree(), WIDGET_KEY):
+                self.op_click({"target": WIDGET_KEY})
+            else:
+                # A collapsed Widget must not block independently requested Deck captures.
+                menu_item = "status.openDeck"
+                self.op_click({"target": "status-item", "button": "right"})
+                self.await_target("ax:" + menu_item, 12)
+                self.op_press({"by": "id", "value": menu_item})
             self.await_target(target, action.get("timeout", 25))
             return
         self.op_click({"target": {"within": target, "match": self.localized("label:Close")}})
