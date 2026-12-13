@@ -16,14 +16,16 @@ import walkthrough as w  # noqa: E402
 import dogfood_seed as d  # noqa: E402
 
 
-def ring(name, y):
-    return {"id": "dock.subscription." + name, "role": "AXButton", "value": "50%", "frame": [10.0, y, 44.0, 44.0]}
-
-
-def widget(grip_y, ring_ys):
-    children = [ring(str(i), y) for i, y in enumerate(ring_ys)]
-    children.append({"id": "dock.grip.0", "frame": [12.0, grip_y, 30.0, 20.0]})
-    return {"role": "AXWindow", "frame": [0.0, 100.0, 90.0, 300.0], "children": children}
+def widget(x=0.0, y=100.0, side=56.0):
+    return {
+        "role": "AXWindow", "frame": [x, y, side, 26 + 2 * side + 2], "children": [
+            {"id": "dock.ignition", "frame": [x + 4, y + 4, side - 8, 18]},
+            {"id": "dock.subscription.a", "label": "A", "role": "AXButton", "value": "50%",
+             "frame": [x, y + 26, side, side]},
+            {"id": "dock.subscription.b", "label": "B", "role": "AXButton", "value": "20%",
+             "frame": [x, y + 28 + side, side, side]},
+        ],
+    }
 
 
 class DragStripTests(unittest.TestCase):
@@ -37,20 +39,11 @@ class DragStripTests(unittest.TestCase):
         walk.op_dragStrip({"window": "x", "by": [-320, 40]})
         return next(call for call in host.calls if call[0] == "down")[1:]
 
-    def test_point_is_inside_the_drag_region_at_any_scale(self):
-        # Real CockpitShellLayout windows (page 636 wide): window height in page px -> strip top inside the window.
-        # open full 905+34, closed full 939-(253-25), open short 635+34, closed short 669-(65-25); the title drag region
-        # spans strip top - 3 .. strip top + 29 from the window top.
-        for scale, height, strip_top in ((1.0, 939, 253), (0.85, 939, 253), (0.75, 939, 253), (1.0, 711, 25),
-                                         (1.0, 669, 65), (0.85, 669, 65), (1.0, 629, 25), (0.8, 629, 25)):
-            x0, y0 = 300.0, 120.0
-            x, y = self.start([x0, y0, 636 * scale, height * scale])
-            self.assertGreaterEqual((x - x0) / scale, 24); self.assertLessEqual((x - x0) / scale, 24 + 216)
-            self.assertGreaterEqual((y - y0) / scale, strip_top - 3); self.assertLessEqual((y - y0) / scale, strip_top + 29)
-
-    def test_detached_full_cockpit_at_100_percent_hits_the_drag_region(self):
-        x, y = self.start([0.0, 0.0, 636.0, 939.0])
-        self.assertEqual((x, y), (132.0, 266.0))  # region is y 250..282 from the window top, not the old 238
+    def test_point_is_inside_the_te_drag_region_at_any_scale(self):
+        for scale in (1.0, 0.85, 0.75):
+            x, y = self.start([300, 120, 580 * scale, 528 * scale])
+            self.assertAlmostEqual((x - 300) / scale, 100)
+            self.assertAlmostEqual((y - 120) / scale, 32)
 
 
 class TourLogTests(unittest.TestCase):
@@ -182,19 +175,11 @@ class Targets(unittest.TestCase):
             w.resolve(self.TREE, "nonsense:x")
 
 
-class Mirror(unittest.TestCase):
-    def test_reflects_inside_the_widget_window_only_when_the_grip_reports_above_the_rings(self):
-        tree = {"windows": [widget(110.0, [200.0, 300.0])]}
-        self.assertTrue(w.unmirror_widget(tree))
-        frames = {c["id"]: c["frame"] for c in tree["windows"][0]["children"]}
-        self.assertEqual(frames["dock.grip.0"][1], 370.0)
-        self.assertEqual(frames["dock.subscription.0"][1], 256.0)
-
-    def test_true_frames_are_left_alone(self):
-        tree = {"windows": [widget(370.0, [156.0, 256.0])]}
-        self.assertFalse(w.unmirror_widget(tree))
-        self.assertEqual(tree["windows"][0]["children"][0]["frame"][1], 156.0)
-
+class WidgetTargets(unittest.TestCase):
+    def test_te_top_key_resolves_widget_window_and_tiles_in_order(self):
+        tree = {"windows": [widget()]}
+        self.assertEqual(w.resolve(tree, w.WIDGET_WINDOW)["frame"], [0, 100, 56, 140])
+        self.assertEqual([tile["label"] for tile in w.tile_order(tree)], ["A", "B"])
 
 class Bundle(unittest.TestCase):
     INFO = {"CFBundleExecutable": w.APP_EXECUTABLE, "ModelPlanCockpitEntryEnabled": True, "ModelPlanPublicSource": "a" * 40}
@@ -236,7 +221,7 @@ class DogfoodSeed(unittest.TestCase):
     NOW = datetime.datetime(2026, 11, 27, 9, 0, tzinfo=datetime.timezone.utc)
     SEED = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-    STRINGS = ROOT.parents[2] / "cockpit/study/rocket-r1/strings"
+    STRINGS = ROOT.parents[2] / "cockpit/src/strings/te"
 
     def test_realistic_shape(self):
         codex = w.codex_reading(self.SEED, self.NOW, {"storeEpoch": "e", "generation": 3})
@@ -285,48 +270,14 @@ class DogfoodSeed(unittest.TestCase):
             self.assertTrue(set(step.get("requires", [])) <= set(ids[:index]), step["id"])
         self.assertLess(ids.index("d-freshen"), ids.index("cockpit-open"))
 
-    def test_zh_targets_are_the_cockpit_strings(self):
-        pairs = set()
-        for f in self.STRINGS.glob("*.js"):
-            pairs.update(re.findall(r"\[\s*'[a-z]+'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\]", f.read_text(encoding="utf-8")))
-        zh_of = {}
-        for zh, en in pairs:
-            zh_of.setdefault(en, set()).add(zh)
-        for english, chinese in self.SEED["walk"]["targets"]["zh-Hans"].items():
-            kind_en, text_en = english.split(":", 1)
-            kind_zh, text_zh = chinese.split(":", 1)
-            if "Shortcut key" in text_en or "unread alerts" in text_en or kind_en in ("value", "title") or kind_zh != kind_en:
-                continue  # templates, native alerts and native menu titles: covered below
-            with self.subTest(english=english):
-                self.assertIn(text_zh.rstrip(" ·"), zh_of.get(text_en.rstrip(" ·"), set()) | {z for e, zs in zh_of.items() if e.startswith(text_en.rstrip(" ·")) for z in zs})
-        self.assertIn(("快捷键 ⌥{digit}", "Shortcut key ⌥{digit}"), pairs)  # D667: the cockpit label carries the ⌥ key
-
-    def test_shortcut_targets_name_the_option_key(self):
-        """Invariant: a walkthrough target for a subscription shortcut label is the label the cockpit renders (D667: ⌥1–⌥5)."""
-        for name in ("walkthrough/steps.json", "walkthrough/seed-dogfood.json"):
-            text = (ROOT / name.split("/", 1)[1]).read_text(encoding="utf-8")
-            self.assertEqual(re.findall(r"Shortcut key (?!⌥)\d", text), [], name)
-            self.assertEqual(re.findall(r"快捷键 (?!⌥)\d", text), [], name)
-
-    def test_alert_lamp_target_is_the_lit_lamp_label(self):
-        """Invariant: the ALERT lamp journey presses the lamp by the label the cockpit renders while alerts are unread (D667: "{n} unread alerts"; dark lamp: "Alert inactive")."""
-        host = (self.STRINGS / "host.js").read_text(encoding="utf-8")
-        zh, en = re.search(r"alertUnread: \['aria', '([^']*)', '([^']*)'\]", host).groups()
-        for language, template in (("en", en), ("zh-Hans", zh)):
-            step = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, language)}["j-alert-open"]
-            target = next(a["target"] for a in step["actions"] if a["op"] == "click")
-            lamp = {"label": template.replace("{n}", "3"), "frame": [0.0, 0.0, 30.0, 30.0]}
-            with self.subTest(language=language):
-                self.assertIs(w.resolve({"windows": [{"children": [lamp]}]}, target), lamp)
-
-    def test_retarget_reaches_actions_and_checks(self):
+    def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
-        text = json.dumps(chosen["j-tab-second"], ensure_ascii=False)
-        self.assertIn("label~: · 快捷键 ⌥1", text)
-        self.assertNotIn("Shortcut key", text)
-        self.assertIn("label:总览", text)
-        for step in ("shutter-closed", "porthole-open"):
-            self.assertIn("label:舷窗快门", json.dumps(chosen[step], ensure_ascii=False))
+        self.assertEqual(chosen["j-page-breakdown"]["checks"], [{"on": "label:去向"}])
+        self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒 · ")
+        self.assertEqual(chosen["tour-1"]["actions"][0]["target"], "label:重放引导")
+        self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
+        self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
+        self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
 
     def test_zh_quit_title_is_the_apps_menu_item(self):
         """ghglm-1298-1: the zh-Hans status menu says 退出 ModelPlan (EngineRowsText.quit)."""
@@ -338,25 +289,6 @@ class DogfoodSeed(unittest.TestCase):
         walk = walker(FakeHost(tree), out, [])
         walk.targets = d.targets_for(self.SEED, "zh-Hans")
         return walk
-
-    def test_zh_shutter_actions_use_the_localized_label(self):
-        """sol-1298-3: closeShutter/openShutter name the shutter themselves; in zh-Hans it is 舷窗快门."""
-        def tree(label, value):
-            return {"windows": [{"role": "AXWindow", "frame": [0, 0, 900, 600], "children": [
-                {"id": "s", "role": "AXButton", "label": label, "value": value, "frame": [100, 100, 40, 40]}]}]}
-        with tempfile.TemporaryDirectory() as out:
-            walk = self.zh_walker(tree("舷窗快门", "0"), out)
-            walk.op_closeShutter({})
-            self.assertEqual(walk.host.calls[-1], ("click", 120.0, 120.0))
-            walk = self.zh_walker(tree("舷窗快门", "1"), out)
-            walk.op_openShutter({})
-            self.assertEqual(walk.host.calls[-1], ("click", 120.0, 120.0))
-            # The English walk is unchanged: no mapping, the English label.
-            english = walker(FakeHost(tree("Porthole shutter", "0")), out, [])
-            english.op_closeShutter({})
-            self.assertEqual(english.host.calls[-1], ("click", 120.0, 120.0))
-            with self.assertRaises(w.WalkthroughError):
-                self.zh_walker(tree("Porthole shutter", "0"), out).op_closeShutter({})
 
     def test_zh_quit_presses_the_localized_menu_item(self):
         """ghglm-1298-1: quit (and the restart's quit) press 退出 ModelPlan in zh-Hans, so the app is not signalled."""
@@ -373,22 +305,19 @@ class DogfoodSeed(unittest.TestCase):
             w.quit_app(english.host, english, Process())
             self.assertEqual([c for c in english.host.calls if c[0] == "press"], [("press", 42, "title", "Quit ModelPlan")])
 
-    def test_both_legs_walk_the_card_steps(self):
-        """sol-1298-2: the critical-ring pixel probe needs the synthetic seed's red ring; a dogfood leg skips that probe
-        (not the step), so widget-rest passes and popup-card and the other card steps run."""
+    def test_te_walk_covers_the_widget_and_tour_on_all_legs(self):
         synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
-        rest = {seed_name: next(s for s in d.select_steps(self.STEPS, seed, "en") if s["id"] == "widget-rest")
-                for seed_name, seed in (("synthetic", synthetic), ("dogfood", self.SEED))}
-        self.assertIn("mirrorPixels", [a["op"] for a in rest["synthetic"]["actions"]])
-        self.assertNotIn("mirrorPixels", [a["op"] for a in rest["dogfood"]["actions"]])
-        for language in ("en", "zh-Hans"):
-            ids = [s["id"] for s in d.select_steps(self.STEPS, self.SEED, language)]
-            self.assertTrue({"widget-rest", "popup-card", "d-card-second", "card-third-ring", "card-pointer-away"} <= set(ids))
-        # A dogfood widget (GLM Max, Codex; no synthetic-critical ring) walks widget-rest to a pass.
-        tree = {"windows": [widget(300.0, [120.0, 170.0, 220.0])]}
-        with tempfile.TemporaryDirectory() as out:
-            self.assertEqual(walker(FakeHost(tree), Path(out), [rest["dogfood"]]).walk_steps()[0]["status"], "pass")
-            self.assertEqual(walker(FakeHost(tree), Path(out), [rest["synthetic"]]).walk_steps()[0]["status"], "fail")
+        for seed, language in ((synthetic, "en"), (self.SEED, "en"), (self.SEED, "zh-Hans")):
+            steps = {s["id"]: s for s in d.select_steps(self.STEPS, seed, language)}
+            self.assertTrue({"widget-rest", "widget-hover", "tile-card-map", "popup-card", "card-pointer-away",
+                             "widget-collapse", "widget-reveal", "widget-size-S", "widget-size-M", "widget-size-L",
+                             "tour-1", "tour-2", "tour-3", "tour-4", "tour-5", "tour-6", "tour-done"} <= steps.keys())
+            self.assertFalse({"shutter-closed", "faders", "porthole-open"} & steps.keys())
+            rest = steps["widget-rest"]
+            self.assertEqual(rest["shot"]["window"], w.WIDGET_WINDOW)
+            with tempfile.TemporaryDirectory() as out:
+                record = walker(FakeHost({"windows": [widget()]}), Path(out), [rest]).walk_steps()[0]
+                self.assertEqual(record["status"], "pass", record)
 
     def test_profile_actions_filter_nested_actions(self):
         actions = [{"op": "a"}, {"op": "when", "then": [{"op": "b", "profiles": ["dogfood"]}, {"op": "c"}]}, {"op": "d", "profiles": ["synthetic"]}]
@@ -498,24 +427,19 @@ class Script(unittest.TestCase):
                 self.assertTrue(hasattr(w.Walkthrough, "op_" + action["op"]), action["op"])
                 actions.extend(action.get("then", []))
 
-    def test_covers_the_agreed_walkthrough(self):
+    def test_covers_the_te_walkthrough(self):
         ids = {s["id"] for s in self.STEPS}
-        self.assertTrue({"widget-rest", "widget-hover", "popup-card", "drag-snap", "status-menu-right", "first-use-hint",
-                         "cockpit-open", "porthole-enlarged", "hud-select", "faders"} <= ids)
+        self.assertTrue({"first-run-window", "card-third-tile", "card-empty-quota", "drag-carry", "drag-snap",
+                         "help-map", "first-use-hint", "cockpit-open", "cockpit-toggle-close", "cockpit-reopen",
+                         "cockpit-detach", "cockpit-put-back", "cockpit-drag-title", "air-1440x900", "air-1470x956"} <= ids)
 
-    def test_covers_the_build_12_checklist(self):
-        ids = {s["id"] for s in self.STEPS}
-        self.assertTrue({"first-run-window", "widget-collapse", "widget-reveal", "card-third-ring", "card-pointer-away",
-                         "card-empty-quota", "cockpit-toggle-close", "cockpit-reopen", "shutter-closed", "cockpit-detach", "cockpit-put-back",
-                         "cockpit-drag-title", "help-map", "air-1440x900", "air-1470x956"} <= ids)
-
-    def test_the_seed_has_a_ring_at_zero(self):
+    def test_the_seed_has_a_tile_at_zero(self):
         seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
         self.assertIn(0, [p["remainingPercent"] for p in seed["declared"]])
 
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
-                 "collapsed", "allOnScreen", "fits", "bodyFits", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps"}
+                 "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps"}
         for step in self.STEPS:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
@@ -582,12 +506,6 @@ class Steps(unittest.TestCase):
         step = {"id": "s", "title": "t", "expected": "e", "checks": [{"noGaps": "window"}]}
         self.assertEqual(walker(host, self.out, [step]).walk_steps()[0]["status"], "fail")
 
-    def test_the_shutter_step_sets_a_bright_desktop_and_scans_for_gaps(self):
-        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-        step = next(s for s in steps if s["id"] == "shutter-closed")
-        self.assertEqual(step["actions"][0]["op"], "brightDesktop")
-        self.assertIn({"noGaps": "window"}, step["checks"])
-
     def test_press_passes_the_scope_to_the_helper(self):
         host = FakeHost()
         walker(host, self.out, []).op_press({"by": "subrole", "value": "AXCloseButton", "within": "settings.sidebar"})
@@ -595,49 +513,20 @@ class Steps(unittest.TestCase):
 
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
-    def test_settings_is_closed_by_subrole_not_by_a_coordinate(self):
-        step = next(s for s in self.STEPS if s["id"] == "widget-size-M")
-        closes = [a for a in step["actions"] if a.get("value") == "AXCloseButton"]
-        self.assertEqual([(a["op"], a["by"], a["within"]) for a in closes], [("press", "subrole", "settings.sidebar")])
-        self.assertNotIn({"op": "click", "target": "subrole:AXCloseButton"}, step["actions"])
-
-    def test_the_3d_field_label_is_the_one_the_cockpit_sets(self):
-        source = (ROOT.parents[2] / "cockpit/src/skins/rocket/porthole-still.ts")
-        if not source.exists():
-            self.skipTest("cockpit sources not in this checkout")
-        strings = ROOT.parents[2] / "cockpit/study/rocket-r1/strings/host.js"
-        entry = re.search(r"^\s*portBig:\s*\['aria',\s*'[^']*',\s*'([^']*)'\]", strings.read_text(encoding="utf-8"), re.MULTILINE)
-        self.assertIsNotNone(entry, "the field opener's accessibility label exists in the host string table")
-        label = entry.group(1)
-        self.assertEqual(label, "Open the Model Fleet \u00b7 Or click anywhere on the view")
-        self.assertRegex(source.read_text(encoding="utf-8"), r"setAttribute\('aria-label',\s*ht\([^;\n]*'host\.portBig'\)\)")
-        text = json.dumps(self.STEPS, ensure_ascii=False)
-        self.assertIn("label:" + label, text)
-        self.assertNotIn("label:Open the 3D view", text)
+    def test_size_steps_measure_the_rendered_tile_and_capture_the_widget(self):
+        for size, points in (("S", 48), ("M", 56), ("L", 64)):
+            step = next(s for s in self.STEPS if s["id"] == "widget-size-" + size)
+            self.assertEqual(step["shot"]["window"], w.WIDGET_WINDOW)
+            self.assertIn({"frameSize": {"target": w.WIDGET_TILES, "size": [points, points]}}, step["checks"])
+            with self.assertRaises(w.WalkthroughError):
+                walk = walker(FakeHost({"windows": [widget(side=points + 8)]}), self.out, [])
+                walk.check(step["checks"][0], self.out, {})
 
     def test_help_is_chosen_with_a_real_click_so_the_app_may_take_focus_for_escape(self):
         # An accessibility press is not user input, so the app's activation is refused and Escape goes to Finder.
         step = next(s for s in self.STEPS if s["id"] == "help-map")
         self.assertIn({"op": "click", "target": "ax:status.help"}, step["actions"])
         self.assertFalse([a for a in step["actions"] if a.get("op") == "press"])
-
-    def test_the_hud_row_is_clicked_by_its_title_not_inside_the_field_key(self):
-        step = next(s for s in self.STEPS if s["id"] == "hud-select")
-        # Test build 10 (run 47962558746): since D474/#1291 each row is titled by its model first, then its facts (D637: no rank any more).
-        self.assertEqual(step["actions"][0], {"op": "click", "target": "label~:GPT-6.2 Astra · ★Med · ability"})
-        row = {"label": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier",
-               "title": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier", "frame": [1372, 142, 168, 12]}
-        second = {"label": "GPT-6.2 Sol · ★Med · ability 39.1 · $0.24/task · ability–cost frontier", "frame": [1372, 154, 168, 12]}
-        key = {"title": "Open the Model Fleet · Or click anywhere on the view", "frame": [1834, 97, 22, 22]}
-        tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, second, row]}]}
-        self.assertIs(w.resolve(tree, "label~:GPT-6.2 Astra · ★Med · ability"), row)
-
-    def test_the_effort_page_is_recognised_by_its_chart_label(self):
-        # Test build 10: the chart reads "<model>: ability (left axis) and cost per task (right axis) by effort: ..." (D515 effort screen v2).
-        step = next(s for s in self.STEPS if s["id"] == "j-press-strip")
-        exists = [c["exists"] for c in step["checks"] if "exists" in c]
-        self.assertIn("label~:ability (left axis) and cost per task (right axis) by effort", exists)
-        self.assertNotIn("label~:ability, cost and time for the published efforts", exists)
 
     def test_the_first_reading_is_timed_from_the_hook_not_from_launch(self):
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "dock.subscription.0", "frame": [1, 1, 2, 2]}]}]}
@@ -648,15 +537,6 @@ class Steps(unittest.TestCase):
         walk.walk_steps()
         self.assertEqual(len(seen), 1)
         self.assertIsNotNone(seen[0])
-
-    def test_comparison_steps_do_not_run_when_the_strip_press_fails(self):
-        steps = {s["id"]: s for s in json.loads((ROOT / "steps.json").read_text())["steps"]}
-        for later in ("j-compare-back", "j-esc-compare"):
-            self.assertEqual(steps[later]["requires"], ["j-press-strip"])
-        press = dict(steps["j-press-strip"], requires=[])
-        records = walker(FakeHost(), self.out, [press, dict(steps["j-compare-back"], requires=["j-press-strip"])]).walk_steps()
-        self.assertEqual(records[0]["status"], "fail")
-        self.assertEqual((records[1]["status"], records[1]["reason"]), ("not-run", "needs j-press-strip"))
 
     def test_a_failed_action_is_still_photographed_and_blocks_dependents(self):
         steps = [{"id": "a", "title": "t", "expected": "e", "actions": [{"op": "click", "target": "ax:gone"}]},
@@ -693,21 +573,6 @@ class Steps(unittest.TestCase):
         walk.op_awaitAbsent({"target": "ax:gone"})
         with self.assertRaises(w.WalkthroughError):
             walk.op_awaitAbsent({"target": "ax:looking", "timeout": 2})
-
-    def test_await_stable_waits_for_the_fader_bank_and_fails_while_it_keeps_changing(self):
-        host = FakeHost({"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "bank", "title": "Astra", "frame": [1, 1, 2, 2]}]}]})
-        walk = walker(host, self.out, [])
-        walk.op_awaitStable({"target": "ax:bank", "quiet": 1})
-        counter = iter(range(10 ** 6))
-        walk.tree = lambda: {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "bank", "title": str(next(counter)), "frame": [1, 1, 2, 2]}]}]}
-        with self.assertRaises(w.WalkthroughError):
-            walk.op_awaitStable({"target": "ax:bank", "quiet": 1, "timeout": 2})
-
-    def test_press_strip_waits_for_a_stable_bank_and_pages_use_the_models_label(self):
-        steps = {s["id"]: s for s in json.loads((ROOT / "steps.json").read_text())["steps"]}
-        ops = [a["op"] for a in steps["j-press-strip"]["actions"]]
-        self.assertLess(ops.index("awaitStable"), ops.index("click", ops.index("awaitStable")))
-        self.assertNotIn("label:Effort", json.dumps([steps["hud-select"], steps["j-page-effort"]]))
 
     def test_blank_render_fails(self):
         host = FakeHost({"windows": [{"frame": [0, 0, 9, 9], "id": "x"}]}, stats={"colours": 2, "dominantShare": 0.99})
@@ -759,7 +624,8 @@ class RocketReportOnly(unittest.TestCase):
 
     def test_the_rocket_only_steps_are_marked_and_nothing_else_is(self):
         steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-        self.assertEqual({s["id"] for s in steps if s.get("reportOnly")}, set(self.ROCKET))
+        self.assertEqual({s["id"] for s in steps if s.get("reportOnly")}, {"air-1440x900", "air-1470x956"})
+        self.assertFalse({"faders", "porthole-open", "j-press-strip"} & {s["id"] for s in steps})
         for step in steps:
             if step.get("reportOnly"):
                 self.assertIn(step["reportOnly"], {"D681", "D700"}, step["id"])
@@ -806,16 +672,23 @@ class NewChecks(unittest.TestCase):
         self.assertIn("1920x1080", record["reason"])
         self.assertEqual(w.failures({"steps": [record], "checks": []}), [])
 
-    def test_card_named_after_the_clicked_ring(self):
-        tree = {"windows": [{"frame": [0, 0, 90, 300], "children": [
-            {"id": "dock.subscription.a", "label": "A", "frame": [0, 10, 40, 40]},
-            {"id": "dock.subscription.b", "label": "B", "frame": [0, 60, 40, 40]},
-            {"id": "dock.card.text.name", "value": "A", "frame": [100, 10, 80, 20]}]}]}
-        self.assertEqual(self.one(FakeHost(tree), {"actions": [{"op": "clickRing", "index": 0}],
-                                                   "checks": [{"cardNamed": True}]})["status"], "pass")
-        record = self.one(FakeHost(tree), {"actions": [{"op": "clickRing", "index": 1}], "checks": [{"cardNamed": True}]})
-        self.assertEqual(record["status"], "fail")
-        self.assertIn("'B'", record["reason"])
+    def test_the_reported_tile_frame_opens_the_matching_card(self):
+        class HoverHost(FakeHost):
+            def helper(self, *args):
+                if args[0] == "move":
+                    self.tree = {"windows": [widget()]}
+                    if args[1] == 28 and args[2] == 154:
+                        self.tree["windows"][0]["children"].append(
+                            {"id": "dock.card.text.name", "value": "A", "frame": [100, 10, 80, 20]})
+                return super().helper(*args)
+
+        step = {"actions": [{"op": "hoverTile", "index": 0}], "checks": [{"cardNamed": True}]}
+        host = HoverHost({"windows": [widget()]})
+        self.assertEqual(self.one(host, step)["status"], "pass")
+        self.assertIn(("move", 28, 154, 0.5), host.calls)
+        self.assertNotIn("click", [call[0] for call in host.calls])
+        step["actions"][0]["index"] = 1
+        self.assertEqual(self.one(HoverHost({"windows": [widget()]}), step)["status"], "fail")
 
     def test_collapsed_means_gone_or_much_smaller(self):
         big = {"windows": [{"frame": [0, 0, 90, 300], "children": [{"id": "g", "frame": [1, 1, 5, 5]}]}]}
@@ -863,25 +736,10 @@ class NewChecks(unittest.TestCase):
 
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
-    def test_the_air_steps_let_only_the_flame_hang_below_the_visible_area(self):
-        # D500 (2026-11-30): the window may run its flame-only part (page px 128 - 46) past the Dock; the body stays inside.
-        # Test build 10: 1600x900 gave [1070, 35, 530, 861] in visible [0, 25, 1600, 802], 1280x960 [710, 35, 570, 926] in [0, 25, 1280, 862].
+    def test_the_air_steps_require_the_whole_te_deck_to_fit(self):
         for step_id in ("air-1440x900", "air-1470x956"):
             step = next(s for s in self.STEPS if s["id"] == step_id)
-            self.assertIn({"bodyFits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
-            self.assertNotIn({"fits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
-        for window, visible in (([1070, 35, 530, 861], [0, 25, 1600, 802]), ([710, 35, 570, 926], [0, 25, 1280, 862])):
-            facts = {"screens": [{"frame": [0, 0, visible[2], visible[3] + 98], "visible": [0, 73, visible[2], visible[3]]}]}
-            self.assertEqual(w.visible_area(facts), visible)
-            walk = walker(FakeHost({"windows": [{"frame": window, "label": "ModelPlan Cockpit"}]}), self.out, [])
-            walk.facts = facts
-            walk.check({"bodyFits": "label:ModelPlan Cockpit"}, self.out, {})
-            # The body past the Dock, or the whole window shifted down, still fails.
-            for bad in ([window[0], window[1], window[2], window[3] + 40], [window[0], window[1] + 40, window[2], window[3]]):
-                walk = walker(FakeHost({"windows": [{"frame": bad, "label": "ModelPlan Cockpit"}]}), self.out, [])
-                walk.facts = facts
-                with self.assertRaises(w.WalkthroughError):
-                    walk.check({"bodyFits": "label:ModelPlan Cockpit"}, self.out, {})
+            self.assertIn({"fits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
 
     def test_a_harness_fault_fails_the_step_and_the_walk_goes_on(self):
         class Broken(FakeHost):

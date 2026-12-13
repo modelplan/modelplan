@@ -29,8 +29,7 @@ granted to the job's shell, and a paravirtual Metal device. It needs no booking,
 nothing else shares the machine and it is discarded afterwards. For the same reason `walkthrough.py` refuses
 to run unless `RUNNER_ENVIRONMENT` is `github-hosted`: it posts real input.
 
-The default display is 1024x768, too short to open the porthole. The tool switches to the largest listed mode
-first. Hosted modes are 1x only, so pictures are not Retina; compare layout, colour and state, not fine edges.
+The tool switches to the largest listed display mode before opening the TE Deck. Hosted modes are 1x only, so pictures are not Retina; compare layout, colour and state, not fine edges.
 Do not click the wallpaper in a step: macOS then sweeps every window aside, the widget too.
 
 ## Synthetic readers
@@ -61,10 +60,10 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 
 ## Feature journeys
 
-Steps named `j-*` walk the prototype's interaction journeys (tab scope, MFD pages, option keys, press a fader strip,
-return from a comparison, ALERT lamp, Esc order). They carry few hard checks on purpose: each step's `tree.json` is
-compared with the prototype journey by a separate feature checker (PASS / BROKEN / MISSING per feature). Targets accept
-`label^:` (starts with) and `label~:` (contains), both matching the label or the title like `label:`; `clickFirst` clicks the first of several targets that is on screen.
+The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
+painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
+hovers it to recover the previous placement. The Deck walk selects a subscription and the Usage, Where, Models and
+Alerts pages, checks attachment and close, and replays all six tour pages from Settings.
 
 ## Output
 
@@ -88,21 +87,13 @@ for people and is also the job summary.
 `measures`. An `await` with `timed` records `secondsTo:<target>`: compare `cockpit-reopen` with `cockpit-open` for
 the second open (G3-42). `setDisplay` records the display it set and `fits` the frame it measured.
 
-Step checks beyond presence: `cardNamed` (the open card carries the name of the ring `clickRing` clicked),
-`collapsed` (the remembered window is gone or less than half its area), `allOnScreen` (every match lies on the
-screen, for the help map), `fits` (inside the visible area between the menu bar and the Dock) and `bodyFits` (the same, but the flame-only strip under the bell row, 82 page px at the window's scale, may hang below the Dock, D500; used for the cockpit at
-1440x900 and 1470x956; hosted modes are 1x and list neither, so 1440x900 is walked at 1600x900, the same height, and 1470x956 is skipped). `noGaps` scans the step's `window` capture (so the step must name one) for a see-through
-hairline inside the silhouette: the first fully opaque row down to the last row that is 90 % opaque must be opaque across
-at least 80 % of the central 60 % width (`silhouette_gaps.py`; the browser spec `shutter-closed-no-gap` applies the same rule). It reads
-the window's alpha, so it works on the black hosted desktop. The `brightDesktop` action (best effort, `osascript`) also sets a
-light desktop picture before the shutter step so the plain screenshot shows such a gap too.
-
-`seed.json` has one declared ring at 0%, so the widget, the collapsed sliver, the card and the cockpit are all
-photographed with an exhausted subscription. A hidden menu bar icon is not walked here: a hosted display has no
-notch, so nothing can cover the icon. Each step may name its owner ledger `requirement`.
+The card name must match the hovered tile. The collapse step requires a visible sliver and no expanded tile.
+The reveal and show-again steps compare the widget window with its earlier frame. The Deck must fit between the menu
+bar and the Dock in the display-size steps. The synthetic seed includes a subscription at 0% for the exhausted tile
+and its hover card. Each step may name its owner ledger requirement.
 
 Scripted checks: `publication-sync`, `launch`, `reader-first-reading` (seconds to the first reading on the widget),
-`alive-after-walk`, `widget-ax-frames`, `doctor-readers` (`modelplan doctor readers` before shutdown, kept as
+`alive-after-walk`, `doctor-readers` (`modelplan doctor readers` before shutdown, kept as
 `doctor-readers.json`), `reader-refresh-timing` (`--refresh`), `quit` (through the real menu item, no signal),
 `restart-launch`, `restart-no-first-run`, `restart-widget-place` (edge, width and centre along the edge; not height), `restart-station-late` (info: height differs after relaunch, a station appeared late, G3-36 family), `restart-readings`, `restart-quit`,
 `no-crash-report`.
@@ -113,10 +104,7 @@ Status `info` records a fact without passing or failing the job:
   the cockpit open; records whether public data arrived and what the cockpit shows (`fresh-profile-cockpit.png`).
 - `restart-first-use-hint`: whether a new window appeared within 15 seconds of the relaunch.
 
-`widget-ax-frames` carries the evidence for mirrored frames: the frame the app reports for the critical ring,
-red pixels there and at its reflection, what the accessibility hit test answers at both, and from `ring-card-map`
-which card opens at each painted and each reported position. When frames are mirrored the tool reflects them
-before pointing, and stops doing so by itself once the app reports true frames.
+The `tile-card-map` step records each tile frame and the name of the card it opens at that screen point.
 
 ## Dogfood seed (owner build 6, 2026-11-27)
 
@@ -147,28 +135,20 @@ they could not walk shows there as a gap), not a pass/fail of the run. The fourt
   home directory itself, Codex scratch chats under `~/Documents/Codex/<date>/<slug>`, a `~/.codex/worktrees/<uuid>`
   worktree. A session's last activity is `minutesAgo` before the moment it is written (its turns end there, never
   after it). The `d-freshen` step (`freshenSessions`) rewrites the live ones against the step's own clock and removes
-  their earlier rollouts, so each shows once, because the live strip counts only sessions active in the last five
-  minutes and none whose last activity is in the future.
+  their earlier rollouts, so its live inputs are still within the five-minute activity window.
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path).
 - Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the synced public data after
   `modelplan sync` (`add_reset_events`: the client object, manifest and state are re-addressed exactly as the CLI
   verifies them; when the manifest's identity cannot be reproduced nothing is changed and the check
   `dogfood-reset-events` says why).
-- The Resources plugin is on by default in the packaged app; nothing to seed.
 - `walk.brightDesktop` sets the light desktop picture before the first step, so every shot shows seams and halos as
   the owner sees them. `walk.skipFreshProfile` skips the 120-second fresh-profile probe (the synthetic leg keeps it).
 
-Times in seed files are `@now`, `@now-90m`, `@now+3d` (minutes, hours, days) or minutes from the walk's start. The
-zh-Hans leg launches the app with `-AppleLanguages (zh-Hans)`. `walk.targets` replaces whole target strings per
-language: the cockpit labels in zh-Hans (checked against the cockpit's own string tables by the tests) and the Codex
-tab, whose realistic name is not `Codex`. Targets the harness names itself (the porthole shutter, the cockpit's Close
-button, the status menu's Quit item) go through the same map. Dogfood-only steps carry `"profiles": ["dogfood"]`: `d-card-second` (the
-GLM card), `d-freshen`, `d-mfd-calendar` and `d-mfd-resources`. An action can carry `profiles` too: the
-critical-ring pixel probe in `widget-rest` (`mirrorPixels`) needs the synthetic seed's red ring, so it runs only on
-the synthetic leg and both dogfood legs still walk `widget-rest` and the card steps after it. Zoom: `air-1440x900` and `air-1470x956` walk the
-cockpit's Auto size; hosted Macs offer neither size, so they run at 1600x900 and 1280x960 (nearly the same height, so the same fit). The Auto size of a notched 1470x956 Air itself
-(85 % capped by the height) is covered by `ShellLayoutTests` below.
+The zh-Hans leg launches with `-AppleLanguages (zh-Hans)`. `walk.targets` supplies localized AX labels for the TE
+Deck, Settings and tour. The dogfood fixture has two readable tiles. Both dogfood legs capture their hover cards.
+The synthetic leg also captures a third tile and the exhausted tile. The 13-inch display checks use 1600x900 or
+1280x960 when the exact dimensions are unavailable.
 
 ### Two displays and the notch
 

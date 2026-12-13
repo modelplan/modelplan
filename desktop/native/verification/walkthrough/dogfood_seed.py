@@ -241,8 +241,7 @@ def retarget(value, mapping):
 
 
 def profile_actions(actions, profile):
-    """An action with 'profiles' runs only for those profiles (a seed without walk.profile is 'synthetic'), such as the
-    critical-ring pixel probe, which needs the synthetic seed's red ring."""
+    """An action with 'profiles' runs only for those profiles. The default profile is synthetic."""
     return [dict(a, then=profile_actions(a["then"], profile)) if "then" in a else a
             for a in actions if profile in a.get("profiles", (profile,))]
 
