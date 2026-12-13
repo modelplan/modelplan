@@ -4302,17 +4302,20 @@ public struct WireCockpitUsageProjectScope: Codable, Sendable {
     public let `sessionCount`: Int
     public let `projects`: [WireCockpitUsageScopedProject]
     public let `otherProjects`: Int
+    public let `models`: [WireCockpitUsageScopedModel]?
     private enum CodingKeys: String, CodingKey {
         case `subscriptionRef`
         case `sessionCount`
         case `projects`
         case `otherProjects`
+        case `models`
     }
-    public init(`subscriptionRef`: String, `sessionCount`: Int, `projects`: [WireCockpitUsageScopedProject], `otherProjects`: Int) throws {
+    public init(`subscriptionRef`: String, `sessionCount`: Int, `projects`: [WireCockpitUsageScopedProject], `otherProjects`: Int, `models`: [WireCockpitUsageScopedModel]? = nil) throws {
         self.`subscriptionRef` = `subscriptionRef`
         self.`sessionCount` = `sessionCount`
         self.`projects` = `projects`
         self.`otherProjects` = `otherProjects`
+        self.`models` = `models`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -4321,6 +4324,8 @@ public struct WireCockpitUsageProjectScope: Codable, Sendable {
         self.`sessionCount` = try c.decode(Int.self, forKey: .`sessionCount`)
         self.`projects` = try c.decode([WireCockpitUsageScopedProject].self, forKey: .`projects`)
         self.`otherProjects` = try c.decode(Int.self, forKey: .`otherProjects`)
+        if c.contains(.`models`), try c.decodeNil(forKey: .`models`) { throw WireDecodeError.invalidIdentity }
+        self.`models` = try c.decodeIfPresent([WireCockpitUsageScopedModel].self, forKey: .`models`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -4330,11 +4335,51 @@ public struct WireCockpitUsageProjectScope: Codable, Sendable {
         try c.encode(`sessionCount`, forKey: .`sessionCount`)
         try c.encode(`projects`, forKey: .`projects`)
         try c.encode(`otherProjects`, forKey: .`otherProjects`)
+        try c.encodeIfPresent(`models`, forKey: .`models`)
     }
     private func validate() throws {
         try WireValidation.reference(`subscriptionRef`)
         guard `sessionCount` >= 0 else { throw WireDecodeError.invalidBound }
         guard `otherProjects` >= 0 else { throw WireDecodeError.invalidBound }
+    }
+}
+
+public struct WireCockpitUsageScopedModel: Codable, Sendable {
+    public let `model`: String
+    public let `tokens`: Int64
+    public let `effort`: String?
+    public let `lastObservedAt`: WireTimestamp
+    private enum CodingKeys: String, CodingKey {
+        case `model`
+        case `tokens`
+        case `effort`
+        case `lastObservedAt`
+    }
+    public init(`model`: String, `tokens`: Int64, `effort`: String? = nil, `lastObservedAt`: WireTimestamp) throws {
+        self.`model` = `model`
+        self.`tokens` = `tokens`
+        self.`effort` = `effort`
+        self.`lastObservedAt` = `lastObservedAt`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`model` = try c.decode(String.self, forKey: .`model`)
+        self.`tokens` = try c.decode(Int64.self, forKey: .`tokens`)
+        self.`effort` = try c.decodeIfPresent(String.self, forKey: .`effort`)
+        self.`lastObservedAt` = try c.decode(WireTimestamp.self, forKey: .`lastObservedAt`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`model`, forKey: .`model`)
+        try c.encode(`tokens`, forKey: .`tokens`)
+        try c.encode(`effort`, forKey: .`effort`)
+        try c.encode(`lastObservedAt`, forKey: .`lastObservedAt`)
+    }
+    private func validate() throws {
+        guard `tokens` >= 0 else { throw WireDecodeError.invalidBound }
     }
 }
 
