@@ -17,6 +17,8 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-function-text:#f4f4f0;
   --te-orange-glow:0 0 5px 2px rgb(223 96 76 / .38);
   --te-white-glow:0 0 4px 1px rgb(240 240 236 / .66);
+  --te-sub-working-glow:0 0 4px 1px rgb(255 255 255 / .55);
+  --te-sub-selected-glow:0 0 5px 1.5px rgb(223 96 76 / .38);
   --te-page:#ebebe7;
   --te-page-text:#1a1a1a;
   --te-model:#ebebe7;
@@ -35,6 +37,8 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 #cockpit.te-deck[data-finish=black] {
   --te-chassis:linear-gradient(#2a2c2f,#232528); --te-frame:#0d0d0e; --te-glass:#060607;
   --te-orange-glow:0 0 6px 2px rgb(223 96 76 / .50); --te-white-glow:0 0 5px 1px rgb(240 240 236 / .66);
+  --te-sub-working-glow:0 0 5px 1.5px rgb(242 242 238 / .30);
+  --te-sub-selected-glow:var(--te-orange-glow);
   --te-wordmark-ink:var(--te-wordmark-black); --te-number:#0b0b0c; --te-number-text:#f2f2ee;
   --te-function:#4a4c50; --te-function-text:#ecece8; --te-page:#8a8c8f; --te-page-text:#111;
   --te-model:#4a4c50; --te-model-screen:#060607; --te-track:#1d1f22; --te-lever:#4a4c50;
@@ -130,13 +134,18 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck :is(.te-sub, [data-role=te-alert]) { --te-lamp-content:none }
 .te-deck :is(.te-running-lamp, .te-reminder-lamp) { position:absolute; width:3px; height:3px; top:6px; right:6px;
   background:var(--te-unlit-lamp,rgb(0 0 0 / .1)); border-radius:50%; pointer-events:none }
-.te-deck .te-sub[data-running=true][aria-pressed=false] .te-running-lamp,
 .te-deck [data-role=te-alert][data-unread]:not([data-unread="0"])[aria-pressed=false] .te-reminder-lamp {
   background:var(--te-ink); box-shadow:var(--te-white-glow);
 }
-.te-deck .te-sub[aria-pressed=true] .te-running-lamp,
 .te-deck [data-role=te-alert][aria-pressed=true] .te-reminder-lamp {
   background:var(--te-accent); box-shadow:var(--te-orange-glow);
+}
+.te-deck .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {
+  background:#f6f6f2; box-shadow:var(--te-sub-working-glow);
+}
+.te-deck .te-sub[aria-pressed=true] .te-running-lamp {
+  background:radial-gradient(circle at 40% 35%, #ffb4a3, var(--te-accent) 62%);
+  box-shadow:var(--te-sub-selected-glow);
 }
 @keyframes te-breathe { 0%,100% { opacity:1 } 50% { opacity:.35 } }
 @media (prefers-reduced-motion:no-preference) {
