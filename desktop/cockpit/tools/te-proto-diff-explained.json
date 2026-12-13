@@ -1,0 +1,4 @@
+{
+ "note": "Differences that are decided, not defects. Each entry needs a reason; part, state, theme, interaction, prop and kind are optional filters (missing = any). Add the decision row or the audit item as ref.",
+ "explained": []
+}
