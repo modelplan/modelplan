@@ -196,27 +196,36 @@ test('D24: the silver More key keeps a black window when unavailable', async ({ 
 
 for (const theme of ['day', 'night']) {
   test(`D700: GRIDALL and GRID22 at 1x (${theme})`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     const { receive } = await open(page, theme);
     expect(await receive('display', { data: readings() })).toBe(true);
     const deck = page.locator('[data-role=te-deck]');
-    await deck.evaluate(root => Promise.all(root.getAnimations().map(animation => animation.finished)));
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const title = deck.locator('.te-screen-title > b');
     await expect(title).toHaveCSS('font-size', '14px');
     await expect(title).toHaveCSS('font-weight', '700');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();
-      const boxes = [...root.querySelectorAll('[data-grid]')].map(node => {
+      const edges = node => {
         const rect = node.getBoundingClientRect();
         return [rect.left - left, rect.top - top, rect.right - left, rect.bottom - top];
-      });
+      };
+      const boxes = [...root.querySelectorAll('[data-grid]:not([data-role=te-range-key])')].map(edges);
+      const rangeKeys = [...root.querySelectorAll('[data-role=te-range-key]')].map(edges);
       const mark = root.querySelector('[data-role=wordmark]');
       const baseline = mark.ownerSVGElement.getBoundingClientRect().top + Number(mark.getAttribute('y'));
-      return { width, height, boxes, wordmarkBottom: baseline - top };
+      return { width, height, boxes, rangeKeys, wordmarkBottom: baseline - top };
     });
     expect([geometry.width, geometry.height]).toEqual([580, 528]);
-    expect(geometry.boxes).toHaveLength(24);
+    expect(geometry.boxes).toHaveLength(21);
     for (const edges of geometry.boxes) for (const edge of edges) expect(edge % 4).toBe(0);
+    // D24 divides the grid-aligned 244 pt track into three equal hit areas.
+    expect(geometry.rangeKeys).toHaveLength(3);
+    for (const [index, [left, top, right, bottom]] of geometry.rangeKeys.entries()) {
+      expect([top, bottom]).toEqual([20, 44]);
+      expect(left).toBeCloseTo(188 + index * 244 / 3, 1);
+      expect(right).toBeCloseTo(188 + (index + 1) * 244 / 3, 1);
+    }
     expect(geometry.wordmarkBottom).toBe(44);
     const centers = role => deck.locator(role).evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect();
