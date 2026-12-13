@@ -296,6 +296,7 @@ class DogfoodSeed(unittest.TestCase):
         self.assertEqual(chosen["settings-window"]["actions"][2]["target"],
                          {"within": "settings-window", "match": ["ax:settings.search", "label:管理…"]})
         self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}})
+        self.assertIn({"opened": {"within": "ax:te.glance", "match": "label^:提醒"}}, chosen["glance-open"]["checks"])
         self.assertEqual(chosen["subscriptions-window"]["actions"][-2]["target"],
                          {"within": "subscriptions-window", "match": "label:接入…"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
@@ -432,6 +433,7 @@ class DogfoodSeed(unittest.TestCase):
             prefs = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(prefs["settings"], {
                 "skin": "teBlack", "theme": "night", "language": "zh-CN", "followsSystemLanguage": False,
+                "te": {"appearance": "night", "contrast": False, "keySounds": False, "haptics": True, "selfTest": True},
             })
             with self.assertRaises(FileExistsError):
                 w.seed_capture_preferences(home, "silver", "en")

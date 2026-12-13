@@ -21,8 +21,6 @@
       "popup-card",
       "d-card-second",
       "card-pointer-away",
-      "glance-open",
-      "glance-close",
       "d-freshen",
       "cockpit-open",
       "tour-1",
@@ -57,6 +55,8 @@
       "cockpit-drag-title",
       "cockpit-put-back",
       "cockpit-close",
+      "glance-open",
+      "glance-close",
       "air-1440x900",
       "air-1470x956",
       "display-restored"

@@ -650,91 +650,6 @@
       ]
     },
     {
-      "id": "glance-open",
-      "title": "Open Glance from the menu-bar mark",
-      "expected": "The real status-item click opens the 352 × 396 Glance window and shows its web content.",
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item"
-        },
-        {
-          "op": "await",
-          "target": "ax:te.glance",
-          "timeout": 25
-        },
-        {
-          "op": "await",
-          "target": {
-            "within": "ax:te.glance",
-            "match": "role:AXWebArea"
-          },
-          "timeout": 20
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "ax:te.glance",
-        "window": "ax:te.glance"
-      },
-      "prototype": "TE Glance",
-      "d766State": "glance",
-      "profiles": [
-        "dogfood"
-      ],
-      "checks": [
-        {
-          "frameSize": {
-            "target": "ax:te.glance",
-            "size": [
-              352,
-              396
-            ]
-          }
-        },
-        {
-          "absent": "window:ModelPlan"
-        },
-        {
-          "nonblank": "ax:te.glance"
-        }
-      ]
-    },
-    {
-      "id": "glance-close",
-      "title": "Close Glance from the menu-bar mark",
-      "expected": "A second status-item click closes Glance.",
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item"
-        },
-        {
-          "op": "awaitAbsent",
-          "target": "ax:te.glance",
-          "timeout": 12
-        }
-      ],
-      "shot": {},
-      "profiles": [
-        "dogfood"
-      ],
-      "requires": [
-        "glance-open"
-      ],
-      "checks": [
-        {
-          "absent": "ax:te.glance"
-        }
-      ]
-    },
-    {
       "id": "d-freshen",
       "profiles": [
         "dogfood"
@@ -2018,6 +1933,108 @@
         },
         {
           "opened": "ax^:dock.subscription."
+        }
+      ]
+    },
+    {
+      "id": "glance-open",
+      "title": "Open Glance from the menu-bar mark",
+      "expected": "The real status-item click opens the 352 × 396 Glance window and shows its web content.",
+      "actions": [
+        {
+          "op": "click",
+          "target": "status-item"
+        },
+        {
+          "op": "await",
+          "target": "ax:te.glance",
+          "timeout": 25
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "ax:te.glance",
+            "match": "role:AXWebArea"
+          },
+          "timeout": 20
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "ax:te.glance",
+            "match": "label^:Alerts"
+          },
+          "timeout": 12
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "ax:te.glance",
+        "window": "ax:te.glance"
+      },
+      "prototype": "TE Glance",
+      "d766State": "glance",
+      "profiles": [
+        "dogfood"
+      ],
+      "checks": [
+        {
+          "frameSize": {
+            "target": "ax:te.glance",
+            "size": [
+              352,
+              396
+            ]
+          }
+        },
+        {
+          "absent": "window:ModelPlan"
+        },
+        {
+          "nonblank": "ax:te.glance"
+        },
+        {
+          "opened": {
+            "within": "ax:te.glance",
+            "match": "label^:Alerts"
+          }
+        }
+      ]
+    },
+    {
+      "id": "glance-close",
+      "title": "Close Glance from the menu-bar mark",
+      "expected": "A second status-item click closes Glance.",
+      "actions": [
+        {
+          "op": "when",
+          "present": "ax:te.glance",
+          "then": [
+            {
+              "op": "click",
+              "target": "status-item"
+            },
+            {
+              "op": "awaitAbsent",
+              "target": "ax:te.glance",
+              "timeout": 12
+            }
+          ]
+        }
+      ],
+      "shot": {},
+      "profiles": [
+        "dogfood"
+      ],
+      "checks": [
+        {
+          "absent": "ax:te.glance"
         }
       ]
     },

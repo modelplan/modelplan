@@ -887,6 +887,8 @@ def seed_capture_preferences(home, finish, language):
         json.dump({"schemaVersion": 1, "sparse": True, "core": {"favouriteModelIDs": []}, "settings": {
             "skin": style[0], "theme": style[1], "language": "zh-CN" if language == "zh-Hans" else "en",
             "followsSystemLanguage": False,
+            # The official Deck and its auxiliary panels read the nested TE appearance setting.
+            "te": {"appearance": style[1], "contrast": False, "keySounds": False, "haptics": True, "selfTest": True},
         }}, stream)
 
 
