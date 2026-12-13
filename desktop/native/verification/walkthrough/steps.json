@@ -58,12 +58,14 @@
           ]
         },
         {
-          "op": "click",
-          "target": "ax:firstRun.done"
+          "op": "press",
+          "by": "id",
+          "value": "firstRun.done"
         },
         {
-          "op": "wait",
-          "seconds": 1.5
+          "op": "awaitAbsent",
+          "target": "ax:firstRun.done",
+          "timeout": 20
         },
         {
           "op": "park"

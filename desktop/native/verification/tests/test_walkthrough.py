@@ -474,6 +474,13 @@ class Script(unittest.TestCase):
                          "widget-collapse", "widget-reveal", "cockpit-open", "cockpit-toggle-close", "cockpit-reopen",
                          "cockpit-put-back", "cockpit-drag-title", "air-1440x900", "air-1470x956"} <= ids)
 
+    def test_first_run_done_is_pressed_by_id_while_readers_change_the_layout(self):
+        step = next(s for s in self.STEPS if s["id"] == "first-run-done")
+        done = {"op": "press", "by": "id", "value": "firstRun.done"}
+        wait = {"op": "awaitAbsent", "target": "ax:firstRun.done", "timeout": 20}
+        self.assertIn(done, step["actions"])
+        self.assertGreater(step["actions"].index(wait), step["actions"].index(done))
+
     def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
         seed = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
         expected = {"glance", "settings", "subscriptions", "quota-4plans", "quota-cmd-a", "quota-range-today",

@@ -1071,8 +1071,9 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
         process, _, reading = launch_app(host, walkthrough, exe, env, log)
         try:
             walkthrough.op_press({"by": "id", "value": "firstRun.login"})
-            walkthrough.op_click({"target": "ax:firstRun.done"})
-            host.sleep(2)
+            walkthrough.op_press({"by": "id", "value": "firstRun.done"})
+            walkthrough.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
+            walkthrough.await_target(WIDGET_KEY, 20)
             walkthrough.op_click({"target": WIDGET_KEY})
         except WalkthroughError as error:
             print("fresh profile: " + str(error), flush=True)
