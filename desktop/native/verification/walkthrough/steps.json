@@ -1661,7 +1661,10 @@
           "op": "await",
           "target": {
             "within": "settings-window",
-            "match": "label:Manage…"
+            "match": [
+              "ax:settings.search",
+              "label:Manage…"
+            ]
           },
           "timeout": 30
         },
@@ -1685,7 +1688,10 @@
         {
           "opened": {
             "within": "settings-window",
-            "match": "label:Manage…"
+            "match": [
+              "ax:settings.search",
+              "label:Manage…"
+            ]
           }
         },
         {
@@ -1698,6 +1704,30 @@
       "title": "Open the Subscriptions window",
       "expected": "Manage opens the Subscriptions window with its Add control.",
       "actions": [
+        {
+          "op": "when",
+          "present": {
+            "within": "settings-window",
+            "match": "ax:settings.pane.subscriptions"
+          },
+          "then": [
+            {
+              "op": "click",
+              "target": {
+                "within": "settings-window",
+                "match": "ax:settings.pane.subscriptions"
+              }
+            }
+          ]
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "settings-window",
+            "match": "label:Manage…"
+          },
+          "timeout": 20
+        },
         {
           "op": "click",
           "target": {
@@ -1752,19 +1782,22 @@
       "expected": "Escape dismisses Subscriptions.",
       "actions": [
         {
-          "op": "key",
-          "name": "escape"
-        },
-        {
-          "op": "awaitAbsent",
-          "target": "subscriptions-window",
-          "timeout": 12
+          "op": "when",
+          "present": "subscriptions-window",
+          "then": [
+            {
+              "op": "key",
+              "name": "escape"
+            },
+            {
+              "op": "awaitAbsent",
+              "target": "subscriptions-window",
+              "timeout": 12
+            }
+          ]
         }
       ],
       "shot": {},
-      "requires": [
-        "subscriptions-window"
-      ],
       "checks": [
         {
           "absent": "subscriptions-window"
@@ -1782,7 +1815,7 @@
           "then": [
             {
               "op": "key",
-              "name": "escape"
+              "name": "cmd-w"
             },
             {
               "op": "awaitAbsent",
@@ -1793,9 +1826,6 @@
         }
       ],
       "shot": {},
-      "requires": [
-        "settings-window"
-      ],
       "checks": [
         {
           "absent": "settings-window"

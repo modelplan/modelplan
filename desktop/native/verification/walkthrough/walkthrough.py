@@ -74,6 +74,9 @@ def nodes(tree):
 
 
 def matcher(target):
+    if isinstance(target, list):
+        alternatives = [matcher(item) for item in target]
+        return lambda node: any(test(node) for test in alternatives)
     kind, _, value = target.partition(":")
     tests = {
         "ax": lambda n: n.get("id") == value,

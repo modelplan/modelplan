@@ -183,6 +183,17 @@ class WidgetTargets(unittest.TestCase):
         self.assertIsNone(w.resolve({"windows": [settings]}, w.DECK_WINDOW))
         self.assertIs(w.resolve({"windows": [settings, deck]}, w.DECK_WINDOW), deck)
 
+    def test_settings_ready_target_accepts_native_controls_or_a_rendered_te_panel(self):
+        search = {"id": "settings.search", "role": "AXTextField", "frame": [10, 10, 80, 24]}
+        manage = {"title": "Manage…", "role": "AXButton", "frame": [10, 50, 70, 24]}
+        target = {"within": "settings-window", "match": ["ax:settings.search", "label:Manage…"]}
+        window = {"role": "AXWindow", "title": "Settings", "frame": [0, 0, 200, 240], "children": [search]}
+        self.assertIs(w.resolve({"windows": [window]}, target), search)
+        window.update(title="ModelPlan Settings", children=[manage])
+        self.assertIs(w.resolve({"windows": [window]}, target), manage)
+        window["children"] = []
+        self.assertIsNone(w.resolve({"windows": [window]}, target))
+
     def test_te_top_key_resolves_widget_window_and_tiles_in_order(self):
         tree = {"windows": [widget()]}
         self.assertEqual(w.resolve(tree, w.WIDGET_WINDOW)["frame"], [0, 100, 56, 140])
@@ -282,9 +293,11 @@ class DogfoodSeed(unittest.TestCase):
         self.assertEqual(chosen["j-page-breakdown"]["checks"], [{"on": "label:去向"}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒")
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
-        self.assertEqual(chosen["settings-window"]["actions"][2]["target"], {"within": "settings-window", "match": "label:管理…"})
+        self.assertEqual(chosen["settings-window"]["actions"][2]["target"],
+                         {"within": "settings-window", "match": ["ax:settings.search", "label:管理…"]})
         self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}})
-        self.assertEqual(chosen["subscriptions-window"]["actions"][2]["target"], {"within": "subscriptions-window", "match": "label:接入…"})
+        self.assertEqual(chosen["subscriptions-window"]["actions"][-2]["target"],
+                         {"within": "subscriptions-window", "match": "label:接入…"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
         self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
