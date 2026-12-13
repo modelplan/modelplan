@@ -224,9 +224,12 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         teWindow?.close()
         if surface == nil { surface = makeSurface(application.editor) }
         guard let surface else { return }
-        if let native = surface as? NativeSettingsWindowSurface, makeTEWindow != nil, scopeConsentEntry != nil {
-            native.controller.openSubscriptionManager = { [weak self] in
-                Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+        if let native = surface as? NativeSettingsWindowSurface {
+            native.controller.showsTESurfaceControls = makeTEWindow != nil
+            if makeTEWindow != nil, scopeConsentEntry != nil {
+                native.controller.openSubscriptionManager = { [weak self] in
+                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+                }
             }
         }
         await surface.prepare()

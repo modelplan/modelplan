@@ -2,6 +2,21 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { pageId } from '../fixture.mjs';
 
+// D24 changes the DOM on pointer-down. Send the physical gesture to a verified on-screen hit target.
+async function clickControl(page, control) {
+  await expect(control).toBeVisible();
+  await expect(control).toBeEnabled();
+  const point = await control.evaluate(button => {
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const rect = button.getBoundingClientRect();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  });
+  expect(point).not.toBeNull();
+  await page.mouse.click(point.x, point.y);
+}
+
 test('D25: TE subscription management discloses one route at a time and waits for the host to confirm removal', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });
   await page.addInitScript(() => {
@@ -22,34 +37,34 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   };
   const receive = payload => page.evaluate(value => window.modelPlanTEPanel.receive(value), payload);
   expect(await receive(snapshot)).toBe(true);
-  await page.getByRole('button', { name: 'Allow reading' }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Allow reading' }));
   await expect(page.getByText('Local runtime interface')).toBeVisible();
   expect(await page.evaluate(() => window.sent)).toHaveLength(0);
-  await page.getByRole('button', { name: 'Agree and connect' }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Agree and connect' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'allow' });
-  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Remove', exact: true }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'remove' });
   expect(await receive({ ...snapshot, subscriptionPending: { id: 'codex', action: 'remove' } })).toBe(true);
-  await page.getByRole('button', { name: 'Confirm removal' }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Confirm removal' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'confirm' });
 
-  await page.getByRole('button', { name: 'Add…' }).click();
-  await page.getByRole('button', { name: /ZCode/ }).click();
-  await page.getByRole('button', { name: 'Paste an API key' }).click();
-  await page.getByRole('button', { name: 'Back' }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Add…' }));
+  await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
+  await clickControl(page, page.getByRole('button', { name: 'Paste an API key' }));
+  await clickControl(page, page.getByRole('button', { name: 'Back' }));
   await expect(page.getByRole('heading', { name: '1 subscription' })).toBeVisible();
-  await page.getByRole('button', { name: 'Add…' }).click();
-  await page.getByRole('button', { name: /ZCode/ }).click();
-  await page.getByRole('button', { name: 'Paste an API key' }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Add…' }));
+  await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
+  await clickControl(page, page.getByRole('button', { name: 'Paste an API key' }));
   await expect(page.locator('input[type=password]')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Continue to secure entry' }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Continue to secure entry' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
 
   const keyOnly = { ...snapshot.subscriptionTools[1], attached: true, routes: ['key'], actions: ['key'] };
   expect(await receive({ ...snapshot, subscriptionTools: [keyOnly], subscriptionFocus: keyOnly.id })).toBe(true);
-  await page.getByRole('button', { name: 'Paste an API key' }).click({ timeout: 2000 });
+  await clickControl(page, page.getByRole('button', { name: 'Paste an API key' }));
   await expect(page.getByRole('heading', { name: 'Add ZCode' })).toBeVisible();
-  await page.getByRole('button', { name: 'Continue to secure entry' }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Continue to secure entry' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
 });
 
@@ -77,9 +92,9 @@ test('D712: subscription rows show the route, failure reason, retry and scoped s
   await expect(page.getByText('没有读取权限')).toBeVisible();
   await expect(page.getByText('先去终端登录')).toBeVisible();
   await expect(page.getByRole('button', { name: '打开系统设置' })).toHaveCount(1);
-  await page.getByRole('button', { name: '重试', exact: true }).click();
+  await clickControl(page, page.getByRole('button', { name: '重试', exact: true }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'retry' });
-  await page.getByRole('button', { name: /ZCode/ }).click();
+  await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
   await expect(page.getByText('~/.zcode/config.json')).toBeVisible();
   await expect(page.getByText('窗口、余量、重置时间（去掉身份信息）')).toBeVisible();
   await expect(page.getByText('14:20')).toBeVisible();
@@ -153,14 +168,14 @@ async function openZCode(page, subscription) {
   const receive = pending => page.evaluate(value => window.modelPlanTEPanel.receive(value),
     pending ? { ...snapshot, subscriptionPending: pending } : snapshot);
   expect(await receive()).toBe(true);
-  await page.getByRole('button', { name: /ZCode/ }).click();
+  await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
   return receive;
 }
 
 test('a ZCode subscription reading local history can start native secure key entry', async ({ page }) => {
   await openZCode(page, { routes: ['local', 'key'], activeRoute: 'local', actions: ['key', 'revoke'] });
   const disclosure = page.locator('#te-sub-zai');
-  await disclosure.getByRole('button', { name: 'Paste an API key' }).click();
+  await clickControl(page, disclosure.getByRole('button', { name: 'Paste an API key' }));
   expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'zai', value: 'key' }]);
   await expect(page.locator('input[type=password]')).toHaveCount(0);
 });
@@ -170,13 +185,13 @@ test('a ZCode subscription reading quota by key can confirm local history separa
   const disclosure = page.locator('#te-sub-zai');
   const confirm = disclosure.getByRole('button', { name: 'Confirm local history access' });
   await expect(confirm).toHaveCount(0);
-  await disclosure.getByRole('button', { name: 'Also read local history…' }).click();
+  await clickControl(page, disclosure.getByRole('button', { name: 'Also read local history…' }));
   expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'zai', value: 'history' }]);
   await expect(confirm).toHaveCount(0);
   expect(await receive({ id: 'zai', action: 'history' })).toBe(true);
   await expect(disclosure.getByText('Usage and the 7/30-day views')).toBeVisible();
   await expect(disclosure.getByText('~/.zcode/cli/db/db.sqlite')).toBeVisible();
-  await confirm.click();
+  await clickControl(page, confirm);
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'confirm-history' });
 });
 

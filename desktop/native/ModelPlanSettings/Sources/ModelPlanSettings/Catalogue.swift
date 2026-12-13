@@ -347,7 +347,6 @@ public enum SettingsCatalogue {
             pane.groups.flatMap { group in
                 group.keys.compactMap { key -> SettingsRow? in
                     // nil means that no history producer is connected; do not show a dead row.
-                    if TESurfaceEdit.keys.contains(key) && !c.v1NormalEntry && !c.supportsTESkin { return nil }
                     if key == .refreshHistory && c.refreshHistory == nil { return nil }
                     if c.v1NormalEntry && [.theme, .opening, .countdown].contains(key) { return nil }
                     if c.v1NormalEntry && key == .loginSystemSettings && !c.systemSettingsFallbacks.contains(.loginItems) { return nil }

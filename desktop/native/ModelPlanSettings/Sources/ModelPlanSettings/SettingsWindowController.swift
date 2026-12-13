@@ -138,6 +138,7 @@ enum SettingsWords {
     private let scopeConsentEntry: ScopeConsentEntry?
     private let manageSubscriptionsButton = NSButton()
     public var openSubscriptionManager: (() -> Void)?
+    public var showsTESurfaceControls = false
     private var historyImportView: SettingsHistoryImportView?
     /// The cockpit plugin rows of the Plugins pane (CKP-PLG-54, D376), attached by the app once its plugin store is open.
     public private(set) var cockpitPluginsView: SettingsCockpitPluginsView?
@@ -449,6 +450,7 @@ enum SettingsWords {
             let consentRows = scopeConsentEntry?.retainingNonConsentRows(catalogued) ?? catalogued
             aliasServedInline = scopeConsentEntry != nil && !editor.context.subscriptions.isEmpty && consentRows.contains { $0.key == .alias }
             let visible = consentRows
+                .filter { showsTESurfaceControls || !TESurfaceEdit.keys.contains($0.key) }
                 .filter { row in
                     return !editor.connections.isAvailable || (row.key != .detectedReaders && row.key != .optionalReaders)
                 }
