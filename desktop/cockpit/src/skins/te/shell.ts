@@ -2,6 +2,7 @@
 import type { CockpitView, ShellState } from '../../bridge.js';
 import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
 import { setHiddenMembers, setMemberOrder } from '../../members.js';
+import { drawnNews, newsClock } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
@@ -74,6 +75,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     nextDeadline() {
       if (!c.model) return null;
       const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
+        newsClock.nextChange(drawnNews(c.model.data, c.model.now), c.model.now) ?? Infinity,
         c.glance ? glanceResetDeadline(c) : Infinity,
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
@@ -88,6 +90,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.refresh();
     },
     tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
+    news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
       if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) c.scope = 'all';

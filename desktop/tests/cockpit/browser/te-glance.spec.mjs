@@ -57,6 +57,25 @@ async function open(page, theme = 'day', locale = 'en') {
 }
 const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(message => message.action));
 
+test('F06: Glance Alerts follows the shared news clock for a published reset', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const id = 'glance-reset';
+  data.details.resetEvents = [{ version: 1, id, provider: 'openai', rowId: 'codex', status: 'announced',
+    publishedAt: '2026-11-04T11:00:00Z', expiresAt: '2026-11-05T11:00:00Z',
+    source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+  const news = until => receive('news', { items: [{ id, status: 'announced', untilUnixMs: until }] });
+  expect(await news(null)).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('[data-role=te-alert]').press('Enter');
+  const reset = page.locator('[data-role=te-reminder-list] li[data-level=blue]');
+  await expect(reset).toHaveCount(0);
+  expect(await news(String(now.getTime() + 60_000))).toBe(true);
+  await expect(reset).toContainText('Codex');
+  expect(await news(null)).toBe(true);
+  await expect(reset).toHaveCount(0);
+});
+
 test('D695: keys 1–4 select a subscription in Glance like on the Deck', async ({ page }) => {
   await open(page);
   await expect(page.locator('[data-role=te-subscription]')).toHaveCount(0);

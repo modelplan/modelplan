@@ -184,7 +184,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public private(set) var pluginsRunning: [String] = []
   /// D466: the app's shared news clock answers (`DockNewsClock`); handed to every page and re-sent when they change.
   public var newsItems: [CockpitNewsItem] = [] {
-    didSet { if newsItems != oldValue { page?.setNews(newsItems) } }
+    didSet {
+      guard newsItems != oldValue else { return }
+      page?.setNews(newsItems)
+      glancePage?.setNews(newsItems)
+    }
   }
   /// D474 decision 3 (C45): the app's seen-subscriptions memory; handed to every page and re-sent when it changes.
   /// Nil (an app without the store) sends nothing, so the page keeps every member.
@@ -482,6 +486,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let lastAppearance { page.updateAppearance(lastAppearance) }
     page.updateScope(selectedScope)
     page.updateRange(selectedRange)
+    page.setNews(newsItems)
     if let seenIDs { page.setSeen(seenIDs) }
     if let detectedTools { page.setDetected(detectedTools, idle: detectedIdle) }
     page.onReady = { [weak self] in
@@ -506,10 +511,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       // An open never waits on a page that is gone; the plate shows and the next page is fed when it is ready.
       let drawn = self.glanceDrawn; self.glanceDrawn = nil; drawn?()
       self.prewarmGlance()
-      if self.glancePresented, let next = self.glancePage { next.present(true, offersDeck: self.glanceOffersDeck) }
     }
     glancePage = page
     onGlancePageChanged?(page)
+    if glancePresented { page.present(true, offersDeck: glanceOffersDeck) }
     page.load()
   }
   private var glanceOffersDeck = false
@@ -530,21 +535,27 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// that is on screen, at once when there is nothing to draw yet, or when the page goes away. A Deck that is not
   /// presented leaves the fresh query to Glance.
   public func showGlance(offersDeck: Bool, drawn: @escaping @MainActor () -> Void) {
-    if glancePage == nil { glanceFailures = 0; prewarmGlance() }
-    guard let page = glancePage else { drawn(); return }
+    guard glanceEnabled else { drawn(); return }
     glancePresented = true
     glanceOffersDeck = offersDeck
     glanceDrawn = drawn
-    page.present(true, offersDeck: offersDeck)
-    if page.queryTicket != nil { glanceReady() }
+    if let page = glancePage {
+      page.present(true, offersDeck: offersDeck)
+      if page.queryTicket != nil { glanceReady() }
+    } else {
+      glanceFailures = 0
+      prewarmGlance()
+      // The empty panel may grow while the engine starts. A late page will still mount and request its data.
+      if glancePage == nil { glanceDrawn = nil; drawn() }
+    }
   }
   /// Glance went away (closed, or handed to the Deck): the page empties itself; nothing private stays in it.
   public func hideGlance() {
     guard glancePresented else { return }
     glancePresented = false
     glanceDrawn = nil; glanceReplyID = nil
-    glancePage?.present(false, offersDeck: false)
     if !presented, let ticket = requestTicket, ticket == glancePage?.queryTicket { cancelQuery() }
+    glancePage?.present(false, offersDeck: false)
   }
   private func glanceReady() {
     guard glancePresented, let page = glancePage, page.queryTicket != nil else { return }

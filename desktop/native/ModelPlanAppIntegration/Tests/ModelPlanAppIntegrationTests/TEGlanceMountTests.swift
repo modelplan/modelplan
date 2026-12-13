@@ -46,6 +46,15 @@ import ModelPlanWire
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
 
+    private func waitForPage(_ web: WKWebView, _ expression: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(8)
+        while ContinuousClock.now < deadline {
+            if (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("Glance did not show \(expression)", file: file, line: line)
+    }
+
     /// ghglm-1704-6 and F01 through the real menu-bar entry: the status button's click (`handleStatusClick`) goes through
     /// the production performers to the real Glance panel, which mounts the page in its content host and grows only
     /// after the page drew; click, click, click-away and the page's own 展开 key all go through the state machine.
@@ -178,6 +187,7 @@ import ModelPlanWire
                                                                         ownerTest: true, official: official)
         let executable = bundle.appendingPathComponent("Contents/Helpers/modelplan")
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en"])
+        try await store.update { $0.language = .english; $0.followsSystemLanguage = false }
         let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
         owner.adoptAppearance(await store.snapshot(), applied: nil)
         owner.prepare()
@@ -194,6 +204,7 @@ import ModelPlanWire
         }
         let client = GlanceEngine()
         coordinator.bind(client: client)
+        addTeardownBlock { await client.stop() }
         let content = TEGlancePageContent(owner: owner, coordinator: coordinator)
 
         var environment = TEGlanceWindow.Environment()
@@ -210,6 +221,11 @@ import ModelPlanWire
         content.enabled = true
         defer { coordinator.glanceEnabled = false; glance.handOffToDeck() }
 
+        coordinator.detectedTools = [.init(id: "zai", name: "ZCode", detected: true, quotaSources: ["runtime"])]
+        entry.handle(.markClick)
+        let panel = try XCTUnwrap(glance.panel)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertNil(coordinator.glancePage, "the mark opens before the engine is ready")
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
                                              floor: .init(storeEpoch: "te-glance", generation: 1), revision: 1)
         await coordinator.consume(.context(delivery))
@@ -217,12 +233,28 @@ import ModelPlanWire
         let web = try XCTUnwrap(page.view as? WKWebView)
         XCTAssertTrue(glance.contentHost.subviews.contains(web), "the page's web view is in the panel's content host")
 
-        entry.handle(.markClick)
-        let panel = try XCTUnwrap(glance.panel)
-        XCTAssertTrue(panel.isVisible)
-        var asked = false
-        for _ in 0..<600 where !asked { asked = await client.requests > 0; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(asked, "the shown Glance asks the engine (the Deck is closed)")
+        let consentRow = "document.querySelector('[data-act=\"consent-review:zai\"]')"
+        let consentAction = "document.querySelector('[data-role=consent-to-deck][data-tool=zai]')"
+        for open in 0..<2 {
+            await waitFor(.open, glance)
+            try await waitForPage(web, "!!" + consentRow)
+            _ = try await web.callAsyncJavaScript(consentRow + "?.click()", arguments: [:], in: nil, contentWorld: .page)
+            try await waitForPage(web, "!!" + consentAction)
+            try await waitForPage(web, "document.querySelector('.te-consent dd:nth-of-type(2)')?.textContent.includes('local runtime interface')")
+            var asked = false
+            for _ in 0..<600 where !asked { asked = await client.requests >= open + 1; try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(asked, "the shown Glance asks the engine while the Deck stays closed")
+            if open == 0 {
+                entry.handle(.markClick)
+                await waitFor(.hidden, glance)
+                try await waitForPage(web, "!" + consentRow + " && !" + consentAction)
+                await client.complete()
+                entry.handle(.markClick)
+                XCTAssertTrue(coordinator.glancePage === page, "the ready page is reopened with the same admitted facts")
+            }
+        }
+        _ = try await web.callAsyncJavaScript("document.querySelector('[data-act=all]')?.click()",
+            arguments: [:], in: nil, contentWorld: .page)
         let data = try sixSubscriptions()
         await coordinator.consume(.response(requestID: .string("te-glance"), .cockpit(.init(envelope: try WireEnvelope(
             sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation,

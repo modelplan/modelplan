@@ -296,6 +296,8 @@ import ModelPlanWire
         var hovered = false
         var opened = false
         var brightLamp: NSColor?
+        let reducesMotion = app.composition.latestSettings?.effective.reduceMotion == true ||
+            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var time: TimeInterval = 0
         let clock = { time }
         let controller = DockInteractionController(clock: clock, scheduler: DockCommonModeScheduler(clock: clock)) {
@@ -335,6 +337,9 @@ import ModelPlanWire
                     .colorAt(x: Int(anchor.maxX - 6), y: Int(anchor.minY + 6))?.usingColorSpace(.sRGB))
                 if frame == 0 {
                     brightLamp = lamp
+                } else if reducesMotion {
+                    XCTAssertEqual(try XCTUnwrap(brightLamp).redComponent, lamp.redComponent, accuracy: 1 / 255,
+                                   "Reduce Motion holds the working lamp steady")
                 } else {
                     XCTAssertGreaterThan(try XCTUnwrap(brightLamp).redComponent, lamp.redComponent + 0.3,
                                          "The working lamp breathes from peak to floor over 1.4 seconds")

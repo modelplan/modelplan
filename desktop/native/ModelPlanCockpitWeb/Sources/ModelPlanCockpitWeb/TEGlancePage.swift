@@ -26,6 +26,7 @@ import ModelPlanWire
   func updateAppearance(_ appearance: CockpitAppearance)
   func updateScope(_ key: String)
   func updateRange(_ value: CockpitRange)
+  func setNews(_ items: [CockpitNewsItem])
   func setSeen(_ ids: [String])
   func setDetected(_ tools: [CockpitDetectedTool], idle: Bool)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
@@ -84,6 +85,7 @@ import ModelPlanWire
   private var scope = "all", range: CockpitRange = .initial
   private var offersDeck = false
   public private(set) var shown = false
+  private var news: [CockpitNewsItem] = []
   private var seen: [String]?
   private var detected: (tools: [CockpitDetectedTool], idle: Bool)?
   private let web: CockpitWebView
@@ -159,14 +161,20 @@ import ModelPlanWire
     if shown { self.offersDeck = offersDeck; load() }
     guard bridge.ready, !bridge.blocked else { return }
     if shown {
-      sendVisibility()
-      if let raw = try? bridge.glance(offersDeck: offersDeck) { send(raw) }
+      sendPresentation()
     } else if wasShown {
       sendVisibility()
-      // Nothing private stays in a hidden Glance: it is emptied at once and fed again at the next open.
-      let context = bridge.context
-      Task { @MainActor [weak self] in await self?.clearPrivateViews(adopting: context) }
+      // Block the old ticket immediately, even if another open or a new engine context arrives before the receipt.
+      enqueueClear(adopting: bridge.context)
     }
+  }
+
+  private func sendPresentation() {
+    if let raw = try? bridge.news(news) { send(raw) }
+    if let seen, let raw = try? bridge.seen(seen) { send(raw) }
+    sendDetected()
+    sendVisibility()
+    if let raw = try? bridge.glance(offersDeck: offersDeck) { send(raw) }
   }
 
   private func sendVisibility() {
@@ -196,14 +204,22 @@ import ModelPlanWire
     guard bridge.ready, !bridge.blocked, let raw = try? bridge.setShell(shell) else { return }
     send(raw)
   }
+  public func setNews(_ items: [CockpitNewsItem]) {
+    news = items
+    guard shown, !ending, let raw = try? bridge.news(items) else { return }
+    send(raw)
+  }
   public func setSeen(_ ids: [String]) {
     seen = ids
-    guard bridge.ready, !bridge.blocked, let raw = try? bridge.seen(ids) else { return }
+    guard shown, !ending, let raw = try? bridge.seen(ids) else { return }
     send(raw)
   }
   public func setDetected(_ tools: [CockpitDetectedTool], idle: Bool) {
-    detected = (tools, idle)
-    guard bridge.ready, !bridge.blocked, let raw = try? bridge.detected(tools.filter(\.isValidForPage), idle: idle) else { return }
+    detected = (tools.filter(\.isValidForPage), idle)
+    sendDetected()
+  }
+  private func sendDetected() {
+    guard shown, !ending, let detected, let raw = try? bridge.detected(detected.tools, idle: detected.idle) else { return }
     send(raw)
   }
 
@@ -211,16 +227,19 @@ import ModelPlanWire
   /// that never loaded, or no receipt within 2 s disposes it).
   public func clearPrivateViews(adopting context: CockpitEngineContext?) async {
     guard !ending else { return }
-    guard bridge.ready, let raw = try? bridge.clear(adopting: context) else { discard(); return }
     await withCheckedContinuation { continuation in
       clearWaiters.append(continuation)
-      clearDeadline?.cancel()
-      clearDeadline = Task { @MainActor [weak self] in
-        do { try await Task.sleep(for: .seconds(2)) } catch { return }
-        self?.discard()
-      }
-      send(raw, clear: true) { [weak self] accepted in if !accepted { self?.discard() } }
+      enqueueClear(adopting: context)
     }
+  }
+  private func enqueueClear(adopting context: CockpitEngineContext?) {
+    guard bridge.ready, let raw = try? bridge.clear(adopting: context) else { discard(); return }
+    clearDeadline?.cancel()
+    clearDeadline = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .seconds(2)) } catch { return }
+      self?.discard()
+    }
+    send(raw, clear: true) { [weak self] accepted in if !accepted { self?.discard() } }
   }
 
   public func discard() {
@@ -279,12 +298,7 @@ import ModelPlanWire
     else { return }
     switch receipt {
     case .ready:
-      if let seen, let raw = try? bridge.seen(seen) { send(raw) }
-      if let detected, let raw = try? bridge.detected(detected.tools.filter(\.isValidForPage), idle: detected.idle) { send(raw) }
-      if shown {
-        sendVisibility()
-        if let raw = try? bridge.glance(offersDeck: offersDeck) { send(raw) }
-      }
+      if shown { sendPresentation() }
       onReady?()
     case .cleared:
       clearDeadline?.cancel(); clearDeadline = nil
@@ -292,8 +306,7 @@ import ModelPlanWire
       for waiter in waiters { waiter.resume() }
       // A Glance shown again while its hide clear was in flight is fed now (the clear kept the same context).
       if shown, bridge.queryTicket != nil {
-        sendVisibility()
-        if let raw = try? bridge.glance(offersDeck: offersDeck) { send(raw) }
+        sendPresentation()
         onReady?()
       }
     case .rendered:
