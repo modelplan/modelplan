@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, memberOrder } from '../../members.js';
+import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -37,8 +37,10 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
   const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
-    if (consent || row.state === 'off' || row.state === 'unsupported') return false;
-    return !failed || account?.valueState === 'current' || account?.valueState === 'retained';
+    if (consent || row.state === 'unsupported') return false;
+    const hasReading = account?.valueState === 'current' || account?.valueState === 'retained';
+    if (row.state === 'off') return row.reason.code === 'ok' && hasReading;
+    return !failed || hasReading || (account !== undefined && unavailableZCodeMember(row, account));
   });
   const consentRows = data.projection.rows.filter(row => needsConsent(row) && !rows.some(member => member.row === row));
   const order = memberOrder();

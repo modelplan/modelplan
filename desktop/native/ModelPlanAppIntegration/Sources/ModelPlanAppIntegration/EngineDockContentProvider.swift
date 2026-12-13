@@ -333,18 +333,21 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
+            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
+            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
+                member.account.valueState == .none
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"
                 let lastFailure = member.account.lastFailure?.code.rawValue
                 let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
                     (lastFailure != nil && lastFailure != "ok")
-                if needsConsent || row.state == .off || row.state == .unsupported || (unreadable && !hasReading) { continue }
+                // Older snapshots can still mark an admitted reading "off" with a successful reason.
+                // The account keeps its slot; makeInput still checks whether its quota is current.
+                let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
+                if needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
             }
-            // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
-            // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
-            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState != .current && member.account.valueState != .retained
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
