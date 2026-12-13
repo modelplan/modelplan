@@ -180,6 +180,37 @@ test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async
   await expect(tape.locator('[data-role=tape-lane]')).toHaveText(['Week']);
 });
 
+test('D772: the 30-day vendor lane keeps every plan-wide outage', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
+  const data = readings();
+  const [codex] = data.projection.rows;
+  const account = codex.accounts[0];
+  const at = hours => new Date(now.valueOf() + hours * 3_600_000).toISOString();
+  Object.assign(account.windows[0], { remainingPercent: 0, resetsAt: at(2) });
+  Object.assign(account.windows[1], { resetsAt: at(120) });
+  Object.assign(account.windows[2], { resetsAt: at(240) }); // The exhausted model-only pool does not stop the plan.
+  const forecast = { source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
+    runsOutAt: at(24), pace: 'tight', basis: 'recent-rate', observedAt: now.toISOString() };
+  data.details.forecasts = [forecast];
+  expect(await receive('display', { data })).toBe(true);
+
+  const lane = page.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
+  const gaps = lane.locator('.te-tape-unavailable');
+  const bands = lane.locator('.te-tape-available');
+  await expect(gaps).toHaveCount(2);
+  expect(Number(await gaps.first().getAttribute('width'))).toBeGreaterThan(0);
+  await expect(gaps.last()).toHaveAttribute('x', '11.8');
+  await expect(bands).toHaveCount(2);
+  await expect(bands.first()).toHaveAttribute('x', '0.9');
+  await expect(bands.last()).toHaveAttribute('x', '56.3');
+  await expect(lane.locator('.te-tape-reset')).toHaveAttribute('x1', '0.9');
+
+  forecast.runsOutAt = at(1);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(gaps).toHaveCount(1);
+  await expect(bands).toHaveAttribute('x', '56.3');
+});
+
 test('D712: a PAYG DeepSeek row shows its verified daily and weekly API spend', async ({ page }) => {
   const data = readings();
   const row = data.projection.rows[0];

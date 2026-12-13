@@ -24,9 +24,9 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
   return window.remaining;
 }
 
-// D24 laneSub0 and blockWin: the long lane follows the weekly window, unless another
-// plan-wide window is already exhausted or is forecast to run out first.
-function monthWindow(windows: QuotaWindow[], now: number): QuotaWindow | undefined {
+// D24 laneSub0 and blockWin: the recovery markers follow the weekly window, unless
+// another plan-wide window is already exhausted or is forecast to run out first.
+function monthMarkerWindow(windows: QuotaWindow[], now: number): QuotaWindow | undefined {
   const known = windows.filter(window => window.remaining !== null);
   const exhausted = known.filter(window => !window.full && window.remaining === 0)
     .sort((a, b) => recovery(b, now) - recovery(a, now))[0];
@@ -38,31 +38,52 @@ function monthWindow(windows: QuotaWindow[], now: number): QuotaWindow | undefin
 
 const recovery = (window: QuotaWindow, now: number) => window.reset > now ? window.reset : Infinity;
 
+function monthOutages(windows: QuotaWindow[], now: number, end: number, earlyReset: number) {
+  const outages = windows.filter(window => window.remaining !== null && !window.full).flatMap(window => {
+    const from = window.remaining === 0 ? now : Math.max(now, window.runOut ?? end);
+    const to = Math.min(end, recovery(window, now), window.wire.role === 'weekly' ? earlyReset : Infinity);
+    return from < to ? [{ from, to }] : [];
+  }).sort((a, b) => a.from - b.from);
+  const merged: typeof outages = [];
+  for (const outage of outages) {
+    const last = merged.at(-1);
+    if (last && outage.from <= last.to) last.to = Math.max(last.to, outage.to);
+    else merged.push(outage);
+  }
+  return merged;
+}
+
 /** D24 laneWin and bandsL. Each range is in the prototype's 338 pt × 7 pt lane coordinates. */
-function monthTrack(window: QuotaWindow | undefined, metered: boolean, now: number, end: number, earlyReset: number,
+function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefined, metered: boolean, now: number, end: number, earlyReset: number,
     availableTip: string, unavailableTip: string, resetTip: (at: number, measured: boolean) => string) {
   const length = 338;
   const x = (at: number) => +(Math.max(0, Math.min(1, (at - now) / (end - now))) * length).toFixed(1);
   const band = (from: number, through: number, solid: boolean) => {
     const a = x(from), b = x(through);
     if (b - a < .5) return '';
+    const inset = Math.min(.5, (b - a) / 4);
     return solid ? `<rect class="te-tape-available" x="${a}" y="0" width="${(b - a).toFixed(1)}" height="7"
       data-tip="${escapeHTML(availableTip)}"/>` :
-      `<rect class="te-tape-unavailable" x="${a + .5}" y=".5" width="${Math.max(0, b - a - 1).toFixed(1)}" height="6"
+      `<rect class="te-tape-unavailable" x="${+(a + inset).toFixed(1)}" y=".5" width="${(b - a - 2 * inset).toFixed(1)}" height="6"
       stroke-dasharray="2 2" pointer-events="all" data-tip="${escapeHTML(unavailableTip)}"/>`;
   };
   const mark = (at: number, measured: boolean) => `<line class="te-tape-reset" x1="${x(at)}" x2="${x(at)}" y1="8" y2="10.5"
       data-tip="${escapeHTML(resetTip(at, measured))}"/>`;
   let bits = band(now, end, metered);
-  if (window && !metered) {
-    const reset = recovery(window, now);
-    const back = Math.min(reset, earlyReset);
-    const stops = window.full ? back : window.remaining === 0 ? now : window.runOut ?? back;
-    bits = stops < back ? band(now, stops, true) + band(stops, back, false) + band(back, end, true) : band(now, end, true);
+  if (markerWindow && !metered) {
+    let availableFrom = now;
+    bits = '';
+    for (const { from, to } of monthOutages(windows, now, end, earlyReset)) {
+      bits += band(availableFrom, from, true) + band(from, to, false);
+      availableFrom = to;
+    }
+    bits += band(availableFrom, end, true);
+    const reset = recovery(markerWindow, now);
+    const back = markerWindow.wire.role === 'weekly' ? Math.min(reset, earlyReset) : reset;
     if (reset === back && reset <= end) bits += mark(reset, true);
-    const period = (window.wire.durationSeconds ?? 0) * 1000;
+    const period = (markerWindow.wire.durationSeconds ?? 0) * 1000;
     // Future markers are estimates for fixed cycles. A rolling window gives only its observed next reset.
-    if (window.wire.resetMode === 'fixed' && period > 0 && (end - now) / period <= 12) {
+    if (markerWindow.wire.resetMode === 'fixed' && period > 0 && (end - now) / period <= 12) {
       for (let at = reset + period; at < end; at += period) bits += mark(at, false);
     }
   }
@@ -129,10 +150,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         return at !== null && at >= now && at <= end ? [{ event, at }] : [];
       });
     const monthlyWindow = month && canUseQuotaReading(row, now) ?
-      (selected ? windows.find(window => window.remaining !== null) : monthWindow(windows, now)) : undefined;
-    const earlyReset = monthlyWindow?.wire.role === 'weekly' ? Math.min(...notices.filter(({ event }) =>
+      (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
+    const earlyReset = monthlyWindow ? Math.min(...notices.filter(({ event }) =>
       event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline').map(({ at }) => at)) : Infinity;
-    const monthBands = month ? monthTrack(monthlyWindow, metered && canUseQuotaReading(row, now), now, end, earlyReset,
+    const monthBands = month ? monthTrack(windows, monthlyWindow, metered && canUseQuotaReading(row, now), now, end, earlyReset,
       label + ' · ' + review('tapeAvailable'), label + ' · ' + review(monthlyWindow ? 'tapeUnavailable' : 'tapeNoReading'),
       (at, measured) => label + ' · ' + review(measured ? 'tapeRecovery' : 'tapeProjectedRecovery') + ' ' + stamp(at)) : '';
     const showNotices = !selected || (month ? monthlyWindow?.wire.role === 'weekly' : index === 0);
