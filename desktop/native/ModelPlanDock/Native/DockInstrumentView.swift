@@ -420,7 +420,8 @@ enum DockGripInk {
             var excluded = controls + orderedIDs.compactMap { stationRect($0) }
             if let teOverflowRect { excluded.append(teOverflowRect) }
             if teFace != nil, let emptyStationRect { excluded.append(emptyStationRect) }
-            return DockBackgroundDragRegions(body: body, excludedControls: excluded,
+            return DockBackgroundDragRegions(body: body,
+                grips: registeredGripRects.map { CGPath(rect: $0, transform: nil) }, excludedControls: excluded,
                 bodyHitTest: { [weak self] point in
                     guard let self, self.community else { return false }
                     return self.isPainted(atLocal: point)
@@ -487,6 +488,7 @@ enum DockGripInk {
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
                                 font: font, hoveredID: hoveredID, deckOpen: deckOpen)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
+        registerGripRects([layout.dragStrip], art: [layout.grip])
         self.notices = notices.filter { readings[$0.key] != nil }
         #if DEBUG
         officialPaintsForChecks += 1

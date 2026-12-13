@@ -113,6 +113,8 @@ import ModelPlanResources
                 #endif
                 return SharedEngineCockpitConsole(owner:owner,composition:composition)
             },activateSettings:activateSettings)
+        // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
+        application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
         owner.coordinator?.rangeState = application.cockpitRange
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).

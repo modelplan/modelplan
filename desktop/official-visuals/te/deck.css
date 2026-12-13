@@ -121,13 +121,20 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck:not(.te-panel) .te-key[aria-pressed=true]:not([data-role=te-range-key])::after {
   background:var(--te-accent); box-shadow:var(--te-orange-glow);
 }
-.te-deck .te-running-lamp { display:none; position:absolute; width:3px; height:3px; top:6px; right:6px;
-  background:var(--te-ink); border-radius:50%; box-shadow:var(--te-white-glow) }
-.te-deck .te-sub[data-running=true] .te-running-lamp { display:block }
-.te-deck .te-sub[data-running=true][aria-pressed=true] .te-running-lamp { right:13px }
-@keyframes te-breathe { 0%,100% { opacity:.36 } 50% { opacity:1 } }
+.te-deck .te-sub { --te-lamp-content:none }
+.te-deck .te-running-lamp { position:absolute; width:3px; height:3px; top:6px; right:6px;
+  background:var(--te-unlit-lamp,rgb(0 0 0 / .1)); border-radius:50%; pointer-events:none }
+.te-deck .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {
+  background:var(--te-ink); box-shadow:var(--te-white-glow);
+}
+.te-deck .te-sub[aria-pressed=true] .te-running-lamp {
+  background:var(--te-accent); box-shadow:var(--te-orange-glow);
+}
+@keyframes te-breathe { 0%,100% { opacity:1 } 50% { opacity:.35 } }
 @media (prefers-reduced-motion:no-preference) {
-  #cockpit.te-deck[data-active=true][data-reduce-motion=false] .te-sub[data-running=true] .te-running-lamp { animation:te-breathe 2.8s ease-in-out infinite }
+  .te-deck[data-active=true][data-reduce-motion=false] .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {
+    animation:te-breathe 2.8s cubic-bezier(.45,0,.55,1) infinite;
+  }
 }
 .te-deck[data-reduce-motion=true] .te-key,
 .te-deck[data-reduce-motion=true]:not(.te-panel) .te-key:not([data-role=te-range-key]) {

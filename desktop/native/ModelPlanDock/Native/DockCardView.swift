@@ -630,7 +630,7 @@ import CryptoKit
         content = value
         let left: CGFloat = 26, right = style.width - left
         let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
-        func field(_ id: String, _ text: String, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat = 11,
+        func field(_ id: String, _ text: String, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat = 10,
                    weight: NSFont.Weight = .medium, colour: NSColor, align: NSTextAlignment = .left,
                    parent: NSView? = nil) -> NSTextField {
             let view = NSTextField(labelWithString: text)
@@ -648,7 +648,7 @@ import CryptoKit
         func line(_ y: CGFloat) {
             let rule = NSView(frame: CGRect(x: 16, y: y, width: style.width - 32, height: 1))
             rule.wantsLayer = true
-            rule.layer?.backgroundColor = style.track.cgColor
+            rule.layer?.backgroundColor = NSColor(srgbRed: 34 / 255, green: 34 / 255, blue: 33 / 255, alpha: 1).cgColor
             rule.setAccessibilityElement(false)
             addSubview(rule)
         }
@@ -661,12 +661,12 @@ import CryptoKit
                 CGRect(x: 0, y: 0, width: width, height: 500)).height ?? label.frame.height)
         }
         func singleLineWidth(_ text: String) -> CGFloat {
-            ceil((text as NSString).size(withAttributes: [.font: font(11, .medium)]).width) + 6
+            ceil((text as NSString).size(withAttributes: [.font: font(10, .medium)]).width) + 6
         }
         var titleX = left
         if let brandImage {
             let mark = NSImageView(image: brandImage)
-            mark.frame = CGRect(x: left, y: 25, width: 16, height: 16)
+            mark.frame = CGRect(x: left, y: 25, width: 12, height: 12)
             mark.imageScaling = .scaleProportionallyDown
             mark.setAccessibilityElement(false)
             brandView = mark
@@ -683,7 +683,7 @@ import CryptoKit
         var y: CGFloat = 55
         let basis = value.rows.first { $0.id == "te.basis" }?.value
         for (id, size, weight, colour) in [("te.conclusion", CGFloat(14), NSFont.Weight.bold, style.ink),
-                                           ("te.basis", CGFloat(11), NSFont.Weight.medium, style.muted)] {
+                                           ("te.basis", CGFloat(10), NSFont.Weight.medium, style.muted)] {
             if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
                 let fieldID = text == value.sourceAndAge ? "source" : id
                 let label = field(fieldID, text, x: left, y: y, width: right - left, size: size, weight: weight, colour: colour)
@@ -817,15 +817,18 @@ import CryptoKit
             line(y + 3)
             y += 9
             if let availability, let timeline = availability.availability {
-                let labelWidth = min(52, max(34, singleLineWidth(availability.label)))
+                let labelWidth: CGFloat = 30
                 _ = field(availability.id, availability.label, x: left, y: y, width: labelWidth, colour: style.muted)
                 let band = TECardBand(timeline, ink: style.ink, track: style.track, accent: accent)
-                band.frame = CGRect(x: left + labelWidth, y: y + 4, width: 104 - labelWidth, height: 9)
+                let modelWidth = primaryModel.map { min(104, singleLineWidth($0.value)) } ?? 0
+                band.frame = CGRect(x: left + labelWidth, y: y + 2,
+                                    width: right - left - labelWidth - modelWidth - 10, height: 9)
                 band.setAccessibilityLabel(availability.label)
                 addSubview(band)
             }
             if let primaryModel {
-                let model = field(primaryModel.id, primaryModel.value, x: left + 108, y: y, width: right - left - 108,
+                let width = min(104, singleLineWidth(primaryModel.value))
+                let model = field(primaryModel.id, primaryModel.value, x: right - width, y: y, width: width,
                                   colour: style.ink, align: .right)
                 let star = (primaryModel.value as NSString).range(of: "★")
                 if star.location != NSNotFound {
@@ -838,6 +841,8 @@ import CryptoKit
             y += 15
         }
         frame.size = CGSize(width: style.width, height: max(40, y + 17))
+        // The prototype's card gasket is full-bleed with its 1.5 pt inset clip.
+        windowRect = bounds.insetBy(dx: 1.5, dy: 1.5)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(value.name)

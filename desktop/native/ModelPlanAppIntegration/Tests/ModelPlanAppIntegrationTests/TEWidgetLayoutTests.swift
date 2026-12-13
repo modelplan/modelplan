@@ -13,9 +13,17 @@ final class TEWidgetLayoutTests: XCTestCase {
             XCTAssertEqual(face.tiles[4].minY - face.tiles[3].maxY, 8)
             XCTAssertEqual(face.topKey.minY, 4)
             XCTAssertEqual(face.topKey.height, 18)
+            let footer = CGFloat((size - 48) / 4 + 6)
+            XCTAssertEqual(face.body.maxY - face.tiles[7].maxY, footer)
+            XCTAssertEqual(face.grip.size, CGSize(width: 16, height: 3))
+            XCTAssertEqual(face.grip.midX, face.body.midX)
+            XCTAssertEqual(face.grip.minY, face.body.maxY - footer / 2 - 2)
             XCTAssertEqual(face.hidden, 5)
         }
         XCTAssertEqual(TEWidgetLayout(side: 56, count: 8).hidden, 0)
+        let horizontal = TEWidgetLayout(side: 56, count: 1, horizontal: true)
+        XCTAssertEqual(horizontal.body.maxX - horizontal.tiles[0].maxX, 8)
+        XCTAssertEqual(horizontal.grip.size, CGSize(width: 3, height: 16))
     }
     func testD695HoverDwellRestartsWhenThePointerMovesToAnotherTile() throws {
         var interaction = DockCardInteraction()
@@ -31,5 +39,29 @@ final class TEWidgetLayoutTests: XCTestCase {
         XCTAssertEqual(interaction.visibility, .hidden)
         try hover("second", at: 0.56)
         XCTAssertEqual(interaction.visibility, .hover("second"))
+    }
+
+    func testD24DrawerSwitchesAfter120MillisecondsAndLeavesAfter250Milliseconds() throws {
+        var interaction = DockCardInteraction()
+        func sample(_ id: String?, inside: Bool, at time: Double) throws {
+            let delay = interaction.visibility == .hidden ? 0.3 : 0.12
+            try interaction.step(catalogue: ["first", "second"], hoveredID: id, insideShared: inside,
+                parentOwnsHide: true, parentExpanded: true, menuActuallyOpen: false,
+                hoverDelay: delay, leaveDelay: 0.25, at: time)
+        }
+        try sample("first", inside: true, at: 0)
+        try sample("first", inside: true, at: 0.31)
+        XCTAssertEqual(interaction.visibility, .hover("first"))
+        try sample("second", inside: true, at: 0.50)
+        try sample("second", inside: true, at: 0.61)
+        XCTAssertEqual(interaction.visibility, .hover("first"))
+        try sample("second", inside: true, at: 0.62)
+        XCTAssertEqual(interaction.visibility, .hover("second"))
+        try sample(nil, inside: false, at: 1)
+        try sample(nil, inside: false, at: 1.24)
+        XCTAssertEqual(interaction.visibility, .hover("second"))
+        try sample(nil, inside: false, at: 1.25)
+        XCTAssertEqual(interaction.visibility, .hidden)
+        XCTAssertTrue(interaction.closedOnPointerLeave)
     }
 }

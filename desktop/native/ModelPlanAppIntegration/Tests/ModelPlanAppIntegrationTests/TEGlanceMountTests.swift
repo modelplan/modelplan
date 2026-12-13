@@ -55,15 +55,18 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-mount-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
-        _ = try await store.update { $0.skin = .teSilver }
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
+            helper: helper, official: nil)
         let console = DeckConsole()
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: bundle.appendingPathComponent("Contents/Helpers/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
-            createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
         defer { app.removeStatusItem(); app.composition.dock.close() }
-        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .teSilver)
+        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .graphite, "the release does not write a TE skin preference")
         app.installStatusItem(); app.renderMenu()
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")
         XCTAssertNotNil(glance.content, "the factory installs the page content")
@@ -76,6 +79,7 @@ import ModelPlanWire
         // Click: the panel is up at opacity 0 with the page mounted; it grows once the page has drawn.
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        XCTAssertEqual(console.shows, 0, "a plain click on the packaged beta mark opens Glance first")
         let panel = try XCTUnwrap(glance.panel)
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(panel.frame.size, CGSize(width: 352, height: 396))
