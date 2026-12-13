@@ -1,1 +1,0 @@
-A pull-request run that a newer push cancelled no longer leaves a failed "result" check behind: the result job of every Linux producer workflow is skipped when the run is cancelled, while a failed, skipped-by-mistake or newest-cancelled run is still red in linux-ok and modelplan-gates.

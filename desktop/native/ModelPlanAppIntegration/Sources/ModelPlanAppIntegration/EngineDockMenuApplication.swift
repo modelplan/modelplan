@@ -56,6 +56,22 @@ struct StatusNoticePresentation {
         }
     }
     private var syncingTEGlance = false
+    /// F01 (D695): the page in the Glance panel's content host (the community factory's `TEGlancePageContent`).
+    var teGlanceContent: TEGlanceContent? {
+        didSet {
+            if let oldValue, oldValue !== teGlanceContent { oldValue.enabled = false }
+            wireTEGlanceContent()
+        }
+    }
+    /// The Glance window shows the content, and the content's own entry actions reach the state machine as the
+    /// window's keys do.
+    private func wireTEGlanceContent() {
+        guard let content = teGlanceContent else { return }
+        guard let glance = teGlance as? TEGlanceWindow else { content.enabled = false; return }
+        content.route = { [weak glance] entry in glance?.environment.route(entry) }
+        content.enabled = true
+        glance.content = content
+    }
     /// The mark as the last click on it saw it (Glance opens under that copy).
     private var teMarkRect: CGRect?
     /// D695: the Deck selection a widget tile or the widget's top key asks for, attached with the TE Deck's scope channel.
@@ -1653,6 +1669,7 @@ struct StatusNoticePresentation {
         defer { syncingTEGlance = false }
         if wanted { teGlance = makeTEGlance() }
         else { teGlance?.handOffToDeck(); teGlance = nil; teEntry.glanceDidClose() }
+        wireTEGlanceContent()
     }
     private func makeTEGlance() -> TEGlanceWindow {
         var environment = TEGlanceWindow.Environment()

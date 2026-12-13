@@ -89,7 +89,11 @@ import XCTest
         controller.showFeedback(.requested)
         XCTAssertFalse(try statusField().isHidden)
         XCTAssertFalse(try statusField().stringValue.isEmpty, "the confirmation shows first")
-        try await Task.sleep(for: .milliseconds(400))
+        // Poll instead of one fixed sleep: on a loaded hosted runner the 60 ms timer can fire well after 400 ms (run 49018761425).
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(try statusField().stringValue.isEmpty), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertTrue(try statusField().stringValue.isEmpty, "and clears itself")
     }
 

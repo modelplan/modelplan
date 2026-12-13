@@ -37,6 +37,24 @@ import QuartzCore
     }
 }
 
+/// D695 / F01: the cockpit page's Glance form (#1716) that fills `contentHost`, fed by the Deck's coordinator.
+@MainActor protocol TEGlanceContent: AnyObject {
+    /// The page's view (nil while there is none: the plate alone shows).
+    var view: NSView? { get }
+    /// A new page (a rebuilt one) replaced `view`; Glance installs it.
+    var onViewChanged: (() -> Void)? { get set }
+    /// The page takes Esc first: it closes its own layers (Alerts, a preview) and then asks for `glanceEscape`.
+    var takesEscape: Bool { get }
+    /// Glance is about to grow: show and feed the page; `ready` runs once its data is on screen (or at once without any).
+    func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
+    /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
+    func didHide()
+    /// The page's own entry actions (its 展开 / 到操控台 key, its last Esc, ⌘W) go here: the entry state machine.
+    var route: ((TEEntry) -> Void)? { get set }
+    /// The app has a Glance (the TE skin): keep a loaded page for it.
+    var enabled: Bool { get set }
+}
+
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should
 /// change that (a click away, Esc, ⌘↩, ⌘W, the tear-off drag) is sent back to it through `environment.route`.
 /// Open and close are interruptible: a new move starts from the current presentation (opacity = progress).
@@ -63,6 +81,15 @@ import QuartzCore
     var environment: Environment
     /// The review recordings' 3x slow motion (D703); 1 in the product.
     var slowFactor: Double = 1
+    /// F01: the page in `contentHost`. Without content (the plate tests) Glance grows at once.
+    var content: TEGlanceContent? {
+        didSet {
+            content?.onViewChanged = { [weak self] in self?.mountContent() }
+            mountContent()
+        }
+    }
+    /// F01 (no flash of an empty plate): a fresh open waits this long at most for the page's first draw.
+    static let contentWaitSeconds = 0.3
     private(set) var phase: Phase = .hidden
     private(set) var offersDeck = false
     private(set) var origin: TEEntryOrigin = .mark
@@ -93,25 +120,66 @@ import QuartzCore
         drag = nil
         if panel.frame != place.frame { panel.setFrame(place.frame, display: false) }
         if from == 0 { setPresentation(progress: 0) }
+        mountContent()
         panel.makeKeyAndOrderFront(nil)
+        if let page = content?.view, page.superview === contentHost { panel.makeFirstResponder(page) }
         startWatching()
-        animate(opening: true, from: from)
+        guard let content, from == 0 else {
+            content?.willShow(offersDeck: offersDeck, ready: {})
+            animate(opening: true, from: from)
+            return
+        }
+        // F01: the panel is on screen at opacity 0 (WebKit paints only a visible window); it grows once the page has
+        // drawn its data, or after `contentWaitSeconds`, so the user never sees the plate without its readings.
+        generation += 1
+        let ticket = generation
+        phase = .opening
+        waitingForContent = ticket
+        content.willShow(offersDeck: offersDeck, ready: { [weak self] in self?.grow(ticket) })
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.contentWaitSeconds * slowFactor) { [weak self] in
+            MainActor.assumeIsolated { self?.grow(ticket) }
+        }
+    }
+    /// The open that waits for the page's first draw (its generation ticket); nil once it grew or was replaced.
+    private(set) var waitingForContent: Int?
+    private func grow(_ ticket: Int) {
+        guard waitingForContent == ticket, ticket == generation, phase == .opening else { return }
+        waitingForContent = nil
+        animate(opening: true, from: 0)
+    }
+
+    /// Installs the content's current view in `contentHost` (above the plate, same bounds).
+    func mountContent() {
+        guard let page = content?.view else {
+            for view in contentHost.subviews { view.removeFromSuperview() }
+            return
+        }
+        guard page.superview !== contentHost else { return }
+        for view in contentHost.subviews { view.removeFromSuperview() }
+        page.frame = contentHost.bounds
+        page.autoresizingMask = [.width, .height]
+        contentHost.addSubview(page)
+        if isVisible { panel?.makeFirstResponder(page) }
     }
 
     func close() {
         guard isVisible else { return }
+        waitingForContent = nil
         stopWatching()
         drag = nil
         animate(opening: false, from: currentProgress())
     }
 
     func handOffToDeck() {
+        let wasShown = phase != .hidden
+        waitingForContent = nil
         stopWatching()
         generation += 1
         phase = .hidden
         drag = nil
         panel?.orderOut(nil)
         setPresentation(progress: 0)
+        if wasShown { content?.didHide() }
     }
 
     /// The presentation's progress (opacity), for an interrupted move.
@@ -177,6 +245,7 @@ import QuartzCore
         case .closing:
             phase = .hidden
             panel?.orderOut(nil)
+            content?.didHide()
             onClosed?()
         case .hidden, .open: break
         }
@@ -187,7 +256,11 @@ import QuartzCore
     func key(_ event: NSEvent) -> Bool {
         guard isVisible else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if event.keyCode == 53, flags.isEmpty { environment.route(.glanceEscape); return true }
+        // F01: with the page up, Esc goes to it first (it closes Alerts or a preview, then asks for glanceEscape).
+        if event.keyCode == 53, flags.isEmpty {
+            if content?.takesEscape == true { return false }
+            environment.route(.glanceEscape); return true
+        }
         if flags == .command, event.keyCode == 36 || event.keyCode == 76 { environment.route(.glanceToDeck); return true }
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" { environment.route(.glanceDismiss); return true }
         return false
