@@ -156,6 +156,9 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     if ('tokens' in session && counted.get(position)?.has(model)) continue;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
+    // Older deliveries can name a different model in Where and in live details for the same
+    // thread. Remember both published observations, while the session join below assigns tokens once.
+    addUsage(model, effort, at, 0, position);
     const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
     const id = position + ':' + session.sessionRef;
     const previous = sessions.get(id);

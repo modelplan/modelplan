@@ -372,6 +372,17 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-dial-scale .te-recommended-star:nth-of-type(10) { transform:translateX(12px) }
 .te-deck .te-dial-scale circle { fill:var(--te-rule) }
 .te-deck .te-dial-scale .current + circle { fill:var(--te-accent); filter:drop-shadow(0 0 3px var(--te-accent)) }
+/* D24 hit zones cover each printed label and its indicator. */
+.te-deck .te-detent-key { position:absolute; width:32px; height:30px; padding:0; border:0; border-radius:6px;
+  background:transparent; cursor:pointer }
+.te-deck .te-detent-key[data-act="effort:low"] { left:438px; top:465px }
+.te-deck .te-detent-key[data-act="effort:medium"] { left:448px; top:427px }
+.te-deck .te-detent-key[data-act="effort:high"] { left:484px; top:410px }
+.te-deck .te-detent-key[data-act="effort:xhigh"] { left:520px; top:427px }
+.te-deck .te-detent-key[data-act="effort:max"] { left:530px; top:465px }
+.te-deck .te-detent-key:enabled:hover { background:color-mix(in srgb,var(--te-accent) 14%,transparent) }
+.te-deck .te-detent-key[data-preview=true] { box-shadow:inset 0 -2px var(--te-accent) }
+.te-deck .te-detent-key:disabled { pointer-events:none }
 /* Prototype knob: wl7, sk7, kn8r, cp7 and ix7 from the D24 material stack. */
 .te-deck .te-dial { position:absolute; left:464px; top:436px; width:72px; height:72px; border:0; border-radius:50%;
   background:var(--te-ring); box-shadow:var(--te-ring-shadow); cursor:ns-resize; touch-action:none }
@@ -559,7 +570,8 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 #cockpit.te-deck[data-form=glance] { width:352px; height:396px; border-radius:12px }
 .te-deck[data-form=glance] .te-range, .te-deck[data-form=glance] [data-role=te-close], .te-deck[data-form=glance] [data-role=te-all],
 .te-deck[data-form=glance] [data-role=te-next], .te-deck[data-form=glance] .te-pages, .te-deck[data-form=glance] .te-models,
-.te-deck[data-form=glance] .te-dot, .te-deck[data-form=glance] .te-dial-scale, .te-deck[data-form=glance] .te-dial { display:none }
+.te-deck[data-form=glance] .te-dot, .te-deck[data-form=glance] .te-dial-scale,
+.te-deck[data-form=glance] .te-dial, .te-deck[data-form=glance] .te-detent-key { display:none }
 .te-deck[data-form=glance] .te-brand { left:12px; top:12px; width:24px; height:24px }
 .te-deck[data-form=glance] .te-wordmark { left:44px; top:12px }
 .te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }

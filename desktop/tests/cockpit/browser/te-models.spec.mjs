@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from 'node:fs';
+import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
+const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
 
 test('D697 and D698: the Models key opens the effort ladder, toggles its wireframe, and previews without applying an effort', async ({ page }) => {
   const data = sampleWithDetails();
@@ -206,4 +209,161 @@ test('D712 Models keeps the English heading, legend and hint aligned on one row'
     })).toBe(true);
     if (view === 'ladder') await key.click();
   }
+});
+
+async function openOwnerModels(page, data, theme = 'day', range = '30d') {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, theme, reduceMotion: true }, shell: { ...shell, range } })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  return receive;
+}
+
+async function captureOwnerModels(page, receive, testInfo, name) {
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath(`parity-${finish}-${name}.png`), scale: 'css' });
+  }
+}
+
+function ownerModels() {
+  const data = sampleWithDetails();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const [seed] = data.details.publication.models;
+  const tiers = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const names = ['GPT-6 Luna', 'GPT-6.2 Sol', 'GPT-6.2 Astra', 'GPT-6.1 Sol'];
+  const models = names.map((name, index) => ({ ...seed, id: 'owner-' + index, name, recommended: 'medium',
+    efforts: tiers.map((effort, rank) => ({ effort, label: effort, ability: [10, 18, 21, 23, 26][rank] + index * 15,
+      cost: [0.125, 0.55, 1, 1.9, 2.5][rank] * (index ? 2 + index : 1), time: 60 + rank * 20, star: rank === 1 })) }));
+  const session = (model, index, date, effort, totalTokens) => ({
+    sessionRef: '00000000000000a' + index, subscriptionRef: ref, source: 'codex', model, effort, projectLabel: null,
+    lastObservedAt: date, totalTokens,
+  });
+  data.details.publication.models = models.slice(0, 1);
+  data.details.publishedModels = models;
+  data.details.recentSessions = [
+    session(models[0].id, 0, '2026-11-04T12:20:00Z', 'high', 40_000),
+    session(models[1].id, 1, '2026-11-04T12:19:00Z', 'high', independentCost.requests.outputOnly.totalTokens),
+  ];
+  return { data, models, session };
+}
+
+test('b14-owner-17 / D771: click the dial cap and effort detents to preview or return', async ({ page }, testInfo) => {
+  const { data } = ownerModels();
+  const receive = await openOwnerModels(page, data);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const comparison = page.locator('.te-lower h2');
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await dial.click({ position: { x: 36, y: 14 } });
+  await expect(comparison).toHaveText('Preview XH GPT-6 Luna', { timeout: 1500 });
+  await dial.click({ position: { x: 36, y: 58 } });
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await page.getByRole('button', { name: 'MAX', exact: true }).click();
+  await expect(comparison).toHaveText('Preview MAX GPT-6 Luna');
+  await captureOwnerModels(page, receive, testInfo, 'effort');
+  await page.getByRole('button', { name: 'M', exact: true }).press('Space');
+  await expect(comparison).toHaveText('Preview M GPT-6 Luna');
+  await dial.click();
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await page.getByRole('button', { name: 'L', exact: true }).click();
+  await page.getByRole('button', { name: 'H', exact: true }).click();
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+
+  const { x, y, width, height } = await dial.boundingBox();
+  const center = [x + width / 2, y + height / 2];
+  await page.mouse.move(...center);
+  await page.mouse.down();
+  await page.mouse.move(center[0] + 26, center[1]);
+  await page.mouse.up();
+  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await page.mouse.down();
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await page.mouse.up();
+  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await page.keyboard.press('Escape');
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+});
+
+test('b14-owner-29 / D771: crowded effort and model labels never overlap', async ({ page }, testInfo) => {
+  const { data, models } = ownerModels();
+  for (let i = 0; i < 8; i++) models.push({ ...structuredClone(models[2]),
+    id: 'owner-extra-' + i, name: 'GPT-6.2 Astra Extended Reasoning ' + i });
+  for (const [index, model] of models.entries()) {
+    for (const [rank, effort] of model.efforts.entries()) {
+      effort.ability = 50 + rank * 0.05;
+      effort.cost = rank < 2 ? 1 + rank * 0.2 : 90 + rank * 0.1;
+    }
+    data.details.recentSessions.push({ ...data.details.recentSessions[0], model: model.id,
+      sessionRef: '00000000000000c' + index.toString(16), effort: 'low' });
+  }
+  const receive = await openOwnerModels(page, data, 'night');
+  const modelsKey = page.getByRole('button', { name: 'Models', exact: true });
+  const chart = page.locator('[data-role=te-effort-map]');
+  await modelsKey.click();
+  for (const view of ['ladder', 'wireframe']) {
+    await expect(chart).toHaveAttribute('data-view', view);
+    await page.evaluate(() => document.fonts.ready);
+    const labels = chart.locator('.model-name, [data-role=te-tier-label]');
+    expect(await labels.evaluateAll(nodes => {
+      const boxes = nodes.map(node => node.getBBox());
+      return boxes.length >= 5 && boxes.every((a, i) => boxes.slice(i + 1).every(b =>
+        a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y));
+    }), view).toBe(true);
+    await captureOwnerModels(page, receive, testInfo, view);
+    if (view === 'ladder') await modelsKey.click();
+  }
+});
+
+test('b14-owner-28 / D771: Where and Models retain published 30-day observations when a thread changes model', async ({ page }, testInfo) => {
+  const { data, models, session } = ownerModels();
+  const [luna, sol, astra, oldSol] = models;
+  const sums = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+  const ranked = (model, thread, date, effort, total) => ({
+    sessionRef: '00000000000000a' + thread, subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model, effort, lastObservedAt: date, projectRef: null, projectKind: 'none',
+    projectState: 'none', projectLabel: null, title: model, modelApprox: false, firstObservedAt: date,
+    tokens: sums(total), costState: 'unpriced', costUsd: null, running: false, share: 0.25,
+  });
+  const sessions = [
+    ranked(astra.id, 0, '2026-10-20T12:00:00Z', 'medium', 90_400_000),
+    ranked(oldSol.id, 2, '2026-10-21T12:00:00Z', 'high', 185_300),
+    ranked(luna.id, 3, '2026-10-24T12:00:00Z', 'medium', 247_500),
+  ];
+  const seed = data.history.usage.today;
+  const empty = { ...seed, sessions: [], projects: [], sessionCount: 0, projectCount: 0, tokens: sums(0) };
+  const thirty = { ...empty, sessions, sessionCount: sessions.length, tokens: sums(90_832_800) };
+  delete thirty.subscriptionProjects;
+  data.history = { ...data.history, coverage: 'local-history', usage: {
+    measure: 'total-tokens', today: empty, recent7d: empty, recent30d: thirty,
+  } };
+  // A newer live reading of the same session currently uses Luna.
+  data.details.recentSessions = [session(luna.id, 0, '2026-11-04T12:20:00Z', 'high', 40_000),
+    session(sol.id, 1, '2026-11-04T12:19:00Z', 'high', independentCost.requests.outputOnly.totalTokens)];
+  const receive = await openOwnerModels(page, data);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await page.getByRole('button', { name: 'Where', exact: true }).click();
+  const where = page.locator('[data-role=te-where-sessions]');
+  await expect(where).toContainText(astra.name);
+  await expect(where).toContainText(oldSol.name);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });
+  await expect(chart.locator('title').filter({ hasText: oldSol.name }).first()).toBeAttached();
+  const keys = page.locator('[data-role=te-model-key]');
+  await expect(keys.nth(0)).toHaveAttribute('title', luna.name);
+  await expect(keys.nth(1)).toHaveAttribute('title', oldSol.name);
+  await expect(keys.nth(2)).toHaveAttribute('title', sol.name);
+  expect(independentCost.requests.outputOnly.totalTokens).toBeLessThan(sessions[1].tokens.total);
+  assertChartOrder(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node =>
+    ({ id: node.title, pos: node.getBoundingClientRect().left }))), [luna.name, oldSol.name, sol.name], 'Model key order');
+  await page.getByRole('button', { name: 'More +1' }).click();
+  await page.getByRole('button', { name: astra.name }).click();
+  await expect(page.locator('.te-lower h2')).toHaveText('Current ★M GPT-6.2 Astra');
+  await captureOwnerModels(page, receive, testInfo, 'history');
 });

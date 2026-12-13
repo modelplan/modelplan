@@ -2,7 +2,7 @@
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
-import { PAGE_SIZE } from './quota.js';
+import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, wipePage } from './screen.js';
 import { after } from './state.js';
@@ -25,20 +25,32 @@ export function select(c: TE, index: number) {
   c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
   c.refresh();
 }
+const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
+
+function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
+  if (!key?.current || !key.model.efforts.some(level => level.effort === key.current) ||
+      !key.model.efforts.some(level => level.effort === effort) || effort === (c.preview ?? key.current)) return;
+  if (!c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
+  c.preview = effort === key.current ? null : effort;
+  c.alerts = false; c.more = false;
+  c.refresh();
+}
+
 export function stepDial(c: TE, step: number) {
-  const key = c.models.find(entry => entry.model.id === c.modelID);
-  if (!key?.current) return;
+  const key = dialModel(c);
+  if (!key) return;
   const levels = key.model.efforts;
   const current = levels.findIndex(effort => effort.effort === (c.preview ?? key.current));
   if (current < 0) return;
   const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
-  if (next && next !== (c.preview ?? key.current) && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
-  c.preview = next && next !== key.current ? next : null;
-  c.alerts = false; c.more = false;
-  c.refresh();
+  if (next) previewEffort(c, key, next);
 }
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!c.active) return;
+  if (action.startsWith('effort:')) {
+    previewEffort(c, dialModel(c), action.slice('effort:'.length));
+    return;
+  }
   const selected = c.rows.find(row => row.id === c.scope);
   const dismissed = action === 'all' ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
@@ -218,28 +230,60 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
   dial.addEventListener('wheel', event => {
-    if (!c.active || !event.isTrusted || !event.deltaY) return;
-    stepDial(c, event.deltaY < 0 ? 1 : -1);
+    if (!c.active || !event.isTrusted) return;
+    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : -event.deltaX;
+    if (delta) stepDial(c, delta < 0 ? 1 : -1);
     event.preventDefault();
   }, { passive: false, signal: c.abort.signal });
-  let pointerAt: number | null = null;
-  let dialMoved = false;
+  let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
+    initial: number; model: string; moved: boolean; hold?: Animation } | null = null;
+  const release = () => {
+    drag?.hold?.cancel();
+    drag = null;
+    if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
+  };
   dial.addEventListener('pointerdown', event => {
-    if (!c.active || !event.isTrusted || event.button !== 0) return;
-    pointerAt = event.clientY; dialMoved = false;
+    const key = dialModel(c);
+    if (!c.active || !event.isTrusted || event.button !== 0 || dial.disabled || !key || drag) return;
+    const rect = dial.getBoundingClientRect();
+    const initial = key.model.efforts.findIndex(level => level.effort === (c.preview ?? key.current));
+    if (initial < 0) return;
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
+      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, moved: false };
     dial.setPointerCapture(event.pointerId);
-    if (c.preview) { c.holdingDial = true; c.refresh(); }
+    if (c.preview) drag.hold = after(c, dial, 260, () => {
+      if (!drag || drag.moved || !c.active || drag.model !== c.modelID) return;
+      c.holdingDial = true;
+      c.refresh();
+    });
   }, { signal: c.abort.signal });
   dial.addEventListener('pointermove', event => {
-    if (pointerAt === null || Math.abs(pointerAt - event.clientY) < 14 || !event.isTrusted) return;
-    dialMoved = true; c.holdingDial = false;
-    stepDial(c, pointerAt > event.clientY ? 1 : -1); pointerAt = event.clientY;
+    if (!drag || !event.isTrusted || event.pointerId !== drag.pointer || c.holdingDial ||
+        !c.active || drag.model !== c.modelID) return;
+    const dx = (event.clientX - drag.x) / drag.scale, dy = (event.clientY - drag.y) / drag.scale;
+    if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
+    drag.moved = true;
+    drag.hold?.cancel();
+    const key = dialModel(c);
+    const levels = key?.model.efforts ?? [];
+    const next = levels[Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)))];
+    if (next) previewEffort(c, key, next.effort);
   }, { signal: c.abort.signal });
-  const release = () => { pointerAt = null; if (c.holdingDial) { c.holdingDial = false; c.refresh(); } };
+  dial.addEventListener('pointerup', event => {
+    if (!drag || !event.isTrusted || event.pointerId !== drag.pointer) return;
+    const { centerX, centerY, scale, model, moved } = drag;
+    const held = c.holdingDial;
+    release();
+    if (held || moved || !c.active || model !== c.modelID) return;
+    const x = (event.clientX - centerX) / scale, y = (event.clientY - centerY) / scale;
+    if (Math.hypot(x, y) < 11) c.act('dial');
+    else stepDial(c, x - y > 0 ? 1 : -1);
+  }, { signal: c.abort.signal });
   dial.addEventListener('lostpointercapture', release, { signal: c.abort.signal });
+  dial.addEventListener('pointercancel', release, { signal: c.abort.signal });
   dial.addEventListener('click', event => {
-    if (!dialMoved) return;
-    dialMoved = false; event.stopPropagation();
+    // Pointer release handles the cap geometry. Keyboard activation still returns to the current effort.
+    if (event.detail > 0) event.stopPropagation();
   }, { signal: c.abort.signal });
 }
 

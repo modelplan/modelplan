@@ -115,8 +115,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
     occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
   }
-  function place(text: string, [x, y]: Position, name = false): Annotation {
-    const width = [...text].reduce((total, char) => total + (char.charCodeAt(0) > 127 ? 11 : 6.5), 2);
+  function place(text: string, [x, y]: Position, name = false): Annotation | undefined {
+    const width = [...text].reduce((total, char) =>
+      total + (char === ' ' ? 4 : /[MW@★]/.test(char) || char.charCodeAt(0) > 127 ? 12 : 8), 4);
     const middle = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: 'middle' });
     const side = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: dx < 0 ? 'end' : 'start' });
     const horizontal = [side(8, 3), side(-8, 3)];
@@ -124,13 +125,15 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const candidates = [...(name ? [...horizontal, ...vertical] : [...vertical, ...horizontal]),
       side(8, -7), side(-8, -7), side(8, 15), side(-8, 15),
       middle(0, -21), middle(0, 28), side(15, -19), side(-15, -19), side(15, 25), side(-15, 25)];
-    if (name) for (const distance of [24, 36, 48]) {
-      candidates.push(side(distance, 3), side(-distance, 3), side(distance, -12), side(-distance, -12),
-        side(distance, 19), side(-distance, 19));
+    for (const distance of [24, 36, 48, 60, 72]) {
+      candidates.push(middle(0, -distance), middle(0, distance));
+      for (const dy of [3, -12, 19, -distance, distance]) {
+        candidates.push(side(distance, dy), side(-distance, dy));
+      }
     }
     for (const candidate of candidates) {
       const left = candidate.x - (candidate.anchor === 'end' ? width : candidate.anchor === 'middle' ? width / 2 : 0);
-      const box = { left, right: left + width, top: candidate.y - 11, bottom: candidate.y + 3 };
+      const box = { left, right: left + width, top: candidate.y - 13, bottom: candidate.y + 4 };
       const fits = box.left >= 4 && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 172 : 151);
       if (fits && !occupied.some(other =>
         box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) {
@@ -138,7 +141,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
         return candidate;
       }
     }
-    return middle(0, -8);
+    // Points retain their tooltips when there is no free inline label position.
   }
   const series = seriesData.map(({ key, shown }) => {
     const focus = key === chosen;
@@ -158,8 +161,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     }).join('');
     const current = wireframe ? shown.find(point => point.effort === key.current) : undefined;
     const position = place(key.model.name, at(current ?? shown[shown.length - 1]), true);
-    const name = label(position.x, position.y, html(key.model.name),
-      'class="model-name" text-anchor="' + position.anchor + '"');
+    const name = position ? label(position.x, position.y, html(key.model.name),
+      'class="model-name" text-anchor="' + position.anchor + '"') : '';
     return `<g class="${focus ? 'focus' : 'secondary'}">${path(shown.map(point => at(point)))}${nodes}${name}</g>`;
   }).join('');
 
