@@ -11,7 +11,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case theme, size, motion, transparency, percentageMode, showPercentages, percentagePin, redBelow, yellowBelow, sliverAlert
     case showAllModels
     /// D604: the cockpit's night colourway (Settings > Appearance).
-    case skin
+    case skin, teAppearance, teContrast, teKeySounds, teHaptics, teSelfTest
     case showDock, autoHide, reveal, magnification, fullscreen, captureHiding, activeDisplay, order
     case login, automaticUpdates, menuDisplay, openShortcut, dockShortcut, language, opening, countdown, resetHints, cockpitSize
     case notificationConsent, forecast, reset, official, expiring, stale
@@ -264,6 +264,11 @@ public enum SettingsCatalogue {
         .init(.yellowBelow,"Warning threshold","变黄阈值","Yellow at or below this remaining quota, or when the forecast runs out before reset.","剩余额度不高于阈值，或预计在重置前用完时变黄。"),
         .init(.sliverAlert,"Sliver alert color","细条提示色","Allow the collapsed strip to indicate attention.","允许收起的细条提示需关注状态。"),
         .init(.showAllModels,"Show all models","显示全部模型","Off: the cockpit shows your own plans' models, up to 12. On: every published model.","关闭：驾驶舱只显示你自己订阅的模型，最多 12 个；开启：显示所有已发布的模型。"),
+        .init(.teAppearance,"Deck finish","操控台配色","Follow the system or select silver or black.","跟随系统，或选择银色或黑色。"),
+        .init(.teContrast,"Enhanced Deck contrast","增强操控台对比度","Use higher contrast on the Deck and Glance.","提高操控台和速览的对比度。"),
+        .init(.teKeySounds,"Key sounds","按键声","Play a sound when a Deck key is pressed.","按操控台按键时播放声音。"),
+        .init(.teHaptics,"Haptics","触感","Play tactile feedback on supported Macs.","在受支持的 Mac 上提供触感反馈。"),
+        .init(.teSelfTest,"Startup self-test","启动自检","Show the Deck's light check when it opens.","打开操控台时进行灯光自检。"),
         .init(.skin,"Cockpit skin","驾驶舱外观","Choose Rocket graphite/grey or TE following the system, silver or black. A new skin opens the next time you show the cockpit.","选择火箭石墨／灰，或机械面板的跟随系统、银／黑。下次打开驾驶舱时应用新皮肤。"),
         .init(.showDock,"Show Quota Gauges","显示额度仪表","Same as Show Quota Gauges in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度仪表」相同；关闭后可在那里重新打开。"),
         .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Gauges menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度仪表右键菜单里的「自动收起」相同。"),
@@ -416,6 +421,11 @@ public enum SettingsCatalogue {
         case .dockEdge: return choices(p.dockEdge)
         case .detectedReaders: return .readers(ReaderSetting.project(consent: p.readerConsent, observations: c.readerObservations).filter { $0.consent == nil })
         case .optionalReaders: return .readers(ReaderSetting.project(consent: p.readerConsent, observations: c.readerObservations).filter { $0.consent != nil })
+        case .teAppearance: return choices(p.te.appearance)
+        case .teContrast: return .toggle(p.te.contrast)
+        case .teKeySounds: return .toggle(p.te.keySounds)
+        case .teHaptics: return .toggle(p.te.haptics)
+        case .teSelfTest: return .toggle(p.te.selfTest)
         case .theme: return choices(p.theme)
         case .size: return choices(p.size)
         case .motion: return choices(p.motion)
