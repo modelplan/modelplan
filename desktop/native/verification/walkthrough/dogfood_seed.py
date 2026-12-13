@@ -81,8 +81,10 @@ def rollout_lines(session, start):
     """One Codex rollout: session_meta (cwd), then per turn task_started, turn_context, token_count, task_complete.
     The last line is at start + rollout_seconds(session)."""
     def line(moment, kind, payload):
-        return json.dumps({"timestamp": moment.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": kind, "payload": payload})
-    out = [line(start, "session_meta", {"cwd": session["cwd"], "id": session.get("id", "")})]
+        # The Codex timing reader recognizes the compact header that Codex writes.
+        return json.dumps({"timestamp": moment.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": kind, "payload": payload},
+                          separators=(",", ":"))
+    out = [line(start, "session_meta", {"cwd": session["cwd"], "id": session_id(session, start)})]
     total = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
     turns = max(1, session.get("turns", 1))
     for n in range(turns):

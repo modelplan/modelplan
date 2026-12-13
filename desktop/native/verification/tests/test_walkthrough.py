@@ -280,8 +280,11 @@ class DogfoodSeed(unittest.TestCase):
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
         self.assertEqual(chosen["j-page-breakdown"]["checks"], [{"on": "label:去向"}])
-        self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒 · ")
-        self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "window:ModelPlan Settings"})
+        self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒")
+        self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
+        self.assertEqual(chosen["settings-window"]["actions"][2]["target"], {"within": "settings-window", "match": "label:管理…"})
+        self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}})
+        self.assertEqual(chosen["subscriptions-window"]["actions"][2]["target"], {"within": "subscriptions-window", "match": "label:接入…"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
         self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
@@ -323,7 +326,9 @@ class DogfoodSeed(unittest.TestCase):
             rest = steps["widget-rest"]
             self.assertEqual(rest["shot"]["window"], w.WIDGET_WINDOW)
             with tempfile.TemporaryDirectory() as out:
-                record = walker(FakeHost({"windows": [widget()]}), Path(out), [rest]).walk_steps()[0]
+                window = widget()
+                host = FakeHost({"windows": [window]}, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
+                record = walker(host, Path(out), [rest]).walk_steps()[0]
                 self.assertEqual(record["status"], "pass", record)
 
     def test_profile_actions_filter_nested_actions(self):
@@ -389,6 +394,28 @@ class DogfoodSeed(unittest.TestCase):
             with self.assertRaises(ValueError):
                 d.write_files(home, [{"path": "../x", "text": ""}], self.NOW)
 
+    def test_codex_rollouts_use_the_timing_readers_compact_headers_and_the_filename_session_id(self):
+        with tempfile.TemporaryDirectory() as home:
+            rollout = d.write_sessions(home, self.SEED, self.NOW, live_only=True)[0]
+            lines = rollout.read_text(encoding="utf-8").splitlines()
+            header = re.compile(r'^\{"timestamp":"[^"]+","type":"\w+","payload":\{')
+            self.assertTrue(all(header.match(line) for line in lines))
+            self.assertTrue(any(',"type":"event_msg","payload":{"type":"task_started"' in line for line in lines))
+            session_id = json.loads(lines[0])["payload"]["id"]
+            self.assertTrue(session_id and rollout.name.endswith(f"-{session_id}.jsonl"))
+
+    def test_finish_preferences_use_packaged_native_keys_and_preserve_an_existing_profile(self):
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            w.seed_capture_preferences(home, "black", "zh-Hans")
+            path = home / "Library/Application Support/ModelPlan/settings.json"
+            prefs = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(prefs["settings"], {
+                "skin": "teBlack", "theme": "night", "language": "zh-CN", "followsSystemLanguage": False,
+            })
+            with self.assertRaises(FileExistsError):
+                w.seed_capture_preferences(home, "silver", "en")
+
     def test_reset_events_readdress_the_publication_or_change_nothing(self):
         import hashlib
         with tempfile.TemporaryDirectory() as cache:
@@ -437,8 +464,19 @@ class Script(unittest.TestCase):
     def test_covers_the_te_walkthrough(self):
         ids = {s["id"] for s in self.STEPS}
         self.assertTrue({"first-run-window", "card-third-tile", "card-empty-quota", "drag-carry", "drag-snap",
-                         "help-map", "first-use-hint", "cockpit-open", "cockpit-toggle-close", "cockpit-reopen",
+                         "widget-collapse", "widget-reveal", "cockpit-open", "cockpit-toggle-close", "cockpit-reopen",
                          "cockpit-detach", "cockpit-put-back", "cockpit-drag-title", "air-1440x900", "air-1470x956"} <= ids)
+
+    def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
+        seed = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+        expected = {"glance", "settings", "subscriptions", "quota-4plans", "quota-cmd-a", "quota-range-today",
+                    "quota-range-7d", "quota-range-30d", "models-ladder", "knob-preview", "usage-7d", "where-all", "alerts"}
+        for language in ("en", "zh-Hans"):
+            captures = {s["d766State"]: s["shot"]["window"] for s in d.select_steps(self.STEPS, seed, language) if "d766State" in s}
+            self.assertTrue(expected <= captures.keys(), captures)
+        workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
+        variants = re.findall(r"seed: seed-dogfood\.json\s+language: (\S+)\s+finish: (\S+)", workflow)
+        self.assertCountEqual(variants, [(language, finish) for language in ("en", "zh-Hans") for finish in ("silver", "black")])
 
     def test_the_seed_has_a_tile_at_zero(self):
         seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
@@ -446,7 +484,8 @@ class Script(unittest.TestCase):
 
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
-                 "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps"}
+                 "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
+                 "noSelection", "finish"}
         for step in self.STEPS:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
@@ -476,6 +515,26 @@ class Steps(unittest.TestCase):
         self.assertIn(("capture_window", 9), host.calls)
         self.assertEqual(record["window"]["bounds"], [100, 100, 300, 300])
         self.assertTrue((self.out / record["window"]["file"]).exists())
+
+    def test_a_declared_window_shot_cannot_pass_without_a_window_image(self):
+        host = FakeHost({"windows": [{"title": "Deck", "role": "AXWindow", "frame": [0, 0, 580, 528]}]})
+        step = {"id": "s", "title": "t", "expected": "e", "shot": {"window": "window:Deck"}}
+        record = walker(host, self.out, [step]).walk_steps()[0]
+        self.assertEqual(record["status"], "fail")
+        self.assertIn("window capture", record["reason"])
+
+    def test_selection_check_requires_a_web_area_and_rejects_selected_text(self):
+        web = {"role": "AXWebArea", "frame": [0, 0, 580, 528], "hasSelection": True}
+        deck = {"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": [web]}
+        settings = {"role": "AXWindow", "title": "ModelPlan Settings", "frame": [10, 10, 456, 416], "children": []}
+        host = FakeHost({"windows": [deck, settings]})
+        walk = walker(host, self.out, [])
+        with self.assertRaisesRegex(w.WalkthroughError, "selection"):
+            walk.check({"noSelection": "window:ModelPlan"}, self.out, {})
+        with self.assertRaisesRegex(w.WalkthroughError, "web area"):
+            walk.check({"noSelection": "window:ModelPlan Settings"}, self.out, {})
+        web["hasSelection"] = False
+        walk.check({"noSelection": "window:ModelPlan"}, self.out, {})
 
     def window_png(self, hairline_row=None, height=60, width=100):
         """A window capture: opaque with a clear 6 px margin, optionally one fully clear row (the owner's hairline)."""
@@ -529,11 +588,11 @@ class Steps(unittest.TestCase):
                 walk = walker(FakeHost({"windows": [widget(side=points + 8)]}), self.out, [])
                 walk.check(step["checks"][0], self.out, {})
 
-    def test_help_is_chosen_with_a_real_click_so_the_app_may_take_focus_for_escape(self):
-        # An accessibility press is not user input, so the app's activation is refused and Escape goes to Finder.
-        step = next(s for s in self.STEPS if s["id"] == "help-map")
-        self.assertIn({"op": "click", "target": "ax:status.help"}, step["actions"])
-        self.assertFalse([a for a in step["actions"] if a.get("op") == "press"])
+    def test_glance_walk_uses_a_real_status_click_and_captures_the_glance_window(self):
+        step = next(s for s in self.STEPS if s["id"] == "glance-open")
+        self.assertEqual(step["actions"][0], {"op": "click", "target": "status-item"})
+        self.assertEqual(step["shot"]["window"], "ax:te.glance")
+        self.assertIn({"absent": w.DECK_WINDOW}, step["checks"])
 
     def test_the_first_reading_is_timed_from_the_hook_not_from_launch(self):
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "dock.subscription.0", "frame": [1, 1, 2, 2]}]}]}
@@ -705,13 +764,11 @@ class NewChecks(unittest.TestCase):
         walk.remembered = [0, 0, 90, 300]
         walk.check({"collapsed": "window-of:ax:g"}, self.out, {})
 
-    def test_toggle_open_clicks_the_icon_when_a_prewarmed_page_only_passes_by(self):
-        # Build 6a084a0e, air-1470x956: a page caught mid-prewarm passed for an open cockpit, so the icon was never
-        # clicked and the check found nothing. "Already open" must hold a moment later, as the cockpit window.
+    def test_toggle_open_clicks_the_widget_key_when_the_deck_only_flashes_during_prewarm(self):
+        # A transient prewarm window cannot count as an open Deck.
         cockpit = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": [700, 30, 541, 775], "children": [
-                       {"role": "AXWebArea", "label": "ModelPlan Cockpit", "frame": [700, 30, 541, 775]}]}],
-                   "extras": {"children": [{"role": "AXMenuBarItem", "frame": [700, 0, 60, 24]}]}}
-        empty = {"windows": [], "extras": cockpit["extras"]}
+                       {"role": "AXWebArea", "label": "ModelPlan Cockpit", "frame": [700, 30, 541, 775]}]}, widget()]}
+        empty = {"windows": [widget()]}
 
         class Passing(FakeHost):
             def __init__(self):
@@ -726,7 +783,7 @@ class NewChecks(unittest.TestCase):
                 return super().helper(*arguments)
         host = Passing()
         walker(host, self.out, []).op_toggleCockpit({"want": "open"})
-        self.assertIn(("click", 730.0, 12.0), host.calls)
+        self.assertIn(("click", *w.centre(widget()["children"][0]["frame"])), host.calls)
         # A cockpit that stays open is left alone.
         steady = FakeHost(cockpit)
         walker(steady, self.out, []).op_toggleCockpit({"want": "open"})

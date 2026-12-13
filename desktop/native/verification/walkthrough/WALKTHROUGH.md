@@ -18,8 +18,9 @@ The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml`
 `owner_test=true`. It checks that the run is `desktop.yml` at that commit and checks the inner zip against
 `BUILD.txt`. With no live artifact it packages the ref with `--owner-test` itself; since #1594 / D665
 `desktop.yml` no longer uploads the owner test app, so new runs always package it here.
-The result is the artifact `walkthrough-<sha>`, kept seven days. The job fails when any step or check did
-not pass; the artifact uploads either way.
+The synthetic artifact is `walkthrough-<sha>`. The four finish and language artifacts below are the
+packaged macOS capture input for batch D766 comparisons. Artifacts are kept seven days and upload even when
+an assertion fails. To test a change to the walkthrough itself, also specify `--ref <walkthrough-branch>`.
 
 ## Why a separate hosted workflow
 
@@ -62,20 +63,23 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
-hovers it to recover the previous placement. The Deck walk selects a subscription and the Usage, Where, Models and
-Alerts pages, checks attachment and close, and completes every page of the guide on the first Deck open. The Settings step captures the actual window and records whether its options rendered.
+hovers it to recover the previous placement. A click on the real menu-bar item opens Glance. The Widget top key opens
+the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk checks
+attachment and close, scrolls the effort knob to an actual preview, and checks Command-A against both accessibility
+selection and the previous Deck crop. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
 
 ## Output
 
-`manifest.json` has `sourceSHA`, `artifact`, `host` (display, permissions and GPU; no user name) and:
+`manifest.json` records `sourceSHA`, `artifact`, `finish`, `language`, and `host` (display, permissions and GPU).
 
 - `steps[]`: `step`, `title`, `expected`, `prototype`, `status` (`pass`, `fail`, `not-run`, `skipped`), `reason`,
   `seconds` (how long the step took), `measures` (numbers a step records, below), `file` (full screen), `crop`
   (the named surface, when there is one), `window` (for steps whose `shot` names one: the app window holding that
   surface, captured alone with its alpha by `screencapture -o -l`, with its `bounds`; the visual comparison against
   the prototype reads it, so a clear window is transparent there and an opaque backing is not) and `tree`
-  (accessibility state then). `skipped` means this host cannot
-  walk the step, such as a display mode it does not offer; it does not fail the job.
+  (accessibility state then). `d766State` identifies the state in the batch capture set. Use the associated
+  `window.file` from a passing step, keyed by the manifest's `finish` and `language`. An absent required window capture
+  fails the step. `skipped` means the host cannot walk the step, such as a display mode it does not offer.
 - `checks[]`: `check`, `status`, `detail`. These need no judgement.
 
 `pass` on a step means only that its actions ran and its scripted checks held. Whether the picture looks right
@@ -88,7 +92,7 @@ for people and is also the job summary.
 the second open (G3-42). `setDisplay` records the display it set and `fits` the frame it measured.
 
 The card name must match the hovered tile. The collapse step requires a visible sliver and no expanded tile.
-The reveal and show-again steps compare the widget window with its earlier frame. The Deck must fit between the menu
+The reveal step compares the widget window with its earlier frame. The Deck must fit between the menu
 bar and the Dock in the display-size steps. The synthetic seed includes a subscription at 0% for the exhausted tile
 and its hover card. Each step may name its owner ledger requirement.
 
@@ -110,16 +114,19 @@ The `tile-card-map` step records each tile frame and the name of the card it ope
 
 The owner found about 30 problems in the first hour of build 6. The synthetic walk could not see them: tidy data
 (`synthetic-ok`, short names, one bank), a black notch-less desktop, English only, and nobody comparing the pictures
-with the approved designs. Every run of this workflow therefore has three legs in parallel (same wall time):
+with the approved designs. Each run packages and walks the following profiles in parallel:
 
-| Leg | Seed | Language | Steps | Artifact |
-|---|---|---|---|---|
-| `synthetic` | `seed.json` | en | every step without `profiles` | `walkthrough-<sha>` |
-| `dogfood-zh` | `seed-dogfood.json` | zh-Hans | `walk.only` of the seed | `walkthrough-dogfood-zh-<sha>` |
-| `dogfood-en` | `seed-dogfood.json` | en | `walk.only` of the seed | `walkthrough-dogfood-en-<sha>` |
+| Leg | Finish | Language | Artifact |
+|---|---|---|---|
+| `synthetic` | Default | en | `walkthrough-<sha>` |
+| `dogfood-zh` | Silver | zh-Hans | `walkthrough-dogfood-zh-<sha>` |
+| `dogfood-en` | Silver | en | `walkthrough-dogfood-en-<sha>` |
+| `dogfood-zh-black` | Black | zh-Hans | `walkthrough-dogfood-zh-black-<sha>` |
+| `dogfood-en-black` | Black | en | `walkthrough-dogfood-en-black-<sha>` |
 
-The dogfood legs are `continue-on-error`: their pictures are evidence for the coordinator's vision review (a step
-they could not walk shows there as a gap), not a pass/fail of the run. The fourth job, `notch-geometry`, is below.
+The synthetic leg uses `seed.json`. The four dogfood legs use the `walk.only` steps in `seed-dogfood.json` and save the
+finish and language through the packaged app's settings file. Their jobs retain `continue-on-error` so the coordinator
+can inspect each evidence gap. The `notch-geometry` job is described below.
 
 `seed-dogfood.json` holds, all invented and written through the files the bundled CLI reads:
 
@@ -137,7 +144,8 @@ they could not walk shows there as a gap), not a pass/fail of the run. The fourt
   after it). The `d-freshen` step (`freshenSessions`) rewrites the live ones against the step's own clock and removes
   their earlier rollouts, so its live inputs are still within the five-minute activity window.
 - A 30-day Codex history over four models and four project paths, imported before launch with
-  `modelplan history --import --first-run --offline` (the first-run import path).
+  `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
+  imported Codex turns.
 - Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the synced public data after
   `modelplan sync` (`add_reset_events`: the client object, manifest and state are re-addressed exactly as the CLI
   verifies them; when the manifest's identity cannot be reproduced nothing is changed and the check
@@ -146,7 +154,7 @@ they could not walk shows there as a gap), not a pass/fail of the run. The fourt
   the owner sees them. `walk.skipFreshProfile` skips the 120-second fresh-profile probe (the synthetic leg keeps it).
 
 The zh-Hans leg launches with `-AppleLanguages (zh-Hans)`. `walk.targets` supplies localized AX labels for the TE
-Deck, Settings and tour. The dogfood fixture has two readable tiles. Both dogfood legs capture their hover cards.
+Deck, Settings and tour. The dogfood fixture has two readable tiles. All four dogfood legs capture their hover cards.
 The synthetic leg also captures a third tile and the exhausted tile. The 13-inch display checks use 1600x900 or
 1280x960 when the exact dimensions are unavailable.
 

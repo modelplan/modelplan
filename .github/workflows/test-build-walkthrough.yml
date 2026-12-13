@@ -73,10 +73,8 @@ jobs:
           fi
           { echo "sha=$sha"; echo "artifact=$name"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
   walkthrough:
-    # Three legs in parallel (WALKTHROUGH.md "Dogfood seed"): the synthetic walk (every step, en, artifact
-    # walkthrough-<sha>) and the dogfood walk (realistic seed, light desktop, a subset that covers every surface) in
-    # zh-Hans and en (artifacts walkthrough-dogfood-<lang>-<sha>). A dogfood leg never fails the run: its pictures go
-    # to the coordinator's vision review, and a step it could not walk shows there as a gap.
+    # Keep the default synthetic gate. The four dogfood variants provide the packaged D766 evidence for both
+    # finishes and languages. Capture failures stay visible in their manifest and as non-blocking leg failures.
     name: walkthrough (${{ matrix.leg }})
     needs: resolve
     if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
@@ -94,11 +92,23 @@ jobs:
           - leg: dogfood-zh
             seed: seed-dogfood.json
             language: zh-Hans
+            finish: silver
             prefix: walkthrough-dogfood-zh
           - leg: dogfood-en
             seed: seed-dogfood.json
             language: en
+            finish: silver
             prefix: walkthrough-dogfood-en
+          - leg: dogfood-zh-black
+            seed: seed-dogfood.json
+            language: zh-Hans
+            finish: black
+            prefix: walkthrough-dogfood-zh-black
+          - leg: dogfood-en-black
+            seed: seed-dogfood.json
+            language: en
+            finish: black
+            prefix: walkthrough-dogfood-en-black
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,11 +175,14 @@ jobs:
           ARTIFACT: ${{ needs.resolve.outputs.artifact }}
           SEED: ${{ matrix.seed }}
           LANGUAGE: ${{ matrix.language }}
+          FINISH: ${{ matrix.finish }}
         run: |
           dir=desktop/native/verification/walkthrough
+          finish=()
+          if [ -n "$FINISH" ]; then finish=(--finish "$FINISH"); fi
           python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough" --home "$RUNNER_TEMP/profile" \
             --helper "$RUNNER_TEMP/walkthrough_input" --steps "$dir/steps.json" --seed "$dir/$SEED" \
-            --language "$LANGUAGE" --source-sha "$SHA" --artifact "$ARTIFACT"
+            --language "$LANGUAGE" "${finish[@]}" --source-sha "$SHA" --artifact "$ARTIFACT"
       - name: Summarise
         if: always()
         run: cat "$RUNNER_TEMP/walkthrough/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
