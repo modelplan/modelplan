@@ -10,5 +10,6 @@
   "projectKind": "repo",
   "title": "synthetic",
   "totalTokens": 1,
-  "costUsd": 42.5
+  "costUsd": 42.5,
+  "modelDisplay": "synthetic"
 }

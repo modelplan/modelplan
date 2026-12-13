@@ -201,6 +201,8 @@ type CockpitUsageWindow struct {
 	BackgroundReview *CockpitBackgroundReview `json:"backgroundReview" null:"coalesced"`
 	// SubscriptionProjects is omitted by older engines and empty when no subscriptions have attributable usage.
 	SubscriptionProjects *[]CockpitUsageProjectScope `json:"subscriptionProjects,omitempty" schema:"maxItems=128" null:"forbidden"`
+	// UnboundModels lists admitted observations with no subscription attribution before the session cap.
+	UnboundModels []CockpitUsageScopedModel `json:"unboundModels,omitempty" schema:"maxItems=128" null:"forbidden"`
 }
 
 // CockpitUsageProjectScope ranks projects within one verified subscription using its full session history for this window.
@@ -215,6 +217,7 @@ type CockpitUsageProjectScope struct {
 
 type CockpitUsageScopedModel struct {
 	Model          string    `json:"model" schema:"minLength=1,maxLength=128"`
+	ModelDisplay   *string   `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
 	Tokens         int64     `json:"tokens" schema:"minimum=0"`
 	Effort         *string   `json:"effort" null:"coalesced"`
 	LastObservedAt time.Time `json:"lastObservedAt"`
@@ -281,6 +284,7 @@ type CockpitUsageSession struct {
 	CostUsd         *float64            `json:"costUsd" null:"coalesced"`
 	CostState       CockpitCostState    `json:"costState"`
 	Model           *string             `json:"model" null:"coalesced"`
+	ModelDisplay    *string             `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
 	// ModelApprox: the model is the dated fallback for a row that has none, to be shown with "≈".
 	ModelApprox bool    `json:"modelApprox"`
 	Effort      *string `json:"effort" null:"coalesced"`

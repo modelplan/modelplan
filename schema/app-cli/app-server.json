@@ -1467,6 +1467,11 @@
         "modelApprox": {
           "type": "boolean"
         },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
+        },
         "projectKind": {
           "enum": [
             "repo",
@@ -2292,6 +2297,11 @@
           "minLength": 1,
           "type": "string"
         },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
+        },
         "tokens": {
           "minimum": 0,
           "type": "integer"
@@ -2396,6 +2406,11 @@
         },
         "modelApprox": {
           "type": "boolean"
+        },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
         },
         "projectKind": {
           "enum": [
@@ -2604,6 +2619,13 @@
         },
         "tokens": {
           "$ref": "#/$defs/CockpitUsageTokens"
+        },
+        "unboundModels": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageScopedModel"
+          },
+          "maxItems": 128,
+          "type": "array"
         }
       },
       "required": [

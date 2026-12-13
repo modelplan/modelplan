@@ -1,1 +1,1 @@
-TE restores clickable effort previews, keeps crowded chart labels apart, and retains published models observed in the selected history range.
+TE restores clickable effort previews, keeps crowded chart labels apart, and makes models seen in the selected session history range available on the model page and keys, including models without published scores.

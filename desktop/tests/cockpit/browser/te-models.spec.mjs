@@ -231,6 +231,71 @@ async function captureOwnerModels(page, receive, testInfo, name) {
   }
 }
 
+test('D698: Models includes unbound and unscored session models without attributing them to another subscription', async ({ page }, testInfo) => {
+  const { data, models, session } = ownerModels();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const older = '2026-10-21T12:19:00Z';
+  const recent = '2026-11-04T12:19:00Z';
+  data.details.recentSessions = [
+    session(models[0].id, 0, recent, 'high', 6000),
+    { ...session(models[1].id, 1, recent, 'high', independentCost.requests.outputOnly.totalTokens), subscriptionRef: null },
+  ];
+  const receive = await openOwnerModels(page, data);
+  const modelsPage = page.getByRole('button', { name: 'Models', exact: true });
+  await modelsPage.click();
+  const map = page.locator('[data-role=te-effort-map]');
+  await expect(map.locator('title').first()).toBeAttached();
+  await expect(page.getByTitle(models[1].name, { exact: true })).toBeVisible();
+  await expect(map.locator('title').filter({ hasText: models[1].name }).first()).toBeAttached();
+
+  const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+  const ranked = (index, model, modelDisplay, total, subscriptionRef) => ({
+    sessionRef: '00000000000000b' + index, source: 'codex', subscriptionRef, model, modelDisplay,
+    modelApprox: false, effort: 'medium', projectRef: null, projectKind: 'none', projectLabel: null,
+    projectState: 'unnamed', title: null, firstObservedAt: older, lastObservedAt: older, running: false,
+    tokens: tokens(total), share: 0.1, costUsd: null, costState: 'unpriced',
+  });
+  const seed = data.history.usage.today;
+  data.history.coverage = 'local-history';
+  data.history.usage.measure = 'total-tokens';
+  data.history.usage.recent30d = {
+    ...seed, projects: [], sessions: [
+      ranked(1, null, 'Unlisted Foreign', 22_000, 'ffffffffffffffff'),
+      { ...ranked(2, models[2].id, undefined, 11_000, null), modelApprox: true },
+    ], sessionCount: 4, tokens: tokens(49_000),
+    unboundModels: [{ model: 'unknown', modelDisplay: 'Unscored Aurora', effort: null, lastObservedAt: older, tokens: 12_000 }],
+    subscriptionProjects: [{ subscriptionRef: ref, projects: [], otherProjects: 0, sessionCount: 1, models: [
+      { model: 'unknown', modelDisplay: 'Unscored Nova', effort: 'high', lastObservedAt: older, tokens: 5000 },
+    ] }],
+  };
+  expect(await receive('display', { data })).toBe(true);
+  const unscored = page.getByTitle('Unscored Aurora', { exact: true });
+  await expect(unscored).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More +1', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'More +1', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unscored Nova', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Unlisted Foreign', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: models[2].name, exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await unscored.click();
+  await expect(page.locator('.te-lower h2')).toHaveText('Unscored Aurora');
+  await expect(page.getByText('No published scores', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Effort preview' })).toBeDisabled();
+  await expect(page.locator('.te-map-header')).not.toContainText('Turn to compare');
+  await expect(map.locator('title').filter({ hasText: 'Unscored Aurora' })).toHaveCount(0);
+  await captureOwnerModels(page, receive, testInfo, 'unscored');
+
+  await page.locator('[data-role=te-subscription]').first().click();
+  await expect(unscored).toHaveCount(0);
+  await expect(page.getByTitle(models[1].name, { exact: true })).toHaveCount(0);
+  await page.getByTitle('Unscored Nova', { exact: true }).click();
+  await expect(page.locator('.te-lower h2')).toHaveText('Unscored Nova');
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await expect(page.getByTitle('Unscored Nova', { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle('Unlisted Foreign', { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle(models[2].name, { exact: true })).toHaveCount(0);
+});
+
 function ownerModels() {
   const data = sampleWithDetails();
   const ref = data.subscriptions[0].subscriptionRef;

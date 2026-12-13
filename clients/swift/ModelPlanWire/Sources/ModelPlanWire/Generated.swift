@@ -3466,6 +3466,7 @@ public struct WireCockpitRecentSession: Codable, Sendable {
     public let `totalTokens`: Int64?
     public let `costUsd`: Double?
     public let `modelApprox`: Bool?
+    public let `modelDisplay`: String?
     private enum CodingKeys: String, CodingKey {
         case `sessionRef`
         case `source`
@@ -3480,8 +3481,9 @@ public struct WireCockpitRecentSession: Codable, Sendable {
         case `totalTokens`
         case `costUsd`
         case `modelApprox`
+        case `modelDisplay`
     }
-    public init(`sessionRef`: String, `source`: String, `subscriptionRef`: String? = nil, `model`: String, `effort`: String? = nil, `projectLabel`: String? = nil, `projectState`: WireCockpitProjectState? = nil, `lastObservedAt`: WireTimestamp, `projectKind`: WireCockpitProjectKind? = nil, `title`: String? = nil, `totalTokens`: Int64? = nil, `costUsd`: Double? = nil, `modelApprox`: Bool? = nil) throws {
+    public init(`sessionRef`: String, `source`: String, `subscriptionRef`: String? = nil, `model`: String, `effort`: String? = nil, `projectLabel`: String? = nil, `projectState`: WireCockpitProjectState? = nil, `lastObservedAt`: WireTimestamp, `projectKind`: WireCockpitProjectKind? = nil, `title`: String? = nil, `totalTokens`: Int64? = nil, `costUsd`: Double? = nil, `modelApprox`: Bool? = nil, `modelDisplay`: String? = nil) throws {
         self.`sessionRef` = `sessionRef`
         self.`source` = `source`
         self.`subscriptionRef` = `subscriptionRef`
@@ -3495,6 +3497,7 @@ public struct WireCockpitRecentSession: Codable, Sendable {
         self.`totalTokens` = `totalTokens`
         self.`costUsd` = `costUsd`
         self.`modelApprox` = `modelApprox`
+        self.`modelDisplay` = `modelDisplay`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -3518,6 +3521,8 @@ public struct WireCockpitRecentSession: Codable, Sendable {
         self.`costUsd` = try c.decodeIfPresent(Double.self, forKey: .`costUsd`)
         if c.contains(.`modelApprox`), try c.decodeNil(forKey: .`modelApprox`) { throw WireDecodeError.invalidIdentity }
         self.`modelApprox` = try c.decodeIfPresent(Bool.self, forKey: .`modelApprox`)
+        if c.contains(.`modelDisplay`), try c.decodeNil(forKey: .`modelDisplay`) { throw WireDecodeError.invalidIdentity }
+        self.`modelDisplay` = try c.decodeIfPresent(String.self, forKey: .`modelDisplay`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -3536,6 +3541,7 @@ public struct WireCockpitRecentSession: Codable, Sendable {
         try c.encodeIfPresent(`totalTokens`, forKey: .`totalTokens`)
         try c.encodeIfPresent(`costUsd`, forKey: .`costUsd`)
         try c.encodeIfPresent(`modelApprox`, forKey: .`modelApprox`)
+        try c.encodeIfPresent(`modelDisplay`, forKey: .`modelDisplay`)
     }
     private func validate() throws {
         try WireValidation.reference(`sessionRef`)
@@ -4346,17 +4352,20 @@ public struct WireCockpitUsageProjectScope: Codable, Sendable {
 
 public struct WireCockpitUsageScopedModel: Codable, Sendable {
     public let `model`: String
+    public let `modelDisplay`: String?
     public let `tokens`: Int64
     public let `effort`: String?
     public let `lastObservedAt`: WireTimestamp
     private enum CodingKeys: String, CodingKey {
         case `model`
+        case `modelDisplay`
         case `tokens`
         case `effort`
         case `lastObservedAt`
     }
-    public init(`model`: String, `tokens`: Int64, `effort`: String? = nil, `lastObservedAt`: WireTimestamp) throws {
+    public init(`model`: String, `modelDisplay`: String? = nil, `tokens`: Int64, `effort`: String? = nil, `lastObservedAt`: WireTimestamp) throws {
         self.`model` = `model`
+        self.`modelDisplay` = `modelDisplay`
         self.`tokens` = `tokens`
         self.`effort` = `effort`
         self.`lastObservedAt` = `lastObservedAt`
@@ -4365,6 +4374,8 @@ public struct WireCockpitUsageScopedModel: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`model` = try c.decode(String.self, forKey: .`model`)
+        if c.contains(.`modelDisplay`), try c.decodeNil(forKey: .`modelDisplay`) { throw WireDecodeError.invalidIdentity }
+        self.`modelDisplay` = try c.decodeIfPresent(String.self, forKey: .`modelDisplay`)
         self.`tokens` = try c.decode(Int64.self, forKey: .`tokens`)
         self.`effort` = try c.decodeIfPresent(String.self, forKey: .`effort`)
         self.`lastObservedAt` = try c.decode(WireTimestamp.self, forKey: .`lastObservedAt`)
@@ -4374,6 +4385,7 @@ public struct WireCockpitUsageScopedModel: Codable, Sendable {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`model`, forKey: .`model`)
+        try c.encodeIfPresent(`modelDisplay`, forKey: .`modelDisplay`)
         try c.encode(`tokens`, forKey: .`tokens`)
         try c.encode(`effort`, forKey: .`effort`)
         try c.encode(`lastObservedAt`, forKey: .`lastObservedAt`)
@@ -4440,6 +4452,7 @@ public struct WireCockpitUsageSession: Codable, Sendable {
     public let `costUsd`: Double?
     public let `costState`: WireCockpitCostState
     public let `model`: String?
+    public let `modelDisplay`: String?
     public let `modelApprox`: Bool
     public let `effort`: String?
     private enum CodingKeys: String, CodingKey {
@@ -4459,10 +4472,11 @@ public struct WireCockpitUsageSession: Codable, Sendable {
         case `costUsd`
         case `costState`
         case `model`
+        case `modelDisplay`
         case `modelApprox`
         case `effort`
     }
-    public init(`sessionRef`: String, `source`: String, `subscriptionRef`: String? = nil, `projectRef`: String? = nil, `projectKind`: WireCockpitProjectKind, `projectLabel`: String? = nil, `projectState`: WireCockpitProjectState, `title`: String? = nil, `firstObservedAt`: WireTimestamp, `lastObservedAt`: WireTimestamp, `running`: Bool, `tokens`: WireCockpitUsageTokens, `share`: Double, `costUsd`: Double? = nil, `costState`: WireCockpitCostState, `model`: String? = nil, `modelApprox`: Bool, `effort`: String? = nil) throws {
+    public init(`sessionRef`: String, `source`: String, `subscriptionRef`: String? = nil, `projectRef`: String? = nil, `projectKind`: WireCockpitProjectKind, `projectLabel`: String? = nil, `projectState`: WireCockpitProjectState, `title`: String? = nil, `firstObservedAt`: WireTimestamp, `lastObservedAt`: WireTimestamp, `running`: Bool, `tokens`: WireCockpitUsageTokens, `share`: Double, `costUsd`: Double? = nil, `costState`: WireCockpitCostState, `model`: String? = nil, `modelDisplay`: String? = nil, `modelApprox`: Bool, `effort`: String? = nil) throws {
         self.`sessionRef` = `sessionRef`
         self.`source` = `source`
         self.`subscriptionRef` = `subscriptionRef`
@@ -4479,6 +4493,7 @@ public struct WireCockpitUsageSession: Codable, Sendable {
         self.`costUsd` = `costUsd`
         self.`costState` = `costState`
         self.`model` = `model`
+        self.`modelDisplay` = `modelDisplay`
         self.`modelApprox` = `modelApprox`
         self.`effort` = `effort`
         try validate()
@@ -4501,6 +4516,8 @@ public struct WireCockpitUsageSession: Codable, Sendable {
         self.`costUsd` = try c.decodeIfPresent(Double.self, forKey: .`costUsd`)
         self.`costState` = try c.decode(WireCockpitCostState.self, forKey: .`costState`)
         self.`model` = try c.decodeIfPresent(String.self, forKey: .`model`)
+        if c.contains(.`modelDisplay`), try c.decodeNil(forKey: .`modelDisplay`) { throw WireDecodeError.invalidIdentity }
+        self.`modelDisplay` = try c.decodeIfPresent(String.self, forKey: .`modelDisplay`)
         self.`modelApprox` = try c.decode(Bool.self, forKey: .`modelApprox`)
         self.`effort` = try c.decodeIfPresent(String.self, forKey: .`effort`)
         try validate()
@@ -4524,6 +4541,7 @@ public struct WireCockpitUsageSession: Codable, Sendable {
         try c.encode(`costUsd`, forKey: .`costUsd`)
         try c.encode(`costState`, forKey: .`costState`)
         try c.encode(`model`, forKey: .`model`)
+        try c.encodeIfPresent(`modelDisplay`, forKey: .`modelDisplay`)
         try c.encode(`modelApprox`, forKey: .`modelApprox`)
         try c.encode(`effort`, forKey: .`effort`)
     }
@@ -4600,6 +4618,7 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
     public let `otherSessions`: WireCockpitUsageOther
     public let `backgroundReview`: WireCockpitBackgroundReview?
     public let `subscriptionProjects`: [WireCockpitUsageProjectScope]?
+    public let `unboundModels`: [WireCockpitUsageScopedModel]?
     private enum CodingKeys: String, CodingKey {
         case `tokens`
         case `costUsd`
@@ -4612,8 +4631,9 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
         case `otherSessions`
         case `backgroundReview`
         case `subscriptionProjects`
+        case `unboundModels`
     }
-    public init(`tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `costState`: WireCockpitCostState, `sessionCount`: Int, `projectCount`: Int, `projects`: [WireCockpitUsageProject], `sessions`: [WireCockpitUsageSession], `otherProjects`: WireCockpitUsageOther, `otherSessions`: WireCockpitUsageOther, `backgroundReview`: WireCockpitBackgroundReview? = nil, `subscriptionProjects`: [WireCockpitUsageProjectScope]? = nil) throws {
+    public init(`tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `costState`: WireCockpitCostState, `sessionCount`: Int, `projectCount`: Int, `projects`: [WireCockpitUsageProject], `sessions`: [WireCockpitUsageSession], `otherProjects`: WireCockpitUsageOther, `otherSessions`: WireCockpitUsageOther, `backgroundReview`: WireCockpitBackgroundReview? = nil, `subscriptionProjects`: [WireCockpitUsageProjectScope]? = nil, `unboundModels`: [WireCockpitUsageScopedModel]? = nil) throws {
         self.`tokens` = `tokens`
         self.`costUsd` = `costUsd`
         self.`costState` = `costState`
@@ -4625,6 +4645,7 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
         self.`otherSessions` = `otherSessions`
         self.`backgroundReview` = `backgroundReview`
         self.`subscriptionProjects` = `subscriptionProjects`
+        self.`unboundModels` = `unboundModels`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -4641,6 +4662,8 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
         self.`backgroundReview` = try c.decodeIfPresent(WireCockpitBackgroundReview.self, forKey: .`backgroundReview`)
         if c.contains(.`subscriptionProjects`), try c.decodeNil(forKey: .`subscriptionProjects`) { throw WireDecodeError.invalidIdentity }
         self.`subscriptionProjects` = try c.decodeIfPresent([WireCockpitUsageProjectScope].self, forKey: .`subscriptionProjects`)
+        if c.contains(.`unboundModels`), try c.decodeNil(forKey: .`unboundModels`) { throw WireDecodeError.invalidIdentity }
+        self.`unboundModels` = try c.decodeIfPresent([WireCockpitUsageScopedModel].self, forKey: .`unboundModels`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -4657,6 +4680,7 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
         try c.encode(`otherSessions`, forKey: .`otherSessions`)
         try c.encode(`backgroundReview`, forKey: .`backgroundReview`)
         try c.encodeIfPresent(`subscriptionProjects`, forKey: .`subscriptionProjects`)
+        try c.encodeIfPresent(`unboundModels`, forKey: .`unboundModels`)
     }
     private func validate() throws {
     }

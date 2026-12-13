@@ -28,7 +28,7 @@ export function refresh(c: TE) {
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
   const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
-  c.models = c.model ? modelKeys(c.model.data, selected ? [selected] : c.rows, c.range, now) : [];
+  c.models = c.model ? modelKeys(c.model.data, selected ? [selected] : c.rows, c.range, now, c.scope === 'all') : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   const displayedEffort = paintDial(c, key);
