@@ -378,8 +378,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     }
     init(bundle: URL, settingsStore: SettingsStore) {
         self.bundle = bundle; self.settingsStore = settingsStore
-        let ownerTest = Bundle(url: bundle)?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
-        var skin: CockpitAppearance.Skin? = ownerTest ? .teSystem : nil
+        let app = Bundle(url: bundle)
+        let ownerTest = app?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
+        // D770: the official beta channel package (package-neutral.sh --beta-cockpit) opens the entry with the same TE
+        // deck as the owner test build. A stable package keeps the entry closed, so it never reaches this page.
+        let betaCockpit = app?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool == true
+            && app?.object(forInfoDictionaryKey: "ModelPlanUpdateChannel") as? String == "beta"
+        var skin: CockpitAppearance.Skin? = ownerTest || betaCockpit ? .teSystem : nil
         #if MODELPLAN_TEST_ONLY_SPI
         if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
         #endif

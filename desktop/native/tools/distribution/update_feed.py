@@ -18,7 +18,8 @@ Rules enforced here, before anything is uploaded:
 - no sparkle:releaseNotesLink (Sparkle would load a remote page in a web view); notes are
   inline <description xml:lang> text, escaped, English and Simplified Chinese;
 - a beta item is never written to the stable feed;
-- `sign` publishes a build only on the channel it was packaged for (ModelPlanUpdateChannel).
+- `sign` publishes a build only on the channel it was packaged for (ModelPlanUpdateChannel);
+- D770: only a beta build may carry the open cockpit entry (ModelPlanCockpitEntryEnabled); a stable build keeps it closed.
 
 `withdraw` removes one build from the feed (rollback step one); copies that already
 installed it keep it until the next, higher build is published.
@@ -220,6 +221,9 @@ def sign(args):
     # so a build is published only on that channel: beta testers keep being offered the next beta.
     if info.get('ModelPlanUpdateChannel') != args.channel:
         raise ValueError('The app was packaged for a different update channel')
+    # D770: the beta channel package opens the cockpit entry; a stable release (written to both feeds) never does.
+    if info.get('ModelPlanCockpitEntryEnabled') is not False and args.channel != 'beta':
+        raise ValueError('A stable release keeps the cockpit entry closed (D770)')
     if args.archive_url != archive_url_for(args.download_base, info['CFBundleShortVersionString'], info['CFBundleVersion']):
         raise ValueError('The archive URL is not the update host name for this version and build')
     signature = release.sign_archive(info, args.archive, args.tool)

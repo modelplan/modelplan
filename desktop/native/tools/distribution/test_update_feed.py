@@ -172,6 +172,15 @@ class SignEntryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.run_sign(channel, **change)
 
+    def test_d770_only_a_beta_package_carries_the_open_cockpit_entry_into_a_feed(self):
+        self.assertEqual(self.run_sign('beta', ModelPlanCockpitEntryEnabled=True), ['appcast-beta.xml'])
+        stable = {'ModelPlanUpdateChannel': 'stable'}
+        self.assertEqual(self.run_sign('stable', ModelPlanCockpitEntryEnabled=False, **stable), ['appcast-beta.xml', 'appcast.xml'])
+        for entry in (True, None, 'false'):
+            with self.subTest(entry=entry):
+                with self.assertRaisesRegex(ValueError, 'D770'):
+                    self.run_sign('stable', ModelPlanCockpitEntryEnabled=entry, **stable)
+
 
 class UpdateWorkflowShapeTests(unittest.TestCase):
     """D531: the updater path of macos-release.yml keeps the EdDSA key in one approved job, after notarization."""
