@@ -57,6 +57,34 @@ change). The workflow's job gates and `developer_id.authorize` refuse every othe
 (tests: `test_only_manual_dispatch_of_this_workflow_from_main_or_a_release_tag`,
 `test_actions_are_pinned_and_no_tag_reaches_a_job`).
 
+### Beta channel package: cockpit entry open (D770)
+
+Owner decision D770 (2026-12-13): the owner is the only beta user, so the official package on the
+**beta** channel (`owner_test` off, `channel: beta`) ships with the cockpit entry **open**, so a
+beta copy (build 13 on) updates straight to the TE cockpit. **Stable** packages keep it closed,
+unchanged, and owner test runs are unchanged. The guard is scoped to the channel, not removed:
+
+- `package-neutral.sh --beta-cockpit` opens the entry (`ModelPlanCockpitEntryEnabled` true,
+  pinned official page in `Resources/Cockpit`, `build-edition.json` stage `beta`) with the
+  release consent identity and no `ModelPlanOwnerTestBuild`; it refuses unless the package is
+  official, has the updater and `MODELPLAN_UPDATE_CHANNEL=beta`. The workflow passes it only for
+  `channel: beta` without `owner_test`, and its version check refuses a beta release run
+  without the updater.
+- `developer_id.py sign/notarize --beta-cockpit` (same condition in the workflow) requires the
+  entry open, the beta channel and a feed URL; without the flag it requires the entry closed and
+  stated. The signing record and receipt carry `cockpitEntry` (`open`/`closed`) and
+  `updateChannel`; notarize refuses a record made for another entry or channel.
+- `update_feed.py sign` refuses a stable release whose app does not keep the entry closed;
+  `update_publish.py receipt --channel` refuses a receipt for another channel, one without
+  `cockpitEntry`, and an open entry on any channel but beta; `check-upload` reads the approved
+  archive's own Info.plist and refuses a draft with `appcast.xml` (a stable release) unless the
+  entry is `false`.
+- The app gives the beta package the same TE deck as the owner test build
+  (`CommunityCockpitApplicationFactory`: entry open and `ModelPlanUpdateChannel` beta).
+
+A stable release is also written to `appcast-beta.xml` (R1393-9), so installing one on a beta
+copy closes the entry again until the next beta.
+
 ### Owner test package (D617, D665)
 
 With the `owner_test` input, the same dispatch, run from `main` only, produces the owner test
@@ -97,7 +125,8 @@ fixed feed URL and key, so the gear lamp works on a signed build (D625). It read
 channel's feed but is never in one: its receipt keeps `updateCandidate: false`, the
 `feed` job does not run for `owner_test`, and `update_publish.py receipt` refuses any
 receipt with `ownerTestBuild` set. A newer release build in the feed lights the lamp, and
-installing it replaces the owner test app with the release app (cockpit closed).
+installing it replaces the owner test app with the release app (cockpit closed on stable;
+open on beta, D770 below).
 
 `scripts/workflow-policy.mjs` refuses a dependency install or app build in a job with an
 environment, secret or write permission; any owner test run upload other than the checked

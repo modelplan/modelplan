@@ -14,19 +14,23 @@ their own Mac:
                 (--run-id; R1393-5): a draft editor can replace draft files, SHA256SUMS and the release body together,
                 but not a finished run's artifact. Every feed it would replace must hold only older builds (R1393-8); a
                 beta release replaces appcast-beta.xml only, so the stable offer stays (R1393-9). It prints the upload
-                order: archive first, then the feeds. It writes nothing to the update host.
+                order: archive first, then the feeds. It writes nothing to the update host. D770: a stable release
+                (appcast.xml) is refused unless the archive's own Info.plist keeps the cockpit entry closed; only the
+                beta channel package opens it.
 """
 import argparse
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import plistlib
 import re
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -58,7 +62,7 @@ def _release():
     return module
 
 
-def receipt(artifact, version, build, feed, output, check_archive=None):
+def receipt(artifact, version, build, feed, output, check_archive=None, channel='stable'):
     artifact, output = Path(artifact), Path(output)
     archive = artifact / 'ModelPlan-arm64.zip'
     receipt_file = artifact / 'build-receipt.json'
@@ -78,6 +82,13 @@ def receipt(artifact, version, build, feed, output, check_archive=None):
     # a later change ever marked it one.
     if record.get('ownerTestBuild') is not False:
         raise PublishError('an owner test build never enters a feed (D665)')
+    # D770: the receipt says which cockpit entry the build carries; an open one goes only to the beta feed.
+    if record.get('updateChannel') != channel:
+        raise PublishError(f'build receipt updateChannel is {record.get("updateChannel")!r}, expected {channel!r}')
+    if record.get('cockpitEntry') not in ('open', 'closed'):
+        raise PublishError('build receipt does not say whether the cockpit entry is open or closed (D770)')
+    if record.get('cockpitEntry') == 'open' and channel != 'beta':
+        raise PublishError('a build with the cockpit entry open never enters the stable feed (D770)')
     if record.get('archiveSHA256') != sha256(archive):
         raise PublishError('archive differs from the one the sign job notarized')
     (check_archive or _release().check_archive)(archive)
@@ -97,6 +108,16 @@ def _feed_module():
     spec = importlib.util.spec_from_file_location('update_publish_feed', Path(__file__).with_name('update_feed.py'))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     return module
+
+
+def archive_cockpit_entry(archive):
+    """D770: ModelPlanCockpitEntryEnabled from the approved archive's own Info.plist (None when it cannot be read)."""
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            info = plistlib.loads(bundle.read('ModelPlan.app/Contents/Info.plist'))
+    except (zipfile.BadZipFile, KeyError, OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return info.get('ModelPlanCockpitEntryEnabled') if isinstance(info, dict) else None
 
 
 def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DOWNLOAD_BASE, first_publication=()):
@@ -147,6 +168,10 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
     targets = feeds.feed_files(feed, channel)
     if appcasts != sorted(name for name, _ in targets):
         raise PublishError(f'a {channel} release updates {", ".join(name for name, _ in targets)} only (channel mismatch)')
+    # D770: the owner is the only beta user, so the beta package opens the cockpit entry; the stable feed (appcast.xml)
+    # never offers such a build. The archive's bytes are the approved ones, so its Info.plist is what would be installed.
+    if 'appcast.xml' in appcasts and archive_cockpit_entry(archive) is not False:
+        raise PublishError(f'{archive.name} does not keep the cockpit entry closed; appcast.xml never offers an open-cockpit build (D770)')
     build = feeds.build_version(version)
     base = download_base.rstrip('/')
     plan = [{'file': archive, 'key': f'macos/{archive.name}', 'url': f'{base}/{archive.name}', 'contentType': CONTENT_TYPES['zip']}]
@@ -226,6 +251,7 @@ def main(argv=None):
     r.add_argument('--version', required=True)
     r.add_argument('--build', required=True)
     r.add_argument('--feed', required=True)
+    r.add_argument('--channel', choices=('beta', 'stable'), required=True, help='D770: the dispatch channel')
     r.add_argument('--output', type=Path, required=True)
     r.add_argument('--github-output', type=Path)
     c = sub.add_parser('check-upload', help='check a reviewed draft before any bucket write; prints the upload order')
@@ -240,7 +266,7 @@ def main(argv=None):
         for number, step in enumerate(plan, 1):
             print(f'{number}. {step["file"].name} -> {step["key"]} (Content-Type: {step["contentType"]}), then check {step["url"]}')
         return
-    name = receipt(args.artifact, args.version, args.build, args.feed, args.output)
+    name = receipt(args.artifact, args.version, args.build, args.feed, args.output, channel=args.channel)
     if args.github_output:
         with open(args.github_output, 'a') as handle:
             handle.write(f'name={name}\n')
