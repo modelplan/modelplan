@@ -83,10 +83,13 @@ export function consentPanel(c: TE) {
 
 /** First run: the detected tools that still wait for consent. */
 export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnType<typeof pendingTools>) {
-  const tourFirst = firstRun && c.appearance.teTour;
-  const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
+  if (!firstRun) return '';
+  const tourFirst = c.appearance.teTour;
+  const rows = visiblePending.map((tool, index) => {
+    const key = c.glance ? '' : ` data-lcd-key="${index}"`;
+    return `<div class="te-first-row" role="row"${key}>${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
-      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`).join('') +
-    (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '') : '';
-  return detectedHTML;
+      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
+  }).join('');
+  return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
 }

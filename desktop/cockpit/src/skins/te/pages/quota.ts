@@ -159,7 +159,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const amount = '$' + new Intl.NumberFormat(c.appearance.locale, { minimumFractionDigits, maximumFractionDigits: 2 }).format(usd);
     return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
   };
-  return (selected ? [selected] : visible).map(row => {
+  return (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
@@ -180,7 +180,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
       paygValue(spend?.last7d?.usd ?? null, c.text('sevenDays')),
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
     if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
-    return `<div role="row" class="${readingClass}">${summary}
+    const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
+    return `<div role="row" class="${readingClass}"${key}>${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
           ${consentLocationsHTML(c, row.row.id)}</button>` :
