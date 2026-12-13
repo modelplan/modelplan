@@ -113,6 +113,22 @@ test('Signed Glance usage follows the host range and verified subscription bindi
 });
 
 for (const theme of ['day', 'night']) {
+  test(`Glance prints the D753 rocket in the ModelPlan wordmark ink (${theme})`, async ({ page }) => {
+    await open(page, theme);
+    const header = await page.locator('[data-form=glance]').evaluate(root => {
+      const logo = getComputedStyle(root.querySelector('.te-brand'));
+      return {
+        background: logo.backgroundColor,
+        image: logo.backgroundImage,
+        mask: logo.maskImage,
+        wordmark: getComputedStyle(root.querySelector('[data-role=wordmark]')).fill,
+      };
+    });
+    expect(header.background).toBe(header.wordmark);
+    expect(header.image).toBe('none');
+    expect(header.mask).toContain('/assets/te/deck-silver.svg');
+  });
+
   test(`D695 spec 1.3: the Glance form sits on the 4 pt grid at 352 × 396 (${theme})`, async ({ page }, testInfo) => {
     await open(page, theme);
     const glance = page.locator('[data-role=te-deck]');

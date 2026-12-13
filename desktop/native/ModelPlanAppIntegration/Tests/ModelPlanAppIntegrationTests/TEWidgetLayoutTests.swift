@@ -1,8 +1,38 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import XCTest
+@testable import ModelPlanAppIntegration
 @_spi(DockResourceChecks) import ModelPlanDock
+import ModelPlanOfficialDock
 
 final class TEWidgetLayoutTests: XCTestCase {
+    @MainActor
+    func testD753WidgetRocketUsesTheSameCoverageAndWordmarkInkInBothFinishes() throws {
+        let mask = try XCTUnwrap(NSBitmapImageRep(data: T2BundledArtwork.data("te-widget-mark")))
+        let tolerance: CGFloat = 1 / 255
+        for black in [false, true] {
+            let mark = try XCTUnwrap(StaticDockPreviewHost.teWidgetTopMark(dark: black))
+            let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+            XCTAssertEqual(pixels.pixelsWide, mask.pixelsWide)
+            XCTAssertEqual(pixels.pixelsHigh, mask.pixelsHigh)
+            let ink = UIToken.teWordmark(black: black)
+            var solidPixels = 0
+            for y in 0..<mask.pixelsHigh {
+                for x in 0..<mask.pixelsWide {
+                    let alpha = try XCTUnwrap(mask.colorAt(x: x, y: y)).alphaComponent
+                    let pixel = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                    XCTAssertEqual(pixel.alphaComponent, alpha, accuracy: tolerance)
+                    guard alpha == 1 else { continue }
+                    solidPixels += 1
+                    XCTAssertEqual(pixel.redComponent, ink.redComponent, accuracy: tolerance)
+                    XCTAssertEqual(pixel.greenComponent, ink.greenComponent, accuracy: tolerance)
+                    XCTAssertEqual(pixel.blueComponent, ink.blueComponent, accuracy: tolerance)
+                }
+            }
+            XCTAssertGreaterThan(solidPixels, 0)
+        }
+    }
+
     func testD24ActivityLampFollowsTheWebKeyframes() {
         XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0), 1, accuracy: 0.0001)
         XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 1.4), 0.35, accuracy: 0.0001)

@@ -1148,11 +1148,24 @@ struct DockHelpInteraction: Equatable {
         teFonts[value, default: [:]][size] = face
         return face
     }
-    private static let teTopMarks: [Bool: NSImage] = Dictionary(uniqueKeysWithValues: [false, true].compactMap { dark in
-        let key = dark ? "te-widget-mark-black" : "te-widget-mark-silver"
-        guard let data = try? T2BundledArtwork.data(key), let image = NSImage(data: data) else { return nil }
-        return (dark, image)
-    })
+    private static let teTopMarks: [Bool: NSImage] = {
+        guard let data = try? T2BundledArtwork.data("te-widget-mark"),
+              let mask = NSBitmapImageRep(data: data)?.cgImage,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return [:] }
+        let bounds = CGRect(x: 0, y: 0, width: mask.width, height: mask.height)
+        return Dictionary(uniqueKeysWithValues: [false, true].compactMap { dark in
+            guard let context = CGContext(data: nil, width: mask.width, height: mask.height, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: colorSpace,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.clear(bounds)
+            context.draw(mask, in: bounds)
+            context.setBlendMode(.sourceIn)
+            context.setFillColor(UIToken.teWordmark(black: dark).cgColor)
+            context.fill(bounds)
+            guard let image = context.makeImage() else { return nil }
+            return (dark, NSImage(cgImage: image, size: bounds.size))
+        })
+    }()
     static func teWidgetTopMark(dark: Bool) -> NSImage? { teTopMarks[dark] }
     private static var cardStores: [Bool: DockArtworkStore] = [:]
     static func cardResourceStore(zaiMarkEnabled: Bool) -> DockArtworkStore? {
