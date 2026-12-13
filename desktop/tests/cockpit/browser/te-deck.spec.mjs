@@ -1014,3 +1014,28 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
   await page.getByRole('button', { name: /Allow and read/ }).click();
   expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
 });
+
+for (const [theme, finish, ink] of [
+  ['day', 'silver', 'rgb(43, 44, 45)'],
+  ['night', 'black', 'rgb(185, 187, 190)'],
+]) {
+  test(`b14-owner-41: the ${finish} Deck mark uses the same ink as the ModelPlan wordmark`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion: true } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+
+    const deck = page.locator('[data-role=te-deck]');
+    const mark = deck.locator('.te-brand');
+    const wordmark = deck.locator('[data-role=wordmark]');
+    await expect(deck).toHaveAttribute('data-finish', finish);
+    await deck.screenshot({ path: testInfo.outputPath(`deck-${finish}-1x.png`), scale: 'css' });
+    await page.screenshot({ clip: { x: 16, y: 12, width: 124, height: 40 }, path: testInfo.outputPath(`header-${finish}-1x.png`), scale: 'css' });
+
+    await expect(wordmark).toHaveCSS('fill', ink);
+    await expect(mark).toHaveCSS('background-color', ink);
+    await expect(mark).toHaveCSS('mask-image', /assets\/te\/deck-silver\.svg/);
+    await deck.evaluate(root => root.style.setProperty('--te-wordmark-ink', 'rgb(127, 127, 127)'));
+    await expect(wordmark).toHaveCSS('fill', 'rgb(127, 127, 127)');
+    await expect(mark).toHaveCSS('background-color', 'rgb(127, 127, 127)');
+  });
+}
