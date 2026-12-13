@@ -65,7 +65,7 @@ test('D712/F05: a PAYG DeepSeek row shows its verified wallet, not an unattribut
   const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN' } });
   expect(await receive('display', { data })).toBe(true);
   const deepseek = page.locator('.te-reading').filter({ hasText: 'DeepSeek' });
-  await expect(deepseek.locator('.te-payg-value b')).toHaveText(['$10.00', '按量付费']);
+  await expect(deepseek.locator('.te-payg-value b')).toHaveText(['US$10.00', '按量付费']);
   await expect(deepseek).toContainText('钱包余额');
   await expect(deepseek).not.toContainText('今天');
   await expect(deepseek).not.toContainText('7天');
