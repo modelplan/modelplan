@@ -133,6 +133,7 @@ for (const theme of ['day', 'night']) {
       theme === 'day' ? 'rgba(0, 0, 0, 0.95) 0px 1px 1.5px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px' :
         'rgba(255, 255, 255, 0.1) 0px 0px 0px 0.5px');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: false })).toBe(true);
     expect(await dial.locator('i').evaluate(node => {
       const style = getComputedStyle(node, '::after');
       return [style.transitionDuration, style.transitionTimingFunction];
