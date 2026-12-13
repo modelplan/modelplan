@@ -62,7 +62,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   font:500 11px/1.25 var(--te-font);
 }
 #cockpit.te-deck[data-finish=black] {
-  --te-range-label:#b9bbbe;
+  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label);
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.10);
   --te-range-thumb-shadow:inset 0 .5px 0 rgba(255,255,255,.12),0 .5px 1px rgba(0,0,0,.5);
   --te-plate:#2a2c2f; --te-plate-base:#232528; --te-plate-light:.06;
@@ -199,7 +199,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   background:var(--te-track); box-shadow:var(--te-range-track-shadow); display:flex }
 .te-deck .te-range .te-key { position:relative; flex:1; height:var(--te-range-height); padding:0;
   display:flex; align-items:center; justify-content:center; font:var(--te-range-type);
-  background:none; color:var(--te-range-label); box-shadow:none; transform:none }
+  background:none; color:var(--te-range-label); border-radius:0; box-shadow:none; transform:none }
 .te-deck .te-range .te-key[aria-pressed=true] { color:var(--te-range-label-selected) }
 .te-deck .te-range-thumb { position:absolute; left:var(--te-range-inset); top:var(--te-range-inset);
   width:var(--te-range-thumb-width); height:var(--te-range-thumb-height); border-radius:var(--te-key-radius);

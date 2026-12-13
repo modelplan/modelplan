@@ -99,6 +99,9 @@ for (const theme of ['day', 'night']) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(thumb).toHaveCSS('transition-duration', '0s');
     await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 80, 0)');
+    const seven = range.getByRole('button', { name: '7 days' });
+    await expect(seven).toHaveCSS('color', theme === 'day' ? 'rgb(242, 242, 238)' : 'rgb(185, 187, 190)');
+    await expect(seven).toHaveCSS('border-radius', '0px');
     const thirty = range.getByRole('button', { name: '30 days' });
     const box = await thirty.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
