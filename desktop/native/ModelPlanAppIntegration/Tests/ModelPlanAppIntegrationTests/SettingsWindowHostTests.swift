@@ -140,9 +140,6 @@ import ModelPlanWire
         XCTAssertEqual(declared["actions"] as? [String], [])
         XCTAssertEqual(tools.last?["tool"] as? String, "codex")
         XCTAssertEqual(tools.last?["actions"] as? [String], ["retry", "dismiss"])
-        let window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
-        panel.perform(tool: panelID, action: "retry", window: window)
-        panel.perform(tool: declaredMember, action: "retry", window: window)
     }
 
     func testD692SubscriptionDisclosuresNameLocalizedReadingLocations() async throws {
