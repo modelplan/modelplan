@@ -1,1 +1,0 @@
-Keep Antigravity reset timestamps supplied as seconds or milliseconds, remove previous readings when Antigravity explicitly disables a bucket, and safely discover servers whose app process name points to the language-server executable.
