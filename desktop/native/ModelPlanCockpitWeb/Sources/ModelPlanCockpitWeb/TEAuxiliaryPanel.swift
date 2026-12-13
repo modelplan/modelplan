@@ -30,7 +30,7 @@ import WebKit
         }
     }
     public enum Intent {
-        case set(Setting, String), subscriptions, link(Link), manage(tool: String, action: String)
+        case set(Setting, String), subscriptions, replayTour, link(Link), manage(tool: String, action: String)
     }
     private struct Request: Decodable {
         let action: String
@@ -140,6 +140,7 @@ import WebKit
         switch request.action {
         case "close" where request.key == nil && request.value == nil: close()
         case "subscriptions" where kind == .settings && request.key == nil && request.value == nil: onIntent?(.subscriptions)
+        case "replayTour" where kind == .settings && request.key == nil && request.value == nil: onIntent?(.replayTour)
         case "link" where kind == .about && request.value == nil:
             if let key = request.key.flatMap(Link.init(rawValue:)) { onIntent?(.link(key)) }
         case "manage" where kind == .subscriptions:

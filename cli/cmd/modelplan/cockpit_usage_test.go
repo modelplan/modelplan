@@ -30,7 +30,7 @@ func TestCockpitUsageWireShapeAndLabelSwitch(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	models := []digest.Model{{ID: "public-model", HarnessIDs: map[string][]string{"codex": {"synthetic-alias"}, "claude-code": {"synthetic-alias"}}}}
 	allowed := map[string]bool{"codex": true, "claude-code": true}
-	on := cockpitUsage(usageFixture(now), allowed, true, models, nil)
+	on := cockpitUsage(usageFixture(now), allowed, nil, true, models, nil)
 	w := on.Today
 	if on.Measure != "total-tokens" || w.SessionCount != 3 || w.Tokens.Total != 4500 || len(w.Sessions) != 3 || len(w.Projects) != 3 {
 		t.Fatalf("%+v", w)
@@ -54,7 +54,7 @@ func TestCockpitUsageWireShapeAndLabelSwitch(t *testing.T) {
 		t.Fatal("no review runs")
 	}
 	// Labels off: no label and no title cross; kinds and references stay.
-	off := cockpitUsage(usageFixture(now), allowed, false, models, nil)
+	off := cockpitUsage(usageFixture(now), allowed, nil, false, models, nil)
 	b, _ := json.Marshal(off)
 	for _, leak := range []string{"sample-site", "Fix the tape", "A chat", "hidden-source"} {
 		if strings.Contains(string(b), leak) {
@@ -106,9 +106,75 @@ func TestCockpitUsageProjectFirstObservedAt(t *testing.T) {
 		{Ref: "1111111111111111", Key: "k1", Source: "codex", ProjectRef: "r1", ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, FirstAt: late, LastAt: now, Days: []speed.SessionDay{d}},
 		{Ref: "2222222222222222", Key: "k2", Source: "codex", ProjectRef: "r1", ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, FirstAt: early, LastAt: late, Days: []speed.SessionDay{d}},
 	}}}
-	u := cockpitUsage(v, map[string]bool{"codex": true}, true, nil, nil)
+	u := cockpitUsage(v, map[string]bool{"codex": true}, nil, true, nil, nil)
 	if len(u.Today.Projects) != 1 || !u.Today.Projects[0].FirstObservedAt.Equal(early) || !u.Today.Projects[0].LastObservedAt.Equal(now) {
 		t.Fatalf("%+v", u.Today.Projects)
+	}
+}
+
+func TestCockpitUsageMP07ScopesProjectsBeforeCappingSessions(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	const codex, claude, unverified = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
+	v := usageFixture(now)
+	v.Ledger.Sessions = nil
+	add := func(ref, source, project, label string, amount int64) {
+		i := len(v.Ledger.Sessions) + 1
+		v.Ledger.Sessions = append(v.Ledger.Sessions, speed.PerfSession{
+			Ref: fmt.Sprintf("%016x", i), Key: fmt.Sprint(i), Source: source, SubscriptionRef: ref,
+			ProjectRef: project, ProjectLabel: label, ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule,
+			FirstAt: now.Add(-time.Hour), LastAt: now, Days: []speed.SessionDay{{Day: now.Local().Format("2006-01-02"),
+				ObservedRequests: 1, ObservedOutputTokens: 1, Kinds: &speed.TokenKinds{TotalTokens: &amount}}},
+		})
+	}
+	for i := 0; i < speed.RankCap+5; i++ {
+		add(claude, "claude-code", "shared", "Shared workshop", 2_000)
+	}
+	for i := 0; i < 8; i++ {
+		add(codex, "codex", "shared", "Shared workshop", 1_500)
+	}
+	add(codex, "codex", "small", "Capped session project", 250)
+	add(unverified, "codex", "unverified", "Unverified project", 100)
+	add(codex, "gemini", "shared", "Denied project", 100_000)
+	allowed := map[string]bool{"codex": true, "claude-code": true}
+	groups := map[string][]wire.CockpitAccount{codex: {}, claude: {}}
+	u := cockpitUsage(v, allowed, groups, true, nil, nil)
+	for _, w := range []wire.CockpitUsageWindow{u.Today, u.Recent7d, u.Recent30d} {
+		if len(w.Sessions) >= w.SessionCount || len(w.Sessions) == 0 {
+			t.Fatal("expected a nonempty capped session ranking")
+		}
+		for _, session := range w.Sessions {
+			if session.SubscriptionRef != nil && *session.SubscriptionRef == codex {
+				t.Fatal("fixture must put every Codex session below the cap")
+			}
+		}
+		encoded, err := json.Marshal(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded wire.CockpitUsageWindow
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.SubscriptionProjects == nil || len(*decoded.SubscriptionProjects) != 2 {
+			t.Fatalf("want two verified subscription scopes, got %+v", decoded.SubscriptionProjects)
+		}
+		scope := (*decoded.SubscriptionProjects)[0]
+		if scope.SubscriptionRef != codex || scope.SessionCount != 9 || len(scope.Projects) != 2 {
+			t.Fatalf("wrong Codex scope: %+v", scope)
+		}
+		shared, small := scope.Projects[0], scope.Projects[1]
+		if shared.Label == nil || *shared.Label != "Shared workshop" || shared.Tokens != 12_000 || shared.Sessions != 8 ||
+			small.Label == nil || *small.Label != "Capped session project" || small.Tokens != 250 || small.Sessions != 1 {
+			t.Fatalf("wrong project totals: %+v", scope.Projects)
+		}
+	}
+	off := cockpitUsage(v, allowed, groups, false, nil, nil)
+	for _, scope := range *off.Today.SubscriptionProjects {
+		for _, project := range scope.Projects {
+			if project.Label != nil {
+				t.Fatalf("project label crossed with names disabled: %+v", project)
+			}
+		}
 	}
 }
 
@@ -117,7 +183,7 @@ func TestCockpitUsageProjectFirstObservedAt(t *testing.T) {
 // into "other", and the totals stay exact.
 func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	label := strings.Repeat("项目名", 22)  // 198 bytes, the label bound
+	label := strings.Repeat("<", 60)    // near the label bound, expands when JSON escaped
 	title := strings.Repeat("会话标题", 24) // 96 runes, the title bound
 	var sessions []speed.PerfSession
 	for i := 0; i < 2*speed.RankCap; i++ {
@@ -125,12 +191,13 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 		d := speed.SessionDay{Day: "2026-11-26", Model: "synthetic-alias", EffortStatus: "reported", Effort: "high", ObservedRequests: 1, ObservedOutputTokens: 10,
 			Kinds: &speed.TokenKinds{TotalTokens: &total, InputTokens: &in}}
 		sessions = append(sessions, speed.PerfSession{Ref: fmt.Sprintf("%016x", i+1), Key: fmt.Sprint(i), Source: "codex", ProjectRef: fmt.Sprintf("%032x", i),
-			ProjectLabel: fmt.Sprintf("%s%d", label[:len(label)-3], i), ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, Title: title,
+			ProjectLabel: fmt.Sprintf("%s%d", label, i), ProjectKind: speed.KindRepo, ProjectRule: speed.CurrentProjectRule, Title: title,
 			SubscriptionRef: "aaaaaaaaaaaaaaaa", FirstAt: now.Add(-time.Hour), LastAt: now, Days: []speed.SessionDay{d}})
 	}
 	v := speed.PerfView{OK: true, Recording: true, Now: now, Ledger: speed.PerfLedger{Sessions: sessions}}
 	models := []digest.Model{{ID: "public-model", HarnessIDs: map[string][]string{"codex": {"synthetic-alias"}}}}
-	u := cockpitUsage(v, map[string]bool{"codex": true}, true, models, nil)
+	groups := map[string][]wire.CockpitAccount{"aaaaaaaaaaaaaaaa": {}}
+	u := cockpitUsage(v, map[string]bool{"codex": true}, groups, true, models, nil)
 	b, err := json.Marshal(u)
 	if err != nil {
 		t.Fatal(err)
@@ -145,6 +212,14 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 		if len(w.Projects)+w.OtherProjects.Count != w.ProjectCount {
 			t.Fatalf("projects %d listed + %d other, of %d", len(w.Projects), w.OtherProjects.Count, w.ProjectCount)
 		}
+		if w.SubscriptionProjects == nil || len(*w.SubscriptionProjects) != 1 {
+			t.Fatal("expected exact scoped project counts in the bounded response")
+		}
+		scope := (*w.SubscriptionProjects)[0]
+		if scope.SessionCount != 2*speed.RankCap || len(scope.Projects) == 0 ||
+			len(scope.Projects)+scope.OtherProjects != scope.SessionCount || scope.Projects[0].Tokens != 1000+2*speed.RankCap-1 {
+			t.Fatalf("unexpected scoped project ranking after capping: %+v", scope)
+		}
 		sum := w.OtherSessions.Tokens.Total
 		for _, s := range w.Sessions {
 			sum += s.Tokens.Total
@@ -155,7 +230,28 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 	}
 	// A small ledger keeps every row.
 	small := speed.PerfView{OK: true, Recording: true, Now: now, Ledger: speed.PerfLedger{Sessions: sessions[:20]}}
-	if w := cockpitUsage(small, map[string]bool{"codex": true}, true, models, nil).Today; len(w.Sessions) != 20 || w.OtherSessions.Count != 0 {
+	if w := cockpitUsage(small, map[string]bool{"codex": true}, groups, true, models, nil).Today; len(w.Sessions) != 20 || w.OtherSessions.Count != 0 {
 		t.Fatalf("a small ledger was cut: %d listed, %d other", len(w.Sessions), w.OtherSessions.Count)
+	}
+	// The aggregate extension stays within the same budget even when every scope has separate project rows.
+	manyGroups := map[string][]wire.CockpitAccount{}
+	for i := range sessions {
+		ref := fmt.Sprintf("%016x", i%128+1)
+		sessions[i].SubscriptionRef = ref
+		manyGroups[ref] = nil
+	}
+	many := cockpitUsage(v, map[string]bool{"codex": true}, manyGroups, true, models, nil)
+	b, err = json.Marshal(many)
+	if err != nil || len(b) > cockpitUsageBudget {
+		t.Fatalf("128 scopes take %d bytes, budget %d: %v", len(b), cockpitUsageBudget, err)
+	}
+	scopes := *many.Today.SubscriptionProjects
+	if len(scopes) != len(manyGroups) {
+		t.Fatalf("got %d subscription scopes, want %d", len(scopes), len(manyGroups))
+	}
+	for _, scope := range scopes {
+		if scope.SessionCount != len(scope.Projects)+scope.OtherProjects {
+			t.Fatalf("scoped project counts drifted under the wire budget: %+v", scope)
+		}
 	}
 }

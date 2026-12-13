@@ -174,6 +174,21 @@ final class V2BridgeContractTests: XCTestCase {
             XCTAssertThrowsError(try value.accept(encode(object), source: source))
         }
     }
+    func testManagedQuotaLocationsAreDisclosedWithoutAdmittingADeckGrant() throws {
+        let value = try state()
+        let load = try value.load(.init(theme: .night, locale: .en, profile: .full),
+                                  shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+        _ = try value.accept(encode(receipt(load)), source: source)
+        let raw = try value.detected([.init(id: "codex", name: "Codex", detected: true, quotaLocations: ["saved-login", "runtime"])])
+        let message = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        let tool = try XCTUnwrap((message["tools"] as? [[String: Any]])?.first)
+        XCTAssertEqual(tool["quotaLocations"] as? [String], ["saved-login", "runtime"])
+        XCTAssertNil(tool["quotaSources"])
+        XCTAssertFalse(value.stillDisclosesDeckQuota(forTool: "codex", sources: ["runtime"]))
+        XCTAssertThrowsError(try value.detected([.init(id: "codex", name: "Codex", detected: true,
+                                                        quotaLocations: ["/Users/synthetic/private.json"])]))
+    }
+
     func testDeckConsentRejectsBulkAndRequiresExactlyTheDisclosedSources() throws {
         let value = try state()
         let load = try value.load(.init(theme: .night, locale: .en, profile: .full),
@@ -190,20 +205,23 @@ final class V2BridgeContractTests: XCTestCase {
         action["sequence"] = "2"
         action["requestId"] = UUID().uuidString
         action["key"] = "all"
-        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source, admitsDeckConsent: true))
         action["sources"] = ["runtime", "status"]
-        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source, admitsDeckConsent: true))
         action["key"] = "claude"
-        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source, admitsDeckConsent: true))
         action["sources"] = ["status", "runtime", "status"]
-        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source, admitsDeckConsent: true))
         action["sources"] = ["status", "status"]
-        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source, admitsDeckConsent: true))
         action["sources"] = ["runtime"]
-        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source, admitsDeckConsent: true))
         action["sources"] = ["status"]
-        XCTAssertEqual(try value.accept(encode(action), source: source),
+        XCTAssertEqual(try value.accept(encode(action), source: source, admitsDeckConsent: true),
                        .action(.deckConsent(tool: "claude", sources: ["status"])))
+        XCTAssertTrue(value.stillDisclosesDeckQuota(forTool: "claude", sources: ["status"]))
+        _ = try value.detected([.init(id: "claude", name: "Claude Code", detected: true, quotaSources: ["runtime"])])
+        XCTAssertFalse(value.stillDisclosesDeckQuota(forTool: "claude", sources: ["status"]))
     }
 
     /// D63: a click on a still rocket opens the field focused on it, named by its published display name (1–64 characters).
@@ -217,6 +235,34 @@ final class V2BridgeContractTests: XCTestCase {
             if let expected { XCTAssertEqual(try value.accept(encode(object), source: source), .action(expected)) }
             else { XCTAssertThrowsError(try value.accept(encode(object), source: source), key) }
         }
+    }
+
+    func testD678TapePreviewRequiresAnActivePageAndResetsOnDeactivation() throws {
+        let value = try state()
+        let load = try value.load(.init(theme: .night, locale: .en, profile: .full),
+                                  shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+        _ = try value.accept(encode(receipt(load)), source: source)
+        var action = try receipt(load, version: nil, capabilities: nil)
+        action["type"] = "action"
+        action["action"] = "deckTape"
+        action["sequence"] = "2"
+        action["requestId"] = UUID().uuidString
+        action["key"] = "1793804400000"
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        _ = try value.setVisibility(.init(visible: true, occluded: false, key: true))
+        action["remaining"] = 100
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        action.removeValue(forKey: "remaining")
+        action["key"] = "tomorrow"
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        action["key"] = "1793804400000"
+        XCTAssertEqual(try value.accept(encode(action), source: source), .action(.deckTape(Date(timeIntervalSince1970: 1_793_804_400))))
+        action["sequence"] = "3"
+        action["requestId"] = UUID().uuidString
+        _ = try value.setVisibility(.init(visible: true, occluded: false, key: false))
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        action["key"] = "now"
+        XCTAssertEqual(try value.accept(encode(action), source: source), .action(.deckTape(nil)))
     }
 
 }

@@ -77,7 +77,7 @@ actor EntrySyntheticClient: EngineClient {
         var restarted = false
     }
 
-    static func rows(weekly: Double, fiveHour: Double? = nil, secondWeekly: Double? = nil, sequence: Int = 7, weeklyDeadline: String = "2028-12-01T00:00:00Z", accountFreshUntil: String? = nil, resetID: String? = nil, unbound: Bool = false, reserveBalance: Double? = nil, reserveUnit: String = "unknown", resetCardClock: Date? = nil, resetConfirmed: Bool = false, resetFacts: ResetFactsFixture = .init(), windowSources: WindowSources = .captured, readerFailed: Bool = false, includeSession: Bool = true, extraWindow: Bool = false) throws -> WireRowsSnapshot {
+    static func rows(weekly: Double, fiveHour: Double? = nil, secondWeekly: Double? = nil, sequence: Int = 7, weeklyDeadline: String = "2028-12-01T00:00:00Z", accountFreshUntil: String? = nil, resetID: String? = nil, unbound: Bool = false, reserveBalance: Double? = nil, reserveUnit: String = "unknown", resetCardClock: Date? = nil, resetConfirmed: Bool = false, resetFacts: ResetFactsFixture = .init(), windowSources: WindowSources = .captured, readerFailed: Bool = false, includeSession: Bool = true, extraWindow: Bool = false, weeklyFull: Bool? = nil, weeklyObservedAt: String? = nil) throws -> WireRowsSnapshot {
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures)) as? [String: Any])
@@ -117,6 +117,11 @@ actor EntrySyntheticClient: EngineClient {
         week["id"] = "weekly:604800:main:main"; week["role"] = "weekly"; week["durationSeconds"] = 604800
         week["remainingPercent"] = weekly; week["validUntil"] = weeklyDeadline
         week["resetsAt"] = weeklyDeadline
+        if let weeklyFull { week["full"] = weeklyFull }
+        if let weeklyObservedAt {
+            account["observedAt"] = weeklyObservedAt
+            week["observedAt"] = weeklyObservedAt
+        }
         if let wall = resetCardClock {
             let stamp = ISO8601DateFormatter()
             // macrev2-1289-11 (R11 round 5): a weekly cycle already in progress before the confirmation (began 4 days
@@ -528,7 +533,7 @@ actor EntrySyntheticClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + anchor.midX - view.bounds.minX,
             y: placement.frame.maxY - anchor.midY + view.bounds.minY)
         try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
         func text(_ root: NSView, named name: String) -> String? {
             if let field = root as? NSTextField, field.accessibilityIdentifier() == "dock.card.text." + name { return field.stringValue }
@@ -573,7 +578,7 @@ actor EntrySyntheticClient: EngineClient {
             pointer = CGPoint(x: placement.frame.minX + anchor.midX - view.bounds.minX,
                 y: placement.frame.maxY - anchor.midY + view.bounds.minY)
             events.hoverNozzle(id)
-            elapsed += 0.251
+            elapsed += 0.301
             dock.interactionControllerForChecks?.refresh()
             XCTAssertFalse(dock.card.isHidden)
         }
@@ -640,10 +645,10 @@ actor EntrySyntheticClient: EngineClient {
             return try XCTUnwrap(content.rows.first { $0.id == "quota:weekly:604800:main:main" }?.detail)
         }
         let english = try weekly()
-        XCTAssertTrue(english.hasPrefix("resets in 2h14"), english)
+        XCTAssertTrue(english.hasPrefix("in 2h 14m"), english)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         let chinese = try weekly()
-        XCTAssertTrue(chinese.hasPrefix("2h14 后重置"), chinese)
+        XCTAssertTrue(chinese.hasPrefix("2时14分后"), chinese)
     }
 
     /// G3-06 residual (DOCK-3.8-08): a money balance without a currency is grouped with at
@@ -697,7 +702,9 @@ actor EntrySyntheticClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + anchor.midX - view.bounds.minX,
             y: placement.frame.maxY - anchor.midY + view.bounds.minY)
         try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        elapsed += 0.299; dock.interactionControllerForChecks?.refresh()
+        XCTAssertTrue(dock.card.isHidden, "TE waits 300 ms before showing the card")
+        elapsed += 0.002; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
         let content = try XCTUnwrap(try dock.cardContent(for: id, at: wall))
         XCTAssertTrue(content.rows.contains { $0.kind == .extraQuota }, "precondition: the card has a scoped extra row")
@@ -732,7 +739,7 @@ actor EntrySyntheticClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + nozzle.midX - view.bounds.minX,
             y: placement.frame.maxY - nozzle.midY + view.bounds.minY)
         try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
 
         func field(_ root: NSView, id: String) -> NSTextField? {
@@ -789,7 +796,7 @@ actor EntrySyntheticClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + nozzle.midX - view.bounds.minX,
             y: placement.frame.maxY - nozzle.midY + view.bounds.minY)
         try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
         func texts(_ root: NSView) -> [String] {
             ((root as? NSTextField).flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : [$0.stringValue] } ?? []) + root.subviews.flatMap(texts)
@@ -862,7 +869,7 @@ actor EntrySyntheticClient: EngineClient {
         let captureDirectory = ProcessInfo.processInfo.environment["MODELPLAN_546_CARD_CAPTURE_DIR"].map { URL(fileURLWithPath: $0) }
         for (language, labels) in [
             ("en", ["exp in 12m", "exp in 9m", "expired"]),
-            ("zh", ["12m 后到期", "9m 后到期", "已到期"]),
+            ("zh", ["12 分钟后到期", "9 分钟后到期", "已到期"]),
         ] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("reset-expiry-" + UUID().uuidString)
             addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -960,7 +967,7 @@ actor EntrySyntheticClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + anchor.midX - view.bounds.minX,
             y: placement.frame.maxY - anchor.midY + view.bounds.minY)
         try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
         func text(_ root: NSView) -> [String] {
             (root as? NSTextField).map { [$0.stringValue] } ?? root.subviews.flatMap(text)
@@ -969,17 +976,18 @@ actor EntrySyntheticClient: EngineClient {
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 2") })
         XCTAssertTrue(text(dock.card).contains("exp in 30h"))
-        // DOCK-3.8-11: the announced reset is its own section: the title spans the readout window in reset blue.
+        // The verified title and state are readable in the TE card's neutral palette.
         func fields(_ root: NSView) -> [NSTextField] { ((root as? NSTextField).map { [$0] } ?? []) + root.subviews.flatMap(fields) }
-        let resetTitle = try XCTUnwrap(fields(dock.card).first { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") && $0.accessibilityIdentifier().hasSuffix(".label") })
-        // The state pill shares the title's line (dock.css .cd-ev), so the title is the notice width less the pill.
-        XCTAssertGreaterThan(resetTitle.frame.width, 150, "the reset title is not squeezed into the label column")
-        // b8-owner-73: the title is primary ink (it read as a link in blue); blue stays only on the state word.
-        let ink = try XCTUnwrap(resetTitle.textColor?.usingColorSpace(.sRGB))
-        XCTAssertGreaterThan(ink.redComponent * 255, 0xc0, "the reset title is body ink, not reset blue")
-        let statePill = try XCTUnwrap(fields(dock.card).first { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") && $0.accessibilityIdentifier().hasSuffix(".pill") })
-        let pillInk = try XCTUnwrap(statePill.textColor?.usingColorSpace(.sRGB))
-        XCTAssertEqual(pillInk.blueComponent, 1, accuracy: 0.02); XCTAssertEqual(pillInk.redComponent * 255, 0x9f, accuracy: 3)
+        let noticeFields = fields(dock.card).filter { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") }
+        let resetTitle = try XCTUnwrap(noticeFields.first { $0.accessibilityIdentifier().hasSuffix(".label") })
+        XCTAssertGreaterThan(resetTitle.frame.width, 150, "the reset title has the full evidence column")
+        let state = try XCTUnwrap(noticeFields.first { $0.accessibilityIdentifier().hasSuffix(".pill") })
+        XCTAssertTrue(state.stringValue.contains("Announced"))
+        for field in [resetTitle, state] {
+            let ink = try XCTUnwrap(field.textColor?.usingColorSpace(.sRGB))
+            XCTAssertEqual(ink.redComponent, ink.greenComponent, accuracy: 0.02)
+            XCTAssertEqual(ink.greenComponent, ink.blueComponent, accuracy: 0.02)
+        }
         let content = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(content.links.map(\.url.absoluteString), [originalURL, aihotURL, officialURL, publicationURL])
         XCTAssertEqual(content.links.map(\.label), ["Original ↗", "AIHot ↗", "Official source ↗", "Source ↗"])
@@ -1003,7 +1011,7 @@ actor EntrySyntheticClient: EngineClient {
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("17:00 前") }, "b8-owner-73: \"明天 17:00 前\", the day in words")
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("额外重置 2") })
-        XCTAssertTrue(text(dock.card).contains("30h 后到期"))
+        XCTAssertTrue(text(dock.card).contains("1天6时后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(chinese.links.map(\.url.absoluteString), [aihotURL, officialURL, originalURL, publicationURL])
         XCTAssertEqual(chinese.links.map(\.label), ["AIHot ↗", "官方来源 ↗", "原文 ↗", "来源 ↗"])
@@ -1020,7 +1028,7 @@ actor EntrySyntheticClient: EngineClient {
             let delegate = try XCTUnwrap(view.nozzleEventDelegate)
             delegate.hoverNozzle(nil)
             delegate.hoverNozzle(id)
-            elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+            elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
             XCTAssertFalse(dock.card.isHidden)
         }
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
@@ -1364,7 +1372,7 @@ actor EntrySyntheticClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + anchor.midX - dockView.bounds.minX,
             y: placement.frame.maxY - anchor.midY + dockView.bounds.minY)
         try XCTUnwrap(app.composition.dock.dockView.nozzleEventDelegate).hoverNozzle(id)
-        interactionElapsed += 0.251; app.composition.dock.interactionControllerForChecks?.refresh()
+        interactionElapsed += 0.301; app.composition.dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(app.composition.dock.card.isHidden)
         let store = try XCTUnwrap(acceptedStore), before = store.snapshot.rows?.sequence
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))

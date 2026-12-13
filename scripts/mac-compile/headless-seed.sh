@@ -34,7 +34,16 @@ for entry in "${ENTRIES[@]}"; do
     # Start from nothing: a path that survives cleanup is moved aside into a fresh mktemp directory; if even that fails
     # the build path holds unverified state and the job must not use it.
     clear_path "$dest" || { echo "::error::cannot establish a clean $dest (delete and move-aside both failed)"; exit 1; }
-    seed_restore "$dir" "$name" "$dest"; [ $? != 2 ] || { echo "::error::cannot establish a clean $dest"; exit 1; }
+    seed_restore "$dir" "$name" "$dest"; rc=$?
+    [ $rc != 2 ] || { echo "::error::cannot establish a clean $dest"; exit 1; }
+    # The workspace persists between runs on a self-hosted runner, so a source file a commit did not touch keeps an mtime
+    # older than the seed's objects. SwiftPM then skipped recompiling a test file whose dependency changed its API
+    # (default arguments, new labels) and the link failed on the old symbol. Make every local source newer than the
+    # seed so all local modules rebuild; third-party checkouts and binary artifacts stay cached.
+    if [ $rc = 0 ]; then
+      find desktop/native -name .build -prune -o -name '*.swift' -type f -exec touch {} + 2>/dev/null
+      echo "local Swift sources touched after the seed clone: local modules rebuild"
+    fi
   elif [ -d "$dest" ]; then
     seed_publish "$dir" "$name" "$dest" || echo "::warning::seed for $name not published"
   else

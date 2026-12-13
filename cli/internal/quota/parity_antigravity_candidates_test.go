@@ -15,16 +15,20 @@ func TestAntigravityTriesEveryCandidateAndSkipsARefusal(t *testing.T) {
 	var refused, answered atomic.Int32
 	first, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		refused.Add(1)
-		http.Error(w, "unauthenticated", 401)
+		http.Error(w, "unauthenticated", http.StatusForbidden)
 	})
 	second, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		answered.Add(1)
 		_, _ = w.Write([]byte(antigravityFixture))
 	})
-	second.PID = 102
-	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{first, second}, now, false)
-	if got.Status != "ok" || len(got.Windows) != 2 || refused.Load() != 1 || answered.Load() != 1 {
-		t.Fatalf("%+v refused=%d answered=%d", got, refused.Load(), answered.Load())
+	first.Kind, second.Kind, second.PID = "app", "ide", 102
+	for _, order := range [][]AntigravityServer{{first, second}, {second, first}} {
+		refused.Store(0)
+		answered.Store(0)
+		got := fetchAntigravityCandidates(context.Background(), nil, order, now, false)
+		if got.Status != "ok" || len(got.Windows) != 2 || refused.Load() != 1 || answered.Load() != 1 {
+			t.Fatalf("%+v refused=%d answered=%d", got, refused.Load(), answered.Load())
+		}
 	}
 }
 

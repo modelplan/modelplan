@@ -312,6 +312,26 @@ jobs:
         run: |
           swift test --package-path desktop/native/ModelPlanCockpitWeb --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
             -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter '(CockpitControllerNoWindowTests|CockpitContextMenuAndReloadTests|CockpitLifecycleAuditTests|CockpitActivationFrontTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests|CockpitCloseFadeAndHostTests|CockpitDeliveryBacklogTests|CoordinatorPrewarmTests|CockpitRecoveryControllerTests|CockpitDeliveryFairnessTests|CockpitScreenSelectionTests|PluginDeliveryTests|CockpitCommandMHideTests)'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build the canonical cockpit editions and admission pins for Glance
+        run: |
+          npm ci --prefix desktop/cockpit --ignore-scripts
+          npm run build --prefix desktop/cockpit
+          npm run build:official --prefix desktop/cockpit
+          python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+      - name: Require the bundled Glance page to render the engine reply
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -o pipefail
+          test=testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply
+          log="$RUNNER_TEMP/te-glance.log"
+          swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "TEGlanceMountTests/$test" 2>&1 | tee "$log"
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
+            || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
 
   app-smoke:
     permissions:
@@ -561,7 +581,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/merge-gates
+          sparse-checkout: |
+            scripts/merge-gates
+            scripts/ci-ok
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:

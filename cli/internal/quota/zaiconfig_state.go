@@ -335,7 +335,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		}
 	}
 	oldAllowed := typedCaptureAllowed(old.Admission, zaiConfigScope(ctx), access.CaptureAllowed)
-	decision := decideNativeZai(old, e, now, displayBoundary{
+	decision := decideNativeWindows(old, e, now, displayBoundary{
 		accountChanged: !sameAccount || !oldAllowed,
 	})
 	switch {

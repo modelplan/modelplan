@@ -6,9 +6,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -82,9 +84,20 @@ func GapLimit(kind string) time.Duration {
 
 func PacePath(cache string) string { return filepath.Join(cache, "observed", "pace.json") }
 
-// LoadPace reads the ledger: a missing file is a new one (zero Since); ok is false for a file
-// that is there but cannot be used, which is then left alone.
-func LoadPace(cache string) (l PaceLedger, ok bool) {
+// LoadPace returns pace history admitted for the current reader scopes.
+func LoadPace(cache string) (PaceLedger, bool) {
+	l, ok := loadPace(cache)
+	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); ok && !allowed {
+		side, _ := loadFeeds(PacePath(cache))
+		l.Cycles = slices.DeleteFunc(l.Cycles, func(c PaceCycle) bool {
+			return withdrawnCodexHistory(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
+		})
+	}
+	return l, ok
+}
+
+// loadPace includes withdrawn entries so a writer can preserve them for Forget.
+func loadPace(cache string) (l PaceLedger, ok bool) {
 	b, err := os.ReadFile(PacePath(cache))
 	if errors.Is(err, os.ErrNotExist) {
 		return PaceLedger{SchemaVersion: 1}, true
@@ -104,7 +117,7 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	defer unlock()
-	l, ok := LoadPace(cache)
+	l, ok := loadPace(cache)
 	if !ok {
 		return nil
 	}

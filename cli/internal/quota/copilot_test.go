@@ -50,7 +50,10 @@ func TestCopilotHelperProcess(t *testing.T) {
 				result = `{"isAuthenticated":true,"authType":"user"}`
 			}
 		case "account.getQuota":
-			result = copilotQuota
+			result = os.Getenv("MODELPLAN_TEST_COPILOT_QUOTA")
+			if result == "" {
+				result = copilotQuota
+			}
 		case "models.list": // D99: the one method added to the allowlist
 			switch m := os.Getenv("MODELPLAN_TEST_COPILOT_MODELS"); m {
 			case "":
@@ -65,7 +68,11 @@ func TestCopilotHelperProcess(t *testing.T) {
 		}
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":%s}`, req.ID, result)
 		if text := os.Getenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE"); text != "" && req.Method == "account.getQuota" {
-			payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": text}})
+			code := json.RawMessage(os.Getenv("MODELPLAN_TEST_COPILOT_ERROR_CODE"))
+			if len(code) == 0 {
+				code = json.RawMessage("-32000")
+			}
+			payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": code, "message": text}})
 			body = string(payload)
 			fmt.Fprintln(os.Stderr, text)
 		}

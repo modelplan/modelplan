@@ -264,7 +264,7 @@ private struct S1FlameManifest: Decodable {
                     $0.size = capture.size == 36 ? .small : capture.size == 52 ? .large : .medium
                     $0.dockDisplayID = "s1-synthetic"; $0.dockAlongFraction = 0.5; $0.language = .chinese
                 }
-                let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+                let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
                 host.captureBackingScaleForChecks = 2
                 host.dockView.zaiMarkEnabled = true
                 let provider = S1SyntheticProvider(count: capture.count, now: now)
@@ -367,7 +367,7 @@ private struct S1FlameManifest: Decodable {
                                                      ("reset-solid", .confirmed, true), ("reset-rim", .announced, false)] {
             let store = try SettingsStore(url: temp.appendingPathComponent("settings-" + label + ".json"))
             try await store.update { $0.dockEdge = .right; $0.size = .medium; $0.dockDisplayID = "s1-synthetic"; $0.dockAlongFraction = 0.5; $0.language = .chinese; $0.showPercentages = showPercentages }
-            let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+            let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
             host.captureBackingScaleForChecks = 2
             host.setDockContentProvider(S1SyntheticProvider(count: 1, now: now, noticeCase: noticeCase))
             let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
@@ -414,7 +414,7 @@ private struct S1FlameManifest: Decodable {
             do {
                 let store = try SettingsStore(url: temp.appendingPathComponent("settings-flame-" + state + ".json"))
                 try await store.update { $0.dockEdge = .right; $0.size = .large; $0.dockDisplayID = "s1-synthetic"; $0.autoHide = false; $0.motion = .system; $0.showPercentages = false }
-                let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+                let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
                 defer { host.close() }
                 host.captureBackingScaleForChecks = 2
                 host.setDockContentProvider(S1FlameComparisonProvider())

@@ -78,7 +78,8 @@ func publishedCockpitModel(m digest.Model) (wire.CockpitPublicationModel, bool) 
 	return out, true
 }
 
-// eligibleCockpitVendors uses only current consent-fenced row readings. Multi-
+// eligibleCockpitVendors uses consent-fenced readings or an established subscription.
+// A verified binding still admits its published models while the reading is retained. Multi-
 // vendor aggregators are intentionally absent: their own account is not proof
 // of a particular model vendor's entitlement or current reading.
 func eligibleCockpitVendors(projection rows.Projection) map[string]bool {
@@ -90,7 +91,7 @@ func eligibleCockpitVendors(projection rows.Projection) map[string]bool {
 			continue
 		}
 		for _, account := range row.Accounts {
-			if account.ValueState == rows.ValueStateCurrent {
+			if account.ValueState == rows.ValueStateCurrent || account.SubscriptionRef != nil {
 				out[vendor] = true
 				break
 			}

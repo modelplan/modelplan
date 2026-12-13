@@ -41,6 +41,26 @@ test("a trusted publish seeds the one shared scratch path; restore clones it and
   assert.ok(!fs.existsSync(s.seed + ".lock"));
 });
 
+test("restore makes workspace sources newer than the seed so unchanged dependents are never linked stale", () => {
+  const s = setup(); build(s, "warm");
+  const src = path.join(s.ws, "desktop/native/ModelPlanAppIntegration/Tests/T.swift");
+  fs.mkdirSync(path.dirname(src), { recursive: true }); fs.writeFileSync(src, "x");
+  const old = new Date("2020-01-01T00:00:00Z"); fs.utimesSync(src, old, old);
+  run(s, "publish"); fs.rmSync(s.native, { recursive: true });
+  const r = run(s, "restore");
+  assert.match(r.stdout, /seed hit/);
+  assert.ok(fs.statSync(src).mtimeMs > Date.now() - 600000, "source mtime is refreshed after a seed hit");
+});
+
+test("a cold start (no seed) leaves source mtimes alone", () => {
+  const s = setup();
+  const src = path.join(s.ws, "desktop/native/ModelPlanAppIntegration/T.swift"); fs.writeFileSync(src, "x");
+  const old = new Date("2020-01-01T00:00:00Z"); fs.utimesSync(src, old, old);
+  const r = run(s, "restore");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fs.statSync(src).mtime.getUTCFullYear(), 2020);
+});
+
 test("a publish removes the seeds of the retired two-scratch layout", () => {
   const s = setup(); build(s, "warm");
   for (const old of ["headless_native", "headless_app_integration"]) { fs.mkdirSync(path.join(s.seed, old, "k"), { recursive: true }); fs.chmodSync(path.join(s.seed, old, "k"), 0o555); }

@@ -53,7 +53,8 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 // running on every main push (post-merge-hosted.yml reports them) and by workflow_dispatch on any branch.
 // Exceptions, all callers of the pinned trusted-mac.yml, which alone decides the runner (workflow-policy.mjs forbids
 // any other workflow line that names the self-hosted route or its variable value):
-//  - u11-native keeps its leg before merge only while MAC_CI_NONGUI routes it to the owner Macs.
+//  - u11-native: D587 WP5 made it a plain table leg (no pull_request run, whatever MAC_CI_NONGUI says), so no PR head
+//    reaches an owner Mac; merge groups and main keep it.
 //  - transport and sequences (u4b, u6) are not in the table: D512 routes their macOS matrix leg to hosted macos-15 on every
 //    event (the caller passes os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They run on PRs in
 //    a few minutes and are required like any other job. Neither workflow runs in merge groups.

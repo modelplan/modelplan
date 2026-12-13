@@ -43,3 +43,39 @@ func TestDateOnlyAnnouncementLivesToTheEndOfItsDayPlus24h(t *testing.T) {
 		t.Errorf("fallback: %+v", events)
 	}
 }
+
+func TestMP10DateAnnouncementsPublishedOnTheirLastDay(t *testing.T) {
+	marker := time.Date(2026, 12, 11, 0, 0, 0, 0, time.FixedZone("fixture", 8*3600))
+	end := marker.AddDate(0, 0, 1)
+	expiry := end.Add(awaitingLifetime)
+	projection := rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool}}}
+	for _, tc := range []struct {
+		name          string
+		from, publish time.Time
+		want          bool
+	}{
+		{"multi-day", marker.AddDate(0, 0, -1), marker.Add(12 * time.Hour), true},
+		{"single-day", marker, marker.Add(12 * time.Hour), true},
+		{"at the effective end", marker, end, false},
+		{"reversed dates", marker.AddDate(0, 0, 1), marker.Add(12 * time.Hour), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := record{ID: "same-day", Provider: "openai", EventType: "direct_reset_announced", Status: "upstream-announced",
+				PublishedAt: tc.publish, Schedule: &Schedule{Precision: "date", From: tc.from, Through: marker}}
+			d := publication(t, r)
+			for _, now := range []time.Time{tc.publish, expiry.Add(-time.Second)} {
+				events, _ := Project(d, projection, now)
+				fallback := ProjectFallback(d.Resets, projection, now, NewMemo())
+				if (len(events) == 1) != tc.want || (len(fallback) == 1) != tc.want {
+					t.Errorf("at %s: %d published and %d fallback events, want present=%v", now, len(events), len(fallback), tc.want)
+				}
+				if len(events) == 1 && (!events[0].ExpiresAt.Equal(expiry) || !events[0].Schedule.Through.Equal(marker)) {
+					t.Errorf("date marker or expiry changed: %+v", events[0])
+				}
+			}
+			if events, _ := Project(d, projection, expiry); len(events) != 0 {
+				t.Errorf("event still present at %s expiry: %+v", expiry, events)
+			}
+		})
+	}
+}

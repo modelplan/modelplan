@@ -7,6 +7,7 @@ import { accountWorkingUntil } from '../../session-activity.js';
 
 export const PAGE_SIZE = 4;
 export const STALE_MS = 10 * 60_000;
+const RETAINED_AVAILABILITY_MS = 60 * 60_000;
 
 export interface QuotaWindow {
   wire: WireWindow;
@@ -92,8 +93,14 @@ export function limiting(windows: QuotaWindow[]): QuotaWindow | undefined {
     (a.remaining ?? Infinity) - (b.remaining ?? Infinity))[0];
 }
 
+export function canUseQuotaReading(row: QuotaRow, now: number): boolean {
+  const age = now - row.observed;
+  return !row.failed && !row.consent && (!row.stale || (age >= 0 && age <= RETAINED_AVAILABILITY_MS));
+}
+
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
-  const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
+  const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS,
+    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
     [window.reset, time(window.wire.validUntil), window.runOut ?? NaN])]).filter(value => value > now));
   return Number.isFinite(next) ? next : null;
 }
@@ -103,12 +110,16 @@ export interface ModelKey {
   current: string | null;
 }
 
+export function publishedModelLookup(details: WireCockpitData['details']) {
+  const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
+  return new Map(publication.map(model => [model.id, model]));
+}
+
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number): ModelKey[] {
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  const publication = [...data.details?.publishedModels ?? [], ...data.details?.publication?.models ?? []];
-  const byID = new Map(publication.map(model => [model.id, model]));
+  const byID = publishedModelLookup(data.details);
   const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number; position: number }>();
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;

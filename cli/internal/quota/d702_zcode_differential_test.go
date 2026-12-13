@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 type zcodeReferenceWindow struct {
@@ -15,6 +18,76 @@ type zcodeReferenceWindow struct {
 	Minutes   *int
 	UsedRatio *float64
 	Reset     *time.Time
+}
+
+func TestD702ZCodePublicationRouteReplay(t *testing.T) {
+	var sample struct {
+		Clock       time.Time
+		Publication json.RawMessage
+		Reads       map[string]any
+	}
+	b, err := os.ReadFile("../../../testdata/d702-publication-replay.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &sample); err != nil {
+		t.Fatal(err)
+	}
+	publication, err := json.Marshal(map[string]any{"schemaVersion": 1, "kind": "client", "data": sample.Publication})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := digest.Parse("client", publication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := false
+	for _, c := range loadReplayCases(t) {
+		if c.Route != "zcode.provider_file_key" {
+			continue
+		}
+		covered = true
+		c.Synthetic.Responses = sample.Reads
+		c.Steps = []replayStep{
+			{ID: "success", Do: "refresh", At: "0m", Status: 200, Scope: "api_key", Response: "success"},
+			{ID: "empty", Do: "refresh", At: NativeEvery.String(), Status: 200, Scope: "api_key", Response: "empty"},
+			{ID: "stale", Do: "observe", At: "2h"},
+		}
+		t.Run(c.ID, func(t *testing.T) {
+			t.Setenv("MODELPLAN_IDENTITY", "")
+			results := replayZCode(t, c, sample.Clock)
+			var ref string
+			for _, want := range []struct {
+				id                string
+				windows, requests int
+				state             rows.ValueState
+			}{
+				{"success", 2, 1, rows.ValueStateCurrent},
+				{"empty", 2, 2, rows.ValueStateRetained},
+				{"stale", 1, 2, rows.ValueStateRetained},
+			} {
+				o := results[want.id]
+				if o.actionErr != nil || o.requests != want.requests || o.row == nil || len(o.row.Accounts) != 1 {
+					t.Fatalf("%s: missing quota card after %d requests: %v", want.id, o.requests, o.actionErr)
+				}
+				a := o.row.Accounts[0]
+				if a.SubscriptionRef == nil || a.ObservedAt == nil || !a.ObservedAt.Equal(sample.Clock) || a.ValueState != want.state || len(a.Windows) != want.windows {
+					t.Fatalf("%s: wrong card provenance or windows: %+v", want.id, a)
+				}
+				if ref == "" {
+					ref = *a.SubscriptionRef
+				} else if *a.SubscriptionRef != ref {
+					t.Errorf("%s: bound subscription changed", want.id)
+				}
+				if m := d.Model("d702-model"); m == nil || m.Rec() == nil || m.Rec().Ability == nil || *m.Rec().Ability != 42 || m.Recommended != "high" {
+					t.Fatalf("%s: reader changed the published recommendation or ability", want.id)
+				}
+			}
+		})
+	}
+	if !covered {
+		t.Fatal("no provider-file route in the replay catalogue")
+	}
 }
 
 func TestD702ZCodeDifferential(t *testing.T) {

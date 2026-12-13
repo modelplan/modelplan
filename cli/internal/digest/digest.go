@@ -141,6 +141,7 @@ type MultiplierHorizon struct {
 	Selection string `json:"selection"`
 }
 type Digest struct {
+	CheckedAt time.Time `json:"-"` // check time of the verified cache state that supplied this digest
 	// Optional same-publication calendar supplement, not part of the client
 	// multiplier pack and never used for billing or recommendation calculations.
 	CalendarIntervals []MultiplierWindow `json:"-"`

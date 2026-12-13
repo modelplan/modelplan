@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -102,6 +103,56 @@ func TestCostHoursAreTheLast48(t *testing.T) {
 	}
 	if day != 49*2 {
 		t.Fatalf("days hold %d tokens, want every response once", day)
+	}
+}
+
+func TestModelTrendKeepsSourcesAndModelsSeparate(t *testing.T) {
+	now := limitsNow(t)
+	price := &digest.Price{Input: 1, Output: 1}
+	models := []digest.Model{{ID: "alpha", Price: price}, {ID: "bravo", Price: price}}
+	var usage []speed.PerfRow
+	for _, item := range []struct {
+		source, model string
+		hours, tokens int
+	}{
+		{"codex", "alpha", 2, 10},
+		{"codex", "bravo", 3, 20},
+		{"claude", "alpha", 4, 30},
+		{"codex", "alpha", 26, 40},
+		{"cursor", "alpha", 5, 50},
+	} {
+		at := now.Add(-time.Duration(item.hours) * time.Hour)
+		usage = append(usage, speed.PerfRow{Day: at.Format("2006-01-02"), Source: item.source, Model: item.model,
+			ObservedRequests: 1, Responses: []speed.Response{{At: at, Buckets: tokenacct.Buckets{Output: int64(item.tokens)}}}})
+	}
+	view := speed.PerfView{OK: true, Now: now, Ledger: speed.PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -40), UsageRows: usage}}
+	usageByModel := cockpitCost(view, map[string]bool{"codex": true, "claude": true}, models, nil, now).Models
+	hours := map[string][]int64{"codex/alpha": make([]int64, 24), "codex/bravo": make([]int64, 24), "claude/alpha": make([]int64, 24)}
+	hours["codex/alpha"][10], hours["codex/bravo"][9], hours["claude/alpha"][8] = 10, 20, 30
+	for _, row := range usageByModel.Today {
+		if want := hours[row.Source+"/"+row.Model]; !slices.Equal(row.Trend, want) {
+			t.Errorf("%s/%s hourly = %v, want %v", row.Source, row.Model, row.Trend, want)
+		}
+	}
+	for _, list := range []struct{ days, previous, today int }{{7, 5, 6}, {30, 28, 29}} {
+		rows := usageByModel.Recent7d
+		if list.days == 30 {
+			rows = usageByModel.Recent30d
+		}
+		found := false
+		for _, row := range rows {
+			if row.Source == "codex" && row.Model == "alpha" {
+				want := make([]int64, list.days)
+				want[list.previous], want[list.today] = 40, 10
+				if !slices.Equal(row.Trend, want) || row.PricedTokens+row.UnpricedTokens != 50 {
+					t.Errorf("%d-day trend and sums disagree: %+v", list.days, row)
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("codex/alpha missing from %d-day model rows", list.days)
+		}
 	}
 }
 

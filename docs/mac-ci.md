@@ -179,7 +179,8 @@ owner's ordinary Macs. It routes to the label `modelplan-mac-nongui`, which only
 so the GUI Mac is never selected; the job also refuses to start on a runner whose name contains `gui`.
 The owner gate is the same as above. Unset or any other value, or an outside actor, uses hosted `macos-15`,
 the oldest supported macOS. `U11 native cockpit` calls the task at a pinned commit, so enabling it needs
-that commit admitted by the runner group as well.
+that commit admitted by the runner group as well. It runs for merge groups and main only: a pull_request never starts
+it (D587 WP5), so no PR head reaches an owner Mac through this variable.
 
 On a reused Mac the job keeps everything it writes in its runner temp: `HOME`, `CFFIXED_USER_HOME`,
 `TMPDIR`, the XDG, Codex, Claude, ModelPlan, Go and npm caches are redirected there, the checkout keeps no

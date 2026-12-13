@@ -165,6 +165,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/merge-gates
+            scripts/ci-ok
             desktop/native/verification
             desktop/native/tools/ci
       # The runner image may carry no (or an old) Node; hosted images already have it.

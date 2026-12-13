@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0 -->
+<!-- App icon C2 (owner D753): plate unchanged from app-icon.svg; the mark is te-logo-refine r2-C2-black drawn in the same 32-unit box. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e2723"/><stop offset="1" stop-color="#151210"/></linearGradient>
+<radialGradient id="l" cx=".35" cy=".25" r=".9"><stop offset="0" stop-color="#3a2516" stop-opacity=".9"/><stop offset=".7" stop-color="#151210" stop-opacity="0"/></radialGradient></defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#l)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity=".10" stroke-width="3"/>
+<g transform="translate(152 140) scale(22.5)"><path d="M28.263 17.225A12.8 4.8 -18 0 0 23.984 14.58M7.029 19.632A12.8 4.8 -18 0 0 4.106 25.074" fill="none" stroke="#b9bbbe" stroke-width="1.1" stroke-linecap="round"/>
+<g transform="translate(17.6 11.77) rotate(38) scale(1.09)">
+<g fill="none" stroke="#b9bbbe" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/><path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>
+<path d="M0-3.5 .7-2.05 2.3-1.85 1.13-.73 1.4.87 0 .11-1.4.87-1.13-.73-2.3-1.85-.7-2.05Z" fill="#c6a66b" transform="rotate(-38 0 -1.2)"/>
+<path d="M-1.6 8C-1.7 9.8-.9 11.25 0 12.2.9 11.25 1.7 9.8 1.6 8Z" fill="#d78356"/>
+</g>
+<g fill="none" stroke-width="2" stroke-linecap="butt">
+<path d="M3.826 24.535A12.8 4.8 -18 0 0 7.959 26.575" stroke="#b2b8bf"/>
+<path d="M9.158 26.62A12.8 4.8 -18 0 0 13.978 26.078" stroke="#b8b0a3"/>
+<path d="M15.148 25.812A12.8 4.8 -18 0 0 19.765 24.312" stroke="#c6a66b"/>
+<path d="M20.868 23.839A12.8 4.8 -18 0 0 25.086 21.445" stroke="#d78356"/>
+<path d="M26.029 20.704A12.8 4.8 -18 0 0 28.174 16.625" stroke="#df604c"/>
+</g></g>
+</svg>

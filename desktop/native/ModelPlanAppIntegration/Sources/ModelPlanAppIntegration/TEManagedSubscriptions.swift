@@ -51,12 +51,16 @@ import ModelPlanWire
     private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
     private static let localQuotaRoutes: [RowsRoute] = [.runtimeRpc, .statusLine, .savedLoginApi]
 
+    private func quotaSourceLabel(_ source: String) -> String {
+        source == "runtime" ? text("Local runtime interface", "本机运行时接口") :
+            text("The tool’s status-line readings", "工具的状态栏读数")
+    }
+
     // Fixed reader locations. Never return a configured home, user identity, credential, or engine path.
     private func localSource(_ tool: String, route: RowsRoute?) -> String {
         let eligible = entry.controller.deckQuotaSources(forTool: tool)
         if !eligible.isEmpty && route != .savedLoginApi {
-            return eligible.map { $0 == "runtime" ? text("Local runtime interface", "本机运行时接口") :
-                text("The tool’s status-line readings", "工具的状态栏读数") }.joined(separator: " · ")
+            return eligible.map(quotaSourceLabel).joined(separator: " · ")
         }
         switch (tool, route) {
         case ("codex", .savedLoginApi): return "~/.codex/auth.json"
@@ -81,7 +85,8 @@ import ModelPlanWire
         let byTool = Dictionary(grouping: members, by: \.tool)
         return controller.settingsTools.prefix(32).map { tool in
             let found = byTool[tool.tool]?.first
-            let reading = controller.isToolReading(tool.tool) || !admittedScopes(tool.tool).isEmpty
+            let admitted = admittedScopes(tool.tool)
+            let reading = controller.isToolReading(tool.tool) || !admitted.isEmpty
             let attached = found != nil || reading || (focus == tool.tool && tool.detected)
             let key = entry.readerKeys != nil && providers.contains(tool.tool)
             let local = tool.detected && tool.routes.contains(where: Self.localQuotaRoutes.contains)
@@ -101,8 +106,11 @@ import ModelPlanWire
             var actions: [String] = []
             if controller.canMutate {
                 if !reading && local { actions.append("allow") }
-                if key && !reading { actions.append("key") }
-                if reading && (tool.canRead || admittedScopes(tool.tool).count == 1) { actions.append("revoke") }
+                if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
+                    actions.append("key")
+                }
+                if controller.undecidedHistoryScope(forTool: tool.tool) != nil { actions.append("history") }
+                if reading && !admitted.isEmpty { actions.append("revoke") }
                 if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
             }
             if status == "signed-out" {
@@ -149,8 +157,9 @@ import ModelPlanWire
     func perform(tool: String, action: String, window: NSWindow) {
         guard let row = rows().first(where: { $0.id == tool }) else { return }
         let controller = entry.controller
-        if action == "confirm" {
-            guard let pending, pending.tool == tool, row.actions.contains(pending.action) else { return }
+        if action == "confirm" || action == "confirm-history" {
+            guard let pending, pending.tool == tool, row.actions.contains(pending.action),
+                  (action == "confirm-history") == (pending.action == "history") else { return }
             self.pending = nil
             Task { [weak window] in
                 guard window?.isKeyWindow == true else { return }
@@ -165,23 +174,30 @@ import ModelPlanWire
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else { openOriginal?(tool); return }
+            guard window.attachedSheet == nil,
+                  let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: eligible) else { return }
             let prompt = NSAlert()
             prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
-            prompt.informativeText = row.location + "\n" + text("Quota windows, remaining amounts, and reset times stay on this Mac.",
-                                                               "只在这台 Mac 上保留额度窗口、余量和重置时间")
-            prompt.addButton(withTitle: text("Allow and read", "同意并读取"))
-            prompt.addButton(withTitle: text("Cancel", "取消"))
+            let disclosure = text("Quota windows, remaining amounts, and reset times stay on this Mac.",
+                                  "只在这台 Mac 上保留额度窗口、余量和重置时间")
+            prompt.informativeText = (eligible.sorted().map(quotaSourceLabel) + [disclosure]).joined(separator: "\n")
+            prompt.addButton(withTitle: text("Allow and read", "同意并读取")).keyEquivalent = ""
+            prompt.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
+            prompt.window.defaultButtonCell = nil
             prompt.beginSheetModal(for: window) { [weak window] reply in
-                guard reply == .alertFirstButtonReturn else { return }
                 Task { @MainActor in
-                    guard window?.isVisible == true else { return }
-                    await controller.allowDeckQuota(forTool: tool, disclosedSources: eligible)
+                    defer { controller.cancelConfirmation(id: confirmation.id) }
+                    guard reply == .alertFirstButtonReturn, window?.isVisible == true else { return }
+                    await controller.confirm(confirmation.id)
                 }
+            }
+        case "history":
+            if let confirmation = controller.requestAllowHistory(forTool: tool) {
+                pending = .init(tool: tool, action: action, confirmation: confirmation.id)
             }
         case "revoke":
             let admitted = admittedScopes(tool)
-            let confirmation = controller.requestToolChoice(tool, on: false) ??
-                (admitted.count == 1 ? controller.requestRevoke(admitted[0].scope) : nil)
+            let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
             if let confirmation { pending = .init(tool: tool, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)

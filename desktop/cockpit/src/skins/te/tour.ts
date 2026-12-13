@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+import { teTourWords } from '../../strings/te/tour.js';
+import { escapeHTML as html } from './tape.js';
+
+type Locale = keyof typeof teTourWords;
+const highlights = [null, [14, 46, 88, 370], [14, 414, 340, 52],
+  [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]] as const;
+
+export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: () => void, signal: AbortSignal) {
+  const masked = [...root.children].filter(node => node !== screen).concat([...screen.children]);
+  const shade = document.createElement('i');
+  const border = document.createElement('i');
+  shade.className = 'te-tour-shade';
+  border.className = 'te-tour-border';
+  shade.setAttribute('aria-hidden', 'true');
+  border.setAttribute('aria-hidden', 'true');
+  const guide = document.createElement('section');
+  guide.className = 'te-tour';
+  guide.setAttribute('role', 'dialog');
+  guide.setAttribute('aria-modal', 'true');
+  let previous: HTMLElement | null = null;
+  let locale: Locale = 'en', step = 0, handled = false;
+
+  function paint() {
+    const words = teTourWords[locale];
+    const [title, line, detail] = words.steps[step];
+    const spot = highlights[step];
+    guide.dataset.step = root.dataset.tourStep = String(step);
+    guide.setAttribute('aria-label', words.steps[0][0]);
+    const forward = step === 0 ? words.start : step === highlights.length - 1 ? words.finish : words.next;
+    guide.innerHTML = `<h2 tabindex="-1">${step ? `${step} / ${highlights.length - 1} · ` : ''}${html(title)}</h2>
+      <p>${html(line)}</p><p>${html(detail)}</p>
+      <div class="te-tour-controls">
+        <button type="button" data-tour="next">${step === 0 || step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
+        ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
+        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${step === 0 ? words.later : words.skip}</button>
+      </div>`;
+    border.hidden = !spot;
+    if (spot) {
+      for (const node of [shade, border]) {
+        [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);
+      }
+    }
+    guide.querySelector('h2')?.focus({ preventScroll: true });
+  }
+
+  function close() {
+    if (!guide.isConnected) return;
+    guide.remove();
+    shade.remove();
+    border.remove();
+    delete root.dataset.tourStep;
+    masked.forEach(element => element.removeAttribute('inert'));
+    previous?.focus({ preventScroll: true });
+    previous = null;
+  }
+
+  function finish() { handled = true; close(); complete(); }
+  function next() {
+    if (step === highlights.length - 1) finish();
+    else { step += 1; paint(); }
+  }
+  function back() { if (step > 0) { step -= 1; paint(); } }
+
+  guide.addEventListener('click', event => {
+    if (!event.isTrusted || !(event.target instanceof HTMLButtonElement)) return;
+    if (event.target.dataset.tour === 'next') next();
+    if (event.target.dataset.tour === 'back') back();
+    if (event.target.dataset.tour === 'skip') finish();
+  }, { signal });
+
+  document.addEventListener('keydown', event => {
+    if (!event.isTrusted || !guide.isConnected) return;
+    if (event.metaKey && event.key.toLowerCase() === 'w') return;
+    event.stopImmediatePropagation();
+    if (event.key === 'Tab') {
+      const buttons = [...guide.querySelectorAll('button')];
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
+      event.preventDefault(); buttons[next].focus();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+    if (event.key === 'Escape') finish();
+    else if (event.key === 'ArrowLeft') back();
+    else if (event.key === 'ArrowRight' || event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) next();
+    else return;
+    event.preventDefault();
+  }, { capture: true, signal });
+
+  return {
+    show(ready: boolean, requested: boolean, language: Locale) {
+      if (!requested) handled = false;
+      if (!ready || !requested) { close(); return; }
+      if (handled) return;
+      if (guide.isConnected) {
+        if (language !== locale) { locale = language; paint(); }
+        return;
+      }
+      locale = language; step = 0;
+      previous = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : null;
+      masked.forEach(element => element.setAttribute('inert', ''));
+      root.append(shade, border);
+      screen.append(guide);
+      paint();
+    },
+  };
+}

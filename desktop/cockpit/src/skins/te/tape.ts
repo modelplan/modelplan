@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teReviewWords } from '../../strings/te.js';
+import { teEdgeWords, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
@@ -25,22 +25,25 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
 }
 
 export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
-    range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string) {
-  const review = (key: keyof typeof teReviewWords.en) => teReviewWords[locale][key];
+    range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string,
+    gap?: { row: QuotaRow; window: QuotaWindow }) {
+  const review = (key: keyof typeof teTapeWords.en) => teTapeWords[locale][key];
   const span = tapeSpan(range), end = now + span;
   const x = (at: number) => (Math.max(0, Math.min(1, (at - now) / span)) * 100).toFixed(3) + '%';
   const stamp = (at: number) => new Date(at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   const tick = (at: number) => `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(new Date(at)
-    .toLocaleDateString(locale, range === '30d' ? { month: 'numeric', day: 'numeric' } : { weekday: 'short' }))}</span>`;
-  const midnight = new Date(now);
-  midnight.setHours(24, 0, 0, 0);
+    .toLocaleDateString(locale, range === '30d' ? { month: 'numeric', day: 'numeric' } :
+      { weekday: teTapeWeekdayWidth[locale] }))}</span>`;
+  const firstTick = new Date(now);
+  // D24 bandHeader19 labels the middle of each following local day.
+  firstTick.setHours(range === '7d' ? 36 : 24, 0, 0, 0);
   const ticks = [`<span data-role="tape-day" data-tape-left="0%">${range === 'today' ? review("today") :
     range === '7d' ? review("sevenDays") : review("thirtyDays")}</span>`];
   if (range === 'today') {
     for (let i = 1; i < 4; i++) ticks.push(`<span data-role="tape-day" data-tape-left="${25 * i}%">${escapeHTML(new Date(now + i * 6 * HOUR)
       .toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }))}</span>`);
   } else {
-    for (const date = midnight; date.getTime() < end; date.setDate(date.getDate() + (range === '7d' ? 1 : 5))) ticks.push(tick(date.getTime()));
+    for (const date = firstTick; date.getTime() < end; date.setDate(date.getDate() + (range === '7d' ? 1 : 5))) ticks.push(tick(date.getTime()));
   }
   const item = (kind: string, title: string, from: number, to?: number) =>
     `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${to === undefined ? '' : ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
@@ -77,8 +80,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         return `<button type="button" class="te-tape-announced" data-act="tape-note" data-tip="${escapeHTML(detail)}"
           aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}"></button>`;
       }).join('');
+    const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
+      item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     return `<div class="te-tape-lane" data-role="tape-lane"><span>${escapeHTML(label)}</span>
-      <div class="te-tape-track">${bands}${peaks}${resets}${marks}</div></div>`;
+      <div class="te-tape-track">${bands}${peaks}${gapBand}${resets}${marks}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" tabindex="0" role="group" aria-label="${review("tapeLabel")}">

@@ -15,13 +15,33 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Independently implemented from the official Copilot SDK's documented server RPC and
 // wire contract (github/copilot-sdk, 538675843887643ce471c874a3a9870ebda3f6f4).
 // Authentication stays with the installed runtime. No session, turn, login, token import,
 // credential-file read/write, or inferred entitlement is needed.
-var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+type copilotAdapter struct{}
+
+func init() { registerReaderAdapter(copilotAdapter{}) }
+
+func (copilotAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{runtime: copilotBin()}
+}
+
+func (copilotAdapter) ConsentScope() string    { return consent.ScopeCopilotRuntimeUsage }
+func (copilotAdapter) DiagnosticRoute() string { return "stdio" }
+
+func (copilotAdapter) Read() *nativeReader {
+	return &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+}
+
+func (copilotAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseCopilot(raw, now)
+}
 
 var copilotBin = func() string {
 	if p := os.Getenv("MODELPLAN_COPILOT"); p != "" && filepath.IsAbs(p) {
@@ -31,13 +51,10 @@ var copilotBin = func() string {
 	return toolcli.Find(home, "copilot")
 }
 
-type copilotRPCError struct{ state string }
-
-func (e *copilotRPCError) Error() string { return copilotNext(e.state) }
-
 func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	bin := copilotBin()
+	adapter := copilotAdapter{}
+	bin := adapter.Detect(ctx).runtime
 	if bin == "" {
 		e.Error = copilotNext("not_detected")
 		e.ErrorCode = "runtime_missing"
@@ -50,15 +67,10 @@ func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Tim
 		if errors.Is(err, toolcli.ErrRuntimeMissing) {
 			e.Status = toolcli.RuntimeMissing
 			e.Error = toolcli.RuntimeNextStep
-		} else {
-			var rpc *copilotRPCError
-			if errors.As(err, &rpc) {
-				e.ErrorCode = statusErrorCode(rpc.state)
-			}
 		}
 		return e
 	}
-	e = parseCopilot(raw, now)
+	e = adapter.ParseWindows(raw, now)
 	if e.Status == "ok" {
 		e.ReportedModels = models
 	}
@@ -91,10 +103,10 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 		return nil, nil, errors.New("Copilot output unavailable")
 	}
 	if toolcli.Start(cmd) != nil {
-		return nil, nil, &copilotRPCError{"not_detected"}
+		return nil, nil, codeError("runtime_missing", copilotNext("not_detected"))
 	}
 	defer func() { _ = in.Close(); _ = out.Close(); _ = toolcli.Finish(cmd) }()
-	raw, models, err := copilotRPC(out, in, true)
+	raw, models, err := copilotRPC(ctx, out, in, true)
 	if err == nil && len(raw) > 0 {
 		// The quota answered: a deadline that expires during the optional models.list stage only costs the
 		// models, never the quota reading (D99).
@@ -109,19 +121,19 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 // Copilot uses Content-Length frames, not newline-delimited JSON. The allowlist here is
 // deliberately tiny: the protocol handshake (or legacy ping), then account.getQuota.
 func copilotQuotaRPC(out io.Reader, in io.Writer) (json.RawMessage, error) {
-	raw, _, err := copilotRPC(out, in, false)
+	raw, _, err := copilotRPC(context.Background(), out, in, false)
 	return raw, err
 }
 
 // copilotRPC is copilotQuotaRPC plus, when withModels is set, the single D99 addition to the allowlist:
 // models.list, asked only after account.getQuota answered, capped at 3 s, slugs only. Its failure, timeout
 // or malformed reply gives no models and never fails the quota read.
-func copilotRPC(out io.Reader, in io.Writer, withModels bool) (json.RawMessage, []string, error) {
+func copilotRPC(ctx context.Context, out io.Reader, in io.Writer, withModels bool) (json.RawMessage, []string, error) {
 	r := bufio.NewReader(io.LimitReader(out, 4*nativeMaxBody))
 	call := func(id int, method string) (json.RawMessage, int, error) {
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": map[string]any{}})
 		if _, err := fmt.Fprintf(in, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
-			return nil, 0, errors.New("Copilot request failed")
+			return nil, 0, codeError("rpc_error", "Copilot request failed")
 		}
 		for n := 0; n < 32; n++ {
 			raw, err := readCopilotFrame(r)
@@ -136,27 +148,30 @@ func copilotRPC(out io.Reader, in io.Writer, withModels bool) (json.RawMessage, 
 				} `json:"error"`
 			}
 			if json.Unmarshal(raw, &m) != nil {
-				return nil, 0, errors.New("unreadable Copilot reply")
+				return nil, 0, codeError("parse_error", "unreadable Copilot reply")
 			}
 			if m.ID == nil || *m.ID != id {
 				continue
 			}
+			if method == "account.getQuota" {
+				blackbox.From(ctx).Response("copilot.quota", 0, "application/json", m.Result)
+			}
 			if m.Error != nil {
-				state := "upstream_changed"
-				if m.Error.Code == -32601 {
-					state = "not_supported_yet"
+				code := "rpc_error"
+				switch m.Error.Code {
+				case -32601:
+					code = "schema_changed"
+				case 401, 403:
+					code = "login_expired"
 				}
-				if m.Error.Code == 401 || m.Error.Code == 403 {
-					state = "expired_login"
-				}
-				return nil, m.Error.Code, &copilotRPCError{state}
+				return nil, m.Error.Code, codeError(code, copilotNext(copilotAvailability("error", code)))
 			}
 			if len(m.Result) == 0 || string(m.Result) == "null" {
-				return nil, 0, errors.New("empty Copilot reply")
+				return nil, 0, codeError("parse_error", "empty Copilot reply")
 			}
 			return m.Result, 0, nil
 		}
-		return nil, 0, errors.New("too many Copilot messages")
+		return nil, 0, codeError("rpc_error", "too many Copilot messages")
 	}
 	handshake, code, err := call(1, "connect")
 	if code == -32601 {
@@ -169,24 +184,28 @@ func copilotRPC(out io.Reader, in io.Writer, withModels bool) (json.RawMessage, 
 		Version int `json:"protocolVersion"`
 	}
 	if json.Unmarshal(handshake, &protocol) != nil || protocol.Version != 3 {
-		return nil, nil, errors.New("unsupported Copilot runtime protocol (expected 3)")
+		return nil, nil, codeError("parse_error", "unsupported Copilot runtime protocol (expected 3)")
 	}
 	auth, _, err := call(3, "auth.getStatus")
 	if err != nil {
 		return nil, nil, err
 	}
 	var status struct {
-		Authenticated bool   `json:"isAuthenticated"`
+		Authenticated *bool  `json:"isAuthenticated"`
 		Type          string `json:"authType"`
 	}
-	if json.Unmarshal(auth, &status) != nil {
-		return nil, nil, &copilotRPCError{"upstream_changed"}
+	if json.Unmarshal(auth, &status) != nil || status.Authenticated == nil {
+		return nil, nil, codeError("parse_error", copilotNext("malformed_reply"))
 	}
-	if !status.Authenticated {
-		return nil, nil, &copilotRPCError{"expired_login"}
+	if !*status.Authenticated {
+		return nil, nil, codeError("not_signed_in", copilotNext("not_signed_in"))
 	}
-	if status.Type != "user" {
-		return nil, nil, &copilotRPCError{"not_supported_yet"}
+	switch status.Type {
+	case "user":
+	case "env", "gh-cli", "hmac", "api-key", "token":
+		return nil, nil, codeError("unsupported_login", copilotNext("unsupported_login"))
+	default:
+		return nil, nil, codeError("parse_error", copilotNext("malformed_reply"))
 	}
 	raw, _, err := call(4, "account.getQuota")
 	if err != nil || !withModels {
@@ -242,7 +261,7 @@ func readCopilotFrame(r *bufio.Reader) ([]byte, error) {
 }
 
 func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
+	e := codexbarEntry{ErrorCode: "parse_error", Status: "error", ObservedAt: now.UTC()}
 	var r struct {
 		Snapshots map[string]*struct {
 			Used      *int64   `json:"usedRequests"`
@@ -321,7 +340,7 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 		e.Windows = append(e.Windows, w)
 	}
 	if len(e.Windows) == 0 {
-		e.Error = copilotNext("not_supported_yet")
+		e.Error = copilotNext("malformed_reply")
 		return e
 	}
 	e.Status = "ok"

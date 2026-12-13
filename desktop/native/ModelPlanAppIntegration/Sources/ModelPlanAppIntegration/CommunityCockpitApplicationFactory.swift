@@ -33,6 +33,8 @@ import ModelPlanResources
     static var verificationClosePresenter: ((CockpitPluginClosePrompt) -> Bool)?
     #if MODELPLAN_TEST_ONLY_SPI
     public static var verificationPage: ((CockpitWindowController) -> Void)?
+    /// F01: each Glance page the factory makes, for the entry journeys that read its web view.
+    static var verificationGlancePage: ((TEGlancePage) -> Void)?
     static var verificationPageFactory: EngineCockpitCoordinator.PageFactory?
     static var verificationConsoleNotice: (@MainActor (CockpitUnavailableNotice) -> Void)?
     static var verificationNoticeGrace: Duration?
@@ -122,10 +124,23 @@ import ModelPlanResources
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
+            // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
+            coordinator.makeGlancePage = { [weak owner] context in
+                guard let owner else { throw CockpitBridgeError.unavailable }
+                return try owner.makeGlancePage(context: context)
+            }
+            application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
+            let openedForGlance = coordinator.onOpened
+            coordinator.onOpened = { [weak application] in
+                openedForGlance?()
+                application?.teDeckBecameVisible()
+            }
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
+        owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.openPoint = { [weak application] in application?.cockpitOpenPoint }
@@ -152,18 +167,58 @@ import ModelPlanResources
                 guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
                 return TEAuxiliaryPanel(bundle: bundle)
             }
+            application.settingsHost.showTEReplay = { [weak application] in application?.showConsole() }
             application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
         }
+        owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
+        owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
+        application.settingsHost.checkTEUpdates = owner.checkTEUpdates
         owner.settings = { [weak application] in Task { await application?.presentSettings() } }
         owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
-        owner.deckConsent = { [weak application] tool, sources in
-            Task { @MainActor in
-                guard let application else { return }
-                await application.scopeConsentEntry.controller.allowDeckQuota(forTool: tool, disclosedSources: sources)
+        owner.deckConsent = { [weak application, weak owner] tool, sources in
+            guard let application, let owner, let page = owner.currentPage, let window = page.window,
+                  page.isInFront, window.attachedSheet == nil else { return }
+            let controller = application.scopeConsentEntry.controller
+            guard let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: sources) else { return }
+            let english = owner.appearance.locale == .en
+            let name = SettingsConnectionTool(rawValue: tool)?.title ?? tool
+            let paths = sources.sorted().map { source in
+                source == "runtime"
+                    ? (english ? "Local runtime interface" : "本机运行时接口")
+                    : (english ? "The tool’s status-line readings" : "该工具的状态栏读数")
+            }
+            let disclosure = english
+                ? "ModelPlan reads quota windows, remaining amounts and reset times. These readings stay on this Mac."
+                : "ModelPlan 读取额度窗口、余量和重置时间。这些读数只保存在这台 Mac 上。"
+            let alert = NSAlert()
+            alert.messageText = (english ? "Allow quota reading for " : "允许读取额度 · ") + name
+            alert.informativeText = (paths + [disclosure]).joined(separator: "\n")
+            alert.addButton(withTitle: english ? "Allow and read" : "同意并读取").keyEquivalent = ""
+            alert.addButton(withTitle: english ? "Cancel" : "取消").keyEquivalent = "\u{1b}"
+            alert.window.defaultButtonCell = nil
+            Task { @MainActor [weak owner, weak page, weak window] in
+                guard let page, let window, owner?.currentPage === page, page.isInFront,
+                      window.attachedSheet == nil else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                let reply = await alert.beginSheetModal(for: window)
+                guard reply == .alertFirstButtonReturn, owner?.currentPage === page, window.isVisible,
+                      page.stillDisclosesDeckQuota(forTool: tool, sources: sources) else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                await controller.confirm(confirmation.id)
             }
         }
+        owner.finishTETour = { [weak application] in
+            Task { @MainActor in
+                _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
+            }
+        }
+        owner.retryReadings = { [weak application] in application?.refreshRows() }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -265,8 +320,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
+    var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
+    var checkTEUpdates: (() -> Void)?
+    var canCheckTEUpdates: (() -> Bool)?
+    var finishTETour: (() -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
+    var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
     var currentSize: (() -> SettingsSize?)?
@@ -391,6 +451,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
             self?.coordinator?.prewarmEnabled = true
+            self?.coordinator?.prewarmGlance()
         }
     }
     func adoptAppearance(_ snapshot: SettingsSnapshot, applied: SettingsApplication?) {
@@ -403,7 +464,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
@@ -411,7 +472,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -419,6 +480,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         let verified=try verifiedBundle ?? Self.admit(bundle:bundle,pins:CommunityCockpitApplicationFactory.manifestPins)
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
+    }
+    /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
+    func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
+        guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
+        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance)
+        #if MODELPLAN_TEST_ONLY_SPI
+        CommunityCockpitApplicationFactory.verificationGlancePage?(page)
+        #endif
+        return page
     }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
@@ -441,6 +511,62 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         CommunityCockpitApplicationFactory.verificationPage?(page)
         #endif
         return page
+    }
+}
+
+/// D695 / F01: the native Glance panel's content: the cockpit page's Glance form (`TEGlancePage`), fed by the Deck's
+/// coordinator. Its entry actions go to the entry state machine; its Alerts keys reach the same app actions as the Deck's.
+@MainActor final class TEGlancePageContent: TEGlanceContent {
+    private weak var owner: CockpitConsoleOwner?
+    private weak var coordinator: EngineCockpitCoordinator?
+    var route: ((TEEntry) -> Void)?
+    var onViewChanged: (() -> Void)?
+    init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
+        self.owner = owner
+        self.coordinator = coordinator
+        coordinator.onGlancePageChanged = { [weak self] _ in self?.onViewChanged?() }
+        coordinator.onGlanceIntent = { [weak self] intent in self?.handle(intent) }
+    }
+    var enabled: Bool {
+        get { coordinator?.glanceEnabled ?? false }
+        set { coordinator?.glanceEnabled = newValue }
+    }
+    var view: NSView? { coordinator?.glancePage?.view }
+    var takesEscape: Bool { coordinator?.glancePage?.takesEscape == true }
+    /// Counts shows and hides, so a show that waited for the bundle check never presents a Glance closed meanwhile.
+    private var shows = 0
+    func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) {
+        guard let coordinator else { ready(); return }
+        shows += 1
+        // WP-17: a Glance opened during the launch check of the bundle waits for it, off the main thread.
+        if coordinator.glancePage == nil, let owner, owner.verifiedBundle == nil {
+            let show = shows
+            Task { @MainActor [weak self, weak owner] in
+                await owner?.awaitPreparedBundle()
+                guard let self, self.shows == show else { return }
+                self.coordinator?.showGlance(offersDeck: offersDeck, drawn: ready)
+            }
+            return
+        }
+        coordinator.showGlance(offersDeck: offersDeck, drawn: ready)
+    }
+    func didHide() { shows += 1; coordinator?.hideGlance() }
+    func handle(_ intent: CockpitIntent) {
+        switch intent {
+        case .glanceToDeck: route?(.glanceToDeck)
+        case .glanceEscape: route?(.glanceEscape)
+        case .glanceDismiss: route?(.glanceDismiss)
+        // macrevb-1756-1: the Deck opens on this tool's consent disclosure, whatever it showed before, where the grant works.
+        case .glanceConsent(let tool):
+            coordinator?.requestConsentReview(tool)
+            route?(.glanceToDeck)
+        case .retryReadings: owner?.retryReadings?()
+        case .openSettingsSubscriptions: owner?.settingsSubscriptions?()
+        case .openSettingsRow(let key): owner?.settingsRow?(key)
+        case .chooseSetup, .openSettings: owner?.settings?()
+        // Glance draws none of the Deck's other controls; anything else is ignored.
+        default: break
+        }
     }
 }
 
@@ -649,6 +775,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.onShellChanged = { [weak self] in self?.onShowingChanged?() }
         owner.coordinator?.onClosed = { [weak self] in
             guard let self else { return }
+            self.owner.deckTape?(nil)
             // #981 sampling P2: the closed page's health ends with it; the next page earns its own.
             self.budget.pageRetired(at: self.now())
             if self.rebuilding, self.wantsVisible {
@@ -721,22 +848,28 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openField:openField()
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
+        case .retryReadings:owner.retryReadings?()
         case .refreshMember(let key):owner.refreshMember?(key)
         case .deckConsent(let tool, let sources):
-            if owner.appearance.skin == .teSystem || owner.appearance.skin == .teSilver || owner.appearance.skin == .teBlack {
-                owner.deckConsent?(tool, sources)
-            }
+            owner.deckConsent?(tool, sources)
         case .deckDetent:
             if !owner.appearance.reduceMotion && owner.teFeel.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
+        case .deckTape(let date):
+            if [.teSystem, .teSilver, .teBlack].contains(owner.appearance.skin) { owner.deckTape?(date) }
+        case .teCheckUpdates:
+            if owner.usesTE, owner.canCheckTEUpdates?() == true { owner.checkTEUpdates?() }
+        case .teTourDone:
+            if owner.usesTE, owner.appearance.teTour { owner.finishTETour?() }
         case .openReaderPermissions:
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                 NSWorkspace.shared.open(url)
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+             .glanceToDeck,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()
@@ -777,6 +910,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
+    func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
@@ -830,6 +964,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     func hide() {
         if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(rebuilding)") }
         wantsVisible = false
+        owner.deckTape?(nil)
         cancelRecoveryTimers(); rebuilding=false
         onShowingChanged?()
         showTask?.cancel()

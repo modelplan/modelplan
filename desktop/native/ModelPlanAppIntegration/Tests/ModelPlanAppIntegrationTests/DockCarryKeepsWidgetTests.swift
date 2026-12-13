@@ -229,10 +229,10 @@ private actor CarryEngine: EngineClient {
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, (view.presentedSkinForChecks?.stations.filter { $0.subscriptionID != nil }.count ?? 0) == 3, view.window != nil { break }
+            if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == 3, view.window != nil { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        let id = try XCTUnwrap(view.presentedSkinForChecks?.stations.compactMap(\.subscriptionID).first)
+        let id = try XCTUnwrap(view.interactionTargets(edge: .right).first?.id)
         let window = try XCTUnwrap(view.window)
         let anchor = try XCTUnwrap(view.interactionAnchor(id))
         let hit = window.convertToScreen(view.convert(anchor, to: nil))

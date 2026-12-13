@@ -27,6 +27,7 @@ import ModelPlanSettings
         controller.onOrderRequest = { [weak self] request in self?.submit(request) }
         controller.onActivate = { [weak self] id in
             guard let self, self.active else { return }
+            if (self.host as? StaticDockPreviewHost)?.activateTETile(id) == true { return }
             self.onActivate?(id)
         }
         host.installInteraction(controller)

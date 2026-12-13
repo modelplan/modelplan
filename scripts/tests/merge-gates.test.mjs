@@ -522,6 +522,28 @@ test("CI at the head: newest run per workflow, parse-time failures, statuses, an
   assert.equal(evalPr({ comments: [], runs: [run(".github/workflows/ci.yml", "failure")] }).state, R.FAILURE, "a red head fails before reviews arrive");
 });
 
+test("D709: the frozen Rocket report is advisory in the legacy gate", () => {
+  const report = ".github/workflows/rocket-widget-report.yml";
+  for (const [status, conclusion] of [
+    ["queued", null], ["completed", "failure"], ["completed", "cancelled"],
+  ]) {
+    assert.equal(R.ciState([...greenCi, run(report, conclusion, 5, status)]).state, R.SUCCESS);
+  }
+  assert.equal(R.ciState([run(report, "success", 5)]).state, R.PENDING);
+  assert.equal(R.ciState([...greenCi, run(".github/workflows/desktop.yml", "failure", 6)]).state, R.FAILURE);
+});
+
+test("D709: sparse gate checkouts include the advisory workflow table", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
+  const deferJob = /^  gui-defer:\n([\s\S]+?)(?=^  [\w-]+:)/m.exec(desktop)?.[1] ?? "";
+  for (const workflow of [gates, deferJob]) {
+    const sparse = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(workflow)?.[1].trim().split(/\s+/) ?? [];
+    assert.ok(sparse.includes("scripts/merge-gates"));
+    assert.ok(sparse.includes("scripts/ci-ok"));
+  }
+});
+
 test("CI scope: a fork's newer passing run for the same head sha never masks our failing run", () => {
   const CI = ".github/workflows/ci.yml";
   const ours = run(CI, "failure", 1);

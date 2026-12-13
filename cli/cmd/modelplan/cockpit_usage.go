@@ -13,7 +13,7 @@ import (
 // cockpitUsage ranks every session and project by total tokens over today, 7 and 30 days (owner decision D470).
 // Only admitted sources count. Labels and titles cross only while project labels are on; the bucket kinds
 // (independent chats, home, none) never carry a label.
-func cockpitUsage(perf speed.PerfView, allowed map[string]bool, labels bool, models []digest.Model, tiers []digest.SpeedTier, windows ...digest.MultiplierWindow) *wire.CockpitUsage {
+func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[string][]wire.CockpitAccount, labels bool, models []digest.Model, tiers []digest.SpeedTier, windows ...digest.MultiplierWindow) *wire.CockpitUsage {
 	var pricer speed.Pricer
 	if publishesPrices(models) {
 		pricer = newPublicationPricer(models, tiers, windows...)
@@ -57,17 +57,44 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, labels bool, mod
 	// refused message drops every other figure with it. The ranking therefore stays within cockpitUsageBudget: when
 	// 200 rows per list (with long Unicode names) would not fit, fewer rows are listed and the rest are summed into
 	// "other", so totals and shares stay exact and the cut is explicit (other.count).
-	var out *wire.CockpitUsage
+	verified := func(ref string) bool { _, ok := groups[ref]; return ok }
 	for limit := speed.RankCap; ; limit /= 2 {
-		u := view.UsageCapped(pricer, limit)
-		out = &wire.CockpitUsage{Measure: u.Measure, Today: conv(u.Today), Recent7d: conv(u.Recent7d), Recent30d: conv(u.Recent30d)}
-		if limit <= cockpitUsageMinRows {
-			return out
-		}
-		if b, err := json.Marshal(out); err == nil && len(b) <= cockpitUsageBudget {
-			return out
+		u := view.UsageCappedWithProjectScopes(pricer, limit, verified)
+		out := &wire.CockpitUsage{Measure: u.Measure, Today: conv(u.Today), Recent7d: conv(u.Recent7d), Recent30d: conv(u.Recent30d)}
+		for scopedLimit := limit; ; scopedLimit /= 2 {
+			out.Today.SubscriptionProjects = cockpitProjectScopes(u.Today.ProjectScopes, labels, scopedLimit)
+			out.Recent7d.SubscriptionProjects = cockpitProjectScopes(u.Recent7d.ProjectScopes, labels, scopedLimit)
+			out.Recent30d.SubscriptionProjects = cockpitProjectScopes(u.Recent30d.ProjectScopes, labels, scopedLimit)
+			if b, err := json.Marshal(out); err == nil && len(b) <= cockpitUsageBudget {
+				return out
+			}
+			if limit > cockpitUsageMinRows {
+				break
+			}
+			// Keep the existing minimum for the global lists. At that floor, decrease only scoped project rows;
+			// the scope metadata is bounded and still reports the full session and omitted project counts.
+			if scopedLimit == 0 {
+				return out
+			}
 		}
 	}
+}
+
+func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit int) *[]wire.CockpitUsageProjectScope {
+	scopes = scopes[:min(len(scopes), 128)]
+	out := make([]wire.CockpitUsageProjectScope, 0, len(scopes))
+	for _, scope := range scopes {
+		count := min(len(scope.Projects), limit)
+		projects := make([]wire.CockpitUsageScopedProject, 0, count)
+		for _, row := range scope.Projects[:count] {
+			kind := usageKind(row.ProjectKind)
+			projects = append(projects, wire.CockpitUsageScopedProject{Kind: kind, Label: usageProjectLabel(row.Label, kind, labels),
+				Tokens: row.Tokens.Total, Sessions: row.Sessions})
+		}
+		out = append(out, wire.CockpitUsageProjectScope{SubscriptionRef: scope.SubscriptionRef, SessionCount: scope.SessionCount,
+			Projects: projects, OtherProjects: len(scope.Projects) - count})
+	}
+	return &out
 }
 
 // cockpitUsageBudget: the encoded size the usage ranking may take in a cockpit update (a quarter of the 1 MiB
@@ -163,12 +190,17 @@ func usageProject(r speed.UsageRow, labels bool, models []digest.Model) wire.Coc
 	if p.SubscriptionRefs == nil {
 		p.SubscriptionRefs = []string{}
 	}
-	if labels && r.Label != nil && safeCockpitLabel(*r.Label) && kind != wire.ProjectKindIndependent && kind != wire.ProjectKindHome && kind != wire.ProjectKindNone {
-		p.Label = r.Label
-	}
+	p.Label = usageProjectLabel(r.Label, kind, labels)
 	p.CostUsd, p.CostState = usageCost(r.Cost)
 	p.Model = usageModel(r.Model, r.Source, models)
 	return p
+}
+
+func usageProjectLabel(label *string, kind wire.CockpitProjectKind, labels bool) *string {
+	if labels && label != nil && safeCockpitLabel(*label) && kind != wire.ProjectKindIndependent && kind != wire.ProjectKindHome && kind != wire.ProjectKindNone {
+		return label
+	}
+	return nil
 }
 
 func usageSession(r speed.UsageRow, labels bool, models []digest.Model) wire.CockpitUsageSession {

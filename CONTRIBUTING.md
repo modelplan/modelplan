@@ -46,6 +46,12 @@ The release scan covers Swift, Go, Objective-C and cgo under `desktop/native` an
 the code from release; `DEBUG`, test directory names and `flag || platform` are
 not exceptions. This literal-source guard does not resolve computed selectors.
 
+### Quota reader adapters
+
+Keep each tool's detection, consent scope, read, window parser, and bounded failure codes in its adapter module under `cli/internal/quota/`. Register its routes in `routes.registry.json` and use the existing live consent check before accessing protected data. Follow the D692 display decision for failures, resets, and account changes. The local black box can record the route, phase, reason code, response shape, and resulting window count.
+
+Add synthetic replays through the refresh entry point to the displayed card, including a prior reading followed by a failure. Compare the replay with a pinned reference app and describe any differences in the PR. See the [reader integration standard](docs/readers/integration-standard.md) and [black box](docs/readers/blackbox.md).
+
 ### Changelog entries
 
 Do not edit `CHANGELOG.md` in a PR: add one small file under `changelog.d/` instead, so parallel PRs do not conflict. Entries are English only; see `changelog.d/README.md`. CI runs `node scripts/changelog.mjs --check`.
@@ -70,6 +76,8 @@ By contributing you agree that your contribution is licensed under the [MIT Lice
 **数据问题**：价格、额度、档位、套餐规则和新闻都来自 ModelPlan 的公开发布。审核过的数据镜像在 [`data/`](data/)（每次变化一个 PR，历史里能看到改了什么、何时改的），但编辑在上游进行：直接修改 `data/` 的 PR 无法合并，下次同步也会覆盖。发现错误请[报告数据问题](https://github.com/modelplan/modelplan/issues/new?template=data-problem.yml)，写明页面或命令、看到的内容、应该是什么，并附来源（官方页面最好）。modelplan.ai 上的「报错」链接会自动填好页面和条目。
 
 **Bug 与想法**：bug 请注明客户端（Skill、命令行、Claude Code 插件、Codex 插件）、版本和复现步骤；想法请说明你当时想做什么决定：用哪个模型、开哪一档、买哪个套餐。
+
+**额度读取适配器**：在 `cli/internal/quota/` 的工具模块实现检测、授权范围、读取、窗口解析和固定错误码，并把路径登记到 `routes.registry.json`。读取受保护数据前检查当前授权。使用 D692 的展示裁决处理失败、重置和切换账号。本机黑匣子可记录路径、阶段、原因码、响应结构和窗口数。为真实刷新入口到卡片添加合成回放，覆盖已有读数后刷新失败。用固定版本的参考应用核对，并在 PR 中说明差异。[读取器接入标准](docs/readers/integration-standard.md) · [黑匣子](docs/readers/blackbox.md)
 
 **更新日志**：PR 不直接改 `CHANGELOG.md`，而是在 `changelog.d/` 下新增一个小文件，这样并行的 PR 不会冲突。条目只用英文，详见 `changelog.d/README.md`；CI 运行 `node scripts/changelog.mjs --check`。
 

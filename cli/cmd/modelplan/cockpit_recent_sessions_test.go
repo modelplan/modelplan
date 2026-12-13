@@ -166,7 +166,7 @@ func TestCockpitUsageOlderRuleSessionHasAPublishedKind(t *testing.T) {
 	v := speed.PerfView{OK: true, Recording: true, Now: now, Ledger: speed.PerfLedger{Sessions: []speed.PerfSession{
 		{Ref: "1111111111111111", Key: "k1", Source: "codex", ProjectRef: "old-guess", ProjectLabel: "old-label", ProjectRule: 1, LastAt: now, FirstAt: now, Days: []speed.SessionDay{d}},
 	}}}
-	u := cockpitUsage(v, map[string]bool{"codex": true}, true, nil, nil)
+	u := cockpitUsage(v, map[string]bool{"codex": true}, nil, true, nil, nil)
 	for _, p := range u.Today.Projects {
 		if p.Kind != wire.ProjectKindNone || p.Label != nil {
 			t.Fatalf("project row: %+v", p)

@@ -19,12 +19,21 @@ import (
 
 func forgetSavedLogin(t *testing.T, cache string) {
 	t.Helper()
+	withdrawSavedLogin(t, cache, true)
+}
+
+func withdrawSavedLogin(t *testing.T, cache string, forget bool) {
+	t.Helper()
 	s, err := consent.EnsureStore(consent.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := consent.Grant{RequestID: "aud01-forget", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion,
-		Forget: []string{consent.ScopeCodexAccountUsageSavedLogin}}
+	request := consent.Grant{RequestID: "aud01-revoke", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion,
+		Deny: []string{consent.ScopeCodexAccountUsageSavedLogin}}
+	if forget {
+		request.RequestID = "aud01-forget"
+		request.Deny, request.Forget = nil, request.Deny
+	}
 	hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error {
 		return quota.EraseScope(quota.Paths{Cache: cache}, scope, forget)
 	}}
@@ -44,6 +53,7 @@ func otherAccounts(at time.Time) quota.Report {
 }
 
 type ledgerRow struct {
+	Kind   string `json:"kind"`
 	Source string `json:"source"`
 	Plan   string `json:"plan"`
 	Limit  string `json:"limit"`

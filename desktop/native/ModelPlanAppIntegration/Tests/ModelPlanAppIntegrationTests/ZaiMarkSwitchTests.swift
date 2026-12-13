@@ -26,10 +26,8 @@ import XCTest
             let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
             await coordinator.reload()
             XCTAssertNil(host.lastAppearanceError)
-            let station = try XCTUnwrap(host.dockView.presentedSkinForChecks?.stations.first { $0.subscriptionID == "zhipu" })
-            XCTAssertEqual(station.glyphs["zhipu"], enabled ? "logo-zai-white" : "logo-zhipu")
-            XCTAssertEqual(station.fallbackVendorName, true)
-            XCTAssertNotNil(host.dockView.presentedImageForChecks)
+            XCTAssertEqual(host.dockView.presentedReadingsForChecks["zhipu"]?.vendorResourceKey, "zhipu")
+            try assertTEWidgetMark(enabled ? "logo-zai-white" : "logo-zhipu", for: "zhipu", in: host.dockView)
         }
     }
 

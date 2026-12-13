@@ -1,0 +1,13 @@
+{
+  "subscriptionRef": "0123456789abcdef",
+  "sessionCount": 1,
+  "projects": [
+    {
+      "kind": "repo",
+      "label": "synthetic",
+      "tokens": 1,
+      "sessions": 1
+    }
+  ],
+  "otherProjects": 1
+}

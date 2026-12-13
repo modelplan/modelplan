@@ -89,9 +89,9 @@ private actor G1BEngine: EngineClient {
         let id = try XCTUnwrap(app.composition.presentedContent.snapshot.inputs.first?.id)
         let deadline = try XCTUnwrap(ISO8601DateFormatter().date(from: "2099-01-01T00:00:00Z"))
         for (language, expectations) in [
-            // WP-15 DOCK-3.8-51 intentionally uses WidgetCardText.resetsIn's English "resets in …" copy; the D40 relative durations remain unchanged.
-            (SettingsLanguage.english, ["resets in 45m", "resets in 3h18", "resets in 3d5h"]),
-            (.chinese, ["45m 后重置", "3h18 后重置", "3d5h 后重置"])
+            // The TE card uses relative time in the selected language.
+            (SettingsLanguage.english, ["in 45m", "in 3h 18m", "in 3d 5h"]),
+            (.chinese, ["45 分钟后", "3时18分后", "3天5时后"])
         ] {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
             for (seconds, expected) in zip([2700.0, 11880.0, 277200.0], expectations) {

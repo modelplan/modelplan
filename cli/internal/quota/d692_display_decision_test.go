@@ -76,12 +76,15 @@ func TestD692PastedKeyFailureKeepsUnexpiredWindow(t *testing.T) {
 	readAt := h.t0.Add(NativeEvery)
 	h.fail.Store(true)
 	h.refresh(WithManualRefresh(context.Background()), readAt)
-	for _, elapsed := range []time.Duration{NativeEvery + time.Minute, 12 * time.Hour, 25 * time.Hour} {
+	for _, elapsed := range []time.Duration{NativeEvery + time.Minute, 12 * time.Hour, 24*time.Hour - time.Second} {
 		at := h.t0.Add(elapsed)
 		a := h.account(at)
 		if a == nil || len(a.Windows) != 1 || !a.ObservedAt.Equal(h.t0) || !a.retained {
 			t.Fatalf("at %s: account %+v, want the unexpired last good reading from %s", at, a, h.t0)
 		}
+	}
+	if a := h.account(h.t0.Add(24 * time.Hour)); a != nil && len(a.Windows) != 0 {
+		t.Fatal("the retained ZCode window outlived the retention ceiling")
 	}
 }
 

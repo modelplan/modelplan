@@ -58,7 +58,7 @@ func claudeCredentialJSON(t *testing.T, token string, expiry time.Time) []byte {
 	return b
 }
 
-func claudeTestServer(t *testing.T, status *int, paths *[]string) {
+func claudeTestServer(t *testing.T, status *int, paths *[]string, usage ...string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		*paths = append(*paths, r.URL.Path)
@@ -76,6 +76,10 @@ func claudeTestServer(t *testing.T, status *int, paths *[]string) {
 		case "/api/oauth/profile":
 			name = "profile.json"
 		case "/api/oauth/usage":
+			if len(usage) > 0 {
+				_, _ = w.Write([]byte(usage[0]))
+				return
+			}
 			name = "usage.json"
 		default:
 			t.Error("unexpected endpoint")
@@ -93,6 +97,68 @@ func claudeTestServer(t *testing.T, status *int, paths *[]string) {
 	oldHost, oldClient := claudeOAuthHost, nativeClient
 	nativeClient = readerFixtureClient(t, srv, "api.anthropic.com")
 	t.Cleanup(func() { srv.Close(); claudeOAuthHost, nativeClient = oldHost, oldClient })
+}
+
+func TestD726_ClaudeUsageReplay(t *testing.T) {
+	const weekly = `"resets_at":"2026-10-30T12:00:00Z"`
+	const spend = `"extra_usage":{"is_enabled":true,"used_credits":4250,"monthly_limit":null,"currency":"USD"}`
+	for _, tt := range []struct {
+		name, body string
+		total      []float64
+		amount     *float64
+	}{
+		{"legacy", `{"five_hour":{"utilization":20},"seven_day":{"utilization":40,` + weekly + `}}`, []float64{20, 40}, nil},
+		{"list totals", `{"limits":[{"kind":"session","percent":20},{"kind":"weekly_all","percent":40,` + weekly + `}]}`, []float64{20, 40}, nil},
+		{"mixed totals", `{"five_hour":{"utilization":9},"seven_day":{"utilization":40,` + weekly + `},"limits":[{"kind":"session","percent":20}]}`, []float64{20, 40}, nil},
+		{"unknown list", `{"five_hour":null,"seven_day":null,"limits":[{"kind":"new_pool","percent":70}]}`, nil, nil},
+		{"uncapped amount", `{"five_hour":null,"seven_day":null,"limits":[],` + spend + `}`, nil, ptr(42.5)},
+		{"uncapped zero", `{"extra_usage":{"is_enabled":true,"used_credits":0,"monthly_limit":null,"currency":"USD"}}`, nil, ptr(0)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := claudeTestPaths(t)
+			status, paths := 200, []string{}
+			claudeTestServer(t, &status, &paths, tt.body)
+			if err := RefreshNative(context.Background(), p, claudeTestNow); err != nil {
+				t.Fatal(err)
+			}
+			s, err := loadReaderState(p.Cache, "claude")
+			if err != nil || len(s.Entries) != 1 {
+				t.Fatalf("Claude cache: %v, %+v", err, s)
+			}
+			entry := s.Entries[0]
+			if tt.total == nil && tt.amount == nil {
+				if entry.Status != "unsupported_schema" || entry.Account != nil {
+					t.Fatalf("unknown list published a successful capture: %+v", entry)
+				}
+				return
+			}
+			report := Report{}
+			applyManaged(&report, p, "claude", claudeTestNow)
+			if entry.Status != "ok" || len(report.Accounts) != 1 {
+				t.Fatalf("response unavailable: %+v, %+v", entry, report)
+			}
+			windows := report.Accounts[0].Windows
+			if tt.amount != nil {
+				if len(windows) != 1 || windows[0].Kind != "spend" || windows[0].UsedUSD == nil ||
+					*windows[0].UsedUSD != *tt.amount || windows[0].LimitUSD != nil || windows[0].UsedPercent != nil {
+					t.Fatalf("uncapped spend = %+v", windows)
+				}
+				return
+			}
+			if len(windows) != len(tt.total) {
+				t.Fatalf("quota windows = %+v", windows)
+			}
+			for i, w := range windows {
+				if w.UsedPercent == nil || *w.UsedPercent != tt.total[i] {
+					t.Errorf("window %d = %+v, want %g%%", i, w, tt.total[i])
+				}
+			}
+			if windows[0].Kind != "five_hour" || windows[1].Kind != "weekly" || windows[1].ResetsAt == nil ||
+				!windows[1].ResetsAt.Equal(time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)) {
+				t.Errorf("window identities or weekly reset changed: %+v", windows)
+			}
+		})
+	}
 }
 
 func TestClaudeAccountReadBudgetCadenceAndCache(t *testing.T) {

@@ -390,6 +390,12 @@ async function main() {
         continue;
       }
       if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
+      if (c.name === "cockpit compile") {
+        // Compiled modules also import the checked-in study JavaScript, which tsc does not emit.
+        const compiled = resolve(snap, c.clean);
+        mkdirSync(compiled, { recursive: true });
+        symlinkSync(resolve(snap, c.cwd, "study"), resolve(compiled, "study"), "dir");
+      }
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
       const started = Date.now();

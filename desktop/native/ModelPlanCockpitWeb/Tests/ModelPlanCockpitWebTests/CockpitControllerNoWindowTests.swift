@@ -13,7 +13,7 @@ import ModelPlanWire
   private let source = CockpitMessageSource(mainFrame: true, origin: "modelplan-cockpit://bundle")
   private func reply(_ raw: String, type: String, sequence: Int, extra: [String: Any] = [:]) throws -> String {
     var value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
-    for key in ["data", "appearance", "shell", "theme", "locale", "reduceMotion", "reduceTransparency", "showProjectNames", "redBelow", "yellowBelow", "showUsedPercent", "showAllModels", "ackedCautions", "pinnedModels", "nowUnixMs", "reason"] { value[key] = nil }
+    for key in ["data", "appearance", "shell", "theme", "locale", "reduceMotion", "reduceTransparency", "showProjectNames", "redBelow", "yellowBelow", "showUsedPercent", "showAllModels", "ackedCautions", "pinnedModels", "nowUnixMs", "reason", "skin"] { value[key] = nil }
     value["type"] = type; value["sequence"] = String(sequence)
     if type == "ready" { value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"] }
     for (key, field) in extra { value[key] = field }
@@ -26,16 +26,16 @@ import ModelPlanWire
   private func type(_ raw: String) -> String? {
     (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])?["type"] as? String
   }
-  private func page() throws -> CockpitWindowController {
+  private func page(edition: String = "community", ownerSkin: CockpitAppearance.Skin = .graphite) throws -> CockpitWindowController {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-no-window-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
     let html = Data("synthetic".utf8); try html.write(to: root.appendingPathComponent("index.html"))
-    let manifest = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "edition": "community", "interfaceOnly": true, "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
+    let manifest = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "edition": edition, "interfaceOnly": true, "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
     try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
-    let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
+    let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: edition == "official")
     let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
-    return CockpitWindowController(bundle: bundle, context: context, appearance: .init(theme: .night, locale: .en, profile: .full))
+    return CockpitWindowController(bundle: bundle, context: context, appearance: .init(theme: .night, locale: .en, profile: .full, skin: ownerSkin))
   }
   private func prepare(_ page: CockpitWindowController) throws {
     let shell = CockpitShellState(closed: false, attached: true, forcedClosed: false, tier: .tall)
@@ -43,6 +43,26 @@ import ModelPlanWire
     let load = try page.bridge.load(.init(theme: .night, locale: .en, profile: .full), shell: shell)
     _ = try page.bridge.accept(reply(load, type: "ready", sequence: 1), source: source)
     try page.verificationConfirmVisible()
+  }
+  func testDeckConsentRequestIsAdmittedOnlyByTheHostSelectedOfficialTERenderer() throws {
+    for (edition, skin, admitted) in [
+      ("community", CockpitAppearance.Skin.teSystem, false),
+      ("official", .graphite, false),
+      ("official", .teSystem, true),
+    ] {
+      let page = try page(edition: edition, ownerSkin: skin)
+      defer { page.discard() }
+      let shell = CockpitShellState(closed: false, attached: true, forcedClosed: false, tier: .tall)
+      let load = try page.bridge.load(.init(theme: .night, locale: .en, profile: .full, skin: skin), shell: shell)
+      _ = try page.bridge.accept(reply(load, type: "ready", sequence: 1), source: source)
+      try page.verificationConfirmVisible()
+      _ = try page.bridge.detected([.init(id: "cursor", name: "Cursor", detected: true, quotaSources: ["status"])])
+      let request = try reply(load, type: "action", sequence: 2,
+        extra: ["action": "deckConsent", "key": "cursor", "sources": ["status"]])
+      let receipt = page.acceptBridgeReply(request, source: source)
+      XCTAssertEqual(receipt, admitted ? .action(.deckConsent(tool: "cursor", sources: ["status"])) : nil)
+      XCTAssertEqual(page.pageURL.query?.contains("skin=te"), admitted)
+    }
   }
   func testMemberRefreshStateIsCarriedByTheCurrentShell() throws {
     let page = try page()

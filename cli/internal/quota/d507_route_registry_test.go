@@ -82,6 +82,7 @@ type registryRoute struct {
 
 	ID             string              `json:"id"`
 	Reader         string              `json:"reader"`
+	Adapter        string              `json:"adapter,omitempty"`
 	Scope          string              `json:"scope"`
 	ConfigSource   string              `json:"configSource,omitempty"`
 	Status         string              `json:"status"`
@@ -214,6 +215,12 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 		seen[r.ID] = true
 		if nativeReaders[r.Reader] == nil && r.Reader != "codex" {
 			t.Errorf("%s: reader %q is not a native reader or Codex", where, r.Reader)
+		}
+		if r.Adapter != "" {
+			adapter := readerAdapters[r.Adapter]
+			if r.Adapter != r.Reader || adapter == nil || adapter.ConsentScope() != r.Scope {
+				t.Errorf("%s: adapter %q does not implement scope %q", where, r.Adapter, r.Scope)
+			}
 		}
 		d, ok := consent.Definition(r.Scope)
 		// A local-history route (status "local", D542) is the one place a Local scope is registered; Codex's session logs

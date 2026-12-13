@@ -3,7 +3,7 @@ import Foundation
 import ModelPlanDock
 
 public enum TESurfaceEdit: Sendable {
-    case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool)
+    case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), tourSeen(Bool)
 
     func apply(to preferences: inout SettingsPreferences) {
         switch self {
@@ -12,6 +12,7 @@ public enum TESurfaceEdit: Sendable {
         case .keySounds(let value): preferences.te.keySounds = value
         case .haptics(let value): preferences.te.haptics = value
         case .selfTest(let value): preferences.te.selfTest = value
+        case .tourSeen(let value): preferences.te.tourSeen = value
         }
     }
 }

@@ -19,8 +19,7 @@ public enum ProductionEdition: String, Sendable {
 /// Official material stays external; missing official input never silently becomes community.
 @MainActor public enum ProductionDockFactory {
     public enum WiringError: Error { case missingAppearance }
-    /// The official edition draws the T2 skin; the neutral edition uses the plain community rendering
-    /// (no reserved artwork, no flame frames).
+    /// Archived Rocket renderers for fixture and visual-reference tooling.
     public static func appearance(for edition: ProductionEdition) -> StaticDockPreviewHost.Appearance? {
         edition == .official ? T2ProductionAppearance().apply : nil
     }
@@ -30,10 +29,17 @@ public enum ProductionEdition: String, Sendable {
                                  edgeScheduling: (any DockEdgeScheduling)? = nil,
                                  currentDate: @escaping @MainActor () -> Date = { Date() },
                                  edition: ProductionEdition = .current) -> StaticDockPreviewHost {
-        let host = StaticDockPreviewHost(appearance: appearance(for: edition), currentDate: currentDate, createsNativePanels: createsNativePanels,
-            prepareDetachedAlternateAppearances: true, nativeEnvironment: nativeEnvironment, elapsedClock: elapsedClock, edgeScheduling: edgeScheduling,
-            purpose: .production)
-        guard edition == .official else { return host }
+        StaticDockPreviewHost(currentDate: currentDate, createsNativePanels: createsNativePanels,
+            prepareDetachedAlternateAppearances: true, nativeEnvironment: nativeEnvironment,
+            elapsedClock: elapsedClock, edgeScheduling: edgeScheduling, purpose: .production, usesTEWidget: true)
+    }
+
+    public static func rocketReference(createsNativePanels: Bool = false,
+                                       nativeEnvironment: (@MainActor () -> DockEdgeEnvironment)? = nil,
+                                       currentDate: @escaping @MainActor () -> Date = { Date() }) -> StaticDockPreviewHost {
+        let host = StaticDockPreviewHost(appearance: appearance(for: .official), currentDate: currentDate,
+            createsNativePanels: createsNativePanels, prepareDetachedAlternateAppearances: true,
+            nativeEnvironment: nativeEnvironment, purpose: .selfTest)
         do { host.installWorkingEffects(pool: EffectResourcePool(), provider: try T2FlameFrameProvider.bundled()) }
         catch { host.recordWorkingEffectFailure(error) }
         return host

@@ -24,6 +24,14 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 	if !ok || definition.Class == consent.Local {
 		return "not_attempted"
 	}
+	switch definition.Tool {
+	case "copilot":
+		s := loadCopilotState(p.Cache)
+		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, at)
+	case "antigravity":
+		s := loadAntigravityState(p.Cache)
+		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, at)
+	}
 	if state, err := loadReaderState(p.Cache, definition.Tool); err == nil && state.AttemptedAt.Equal(at) {
 		for _, entry := range state.Entries {
 			if entry.AttemptedAt.Equal(at) {
@@ -39,8 +47,8 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 		for _, entry := range snap.Providers {
 			if entry.Provider == definition.Tool {
 				attempted := entry.ObservedAt.Equal(at)
-				if definition.Tool == "zai" {
-					budget, err := readReaderAttempt(p.Cache, "zai")
+				if definition.Tool == "zai" || definition.Tool == "kiro" {
+					budget, err := readReaderAttempt(p.Cache, definition.Tool)
 					attempted = err == nil && budget.AttemptAt != nil && budget.AttemptAt.Equal(at)
 				}
 				if !attempted {
@@ -51,6 +59,20 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 				}
 				return "failed"
 			}
+		}
+	}
+	return "not_attempted"
+}
+
+func runtimeRefreshOutcome(last time.Time, availability string, at time.Time) string {
+	if last.Equal(at) {
+		switch availability {
+		case "ok":
+			return "succeeded"
+		case "":
+			return "not_attempted"
+		default:
+			return "failed"
 		}
 	}
 	return "not_attempted"

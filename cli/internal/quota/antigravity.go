@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
 	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -29,6 +30,21 @@ import (
 // n2ns/antigravity-panel dc1c63dd16c4621f115310fdea37b4c86fecc0cd.
 // No Panel code is copied. Only the already-running app's loopback server is used.
 var antigravityReader = &nativeReader{Name: "Antigravity", Regions: []string{"local"}, Collect: collectAntigravity, Fetch: fetchAntigravity}
+
+type antigravityAdapter struct{}
+
+func init() { registerReaderAdapter(antigravityAdapter{}) }
+
+func (antigravityAdapter) Detect(ctx context.Context) adapterTarget {
+	return adapterTarget{servers: discoverAntigravityServers(ctx)}
+}
+
+func (antigravityAdapter) ConsentScope() string    { return consent.ScopeAntigravityRuntimeUsage }
+func (antigravityAdapter) DiagnosticRoute() string { return "loopback" }
+func (antigravityAdapter) Read() *nativeReader     { return antigravityReader }
+func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseAntigravity(raw, now)
+}
 
 // AntigravityServer contains transient local connection metadata, never OAuth.
 // A descriptor can be supplied by CLIJIT after consent. Ambiguous discovery is
@@ -77,8 +93,8 @@ func antigravityFlag(fields []string, name string) string {
 	return ""
 }
 
-// Parse only this user's language_server processes with the exact app-data
-// marker. Transient process arguments are never emitted or persisted.
+// Parse only this user's Antigravity candidates with the exact app-data marker.
+// Transient process arguments are never emitted or persisted.
 func antigravityServers(raw []byte) []AntigravityServer {
 	var out []AntigravityServer
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -117,6 +133,44 @@ func antigravityServers(raw []byte) []AntigravityServer {
 	}
 	return out
 }
+
+// discoverAntigravityServers first lists names and ownership. Fetch arguments
+// only for the candidate PIDs, and then verify their PID and owner again.
+func discoverAntigravityServers(ctx context.Context) []AntigravityServer {
+	uid := strconv.Itoa(os.Getuid())
+	raw, err := antigravityCommand(ctx, "/bin/ps", "-u", uid, "-o", "pid=,uid=,comm=")
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	pids := map[int]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[1] != uid {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if !antigravityCandidateName(fields[2]) && !antigravityBinary(strings.Join(fields[2:], " ")) {
+			antigravityDebug(line, "process name is not an Antigravity server candidate")
+			continue
+		}
+		if !pids[pid] {
+			pids[pid] = true
+			ids = append(ids, strconv.Itoa(pid))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	raw, err = antigravityCommand(ctx, "/bin/ps", "-p", strings.Join(ids, ","), "-o", "pid=,uid=,comm=,args=")
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(antigravityServers(raw), func(server AntigravityServer) bool { return !pids[server.PID] })
+}
 func antigravityLsof() string {
 	if runtime.GOOS == "darwin" {
 		return "/usr/sbin/lsof"
@@ -126,6 +180,13 @@ func antigravityLsof() string {
 func antigravityBinary(path string) bool {
 	name := strings.ToLower(filepath.Base(path))
 	return name == "language_server" || strings.HasPrefix(name, "language_server_")
+}
+
+// antigravityCandidateName is intentionally limited to process metadata. The
+// app process can name its language-server executable only in argv, so include
+// that exact process name while still fetching argv only for candidates.
+func antigravityCandidateName(name string) bool {
+	return antigravityBinary(name) || strings.EqualFold(filepath.Base(name), "antigravity")
 }
 
 // antigravityDebugFlags are the only argument names a diagnostic may print. Values are never printed.
@@ -145,7 +206,7 @@ func antigravityDebug(line, why string) {
 		return
 	}
 	f := strings.Fields(line)
-	if len(f) < 4 {
+	if len(f) < 3 {
 		return
 	}
 	pid, err := strconv.Atoi(f[0])
@@ -153,12 +214,14 @@ func antigravityDebug(line, why string) {
 		return
 	}
 	binary := "other"
-	if antigravityBinary(f[2]) || antigravityBinary(f[3]) {
+	if antigravityBinary(f[2]) || len(f) >= 4 && antigravityBinary(f[3]) {
 		binary = "language_server"
+	} else if antigravityCandidateName(f[2]) {
+		binary = "Antigravity"
 	}
 	var flags []string
 	other := 0
-	for _, a := range f[2:] {
+	for _, a := range f[3:] {
 		if !strings.HasPrefix(a, "--") {
 			continue
 		}
@@ -192,11 +255,7 @@ func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, k
 		return fetchAntigravityServer(ctx, c, s, now, keepGrouped)
 	}
 	{
-		var servers []AntigravityServer
-		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
-		if err == nil {
-			servers = antigravityServers(raw)
-		}
+		servers := (antigravityAdapter{}).Detect(ctx).servers
 		if len(servers) == 0 {
 			e.Error = antigravityNext("not_detected")
 			e.ErrorCode = "runtime_missing"
@@ -385,6 +444,9 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			return nil, &fail
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+		}
 		if resp.StatusCode == 401 || resp.StatusCode == 403 {
 			fail.Error = antigravityNext("expired_login")
 			fail.ErrorCode = httpErrorCode(resp.StatusCode)
@@ -404,6 +466,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			}
 			return nil, &fail
 		}
+		blackboxAnswer(ctx, "antigravity.quota", resp.StatusCode, "application/json", b)
 		if sink != nil {
 			sink(method, b)
 		}
@@ -434,7 +497,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 	if fail != nil {
 		return *fail
 	}
-	got := parseAntigravity(b, now)
+	got := (antigravityAdapter{}).ParseWindows(b, now)
 	if got.Status == "ok" {
 		got.Plan = antigravityPlan(b)
 	}
@@ -620,7 +683,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		var session, weekly []Window
 		for _, bk := range g.Buckets {
 			kind := antigravityBucketKind(bk.Window, bk.BucketID, bk.DisplayName)
-			if kind == "" || bk.Disabled {
+			if kind == "" {
 				continue
 			}
 			fr := bk.Fraction
@@ -631,18 +694,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 				}
 			}
 			fr = finite(fr, 0, 1)
-			if fr == nil {
+			reset := antigravityReset(bk.Reset)
+			if !bk.Disabled && reset != nil && !reset.After(now) {
 				continue
 			}
-			var reset *time.Time
-			var text string
-			if json.Unmarshal(bk.Reset, &text) == nil {
-				reset = stamp(text)
-			}
-			if reset != nil && !reset.After(now) {
-				continue
-			}
-			used := 100 * (1 - *fr)
 			// b8-owner-1: the Gemini group is the account's primary pool, as CodexBar's summary reading takes it
 			// (AntigravityStatusProbe primary = Gemini, secondary = Claude/GPT): its windows are the plan-wide 5-hour
 			// and weekly limits the ring and the general rows show. Every other group keeps its reviewed name.
@@ -650,7 +705,11 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			if name == "Gemini" {
 				limit = ""
 			}
-			w := Window{Kind: kind, Limit: limit, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
+			if fr != nil && !bk.Disabled {
+				used := 100 * (1 - *fr)
+				w.UsedPercent = &used
+			}
 			if kind == "five_hour" {
 				w.WindowMinutes = 300
 				session = append(session, w)
@@ -665,6 +724,28 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		e.Status, e.ErrorCode, e.Error = "ok", "", ""
 	}
 	return e
+}
+
+func antigravityReset(raw json.RawMessage) *time.Time {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return stamp(text)
+	}
+	var millis float64
+	if json.Unmarshal(raw, &millis) != nil || millis <= 0 {
+		return nil
+	}
+	if millis <= 20_000_000_000 {
+		millis *= 1000
+	}
+	if millis > 8.64e15 {
+		return nil
+	}
+	at := time.UnixMilli(int64(millis)).UTC()
+	if at.Year() > 9999 {
+		return nil
+	}
+	return &at
 }
 
 // antigravityGroupName maps a vendor group display name to a reviewed label. An unrecognised name is
@@ -710,8 +791,8 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 						Model string `json:"model"`
 					} `json:"modelOrAlias"`
 					Quota *struct {
-						Remaining *float64 `json:"remainingFraction"`
-						Reset     string   `json:"resetTime"`
+						Remaining *float64        `json:"remainingFraction"`
+						Reset     json.RawMessage `json:"resetTime"`
 					} `json:"quotaInfo"`
 				} `json:"clientModelConfigs"`
 			} `json:"cascadeModelConfigData"`
@@ -750,7 +831,7 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		if remaining == nil {
 			continue
 		}
-		reset := stamp(m.Quota.Reset)
+		reset := antigravityReset(m.Quota.Reset)
 		if reset != nil && !reset.After(now) {
 			continue
 		}

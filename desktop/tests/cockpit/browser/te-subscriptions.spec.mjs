@@ -79,3 +79,50 @@ test('D712: subscription rows show the route, failure reason, retry and scoped s
   await expect(page.getByText('窗口、余量、重置时间（去掉身份信息）')).toBeVisible();
   await expect(page.getByText('14:20')).toBeVisible();
 });
+
+const zcode = {
+  id: 'zai', name: 'ZCode', plan: 'GLM Pro', status: 'reading', attached: true,
+  location: '~/.zcode/config.json', last: '14:20',
+};
+
+async function openZCode(page, subscription) {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const snapshot = {
+    version: 1, locale: 'en', theme: 'day', reduceMotion: false, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: [{ ...zcode, ...subscription }],
+  };
+  const receive = pending => page.evaluate(value => window.modelPlanTEPanel.receive(value),
+    pending ? { ...snapshot, subscriptionPending: pending } : snapshot);
+  expect(await receive()).toBe(true);
+  await page.getByRole('button', { name: /ZCode/ }).click();
+  return receive;
+}
+
+test('a ZCode subscription reading local history can start native secure key entry', async ({ page }) => {
+  await openZCode(page, { routes: ['local', 'key'], activeRoute: 'local', actions: ['key', 'revoke'] });
+  const disclosure = page.locator('#te-sub-zai');
+  await disclosure.getByRole('button', { name: 'Paste an API key' }).click();
+  expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'zai', value: 'key' }]);
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
+});
+
+test('a ZCode subscription reading quota by key can confirm local history separately', async ({ page }) => {
+  const receive = await openZCode(page, { routes: ['key'], activeRoute: 'key', actions: ['history', 'revoke'] });
+  const disclosure = page.locator('#te-sub-zai');
+  const confirm = disclosure.getByRole('button', { name: 'Confirm local history access' });
+  await expect(confirm).toHaveCount(0);
+  await disclosure.getByRole('button', { name: 'Also read local history…' }).click();
+  expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'zai', value: 'history' }]);
+  await expect(confirm).toHaveCount(0);
+  expect(await receive({ id: 'zai', action: 'history' })).toBe(true);
+  await expect(disclosure.getByText('Usage and the 7/30-day views')).toBeVisible();
+  await expect(disclosure.getByText('~/.zcode/cli/db/db.sqlite')).toBeVisible();
+  await confirm.click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'confirm-history' });
+});

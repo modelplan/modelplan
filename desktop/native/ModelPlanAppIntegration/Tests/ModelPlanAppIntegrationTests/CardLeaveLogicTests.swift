@@ -40,6 +40,32 @@ final class CardLeaveLogicTests: XCTestCase {
         controller.stop()
     }
 
+    @MainActor func testD695DestinationDwellSurvivesLeavingAnOpenCard() {
+        var now = 0.0
+        var env = DockInteractionEnvironment(catalogue: ["a", "b"], preferences: .init(), targets: [],
+                                            hoveredID: "a", insideShared: true)
+        env.hoverDelay = 0.3
+        let scheduler = CardLogicScheduler()
+        let controller = DockInteractionController(clock: { now }, scheduler: scheduler, read: { env })
+        controller.start()
+        defer { controller.stop() }
+        now = 0.31
+        scheduler.fire()
+        XCTAssertEqual(controller.presentation?.card, .hover("a"))
+
+        now = 1
+        env.hoveredID = "b"; env.insideShared = false; env.hoverEventRevision += 1
+        controller.refresh()
+        XCTAssertEqual(controller.presentation?.card, .hover("a"))
+        now = 1.16
+        scheduler.fire()
+        XCTAssertEqual(controller.presentation?.card, .hidden)
+        XCTAssertEqual(scheduler.deadline ?? -1, 1.3, accuracy: 0.001)
+        now = 1.30
+        scheduler.fire()
+        XCTAssertEqual(controller.presentation?.card, .hover("b"))
+    }
+
     @MainActor func testNoMovementActivatesButDragDoesNot() {
         let env = DockInteractionEnvironment(catalogue: ["synthetic"], preferences: .init(),
             targets: [.init(id: "synthetic", along: 0)], insideShared: true)

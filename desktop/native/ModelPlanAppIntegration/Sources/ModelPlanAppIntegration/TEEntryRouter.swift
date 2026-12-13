@@ -18,8 +18,12 @@ enum TEEntry: Equatable {
     case deckToGlance
     /// The Deck's 收起 key or ⌘W in the Deck.
     case deckClose
-    /// A click away from Glance, or Esc at its last layer.
+    /// A click away from Glance (never a click on the mark itself, which is `markClick`), or ⌘W in Glance.
     case glanceDismiss
+    /// Esc in Glance once the page has no layer left to close (spec 3: 预演 → 提醒 → 白线 → 速览).
+    case glanceEscape
+    /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成操控台).
+    case glanceTearOff
 }
 
 /// Where a surface grows from and shrinks back to (spec 4: 从图标下或挂件旁).
@@ -101,7 +105,8 @@ enum TEEntryRouter {
         case .deckToGlance: return deck == .closed ? [] : [.shrinkDeck]
         case .deckClose: return deck == .closed ? [] : [.closeDeck]
         case .menuClose: return (glance.isOpen ? [.closeGlance] : []) + (deck == .closed ? [] : [.closeDeck])
-        case .glanceDismiss: return glance.isOpen ? [.closeGlance] : []
+        case .glanceDismiss, .glanceEscape: return glance.isOpen ? [.closeGlance] : []
+        case .glanceTearOff: return glance.isOpen ? deckEntry(.mark, scope: nil, deck: deck, glance: glance) : []
         }
     }
 
@@ -160,6 +165,8 @@ enum TEEntryRouter {
     private let deckFacts: @MainActor () -> DeckFacts
     private let now: @MainActor () -> UInt64
     private(set) var glance: TEGlanceState = .closed
+    /// The display the open Glance is on (the entry's display when it was shown).
+    private(set) var glanceDisplay: CGRect?
     private var pendingDeck: (display: CGRect?, at: UInt64)?
     private var running = false
     private var queued: [(TEEntry, CGRect?, CGPoint?)] = []
@@ -180,7 +187,19 @@ enum TEEntryRouter {
     }
 
     /// Glance closed by itself (its own dismissal finished, or its window went away): the intent follows.
-    func glanceDidClose() { glance = .closed }
+    func glanceDidClose() { glance = .closed; glanceDisplay = nil }
+
+    /// Sol G1 (D695): the Deck just became visible on `display` without a press (a slow open completing, a Space change).
+    /// A Glance on that display closes, so the two are never visible on one display. Nil on either side counts as the same
+    /// display.
+    @discardableResult
+    func deckBecameVisible(display: CGRect?) -> Bool {
+        guard glance.isOpen, glanceDisplay == nil || display == nil || glanceDisplay == display else { return false }
+        if running { queued.append((.glanceDismiss, glanceDisplay, nil)); return true }
+        glance = .closed; glanceDisplay = nil
+        performers.closeGlance()
+        return true
+    }
 
     /// Whether the effect list for `entry` would do anything now (menu item enabling).
     func canHandle(_ entry: TEEntry, display: CGRect? = nil) -> Bool {
@@ -215,10 +234,10 @@ enum TEEntryRouter {
         // The intent first, so a re-entrant entry (queued above) sees where this one is going.
         for effect in effects {
             switch effect {
-            case .showGlance(let origin, let offers): glance = .open(origin: origin, offersDeck: offers)
-            case .closeGlance: glance = .closed
-            case .expandGlance, .openDeck: glance = .closed; pendingDeck = (display, now())
-            case .shrinkDeck: glance = .open(origin: .mark, offersDeck: false); pendingDeck = nil
+            case .showGlance(let origin, let offers): glance = .open(origin: origin, offersDeck: offers); glanceDisplay = display
+            case .closeGlance: glance = .closed; glanceDisplay = nil
+            case .expandGlance, .openDeck: glance = .closed; glanceDisplay = nil; pendingDeck = (display, now())
+            case .shrinkDeck: glance = .open(origin: .mark, offersDeck: false); glanceDisplay = display; pendingDeck = nil
             case .closeDeck: pendingDeck = nil
             case .revealDeck, .flashDeck: break
             }

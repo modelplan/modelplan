@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanPrimitives
 import ModelPlanOfficialDock
 import ModelPlanSettings
@@ -74,6 +74,8 @@ private actor ActivityJourneyEngine: EngineClient {
         window["id"] = "quota"; window["role"] = "session"; window["poolKey"] = "main"; window["limitKey"] = "main"
         window["current"] = true; window["remainingPercent"] = 75; window["resetsAt"] = "2099-01-01T00:00:00Z"
         window["validUntil"] = "2099-01-01T00:00:00Z"; window.removeValue(forKey: "modelScope")
+        let observedAt = format.string(from: Date())
+        account["observedAt"] = observedAt; window["observedAt"] = observedAt
         account["windows"] = [window]; account.removeValue(forKey: "activity")
         if let phase {
             let grace: TimeInterval = phase == "tool" || phase == "finished" ? 300 : 90
@@ -115,6 +117,27 @@ private actor ActivityJourneyEngine: EngineClient {
         reportBudget("NormalEntryActivity.\(step)", elapsed: ContinuousClock.now - started, budget: .seconds(4))
         if !condition() { XCTFail("Normal entry did not reach the expected activity state (\(step)) within 15 seconds", file: file, line: line) }
     }
+    private func activeTiles(_ host: StaticDockPreviewHost) -> Set<String> {
+        Set(host.dockView.presentedReadingsForChecks.values.filter(\.isWorking).map(\.subscriptionID))
+    }
+
+    private func teLampBrightness(_ view: DockInstrumentView, id: String, time: TimeInterval) throws -> CGFloat {
+        view.teActivityTimeForChecks = time
+        defer { view.teActivityTimeForChecks = nil }
+        let tile = try XCTUnwrap(view.interactionAnchor(id))
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
+            height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: view.bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        return try XCTUnwrap(bitmap.colorAt(x: Int(tile.maxX - 6), y: Int(tile.minY + 6))?.usingColorSpace(.sRGB)).redComponent
+    }
+
     func testNormalEntryWorkingIdleStaleAndOwnMemberBinding() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("activity-entry-" + UUID().uuidString)
@@ -125,37 +148,29 @@ private actor ActivityJourneyEngine: EngineClient {
         await app.composition.start(); app.allowDockPresentation()
         let engine = try XCTUnwrap(app.composition.client as? ActivityJourneyEngine)
         let host=app.composition.dock
-        var rotations:[String:Double]=[:]
-        host.workingEffectsDidConfigureForChecks = { [weak host] in rotations=host?.workingEffectRotationPeriodsForChecks ?? [:] }
         let clock = ContinuousClock(), started = clock.now
         let turnStarted=Date()
         try await engine.publish(fixture(phase: "model", sequence: 2, recordAt:turnStarted))
-        try await wait("modelLit") { rotations == [self.first:2] }
-        reportBudget("NormalEntryActivity.turnToFlame", elapsed: started.duration(to: clock.now), budget: .seconds(5))
+        try await wait("modelLit") { self.activeTiles(host) == [self.first] }
+        reportBudget("NormalEntryActivity.turnToLamp", elapsed: started.duration(to: clock.now), budget: .seconds(5))
         XCTAssertLessThan(Date().timeIntervalSince(turnStarted), 90, "the model turn is still inside its 90 s grace when lit")
-        XCTAssertNil(app.composition.dock.lastWorkingEffectError)
         XCTAssertEqual(app.composition.presentedContent.snapshot.inputs.first { $0.id == first }?.working?.observedOutput, false,
                        "A model wait is explicit in-flight evidence, not invented output")
-        XCTAssertNil(rotations[second])
+        XCTAssertFalse(activeTiles(host).contains(second))
         // A turn that ended longer ago than the gap hold (owner item 49) is idle at once.
         try await engine.publish(fixture(phase: "finished", sequence: 3, recordAt: Date().addingTimeInterval(-3)))
-        XCTAssertTrue(rotations.isEmpty); XCTAssertTrue(host.activeWorkingEffectIDs.isEmpty)
+        XCTAssertTrue(activeTiles(host).isEmpty)
         try await engine.publish(fixture(phase: "tool", sequence: 4, recordAt: Date().addingTimeInterval(-301)))
-        XCTAssertTrue(rotations.isEmpty); XCTAssertTrue(host.activeWorkingEffectIDs.isEmpty)
+        XCTAssertTrue(activeTiles(host).isEmpty)
         try await engine.publish(fixture(phase: "tool", sequence: 5, mismatched: true))
-        XCTAssertTrue(rotations.isEmpty); XCTAssertTrue(host.activeWorkingEffectIDs.isEmpty)
+        XCTAssertTrue(activeTiles(host).isEmpty)
         try await engine.publish(fixture(phase: "model", sequence: 6, recordAt: Date().addingTimeInterval(-86)))
         // 4 s of evidence left (was 2 s): a loaded runner can still observe it lit before it retires on its own.
-        try await wait("nearExpiryLit") { rotations == [self.first:2] }
+        try await wait("nearExpiryLit") { self.activeTiles(host) == [self.first] }
         // No further rows arrive. The UI must retire the expired signal on its own.
-        try await wait("expiredRetired") { host.activeWorkingEffectIDs.isEmpty }
-        XCTAssertTrue(rotations.isEmpty)
+        try await wait("expiredRetired") { self.activeTiles(host).isEmpty }
         try await engine.publish(fixture(phase: "tool", sequence: 7))
-        try await wait("toolLit") { rotations == [self.first:2] }
-        try await app.foundationStore.update { $0.motion = .on }
-        await app.prepare()
-        app.updateSystemAccessibility(.init())
-        XCTAssertTrue(rotations.isEmpty)
+        try await wait("toolLit") { self.activeTiles(host) == [self.first] }
         await app.composition.stop()
     }
     /// MOT-2.3-10 on the activity path: flames lit by real rows step at half rate on battery.
@@ -193,20 +208,18 @@ private actor ActivityJourneyEngine: EngineClient {
         let app = try entry(fixture(phase: "tool", sequence: 1), root: root)
         try await app.foundationStore.update { $0.autoHide = false }
         let host=app.composition.dock
-        var rotations:[String:Double]=[:]
-        host.workingEffectsDidConfigureForChecks = { [weak host] in rotations=host?.workingEffectRotationPeriodsForChecks ?? [:] }
         await app.prepare()
         app.updateSystemAccessibility(.init())
         let workspace = NotificationCenter(), locks = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: locks, displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        try await wait("lit") { rotations == [self.first:2] }
+        try await wait("lit") { self.activeTiles(host) == [self.first] }
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
-        XCTAssertTrue(app.lifecyclePaused); XCTAssertTrue(app.composition.dock.activeWorkingEffectIDs.isEmpty)
+        XCTAssertTrue(app.lifecyclePaused); XCTAssertNil(host.edgePresentation?.paintedFrame, "The suspended widget must withdraw its activity lamp")
         workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
         try await wait("resumed") { !app.lifecyclePaused }
-        try await wait("relit") { rotations == [self.first:2] }
+        try await wait("relit") { self.activeTiles(host) == [self.first] }
         locks.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
-        XCTAssertTrue(app.lifecyclePaused); XCTAssertTrue(app.composition.dock.activeWorkingEffectIDs.isEmpty)
+        XCTAssertTrue(app.lifecyclePaused); XCTAssertNil(host.edgePresentation?.paintedFrame, "The suspended widget must withdraw its activity lamp")
         await app.stopLifecycle(); await app.composition.stop()
     }
     func testEstablishedZCodeRingRendersAfterFailedAndEmptyReads() async throws {
@@ -596,35 +609,37 @@ private actor ActivityJourneyEngine: EngineClient {
         for tool in ["claude","zai"] {
             let root=FileManager.default.temporaryDirectory.appendingPathComponent("activity-"+tool+"-"+UUID().uuidString)
             defer { try? FileManager.default.removeItem(at:root) }
-            var osReduced=false
-            let app=try entry(fixture(phase:nil,sequence:1,tool:tool),root:root,systemReduceMotion:{osReduced})
+            let app=try entry(fixture(phase:nil,sequence:1,tool:tool),root:root)
             try await app.foundationStore.update { $0.autoHide=false }
             let host=app.composition.dock
-            var rotations:[String:Double]=[:]
-            host.workingEffectsDidConfigureForChecks = { [weak host] in rotations=host?.workingEffectRotationPeriodsForChecks ?? [:] }
             await app.prepare(); app.updateSystemAccessibility(.init())
             await app.composition.start(); app.allowDockPresentation()
             host.refreshDockContent()
-            XCTAssertTrue(rotations.isEmpty,tool)
-            XCTAssertTrue(host.activeWorkingEffectIDs.isEmpty,tool)
+            XCTAssertTrue(activeTiles(host).isEmpty, tool)
             let engine=try XCTUnwrap(app.composition.client as? ActivityJourneyEngine)
             try await engine.publish(fixture(phase:"tool",sequence:2,tool:tool))
-            XCTAssertEqual(rotations,[first:2],tool)
-            osReduced=true;host.refreshDockContent()
-            XCTAssertTrue(rotations.isEmpty,tool)
-            XCTAssertTrue(host.animatingWorkingEffectIDs.isEmpty,tool)
-            XCTAssertEqual(host.activeWorkingEffectIDs,[first],"Reduce Motion holds the approved frame static")
-            osReduced=false;host.refreshDockContent()
-            XCTAssertEqual(rotations,[first:2],tool)
+            try await wait("teLampLit-\(tool)") { self.activeTiles(host) == [self.first] }
+            let view = host.dockView
+            let peak = try teLampBrightness(view, id: first, time: 0)
+            let floor = try teLampBrightness(view, id: first, time: 1.4)
+            XCTAssertGreaterThan(peak, floor + 0.3, tool)
+            var reduced = SettingsEnvironment()
+            reduced.reduceMotion = true
+            app.updateSystemAccessibility(reduced)
+            XCTAssertEqual(activeTiles(host), [first], tool)
+            XCTAssertEqual(try teLampBrightness(view, id: first, time: 0),
+                           try teLampBrightness(view, id: first, time: 1.4), accuracy: 0.03,
+                           "Reduce Motion holds the lit lamp still")
+            app.updateSystemAccessibility(.init())
+            XCTAssertGreaterThan(try teLampBrightness(view, id: first, time: 0),
+                                 try teLampBrightness(view, id: first, time: 1.4) + 0.3, tool)
             try await engine.publish(fixture(phase:"finished",sequence:3,recordAt:Date().addingTimeInterval(-3),tool:tool))
-            XCTAssertTrue(host.activeWorkingEffectIDs.isEmpty,tool)
+            XCTAssertTrue(activeTiles(host).isEmpty, tool)
             await app.composition.stop()
         }
     }
 
-    /// Owner item 49 (Pulse keeps the Codex ring turning between turns): a turn that ended moments ago holds "working"
-    /// for the Pulse sampling window (2 s), the next turn continues the same spin (G3-91: same animation, same phase),
-    /// and with no next turn the ring stops on its own.
+    /// Owner item 49: the lamp bridges a short gap between turns, and retires without another delivery.
     func testOwnerItem49WorkingHoldsAcrossAShortGapBetweenTurns() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("activity-gap-" + UUID().uuidString)
@@ -635,26 +650,21 @@ private actor ActivityJourneyEngine: EngineClient {
         await app.composition.start(); app.allowDockPresentation()
         let engine = try XCTUnwrap(app.composition.client as? ActivityJourneyEngine)
         let host = app.composition.dock
-        var rotations: [String: Double] = [:]
-        host.workingEffectsDidConfigureForChecks = { [weak host] in rotations = host?.workingEffectRotationPeriodsForChecks ?? [:] }
         try await engine.publish(fixture(phase: "model", sequence: 2))
-        try await wait("gapLit") { rotations == [self.first: 2] }
-        let spin = try XCTUnwrap(host.workingEffectRotationAnimationsForChecks[first])
-        let begin = try XCTUnwrap(host.workingEffectRotationBeginTimesForChecks[first])
+        try await wait("gapLit") { self.activeTiles(host) == [self.first] }
         XCTAssertEqual(EngineDockWorkingHold.seconds, 2, "the Pulse activity sampling interval")
+        let lamp = try teLampBrightness(host.dockView, id: first, time: 0)
 
         try await engine.publish(fixture(phase: "finished", sequence: 3))
-        XCTAssertEqual(rotations, [first: 2], "the gap after a finished turn keeps the ring working")
-        XCTAssertTrue(host.workingEffectRotationAnimationsForChecks[first] === spin, "the delivery did not re-add the spin")
+        XCTAssertEqual(activeTiles(host), [first], "The lamp stays lit between turns")
+        XCTAssertEqual(try teLampBrightness(host.dockView, id: first, time: 0), lamp, accuracy: 0.03)
         try await engine.publish(fixture(phase: "model", sequence: 4))
-        XCTAssertTrue(host.workingEffectRotationAnimationsForChecks[first] === spin, "the next turn continues the same spin")
-        XCTAssertEqual(host.workingEffectRotationBeginTimesForChecks[first], begin, "the phase never reset")
+        XCTAssertEqual(activeTiles(host), [first])
+        XCTAssertEqual(try teLampBrightness(host.dockView, id: first, time: 0), lamp, accuracy: 0.03)
 
         try await engine.publish(fixture(phase: "finished", sequence: 5))
-        XCTAssertEqual(rotations, [first: 2], "held through the gap")
-        // No next turn and no further rows: the hold ends on its own.
-        try await wait("gapHoldEnded") { host.activeWorkingEffectIDs.isEmpty }
-        XCTAssertTrue(host.workingEffectRotationAnimationsForChecks.isEmpty)
+        XCTAssertEqual(activeTiles(host), [first])
+        try await wait("gapHoldEnded") { self.activeTiles(host).isEmpty }
         XCTAssertNil(app.composition.presentedContent.snapshot.inputs.first { $0.id == first }?.working)
         await app.composition.stop()
     }

@@ -3,6 +3,8 @@ package speed
 import (
 	"sort"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 // Usage rankings (owner decision D470): every session and every project ranked by one measure, total tokens
@@ -149,11 +151,19 @@ type UsageWindow struct {
 	Sessions int       `json:"sessions"`
 	Projects int       `json:"projects"`
 	// SessionRows and ProjectRows: at most RankCap rows each, by total tokens, largest first. Other: the rest.
-	SessionRows   []UsageRow       `json:"sessionRows"`
-	ProjectRows   []UsageRow       `json:"projectRows"`
-	OtherSessions UsageOther       `json:"otherSessions"`
-	OtherProjects UsageOther       `json:"otherProjects"`
-	Review        BackgroundReview `json:"review"`
+	SessionRows   []UsageRow          `json:"sessionRows"`
+	ProjectRows   []UsageRow          `json:"projectRows"`
+	OtherSessions UsageOther          `json:"otherSessions"`
+	OtherProjects UsageOther          `json:"otherProjects"`
+	Review        BackgroundReview    `json:"review"`
+	ProjectScopes []UsageProjectScope `json:"-"`
+}
+
+// UsageProjectScope ranks a subscription's projects from its full window, before any rows are listed.
+type UsageProjectScope struct {
+	SubscriptionRef string
+	SessionCount    int
+	Projects        []UsageRow
 }
 
 // UsageOther: the rows past the cap, summed.
@@ -213,6 +223,11 @@ func (v PerfView) Usage(p Pricer) UsageRankings { return v.UsageCapped(p, RankCa
 // UsageCapped is Usage listing at most limit rows per list (1..RankCap); the rest are summed into Other, so the
 // totals and shares stay exact whatever the limit (the producer lowers it to keep its response bounded).
 func (v PerfView) UsageCapped(p Pricer, limit int) UsageRankings {
+	return v.UsageCappedWithProjectScopes(p, limit, nil)
+}
+
+// UsageCappedWithProjectScopes also ranks projects for each admitted subscription, using the full session window.
+func (v PerfView) UsageCappedWithProjectScopes(p Pricer, limit int, admitted func(string) bool) UsageRankings {
 	limit = min(max(limit, 1), RankCap)
 	out := UsageRankings{Measure: "total-tokens"}
 	if !v.OK {
@@ -224,13 +239,13 @@ func (v PerfView) UsageCapped(p Pricer, limit int) UsageRankings {
 			running[s.Ref] = true
 		}
 	}
-	out.Today = v.usageWindow(windowFrom(v.Now, 1), p, running, limit)
-	out.Recent7d = v.usageWindow(windowFrom(v.Now, 7), p, running, limit)
-	out.Recent30d = v.usageWindow(windowFrom(v.Now, 30), p, running, limit)
+	out.Today = v.usageWindow(windowFrom(v.Now, 1), p, running, limit, admitted)
+	out.Recent7d = v.usageWindow(windowFrom(v.Now, 7), p, running, limit, admitted)
+	out.Recent30d = v.usageWindow(windowFrom(v.Now, 30), p, running, limit, admitted)
 	return out
 }
 
-func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, limit int) UsageWindow {
+func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, limit int, admitted func(string) bool) UsageWindow {
 	w := UsageWindow{SessionRows: []UsageRow{}, ProjectRows: []UsageRow{}}
 	w.Total.Complete = true
 	sessions := []UsageRow{}
@@ -300,10 +315,36 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		sessions[i].Cost.settle()
 	}
 	w.Projects, w.ProjectRows = projectRows(sessions, share)
+	if admitted != nil {
+		w.ProjectScopes = projectScopes(sessions, share, admitted)
+	}
 	sortRows(sessions)
 	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit)
 	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit)
 	return w
+}
+
+func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func(string) bool) []UsageProjectScope {
+	bySubscription := map[string][]UsageRow{}
+	for _, session := range sessions {
+		if session.Tokens.Total > 0 && session.SubscriptionRef != nil && admitted(*session.SubscriptionRef) {
+			ref := *session.SubscriptionRef
+			bySubscription[ref] = append(bySubscription[ref], session)
+		}
+	}
+	refs := make([]string, 0, len(bySubscription))
+	for ref := range bySubscription {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	scopes := make([]UsageProjectScope, 0, len(refs))
+	for _, ref := range refs {
+		members := bySubscription[ref]
+		_, projects := projectRows(members, share)
+		sortRows(projects)
+		scopes = append(scopes, UsageProjectScope{SubscriptionRef: ref, SessionCount: len(members), Projects: projects})
+	}
+	return scopes
 }
 
 func allComplete(rows []UsageRow) bool {
@@ -514,12 +555,25 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 			row.TokenKinds = *d.Kinds
 		}
 		b, known := rowBuckets(&row)
-		if !known {
-			c.add(0, max(b.Sum(), d.ObservedOutputTokens), false)
-			continue
+		var reported *int64
+		if regional, ok := p.(ProviderPricer); ok && s.Source == "zcode" && len(d.EndpointBuckets) > 0 {
+			var accounted tokenacct.Buckets
+			for _, bucket := range d.EndpointBuckets {
+				usd, ok, _ := regional.AggregateForProvider(s.Source, d.Model, bucket.Provider, bucket.Buckets)
+				c.add(usd, bucket.Sum(), ok)
+				accounted.Add(bucket.Buckets)
+			}
+			b, known, reported = leaveSlots(b, known, row.TotalTokens, accounted)
 		}
-		usd, ok, _ := p.Aggregate(s.Source, d.Model, b)
-		c.add(usd, b.Sum(), ok)
+		if known {
+			usd, ok, _ := p.Aggregate(s.Source, d.Model, b)
+			c.add(usd, b.Sum(), ok)
+		} else {
+			c.add(0, b.Sum(), false)
+		}
+		if reported != nil {
+			c.add(0, max(*reported-b.Sum(), 0), false)
+		}
 	}
 	c.settle()
 	return c

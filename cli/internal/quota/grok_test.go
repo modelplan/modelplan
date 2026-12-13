@@ -74,6 +74,9 @@ func grokTestServer(t *testing.T, mode *string, hits *int) {
 		case "empty":
 			_, _ = w.Write([]byte(`{"config":{}}`))
 			return
+		case "weekly-only":
+			_, _ = w.Write([]byte(`{"config":{"creditUsagePercent":41,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-10-26T00:00:00Z","end":"2026-11-02T00:00:00Z"}}}`))
+			return
 		case "refused":
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":"no personal team"}`))
@@ -84,6 +87,9 @@ func grokTestServer(t *testing.T, mode *string, hits *int) {
 			t.Error(err)
 			return
 		}
+		if *mode == "near-reset" {
+			b = []byte(strings.Replace(string(b), "2026-11-02T00:00:00Z", grokNow.Add(12*time.Hour).Format(time.RFC3339), 1))
+		}
 		_, _ = w.Write(b)
 	}))
 	oldHost, oldClient := grokHost, nativeClient
@@ -91,9 +97,49 @@ func grokTestServer(t *testing.T, mode *string, hits *int) {
 	t.Cleanup(func() { srv.Close(); grokHost, nativeClient = oldHost, oldClient })
 }
 
+func TestD726_GrokPartialSuccessRetainsSpendFactOnItsOwnClock(t *testing.T) {
+	p := grokTestPaths(t)
+	mode, hits := "ok", 0
+	grokTestServer(t, &mode, &hits)
+	if err := RefreshNative(context.Background(), p, grokNow); err != nil {
+		t.Fatal(err)
+	}
+	mode = "weekly-only"
+	refreshAt := grokNow.Add(5 * time.Minute)
+	if err := RefreshNative(context.Background(), p, refreshAt); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadReaderState(p.Cache, "grok")
+	if err != nil || len(state.Entries) != 1 || state.Entries[0].Account == nil {
+		t.Fatalf("Grok account was not persisted: state=%+v err=%v", state, err)
+	}
+	var weekly, spend *Window
+	for i := range state.Entries[0].Account.Windows {
+		w := &state.Entries[0].Account.Windows[i]
+		switch {
+		case w.Kind == "weekly" && w.UsedPercent != nil:
+			weekly = w
+		case w.Kind == "spend" && w.UsedUSD != nil:
+			spend = w
+		}
+	}
+	if weekly == nil || !weekly.ObservedAt.Equal(refreshAt) {
+		t.Fatalf("new weekly fact missing or has the wrong clock: %+v", weekly)
+	}
+	if spend == nil || *spend.UsedUSD != 2 || *spend.LimitUSD != 10 || !spend.ObservedAt.Equal(grokNow) {
+		t.Fatalf("partial success lost or renewed the spend fact: %+v", spend)
+	}
+
+	var report Report
+	applyManaged(&report, p, "grok", grokNow.Add(24*time.Hour))
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 || report.Accounts[0].Windows[0].Kind != "weekly" {
+		t.Fatalf("old spend fact should expire while the refreshed weekly fact remains: %+v", report.Accounts)
+	}
+}
+
 func TestGrokSingleReadIncludedWalletAndReadOnlyCredential(t *testing.T) {
 	p := grokTestPaths(t)
-	mode := "ok"
+	mode := "near-reset"
 	hits := 0
 	grokTestServer(t, &mode, &hits)
 	path := p.ReaderAccess.Grants["grok"].Profiles[0].AccountFile
@@ -134,9 +180,14 @@ func TestGrokSingleReadIncludedWalletAndReadOnlyCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := Report{}
-	applyManaged(&r, p, "grok", grokNow.Add(7*24*time.Hour))
-	if len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 1 || r.Accounts[0].Credits == nil || hits != 2 {
-		t.Fatal("reset pruning or cache-only wallet failed")
+	applyManaged(&r, p, "grok", *a.Windows[0].ResetsAt)
+	if len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 1 || r.Accounts[0].Windows[0].UsedUSD == nil || r.Accounts[0].Credits == nil || hits != 2 {
+		t.Fatal("the weekly reset must leave the independent spend cap and cache-only wallet")
+	}
+	r = Report{}
+	applyManaged(&r, p, "grok", grokNow.Add(5*time.Minute+24*time.Hour))
+	if len(r.Accounts) != 1 || len(r.Accounts[0].Windows) != 0 || r.Accounts[0].Credits == nil || hits != 2 {
+		t.Fatal("the retention ceiling must remove quota windows and preserve the cache-only wallet")
 	}
 	assertGrokPrivate(t, p.Cache)
 }
