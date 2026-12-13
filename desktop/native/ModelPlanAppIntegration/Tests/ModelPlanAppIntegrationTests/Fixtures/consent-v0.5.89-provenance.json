@@ -8,10 +8,10 @@
   "networkDenied": true,
   "allReadersOff": true,
   "capturePlatform": "linux_arm64",
-  "sourceRelease": "https://github.com/modelplan/modelplan/releases/tag/v0.5.88",
-  "sourceCommit": "ee8daa6d14a0faf0f4f5f00b95881904a9d432da",
-  "sourceArchiveSHA256": "210e49e35c94805a6b2f86994a2c4d640c60cfc93d6b1fefbcccce18b4c429cb",
-  "rawSourceHelperSHA256": "adc89f7f93080a6ccdfdadd8a9032ed0e29eaf11ed1f4d635a172707e2b750e2",
+  "sourceRelease": "https://github.com/modelplan/modelplan/releases/tag/v0.5.89",
+  "sourceCommit": "66fb864f25c838e9750e8df0a932cf99bf2314b6",
+  "sourceArchiveSHA256": "6489ea64eeef3abf1ced496b07bbbae716636e6409e2794b7df16b3abff00cb4",
+  "rawSourceHelperSHA256": "6e3c65a7341eb92bca66c06aeef83fa72ca72caa6167a541fbfff24f46516fde",
   "outputSHA256": "4189d3aab1b0ee2d71b5363e7c521890b7d746f1cb1775b7bc0a3de8dbcd490f",
   "bytes": 3602,
   "exit": 0,
@@ -22,5 +22,5 @@
     "networkSocketDenied": true
   },
   "purpose": "complete real released-CLI contract fixture; synthetic metadata only, not an owner observation",
-  "cliVersion": "0.5.88"
+  "cliVersion": "0.5.89"
 }

@@ -6,6 +6,12 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.89 (2026-12-13)
+
+- Restore quota widget slots for previously read subscriptions when their readings are unavailable, and keep the English consent sheet's scope names alongside the concrete read locations.
+
+- Restore native Settings in TE and match subscriptions across management, Deck, Glance, and the widget.
+
 ## CLI v0.5.88 (2026-12-13)
 
 - Beta builds of the Mac app now open the cockpit (the TE deck) from the menu bar, so a beta copy updates straight to it; stable builds keep the cockpit entry closed.
