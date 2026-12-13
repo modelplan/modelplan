@@ -68,6 +68,44 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
 });
 
+test('D692: English Never fits in both route disclosures and Chinese Reads uses the current read location', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const state = { version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3' };
+  const provider = { id: 'gemini', name: 'Gemini CLI', plan: '', status: 'waiting', attached: false,
+    routes: ['local', 'key'], location: '~/.gemini/oauth_creds.json', last: '', actions: ['allow', 'key'] };
+  const receive = (appearance, subscription) => page.evaluate(value => window.modelPlanTEPanel.receive(value),
+    { ...state, ...appearance, subscriptionTools: [subscription] });
+  const disclose = page.locator('.te-sub-disclosure');
+  for (const theme of ['day', 'night']) {
+    expect(await receive({ theme }, provider)).toBe(true);
+    await page.getByRole('button', { name: 'Add…' }).press('Enter');
+    await page.getByRole('button', { name: /Gemini CLI/ }).press('Enter');
+    for (const route of ['Use local sign-in', 'Paste an API key']) {
+      await page.getByRole('button', { name: route }).press('Enter');
+      const label = disclose.locator('dt').filter({ hasText: /^Never$/ });
+      await expect(label).toBeVisible();
+      const spacing = await label.evaluate(term => {
+        const text = document.createRange();
+        text.selectNodeContents(term);
+        return term.nextElementSibling.getBoundingClientRect().left - text.getBoundingClientRect().right;
+      });
+      expect(spacing).toBeGreaterThanOrEqual(8);
+    }
+    await page.getByRole('button', { name: 'Back' }).press('Enter');
+  }
+
+  const active = { ...provider, id: 'codex', name: 'Codex', attached: true, routes: ['local'],
+    activeRoute: 'local', location: '~/.codex/auth.json 里的额度令牌',
+    localLocation: 'Codex 本机服务的额度接口（account/rateLimits/read）', actions: ['allow'] };
+  expect(await receive({ locale: 'zh-CN' }, active)).toBe(true);
+  await page.getByRole('button', { name: /Codex/ }).press('Enter');
+  await expect(disclose.getByText(active.location, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '允许读取', exact: true }).press('Enter');
+  await expect(disclose.getByText(active.localLocation, { exact: true })).toBeVisible();
+});
+
 test('D712: subscription rows show the route, failure reason, retry and scoped storage disclosure', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });
   await page.addInitScript(() => {

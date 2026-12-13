@@ -12,6 +12,7 @@ type Route = typeof routes[number];
 type Action = typeof actions[number];
 type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
+  localLocation?: string;
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean;
@@ -32,6 +33,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.tool === undefined || typeof tool.tool === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(tool.tool)) &&
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
+      (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
@@ -88,7 +90,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       <div class="te-sub-route">${tool.routes.map(mode => `<button type="button" class="${mode === route ? 'te-sub-primary' : 'te-sub-outline'}"
         data-sub-action="route" data-sub-id="${mode}" aria-pressed="${mode === route}">${words[mode]}</button>`).join('')}</div>
       <div class="te-sub-disclosure"><dl>
-      ${route === 'local' ? definition(words.from, routeDetails(tool, route)) + definition(words.found, words.localDetected) :
+      ${route === 'local' ? definition(words.from, tool.localLocation || routeDetails(tool, route)) + definition(words.found, words.localDetected) :
         definition(words.stored, routeDetails(tool, route))}
       ${definition(words.reads, words.quotaEndpoint)}${definition(words.never, words.limits)}</dl>
       <div class="te-sub-disclosure-actions">${route === 'key' && tool.actions.includes('key') ? button(words.enterKey + ' ⏎', 'submit', tool.id) :

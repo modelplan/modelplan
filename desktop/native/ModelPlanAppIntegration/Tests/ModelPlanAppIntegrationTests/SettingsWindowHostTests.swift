@@ -108,6 +108,41 @@ import ModelPlanWire
         XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
     }
 
+    func testD692SubscriptionDisclosuresNameLocalizedReadingLocations() async throws {
+        let app = try application()
+        await app.reload()
+        _ = try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .fresh, tool: "codex", readRoute: .runtimeRpc),
+            .init(id: "0000000000000012", name: .init("Codex", "Codex"), source: .fresh, tool: "codex", readRoute: .savedLoginApi),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: snapshot), ready: { true },
+                                      makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1,
+                      consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs)
+        })
+        let runtime = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let status = try WireConsentScope(scope: "kiro.status", tool: "kiro", route: .statusLine,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        entry.controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [runtime, status]))
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
+        let tools = try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+        XCTAssertEqual(tools.first(where: { $0["id"] as? String == "0000000000000011" })?["location"] as? String,
+                       "Codex 本机服务的额度接口（account/rateLimits/read）")
+        XCTAssertEqual(tools.first(where: { $0["id"] as? String == "0000000000000012" })?["location"] as? String,
+                       "~/.codex/auth.json 里的额度令牌")
+        let kiro = try XCTUnwrap(tools.first { $0["id"] as? String == "kiro" })
+        XCTAssertEqual(kiro["localLocation"] as? String,
+                       "Kiro 本机服务的用量接口（_kiro/account/getUsage） · Kiro 的本机状态栏读数")
+        XCTAssertEqual(kiro["actions"] as? [String], ["allow", "dismiss"])
+    }
+
     func testEntryPointsReuseOneEditorAndLazySurface() async throws {
         let app = try application(), surface = TestSettingsSurface()
         var builds = 0

@@ -16,7 +16,7 @@ export const teSubscriptionWords = {
     fileUnreadable: 'No permission to read', network: 'Can’t reach the service', changed: 'The provider changed its interface',
     from: 'From', found: 'Found', localDetected: 'Local sign-in detected', stored: 'Stored',
     quotaEndpoint: 'Quota endpoints: windows, remaining amounts, reset times',
-    reads: 'Reads', keeps: 'Keeps', last: 'Last read', never: 'Does not do', dash: '—', metered: 'Pay as you go',
+    reads: 'Reads', keeps: 'Keeps', last: 'Last read', never: 'Never', dash: '—', metered: 'Pay as you go',
     secure: 'The API key you enter in the secure system field, kept in a restricted local file and used only for quota',
     signIn: 'See the native consent details for this tool’s reading locations',
     storage: 'Windows, remaining amounts, reset times (without identity information)',
