@@ -153,7 +153,11 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const { lastObservedAt, model, effort } = session;
     // The ranked session describes the whole thread. Its representative configuration must not
     // overwrite a matching model observation in the scoped range, even if the thread ended later.
-    if ('tokens' in session && counted.get(position)?.has(model)) continue;
+    // A verified scope that supplies scoped aggregates owns token ranking exclusively: its capped model list may omit a
+    // model that a listed session names, and counting that session's whole total would double-count tokens the
+    // aggregates already hold. Such sessions only refine the label and effort of a model the scope lists.
+    const scoped = counted.get(position);
+    if (scoped && (!scoped.has(model) || 'tokens' in session)) continue;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
     const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
