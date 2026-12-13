@@ -47,8 +47,9 @@ import ModelPlanWire
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView
+        let visible = members.filter { $0 != .unread }.count
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == members.count, view.interactionProjectionAvailable { break }
+            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == visible, view.interactionProjectionAvailable { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         return (app, view)
@@ -375,9 +376,8 @@ import ModelPlanWire
         XCTAssertTrue(opened, "The real card host presented the hovered subscription")
     }
 
-    /// DOCK-3.2-50 / -51 on the painted Dock: a kept reading keeps its number (dim after an hour), an unreadable one keeps
-    /// its ring with "--", a reset window is "--", and the tight one is red.
-    func testPaintedRingsForTightKeptResetAndUnreadable() async throws {
+    /// D678 and b14-owner-39: kept readings retain their painted values and unreadable entries stay in management.
+    func testPaintedRingsForTightKeptAndResetExcludeUnreadable() async throws {
         let members: [WP15Rows.Member] = [.tight, .keptRecent, .keptOld, .keptReset, .unread]
         let (_, view) = try await launch(members)
         let readings = view.presentedReadingsForChecks
@@ -387,16 +387,20 @@ import ModelPlanWire
         XCTAssertEqual(readings[WP15Rows.Member.keptOld.ref]?.readout, "63%")
         XCTAssertEqual(readings[WP15Rows.Member.keptOld.ref]?.readoutDimmed, true)
         XCTAssertEqual(readings[WP15Rows.Member.keptReset.ref]?.readout, "--")
-        XCTAssertEqual(readings[WP15Rows.Member.unread.ref]?.readout, "--", "an unreadable subscription keeps its ring")
-        XCTAssertEqual(readings[WP15Rows.Member.unread.ref]?.status, .unknown)
+        XCTAssertNil(readings[WP15Rows.Member.unread.ref])
+        XCTAssertNil(view.interactionAnchor(WP15Rows.Member.unread.ref))
         try write(widgetImage(view), "after-widget-tile-states-M.png")
     }
 
-    /// D678: the native hover card presents a forecast, a retained reading or the reader action.
-    func testHoverPresentsTheTECardForTightKeptAndUnreadable() async throws {
+    /// D678 and b14-owner-39: native hover presents readings. Management keeps the unreadable reader and its cause.
+    func testHoverPresentsTheTECardForTightAndKeptReadings() async throws {
         let (app, _) = try await launch([.tight, .keptOld, .unread])
         let host = app.composition.dock
-        for (member, file) in [(WP15Rows.Member.tight, "after-card-tight-zh.png"), (.keptOld, "after-card-kept-3h-zh.png"), (.unread, "after-card-unread-zh.png")] {
+        let unread = WP15Rows.Member.unread.ref
+        XCTAssertNil(try host.cardContent(for: unread))
+        let managed = try XCTUnwrap(app.currentSettingsContext.subscriptions.first { $0.id == unread })
+        XCTAssertEqual(managed.causeCode, "not_signed_in")
+        for (member, file) in [(WP15Rows.Member.tight, "after-card-tight-zh.png"), (.keptOld, "after-card-kept-3h-zh.png")] {
             try presentSyntheticHostCard(host, id: member.ref)
             let texts = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
             switch member {
@@ -407,9 +411,7 @@ import ModelPlanWire
             case .keptOld:
                 XCTAssertTrue(texts.contains("3 小时前更新")); XCTAssertTrue(texts.contains("63%"))
             default:
-                XCTAssertTrue(texts.contains("读不到 · 需要登录"), "\(texts)"); XCTAssertTrue(texts.contains("打开 Unread"), "\(texts)")
-                let buttons = host.card.subviews.compactMap { $0 as? NSButton }.map(\.title)
-                XCTAssertEqual(buttons, ["重新读取"])
+                XCTFail("Unexpected visible subscription: \(member)")
             }
             XCTAssertFalse(texts.contains { $0.contains("-- · -- t/s") })
             try write(card: host.card, file)

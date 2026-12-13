@@ -78,7 +78,7 @@ import ModelPlanWire
         XCTAssertFalse(rowsInSettings.contains { $0.key == .skin })
     }
 
-    func testD678PendingAndFailedRowsPaintDistinctReadoutsAtEveryTESize() async throws {
+    func testTEReadsShowPendingAndMoveUnreadableToManagementAtEverySize() async throws {
         for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
             try await checkTEReadStates(size: size, side: side)
         }
@@ -231,6 +231,9 @@ import ModelPlanWire
             var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
             var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
             row["state"] = state
+            if state == "failed" {
+                row["reason"] = ["code": "not_signed_in", "text": ["en": "Not signed in", "zh": "未登录"]]
+            }
             account["valueState"] = "none"
             account["windows"] = []
             row["accounts"] = [account]
@@ -268,16 +271,15 @@ import ModelPlanWire
         XCTAssertFalse(pending.joined().contains { $0 > 0.8 }, "\(size.rawValue) pending has no reversed badge")
 
         try await deliver("failed", sequence: 9)
-        XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[id]?.cardReadingState, .error)
-        XCTAssertEqual(try dock.cardContent(for: id)?.actionLabel, WidgetCardText.readAgain.value(.english))
-        XCTAssertTrue(try help().contains("Could not read"))
-        XCTAssertNil(view.presentedReadingsForChecks[id]?.remainingPercent)
-        let failed = try readoutPixels()
-        XCTAssertTrue(failed.contains { row in
-            guard let left = row.firstIndex(where: { $0 > 0.8 }),
-                  let right = row.lastIndex(where: { $0 > 0.8 }), left < right else { return false }
-            return row[left..<right].contains { $0 < 0.2 }
-        }, "\(size.rawValue) failed paints the dark question mark inside a light badge")
+        XCTAssertNil(app.composition.presentedContent.snapshot.presentationRows[id])
+        XCTAssertNil(try dock.cardContent(for: id))
+        XCTAssertNil(view.presentedReadingsForChecks[id])
+        XCTAssertNil(view.interactionAnchor(id))
+        let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+        XCTAssertFalse(nodes.contains { $0.accessibilityIdentifier() == "dock.subscription." + id })
+        let managed = try XCTUnwrap(app.currentSettingsContext.subscriptions.first { $0.id == id })
+        XCTAssertEqual(managed.source, .unavailable)
+        XCTAssertEqual(managed.causeCode, "not_signed_in")
     }
 
     /// macrev2-1201-1 (G3-161): through the official normal entry, a newer rows delivery replaces the admitted content
