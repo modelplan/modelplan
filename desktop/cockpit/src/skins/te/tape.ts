@@ -47,12 +47,12 @@ function monthTrack(window: QuotaWindow | undefined, metered: boolean, now: numb
     const a = x(from), b = x(through);
     if (b - a < .5) return '';
     return solid ? `<rect class="te-tape-available" x="${a}" y="0" width="${(b - a).toFixed(1)}" height="7"
-      fill="#e9e9e5" data-tip="${escapeHTML(availableTip)}"/>` :
+      data-tip="${escapeHTML(availableTip)}"/>` :
       `<rect class="te-tape-unavailable" x="${a + .5}" y=".5" width="${Math.max(0, b - a - 1).toFixed(1)}" height="6"
-      fill="none" stroke="#6a6a66" stroke-dasharray="2 2" pointer-events="all" data-tip="${escapeHTML(unavailableTip)}"/>`;
+      stroke-dasharray="2 2" pointer-events="all" data-tip="${escapeHTML(unavailableTip)}"/>`;
   };
   const mark = (at: number, measured: boolean) => `<line class="te-tape-reset" x1="${x(at)}" x2="${x(at)}" y1="8" y2="10.5"
-      stroke="#f0f0ec" stroke-width="1.2" data-tip="${escapeHTML(resetTip(at, measured))}"/>`;
+      data-tip="${escapeHTML(resetTip(at, measured))}"/>`;
   let bits = band(now, end, metered);
   if (window && !metered) {
     const reset = recovery(window, now);
@@ -140,7 +140,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const official = event.source.links?.find(link => link.type === 'official')?.url;
       const source = event.confirmedAtBasis === 'observed' ? review('tapeObserved') : official ? review('tapeOfficial') : review('tapePublication');
       const detail = label + ' · ' + stamp(at) + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
-      const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z" fill="#0a0a0b" stroke="#f0f0ec" stroke-width="1.2"/></svg>' : '';
+      const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       return `<button type="button" class="te-tape-announced" data-act="tape-note" data-tip="${escapeHTML(detail)}"
         aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}">${diamond}</button>`;
     }).join('') : '';

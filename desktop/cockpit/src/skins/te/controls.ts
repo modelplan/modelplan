@@ -86,9 +86,8 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
-  // D24 syncRangeSwitch: one thumb moves by one 80 pt pitch across the three labels.
-  c.root.querySelector<HTMLElement>('.te-range-thumb')!.style.transform =
-    `translateX(${COCKPIT_RANGES.indexOf(c.range) * 80}px)`;
+  // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop.
+  c.root.querySelector<HTMLElement>('.te-range-thumb')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
