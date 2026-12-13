@@ -88,9 +88,10 @@ type CockpitRecentSession struct {
 	Title *string `json:"title,omitempty" null:"forbidden" schema:"minLength=1,maxLength=96"`
 	// TotalTokens is the session's total tokens over its recorded days (input, output, cache; D470), and CostUsd its
 	// ≈cost. Both are absent while unknown, never zero. ModelApprox marks a dated fallback model.
-	TotalTokens *int64   `json:"totalTokens,omitempty" null:"forbidden" schema:"minimum=0"`
-	CostUsd     *float64 `json:"costUsd,omitempty" null:"forbidden"`
-	ModelApprox bool     `json:"modelApprox,omitempty" null:"forbidden"`
+	TotalTokens  *int64   `json:"totalTokens,omitempty" null:"forbidden" schema:"minimum=0"`
+	CostUsd      *float64 `json:"costUsd,omitempty" null:"forbidden"`
+	ModelApprox  bool     `json:"modelApprox,omitempty" null:"forbidden"`
+	ModelDisplay *string  `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
 }
 
 // CockpitForecast is the engine's outlook for one current window. RunsOutAt is
