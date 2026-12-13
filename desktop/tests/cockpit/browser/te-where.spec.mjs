@@ -425,10 +425,81 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
   today.sessions = today.sessions.slice(0, 2);
   today.otherSessions = { ...other, count: 2, tokens: tokens(14_000) };
   expect(await receive('display', { data })).toBe(true);
-  await expect.soft(sessions).toContainText('没有会话记录', { timeout: 1500 });
+  await expect.soft(sessions).toContainText('本页可能还有会话未列出', { timeout: 1500 });
+  await expect(sessions).not.toContainText('没有会话记录');
   await expect.soft(names).toHaveCount(0, { timeout: 1500 });
   await expect(bank).toHaveText('2/2');
   await expect(projects.locator('li strong')).toHaveText('24K');
+});
+
+test('F06 / D732: Where distinguishes capped and empty banks across six subscriptions', async ({ page }, testInfo) => {
+  const data = pagedWhereData();
+  const today = data.history.usage.today;
+  const [claude, codex, antigravity, kimi] = today.sessions;
+  const scope = session => ({
+    subscriptionRef: session.subscriptionRef, sessionCount: 1, otherProjects: 0,
+    projects: [{ kind: 'repo', label: today.projects[0].label, tokens: session.tokens.total, sessions: 1 }],
+  });
+  const setRanking = (listed, omitted) => {
+    today.sessions = listed;
+    today.otherSessions = { ...other, count: omitted.length, tokens: tokens(omitted.reduce((sum, row) => sum + row.tokens.total, 0)) };
+  };
+  today.subscriptionProjects = [claude, codex, antigravity, kimi].map(scope);
+  setRanking([claude, codex], [antigravity, kimi]);
+  const { receive, sessions, projects } = await openWhere(page, data);
+  const banks = page.locator('[data-role=page-index]');
+  const names = sessions.locator('[role=rowheader] b');
+  const next = page.locator('[data-role=te-next]');
+  const projectTotal = `${(claude.tokens.total + codex.tokens.total + antigravity.tokens.total +
+    independentCost.requests.outputOnly.totalTokens) / 1000}K`;
+
+  await expect(names).toHaveText(['Claude work', 'Codex work']);
+  assertChartOrder(await names.evaluateAll(rows => rows.map(row => ({ id: row.textContent, pos: row.getBoundingClientRect().top }))),
+    ['Claude work', 'Codex work'], 'Where first-bank session order');
+  await expect(sessions.getByText(/not listed|unlisted|fall outside/)).toHaveCount(0);
+  await expect(projects.locator('li strong')).toHaveText(projectTotal);
+
+  await next.click();
+  await expect(banks).toHaveText('2/2');
+  await expect(sessions).toContainText('2 sessions not listed', { timeout: 1500 });
+  await expect(sessions).not.toContainText('No sessions recorded');
+  await expect(names).toHaveCount(0);
+  await expect(projects.locator('li strong')).toHaveText(projectTotal);
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions listed · 1 running');
+  const capture = async name => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath(`f06-${name}.png`), scale: 'css' });
+  };
+  expect(await receive('appearance', { ...appearance, theme: 'day' })).toBe(true);
+  await capture('silver-capped');
+  expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN' })).toBe(true);
+  await expect(sessions).toContainText('2 个会话未列出');
+  await expect(projects.locator('h2 small')).toHaveText('今天 已列出 2 个会话 · 运行中 1 个');
+  await capture('black-capped');
+  expect(await receive('appearance', appearance)).toBe(true);
+
+  setRanking([claude, codex, kimi], [antigravity]);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(names).toHaveText(['Kimi work']);
+  await expect(sessions).toContainText('1 session not listed');
+  await capture('black-partial');
+
+  // An omitted session from page one says nothing about an empty page two.
+  const codexScope = scope(codex);
+  codexScope.sessionCount = 2;
+  codexScope.projects[0].sessions = 2;
+  codexScope.projects[0].tokens *= 2;
+  today.subscriptionProjects = [scope(claude), codexScope];
+  today.sessionCount = 3;
+  today.projects = [{ ...today.projects[0], sessions: 3, tokens: tokens(11_000),
+    subscriptionRefs: [claude.subscriptionRef, codex.subscriptionRef], sources: ['claude', 'codex'] }];
+  today.tokens = today.projects[0].tokens;
+  setRanking([claude, codex], [{ ...codex, sessionRef: '00000000000000c1' }]);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(names).toHaveCount(0);
+  await expect(sessions).toContainText('No sessions recorded');
+  await expect(sessions).not.toContainText('not listed');
+  await capture('black-empty');
 });
 
 test('ghglm-1709-8: Where names models supplied by either published list', async ({ page }) => {
