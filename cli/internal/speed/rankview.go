@@ -151,12 +151,13 @@ type UsageWindow struct {
 	Sessions int       `json:"sessions"`
 	Projects int       `json:"projects"`
 	// SessionRows and ProjectRows: at most RankCap rows each, by total tokens, largest first. Other: the rest.
-	SessionRows   []UsageRow          `json:"sessionRows"`
-	ProjectRows   []UsageRow          `json:"projectRows"`
-	OtherSessions UsageOther          `json:"otherSessions"`
-	OtherProjects UsageOther          `json:"otherProjects"`
-	Review        BackgroundReview    `json:"review"`
-	ProjectScopes []UsageProjectScope `json:"-"`
+	SessionRows   []UsageRow                              `json:"sessionRows"`
+	ProjectRows   []UsageRow                              `json:"projectRows"`
+	OtherSessions UsageOther                              `json:"otherSessions"`
+	OtherProjects UsageOther                              `json:"otherProjects"`
+	Review        BackgroundReview                        `json:"review"`
+	ProjectScopes []UsageProjectScope                     `json:"-"`
+	UnboundModels map[UsageModelKey]UsageModelObservation `json:"-"`
 }
 
 // UsageProjectScope contains a subscription's projects and model observations before the listing cap.
@@ -279,8 +280,13 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 				last = d.Day
 			}
 		}
-		if ref := s.SubscriptionRef; admitted != nil && ref != "" && admitted(ref) {
-			models[ref] = v.observeScopeModels(s, from, through, models[ref])
+		if admitted != nil {
+			ref := s.SubscriptionRef
+			if ref == "" {
+				w.UnboundModels = v.observeScopeModels(s, from, through, w.UnboundModels)
+			} else if admitted(ref) {
+				models[ref] = v.observeScopeModels(s, from, through, models[ref])
+			}
 		}
 		// b8-owner-7: a day recorded before token kinds has no total, yet its responses price the row. The tokens
 		// then come from those same responses, so tokens, cost and share agree.
