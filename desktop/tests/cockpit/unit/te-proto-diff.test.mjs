@@ -75,3 +75,12 @@ test('F08: a part missing in ANY interaction lookup, on either side, is recorded
  assert.deepEqual(rec({regionOnly:true,pbase:null,p2:{found:true}}),[]);
  assert.equal(verdict([],rec({p2:n})),'INCOMPLETE');
 });
+test('F08: a focus target that accepts focus and then stops matching is recorded as missing',()=>{
+ const f={found:true},n={found:false};
+ // the focus re-query after the settle finds nothing on either side
+ const proto=interactionMissing({part:'key',tag:'quota/silver',interaction:'focus',regionOnly:false,pbase:f,ibase:f,p2:n,i2:f});
+ assert.deepEqual(proto,[{part:'key',state:'quota/silver/focus',side:'prototype'}]);
+ const build=interactionMissing({part:'key',tag:'quota/silver',interaction:'focus',regionOnly:false,pbase:f,ibase:f,p2:f,i2:n});
+ assert.deepEqual(build,[{part:'key',state:'quota/silver/focus',side:'build'}]);
+ assert.equal(verdict([],proto),'INCOMPLETE');
+});
