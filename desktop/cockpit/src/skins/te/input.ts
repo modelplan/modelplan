@@ -10,6 +10,8 @@ import type { TE } from './state.js';
 import { resetTape, scrub } from './tape-input.js';
 import { tapeStep } from './tape.js';
 
+const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
+
 export function select(c: TE, index: number) {
   const position = c.page * PAGE_SIZE + index;
   if (c.rows.every(row => row.consent)) {
@@ -161,6 +163,17 @@ export function releaseKey(c: TE, button: HTMLButtonElement) {
 }
 
 export function wireInput(c: TE) {
+  // The shared focus-ring CSS uses keyboard modality so pointer and host-driven focus stay quiet.
+  const clearKeyboardNavigation = () => { delete c.root.dataset.kbdNav; };
+  const { signal } = c.abort;
+  c.root.addEventListener('pointerdown', clearKeyboardNavigation, { capture: true, signal });
+  c.root.addEventListener('focusout', event => {
+    if (!(event.relatedTarget instanceof Node) || !c.root.contains(event.relatedTarget)) clearKeyboardNavigation();
+  }, { signal });
+  window.addEventListener('focus', clearKeyboardNavigation, { signal });
+  window.addEventListener('blur', clearKeyboardNavigation, { signal });
+  document.addEventListener('visibilitychange', clearKeyboardNavigation, { signal });
+  signal.addEventListener('abort', clearKeyboardNavigation, { once: true });
   c.root.addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-act]');
     if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
@@ -173,8 +186,10 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   document.addEventListener('keydown', event => {
     const target = event.target;
-    if (!c.active || !event.isTrusted || event.ctrlKey || event.key === 'Tab' ||
+    if (!c.active || !event.isTrusted || event.ctrlKey ||
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
+    if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
+    if (event.key === 'Tab') return;
     if (event.metaKey) {
       if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
       if (c.glance && event.key.toLowerCase() === 'w') { event.preventDefault(); c.actions.action('glanceDismiss'); return; }

@@ -318,6 +318,27 @@ function ownerModels() {
   return { data, models, session };
 }
 
+test('D766: keyboard focus shows on the effort controls and clears on pointer input', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, data);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const low = page.getByRole('button', { name: 'L', exact: true });
+  await dial.focus();
+  await expect(dial).toHaveCSS('outline-width', '0px');
+  await page.locator('[data-role=te-model-key]:enabled').last().focus();
+  await page.keyboard.press('Tab');
+  await expect(dial).toBeFocused();
+  await expect(dial).toHaveCSS('outline-width', '2px');
+  await expect(dial).toHaveCSS('outline-color', 'rgb(223, 96, 76)');
+  await page.keyboard.press('Tab');
+  await expect(low).toBeFocused();
+  await expect(low).toHaveCSS('outline-width', '2px');
+  await dial.click();
+  await dial.focus();
+  await expect(dial).toHaveCSS('outline-width', '0px');
+});
+
 test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent actions', async ({ page }, testInfo) => {
   const { data } = ownerModels();
   const receive = await openOwnerModels(page, data);
