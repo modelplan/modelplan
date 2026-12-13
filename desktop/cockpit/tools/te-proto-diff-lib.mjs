@@ -58,15 +58,16 @@ export function applyExplained(diffs,explained=[]){
   return {...d,explained:hit?hit.reason+(hit.ref?' ('+hit.ref+')':''):null};
  });
 }
-export function verdict(diffs){
- if(!diffs.length)return 'ZERO-DIFF';
- return diffs.every(d=>d.explained)?'EXPLAINED':'DIFFERENT';
+export function verdict(diffs,missing=[]){
+ if(diffs.some(d=>!d.explained))return 'DIFFERENT';
+ if(missing.length)return 'INCOMPLETE';
+ return diffs.length?'EXPLAINED':'ZERO-DIFF';
 }
 export const stateKey=(state,theme,interaction,part)=>[state,theme,interaction,part].filter(Boolean).join('/');
 
 const cell=v=>String(v??'').replace(/\|/g,'\\|').replace(/\n/g,' ');
 export function renderReport({meta={},diffs,pixels,missing,errors,pixelTolerance=0.01}){
- const v=verdict(diffs);
+ const v=verdict(diffs,missing);
  const open=diffs.filter(d=>!d.explained),done=diffs.filter(d=>d.explained);
  const L=[];
  L.push('# TE prototype vs build diff','');

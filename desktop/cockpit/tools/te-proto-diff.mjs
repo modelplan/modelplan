@@ -278,12 +278,12 @@ async function main() {
   const meta = { proto: PROTO, lang: LANG, themes: THEMES, when: new Date().toISOString() };
   const md = renderReport({ meta, diffs: final, pixels, missing, errors, pixelTolerance: PIXEL_TOLERANCE });
   writeFileSync(resolve(OUT, 'report.md'), md + '\n');
-  writeFileSync(resolve(OUT, 'report.json'), JSON.stringify({ meta, verdict: verdict(final), diffs: final, pixels, missing, errors }, null, 1) + '\n');
-  const v = verdict(final);
+  writeFileSync(resolve(OUT, 'report.json'), JSON.stringify({ meta, verdict: verdict(final, missing), diffs: final, pixels, missing, errors }, null, 1) + '\n');
+  const v = verdict(final, missing);
   console.log('te-proto-diff: ' + v + ' - ' + final.filter((d) => !d.explained).length + ' unexplained, ' + final.filter((d) => d.explained).length + ' explained, ' + missing.length + ' missing, ' + errors.length + ' error(s); report ' + resolve(OUT, 'report.md'));
   for (const e of errors) console.error('  error: ' + e);
   if (errors.length) return 1;
-  return flag('strict') && v === 'DIFFERENT' ? 1 : 0;
+  return flag('strict') && (v === 'DIFFERENT' || v === 'INCOMPLETE') ? 1 : 0;
 }
 
 process.exit(await main());

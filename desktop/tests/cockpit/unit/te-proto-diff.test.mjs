@@ -42,6 +42,15 @@ test('D766: the verdict is zero-diff, explained or different',()=>{
  assert.equal(verdict([{explained:'r'}]),'EXPLAINED');
  assert.equal(verdict([{explained:'r'},{explained:null}]),'DIFFERENT');
 });
+test('F08: a missing mapped part is never ZERO-DIFF or EXPLAINED, and the report says so',()=>{
+ const missing=[{part:'tape',state:'quota-4plans/silver',side:'build'}];
+ assert.equal(verdict([],missing),'INCOMPLETE');
+ assert.equal(verdict([{explained:'r'}],missing),'INCOMPLETE');
+ assert.equal(verdict([{explained:null}],missing),'DIFFERENT');
+ assert.equal(verdict([],[]),'ZERO-DIFF');
+ const md=renderReport({meta:{},diffs:[],pixels:[],missing,errors:[]});
+ assert.match(md,/Verdict: INCOMPLETE/);assert.doesNotMatch(md,/ZERO-DIFF/);
+});
 test('state keys are stable',()=>assert.equal(stateKey('quota-4plans','silver','hover','key-page-usage'),'quota-4plans/silver/hover/key-page-usage'));
 test('the report lists the verdict, every unexplained diff and the pixel numbers',()=>{
  const md=renderReport({meta:{proto:'p.html',lang:'zh',themes:['silver','black'],when:'2026-12-12T00:00:00Z'},
