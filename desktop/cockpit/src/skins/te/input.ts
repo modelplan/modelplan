@@ -229,11 +229,23 @@ export function wireInput(c: TE) {
     event.preventDefault();
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
+  const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
+  // D24 bindKnob dampens the trackpad inertia tail before it advances the next detent.
+  let accumulated = 0, lastWheel = -Infinity, lastStep = -Infinity, gestureSteps = 0;
   dial.addEventListener('wheel', event => {
-    if (!c.active || !event.isTrusted) return;
-    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : -event.deltaX;
-    if (delta) stepDial(c, delta < 0 ? 1 : -1);
+    if (!canTurn() || !event.isTrusted) return;
     event.preventDefault();
+    const now = performance.now();
+    let delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : -event.deltaX;
+    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+    if (now - lastWheel > 150) { accumulated = 0; gestureSteps = 0; }
+    lastWheel = now;
+    if (Math.abs(delta) < 2) return;
+    accumulated += delta;
+    if (Math.abs(accumulated) >= (gestureSteps ? 140 : 40) && now - lastStep > 220) {
+      stepDial(c, accumulated < 0 ? 1 : -1);
+      accumulated = 0; lastStep = now; gestureSteps += 1;
+    }
   }, { passive: false, signal: c.abort.signal });
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
     initial: number; model: string; moved: boolean; hold?: Animation } | null = null;
@@ -244,22 +256,24 @@ export function wireInput(c: TE) {
   };
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
-    if (!c.active || !event.isTrusted || event.button !== 0 || dial.disabled || !key || drag) return;
+    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key || drag) return;
     const rect = dial.getBoundingClientRect();
     const initial = key.model.efforts.findIndex(level => level.effort === (c.preview ?? key.current));
     if (initial < 0) return;
+    event.stopPropagation();
+    event.preventDefault();
     drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
       centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, moved: false };
     dial.setPointerCapture(event.pointerId);
     if (c.preview) drag.hold = after(c, dial, 260, () => {
-      if (!drag || drag.moved || !c.active || drag.model !== c.modelID) return;
+      if (!drag || drag.moved || !canTurn() || drag.model !== c.modelID) return;
       c.holdingDial = true;
       c.refresh();
     });
   }, { signal: c.abort.signal });
   dial.addEventListener('pointermove', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer || c.holdingDial ||
-        !c.active || drag.model !== c.modelID) return;
+        !canTurn() || drag.model !== c.modelID) return;
     const dx = (event.clientX - drag.x) / drag.scale, dy = (event.clientY - drag.y) / drag.scale;
     if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
     drag.moved = true;
@@ -274,7 +288,7 @@ export function wireInput(c: TE) {
     const { centerX, centerY, scale, model, moved } = drag;
     const held = c.holdingDial;
     release();
-    if (held || moved || !c.active || model !== c.modelID) return;
+    if (held || moved || !canTurn() || model !== c.modelID) return;
     const x = (event.clientX - centerX) / scale, y = (event.clientY - centerY) / scale;
     if (Math.hypot(x, y) < 11) c.act('dial');
     else stepDial(c, x - y > 0 ? 1 : -1);
@@ -285,6 +299,17 @@ export function wireInput(c: TE) {
     // Pointer release handles the cap geometry. Keyboard activation still returns to the current effort.
     if (event.detail > 0) event.stopPropagation();
   }, { signal: c.abort.signal });
+  // D24 bindTiers selects on pointerdown. A keyboard or accessibility click still uses the button.
+  for (const tier of c.buttons('te-detent-key')) {
+    tier.addEventListener('pointerdown', event => {
+      if (!canTurn() || !event.isTrusted || event.button !== 0 || tier.disabled) return;
+      event.stopPropagation();
+      c.act(tier.dataset.act!);
+    }, { signal: c.abort.signal });
+    tier.addEventListener('click', event => {
+      if (event.detail > 0) event.stopPropagation();
+    }, { signal: c.abort.signal });
+  }
 }
 
 export function wireKeyPress(c: TE) {

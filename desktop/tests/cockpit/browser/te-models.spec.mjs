@@ -253,19 +253,40 @@ function ownerModels() {
   return { data, models, session };
 }
 
-test('b14-owner-17 / D771: click the dial cap and effort detents to preview or return', async ({ page }, testInfo) => {
+test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent actions', async ({ page }, testInfo) => {
   const { data } = ownerModels();
   const receive = await openOwnerModels(page, data);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const dial = page.getByRole('button', { name: 'Effort preview' });
   const comparison = page.locator('.te-lower h2');
   await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  const deck = await page.locator('[data-role=te-deck]').boundingBox();
+  const hitZones = [
+    ['L', 444.15, 479.8], ['M', 444.15, 433.8], ['H', 484, 410.8],
+    ['XH', 523.85, 433.8], ['MAX', 523.85, 479.8],
+  ];
+  for (const [name, x, y] of hitZones) {
+    const zone = await page.getByRole('button', { name, exact: true }).boundingBox();
+    expect(Math.abs(zone.x - deck.x - x)).toBeLessThan(0.02);
+    expect(Math.abs(zone.y - deck.y - y)).toBeLessThan(0.02);
+    expect([zone.width, zone.height]).toEqual([32, 30]);
+  }
   await dial.click({ position: { x: 36, y: 14 } });
   await expect(comparison).toHaveText('Preview XH GPT-6 Luna', { timeout: 1500 });
   await dial.click({ position: { x: 36, y: 58 } });
   await expect(comparison).toHaveText('Current H GPT-6 Luna');
-  await page.getByRole('button', { name: 'MAX', exact: true }).click();
+  await page.getByRole('button', { name: 'MAX', exact: true }).hover();
+  await page.mouse.down();
   await expect(comparison).toHaveText('Preview MAX GPT-6 Luna');
+  await page.mouse.up();
+  await expect(page.locator('.te-dial-index')).toHaveCSS('transform', 'matrix(-0.5, 0.866025, -0.866025, -0.5, 0, 0)');
+  await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
+  expect(await page.locator('[data-role=te-effort-map]').evaluate(svg => {
+    const ticks = [...svg.querySelectorAll('[data-role=te-ability-tick]')].map(tick => tick.getBBox());
+    const left = Math.max(...ticks.map(box => box.x + box.width));
+    return [...svg.querySelectorAll('[data-role=te-tier-label], .model-name')].every(label => label.getBBox().x > left);
+  })).toBe(true);
+  await page.mouse.move(2, 2);
   await captureOwnerModels(page, receive, testInfo, 'effort');
   await page.getByRole('button', { name: 'M', exact: true }).press('Space');
   await expect(comparison).toHaveText('Preview M GPT-6 Luna');
@@ -273,6 +294,18 @@ test('b14-owner-17 / D771: click the dial cap and effort detents to preview or r
   await expect(comparison).toHaveText('Current H GPT-6 Luna');
   await page.getByRole('button', { name: 'L', exact: true }).click();
   await page.getByRole('button', { name: 'H', exact: true }).click();
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+
+  await dial.hover();
+  await page.mouse.wheel(0, -1);
+  await page.mouse.wheel(0, -20);
+  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  // The tiny delta and half-threshold movement never advance a detent.
+  await page.mouse.wheel(0, -40);
+  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await page.mouse.wheel(0, -30);
+  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await dial.press('Enter');
   await expect(comparison).toHaveText('Current H GPT-6 Luna');
 
   const { x, y, width, height } = await dial.boundingBox();
@@ -315,6 +348,19 @@ test('b14-owner-29 / D771: crowded effort and model labels never overlap', async
       return boxes.length >= 5 && boxes.every((a, i) => boxes.slice(i + 1).every(b =>
         a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y));
     }), view).toBe(true);
+    expect(await chart.evaluate(svg => {
+      const boxes = [...svg.querySelectorAll('.model-name, [data-role=te-tier-label]')].map(label => label.getBBox());
+      const lines = svg.querySelectorAll('g.focus > polyline, g.secondary > polyline, [data-role=te-frontier] polyline:first-child');
+      return [...lines].every(line => {
+        const length = line.getTotalLength();
+        for (let i = 0; i <= length; i += 1) {
+          const point = line.getPointAtLength(i);
+          if (boxes.some(box => point.x > box.x && point.x < box.x + box.width &&
+            point.y > box.y && point.y < box.y + box.height)) return false;
+        }
+        return true;
+      });
+    }), view + ' traces clear of labels').toBe(true);
     await captureOwnerModels(page, receive, testInfo, view);
     if (view === 'ladder') await modelsKey.click();
   }
