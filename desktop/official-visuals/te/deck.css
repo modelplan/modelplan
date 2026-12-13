@@ -9,7 +9,8 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-chassis:linear-gradient(#dcdddd,#d1d2d2);
   --te-frame:#040405;
   --te-glass:#0a0a0b;
-  --te-print:#2b2c2d;
+  --te-wordmark-ink:var(--te-wordmark-silver);
+  --te-print:var(--te-wordmark-ink);
   --te-number:#202022;
   --te-number-text:#ecece8;
   --te-function:#6a6b6d;
@@ -34,7 +35,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 #cockpit.te-deck[data-finish=black] {
   --te-chassis:linear-gradient(#2a2c2f,#232528); --te-frame:#0d0d0e; --te-glass:#060607;
   --te-orange-glow:0 0 6px 2px rgb(223 96 76 / .50); --te-white-glow:0 0 5px 1px rgb(240 240 236 / .66);
-  --te-print:#b9bbbe; --te-number:#0b0b0c; --te-number-text:#f2f2ee;
+  --te-wordmark-ink:var(--te-wordmark-black); --te-number:#0b0b0c; --te-number-text:#f2f2ee;
   --te-function:#4a4c50; --te-function-text:#ecece8; --te-page:#8a8c8f; --te-page-text:#111;
   --te-model:#4a4c50; --te-model-screen:#060607; --te-track:#1d1f22; --te-lever:#4a4c50;
   --te-ring:#0e0f10;
@@ -47,7 +48,12 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 #cockpit.te-deck[data-contrast=true] { --te-muted:#c8c8c4 }
 .te-deck *, .te-deck *::before, .te-deck *::after { box-sizing:border-box }
 .te-deck .te-brand { position:absolute; left:20px; top:16px; width:32px; height:32px; background:var(--te-mark) center/contain no-repeat }
-.te-deck .te-wordmark { position:absolute; left:60px; top:24px; fill:currentColor; font-size:13px }
+/* D753 option A supplies the shape; the Deck header prints it with the same ink as its wordmark. */
+.te-deck[data-form=deck] .te-brand {
+  background:var(--te-wordmark-ink);
+  mask:url('./assets/te/deck-silver.svg') center/contain no-repeat;
+}
+.te-deck .te-wordmark { position:absolute; left:60px; top:24px; fill:var(--te-wordmark-ink); font-size:13px }
 .te-deck .te-key { appearance:none; width:76px; height:40px; border:0; border-radius:4px; color:var(--te-function-text);
   background:var(--te-function); box-shadow:inset 0 .5px rgba(255,255,255,.22), 0 1px 1px rgba(0,0,0,.28);
   font:inherit; text-align:center; cursor:pointer; transition:transform 90ms ease-out, box-shadow 90ms ease-out }

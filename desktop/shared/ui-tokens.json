@@ -108,6 +108,7 @@
   },
   "te": {
    "silver": {
+    "wordmark": "#2b2c2d",
     "radiusPx": {
      "body": 15,
      "key": 4,
@@ -121,6 +122,7 @@
     "status": "monochrome"
    },
    "black": {
+    "wordmark": "#b9bbbe",
     "radiusPx": {
      "body": 15,
      "key": 4,
