@@ -90,7 +90,9 @@ public enum SettingsB21Edit: Sendable {
             if visible { p.subscriptions.hiddenIDs.remove(id) } else { p.subscriptions.hiddenIDs.insert(id) }
         case .alias(let draft): try draft.commit(to: &p)
         case .readerConsent(let id, let consent): p.readerConsent[id] = consent
-        case .resetHints: p.helpHints = .init()
+        case .resetHints:
+            p.helpHints = .init()
+            p.te.tourSeen = false
         }
         try p.validate()
     }

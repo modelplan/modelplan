@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import OSLog
 import WebKit
 
 @MainActor private final class TEAuxiliaryWindow: NSPanel {
@@ -14,10 +15,9 @@ import WebKit
     }
 }
 
-/// Host for the signed-off TE Settings and About layouts in the same verified static bundle as the Deck.
+/// Hosts the TE About and Subscriptions pages in the Deck’s verified static bundle.
 @MainActor public final class TEAuxiliaryPanel: NSObject, WKNavigationDelegate, NSWindowDelegate {
-    public enum Kind: String { case settings, about, subscriptions }
-    public enum Setting: String { case appearance, motion, contrast, channel, keySounds, haptics, selfTest }
+    public enum Kind: String { case about, subscriptions }
     public enum Link: String {
         case website, source, privacy, license
         public var url: URL {
@@ -30,7 +30,7 @@ import WebKit
         }
     }
     public enum Intent {
-        case set(Setting, String), subscriptions, replayTour, link(Link), manage(tool: String, action: String)
+        case link(Link), manage(tool: String, action: String)
     }
     private struct Request: Decodable {
         let action: String
@@ -42,6 +42,7 @@ import WebKit
     private var page: URL?
     public private(set) var kind: Kind?
     private var loaded = false
+    private var deliveredJSON: String?
     private var state: [String: Any] = [:]
     public private(set) var window: NSPanel?
     public var onIntent: ((Intent) -> Void)?
@@ -58,7 +59,6 @@ import WebKit
         close()
         let size: NSSize
         switch kind {
-        case .settings: size = NSSize(width: 456, height: 416)
         case .about: size = NSSize(width: 360, height: 332)
         case .subscriptions: size = NSSize(width: 536, height: 448)
         }
@@ -70,6 +70,7 @@ import WebKit
         let proxy = TEAuxiliaryMessages()
         proxy.panel = self
         configuration.userContentController.add(proxy, name: "tePanel")
+        configuration.userContentController.add(proxy, name: "tePanelReady")
         let browser = CockpitWebView(frame: frame, configuration: configuration)
         browser.navigationDelegate = self
         browser.underPageBackgroundColor = .clear
@@ -81,19 +82,14 @@ import WebKit
         window.backgroundColor = .clear
         window.hasShadow = true
         window.isMovableByWindowBackground = true
-        switch kind {
-        case .settings: window.title = "ModelPlan Settings"
-        case .about: window.title = "About ModelPlan"
-        case .subscriptions: window.title = "ModelPlan Subscriptions"
-        }
         window.delegate = self
         window.contentView = browser
         window.center()
         self.kind = kind
-        self.state = state
         self.browser = browser
         self.window = window
         page = destination
+        update(state)
         browser.load(URLRequest(url: destination))
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(browser)
@@ -101,9 +97,22 @@ import WebKit
 
     public func update(_ state: [String: Any]) {
         self.state = state
-        guard loaded, let browser else { return }
-        browser.callAsyncJavaScript("return window.modelPlanTEPanel.receive(snapshot)",
-                                    arguments: ["snapshot": state], in: nil, in: .page, completionHandler: nil)
+        let chinese = state["locale"] as? String == "zh-CN"
+        switch kind {
+        case .about: window?.title = chinese ? "关于 ModelPlan" : "About ModelPlan"
+        case .subscriptions: window?.title = chinese ? "订阅" : "ModelPlan Subscriptions"
+        case nil: break
+        }
+        guard loaded, let browser, let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8), json != deliveredJSON else { return }
+        deliveredJSON = json
+        browser.callAsyncJavaScript("return window.modelPlanTEPanel.receive(JSON.parse(json))",
+                                    arguments: ["json": json], in: nil, in: .page) { [weak self, weak browser] result in
+            if case .success(let accepted) = result, accepted as? Bool == true { return }
+            guard let self, let browser, self.browser === browser else { return }
+            if self.deliveredJSON == json { self.deliveredJSON = nil }
+            Logger(subsystem: "ai.modelplan.cockpit", category: "subscriptions").error("TE panel rejected its snapshot.")
+        }
     }
 
     public func close() { window?.close() }
@@ -111,6 +120,7 @@ import WebKit
     public func windowWillClose(_ notification: Notification) {
         guard let window, notification.object as? NSWindow === window else { return }
         browser?.configuration.userContentController.removeScriptMessageHandler(forName: "tePanel")
+        browser?.configuration.userContentController.removeScriptMessageHandler(forName: "tePanelReady")
         browser?.stopLoading()
         browser = nil
         self.window = nil
@@ -118,13 +128,8 @@ import WebKit
         page = nil
         kind = nil
         loaded = false
+        deliveredJSON = nil
         onClose?(window)
-    }
-
-    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard browser === webView, webView.url == page else { return }
-        loaded = true
-        update(state)
     }
 
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -133,22 +138,27 @@ import WebKit
     }
 
     fileprivate func receive(_ message: WKScriptMessage) {
-        guard loaded, window?.isKeyWindow == true, message.webView === browser, message.frameInfo.isMainFrame,
-              message.frameInfo.request.url == page, let raw = message.body as? String, raw.utf8.count <= 256,
-              let request = try? JSONDecoder().decode(Request.self, from: Data(raw.utf8))
-        else { return }
+        guard message.webView === browser, message.frameInfo.isMainFrame,
+              message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
+              message.frameInfo.securityOrigin.host == "bundle", message.frameInfo.securityOrigin.port == 0,
+              message.frameInfo.request.url == page, browser?.url == page,
+              let raw = message.body as? String, raw.utf8.count <= 256,
+              let request = try? JSONDecoder().decode(Request.self, from: Data(raw.utf8)) else { return }
+        if message.name == "tePanelReady" {
+            guard !loaded, request.action == "ready", request.key == nil, request.value == nil else { return }
+            loaded = true
+            update(state)
+            return
+        }
+        guard message.name == "tePanel", loaded, window?.isKeyWindow == true else { return }
         switch request.action {
         case "close" where request.key == nil && request.value == nil: close()
-        case "subscriptions" where kind == .settings && request.key == nil && request.value == nil: onIntent?(.subscriptions)
-        case "replayTour" where kind == .settings && request.key == nil && request.value == nil: onIntent?(.replayTour)
         case "link" where kind == .about && request.value == nil:
             if let key = request.key.flatMap(Link.init(rawValue:)) { onIntent?(.link(key)) }
         case "manage" where kind == .subscriptions:
             if let tool = request.key, let action = request.value {
                 onIntent?(.manage(tool: tool, action: action))
             }
-        case "set" where kind == .settings:
-            if let key = request.key.flatMap(Setting.init(rawValue:)), let value = request.value { onIntent?(.set(key, value)) }
         default: break
         }
     }

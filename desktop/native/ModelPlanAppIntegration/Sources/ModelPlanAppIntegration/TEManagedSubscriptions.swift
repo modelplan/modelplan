@@ -6,21 +6,21 @@ import ModelPlanWire
 /// Presents only accepted engine facts. Scope IDs and typed credentials stay native.
 @MainActor final class TEManagedSubscriptions {
     private struct Row {
-        let id: String, name: String, plan: String, status: String, location: String
+        let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?
         let metered: Bool
-        let attached: Bool
+        let attached: Bool, dismissed: Bool
         let routes: [String], actions: [String]
         var wire: [String: Any] {
-            var result: [String: Any] = ["id": id, "name": name, "plan": plan, "status": status, "location": location,
+            var result: [String: Any] = ["id": id, "tool": tool, "name": name, "plan": plan, "status": status, "location": location,
                 "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
-                "attached": attached, "routes": routes, "actions": actions]
+                "attached": attached, "dismissed": dismissed, "routes": routes, "actions": actions]
             if let activeRoute { result["activeRoute"] = activeRoute }
             return result
         }
     }
     private struct Pending {
-        let tool: String, action: String, confirmation: UUID
+        let id: String, action: String, confirmation: UUID
     }
     private let entry: ScopeConsentEntry
     private let editor: SettingsEditor
@@ -83,62 +83,82 @@ import ModelPlanWire
         let members = editor.context.subscriptions
         let providers = Set(ReaderKeyProvider.allCases.map(\.rawValue))
         let byTool = Dictionary(grouping: members, by: \.tool)
-        return controller.settingsTools.prefix(32).map { tool in
-            let found = byTool[tool.tool]?.first
-            let admitted = admittedScopes(tool.tool)
-            let reading = controller.isToolReading(tool.tool) || !admitted.isEmpty
-            let attached = found != nil || reading || (focus == tool.tool && tool.detected)
-            let key = entry.readerKeys != nil && providers.contains(tool.tool)
-            let local = tool.detected && tool.routes.contains(where: Self.localQuotaRoutes.contains)
-            var routes: [String] = []
-            if local { routes.append("local") }
-            if key { routes.append("key") }
-            let status: String
-            let cause = found?.causeCode ?? ""
-            let readRoute = found?.readRoute
-            let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
-                tool.routes.first(where: Self.localQuotaRoutes.contains)
-            if tool.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
-            else if !cause.isEmpty && (found?.source == .unavailable || found?.source == .stale) { status = "failed" }
-            else if reading { status = "reading" }
-            else if tool.detected { status = "waiting" }
-            else { status = "not-found" }
-            var actions: [String] = []
-            if controller.canMutate {
-                if !reading && local { actions.append("allow") }
-                if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
-                    actions.append("key")
-                }
-                if controller.undecidedHistoryScope(forTool: tool.tool) != nil { actions.append("history") }
-                if reading && !admitted.isEmpty { actions.append("revoke") }
-                if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
-            }
-            if status == "signed-out" {
-                if controller.onRetryTool != nil { actions.append("retry") }
-            } else if status == "failed" {
-                if cause == "file_unreadable" { actions.append("permissions") }
-                else if ["schema_changed", "parse_error", "update_required"].contains(cause) {
-                    if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
-                } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
-            }
-            let observed = found?.observedAt
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm"
-            let label = ReaderCauseTable.entry(code: cause, tool: tool.tool)?.reason.value(language) ?? ""
-            let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
-            return Row(id: tool.tool, name: found?.name.value(language) ?? toolTitle(tool.tool), plan: found?.plan ?? "",
-                       status: status, location: localSource(tool.tool, route: source),
-                       last: observed.map(formatter.string(from:)) ?? "",
-                       age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
-                       reason: cause, reasonLabel: label, activeRoute: activeRoute, metered: found?.payAsYouGo == true,
-                       attached: attached, routes: routes, actions: actions)
+        let tools = controller.settingsTools
+        let catalogue = Dictionary(grouping: tools, by: \.tool)
+        var seen = Set<String>()
+        let toolIDs = (members.map(\.tool) + tools.map(\.tool)).filter {
+            !$0.isEmpty && seen.insert($0).inserted
         }
+        let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
+        return Array(toolIDs.flatMap { toolID -> [Row] in
+            let tool = catalogue[toolID]?.first
+            let accounts = byTool[toolID] ?? []
+            let candidates: [SettingsSubscription?] = accounts.isEmpty ? [nil] : accounts.map { Optional($0) }
+            let admitted = admittedScopes(toolID)
+            let mayRead = controller.isToolReading(toolID) || !admitted.isEmpty
+            return candidates.map { found in
+                let rowID = found?.id ?? toolID
+                let dismissalKey = found?.isUnstable == false ? rowID : toolID
+                let reading = found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
+                let attached = found != nil || reading || tool?.detected == true
+                let key = entry.readerKeys != nil && providers.contains(toolID)
+                let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
+                var routes: [String] = []
+                if local { routes.append("local") }
+                if key { routes.append("key") }
+                let status: String
+                let cause = found?.causeCode ?? ""
+                let readRoute = found?.readRoute
+                let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
+                    tool?.routes.first(where: Self.localQuotaRoutes.contains)
+                if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
+                else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
+                            (!cause.isEmpty && found?.source == .stale) { status = "failed" }
+                else if reading { status = "reading" }
+                else if found?.source == .denied || tool?.detected == true { status = "waiting" }
+                else { status = "not-found" }
+                var actions: [String] = []
+                if controller.canMutate {
+                    if status == "waiting" && !mayRead && local { actions.append("allow") }
+                    if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
+                        actions.append("key")
+                    }
+                    if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
+                    if !admitted.isEmpty { actions.append("revoke") }
+                    if attached && accounts.count <= 1 && scopes(toolID).count == 1 { actions.append("remove") }
+                }
+                if status == "signed-out" {
+                    if controller.onRetryTool != nil { actions.append("retry") }
+                } else if status == "failed" {
+                    if cause == "file_unreadable" { actions.append("permissions") }
+                    else if ["schema_changed", "parse_error", "update_required"].contains(cause) {
+                        if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
+                    } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
+                }
+                let isDismissed = status != "reading" && dismissed.contains(dismissalKey)
+                if isDismissed { actions = ["restore"] }
+                else if attached && status != "reading" { actions.append("dismiss") }
+                let observed = found?.observedAt
+                let formatter = DateFormatter()
+                formatter.dateFormat = "HH:mm"
+                let label = ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
+                let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
+                return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String((found?.name.value(language) ?? toolTitle(toolID)).prefix(128)),
+                           plan: String((found?.plan ?? "").prefix(128)),
+                           status: status, location: localSource(toolID, route: source),
+                           last: observed.map(formatter.string(from:)) ?? "",
+                           age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
+                           reason: cause, reasonLabel: label, activeRoute: activeRoute, metered: found?.payAsYouGo == true,
+                           attached: attached, dismissed: isDismissed, routes: routes, actions: actions)
+            }
+        }.prefix(64))
     }
 
     func snapshot() -> [String: Any] {
-        var result: [String: Any] = ["subscriptionTools": rows().map(\.wire)]
-        if let focus { result["subscriptionFocus"] = focus }
-        if let pending { result["subscriptionPending"] = ["id": pending.tool, "action": pending.action] }
+        let entries = rows()
+        var result: [String: Any] = ["subscriptionTools": entries.map(\.wire)]
+        if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) { result["subscriptionFocus"] = row.id }
+        if let pending { result["subscriptionPending"] = ["id": pending.id, "action": pending.action] }
         return result
     }
 
@@ -154,11 +174,12 @@ import ModelPlanWire
         refresh?()
     }
 
-    func perform(tool: String, action: String, window: NSWindow) {
-        guard let row = rows().first(where: { $0.id == tool }) else { return }
+    func perform(tool id: String, action: String, window: NSWindow) {
+        guard let row = rows().first(where: { $0.id == id }) else { return }
+        let tool = row.tool
         let controller = entry.controller
         if action == "confirm" || action == "confirm-history" {
-            guard let pending, pending.tool == tool, row.actions.contains(pending.action),
+            guard let pending, pending.id == id, row.actions.contains(pending.action),
                   (action == "confirm-history") == (pending.action == "history") else { return }
             self.pending = nil
             Task { [weak window] in
@@ -171,6 +192,19 @@ import ModelPlanWire
         guard row.actions.contains(action) else { return }
         cancel()
         switch action {
+        case "dismiss", "restore":
+            Task { [weak self, weak window] in
+                guard let self, window?.isKeyWindow == true else { return }
+                do {
+                    try await self.editor.commit(TESurfaceEdit.dismissSubscription(row.dismissalKey, action == "dismiss"))
+                    self.refresh?()
+                } catch {
+                    guard let window, window.isKeyWindow else { return }
+                    let alert = NSAlert()
+                    alert.messageText = self.text("Could not save subscription visibility.", "无法保存订阅显示设置。")
+                    _ = await alert.beginSheetModal(for: window)
+                }
+            }
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else { openOriginal?(tool); return }
@@ -193,16 +227,16 @@ import ModelPlanWire
             }
         case "history":
             if let confirmation = controller.requestAllowHistory(forTool: tool) {
-                pending = .init(tool: tool, action: action, confirmation: confirmation.id)
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "revoke":
             let admitted = admittedScopes(tool)
             let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
-            if let confirmation { pending = .init(tool: tool, action: action, confirmation: confirmation.id) }
+            if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)
             if all.count == 1, let confirmation = controller.requestForget(all[0].scope) {
-                pending = .init(tool: tool, action: action, confirmation: confirmation.id)
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }

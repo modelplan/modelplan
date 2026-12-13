@@ -6,7 +6,7 @@ import { escapeHTML as html } from './tape.js';
 type Locale = keyof typeof teSubscriptionWords;
 const routes = ['local', 'key'] as const;
 const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke', remove: 'confirmRemove' } as const;
-const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove'] as const;
+const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'dismiss', 'restore'] as const;
 const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
@@ -14,6 +14,7 @@ type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
+  tool?: string; dismissed?: boolean;
 };
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
@@ -26,8 +27,10 @@ export function validSubscriptions(value: Record<string, unknown>) {
   const oneOf = (value: unknown, allowed: readonly string[]) => typeof value === 'string' && allowed.includes(value);
   const tools = value.subscriptionTools;
   if (tools !== undefined) {
-    if (!Array.isArray(tools) || tools.length > 32 || !tools.every(tool => tool && typeof tool === 'object' &&
-      bounded(tool.id, 64) && /^[a-z][a-z0-9-]{0,63}$/.test(tool.id) && bounded(tool.name, 128) && bounded(tool.plan, 128) &&
+    if (!Array.isArray(tools) || tools.length > 64 || !tools.every(tool => tool && typeof tool === 'object' &&
+      bounded(tool.id, 128) && /^[a-z0-9][a-z0-9#_.:-]{0,127}$/.test(tool.id) && bounded(tool.name, 256) && bounded(tool.plan, 256) &&
+      (tool.tool === undefined || typeof tool.tool === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(tool.tool)) &&
+      (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
@@ -36,17 +39,18 @@ export function validSubscriptions(value: Record<string, unknown>) {
       Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions)))) return false;
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
   }
-  if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 64)) return false;
+  if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
-    'id' in pending && bounded(pending.id, 64) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));
+    'id' in pending && bounded(pending.id, 128) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));
 }
 
 export function subscriptionPanel(post: (message: string) => void) {
   let adding = false, selecting = '', route: Route = 'local', expanded = '', seenFocus = '';
   let tools: Tool[] = [], pending: TESubscriptionSnapshot['subscriptionPending'];
-  const button = (name: string, action: string, id = '', style = 'te-sub-primary') =>
-    `<button type="button" class="${style}" data-sub-action="${action}" data-sub-id="${html(id)}">${html(name)}</button>`;
+  const button = (name: string, action: string, id = '', style = 'te-sub-primary', spokenName = name) =>
+    `<button type="button" class="${style}" data-sub-action="${action}" data-sub-id="${html(id)}"${spokenName === name ? '' :
+      ` aria-label="${html(spokenName)}"`}>${html(name)}</button>`;
   const send = (key: string, value: string) => post(JSON.stringify({ action: 'manage', key, value }));
 
   function render(state: TESubscriptionSnapshot, locale: Locale) {
@@ -58,8 +62,9 @@ export function subscriptionPanel(post: (message: string) => void) {
       seenFocus = expanded;
     }
     const tool = tools.find(entry => entry.id === selecting);
-    const attached = tools.filter(entry => entry.attached);
-    const available = tools.filter(entry => entry.routes.length);
+    const attached = tools.filter(entry => entry.attached && !entry.dismissed);
+    const dismissed = tools.filter(entry => entry.dismissed);
+    const available = tools.filter(entry => !entry.dismissed);
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
     const routeDetails = (tool: Tool, mode: Route | undefined) =>
       mode === 'key' ? words.secure : tool.location || words.signIn;
@@ -86,9 +91,11 @@ export function subscriptionPanel(post: (message: string) => void) {
       ${route === 'key' && tool.actions.includes('key') ? button(words.enterKey + ' ⏎', 'submit', tool.id) :
         route === 'local' && tool.actions.includes('allow') ? button(words.allowRead + ' ⏎', 'submit', tool.id) : ''}</div>` : '';
     const add = heading(words.addTitle, words.pickOne) + `<div class="te-sub-grid">${available.map(tool =>
-      `<button type="button" data-sub-action="pick" data-sub-id="${html(tool.id)}" ${tool.attached ? 'disabled' : ''}>
-        ${brand(tool.id, tool.name)}<b>${html(tool.name)}</b>
-        <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ')}</small></button>`).join('')}</div>`;
+      `<button type="button" data-sub-action="pick" data-sub-id="${html(tool.id)}" ${tool.attached || !tool.routes.length ? 'disabled' : ''}>
+        ${brand(tool.tool ?? tool.id, tool.name)}<b>${html(tool.name)}</b>
+        <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ') || words[tool.status]}</small></button>`).join('')}</div>`;
+    const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
+      retry: words.shortRetry, key: words.key };
     const list = heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), words.details) +
       (attached.length ? attached.map(tool => {
         const primary = actionFor(tool);
@@ -102,10 +109,10 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
           ${definition(words.last, tool.last || words.dash)}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
-            tool.id === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
-          ${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' ||
+            (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
+          ${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' ||
             (action === 'key' && primary !== 'key')).map(action => {
-              if (action !== 'key' && pending?.id === tool.id && pending.action === action) {
+              if ((action === 'history' || action === 'revoke' || action === 'remove') && pending?.id === tool.id && pending.action === action) {
                 return button(words[confirmations[action]], action === 'history' ? 'confirm-history' : 'confirm', tool.id, 'te-sub-outline');
               }
               return button(words[action], action, tool.id, 'te-sub-outline');
@@ -113,14 +120,20 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}">
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
-            ${brand(tool.id, tool.name)}<b>${html(tool.name)}</b>
+            ${brand(tool.tool ?? tool.id, tool.name)}<b>${html(tool.name)}</b>
             <small>${html([tool.plan, currentRoute ? routeName(currentRoute) : words.noRoute].filter(Boolean).join(' · '))}</small>
           </button>
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
             ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
-          <div class="te-sub-row-action">${primary ? button(signIn ? words.retryLogin : words[primary],
-            primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id) : ''}</div></div>${disclosure}`;
-      }).join('') : empty(words.empty, words.emptyHint));
+          <div class="te-sub-row-action">${primary ? button(signIn ? words.retryLogin : shortActions[primary],
+            primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id, 'te-sub-primary',
+            signIn ? words.retryLogin : words[primary]) : ''}</div></div>${disclosure}`;
+      }).join('') : empty(words.empty, words.emptyHint)) +
+      (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>
+        ${dismissed.map(tool => `<div class="te-sub-manage-row"><span class="te-sub-summary">
+          ${brand(tool.tool ?? tool.id, tool.name)}<b>${html(tool.name)}</b></span>
+          <span class="te-sub-status">${html(words[tool.status])}</span>
+          <div class="te-sub-row-action">${button(words.restore, 'restore', tool.id, 'te-sub-outline')}</div></div>`).join('')}</details>` : '');
     return {
       add: button(adding ? words.back : words.add, adding ? 'back' : 'add', '', 'te-key'),
       body: `<div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>

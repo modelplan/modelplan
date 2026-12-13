@@ -55,6 +55,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
         aria-pressed="${String(state?.[key]) === value}">${labels[index]}</button>`).join('')}</div></div>`;
     const toggle = (key: Setting) => row(key, [words.off, words.on]);
     const focused = document.activeElement instanceof HTMLButtonElement ? document.activeElement.dataset : null;
+    const dismissedOpen = root.querySelector<HTMLDetailsElement>('details.te-sub-disclosure')?.open ?? false;
+    const scrollTop = root.querySelector<HTMLElement>('.te-sub-manage-screen')?.scrollTop ?? 0;
     document.documentElement.lang = state?.locale ?? 'en';
     root.dataset.finish = state?.theme === 'night' ? 'black' : 'silver';
     root.dataset.contrast = String(!!state?.contrast);
@@ -73,6 +75,10 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
           <strong>ModelPlan</strong><p>${html(version)}</p><p>${words.info}</p>
           <nav>${links.map(key => `<div><button type="button" class="te-key" data-link="${key}"
             aria-describedby="te-about-${key}">${words[key]}</button><span id="te-about-${key}">${destinations[key]}</span></div>`).join('')}</nav></div>`);
+    const dismissed = root.querySelector<HTMLDetailsElement>('details.te-sub-disclosure');
+    if (dismissed) dismissed.open = dismissedOpen;
+    const screen = root.querySelector<HTMLElement>('.te-sub-manage-screen');
+    if (screen) screen.scrollTop = scrollTop;
     if (focused?.setting && focused.choice) {
       root.querySelector<HTMLButtonElement>(`[data-setting="${CSS.escape(focused.setting)}"][data-choice="${CSS.escape(focused.choice)}"]`)?.focus();
     }

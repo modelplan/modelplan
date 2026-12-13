@@ -139,7 +139,7 @@ import AppKit
         }
         // G3-26: a row without a diagram gives its blank 96-point slot to the title and subtitle.
         illustration.isHidden = diagram == nil
-        let enabled = (SettingsB20Edit.keys.contains(key) || SettingsB21Edit.keys.contains(key) || SettingsB22Edit.keys.contains(key)) && row.availability == .available
+        let enabled = (TESurfaceEdit.keys.contains(key) || SettingsB20Edit.keys.contains(key) || SettingsB21Edit.keys.contains(key) || SettingsB22Edit.keys.contains(key)) && row.availability == .available
         if key == .alias, case .subscriptions(let subs) = row.value {
             configureAliases(subs, context: context, enabled: enabled && !saving, language: language, onEdit: onEdit, onDraftCleared: onDraftCleared); return
         }

@@ -136,6 +136,8 @@ enum SettingsWords {
     private let stack = NSStackView()
     private lazy var connectionsView = SettingsConnectionsView(editor: editor)
     private let scopeConsentEntry: ScopeConsentEntry?
+    private let manageSubscriptionsButton = NSButton()
+    public var openSubscriptionManager: (() -> Void)?
     private var historyImportView: SettingsHistoryImportView?
     /// The cockpit plugin rows of the Plugins pane (CKP-PLG-54, D376), attached by the app once its plugin store is open.
     public private(set) var cockpitPluginsView: SettingsCockpitPluginsView?
@@ -329,6 +331,13 @@ enum SettingsWords {
         for view in [iconNoticeLabel, iconNoticeShortcut, iconNoticeClose] { iconNoticeBox.addArrangedSubview(view) }
         iconNoticeBox.isHidden = true
         for view in [heading, iconNoticeBox, status, empty] { stack.addArrangedSubview(view); view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        manageSubscriptionsButton.bezelStyle = .rounded
+        manageSubscriptionsButton.target = self
+        manageSubscriptionsButton.action = #selector(openManagedSubscriptions)
+        manageSubscriptionsButton.setAccessibilityIdentifier("settings.subscriptions.manage")
+        manageSubscriptionsButton.isHidden = true
+        stack.addArrangedSubview(manageSubscriptionsButton)
+        stack.setCustomSpacing(8, after: manageSubscriptionsButton)
         let connectionContent: NSView = scopeConsentEntry?.view ?? connectionsView
         stack.addArrangedSubview(connectionContent)
         connectionContent.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -360,6 +369,8 @@ enum SettingsWords {
         ])
         window.initialFirstResponder = searchField
     }
+    @objc private func openManagedSubscriptions() { openSubscriptionManager?() }
+
     private func refresh() {
         guard !refreshing else { return }; refreshing = true; defer { refreshing = false }
         refreshDeferred = false; refreshCountForChecks += 1
@@ -398,6 +409,8 @@ enum SettingsWords {
         let connectionsWereHidden = connectionContent.isHidden
         connectionContent.isHidden = query.isEmpty ? selectedPaneID != "subscriptions"
             : !["connect", "tool", "plugin", "alias", "连接", "工具", "插件", "订阅", "别名"].contains(where: { query.localizedCaseInsensitiveContains($0) })
+        manageSubscriptionsButton.title = SettingsWords.text("Manage…", "管理…", language)
+        manageSubscriptionsButton.isHidden = openSubscriptionManager == nil || connectionContent.isHidden
         if let view = historyImportView {
             view.apply(language: language)
             view.isHidden = query.isEmpty ? selectedPaneID != "privacy"
@@ -567,7 +580,10 @@ enum SettingsWords {
     @objc private func changeChoice(_ sender: SettingsChoiceControl) {
         guard owns(sender), let value = sender.selectedItem?.representedObject as? String else { return }
         do {
-            if SettingsB20Edit.keys.contains(sender.settingKey) {
+            if TESurfaceEdit.keys.contains(sender.settingKey) {
+                let edit = try TESurfaceEdit(key: sender.settingKey, value: value)
+                submit(operation: { [editor] in try await editor.commit(edit) })
+            } else if SettingsB20Edit.keys.contains(sender.settingKey) {
                 let edit = try SettingsB20Edit(key: sender.settingKey, value: value, subscriptionID: sender.subscriptionID)
                 submit(operation: { [editor] in try await editor.commit(edit) })
             } else if SettingsB21Edit.keys.contains(sender.settingKey) {

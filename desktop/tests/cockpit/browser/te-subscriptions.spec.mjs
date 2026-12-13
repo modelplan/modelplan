@@ -174,3 +174,45 @@ test('a ZCode subscription reading quota by key can confirm local history separa
   await confirm.click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'confirm-history' });
 });
+
+test('D771 b14-owner-11/12: Subscriptions asks for native state and lets a user dismiss and restore an unreadable tool', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: {
+      tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) },
+      tePanelReady: { postMessage: raw => window.sent.push(JSON.parse(raw)) },
+    } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'ready' }]);
+  const reading = { id: 'codex', name: 'Codex', plan: 'Pro', status: 'reading', attached: true,
+    routes: ['local'], location: 'Local runtime interface', last: '', actions: [] };
+  const accounts = [reading, { ...reading, id: 'codex#runtime_rpc#2', tool: 'codex', plan: 'Team' },
+    { ...reading, id: 'claude', name: 'Claude Code' }, { ...reading, id: 'gemini', name: 'Gemini CLI' }];
+  const failed = { ...reading, id: 'cursor', name: 'Cursor', status: 'failed', actions: ['dismiss'] };
+  const state = { version: 1, locale: 'zh-CN', theme: 'day', reduceMotion: true, appearance: 'system',
+    motion: 'system', contrast: false, channel: 'stable', canUpdate: false, keySounds: false,
+    haptics: true, selfTest: true, appVersion: '1.0.0-beta.2', subscriptionTools: accounts };
+  const receive = value => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot), value);
+  expect(await receive(state)).toBe(true);
+  await expect(page.getByRole('heading', { name: '订阅', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '4 个订阅' })).toBeVisible();
+  const d24 = await page.locator('.te-sub-manage-row').first().evaluate(row => {
+    const frame = row.closest('.te-sub-manage-screen').getBoundingClientRect();
+    return [frame.width, frame.height, row.getBoundingClientRect().height,
+      row.querySelector('.te-sub-status').getBoundingClientRect().left];
+  });
+  expect(d24).toEqual([512, 356, 48, 230]);
+  expect(await receive({ ...state, subscriptionTools: [...accounts, failed] })).toBe(true);
+  await page.getByRole('button', { name: /Cursor/ }).press('Enter');
+  await page.getByRole('button', { name: '忽略', exact: true }).press('Enter');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
+
+  expect(await receive({ ...state, subscriptionTools: [...accounts, { ...failed, dismissed: true, actions: ['restore'] }] })).toBe(true);
+  await expect(page.getByRole('heading', { name: '4 个订阅' })).toBeVisible();
+  await page.getByText('已忽略的订阅', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: '恢复', exact: true }).press('Enter');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'restore' });
+});

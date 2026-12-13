@@ -476,15 +476,15 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 #cockpit.te-panel[data-panel=subscriptions] { width:536px; height:448px; padding:12px }
 .te-panel[data-panel=subscriptions] header { margin:0 4px 8px 8px; gap:8px }
 .te-panel[data-panel=subscriptions] header h1 { margin-right:auto }
-.te-panel[data-panel=subscriptions] header button { height:24px }
+.te-panel[data-panel=subscriptions] header button { width:76px; height:24px }
 .te-sub-manage-screen { height:356px; overflow:auto; border:4px solid var(--te-frame);
-  border-radius:6px; color:var(--te-ink); background:var(--te-glass) }
+  border-radius:5px; color:var(--te-ink); background:var(--te-glass) }
 .te-sub-heading { display:flex; align-items:center; justify-content:space-between; height:28px; padding:0 14px;
   border-bottom:1px solid var(--te-empty) }
 .te-sub-heading h2 { margin:0; font:700 14px 'DM Sans',system-ui,sans-serif }
 .te-sub-manage-screen small { color:var(--te-muted); font:500 11px 'DM Sans',system-ui,sans-serif }
-.te-sub-manage-row { display:grid; grid-template-columns:minmax(0,1fr) 150px 156px; align-items:center;
-  gap:8px; min-height:48px; padding:0 12px 0 10px; border-bottom:1px solid var(--te-empty) }
+.te-sub-manage-row { display:grid; grid-template-columns:minmax(0,1fr) 150px 128px; align-items:center;
+  min-height:48px; padding:0 12px 0 10px; border-bottom:1px solid var(--te-empty) }
 .te-sub-manage-row[data-expanded=true] { box-shadow:inset 3px 0 var(--te-ink) }
 .te-sub-summary, .te-sub-grid button { display:grid; text-align:left; align-items:center; grid-template-columns:20px minmax(0,1fr);
   grid-template-rows:16px 14px; gap:0 8px; font:inherit; color:inherit; padding:0; border:0; background:none; cursor:pointer }
@@ -518,7 +518,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-sub-grid button:disabled { opacity:.4; cursor:default }
 .te-sub-empty { height:calc(100% - 28px); display:grid; place-content:center; gap:4px; text-align:center }
 .te-sub-empty b { font-size:14px }
-.te-sub-panel-note { margin:12px 8px 0; white-space:nowrap }
+.te-sub-panel-note { margin:12px 8px 0; color:var(--te-print); white-space:nowrap }
 html[lang=en] .te-sub-panel-note { white-space:normal }
 
 .te-tour-shade, .te-tour-border { position:absolute; border-radius:6px; pointer-events:none }

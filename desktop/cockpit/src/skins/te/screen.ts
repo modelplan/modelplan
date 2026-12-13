@@ -17,10 +17,11 @@ import { escapeHTML as html } from './tape.js';
 export function refresh(c: TE) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
-  c.rows = c.model ? quotaRows(c.model.data, now) : [];
+  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  const pending = pendingTools(c);
-  const detectionList = pending.length > 0 && c.rows.every(row => row.consent);
+  if (c.managedSubscriptions && c.model && !selected) { c.scope = 'all'; c.gap = null; }
+  const pending = c.managedSubscriptions ? [] : pendingTools(c);
+  const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
   const allQuotaTitle = !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);

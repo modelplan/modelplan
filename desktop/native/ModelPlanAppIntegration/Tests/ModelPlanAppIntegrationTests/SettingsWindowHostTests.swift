@@ -3,6 +3,8 @@ import AppKit
 import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
+import ModelPlanEngineStore
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 @MainActor final class TestSettingsSurface: SettingsWindowSurface {
@@ -21,6 +23,89 @@ import ModelPlanEngineClient
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return SettingsApplicationCoordinator(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json"))) { _ in }
+    }
+
+    func testD771DefaultSettingsUseNativeSurfaceInTE() async throws {
+        let app = try application(), surface = TestSettingsSurface()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
+                                      activate: {}, makeSurface: { _ in surface })
+        var webBuilds = 0
+        host.makeTEWindow = { webBuilds += 1; return nil }
+        await host.present(origin: .userInitiated)
+        XCTAssertEqual(webBuilds, 0)
+        XCTAssertEqual(surface.shown, [nil])
+    }
+
+    func testD771NativeCatalogueIncludesSettingsAndTEControls() throws {
+        var context = SettingsPageContext()
+        context.configureV1NormalEntry()
+        context.capabilities.diagnosticsExportAvailable = true
+        let rows = try SettingsCatalogue.rows(preferences: SettingsPreferences(), context: context)
+        let keys = Set(rows.map(\.key))
+        let restored: Set<SettingKey> = [.language, .login, .notificationConsent, .redBelow, .yellowBelow,
+            .showDock, .privacyStatement, .exportDiagnostics, .teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest]
+        XCTAssertTrue(restored.isSubset(of: keys))
+        XCTAssertTrue(SettingsStructure.task65.panes.contains { $0.id == "plugins" })
+    }
+
+    func testD771WidgetKeepsRetainedQuotaButMovesUnreadableSubscriptionToManagement() async throws {
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var projection = try XCTUnwrap(payload["projection"] as? [String: Any])
+        let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
+        let store = EngineStore(), source = EngineDockMenuProvider(store: store)
+        let provider = EngineDockContentProvider(source: source)
+        provider.teWidgetEnabled = true
+        let context = EngineDeliveryContext(sessionID: "te-widget", floor: .init(storeEpoch: "te-widget", generation: 1), revision: 1)
+        await store.consume(.connection(.ready(context)))
+        await store.consume(.context(context))
+        for (index, state) in ["retained", "none"].enumerated() {
+            var row = template
+            account["valueState"] = state
+            row["state"] = "failed"
+            row["accounts"] = [account]
+            projection["rows"] = [row]
+            payload["projection"] = projection
+            payload["sequence"] = index + 1
+            let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: payload))
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID,
+                storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
+            let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
+            XCTAssertEqual(content.snapshot.inputs.count, state == "retained" ? 1 : 0, state)
+            XCTAssertEqual(content.snapshot.subscriptions.map(\.tool), ["codex"], state)
+        }
+    }
+
+    func testD771ManagementKeepsTheNativeAccountRosterBeforeConsentFactsArrive() async throws {
+        let app = try application()
+        await app.reload()
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), plan: "Pro", source: .fresh, tool: "codex"),
+            .init(id: "0000000000000012", name: .init("Codex", "Codex"), plan: "Team", source: .fresh, tool: "codex"),
+            .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude"),
+            .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
+                  causeCode: "file_unreadable", tool: "cursor"),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: "0000000000000012")
+        func visibleRows() throws -> [[String: Any]] {
+            try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+        }
+        let initial = try visibleRows()
+        XCTAssertEqual(initial.compactMap { $0["id"] as? String }, context.subscriptions.map(\.id))
+        XCTAssertEqual(initial.compactMap { $0["status"] as? String }, ["reading", "reading", "reading", "failed"])
+        XCTAssertEqual(panel.snapshot()["subscriptionFocus"] as? String, "0000000000000012")
+        XCTAssertTrue((initial.last?["actions"] as? [String])?.contains("dismiss") == true)
+        try await app.editor.commit(TESurfaceEdit.dismissSubscription("cursor", true))
+        XCTAssertEqual(try visibleRows().last?["dismissed"] as? Bool, true)
+        XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
     }
 
     func testEntryPointsReuseOneEditorAndLazySurface() async throws {
