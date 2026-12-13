@@ -3,7 +3,7 @@ import { tePageNames } from '../../strings/te/common.js';
 import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav } from './controls.js';
-import { paintExpand } from './glance.js';
+import { fitGlanceConclusion, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -107,6 +107,7 @@ export function refresh(c: TE) {
 
 /** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
 export function fitQuotaConclusion(c: TE) {
+  if (c.glance) { fitGlanceConclusion(c.lower); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');

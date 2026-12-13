@@ -102,6 +102,18 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const content = `<b>${index + 1}</b>${row ? rowBrand(c, row) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
     if (button.innerHTML !== content) button.innerHTML = content;
   });
+  if (c.active && c.root.dataset.reduceMotion === 'false') {
+    // Both web forms join the same wall-clock cycle as the native widget, including after returning from occlusion.
+    const now = Date.now(), timeline = document.timeline.currentTime;
+    if (typeof timeline === 'number') {
+      for (const lamp of c.root.querySelectorAll('.te-sub[data-running=true][aria-pressed=false] .te-running-lamp')) {
+        for (const animation of lamp.getAnimations()) {
+          const duration = animation.effect?.getTiming().duration;
+          if (typeof duration === 'number' && duration > 0) animation.startTime = timeline - now % duration;
+        }
+      }
+    }
+  }
   c.buttons('te-page-key').forEach((button, index) => {
     button.innerHTML = icon(index) + tePageNames[c.appearance.locale][index];
     button.setAttribute('aria-pressed', String(index === c.screenPage));

@@ -97,12 +97,17 @@ for (const theme of ['day', 'night']) {
     // Must-check §2: nothing is cut off. The window column reads 5h, never "5 ho…".
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5h', '5h', '5h', '5h']);
     expect(await page.locator('.te-glance-row .te-window-name').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
-    // Design review #1716 (1): the availability line is one line; names that do not fit are counted ("+N").
-    const available = page.getByRole('heading', { name: /^Available:/ });
-    await expect(available).toBeVisible();
-    expect(await available.evaluate(node => node.scrollWidth <= node.clientWidth && node.getClientRects().length === 1 &&
-      node.getBoundingClientRect().height < 24)).toBe(true);
-    expect(await available.innerText()).toMatch(/^Available: Codex \+\d, .+ \(PAYG\)$/);
+    await expect(page.locator('[data-role=glance-conclusion]')).toHaveAccessibleName(/^Codex .* resets /);
+    const tape = page.locator('[data-role=quota-tape]');
+    await expect(tape.locator('[data-role=tape-lane]')).toHaveCount(4);
+    await expect(tape.locator('.te-tape-now')).toBeVisible();
+    await expect(tape.locator('button, [tabindex]')).toHaveCount(0);
+    await page.keyboard.press('ArrowRight');
+    await expect(tape.locator('[data-role=tape-lane]')).toHaveCount(4);
+    expect(await actions(page)).toEqual([]);
+    const screen = await page.locator('[data-role=te-screen]').boundingBox();
+    const lastLane = await tape.locator('[data-role=tape-lane]').last().boundingBox();
+    expect(lastLane.y + lastLane.height).toBeLessThanOrEqual(screen.y + screen.height - 4);
     // Design review #1716 r3: a window at its limit that may run over (AUD-07) reads 0%, with "Overage · resets in 1h" below.
     await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('0%');
     await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('Overage · resets in 1h');
@@ -161,9 +166,9 @@ test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver an
       return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
-    const line = page.getByRole('heading', { name: /^能用：/ });
+    const line = page.locator('[data-role=glance-conclusion]');
     expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height < 24)).toBe(true);
-    expect(await line.innerText()).toMatch(/^能用：Codex 等 \d 家、.+（按量）$/);
+    await expect(line).toHaveAccessibleName(/^Codex .+ 重置$/);
     await expect(page.locator('.te-glance-row').nth(3).locator('.te-value small')).toHaveText('超额按量 · 1时后恢复');
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
   }
@@ -188,15 +193,17 @@ test('Design review #1716 r2: the cell bar follows the actual remaining amount; 
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-100-1x.png'), scale: 'css' });
 });
 
-test('Design review #1716 r3: a subscription past its limit on overage goes last in the availability line, marked PAYG', async ({ page }) => {
+test('A Glance lane at its limit stays usable on overage', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   data.projection.rows = [data.projection.rows[3], data.projection.rows[0]];
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.getByRole('heading', { name: /^Available:/ })).toHaveText('Available: Codex, Gemini CLI (PAYG)');
+  const lane = page.locator('[data-role=tape-lane][aria-label="Gemini CLI"]');
+  await expect(lane.locator('.te-tape-metered').first()).toBeVisible();
+  await expect(lane.locator('.te-tape-empty-rail')).toHaveCount(0);
 });
 
-test('Codex review #1716: an exhausted hard limit wins over an overage-enabled window; the subscription is not available', async ({ page }) => {
+test('Codex review #1716: the Glance strip lets an exhausted hard limit win over an overage-enabled window', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const gemini = data.projection.rows[3].accounts[0];
@@ -205,7 +212,29 @@ test('Codex review #1716: an exhausted hard limit wins over an overage-enabled w
     { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' }, full: false, remainingPercent: 0 }];
   data.projection.rows = [data.projection.rows[0], data.projection.rows[3]];
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.getByRole('heading', { name: /^Available:/ })).toHaveText('Available: Codex');
+  const lane = page.locator('[data-role=tape-lane][aria-label="Gemini CLI"]');
+  await expect(lane.locator('.te-tape-empty-rail').first()).toBeVisible();
+  await expect(lane.locator('.te-tape-available').first()).toBeVisible();
+});
+
+test('D757: the Glance conclusion waits for all currently exhausted windows', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const row = data.projection.rows[0];
+  const account = row.accounts[0];
+  const first = '2026-11-04T13:00:00Z', last = '2026-11-04T15:00:00Z';
+  account.windows = [
+    { ...account.windows[0], full: false, remainingPercent: 0, resetsAt: first },
+    { ...account.windows[1], full: false, remainingPercent: 0, resetsAt: last },
+  ];
+  data.projection.rows = [row];
+  expect(await receive('display', { data })).toBe(true);
+  const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }), last);
+  const conclusion = page.locator('[data-role=glance-conclusion]');
+  await expect(conclusion).toHaveText('Nothing available now · earliest: Codex back ' + clock);
+  account.windows[1].resetsAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
 });
 
 test('Codex review #1716: Glance reads the plan-wide window, never a model-scoped one in its place', async ({ page }) => {
@@ -257,9 +286,11 @@ for (const theme of ['day', 'night']) {
     await expect(pager).toHaveCount(0);
     expect(await receive('display', { data })).toBe(true);
     await expect(rows).toHaveText(first);
+    await expect(page.locator('[data-role=tape-lane]')).toHaveCount(4);
     await expect.soft(pager).toHaveText('1/2 ›', { timeout: 1500 });
     await page.keyboard.press('Alt+ArrowDown');
     await expect(rows).toHaveText(second);
+    await expect(page.locator('[data-role=tape-lane]')).toHaveCount(2);
     await page.keyboard.press('Alt+ArrowDown');
     await expect(rows).toHaveText(first);
 

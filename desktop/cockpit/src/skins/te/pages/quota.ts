@@ -3,7 +3,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { costView, subscriptionCost } from '../../../prototype-cost.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
-import { glanceRowHTML } from '../glance.js';
+import { glanceConclusion, glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
@@ -31,7 +31,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     teResetText(c.appearance.locale, reset, remaining === 0);
   const label = showLabel ? c.local(window.wire.label) : '';
   const unit = /^\d+$/.test(number) ? '%' : '';
-  const gap = !c.tapeOffset && gapStart(window, row, now) !== null;
+  const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;
   const reading = `<b><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
   const readingButton = gap ? `<button type="button" class="te-gap-reading" data-act="quota-gap"
     data-gap-row="${html(row.id)}" data-gap-window="${html(window.wire.id)}"
@@ -129,6 +129,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
   if (selected?.failed) return unread(c, selected);
   if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
   const available = availableRows(c, now);
@@ -149,7 +150,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const names = !selected && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
   return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
-    (c.model && !c.glance ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '');
+    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '');
 }
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {

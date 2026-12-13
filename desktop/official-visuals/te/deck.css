@@ -121,13 +121,15 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck:not(.te-panel) .te-key[aria-pressed=true]:not([data-role=te-range-key])::after {
   background:var(--te-accent); box-shadow:var(--te-orange-glow);
 }
-.te-deck .te-sub { --te-lamp-content:none }
-.te-deck .te-running-lamp { position:absolute; width:3px; height:3px; top:6px; right:6px;
+.te-deck :is(.te-sub, [data-role=te-alert]) { --te-lamp-content:none }
+.te-deck :is(.te-running-lamp, .te-reminder-lamp) { position:absolute; width:3px; height:3px; top:6px; right:6px;
   background:var(--te-unlit-lamp,rgb(0 0 0 / .1)); border-radius:50%; pointer-events:none }
-.te-deck .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {
+.te-deck .te-sub[data-running=true][aria-pressed=false] .te-running-lamp,
+.te-deck [data-role=te-alert][data-unread]:not([data-unread="0"])[aria-pressed=false] .te-reminder-lamp {
   background:var(--te-ink); box-shadow:var(--te-white-glow);
 }
-.te-deck .te-sub[aria-pressed=true] .te-running-lamp {
+.te-deck .te-sub[aria-pressed=true] .te-running-lamp,
+.te-deck [data-role=te-alert][aria-pressed=true] .te-reminder-lamp {
   background:var(--te-accent); box-shadow:var(--te-orange-glow);
 }
 @keyframes te-breathe { 0%,100% { opacity:1 } 50% { opacity:.35 } }
@@ -306,9 +308,6 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   background:none; color:var(--te-ink); font:700 11px/1.35 'DM Sans',system-ui,sans-serif }
 .te-deck .te-reminder-action span { visibility:hidden }
 .te-deck .te-reminder-action:focus-visible span { visibility:visible }
-.te-deck .te-reminder-lamp { position:absolute; top:6px; right:6px; width:3px; height:3px; border-radius:50%;
-  background:var(--te-ink); box-shadow:var(--te-white-glow) }
-.te-deck [data-unread="0"] .te-reminder-lamp, .te-deck [data-role=te-alert][aria-pressed=true] .te-reminder-lamp { display:none }
 .te-deck .te-screen[data-consent=true] .te-top[data-single=true] { height:96px }
 .te-deck .te-screen[data-consent=true] .te-top[data-single=true] + .te-lower { height:256px; padding-top:10px }
 .te-deck .te-focused-consent { display:flex; align-items:center; min-height:48px; white-space:nowrap }
@@ -573,17 +572,43 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 .te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:5px;
   padding:0; white-space:nowrap }
 .te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:296px }
-.te-deck[data-form=glance] .te-top { height:224px }
+.te-deck[data-form=glance] .te-top { height:200px }
 .te-deck[data-form=glance] .te-screen-title { height:32px }
 .te-deck[data-form=glance] .te-screen-title::before { top:6px }
 .te-deck[data-form=glance] button[data-role=page-index] { min-height:24px; padding:0 4px; border:0; background:none;
   color:var(--te-ink); font:500 11px/1.2 'DM Sans',system-ui,sans-serif; white-space:nowrap; cursor:pointer }
-.te-deck[data-form=glance] .te-lower { height:64px; padding-top:4px }
+.te-deck[data-form=glance] .te-lower { height:88px; padding:0 10px 0 12px }
+.te-deck[data-form=glance] .te-lower .te-glance-conclusion {
+  display:flex; height:22px; margin:0; white-space:nowrap; overflow:hidden;
+}
+.te-deck[data-form=glance] .te-glance-conclusion i { flex:none; width:12px; font-style:normal }
+.te-deck[data-form=glance] .te-glance-conclusion b { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=glance] .te-glance-conclusion span[data-estimate=true] { color:var(--te-muted) }
+.te-deck[data-form=glance] .te-time[data-read-only] { margin:0; padding:2px 0 0; touch-action:auto; cursor:default }
+.te-deck[data-form=glance] .te-tape-days { margin-left:26px; margin-right:8px; height:14px }
+.te-deck[data-form=glance] .te-tape-days span:first-child { left:-26px!important }
+.te-deck[data-form=glance] .te-tape-lane { grid-template-columns:26px minmax(0,1fr) }
+.te-deck[data-form=glance] .te-tape-lane > span { overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=glance] .te-tape-lane .te-vendor { width:10px; height:10px; margin-left:4px; vertical-align:middle }
+.te-deck[data-form=glance] .te-tape-track { height:5px }
+.te-deck[data-form=glance] .te-tape-track :is(.te-tape-available,.te-tape-retained,.te-tape-peak) { height:5px }
+.te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
+.te-deck[data-form=glance] .te-tape-metered { top:1px; height:3px; background:var(--te-ink) }
+.te-deck[data-form=glance] .te-tape-empty-rail { top:2px; height:1px; background:var(--te-rule) }
+.te-deck[data-form=glance] .te-tape-forecast { top:2px; height:1px;
+  background:repeating-linear-gradient(90deg,var(--te-muted) 0 1px,transparent 1px 3px) }
+.te-deck[data-form=glance] .te-tape-track :is(.te-tape-reset,.te-tape-retained-reset) { top:-2px; height:9px; margin-left:-1px; width:3px;
+  border-left:1px solid var(--te-glass); border-right:1px solid var(--te-glass); background:var(--te-ink) }
+.te-deck[data-form=glance] .te-tape-track .te-tape-retained-reset { background:var(--te-muted) }
+.te-deck[data-form=glance] .te-tape-track :is(.te-tape-glance-announced,.te-tape-glance-confirmed) { top:0; width:5px; height:5px;
+  border:1px solid var(--te-ink); background:var(--te-glass); transform:translateX(-50%) rotate(45deg) }
+.te-deck[data-form=glance] .te-tape-glance-confirmed { background:var(--te-ink) }
+.te-deck[data-form=glance] .te-tape-overlay { inset:17px 0 0 26px }
 .te-deck[data-form=glance] .te-sub { top:348px; height:36px }
 .te-deck[data-form=glance] .te-sub[data-act="0"] { left:12px }
 .te-deck[data-form=glance] .te-sub[data-act="1"] { left:96px }
 .te-deck[data-form=glance] .te-sub[data-act="2"] { left:180px }
 .te-deck[data-form=glance] .te-sub[data-act="3"] { left:264px }
-.te-deck[data-form=glance] .te-glance-row { grid-template-columns:116px 30px minmax(0,1fr) }
+.te-deck[data-form=glance] .te-glance-row { min-height:42px; grid-template-columns:116px 30px minmax(0,1fr) }
 .te-deck[data-form=glance] .te-glance-row .te-window-name { color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck[data-form=glance] .te-glance-row .te-value { grid-column:auto }

@@ -5,6 +5,7 @@ import { setHiddenMembers, setMemberOrder } from '../../members.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
+import { glanceResetDeadline } from './glance.js';
 import type { TEForm } from './index.js';
 import { act, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
@@ -29,7 +30,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.subKeys = c.buttons('te-subscription');
   c.modelButtons = c.buttons('te-model-key');
   wireInput(c);
-  wireTape(c);
+  if (!c.glance) wireTape(c);
   wireKeyPress(c);
 
   const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
@@ -71,6 +72,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     nextDeadline() {
       if (!c.model) return null;
       const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
+        c.glance ? glanceResetDeadline(c) : Infinity,
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
     },

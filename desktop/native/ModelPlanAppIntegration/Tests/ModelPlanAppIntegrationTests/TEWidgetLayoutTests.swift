@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT
 import XCTest
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 
 final class TEWidgetLayoutTests: XCTestCase {
+    func testD24ActivityLampFollowsTheWebKeyframes() {
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0), 1, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 1.4), 0.35, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 2.8), 1, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0.35), 0.921900, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0.35), TEWidgetActivityLamp.opacity(at: 3.15), accuracy: 0.0001)
+    }
+
     func testD678TileSizesGroupingAndOverflow() {
         for size in [48, 56, 64] {
             let face = TEWidgetLayout(side: CGFloat(size), count: 12)

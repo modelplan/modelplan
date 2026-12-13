@@ -160,7 +160,7 @@ import AppKit
                   ink: ink, weight: .semibold)
         }
         if showsActivity(row) {
-            let alpha = CGFloat(reduceMotion ? 1 : 0.675 + 0.325 * cos(activityTime * 2 * .pi / 2.8))
+            let alpha = CGFloat(reduceMotion ? 1 : TEWidgetActivityLamp.opacity(at: activityTime))
             let lamp = lampRect(in: tile)
             if runsOut {
                 plate.setFill()

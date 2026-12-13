@@ -197,6 +197,7 @@ export function wireInput(c: TE) {
         c.act(primary.dataset.act);
       }
     } else if (key === 'arrowleft' || key === 'arrowright') {
+      if (c.glance) return;
       const direction = key === 'arrowright' ? 1 : -1;
       if ((event.target as Element).closest('[data-role=quota-tape]')) scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
       else stepDial(c, direction);

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
-import { teShortWindow } from '../../strings/te/quota.js';
+import { effectiveAt } from '../../calendar-data.js';
+import { withoutConfirmedAnnouncements } from '../../reset-events.js';
+import type { WireResetEvent } from '../../../generated/wire.js';
+import { teGlanceConclusion, teGlanceMonthWidth, teQuotaWords, teShortWindow, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
 import { icon } from './controls.js';
+import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
-import { limiting, planWide } from './quota.js';
+import { glanceReadingCurrent, limiting, PAGE_SIZE, planWide } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
-import { escapeHTML as html } from './tape.js';
+import { escapeHTML as html, HOUR, tapeHTML, tapeSpan } from './tape.js';
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
 export function shortWindow(c: TE, window: QuotaWindow): string {
@@ -29,4 +33,110 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, readingClas
   return `<div role="row" class="${readingClass} te-glance-row">${summary}
           <small class="te-window-name">${shown ? html(shortWindow(c, shown)) : ''}</small>
           ${value(c, shown, row, now, false, true)}</div>`;
+}
+
+type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
+type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow };
+
+function appliesReset(event: WireResetEvent, row: QuotaRow, now: number) {
+  return event.kind !== 'reset_credit' && event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
+    !!row.account && (!event.planIds?.length || event.planIds.includes(row.account.plan.id));
+}
+
+export function glanceResetDeadline(c: TE) {
+  const now = c.model?.now;
+  if (now === undefined) return Infinity;
+  const times = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []).flatMap(event => {
+    if (!c.rows.some(row => glanceReadingCurrent(row, now) && appliesReset(event, row, now))) return [];
+    const at = effectiveAt(event.schedule);
+    return at === null ? [] : [at, Date.parse(event.expiresAt)].filter(time => time > now);
+  });
+  return Math.min(...times, Infinity);
+}
+
+function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
+  const locale = c.appearance.locale, words = teGlanceConclusion[locale], end = now + tapeSpan('30d');
+  const scope = selected ? [selected] : rows;
+  if (scope.every(row => row.failed)) return html(teQuotaWords[locale].failedAll);
+  const events: QuotaEvent[] = [];
+  const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow) => {
+    if (at > now && at <= end) events.push({ row, at, kind, window });
+  };
+  const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
+  let allBlocked = scope.length > 0;
+  for (const row of scope) {
+    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null);
+    if (!glanceReadingCurrent(row, now) || !row.account) { allBlocked = false; continue; }
+    if (row.account.kind === 'api') {
+      allBlocked &&= row.account.credits?.balance === 0;
+      continue;
+    }
+    const blocked = windows.filter(window => !window.full && window.remaining === 0);
+    allBlocked &&= blocked.length > 0;
+    if (blocked.length && blocked.every(window => window.reset > now)) {
+      add(row, Math.max(...blocked.map(window => window.reset)), 'restore');
+    }
+    const limitingWindow = blocked.length ? undefined : limiting(windows);
+    const forecast = limitingWindow?.runOut != null && limitingWindow.runOut < limitingWindow.reset ? limitingWindow : undefined;
+    if (forecast) add(row, forecast.runOut!, 'forecast', forecast);
+    for (const window of windows) {
+      if (window.full && window.remaining === 0 && !blocked.length) add(row, window.reset, 'overage', window);
+      else if (window === forecast || (window.wire.durationSeconds ?? 0) >= 7 * 86_400) {
+        add(row, window.reset, 'reset', window);
+      }
+    }
+    for (const event of resetEvents) {
+      if (!appliesReset(event, row, now)) continue;
+      const at = effectiveAt(event.schedule);
+      if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced');
+    }
+  }
+  const stamp = (event: QuotaEvent) => {
+    const at = event.kind === 'forecast' ? Math.floor(event.at / (HOUR / 4)) * (HOUR / 4) : event.at;
+    const date = new Date(at), today = new Date(now);
+    const clock = c.shortTime(at);
+    if (date.toDateString() === today.toDateString()) return clock;
+    const day = date.toLocaleDateString(locale, at - now < 6 * 24 * HOUR ? { weekday: teTapeWeekdayWidth[locale] } :
+      { month: teGlanceMonthWidth[locale], day: 'numeric' });
+    return day + ' ' + clock;
+  };
+  const ordered = events.sort((a, b) => a.at - b.at);
+  if (allBlocked) {
+    const restore = ordered.find(event => event.kind === 'restore');
+    return html(restore ? words.earliest(c.local(restore.row.row.name), stamp(restore)) : words.unavailable);
+  }
+  if (!ordered.length) {
+    return html(words.none(teTapeWords[locale][c.range === 'today' ? 'today' : c.range === '7d' ? 'sevenDays' : 'thirtyDays'], c.range === 'today'));
+  }
+  const priority = (event: QuotaEvent) => event.kind === 'announced' ? 2 : event.kind === 'forecast' ? 1 : 0;
+  const event = ordered.filter(candidate => candidate.at - ordered[0].at <= HOUR / 4)
+    .sort((a, b) => priority(a) - priority(b))[0];
+  const time = stamp(event), window = event.window ? c.local(event.window.wire.label) : '';
+  const page = Math.floor(rows.indexOf(event.row) / PAGE_SIZE);
+  const pageNote = !selected && page !== c.page ? words.page(page + 1) : '';
+  const kind = event.kind;
+  const windowEvent = kind === 'forecast' || kind === 'reset';
+  const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
+  const short = windowEvent ? ` data-compact="${html(words[kind]('', time) + pageNote)}" title="${html(detail)}"` : '';
+  const name = selected ? '' : c.local(event.row.row.name) + ' ';
+  const mark = event.kind === 'forecast' ? '····' : event.kind === 'announced' ? '◇' : event.kind === 'confirmed' ? '◆' : '│';
+  return `<i aria-hidden="true">${mark}</i><b>${html(name)}</b><span data-estimate="${priority(event) > 0}"${short}>${html(detail)}</span>`;
+}
+
+/** D757: the compact screen has one next event and a read-only strip for the open bank. */
+export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number) {
+  const heading = `<h2 data-role="glance-conclusion" class="te-glance-conclusion">${nextEventLine(c, c.rows, selected, now)}</h2>`;
+  return heading + (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale,
+    c.local, undefined, row => rowBrand(c, row)) : '');
+}
+
+export function fitGlanceConclusion(lower: HTMLElement) {
+  const line = lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
+  const detail = line?.querySelector<HTMLElement>('[data-compact]');
+  if (!line || !detail) return;
+  detail.textContent = detail.title;
+  const name = line.querySelector('b');
+  if (line.scrollWidth > line.clientWidth || (name && name.scrollWidth > name.clientWidth)) {
+    detail.textContent = detail.dataset.compact!;
+  }
 }
