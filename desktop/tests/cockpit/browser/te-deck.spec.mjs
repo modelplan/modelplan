@@ -120,9 +120,12 @@ for (const theme of ['day', 'night']) {
 
 for (const theme of ['day', 'night']) {
   test(`D766: Deck frame, disabled pager and dial hit region match D24 (${theme})`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    const { receive } = await open(page, theme);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, teMotionOff: true } });
     expect(await receive('display', { data: readings() })).toBe(true);
+    const deck = page.locator('[data-role=te-deck]');
+    await deck.evaluate(root => root.getAnimations().forEach(animation => animation.finish()));
+    await expect(deck).toHaveAttribute('data-reduce-motion', 'false');
     const dial = page.getByRole('button', { name: 'Effort preview' });
     expect(await dial.boundingBox()).toEqual({ x: 460, y: 432, width: 80, height: 80 });
     await expect(dial.locator('.te-dial-face')).toHaveCSS('width', '72px');
@@ -132,8 +135,6 @@ for (const theme of ['day', 'night']) {
     await expect(page.locator('[data-role=te-screen]')).toHaveCSS('box-shadow',
       theme === 'day' ? 'rgba(0, 0, 0, 0.95) 0px 1px 1.5px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px' :
         'rgba(255, 255, 255, 0.1) 0px 0px 0px 0.5px');
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    expect(await receive('appearance', { ...appearance, theme, reduceMotion: false })).toBe(true);
     expect(await dial.locator('i').evaluate(node => {
       const style = getComputedStyle(node, '::after');
       return [style.transitionDuration, style.transitionTimingFunction];
