@@ -328,14 +328,12 @@ class Walkthrough:
         return self.screen[0] * fraction[0], self.screen[1] * fraction[1]
 
     def await_target(self, target, timeout):
-        targets = [target] if isinstance(target, str) else target
         deadline = self.host.now() + timeout
         while True:
-            tree = self.tree()
-            if any(resolve(tree, choice) is not None for choice in targets):
+            if resolve(self.tree(), target) is not None:
                 return
             if self.host.now() >= deadline:
-                raise WalkthroughError("timed out waiting for " + " or ".join(targets))
+                raise WalkthroughError("timed out waiting for " + target)
             self.host.sleep(0.5)
 
     # Operations named in steps.json.
@@ -520,6 +518,31 @@ class Walkthrough:
         frame = self.need(action["target"])["frame"]
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, frame[0] + frame[2] * action["at"][0], frame[1] + frame[3] * action["at"][1])
+
+    def op_chooseWidgetSize(self, action):
+        """Select the exposed submenu item without crossing another item on the way there."""
+        menu, item = action["menu"], action["item"]
+        failure = None
+        for _ in range(3):
+            try:
+                self.op_clickIn({"target": action["deck"], "at": [100 / 580, 32 / 528], "button": "right"})
+                self.await_target(menu, 5)
+                self.op_hover({"target": menu})
+                self.await_target(item, 5)
+                self.op_press({"by": "title", "value": item.split(":", 1)[1]})
+            except WalkthroughError as error:
+                failure = error
+                self.op_key({"name": "escape"})
+                continue
+            self.op_park(None)
+            deadline = self.host.now() + 4
+            while self.host.now() < deadline:
+                tile = resolve(self.tree(), WIDGET_TILES)
+                if tile is not None and tile["frame"][2:] == action["size"]:
+                    return
+                self.host.sleep(0.3)
+        raise WalkthroughError("widget did not resize to %s%s" %
+                               (action["size"], " (" + str(failure) + ")" if failure else ""))
 
     def op_key(self, action):
         self.host.helper("key", action["name"])

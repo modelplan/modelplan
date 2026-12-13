@@ -274,7 +274,7 @@ class DogfoodSeed(unittest.TestCase):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
         self.assertEqual(chosen["j-page-breakdown"]["checks"], [{"on": "label:去向"}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒 · ")
-        self.assertEqual(chosen["tour-1"]["actions"][0]["target"], "label:重放引导")
+        self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "label:重放引导"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
         self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))

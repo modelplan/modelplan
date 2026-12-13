@@ -63,7 +63,7 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
 hovers it to recover the previous placement. The Deck walk selects a subscription and the Usage, Where, Models and
-Alerts pages, checks attachment and close, and replays all six tour pages from Settings.
+Alerts pages, checks attachment and close, and completes every page of the guide on the first Deck open.
 
 ## Output
 

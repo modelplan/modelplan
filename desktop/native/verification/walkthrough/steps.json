@@ -832,6 +832,117 @@
       ]
     },
     {
+      "id": "settings-window",
+      "title": "Settings window",
+      "expected": "Settings… in the status menu opens the Settings window on its first page; the visual comparison reads its window shot.",
+      "actions": [
+        {
+          "op": "click",
+          "target": "status-item",
+          "button": "right"
+        },
+        {
+          "op": "await",
+          "target": "label:Settings…",
+          "timeout": 12
+        },
+        {
+          "op": "press",
+          "by": "title",
+          "value": "Settings…"
+        },
+        {
+          "op": "await",
+          "target": "label:ModelPlan Settings",
+          "timeout": 12
+        },
+        {
+          "op": "wait",
+          "seconds": 2
+        },
+        {
+          "op": "when",
+          "absent": "label:Replay tour",
+          "then": [
+            {
+              "op": "key",
+              "name": "escape"
+            },
+            {
+              "op": "awaitAbsent",
+              "target": "label:ModelPlan Settings",
+              "timeout": 12
+            },
+            {
+              "op": "click",
+              "target": "status-item",
+              "button": "right"
+            },
+            {
+              "op": "await",
+              "target": "label:Settings…",
+              "timeout": 12
+            },
+            {
+              "op": "press",
+              "by": "title",
+              "value": "Settings…"
+            },
+            {
+              "op": "await",
+              "target": "label:ModelPlan Settings",
+              "timeout": 12
+            }
+          ]
+        },
+        {
+          "op": "await",
+          "target": "label:Replay tour",
+          "timeout": 15
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "label:ModelPlan Settings",
+        "window": "label:ModelPlan Settings"
+      },
+      "checks": [
+        {
+          "opened": "label:Replay tour"
+        },
+        {
+          "nonblank": "label:ModelPlan Settings"
+        }
+      ]
+    },
+    {
+      "id": "settings-close",
+      "title": "TE Settings closes",
+      "expected": "Escape closes Settings before opening the Deck for the first time.",
+      "requires": [
+        "settings-window"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "name": "escape"
+        },
+        {
+          "op": "awaitAbsent",
+          "target": "label:ModelPlan Settings",
+          "timeout": 12
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "label:ModelPlan Settings"
+        }
+      ]
+    },
+    {
       "id": "d-freshen",
       "profiles": [
         "dogfood"
@@ -868,33 +979,11 @@
         },
         {
           "op": "await",
-          "target": [
-            "label:Esc For later",
-            "label:Quota"
-          ],
-          "timeout": 20
-        },
-        {
-          "op": "when",
-          "present": "label:Esc For later",
-          "then": [
-            {
-              "op": "click",
-              "target": "label:Esc For later"
-            }
-          ]
-        },
-        {
-          "op": "await",
-          "target": "label:Quota",
+          "target": "label:Enter Start",
           "timeout": 20
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
         }
       ],
       "shot": {
@@ -903,7 +992,7 @@
       },
       "checks": [
         {
-          "opened": "label:Quota"
+          "opened": "label:Enter Start"
         },
         {
           "absent": "value:Cockpit unavailable"
@@ -915,11 +1004,239 @@
       "requirement": "G3-40, G3-42"
     },
     {
+      "id": "tour-1",
+      "title": "TE Deck tour introduction",
+      "expected": "The first Deck open shows the introduction to the six-page guide.",
+      "requires": [
+        "cockpit-open"
+      ],
+      "actions": [
+        {
+          "op": "await",
+          "target": "label:Enter Start",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:label:ModelPlan Cockpit",
+        "window": "window-of:label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "opened": "label:Enter Start"
+        },
+        {
+          "opened": "label:Esc For later"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-2",
+      "title": "TE Deck tour: Subscription keys",
+      "expected": "The tour advances to subscription keys.",
+      "requires": [
+        "tour-1"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:Enter Start"
+        },
+        {
+          "op": "await",
+          "target": "label^:1 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:label:ModelPlan Cockpit",
+        "window": "window-of:label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "opened": "label^:1 / 5 · "
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-3",
+      "title": "TE Deck tour: Page keys",
+      "expected": "The tour advances to page keys.",
+      "requires": [
+        "tour-2"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:2 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:label:ModelPlan Cockpit",
+        "window": "window-of:label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "opened": "label^:2 / 5 · "
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-4",
+      "title": "TE Deck tour: Comparison knob",
+      "expected": "The tour advances to comparison knob.",
+      "requires": [
+        "tour-3"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:3 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:label:ModelPlan Cockpit",
+        "window": "window-of:label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "opened": "label^:3 / 5 · "
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-5",
+      "title": "TE Deck tour: Time tape",
+      "expected": "The tour advances to time tape.",
+      "requires": [
+        "tour-4"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:4 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:label:ModelPlan Cockpit",
+        "window": "window-of:label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "opened": "label^:4 / 5 · "
+        }
+      ]
+    },
+    {
+      "id": "tour-6",
+      "title": "TE Deck tour: Glance and Deck",
+      "expected": "The tour advances to glance and deck.",
+      "requires": [
+        "tour-5"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:5 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:label:ModelPlan Cockpit",
+        "window": "window-of:label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "opened": "label^:5 / 5 · "
+        }
+      ]
+    },
+    {
+      "id": "tour-done",
+      "title": "Tour done",
+      "expected": "Done closes the bubble and the circles.",
+      "requires": [
+        "tour-6"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:Enter Finish"
+        },
+        {
+          "op": "awaitAbsent",
+          "target": "label:Enter Finish"
+        },
+        {
+          "op": "await",
+          "target": "label:Quota",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:label:ModelPlan Cockpit",
+        "window": "window-of:label:ModelPlan Cockpit"
+      },
+      "checks": [
+        {
+          "opened": "label:Quota"
+        },
+        {
+          "absent": "label:Enter Finish"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
       "id": "cockpit-widget-visible",
       "title": "Widget stays with the cockpit open",
       "expected": "With the cockpit open the widget is still there; it is drawn above the cockpit and the cockpit never covers it (D49, G3-41).",
       "requires": [
-        "cockpit-open"
+        "tour-done"
       ],
       "actions": [],
       "shot": {
@@ -941,42 +1258,18 @@
       "title": "TE Widget size S",
       "expected": "The Deck’s Quota Gauges Size menu sets each tile to 48 by 48 points.",
       "requires": [
-        "cockpit-open"
+        "cockpit-widget-visible"
       ],
       "actions": [
         {
-          "op": "clickIn",
-          "target": "window-of:label:ModelPlan Cockpit",
-          "at": [
-            0.1724137931034483,
-            0.06060606060606061
-          ],
-          "button": "right"
-        },
-        {
-          "op": "await",
-          "target": "label:Quota Gauges Size",
-          "timeout": 12
-        },
-        {
-          "op": "hover",
-          "target": "label:Quota Gauges Size"
-        },
-        {
-          "op": "await",
-          "target": "label:Small",
-          "timeout": 12
-        },
-        {
-          "op": "click",
-          "target": "label:Small"
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
+          "op": "chooseWidgetSize",
+          "deck": "window-of:label:ModelPlan Cockpit",
+          "menu": "label:Quota Gauges Size",
+          "item": "label:Small",
+          "size": [
+            48,
+            48
+          ]
         }
       ],
       "shot": {
@@ -1000,42 +1293,18 @@
       "title": "TE Widget size L",
       "expected": "The Deck’s Quota Gauges Size menu sets each tile to 64 by 64 points.",
       "requires": [
-        "cockpit-open"
+        "widget-size-S"
       ],
       "actions": [
         {
-          "op": "clickIn",
-          "target": "window-of:label:ModelPlan Cockpit",
-          "at": [
-            0.1724137931034483,
-            0.06060606060606061
-          ],
-          "button": "right"
-        },
-        {
-          "op": "await",
-          "target": "label:Quota Gauges Size",
-          "timeout": 12
-        },
-        {
-          "op": "hover",
-          "target": "label:Quota Gauges Size"
-        },
-        {
-          "op": "await",
-          "target": "label:Large",
-          "timeout": 12
-        },
-        {
-          "op": "click",
-          "target": "label:Large"
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
+          "op": "chooseWidgetSize",
+          "deck": "window-of:label:ModelPlan Cockpit",
+          "menu": "label:Quota Gauges Size",
+          "item": "label:Large",
+          "size": [
+            64,
+            64
+          ]
         }
       ],
       "shot": {
@@ -1059,42 +1328,18 @@
       "title": "TE Widget size M",
       "expected": "The Deck’s Quota Gauges Size menu sets each tile to 56 by 56 points.",
       "requires": [
-        "cockpit-open"
+        "widget-size-L"
       ],
       "actions": [
         {
-          "op": "clickIn",
-          "target": "window-of:label:ModelPlan Cockpit",
-          "at": [
-            0.1724137931034483,
-            0.06060606060606061
-          ],
-          "button": "right"
-        },
-        {
-          "op": "await",
-          "target": "label:Quota Gauges Size",
-          "timeout": 12
-        },
-        {
-          "op": "hover",
-          "target": "label:Quota Gauges Size"
-        },
-        {
-          "op": "await",
-          "target": "label:Medium",
-          "timeout": 12
-        },
-        {
-          "op": "click",
-          "target": "label:Medium"
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
+          "op": "chooseWidgetSize",
+          "deck": "window-of:label:ModelPlan Cockpit",
+          "menu": "label:Quota Gauges Size",
+          "item": "label:Medium",
+          "size": [
+            56,
+            56
+          ]
         }
       ],
       "shot": {
@@ -1681,284 +1926,6 @@
           "opened": "ax^:dock.subscription."
         }
       ]
-    },
-    {
-      "id": "settings-window",
-      "title": "Settings window",
-      "expected": "Settings… in the status menu opens the Settings window on its first page; the visual comparison reads its window shot.",
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "await",
-          "target": "label:Settings…",
-          "timeout": 12
-        },
-        {
-          "op": "click",
-          "target": "label:Settings…"
-        },
-        {
-          "op": "await",
-          "target": "label:ModelPlan Settings",
-          "timeout": 15
-        },
-        {
-          "op": "await",
-          "target": "label:Replay tour",
-          "timeout": 15
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "label:ModelPlan Settings",
-        "window": "label:ModelPlan Settings"
-      },
-      "checks": [
-        {
-          "opened": "label:Replay tour"
-        },
-        {
-          "nonblank": "label:ModelPlan Settings"
-        }
-      ]
-    },
-    {
-      "id": "tour-1",
-      "title": "TE Deck tour introduction",
-      "expected": "Replay tour in Settings opens the six-page Deck guide.",
-      "requires": [
-        "settings-window"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "label:Replay tour"
-        },
-        {
-          "op": "await",
-          "target": "label:Enter Start",
-          "timeout": 20
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "window-of:label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "opened": "label:Enter Start"
-        },
-        {
-          "opened": "label:Esc For later"
-        }
-      ],
-      "requirement": "D641"
-    },
-    {
-      "id": "tour-2",
-      "title": "TE Deck tour: Subscription keys",
-      "expected": "The tour advances to subscription keys.",
-      "requires": [
-        "tour-1"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "label:Enter Start"
-        },
-        {
-          "op": "await",
-          "target": "label^:1 / 5 · ",
-          "timeout": 12
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "window-of:label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "opened": "label^:1 / 5 · "
-        }
-      ],
-      "requirement": "D641"
-    },
-    {
-      "id": "tour-3",
-      "title": "TE Deck tour: Page keys",
-      "expected": "The tour advances to page keys.",
-      "requires": [
-        "tour-2"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "label:→ Next"
-        },
-        {
-          "op": "await",
-          "target": "label^:2 / 5 · ",
-          "timeout": 12
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "window-of:label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "opened": "label^:2 / 5 · "
-        }
-      ],
-      "requirement": "D641"
-    },
-    {
-      "id": "tour-4",
-      "title": "TE Deck tour: Comparison knob",
-      "expected": "The tour advances to comparison knob.",
-      "requires": [
-        "tour-3"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "label:→ Next"
-        },
-        {
-          "op": "await",
-          "target": "label^:3 / 5 · ",
-          "timeout": 12
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "window-of:label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "opened": "label^:3 / 5 · "
-        }
-      ],
-      "requirement": "D641"
-    },
-    {
-      "id": "tour-5",
-      "title": "TE Deck tour: Time tape",
-      "expected": "The tour advances to time tape.",
-      "requires": [
-        "tour-4"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "label:→ Next"
-        },
-        {
-          "op": "await",
-          "target": "label^:4 / 5 · ",
-          "timeout": 12
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "window-of:label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "opened": "label^:4 / 5 · "
-        }
-      ]
-    },
-    {
-      "id": "tour-6",
-      "title": "TE Deck tour: Glance and Deck",
-      "expected": "The tour advances to glance and deck.",
-      "requires": [
-        "tour-5"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "label:→ Next"
-        },
-        {
-          "op": "await",
-          "target": "label^:5 / 5 · ",
-          "timeout": 12
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "window-of:label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "opened": "label^:5 / 5 · "
-        }
-      ]
-    },
-    {
-      "id": "tour-done",
-      "title": "Tour done",
-      "expected": "Done closes the bubble and the circles.",
-      "requires": [
-        "tour-6"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "label:Enter Finish"
-        },
-        {
-          "op": "awaitAbsent",
-          "target": "label:Enter Finish"
-        },
-        {
-          "op": "await",
-          "target": "label:Quota",
-          "timeout": 12
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "window-of:label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "opened": "label:Quota"
-        },
-        {
-          "absent": "label:Enter Finish"
-        }
-      ],
-      "requirement": "D641"
     }
   ]
 }
