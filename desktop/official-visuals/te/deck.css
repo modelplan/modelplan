@@ -55,6 +55,9 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck > :is(.te-chassis, .te-face) { position:absolute; inset:0; border-radius:inherit; pointer-events:none }
 .te-deck > .te-chassis { background:var(--te-plate-base);
   box-shadow:0 0 0 .5px var(--te-plate-outline),0 20px 36px -10px var(--te-plate-drop) }
+.te-deck[data-finish=black] > .te-chassis { box-shadow:0 0 0 .5px var(--te-plate-outline),
+  inset 0 1px 0 var(--te-plate-light-edge),inset 0 -1px 0 var(--te-plate-dark-edge),0 20px 36px -10px var(--te-plate-drop) }
+.te-deck[data-form=glance] > .te-face { border-radius:15px }
 .te-deck > .te-face { overflow:hidden;
   background:radial-gradient(150% 110% at 22% -8%,rgba(255,255,255,var(--te-plate-light)) 0,rgba(255,255,255,0) 62%),
     linear-gradient(180deg,var(--te-plate),var(--te-plate-base));
@@ -306,7 +309,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-lower button.te-tape-announced { background:var(--te-glass); width:8px; height:8px; padding:0; margin:0;
   position:absolute; top:-1px; transform:translateX(-50%) rotate(45deg) }
 /* D24 screen glass y=56, separator y=280.5, first lane centre y=302, x=104…442. */
-.te-deck .te-time[data-range="30d"] { margin-top:4px; padding-top:1px; padding-right:1px }
+.te-deck .te-time[data-range="30d"] { top:4px; padding-top:1px; padding-right:1px }
 .te-deck .te-time[data-range="30d"] .te-tape-days { margin-right:0 }
 .te-deck .te-time[data-range="30d"] .te-tape-overlay { right:1px; bottom:4px }
 .te-deck .te-time[data-range="30d"] .te-tape-now { left:-.6px; width:1.2px }
