@@ -138,7 +138,8 @@ enum SettingsWords {
     private let scopeConsentEntry: ScopeConsentEntry?
     private let manageSubscriptionsButton = NSButton()
     public var openSubscriptionManager: (() -> Void)?
-    public var showsTESurfaceControls = false
+    /// The controller starts with the full catalogue. The app host supplies its edition-specific visibility.
+    public var showsTESurfaceControls = true
     private var historyImportView: SettingsHistoryImportView?
     /// The cockpit plugin rows of the Plugins pane (CKP-PLG-54, D376), attached by the app once its plugin store is open.
     public private(set) var cockpitPluginsView: SettingsCockpitPluginsView?
