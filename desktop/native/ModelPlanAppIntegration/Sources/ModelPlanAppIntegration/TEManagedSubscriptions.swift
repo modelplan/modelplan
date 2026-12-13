@@ -238,7 +238,16 @@ import ModelPlanWire
             prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
             let disclosure = text("Quota windows, remaining amounts, and reset times stay on this Mac.",
                                   "只在这台 Mac 上保留额度窗口、余量和重置时间")
-            prompt.informativeText = (eligible.sorted().map { quotaSourceLabel($0, for: tool) } + [disclosure]).joined(separator: "\n")
+            let sources = eligible.sorted().map { source in
+                let location = quotaSourceLabel(source, for: tool)
+                guard language == .english else { return location }
+                switch source {
+                case "runtime": return "Local runtime interface · " + location
+                case "status": return "The tool’s status-line readings · " + location
+                default: return location
+                }
+            }
+            prompt.informativeText = (sources + [disclosure]).joined(separator: "\n")
             prompt.addButton(withTitle: text("Allow and read", "同意并读取")).keyEquivalent = ""
             prompt.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
             prompt.window.defaultButtonCell = nil
