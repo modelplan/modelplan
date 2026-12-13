@@ -63,6 +63,13 @@ export function verdict(diffs,missing=[]){
  if(missing.length)return 'INCOMPLETE';
  return diffs.length?'EXPLAINED':'ZERO-DIFF';
 }
+// F08: a mapped part absent in ANY interaction lookup (before or during hover/press/focus), on either side, is a missing part.
+export function interactionMissing({part,tag,interaction,regionOnly=false,pbase,ibase,p2,i2}){
+ const out=[],state=tag+'/'+interaction;
+ if(!regionOnly&&(!pbase?.found||!p2?.found))out.push({part,state,side:'prototype'});
+ if(!ibase?.found||!i2?.found)out.push({part,state,side:'build'});
+ return out;
+}
 export const stateKey=(state,theme,interaction,part)=>[state,theme,interaction,part].filter(Boolean).join('/');
 
 const cell=v=>String(v??'').replace(/\|/g,'\\|').replace(/\n/g,' ');

@@ -2,7 +2,7 @@
 // The pure half of the TE prototype-vs-build diff tool (desktop/cockpit/tools/te-proto-diff.mjs, D766).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseColor,colorsClose,diffBox,diffStyles,applyExplained,verdict,renderReport,stateKey} from '../../../cockpit/tools/te-proto-diff-lib.mjs';
+import {parseColor,colorsClose,diffBox,diffStyles,applyExplained,verdict,renderReport,stateKey,interactionMissing} from '../../../cockpit/tools/te-proto-diff-lib.mjs';
 
 test('colours parse from computed rgb and rgba values',()=>{
  assert.deepEqual(parseColor('rgb(10, 20, 30)'),[10,20,30,1]);
@@ -60,4 +60,18 @@ test('the report lists the verdict, every unexplained diff and the pixel numbers
  assert.match(md,/Verdict: DIFFERENT/);
  assert.match(md,/knob/);assert.match(md,/12\.00%/);assert.match(md,/known/);assert.match(md,/tape/);
  assert.match(renderReport({meta:{},diffs:[],pixels:[],missing:[],errors:[]}),/Verdict: ZERO-DIFF/);
+});
+test('F08: a part missing in ANY interaction lookup, on either side, is recorded as missing',()=>{
+ const f={found:true},n={found:false};
+ const rec=(o)=>interactionMissing({part:'key',tag:'quota/silver',interaction:'press',regionOnly:false,pbase:f,ibase:f,p2:f,i2:f,...o});
+ assert.deepEqual(rec({}),[]);
+ // the prototype control matched before the press and vanished during it while the build counterpart remains
+ assert.deepEqual(rec({p2:n}),[{part:'key',state:'quota/silver/press',side:'prototype'}]);
+ assert.deepEqual(rec({i2:n}),[{part:'key',state:'quota/silver/press',side:'build'}]);
+ assert.deepEqual(rec({pbase:n,p2:n}),[{part:'key',state:'quota/silver/press',side:'prototype'}]);
+ assert.deepEqual(rec({ibase:n,i2:n}),[{part:'key',state:'quota/silver/press',side:'build'}]);
+ assert.deepEqual(rec({p2:n,i2:n}).map(m=>m.side),['prototype','build']);
+ // a region-only prototype part has no prototype lookup to fail
+ assert.deepEqual(rec({regionOnly:true,pbase:null,p2:{found:true}}),[]);
+ assert.equal(verdict([],rec({p2:n})),'INCOMPLETE');
 });

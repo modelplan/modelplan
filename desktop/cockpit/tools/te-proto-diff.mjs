@@ -13,7 +13,7 @@ import { createServer } from 'node:net';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { STYLE_PROPS, diffBox, diffStyles, applyExplained, verdict, renderReport } from './te-proto-diff-lib.mjs';
+import { STYLE_PROPS, diffBox, diffStyles, applyExplained, verdict, renderReport, interactionMissing } from './te-proto-diff-lib.mjs';
 import { scenes, mutators, NOW } from './te-proto-diff-scenes.mjs';
 import { appearance, commands, pageId, shell } from '../../tests/cockpit/fixture.mjs';
 
@@ -255,8 +255,11 @@ async function main() {
             }
             const p2 = pbase ? await find(P2, interaction === 'focus' ? focusSel('proto') : part.proto) : { found: true };
             i2 = await find(I2, interaction === 'focus' ? focusSel('impl') : part.impl);
+            const ok2 = { found: true };   // focus lookups are recorded by the focus() check above
+            const gone = interactionMissing({ part: part.id, tag, interaction, regionOnly, pbase, ibase, p2: interaction === 'focus' ? ok2 : p2, i2: interaction === 'focus' ? ok2 : i2 });
+            missing.push(...gone);
             if (pbase && p2.found && i2.found) compare(info, p2, i2);
-            await cropDiff(P2, I2, part, state, theme, interaction, (await find(P2, {})).root, (await find(I2, {})).root);
+            if (!gone.length) await cropDiff(P2, I2, part, state, theme, interaction, (await find(P2, {})).root, (await find(I2, {})).root);
           } catch (e) { errors.push(tag + '/' + part.id + '/' + interaction + ': ' + String(e.message).split('\n')[0]); }
           finally { await I2?.ctx.close().catch(() => {}); }
         }
