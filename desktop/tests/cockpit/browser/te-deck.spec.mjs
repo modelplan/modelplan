@@ -38,20 +38,120 @@ function readings() {
   return data;
 }
 
-async function open(page, theme = 'day', load = {}) {
-  await page.setViewportSize({ width: 580, height: 528 });
+async function open(page, theme = 'day', load = {}, form = 'deck') {
+  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&pageId=' + pageId);
+  await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme }, shell, ...load })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   return { receive, send };
 }
+
+for (const form of ['deck', 'glance']) {
+  test(`D772: ${form} suppresses browser chrome while preserving text input and keyboard focus`, async ({ page }) => {
+    const { receive } = await open(page, 'day', {}, form);
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const instrument = page.locator('[data-role=te-deck]');
+    const title = instrument.locator('.te-screen-title');
+    const key = instrument.locator('[data-role=te-subscription]').first();
+    await expect(title).toHaveCSS('-webkit-user-select', 'none');
+    const caption = await title.locator('b').boundingBox();
+    await page.mouse.move(caption.x + 4, caption.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(caption.x + caption.width - 4, caption.y + 4, { steps: 4 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection().toString())).toBe('');
+    await expect(instrument.locator('.te-top')).toHaveCSS('overscroll-behavior', 'none');
+    await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none');
+    await expect(key).toHaveCSS('cursor', 'default');
+    await key.focus();
+    await expect(key).toBeFocused();
+    await expect(key).toHaveCSS('outline-style', 'none');
+    expect(await title.evaluate(node => ['contextmenu', 'dragstart'].map(type =>
+      node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))))).toEqual([false, false]);
+    expect(await instrument.evaluate(root => {
+      const field = root.appendChild(document.createElement('input'));
+      field.value = 'Typed text';
+      field.focus();
+      field.select();
+      return [getComputedStyle(field).getPropertyValue('-webkit-user-select'), field.selectionEnd];
+    })).toEqual(['text', 10]);
+  });
+}
+
+for (const theme of ['day', 'night']) {
+  test(`D772: ${theme} uses the D24 shell layers and a single moving range indicator`, async ({ page }) => {
+    const { receive } = await open(page, theme);
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const face = page.locator('.te-face');
+    await expect(face).toHaveCSS('background-image', /radial-gradient\(150% 110% at 22% -8%/);
+    const range = page.locator('.te-range');
+    const thumb = range.locator('.te-range-thumb');
+    await expect(thumb).toHaveCount(1);
+    await expect(thumb).toHaveCSS('height', '20px');
+    await expect(thumb).toHaveCSS('transition-duration', '0.15s');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(thumb).toHaveCSS('transition-duration', '0s');
+    await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 80, 0)');
+    const thirty = range.getByRole('button', { name: '30 days' });
+    const box = await thirty.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(thirty).toHaveAttribute('aria-pressed', 'true');
+    await expect(thirty).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 160, 0)');
+    await page.mouse.up();
+    const changes = () => page.evaluate(() => window.sent.filter(m => m.action === 'rangeSelect').map(m => m.key));
+    expect(await changes()).toEqual(['30d']);
+    await range.getByRole('button', { name: 'Today', exact: true }).press('Enter');
+    await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+    expect(await changes()).toEqual(['30d', 'today']);
+  });
+}
+
+test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
+  const data = readings();
+  const [codex, claude, cursor] = data.projection.rows.map(row => row.accounts[0]);
+  const at = days => new Date(now.valueOf() + days * 86_400_000).toISOString();
+  Object.assign(codex.windows[1], { remainingPercent: 0, resetMode: 'fixed', resetsAt: at(2) });
+  Object.assign(claude.windows[1], { resetMode: 'fixed', resetsAt: at(5) });
+  Object.assign(cursor.windows[1], { resetMode: 'rolling', resetsAt: at(3) });
+  claude.subscriptionRef = '0000000000000b15';
+  data.subscriptions.push({ subscriptionRef: claude.subscriptionRef, accounts: [{ tool: 'claude', account: claude }] });
+  data.details.forecasts = [{ source: 'claude', subscriptionRef: claude.subscriptionRef, windowId: 'week',
+    runsOutAt: at(2), pace: 'tight', basis: 'recent-rate', observedAt: now.toISOString() }];
+  expect(await receive('display', { data })).toBe(true);
+  const tape = page.locator('[data-role=quota-tape]');
+  await expect(tape.locator('[data-role=tape-day]')).toHaveText(['30d', '11/11', '11/18', '11/25', '12/2']);
+  const codexLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
+  const claudeLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Claude Code' });
+  const cursorLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Cursor' });
+  await expect(codexLane.locator('.te-tape-unavailable')).toHaveAttribute('stroke-dasharray', '2 2');
+  await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '22.5');
+  await expect(codexLane.locator('.te-tape-reset')).toHaveCount(4);
+  await expect(claudeLane.locator('.te-tape-available')).toHaveCount(2);
+  await expect(claudeLane.locator('.te-tape-unavailable')).toHaveAttribute('x', '23');
+  await expect(cursorLane.locator('.te-tape-reset')).toHaveCount(1);
+  const reset = at(1);
+  data.details.resetEvents = [{ version: 1, id: 'published-reset', rowId: 'codex', provider: 'openai', status: 'announced',
+    kind: 'direct_reset', planIds: [codex.plan.id], publishedAt: now.toISOString(), expiresAt: at(2),
+    schedule: { from: reset, through: reset, precision: 'deadline' },
+    source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(codexLane.locator('.te-tape-announced path')).toHaveCount(1);
+  await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '11.3');
+  await expect(codexLane.locator('.te-tape-reset')).toHaveCount(3);
+  await expect(codexLane.locator('.te-tape-reset').first()).toHaveAttribute('data-tip', /Projected cycle reset/);
+  await page.getByRole('button', { name: /1 · Codex/ }).press('Enter');
+  await expect(tape.locator('[data-role=tape-lane]')).toHaveText(['Week']);
+});
 
 test('D712: a PAYG DeepSeek row shows its verified daily and weekly API spend', async ({ page }) => {
   const data = readings();

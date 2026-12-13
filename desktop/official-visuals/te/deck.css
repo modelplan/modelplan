@@ -6,7 +6,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-rule:#3c3c3a;
   --te-empty:#222221;
   --te-accent:#df604c;
-  --te-chassis:linear-gradient(#dcdddd,#d1d2d2);
+  --te-plate:#dcdddd; --te-plate-base:#d1d2d2; --te-plate-light:.20;
+  --te-plate-light-edge:rgba(255,255,255,.75); --te-plate-dark-edge:rgba(0,0,0,.09);
+  --te-plate-outline:rgba(0,0,0,.42); --te-plate-drop:rgba(40,40,40,.28); --te-plate-grain:.62;
+  --te-chassis:linear-gradient(var(--te-plate),var(--te-plate-base));
   --te-frame:#040405;
   --te-glass:#0a0a0b;
   --te-print:#2b2c2d;
@@ -32,7 +35,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   font:500 11px/1.25 'DM Sans',system-ui,sans-serif;
 }
 #cockpit.te-deck[data-finish=black] {
-  --te-chassis:linear-gradient(#2a2c2f,#232528); --te-frame:#0d0d0e; --te-glass:#060607;
+  --te-plate:#2a2c2f; --te-plate-base:#232528; --te-plate-light:.06;
+  --te-plate-light-edge:rgba(205,215,230,.30); --te-plate-dark-edge:rgba(0,0,0,.5);
+  --te-plate-outline:rgba(255,255,255,.22); --te-plate-drop:rgba(0,0,0,.6); --te-plate-grain:.28;
+  --te-frame:#0d0d0e; --te-glass:#060607;
   --te-orange-glow:0 0 6px 2px rgb(223 96 76 / .50); --te-white-glow:0 0 5px 1px rgb(240 240 236 / .66);
   --te-print:#b9bbbe; --te-number:#0b0b0c; --te-number-text:#f2f2ee;
   --te-function:#4a4c50; --te-function-text:#ecece8; --te-page:#8a8c8f; --te-page-text:#111;
@@ -43,6 +49,28 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-skirt-shadow:0 0 0 .5px rgba(0,0,0,.6),0 1px 2px rgba(0,0,0,.4);
   --te-mark:url('./assets/te/deck-black.svg');
   box-shadow:inset 0 0 0 .5px rgba(255,255,255,.22);
+}
+/* D16.1 ch6 / fc6 and D21 black finish. */
+#cockpit.te-deck:not(.te-panel) { background:none; box-shadow:none; overflow:visible }
+.te-deck > :is(.te-chassis, .te-face) { position:absolute; inset:0; border-radius:inherit; pointer-events:none }
+.te-deck > .te-chassis { background:var(--te-plate-base);
+  box-shadow:0 0 0 .5px var(--te-plate-outline),0 20px 36px -10px var(--te-plate-drop) }
+.te-deck > .te-face { overflow:hidden;
+  background:radial-gradient(150% 110% at 22% -8%,rgba(255,255,255,var(--te-plate-light)) 0,rgba(255,255,255,0) 62%),
+    linear-gradient(180deg,var(--te-plate),var(--te-plate-base));
+  box-shadow:inset 0 1px 0 var(--te-plate-light-edge),inset 0 -1px 0 var(--te-plate-dark-edge) }
+/* D24 Deck fc6 grain. The compact prototype has no noise layer. */
+.te-deck[data-form=deck] > .te-face::before { content:''; position:absolute; inset:0; mix-blend-mode:overlay;
+  opacity:calc(var(--te-plate-grain) * .55); background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='580' height='528'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.35' numOctaves='2' seed='11'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0' intercept='1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E") }
+
+/* D24's instrument surface does not expose browser chrome. Keep focus and real edit fields. */
+html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck:not(.te-panel), .te-deck:not(.te-panel) * {
+  -webkit-user-select:none; user-select:none; overscroll-behavior:none
+}
+.te-deck:not(.te-panel) * { -webkit-user-drag:none; cursor:default!important }
+.te-deck:not(.te-panel) :focus { outline:none }
+.te-deck:not(.te-panel) :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number])) {
+  -webkit-user-select:text; user-select:text; cursor:text!important
 }
 #cockpit.te-deck[data-contrast=true] { --te-muted:#c8c8c4 }
 .te-deck *, .te-deck *::before, .te-deck *::after { box-sizing:border-box }
@@ -90,7 +118,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
     0 0 0 .5px var(--te-key-outline),0 .5px .5px var(--te-key-contact);
   transition-duration:70ms;
 }
-.te-deck button:focus-visible { outline:2px solid var(--te-accent); outline-offset:1px }
+.te-panel button:focus-visible { outline:2px solid var(--te-accent); outline-offset:1px }
 .te-deck .te-key:disabled { cursor:default; opacity:.62 }
 .te-deck > .te-key { position:absolute; left:20px }
 .te-deck [data-role=te-close] { left:484px; top:20px; height:24px }
@@ -133,10 +161,19 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck[data-reduce-motion=true]:not(.te-panel) .te-key:not([data-role=te-range-key]) {
   transform:none; transition:box-shadow 150ms;
 }
-.te-deck .te-range { position:absolute; top:20px; left:188px; width:244px; height:24px; display:flex;
-  border-radius:6px; background:var(--te-track); box-shadow:inset 0 1px 2px rgba(0,0,0,.24) }
-.te-deck .te-range .te-key { position:relative; width:80px; height:24px; background:none; color:var(--te-print); box-shadow:none }
-.te-deck .te-range .te-key[aria-pressed=true] { background:var(--te-lever); color:#f2f2ee; box-shadow:0 1px 1px rgba(0,0,0,.4) }
+/* D17 rsw17 track and thumb, as layered by D21 in D24. */
+.te-deck .te-range { position:absolute; left:188px; top:20px; width:244px; height:24px; border-radius:5px;
+  background:var(--te-track); box-shadow:inset 0 1px 1.5px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.2); display:flex }
+.te-deck .te-range .te-key { position:relative; flex:1; height:24px; padding:0; display:flex; align-items:center; justify-content:center;
+  font:500 11px 'DM Sans',system-ui,sans-serif; background:none; color:#5f6061; box-shadow:none; transform:none }
+.te-deck[data-finish=black] .te-range { box-shadow:inset 0 1px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.10) }
+.te-deck[data-finish=black] .te-range .te-key { color:#b9bbbe }
+.te-deck .te-range .te-key[aria-pressed=true] { color:#f2f2ee }
+.te-deck .te-range-thumb { position:absolute; left:2px; top:2px; width:80px; height:20px; border-radius:4px;
+  background:var(--te-lever); box-shadow:inset 0 -1px 0 #525355,0 .5px 1px rgba(0,0,0,.25); pointer-events:none;
+  transition:transform .15s cubic-bezier(.2,.8,.2,1) }
+.te-deck[data-finish=black] .te-range-thumb { box-shadow:inset 0 .5px 0 rgba(255,255,255,.12),0 .5px 1px rgba(0,0,0,.5) }
+.te-deck[data-reduce-motion=true] .te-range-thumb { transition:none }
 .te-deck .te-screen { position:absolute; left:104px; top:52px; width:456px; height:360px; padding:4px;
   border-radius:7px; background:var(--te-frame); color:var(--te-ink); overflow:hidden;
   font:500 11px/1.2 'DM Sans',system-ui,sans-serif }
@@ -268,6 +305,16 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-tape-track .te-tape-reset { width:5px; height:6px; margin-left:-2px; top:6px; border-left:1px solid var(--te-muted) }
 .te-deck .te-lower button.te-tape-announced { background:var(--te-glass); width:8px; height:8px; padding:0; margin:0;
   position:absolute; top:-1px; transform:translateX(-50%) rotate(45deg) }
+/* D24 screen glass y=56, separator y=280.5, first lane centre y=302, x=104…442. */
+.te-deck .te-time[data-range="30d"] { margin-top:4px; padding-top:1px; padding-right:1px }
+.te-deck .te-time[data-range="30d"] .te-tape-days { margin-right:0 }
+.te-deck .te-time[data-range="30d"] .te-tape-overlay { right:1px; bottom:4px }
+.te-deck .te-time[data-range="30d"] .te-tape-now { left:-.6px; width:1.2px }
+/* D24 bandsL uses 7 pt SVG bands, 2/2 dash, and a 1.2 pt reset stroke below the band. */
+.te-deck .te-month-track { position:absolute; inset:0; width:100%; height:7px; overflow:visible }
+.te-deck .te-time[data-range="30d"] .te-tape-announced { width:12px; height:12px; top:-2.5px;
+  display:block; background:none; border:0; transform:translateX(-50%) }
+.te-deck .te-time[data-range="30d"] .te-tape-announced svg { display:block }
 .te-deck .te-tape-overlay { position:absolute; inset:16px 0 3px 96px; pointer-events:none }
 .te-deck .te-tape-overlay .te-tape-now { left:0; width:1px; height:100%; background:var(--te-accent); pointer-events:auto }
 .te-deck .te-tape-overlay .te-tape-cursor { width:1px; height:100%; background:var(--te-ink) }
