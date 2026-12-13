@@ -7,7 +7,7 @@ import { escapeHTML as html } from './tape.js';
 type Locale = keyof typeof teModelWords;
 type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null };
 type Position = readonly [number, number];
-type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end' };
+type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end'; leader?: Segment };
 type Bounds = { left: number; right: number; top: number; bottom: number };
 type Segment = readonly [Position, Position];
 
@@ -27,6 +27,27 @@ function crossesLabel(rect: Bounds, [[x, y], [endX, endY]]: Segment) {
     if (enter > exit) return false;
   }
   return true;
+}
+
+const nearest = ({ left, right, top, bottom }: Bounds, [x, y]: Position): Position =>
+  [Math.max(left, Math.min(right, x)), Math.max(top, Math.min(bottom, y))];
+const distance = ([x, y]: Position, [u, v]: Position) => Math.hypot(x - u, y - v);
+
+function distanceToSegment([x, y]: Position, [[u, v], [a, b]]: Segment) {
+  const dx = a - u, dy = b - v;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared ? Math.max(0, Math.min(1, ((x - u) * dx + (y - v) * dy) / lengthSquared)) : 0;
+  return Math.hypot(x - u - t * dx, y - v - t * dy);
+}
+
+let labelMeasure: CanvasRenderingContext2D | null | undefined;
+function labelMetrics(text: string, name: boolean) {
+  labelMeasure ??= document.createElement('canvas').getContext('2d');
+  if (!labelMeasure) return { width: [...text].length * 11, ascent: 11, descent: 4 };
+  labelMeasure.font = `${name ? 700 : 500} 11px "DM Sans", system-ui, sans-serif`;
+  const metrics = labelMeasure.measureText(text);
+  return { width: metrics.width, ascent: Math.ceil(metrics.actualBoundingBoxAscent) + .75,
+    descent: Math.ceil(metrics.actualBoundingBoxDescent) + .75 };
 }
 
 const tiers = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -110,9 +131,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const segments: Segment[] = [
     [project(0, 0, 1), project(0, 0, 0)], [project(0, 0, 0), project(1, 0, 0)],
   ];
-  const blockLine = (positions: Position[]) => {
-    for (let i = 1; i < positions.length; i++) segments.push([positions[i - 1], positions[i]]);
-  };
+  const traceSegments = (positions: Position[]): Segment[] =>
+    positions.slice(1).map((position, index) => [positions[index], position]);
   let frontier = '';
   if (!wireframe) {
     let best = -Infinity;
@@ -122,14 +142,20 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       return true;
     });
     const positions = boundary.map(point => at(point));
-    blockLine(positions);
+    segments.push(...traceSegments(positions));
     frontier = `<g data-role="te-frontier">${path(positions, 'class="frontier"')}
       ${path([[287, 14], [301, 14]], 'class="frontier"')}${label(305, 17, words.frontier)}</g>`;
   }
   const seriesData = ladders.map(({ key, points }) => ({ key, shown: wireframe ? points.filter(p => p.speed !== null) : points }))
     .filter(group => group.shown.length > 0)
     .sort((a, b) => Number(b.key === chosen) - Number(a.key === chosen));
-  for (const { shown } of seriesData) blockLine(shown.map(point => at(point)));
+  const tracks = new Map(seriesData.map(({ key, shown }) => {
+    const positions = shown.map(point => at(point));
+    const trace = traceSegments(positions);
+    if (wireframe) trace.push(...shown.map((point, index): Segment => [positions[index], at(point, 0)]));
+    return [key, trace.length ? trace : [[positions[0], positions[0]] as Segment]];
+  }));
+  for (const track of tracks.values()) segments.push(...track);
   const occupied: Bounds[] = wireframe ? [
     { left: 37, right: 96, top: 44, bottom: 58 },
     { left: 129, right: 198, top: 158, bottom: 172 },
@@ -143,41 +169,78 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
     occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
   }
-  function place(text: string, [x, y]: Position, name = false, radius = 5): Annotation | undefined {
-    const width = [...text].reduce((total, char) =>
-      total + (char === ' ' ? 4 : /[MW@★]/.test(char) || char.charCodeAt(0) > 127 ? 12 : 8), 4);
-    const middle = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: 'middle' });
-    const side = (dx: number, dy: number): Annotation => ({ x: x + dx, y: y + dy, anchor: dx < 0 ? 'end' : 'start' });
-    // Preferred anchors from D24 map19 and map3d19, followed by room for wider published names.
-    const preferred = name ?
-      (wireframe ? [side(10, -8), side(-10, -8), middle(0, -21), side(10, 6), side(-10, 6)] :
-        [side(9, 4), side(-6, -10), middle(0, -12), side(-6, 16), side(9, -10), side(9, 16)]) :
-      (wireframe ? [middle(0, 13), side(6, 4), side(-6, 4), middle(0, -6)] :
-        [middle(0, radius + 11), side(radius + 2, 4), side(-radius - 2, 4), middle(0, -radius - 3)]);
-    const candidates = [...preferred, side(8, 3), side(-8, 3), middle(0, -8), middle(0, 15),
-      side(8, -7), side(-8, -7), side(8, 15), side(-8, 15),
-      middle(0, -21), middle(0, 28), side(15, -19), side(-15, -19), side(15, 25), side(-15, 25)];
-    for (const distance of [24, 36, 48, 60, 72]) {
-      candidates.push(middle(0, -distance), middle(0, distance));
-      for (const dy of [3, -12, 19, -distance, distance]) {
-        candidates.push(side(distance, dy), side(-distance, dy));
-      }
+  const joins: Segment[] = [];
+  function place(text: string, point: Point, key: ModelKey, name: boolean, tight = false): Annotation | undefined {
+    const origin = at(point);
+    const [x, y] = origin;
+    const metrics = labelMetrics(text, name);
+    const { width } = metrics;
+    const ascent = tight ? metrics.ascent : 11;
+    const descent = tight ? metrics.descent : 4;
+    const focus = key === chosen;
+    const radius = focus && (point.effort === key.current || point.effort === preview) ? 7 : 5;
+    const own = tracks.get(key) ?? [];
+    const foreign = [...tracks].filter(([other]) => other !== key).flatMap(([, trace]) => trace);
+    if (name && !focus && (own.every(([start, end]) => distance(start, end) < .15) ||
+        foreign.some(line => distanceToSegment(origin, line) < 3))) return;
+    // An exactly overlaid trace is visually the same trace for a selected tier. It has no separate name.
+    const distinct = !name && focus ? foreign.filter(line => !own.some(other =>
+      line.every(end => distanceToSegment(end, other) < .15))) : foreign;
+    const size = radius + 1.5;
+    const directions = [[1, 0], [0, -1], [-1, 0], [0, 1], [1, -1], [-1, -1], [-1, 1], [1, 1]];
+    // Try the approved neighbors first, then slide cardinal candidates along the same edge.
+    const candidates = [
+      ...directions.map(([dx, dy]) => ({ dx, dy, shiftAlong: 0 })),
+      ...[-5, 5, -7, 7, -9, 9, -11, 11].flatMap(shiftAlong =>
+        directions.slice(0, 4).map(([dx, dy]) => ({ dx, dy, shiftAlong }))),
+    ];
+    for (const { dx, dy, shiftAlong } of candidates) {
+      const shift = dy ? size + (ascent + descent) / 2 : 0;
+      const labelX = x + dx * size + (dx ? 0 : shiftAlong);
+      const labelY = y + dy * shift + (ascent - descent) / 2 + (dy ? 0 : shiftAlong);
+      const anchor = dx < 0 ? 'end' : dx > 0 ? 'start' : 'middle';
+      const left = labelX - (dx < 0 ? width : dx === 0 ? width / 2 : 0);
+      const box = { left: left - .5, right: left + width + .5, top: labelY - ascent, bottom: labelY + descent };
+      const reservation = { ...box, top: labelY - 11, bottom: labelY + 4 };
+      const attachment = nearest(box, origin);
+      const gap = distance(origin, attachment);
+      if (gap > 12 || box.left < (wireframe ? 4 : 36) || box.right > 409 ||
+          box.top < 3 || box.bottom > (wireframe ? 172 : 151) ||
+          occupied.some(other => reservation.left < other.right && reservation.right > other.left &&
+            reservation.top < other.bottom && reservation.bottom > other.top) ||
+          segments.some(segment => crossesLabel(box, segment)) ||
+          joins.some(segment => crossesLabel(box, segment)) ||
+          distinct.some(segment => distanceToSegment(attachment, segment) <= gap)) continue;
+      const from: Position = [x + (attachment[0] - x) * radius / gap, y + (attachment[1] - y) * radius / gap];
+      const connector: Segment = [from, attachment];
+      const corridor = { left: Math.min(from[0], attachment[0]) - .35, right: Math.max(from[0], attachment[0]) + .35,
+        top: Math.min(from[1], attachment[1]) - .35, bottom: Math.max(from[1], attachment[1]) + .35 };
+      if (distinct.some(segment => crossesLabel(corridor, segment))) continue;
+      const leader = dx && dy || shiftAlong || gap > 9 ? connector : undefined;
+      if (leader && (joins.some(segment => crossesLabel(corridor, segment)) ||
+          occupied.some(bounds => crossesLabel(bounds, leader) &&
+            !(bounds.left === x - radius && bounds.top === y - radius)))) continue;
+      if (leader) joins.push(leader);
+      occupied.push(reservation);
+      return { x: labelX, y: labelY, anchor, leader };
     }
-    for (const candidate of candidates) {
-      const left = candidate.x - (candidate.anchor === 'end' ? width : candidate.anchor === 'middle' ? width / 2 : 0);
-      const box = { left, right: left + width, top: candidate.y - 13, bottom: candidate.y + 4 };
-      // The flat view's ability ticks sit left of the vertical axis.
-      const fits = box.left >= (wireframe ? 4 : 36) && box.right <= 409 &&
-        box.top >= 3 && box.bottom <= (wireframe ? 172 : 151);
-      if (fits && !occupied.some(other =>
-        box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&
-        !segments.some(segment => crossesLabel(box, segment))) {
-        occupied.push(box);
-        return candidate;
-      }
-    }
-    // Points retain their tooltips when there is no free inline label position.
+    // The point's tooltip remains available when its nearby positions are occupied.
   }
+  const tiersByPoint = new Map<Point, Annotation>();
+  const ranking = (point: Point) => point.effort === chosen?.current ? 0 : point.effort === chosen?.model.recommended ? 1 :
+    point.effort === preview ? 2 : 3;
+  const selectedSeries = seriesData.find(({ key }) => key === chosen);
+  if (selectedSeries && chosen) {
+    for (const point of [...selectedSeries.shown].sort((a, b) => ranking(a) - ranking(b))) {
+      const caption = (point.effort === chosen.model.recommended ? '★' : '') + effortMark(point.effort);
+      // Reserve the full text line normally. A priority mark can use its measured ink in tighter trace gaps.
+      const layout = place(caption, point, chosen, false) ??
+        (ranking(point) < 2 ? place(caption, point, chosen, false, true) : undefined);
+      if (layout) tiersByPoint.set(point, layout);
+    }
+  }
+  const leaderHTML = (layout: Annotation) => layout.leader ? path(layout.leader, 'class="te-label-leader" aria-hidden="true"') : '';
+  const anchorHTML = ({ anchor }: Annotation) => 'text-anchor="' + anchor + '"';
   const series = seriesData.map(({ key, shown }) => {
     const focus = key === chosen;
     const nodes = shown.map(point => {
@@ -187,17 +250,17 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const previewed = focus && preview === point.effort && !current;
       const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
       const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + effortMark(point.effort);
-      const layout = focus ? place((recommended ? '★' : '') + effortMark(point.effort), [x, y], false, current || previewed ? 9 : 4) : undefined;
-      const annotation = layout ? label(layout.x, layout.y, caption, 'text-anchor="' + layout.anchor + '" data-role="te-tier-label"') : '';
+      const layout = focus ? tiersByPoint.get(point) : undefined;
+      const annotation = layout ? leaderHTML(layout) +
+        label(layout.x, layout.y, caption, anchorHTML(layout) + ' data-role="te-tier-label"') : '';
       return `<g><title>${html(detail)}</title>${wireframe ? path([at(point), at(point, 0)], 'class="guide" data-role="te-tier-drop"') : ''}
         <circle cx="${number(x)}" cy="${number(y)}" r="${current || previewed ? 6.5 : 2.7}"
           class="${current ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
-    const current = wireframe ? shown.find(point => point.effort === key.current) : undefined;
-    const position = place(key.model.name, at(current ?? shown[shown.length - 1]), true);
-    const name = position ? label(position.x, position.y, html(key.model.name),
-      'class="model-name" text-anchor="' + position.anchor + '"') : '';
+    const position = place(key.model.name, shown[shown.length - 1], key, true);
+    const name = position ? leaderHTML(position) + label(position.x, position.y, html(key.model.name),
+      'class="model-name" ' + anchorHTML(position)) : '';
     return `<g class="${focus ? 'focus' : 'secondary'}">${path(shown.map(point => at(point)))}${nodes}${name}</g>`;
   }).join('');
 

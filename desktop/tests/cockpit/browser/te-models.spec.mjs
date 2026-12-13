@@ -44,11 +44,8 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await expect(map).toHaveAttribute('data-view', 'ladder');
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
-  expect(await map.locator('.model-name').evaluateAll(labels => {
-    const boxes = labels.map(label => label.getBBox());
-    return boxes.length === 4 && boxes.every((a, index) => boxes.slice(index + 1).every(b =>
-      a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y));
-  })).toBe(true);
+  // Bravo, Charlie and Delta share one endpoint, so none of those series can own a name there.
+  await expect(map.locator('.model-name')).toHaveText(['Alpha']);
   await expect(page.locator('[data-role=te-model-key]').first()).toContainText('Alpha');
   await key.click({ force: true });
   await expect(map).toHaveAttribute('data-view', 'wireframe');
@@ -144,7 +141,7 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await key.click({ force: true });
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map.locator('[data-role=te-tier-label]')).toHaveText(['L', 'M', '★H', 'XH', 'MAX'], { timeout: 2000 });
-  await expect(map.locator('.model-name')).toHaveCount(2);
+  await expect(map.locator('.model-name')).toHaveText(['Alpha']);
   await expect(map.locator('circle.current')).toHaveCount(1);
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
   const starColour = await map.locator('[data-role=te-recommended-point] .star').evaluate(el => getComputedStyle(el).fill);
@@ -224,11 +221,45 @@ async function openOwnerModels(page, data, theme = 'day', range = '30d') {
 }
 
 async function captureOwnerModels(page, receive, testInfo, name) {
-  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
-    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: testInfo.outputPath(`parity-${finish}-${name}.png`), scale: 'css' });
+  const localized = ['ladder', 'wireframe', 'history'].includes(name);
+  for (const locale of localized ? ['en', 'zh-CN'] : ['en']) {
+    for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      const screen = page.locator('[data-role=te-screen]');
+      await screen.evaluate(async node => {
+        await document.fonts.ready;
+        const finite = node.getAnimations({ subtree: true }).filter(animation =>
+          Number.isFinite(animation.effect?.getComputedTiming().endTime));
+        await Promise.allSettled(finite.map(animation => animation.finished));
+      });
+      await expect(screen).toHaveCSS('opacity', '1');
+      if (localized) await expect(screen.locator('[data-role=te-effort-map]')).toBeVisible();
+      const suffix = locale === 'zh-CN' ? '-zh' : '';
+      await page.screenshot({ path: testInfo.outputPath(`parity-${finish}-${name}${suffix}.png`), scale: 'css', animations: 'disabled' });
+    }
   }
+  if (localized) expect(await receive('appearance', { ...appearance, theme: 'night', reduceMotion: true })).toBe(true);
+}
+
+async function expectLocalChartLabels(chart) {
+  const findings = await chart.evaluate(svg => {
+    const labels = [...svg.querySelectorAll('.model-name, [data-role=te-tier-label]')];
+    const findings = [];
+    for (const label of labels) {
+      const tier = label.getAttribute('data-role') === 'te-tier-label';
+      const series = label.closest('g.focus, g.secondary');
+      const owner = tier ? label.closest('g:has(> circle)')?.querySelector(':scope > circle') :
+        Array.from(series.querySelectorAll(':scope > g > circle')).at(-1);
+      if (!owner) { findings.push(label.textContent + ' has no point'); continue; }
+      const x = owner.cx.baseVal.value, y = owner.cy.baseVal.value;
+      const box = label.getBBox();
+      const distance = Math.hypot(Math.max(box.x - x, x - box.x - box.width, 0),
+        Math.max(box.y - y, y - box.y - box.height, 0));
+      if (distance > 12.5) findings.push(`${label.textContent} is ${distance.toFixed(1)} px from its point`);
+    }
+    return findings;
+  });
+  expect(findings).toEqual([]);
 }
 
 test('D698: Models includes unbound and unscored session models without attributing them to another subscription', async ({ page }, testInfo) => {
@@ -428,10 +459,14 @@ test('b14-owner-29 / D771: crowded effort and model labels never overlap', async
   for (const view of ['ladder', 'wireframe']) {
     await expect(chart).toHaveAttribute('data-view', view);
     await page.evaluate(() => document.fonts.ready);
+    await expectLocalChartLabels(chart);
+    await expect(chart.locator('[data-role=te-recommended-point] [data-role=te-tier-label]')).toHaveText('★M');
+    await expect(chart.locator('g:has(> circle.current) [data-role=te-tier-label]')).toBeVisible();
+    await expect(chart.locator('.secondary .model-name')).toHaveCount(0);
     const labels = chart.locator('.model-name, [data-role=te-tier-label]');
     expect(await labels.evaluateAll(nodes => {
       const boxes = nodes.map(node => node.getBBox());
-      return boxes.length >= 5 && boxes.every((a, i) => boxes.slice(i + 1).every(b =>
+      return boxes.length >= 2 && boxes.every((a, i) => boxes.slice(i + 1).every(b =>
         a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y));
     }), view).toBe(true);
     expect(await chart.evaluate(svg => {
@@ -497,5 +532,7 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await page.getByRole('button', { name: 'More +1' }).click();
   await page.getByRole('button', { name: astra.name }).click();
   await expect(page.locator('.te-lower h2')).toHaveText('Current ★M GPT-6.2 Astra');
+  await expectLocalChartLabels(chart);
+  await expect(chart.locator('[data-role=te-recommended-point] [data-role=te-tier-label]')).toHaveText('★M');
   await captureOwnerModels(page, receive, testInfo, 'history');
 });
