@@ -8,29 +8,40 @@ import ModelPlanOfficialDock
 final class TEWidgetLayoutTests: XCTestCase {
     @MainActor
     func testD753WidgetRocketUsesTheSameCoverageAndWordmarkInkInBothFinishes() throws {
-        let mask = try XCTUnwrap(NSBitmapImageRep(data: T2BundledArtwork.data("te-widget-mark")))
-        let tolerance: CGFloat = 1 / 255
+        let mask = try XCTUnwrap(NSBitmapImageRep(data: T2BundledArtwork.data("te-widget-mark"))?.cgImage)
+        let coverage = try sRGBBytes(mask)
+        XCTAssertTrue(stride(from: 3, to: coverage.count, by: 4).contains { coverage[$0] == 255 })
         for black in [false, true] {
             let mark = try XCTUnwrap(StaticDockPreviewHost.teWidgetTopMark(dark: black))
-            let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil)))
-            XCTAssertEqual(pixels.pixelsWide, mask.pixelsWide)
-            XCTAssertEqual(pixels.pixelsHigh, mask.pixelsHigh)
+            let image = try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            XCTAssertEqual(image.width, mask.width)
+            XCTAssertEqual(image.height, mask.height)
+            let pixels = try sRGBBytes(image)
+            XCTAssertEqual(pixels.count, coverage.count)
             let ink = UIToken.teWordmark(black: black)
-            var solidPixels = 0
-            for y in 0..<mask.pixelsHigh {
-                for x in 0..<mask.pixelsWide {
-                    let alpha = try XCTUnwrap(mask.colorAt(x: x, y: y)).alphaComponent
-                    let pixel = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-                    XCTAssertEqual(pixel.alphaComponent, alpha, accuracy: tolerance)
-                    guard alpha == 1 else { continue }
-                    solidPixels += 1
-                    XCTAssertEqual(pixel.redComponent, ink.redComponent, accuracy: tolerance)
-                    XCTAssertEqual(pixel.greenComponent, ink.greenComponent, accuracy: tolerance)
-                    XCTAssertEqual(pixel.blueComponent, ink.blueComponent, accuracy: tolerance)
+            let components = [ink.redComponent, ink.greenComponent, ink.blueComponent].map { Int(($0 * 255).rounded()) }
+            for pixel in stride(from: 0, to: min(coverage.count, pixels.count), by: 4) {
+                let alpha = coverage[pixel + 3]
+                XCTAssertEqual(pixels[pixel + 3], alpha)
+                guard alpha == 255 else { continue }
+                for (offset, expected) in components.enumerated() {
+                    XCTAssertEqual(Int(pixels[pixel + offset]), expected)
                 }
             }
-            XCTAssertGreaterThan(solidPixels, 0)
         }
+    }
+
+    private func sRGBBytes(_ image: CGImage) throws -> [UInt8] {
+        // AppKit's colorAt can interpret even an sRGB CGImage's components as Generic RGB.
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: space,
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.setBlendMode(.copy)
+        context.draw(image, in: bounds)
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return Array(UnsafeBufferPointer(start: bytes, count: context.bytesPerRow * image.height))
     }
 
     func testD24ActivityLampFollowsTheWebKeyframes() {
