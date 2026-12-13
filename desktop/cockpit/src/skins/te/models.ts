@@ -43,6 +43,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const fallback = wantWireframe && !wireframe;
   const metadata = {
     wireframe,
+    fallback,
     legend: fallback ? (focusedSpeeds ? words.partialSpeed : words.noSpeed) : wireframe ? words.wireframeLegend : words.ladderLegend,
     hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
   };
@@ -148,8 +149,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const previewed = focus && preview === point.effort && !current;
       const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
       const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + effortMark(point.effort);
-      const layout = place((recommended ? '★' : '') + effortMark(point.effort), [x, y]);
-      const annotation = label(layout.x, layout.y, caption, 'text-anchor="' + layout.anchor + '" data-role="te-tier-label"');
+      const layout = focus ? place((recommended ? '★' : '') + effortMark(point.effort), [x, y]) : undefined;
+      const annotation = layout ? label(layout.x, layout.y, caption, 'text-anchor="' + layout.anchor + '" data-role="te-tier-label"') : '';
       return `<g><title>${html(detail)}</title>${wireframe ? path([at(point), at(point, 0)], 'class="guide" data-role="te-tier-drop"') : ''}
         <circle cx="${number(x)}" cy="${number(y)}" r="${current || previewed ? 6.5 : 2.7}"
           class="${current ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>

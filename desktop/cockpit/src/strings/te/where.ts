@@ -6,6 +6,8 @@ export const teWhereWords = {
     hidden: "Project name hidden", running: "Running", last: "Last seen {at} ago", count: "{n} sessions", oneSession: "1 session", countSeparator: " · ", activeCount: "{n} running", projectTotalsUnavailable: "Project totals unavailable",
     listed: "From the listed sessions", noSessions: "No sessions recorded", noProjects: "No projects recorded",
     moreSessions: "More sessions fall outside this list", moreProjects: "More projects fall outside this list",
+    oneSessionNotListed: "1 session not listed", sessionsNotListed: "{n} sessions not listed",
+    sessionsMayBeUnlisted: "This page may have unlisted sessions", listedSessionCount: "{count} listed",
   },
   "zh-CN": {
     allCount: "全部 {count} 家", sessions: "会话", projects: "项目", tokens: "token", model: "型号",
@@ -13,5 +15,7 @@ export const teWhereWords = {
     hidden: "项目名已隐藏", running: "运行中", last: "最近 {at}前", count: "{n} 个会话", oneSession: "1 个会话", countSeparator: " ", activeCount: "运行中 {n} 个", projectTotalsUnavailable: "暂无项目合计",
     listed: "按列表中的会话统计", noSessions: "没有会话记录", noProjects: "没有项目记录",
     moreSessions: "还有会话未列出", moreProjects: "还有项目未列出",
+    oneSessionNotListed: "1 个会话未列出", sessionsNotListed: "{n} 个会话未列出",
+    sessionsMayBeUnlisted: "本页可能还有会话未列出", listedSessionCount: "已列出 {count}",
   },
 } as const;

@@ -15,7 +15,7 @@ export function createModelsPage(): ModelsPage {
       return {
         top: map.html, lower: v.modelKey ? compare(c, v.modelKey, true) : '', labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? teModelWords[v.appearance.locale].view3D : undefined),
-        header: marker => `<span class="te-map-header"><small>${map.legend}</small><small>${map.hint}</small></span>${marker}`,
+        header: marker => `<span class="te-map-header"><small>${map.legend}</small>${map.fallback ? '<span aria-hidden="true"> · </span>' : ''}<small>${map.hint}</small></span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

@@ -53,6 +53,47 @@ async function open(page, theme = 'day', load = {}) {
   return { receive, send };
 }
 
+test('D712: a PAYG DeepSeek row shows its verified daily and weekly API spend', async ({ page }) => {
+  const data = readings();
+  const row = data.projection.rows[0];
+  const ref = row.accounts[0].subscriptionRef;
+  row.id = 'deepseek'; row.name = { en: 'DeepSeek', zh: 'DeepSeek' }; row.vendorKey = 'deepseek';
+  row.state = 'fresh'; row.expiresAt = null;
+  Object.assign(row.accounts[0], { kind: 'api', route: 'api_key_api', credits: { balance: 10, unit: 'USD' }, windows: [] });
+  data.projection.rows = [row];
+  data.subscriptions = data.subscriptions.filter(subscription => subscription.subscriptionRef === ref);
+  const sums = { inputTokens: null, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null,
+    eligibleRequests: 0, observedRequests: 0, generationTps: null, cacheHitRatio: null };
+  const bucket = (at, usd) => ({ at, source: 'deepseek', estimatedUsd: usd, pricedTokens: 1_000_000, unpricedTokens: 0 });
+  data.history = {
+    version: 1, coverage: 'local-history', dailyFrom: '2026-10-06', recordingSince: null, cycles: [], daily: [], hourly: [],
+    sources: ['deepseek'], tools: { attribution: 'source', measure: 'observed-output-tokens', recent7d: { entities: 0, top: [], totalObservedOutputTokens: 0 }, recent30d: { entities: 0, top: [], totalObservedOutputTokens: 0 } },
+    models: { attribution: 'source', measure: 'observed-output-tokens', recent7d: { entities: 0, top: [], totalObservedOutputTokens: 0 }, recent30d: { entities: 0, top: [], totalObservedOutputTokens: 0 } },
+    projects: { recent7d: [], recent30d: [] },
+    subscriptions: [{ subscriptionRef: ref, sources: [{ source: 'deepseek', bindingBasis: 'source-wide-current-binding', recent7d: sums, recent30d: sums }] }],
+    cost: { basis: 'api-list-price', currency: 'USD', pricesAsOf: null, models: { today: [], recent7d: [], recent30d: [] },
+      hourly: [], daily: [bucket('2026-11-03', 17.6), bucket('2026-11-04', 3.4)] },
+  };
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN' } });
+  expect(await receive('display', { data })).toBe(true);
+  const deepseek = page.locator('.te-reading').filter({ hasText: 'DeepSeek' });
+  await expect(deepseek.locator('.te-payg-value b')).toHaveText(['$3.40', '$21', '按量付费']);
+  await expect(deepseek).toContainText('今天');
+  await expect(deepseek).toContainText('$21');
+  await expect(deepseek).toContainText('7天');
+  await expect(deepseek).toContainText('按量付费');
+  await expect(deepseek).toContainText('没有重置');
+});
+
+test('D24: the silver More key keeps a black window when unavailable', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN' } });
+  expect(await receive('display', { data: readings() })).toBe(true);
+  const more = page.getByRole('button', { name: '更多', exact: true });
+  await expect(more).toBeDisabled();
+  await expect(more.locator('.te-model-window')).toHaveCSS('background-color', 'rgb(10, 10, 11)');
+  await expect(more).toHaveCSS('opacity', '1');
+});
+
 for (const theme of ['day', 'night']) {
   test(`D700: GRIDALL and GRID22 at 1x (${theme})`, async ({ page }, testInfo) => {
     const { receive } = await open(page, theme);

@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { defineConfig } from '../../cockpit/node_modules/@playwright/test/index.mjs';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { origin } from './port.mjs';
-const { browserSpecs } = JSON.parse(readFileSync(new URL('./rocket-frozen.json', import.meta.url), 'utf8'));
+
+// D709: a PR's new exclusions take effect only when they reach main. An unreadable ref keeps every spec required.
+const base = process.env.ROCKET_FROZEN_BASE_REF || 'refs/remotes/origin/main';
+const frozen = spawnSync('git', ['show', '--end-of-options', `${base}:desktop/tests/cockpit/rocket-frozen.json`], {
+  cwd: new URL('../../../', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+});
+const browserSpecs = frozen.status === 0 ? JSON.parse(frozen.stdout).browserSpecs ?? [] : [];
 const rocketSpecs = browserSpecs.map(spec => `**/${spec}`);
 const webkit = { browserName: 'webkit', viewport: { width: 636, height: 890 }, deviceScaleFactor: 1 };
 
