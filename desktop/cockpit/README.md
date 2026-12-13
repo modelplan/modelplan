@@ -40,6 +40,25 @@ runtime validator. Unknown fields, unsupported generator keywords, invalid enum
 values, malformed timestamps, duplicate keys, unsafe numbers and invalid
 identities fail closed. The renderer uses verified subscription references from the Go DTO; otherwise it uses session-only row-and-route keys. Colliding fallback keys receive ordered `#1`, `#2`, … suffixes and are retired on replacement rather than treated as durable identities. The renderer does not calculate recommendations.
 
+## TE prototype diff (D766)
+
+`tools/te-proto-diff.mjs` renders the same named states in the D24 prototype page (`d14-proto.html`) and in the built TE cockpit (Playwright WebKit, silver and black, one language, default zh) and writes `.tmp/te-proto-diff/report.md` (+ `report.json`, images under `states/`):
+
+- boxes and computed styles (colour, border, shadow, radius, font, opacity, outline) of every part in `tools/te-proto-diff-parts.json`, matched by selector on each side (the prototype has no stable ids, so each part names its prototype selector and its `data-role` on the build side);
+- the same styles under hover, press, focus (keys, knob, time slider) and for the selected key of each state;
+- a pixel diff per state and per interaction crop, with a diff image. Fixtures differ between the two sides (vendors, numbers), so pixel shares are context; the box and style tables are the contract;
+- a verdict: `ZERO-DIFF`, `EXPLAINED` (every difference has a reason in `tools/te-proto-diff-explained.json`: a decision row or audit item) or `DIFFERENT`.
+
+```
+node tools/te-proto-diff.mjs [--proto <d14-proto.html>] [--lang zh|en] [--themes silver,black] [--states quota-4plans,...] [--out <dir>] [--strict] [--no-build] [--dsf 1|2] [--trace]
+```
+
+The prototype page comes from `--proto` or `$TE_PROTO_HTML` (default: the exchange copy on the dev box); without it the tool exits 3 with a SKIP line. `--strict` exits 1 on `DIFFERENT`. A loaded dev box needs several minutes for the full set; `--states` and `--themes` narrow it.
+
+To add a part, add an entry to `te-proto-diff-parts.json` (`proto` and `impl` selectors, `states`, optional `interact` and `selected`). To add a state, add it to `STATES` in the tool. An unexplained difference is either a build defect to fix or a decision to record in `te-proto-diff-explained.json`; never delete a part to silence it.
+
+Lanes: it is an opt-in preflight step, `node scripts/preflight.mjs --te-proto-diff` (or `TE_PROTO_DIFF=1`; `=strict` also fails on `DIFFERENT`), run it on a TE visual PR and quote the verdict in the PR body. The report is written to `<git-common-dir>/preflight/te-proto-diff/`.
+
 ## Native consumer contract
 
 Load `modelplan-cockpit://bundle/index.html?pageId=<fresh UUID>`. A loopback HTTP
