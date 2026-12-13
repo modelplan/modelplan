@@ -134,7 +134,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 }
 @keyframes te-breathe { 0%,100% { opacity:1 } 50% { opacity:.35 } }
 @media (prefers-reduced-motion:no-preference) {
-  .te-deck[data-active=true][data-reduce-motion=false] .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {
+  .te-deck[data-active=true][data-reduce-motion=false] :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {
     animation:te-breathe 2.8s cubic-bezier(.45,0,.55,1) infinite;
   }
 }
@@ -571,27 +571,38 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 .te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }
 .te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:5px;
   padding:0; white-space:nowrap }
-.te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:296px }
-.te-deck[data-form=glance] .te-top { height:200px }
-.te-deck[data-form=glance] .te-screen-title { height:32px }
-.te-deck[data-form=glance] .te-screen-title::before { top:6px }
+.te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:340px }
+.te-deck[data-form=glance] .te-top { height:232px; border-radius:4px 4px 0 0 }
+.te-deck[data-form=glance] .te-top:has(.te-glance-row) { padding-inline:0 }
+.te-deck[data-form=glance] .te-top:has(.te-glance-row) > .te-reading { margin-inline:30px 14px }
+.te-deck[data-form=glance] .te-screen-title {
+  height:40px; margin-inline:-30px -5px; padding:0 14px 8px; background:none; border:0;
+}
+.te-deck[data-form=glance] .te-top:has(.te-glance-row) .te-screen-title { margin:0 }
+.te-deck[data-form=glance] .te-screen-title::before { left:0; top:8px; height:18px }
+.te-deck[data-form=glance] .te-screen-title::after { content:''; position:absolute; left:10px; right:10px; top:32px; height:1px; background:var(--te-empty) }
 .te-deck[data-form=glance] button[data-role=page-index] { min-height:24px; padding:0 4px; border:0; background:none;
   color:var(--te-ink); font:500 11px/1.2 'DM Sans',system-ui,sans-serif; white-space:nowrap; cursor:pointer }
-.te-deck[data-form=glance] .te-lower { height:88px; padding:0 10px 0 12px }
+.te-deck[data-form=glance] .te-lower { height:100px; padding:0 14px; border-radius:0 0 4px 4px }
+.te-deck[data-form=glance] .te-lower:has(.te-glance-conclusion)::before {
+  content:''; position:absolute; left:10px; right:10px; top:0; height:1px; background:var(--te-empty);
+}
 .te-deck[data-form=glance] .te-lower .te-glance-conclusion {
-  display:flex; height:22px; margin:0; white-space:nowrap; overflow:hidden;
+  display:flex; height:24px; margin:0; padding-top:4px; white-space:nowrap; overflow:hidden; gap:4px;
 }
 .te-deck[data-form=glance] .te-glance-conclusion i { flex:none; width:12px; font-style:normal }
 .te-deck[data-form=glance] .te-glance-conclusion b { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .te-deck[data-form=glance] .te-glance-conclusion span[data-estimate=true] { color:var(--te-muted) }
-.te-deck[data-form=glance] .te-time[data-read-only] { margin:0; padding:2px 0 0; touch-action:auto; cursor:default }
-.te-deck[data-form=glance] .te-tape-days { margin-left:26px; margin-right:8px; height:14px }
-.te-deck[data-form=glance] .te-tape-days span:first-child { left:-26px!important }
-.te-deck[data-form=glance] .te-tape-lane { grid-template-columns:26px minmax(0,1fr) }
+.te-deck[data-form=glance] .te-time[data-read-only] { position:absolute; top:28px; left:0; right:14px; margin:0; padding:0; border:0; touch-action:auto; cursor:default }
+.te-deck[data-form=glance] .te-tape-days { margin-left:44px; height:20px }
+.te-deck[data-form=glance] .te-tape-days span:first-child { left:-30px!important }
+.te-deck[data-form=glance] .te-tape-lane { grid-template-columns:44px minmax(0,1fr) }
 .te-deck[data-form=glance] .te-tape-lane > span { overflow:hidden; text-overflow:ellipsis }
-.te-deck[data-form=glance] .te-tape-lane .te-vendor { width:10px; height:10px; margin-left:4px; vertical-align:middle }
+.te-deck[data-form=glance] .te-tape-lane .te-vendor { width:10px; height:10px; margin-left:18px; vertical-align:middle }
+.te-deck[data-form=glance] .te-vendor[src$="openai-white.svg"] { transform:none }
 .te-deck[data-form=glance] .te-tape-track { height:5px }
 .te-deck[data-form=glance] .te-tape-track :is(.te-tape-available,.te-tape-retained,.te-tape-peak) { height:5px }
+.te-deck[data-form=glance] .te-tape-available { background:var(--te-month-band-fill,#e9e9e5) }
 .te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
 .te-deck[data-form=glance] .te-tape-metered { top:1px; height:3px; background:var(--te-ink) }
 .te-deck[data-form=glance] .te-tape-empty-rail { top:2px; height:1px; background:var(--te-rule) }
@@ -603,12 +614,34 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 .te-deck[data-form=glance] .te-tape-track :is(.te-tape-glance-announced,.te-tape-glance-confirmed) { top:0; width:5px; height:5px;
   border:1px solid var(--te-ink); background:var(--te-glass); transform:translateX(-50%) rotate(45deg) }
 .te-deck[data-form=glance] .te-tape-glance-confirmed { background:var(--te-ink) }
-.te-deck[data-form=glance] .te-tape-overlay { inset:17px 0 0 26px }
-.te-deck[data-form=glance] .te-sub { top:348px; height:36px }
-.te-deck[data-form=glance] .te-sub[data-act="0"] { left:12px }
-.te-deck[data-form=glance] .te-sub[data-act="1"] { left:96px }
-.te-deck[data-form=glance] .te-sub[data-act="2"] { left:180px }
-.te-deck[data-form=glance] .te-sub[data-act="3"] { left:264px }
-.te-deck[data-form=glance] .te-glance-row { min-height:42px; grid-template-columns:116px 30px minmax(0,1fr) }
-.te-deck[data-form=glance] .te-glance-row .te-window-name { color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.te-deck[data-form=glance] .te-glance-row .te-value { grid-column:auto }
+.te-deck[data-form=glance] .te-tape-overlay { inset:19px 0 0 44px; max-height:50px }
+.te-deck .te-glance-row-target {
+  position:relative; display:block; width:100%; height:48px; padding:0; border:0;
+  background:none; color:var(--te-ink); font:inherit; text-align:left; cursor:pointer;
+}
+.te-deck .te-glance-row-target:is(:hover,:focus-visible) { background:#121213 }
+.te-deck .te-glance-row-target:focus-visible { outline-offset:-2px }
+.te-deck .te-glance-row-target:is(:hover,:focus-visible)::before {
+  content:''; position:absolute; left:0; top:4px; width:3px; height:40px; background:var(--te-ink);
+}
+.te-deck .te-glance-run-dot { position:absolute; left:5.5px; top:13.5px; width:3px; height:3px; border-radius:50%; background:var(--te-ink) }
+.te-deck .te-glance-row-target strong { display:block; font-size:14px; font-weight:700 }
+.te-deck .te-glance-row-target strong .te-vendor { position:absolute; left:12px; top:7px }
+.te-deck .te-glance-row-target .te-reading-name { position:absolute; left:34px; top:4px; width:92px; line-height:20px }
+.te-deck .te-glance-row-target strong small {
+  position:absolute; left:34px; top:30px; width:92px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  font:500 11px/14px 'DM Sans',system-ui,sans-serif; color:var(--te-muted);
+}
+.te-deck .te-glance-row .te-value { display:block; position:absolute; top:0; left:130px; width:113px; height:48px; padding:0 }
+.te-deck .te-glance-row.stale .te-value { color:var(--te-muted) }
+.te-deck .te-glance-row .te-reading-clip { height:24px; align-items:baseline; padding-top:2px; gap:3px }
+.te-deck .te-glance-row :is(.te-window-name,sup) { color:var(--te-muted) }
+.te-deck .te-glance-row .te-window-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-glance-row .te-bar { position:absolute; left:0; top:25px; height:3px; gap:1.5px }
+.te-deck .te-glance-row .te-bar i:not(.lit) { background:var(--te-rule) }
+.te-deck .te-glance-row .te-bar .needle::after { top:-3px; height:9px }
+.te-deck .te-glance-row .te-value > small { position:absolute; left:0; top:30px; line-height:14px; white-space:nowrap }
+.te-deck .te-glance-usage { position:absolute; right:14px; top:4px; text-align:right; line-height:20px; white-space:nowrap }
+.te-deck .te-glance-usage b { font-size:14px; font-weight:700 }
+.te-deck .te-glance-usage small { font-size:11px; color:var(--te-muted) }
+.te-deck .te-glance-cost { display:block; margin-top:6px; line-height:14px }

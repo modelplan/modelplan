@@ -42,7 +42,7 @@ export function buildControls(c: TE) {
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
     <div class="te-range" data-grid role="group">${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
-    ${Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
+    ${c.glance ? '' : Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
     <div class="te-screen" data-grid data-role="te-screen"></div>
     <div class="te-pages">${tePageNames.en.map((_, index) => c.button('te-page-key', 'page' + index)).join('')}</div>
@@ -75,6 +75,19 @@ export function paintFinish(c: TE) {
   c.root.dataset.reduceMotion = String(c.appearance.reduceMotion || (!c.appearance.teMotionOff && c.reduced.matches));
 }
 
+export function synchronizeActivityLamps(c: TE) {
+  if (!c.active || c.root.dataset.reduceMotion === 'true') return;
+  // Both web forms join the native widget's wall-clock cycle, including after returning from occlusion.
+  const now = Date.now(), timeline = document.timeline.currentTime;
+  if (typeof timeline !== 'number') return;
+  for (const lamp of c.root.querySelectorAll('.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot')) {
+    for (const animation of lamp.getAnimations()) {
+      const duration = animation.effect?.getTiming().duration;
+      if (typeof duration === 'number' && duration > 0) animation.startTime = timeline - now % duration;
+    }
+  }
+}
+
 export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number) {
   c.get('te-close').innerHTML = icon(4) + c.text('close');
   c.get('te-all').textContent = c.text('all');
@@ -102,18 +115,6 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const content = `<b>${index + 1}</b>${row ? rowBrand(c, row) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
     if (button.innerHTML !== content) button.innerHTML = content;
   });
-  if (c.active && c.root.dataset.reduceMotion === 'false') {
-    // Both web forms join the same wall-clock cycle as the native widget, including after returning from occlusion.
-    const now = Date.now(), timeline = document.timeline.currentTime;
-    if (typeof timeline === 'number') {
-      for (const lamp of c.root.querySelectorAll('.te-sub[data-running=true][aria-pressed=false] .te-running-lamp')) {
-        for (const animation of lamp.getAnimations()) {
-          const duration = animation.effect?.getTiming().duration;
-          if (typeof duration === 'number' && duration > 0) animation.startTime = timeline - now % duration;
-        }
-      }
-    }
-  }
   c.buttons('te-page-key').forEach((button, index) => {
     button.innerHTML = icon(index) + tePageNames[c.appearance.locale][index];
     button.setAttribute('aria-pressed', String(index === c.screenPage));

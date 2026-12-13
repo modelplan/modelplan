@@ -10,7 +10,16 @@ import type { TE } from './state.js';
 import { resetTape, scrub } from './tape-input.js';
 import { tapeStep } from './tape.js';
 
+function glanceRows(c: TE) {
+  return [...c.top.querySelectorAll<HTMLButtonElement>('button[data-role="glance-row-open"], button[data-act^="consent-review:"]')];
+}
+
 export function select(c: TE, index: number) {
+  if (c.glance) {
+    const button = glanceRows(c)[index];
+    if (button?.dataset.act) c.act(button.dataset.act, button);
+    return;
+  }
   const position = c.page * PAGE_SIZE + index;
   if (c.rows.every(row => row.consent)) {
     const tool = pendingTools(c)[position];
@@ -53,9 +62,15 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     return;
   }
   if (action === 'expand') { c.actions.action('glanceToDeck'); return; }
+  if (action === 'glance-open' && c.glance && button?.dataset.member) {
+    c.actions.action('glanceOpenMember', button.dataset.member);
+    return;
+  }
   else if (action === 'all' || action === 'next') {
     resetTape(c);
-    c.scope = 'all'; c.actions.action('scopeSelect', 'all'); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+    c.scope = 'all';
+    if (!c.glance) c.actions.action('scopeSelect', 'all');
+    c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
     if (action === 'next') {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
       c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
@@ -165,7 +180,10 @@ export function wireInput(c: TE) {
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (event.metaKey) {
       if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
-      if (c.glance && event.key.toLowerCase() === 'w') { event.preventDefault(); c.actions.action('glanceDismiss'); return; }
+      if (c.glance) {
+        if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.actions.action('glanceDismiss'); }
+        return;
+      }
       if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.act('close'); }
       else if (/^[1-4]$/.test(event.key)) {
         const button = c.buttons('te-page-key')[Number(event.key) - 1];
@@ -176,7 +194,7 @@ export function wireInput(c: TE) {
       return;
     }
     const key = event.key.toLowerCase();
-    if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
+    if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
     const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
       { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
     if (key === 'escape') {
@@ -204,6 +222,17 @@ export function wireInput(c: TE) {
     }
     else if (event.altKey && key === 'arrowdown') c.act('next');
     else if (key === 'arrowdown' || key === 'arrowup') {
+      if (c.glance) {
+        if (!c.alerts && !c.scope.startsWith('consent:')) {
+          const rows = glanceRows(c);
+          const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+          const next = index < 0 ? (key === 'arrowdown' ? 0 : rows.length - 1) :
+            Math.max(0, Math.min(rows.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
+          rows[next]?.focus({ preventScroll: true });
+        }
+        event.preventDefault();
+        return;
+      }
       const position = c.rows.every(row => row.consent) ? pendingTools(c).findIndex(tool => 'consent:' + tool.id === c.scope) :
         c.rows.findIndex(row => row.id === c.scope);
       const index = position < 0 ? -1 : position - c.page * PAGE_SIZE;

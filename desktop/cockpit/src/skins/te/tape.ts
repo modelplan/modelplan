@@ -33,11 +33,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const stamp = (at: number) => new Date(at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   const tick = (at: number) => `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(new Date(at)
     .toLocaleDateString(locale, range === '30d' ? { month: 'numeric', day: 'numeric' } :
-      { weekday: teTapeWeekdayWidth[locale] }))}</span>`;
+      { weekday: compactMark ? 'short' : teTapeWeekdayWidth[locale] }))}</span>`;
   const firstTick = new Date(now);
   // D24 bandHeader19 labels the middle of each following local day.
   firstTick.setHours(range === '7d' ? 36 : 24, 0, 0, 0);
-  const ticks = [`<span data-role="tape-day" data-tape-left="0%">${range === 'today' ? review("today") :
+  const ticks = [`<span data-role="tape-day" data-tape-left="0%">${compactMark ? review("now") : range === 'today' ? review("today") :
     range === '7d' ? review("sevenDays") : review("thirtyDays")}</span>`];
   if (range === 'today') {
     for (let i = 1; i < 4; i++) ticks.push(`<span data-role="tape-day" data-tape-left="${25 * i}%">${escapeHTML(new Date(now + i * 6 * HOUR)

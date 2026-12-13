@@ -13,8 +13,9 @@ import { canUseQuotaReading, limiting, planWide, slots } from '../quota.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML } from '../tape.js';
+import { subscriptionUsageTotals } from '../usage.js';
 
-export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean): string {
+export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = ''): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
   const remaining = projectedRemaining(window, row.stale ? now : now + c.tapeOffset, now)!;
   const amount = c.showUsed ? 100 - remaining : remaining;
@@ -39,7 +40,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
   return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
       data-remaining="${remaining}" data-reset="${window.reset}">
-      <span class="te-reading-clip">${readingButton}
+      <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${label || description ? `<small${overage ? ' class="te-overage-reset"' : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
@@ -154,7 +155,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
 }
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
-  const costs = costView(c.model?.data, now);
+  const costs = c.glance ? null : costView(c.model?.data, now);
+  const usage = c.glance ? subscriptionUsageTotals(c.model?.data, c.rows, c.range, now, c.appearance.locale) : undefined;
   const paygValue = (usd: number | null, label: string, minimumFractionDigits = 0) => {
     if (usd === null) return '<span class="te-missing"></span>';
     const amount = '$' + new Intl.NumberFormat(c.appearance.locale, { minimumFractionDigits, maximumFractionDigits: 2 }).format(usd);
@@ -163,12 +165,13 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   return (selected ? [selected] : visible).map(row => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
-    const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
+    const reserve = !c.glance && c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
     const status = observe(c, row, now) || [plan, reserve ? teReserveText(c.appearance.locale, reserve) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
         <span class="te-reading-name" title="${html(name)}">${html(name)}</span>
         <small title="${html(status)}">${html(status)}</small></span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
+    if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, now, usage?.get(row.id));
     if (selected && !row.consent) {
       return `<div class="${readingClass} te-window-list" role="rowgroup">
           <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
@@ -180,7 +183,6 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const payg = api ? [paygValue(spend?.today?.usd ?? null, c.text('today'), 2),
       paygValue(spend?.last7d?.usd ?? null, c.text('sevenDays')),
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
-    if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     return `<div role="row" class="${readingClass}">${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}

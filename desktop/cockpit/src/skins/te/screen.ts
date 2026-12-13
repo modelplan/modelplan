@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { tePageNames } from '../../strings/te/common.js';
+import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
-import { paintDial, paintDot, paintFinish, paintKeys, paintNav } from './controls.js';
+import { teUsageWords } from '../../strings/te/usage.js';
+import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
@@ -64,9 +65,12 @@ export function refresh(c: TE) {
   c.top.dataset.models = String(pageId === 'models');
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
-  const pageMarker = !bank ? '' : c.glance ?
-    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
-    `<small data-role="page-index">${bank}</small>`;
+  const locale = c.appearance.locale;
+  const range = teRangeNames[locale][c.range];
+  const pageMarker = c.glance ? (bank ?
+    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
+    `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
+    bank ? `<small data-role="page-index">${bank}</small>` : '';
   const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${pageView?.header ? pageView.header(pageMarker) :
     pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
@@ -79,6 +83,8 @@ export function refresh(c: TE) {
     animateReadings(c);
     if (focusedTop?.role === 'page-index') {
       c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
+    } else if (focusedTop?.member) {
+      c.top.querySelector<HTMLButtonElement>(`[data-role=glance-row-open][data-member="${CSS.escape(focusedTop.member)}"]`)?.focus({ preventScroll: true });
     } else if (focusedTop?.gapRow && focusedTop.gapWindow) {
       const selector = `[data-gap-row="${CSS.escape(focusedTop.gapRow)}"][data-gap-window="${CSS.escape(focusedTop.gapWindow)}"]`;
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
@@ -101,6 +107,7 @@ export function refresh(c: TE) {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
+  synchronizeActivityLamps(c);
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model, c.appearance.teTour === true, c.appearance.locale);
 }

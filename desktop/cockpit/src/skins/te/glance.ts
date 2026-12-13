@@ -3,6 +3,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teGlanceMonthWidth, teQuotaWords, teShortWindow, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
+import { teUsageWords } from '../../strings/te/usage.js';
 import { icon } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
@@ -10,6 +11,7 @@ import { glanceReadingCurrent, limiting, PAGE_SIZE, planWide } from './quota.js'
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, tapeHTML, tapeSpan } from './tape.js';
+import { usagePrice, usageTokenParts, type UsageCount } from './usage.js';
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
 export function shortWindow(c: TE, window: QuotaWindow): string {
@@ -18,21 +20,27 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text(c.offersDeck ? 'toDeck' : 'expand');
+  const outward = '<svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 7l5-5M3.5 2H7v3.5"/></svg>';
+  expand.innerHTML = c.offersDeck ? icon(7) + c.text('toDeck') : c.text('expand') + outward;
   expand.setAttribute('aria-label', c.offersDeck ? c.text('toDeck') + ' (⌘↩)' : c.text('expandLabel'));
 }
 
-/** Spec 1.3 / prototype compactSVG: one line per subscription, its tightest window only. */
-export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, readingClass: string, now: number) {
+export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: UsageCount | undefined) {
   // Glance (Codex review #1716): its one reading comes from all plan-wide windows, not the Deck's lossy column slots,
   // so a model-scoped window never stands in for the plan. A full window is never the limiting one; then the first
   // plan-wide window with a reading is shown.
   const planWindows = row.windows.filter(planWide);
   const shown = limiting(planWindows) ?? planWindows.find(window => window.remaining !== null) ?? planWindows[0];
-  // Spec 1.3 / prototype compactSVG: one line per subscription, its tightest window only.
-  return `<div role="row" class="${readingClass} te-glance-row">${summary}
-          <small class="te-window-name">${shown ? html(shortWindow(c, shown)) : ''}</small>
-          ${value(c, shown, row, now, false, true)}</div>`;
+  const words = teUsageWords[c.appearance.locale];
+  const [amount, unit] = usage ? usageTokenParts(usage.tokens) : ['', ''];
+  const estimate = usage ? usagePrice(usage) : '';
+  const volume = usage && usage.tokens > 0 ? `<b>${amount}</b><small> ${unit}</small>` : `<small>${words.noRecord}</small>`;
+  return `<div class="te-glance-row${row.stale ? ' stale' : ''}" role="row"><div role="cell">
+    <button type="button" class="te-glance-row-target" data-role="glance-row-open" data-act="glance-open" data-member="${html(row.id)}">
+      ${row.workingUntil ? '<i class="te-glance-run-dot" aria-hidden="true"></i>' : ''}${summary}
+      ${value(c, shown, row, now, false, true, shown ? shortWindow(c, shown) : '')}
+      <span class="te-glance-usage" data-role="glance-usage"><span>${volume}</span>${estimate ? `<small class="te-glance-cost">${html(estimate)}</small>` : ''}</span>
+    </button></div></div>`;
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';

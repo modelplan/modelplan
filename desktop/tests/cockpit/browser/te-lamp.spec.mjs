@@ -3,7 +3,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 for (const form of ['deck', 'glance']) {
-  test(`D24: the ${form} subscription lamp shares the activity phase and switches to orange when selected`, async ({ page }) => {
+  test(`D24: the ${form} subscription activity uses the shared phase and respects Reduce Motion`, async ({ page }) => {
     await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -26,21 +26,19 @@ for (const form of ['deck', 'glance']) {
     account.freshUntil = '2026-11-04T13:00:00Z';
     account.activity = [{ subscriptionRef: account.subscriptionRef, sessionRef: '00000000000000a1',
       bindingVerified: true, phase: 'model', recordAt: account.observedAt, expiresAt: '2026-11-04T12:09:00Z' }];
-    const sample = await page.evaluate(message => {
+    const selector = form === 'glance' ? '.te-glance-run-dot' : '.te-sub[data-running=true] .te-running-lamp';
+    const sample = await page.evaluate(({ message, selector }) => {
       const ok = window.modelPlanCockpit.receive(message);
-      const lamp = document.querySelector('.te-sub[data-running=true] .te-running-lamp');
+      const lamp = document.querySelector(selector);
       const animation = lamp?.getAnimations()[0];
       const elapsed = document.timeline.currentTime - animation?.startTime;
       return { ok, error: Math.abs(elapsed - Date.now() % 2800) };
-    }, send('display', { data }));
+    }, { message: send('display', { data }), selector });
     expect(sample.ok).toBe(true);
     expect(sample.error).toBeLessThan(5);
 
-    const key = page.getByRole('button', { name: /1 · Codex/ });
-    const lamp = key.locator('.te-running-lamp');
-    await expect(key).toHaveAttribute('data-running', 'true');
+    const lamp = page.locator(selector);
     await expect(lamp).toHaveCount(1);
-    expect(await key.evaluate(node => getComputedStyle(node, '::after').content)).toBe('none');
     await expect(lamp).toHaveCSS('animation-name', 'te-breathe');
     await expect(lamp).toHaveCSS('animation-duration', '2.8s');
     await expect(lamp).toHaveCSS('animation-timing-function', 'cubic-bezier(0.45, 0, 0.55, 1)');
@@ -48,12 +46,19 @@ for (const form of ['deck', 'glance']) {
     expect(await lamp.evaluate(node => node.getAnimations()[0].effect.getKeyframes().map(frame => Number(frame.opacity))))
       .toEqual([1, 0.35, 1]);
 
-    await key.press('Enter');
-    await expect(key).toHaveAttribute('aria-pressed', 'true');
-    await expect(lamp).toHaveCSS('background-color', 'rgb(223, 96, 76)');
-    await expect(lamp).toHaveCSS('animation-name', 'none');
-    await page.keyboard.press('0');
-    await expect(lamp).toHaveCSS('animation-name', 'te-breathe');
+    if (form === 'deck') {
+      const key = page.getByRole('button', { name: /1 · Codex/ });
+      expect(await key.evaluate(node => getComputedStyle(node, '::after').content)).toBe('none');
+      await key.press('Enter');
+      await expect(key).toHaveAttribute('aria-pressed', 'true');
+      await expect(lamp).toHaveCSS('background-color', 'rgb(223, 96, 76)');
+      await expect(lamp).toHaveCSS('animation-name', 'none');
+      await page.keyboard.press('0');
+      await expect(lamp).toHaveCSS('animation-name', 'te-breathe');
+    } else {
+      await expect(lamp).toHaveCSS('background-color', 'rgb(240, 240, 236)');
+      await expect(page.locator('[data-role=glance-row-open]').nth(1).locator(selector)).toHaveCount(0);
+    }
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     expect(await receive('appearance', { ...appearance, reduceMotion: true })).toBe(true);
