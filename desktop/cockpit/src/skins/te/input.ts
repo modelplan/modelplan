@@ -174,9 +174,14 @@ export function wireInput(c: TE) {
   window.addEventListener('blur', clearKeyboardNavigation, { signal });
   document.addEventListener('visibilitychange', clearKeyboardNavigation, { signal });
   signal.addEventListener('abort', clearKeyboardNavigation, { once: true });
+  for (const type of ['contextmenu', 'dragstart']) {
+    c.root.addEventListener(type, event => event.preventDefault(), { signal });
+  }
   c.root.addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-act]');
     if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
+    // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
+    if (button.dataset.role === 'te-range-key' && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
       c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
@@ -330,7 +335,9 @@ export function wireInput(c: TE) {
 export function wireKeyPress(c: TE) {
   c.root.addEventListener('pointerdown', event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('button.te-key');
-    if (event.isTrusted && event.button === 0 && button) pressKey(c, button);
+    if (!event.isTrusted || event.button !== 0 || !button || button.disabled) return;
+    pressKey(c, button);
+    if (button.dataset.role === 'te-range-key') c.act(button.dataset.act!, button);
   }, { signal: c.abort.signal });
   for (const type of ['pointerup', 'pointercancel']) {
     window.addEventListener(type, () => c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button)), { signal: c.abort.signal });

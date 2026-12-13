@@ -38,20 +38,178 @@ function readings() {
   return data;
 }
 
-async function open(page, theme = 'day', load = {}) {
-  await page.setViewportSize({ width: 580, height: 528 });
+async function open(page, theme = 'day', load = {}, form = 'deck') {
+  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&pageId=' + pageId);
+  await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme }, shell, ...load })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   return { receive, send };
 }
+
+for (const form of ['deck', 'glance']) {
+  test(`D772: ${form} suppresses browser chrome while preserving text input and keyboard focus`, async ({ page }) => {
+    const { receive } = await open(page, 'day', {}, form);
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const instrument = page.locator('[data-role=te-deck]');
+    const title = instrument.locator('.te-screen-title');
+    const key = instrument.locator('[data-role=te-subscription]').first();
+    await expect(title).toHaveCSS('-webkit-user-select', 'none');
+    const caption = await title.locator('b').boundingBox();
+    await page.mouse.move(caption.x + 4, caption.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(caption.x + caption.width - 4, caption.y + 4, { steps: 4 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection().toString())).toBe('');
+    await expect(instrument.locator('.te-top')).toHaveCSS('overscroll-behavior', 'none');
+    await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none');
+    await expect(key).toHaveCSS('cursor', 'default');
+    await key.focus();
+    await expect(key).toBeFocused();
+    await expect(key).toHaveCSS('outline-style', 'none');
+    expect(await title.evaluate(node => ['contextmenu', 'dragstart'].map(type =>
+      node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))))).toEqual([false, false]);
+    expect(await instrument.evaluate(root => {
+      const field = root.appendChild(document.createElement('input'));
+      field.value = 'Typed text';
+      field.focus();
+      field.select();
+      return [getComputedStyle(field).getPropertyValue('-webkit-user-select'), field.selectionEnd];
+    })).toEqual(['text', 10]);
+  });
+}
+
+for (const theme of ['day', 'night']) {
+  test(`D772: ${theme} uses the D24 shell layers and a single moving range indicator`, async ({ page }) => {
+    const { receive } = await open(page, theme);
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const face = page.locator('.te-face');
+    await expect(face).toHaveCSS('background-image', /radial-gradient\(150% 110% at 22% -8%/);
+    const range = page.locator('.te-range');
+    const thumb = range.locator('.te-range-thumb');
+    await expect(thumb).toHaveCount(1);
+    await expect(thumb).toHaveCSS('height', '20px');
+    await expect(thumb).toHaveCSS('transition-duration', '0.15s');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(thumb).toHaveCSS('transition-duration', '0s');
+    await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 80, 0)');
+    const seven = range.getByRole('button', { name: '7 days' });
+    await expect(seven).toHaveCSS('color', theme === 'day' ? 'rgb(242, 242, 238)' : 'rgb(185, 187, 190)');
+    await expect(seven).toHaveCSS('border-radius', '0px');
+    const thirty = range.getByRole('button', { name: '30 days' });
+    const box = await thirty.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(thirty).toHaveAttribute('aria-pressed', 'true');
+    await expect(thirty).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 160, 0)');
+    await page.mouse.up();
+    const changes = () => page.evaluate(() => window.sent.filter(m => m.action === 'rangeSelect').map(m => m.key));
+    expect(await changes()).toEqual(['30d']);
+    await range.getByRole('button', { name: 'Today', exact: true }).press('Enter');
+    await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+    expect(await changes()).toEqual(['30d', 'today']);
+  });
+}
+
+for (const theme of ['day', 'night']) {
+  test(`D766: Deck frame, disabled pager and dial hit region match D24 (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, teMotionOff: true } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const deck = page.locator('[data-role=te-deck]');
+    await deck.evaluate(root => root.getAnimations().forEach(animation => animation.finish()));
+    await expect(deck).toHaveAttribute('data-reduce-motion', 'false');
+    const dial = page.getByRole('button', { name: 'Effort preview' });
+    expect(await dial.boundingBox()).toEqual({ x: 460, y: 432, width: 80, height: 80 });
+    await expect(deck.locator('.te-dial-well')).toHaveCSS('width', '72px');
+    await page.mouse.move(461, 472);
+    expect(await dial.evaluate(button => document.elementFromPoint(461, 472) === button)).toBe(true);
+    await expect(page.locator('[data-role=te-next]')).toHaveCSS('opacity', '0.3');
+    await expect(page.locator('[data-role=te-screen]')).toHaveCSS('box-shadow',
+      theme === 'day' ? 'rgba(0, 0, 0, 0.95) 0px 1px 1.5px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px' :
+        'rgba(255, 255, 255, 0.1) 0px 0px 0px 0.5px');
+    expect(await deck.locator('.te-dial-index').evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.transitionDuration, style.transitionTimingFunction];
+    })).toEqual(['0.14s', 'cubic-bezier(0.3, 1.35, 0.5, 1)']);
+  });
+}
+
+test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
+  const data = readings();
+  const [codex, claude, cursor] = data.projection.rows.map(row => row.accounts[0]);
+  const at = days => new Date(now.valueOf() + days * 86_400_000).toISOString();
+  Object.assign(codex.windows[1], { remainingPercent: 0, resetMode: 'fixed', resetsAt: at(2) });
+  Object.assign(claude.windows[1], { resetMode: 'fixed', resetsAt: at(5) });
+  Object.assign(cursor.windows[1], { resetMode: 'rolling', resetsAt: at(3) });
+  claude.subscriptionRef = '0000000000000b15';
+  data.subscriptions.push({ subscriptionRef: claude.subscriptionRef, accounts: [{ tool: 'claude', account: claude }] });
+  data.details.forecasts = [{ source: 'claude', subscriptionRef: claude.subscriptionRef, windowId: 'week',
+    runsOutAt: at(2), pace: 'tight', basis: 'recent-rate', observedAt: now.toISOString() }];
+  expect(await receive('display', { data })).toBe(true);
+  const tape = page.locator('[data-role=quota-tape]');
+  await expect(tape.locator('[data-role=tape-day]')).toHaveText(['30d', '11/11', '11/18', '11/25', '12/2']);
+  const codexLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
+  const claudeLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Claude Code' });
+  const cursorLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Cursor' });
+  await expect(codexLane.locator('.te-tape-unavailable')).toHaveAttribute('stroke-dasharray', '2 2');
+  await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '22.5');
+  await expect(codexLane.locator('.te-tape-reset')).toHaveCount(4);
+  await expect(claudeLane.locator('.te-tape-available')).toHaveCount(2);
+  await expect(claudeLane.locator('.te-tape-unavailable')).toHaveAttribute('x', '23');
+  await expect(cursorLane.locator('.te-tape-reset')).toHaveCount(1);
+  const reset = at(1);
+  data.details.resetEvents = [{ version: 1, id: 'published-reset', rowId: 'codex', provider: 'openai', status: 'announced',
+    kind: 'direct_reset', planIds: [codex.plan.id], publishedAt: now.toISOString(), expiresAt: at(2),
+    schedule: { from: reset, through: reset, precision: 'deadline' },
+    source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(codexLane.locator('.te-tape-announced path')).toHaveCount(1);
+  await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '11.3');
+  await expect(codexLane.locator('.te-tape-reset')).toHaveCount(3);
+  await expect(codexLane.locator('.te-tape-reset').first()).toHaveAttribute('data-tip', /Projected cycle reset/);
+  await page.getByRole('button', { name: /1 · Codex/ }).press('Enter');
+  await expect(tape.locator('[data-role=tape-lane]')).toHaveText(['Week']);
+});
+
+test('D772: the 30-day vendor lane keeps every plan-wide outage', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
+  const data = readings();
+  const [codex] = data.projection.rows;
+  const account = codex.accounts[0];
+  const at = hours => new Date(now.valueOf() + hours * 3_600_000).toISOString();
+  Object.assign(account.windows[0], { remainingPercent: 0, resetsAt: at(2) });
+  Object.assign(account.windows[1], { resetsAt: at(120) });
+  Object.assign(account.windows[2], { resetsAt: at(240) }); // The exhausted model-only pool does not stop the plan.
+  const forecast = { source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
+    runsOutAt: at(24), pace: 'tight', basis: 'recent-rate', observedAt: now.toISOString() };
+  data.details.forecasts = [forecast];
+  expect(await receive('display', { data })).toBe(true);
+
+  const lane = page.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
+  const gaps = lane.locator('.te-tape-unavailable');
+  const bands = lane.locator('.te-tape-available');
+  await expect(gaps).toHaveCount(2);
+  expect(Number(await gaps.first().getAttribute('width'))).toBeGreaterThan(0);
+  await expect(gaps.last()).toHaveAttribute('x', '11.8');
+  await expect(bands).toHaveCount(2);
+  await expect(bands.first()).toHaveAttribute('x', '0.9');
+  await expect(bands.last()).toHaveAttribute('x', '56.3');
+  await expect(lane.locator('.te-tape-reset')).toHaveAttribute('x1', '0.9');
+
+  forecast.runsOutAt = at(1);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(gaps).toHaveCount(1);
+  await expect(bands).toHaveAttribute('x', '56.3');
+});
 
 test('D712/F05: a PAYG DeepSeek row shows its verified wallet, not an unattributable spend', async ({ page }) => {
   const data = readings();
@@ -83,27 +241,36 @@ test('D24: the silver More key keeps a black window when unavailable', async ({ 
 
 for (const theme of ['day', 'night']) {
   test(`D700: GRIDALL and GRID22 at 1x (${theme})`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     const { receive } = await open(page, theme);
     expect(await receive('display', { data: readings() })).toBe(true);
     const deck = page.locator('[data-role=te-deck]');
-    await deck.evaluate(root => Promise.all(root.getAnimations().map(animation => animation.finished)));
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const title = deck.locator('.te-screen-title > b');
     await expect(title).toHaveCSS('font-size', '14px');
     await expect(title).toHaveCSS('font-weight', '700');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();
-      const boxes = [...root.querySelectorAll('[data-grid]')].map(node => {
+      const edges = node => {
         const rect = node.getBoundingClientRect();
         return [rect.left - left, rect.top - top, rect.right - left, rect.bottom - top];
-      });
+      };
+      const boxes = [...root.querySelectorAll('[data-grid]:not([data-role=te-range-key])')].map(edges);
+      const rangeKeys = [...root.querySelectorAll('[data-role=te-range-key]')].map(edges);
       const mark = root.querySelector('[data-role=wordmark]');
       const baseline = mark.ownerSVGElement.getBoundingClientRect().top + Number(mark.getAttribute('y'));
-      return { width, height, boxes, wordmarkBottom: baseline - top };
+      return { width, height, boxes, rangeKeys, wordmarkBottom: baseline - top };
     });
     expect([geometry.width, geometry.height]).toEqual([580, 528]);
-    expect(geometry.boxes).toHaveLength(24);
+    expect(geometry.boxes).toHaveLength(21);
     for (const edges of geometry.boxes) for (const edge of edges) expect(edge % 4).toBe(0);
+    // D24 divides the grid-aligned 244 pt track into three equal hit areas.
+    expect(geometry.rangeKeys).toHaveLength(3);
+    for (const [index, [left, top, right, bottom]] of geometry.rangeKeys.entries()) {
+      expect([top, bottom]).toEqual([20, 44]);
+      expect(left).toBeCloseTo(188 + index * 244 / 3, 1);
+      expect(right).toBeCloseTo(188 + (index + 1) * 244 / 3, 1);
+    }
     expect(geometry.wordmarkBottom).toBe(44);
     const centers = role => deck.locator(role).evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect();
