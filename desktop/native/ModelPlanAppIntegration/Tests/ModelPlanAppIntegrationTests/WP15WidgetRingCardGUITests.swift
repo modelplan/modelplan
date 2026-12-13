@@ -235,7 +235,7 @@ import ModelPlanWire
                         return try DockInstrumentProjection.evaluate(input, now: lifted ? tape : now)
                     }
                     try widget.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),
-                        dark: dark, locale: english ? "en" : "zh", marks: marks, topMark: StaticDockPreviewHost.teWidgetTopMark(dark: dark),
+                        dark: dark, locale: english ? "en" : "zh", marks: marks, topMark: StaticDockPreviewHost.teWidgetTopMark,
                         peakIDs: state == "peak-hatch" ? ["zai"] : [], failedIDs: state == "cant-read" ? ["zai"] : [],
                         consentIDs: state == "consent" ? ["zai"] : [], waitingIDs: state == "pending" ? ["zai"] : [],
                         now: lifted ? tape : now, deckOpen: false, tapeTime: lifted ? tape : nil, font: StaticDockPreviewHost.teWidgetFont)

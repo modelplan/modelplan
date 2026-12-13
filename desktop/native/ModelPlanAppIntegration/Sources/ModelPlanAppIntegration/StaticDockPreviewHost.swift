@@ -1148,25 +1148,30 @@ struct DockHelpInteraction: Equatable {
         teFonts[value, default: [:]][size] = face
         return face
     }
-    private static let teTopMarks: [Bool: NSImage] = {
+    static let teWidgetTopMark: NSImage? = {
         guard let data = try? T2BundledArtwork.data("te-widget-mark"),
               let mask = NSBitmapImageRep(data: data)?.cgImage,
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return [:] }
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: mask.width, height: mask.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: mask.width, height: mask.height)
-        return Dictionary(uniqueKeysWithValues: [false, true].compactMap { dark in
-            guard let context = CGContext(data: nil, width: mask.width, height: mask.height, bitsPerComponent: 8,
-                                          bytesPerRow: 0, space: colorSpace,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-            context.clear(bounds)
-            context.draw(mask, in: bounds)
-            context.setBlendMode(.sourceIn)
-            context.setFillColor(UIToken.teWordmark(black: dark).cgColor)
-            context.fill(bounds)
-            guard let image = context.makeImage() else { return nil }
-            return (dark, NSImage(cgImage: image, size: bounds.size))
-        })
+        context.clear(bounds)
+        context.draw(mask, in: bounds)
+        context.setBlendMode(.sourceIn)
+        context.setFillColor(DockInstrumentView.teWidgetLegendInk.cgColor)
+        context.fill(bounds)
+        guard let image = context.makeImage() else { return nil }
+        return NSImage(cgImage: image, size: bounds.size)
     }()
-    static func teWidgetTopMark(dark: Bool) -> NSImage? { teTopMarks[dark] }
+
+    private static func teWidgetIsDark(_ appearance: SettingsTheme, in view: DockInstrumentView) -> Bool {
+        switch appearance {
+        case .day: return false
+        case .night: return true
+        case .system: return view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        }
+    }
     private static var cardStores: [Bool: DockArtworkStore] = [:]
     static func cardResourceStore(zaiMarkEnabled: Bool) -> DockArtworkStore? {
         if let store = cardStores[zaiMarkEnabled] { return store }
@@ -1767,7 +1772,7 @@ struct DockHelpInteraction: Equatable {
             let waiting = Set(next.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
-            let dark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let dark = Self.teWidgetIsDark(oriented.te.appearance, in: view)
             let peakIDs = Set(samples.compactMap { row -> String? in
                 guard next.presentationRows[row.subscriptionID]?.peaks.contains(where: { peak in
                     !peak.tentative && peak.from <= displayTime && (peak.to.map { displayTime < $0 } ?? false)
@@ -1780,7 +1785,7 @@ struct DockHelpInteraction: Equatable {
                 return (row.subscriptionID, mark)
             })
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
-                                   marks: marks, topMark: Self.teWidgetTopMark(dark: dark), peakIDs: peakIDs,
+                                   marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
                                    deckOpen: teWindowOpen, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
@@ -3121,7 +3126,7 @@ struct DockHelpInteraction: Equatable {
             style = DockCardStyle()
             // D24 card19HTML: ch6/fc6 shell, a nearly full-bleed pk6 recess and the 208 pt glass.
             style.width = 240; style.plateRadius = 12; style.showsActions = false
-            let dark = interactionView.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
             style.background = dark ? NSColor(srgbRed: 35 / 255, green: 37 / 255, blue: 40 / 255, alpha: 1)
                 : NSColor(srgbRed: 209 / 255, green: 210 / 255, blue: 210 / 255, alpha: 1)
             let glass: CGFloat = dark ? 6 : 10

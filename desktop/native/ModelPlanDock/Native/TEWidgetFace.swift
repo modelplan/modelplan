@@ -20,7 +20,7 @@ import AppKit
     var hoveredID: String?
     var deckOpen: Bool
 
-    private let light = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
+    private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
     private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }

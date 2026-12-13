@@ -4,29 +4,83 @@ import XCTest
 @testable import ModelPlanAppIntegration
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanOfficialDock
+import ModelPlanSettings
 
 final class TEWidgetLayoutTests: XCTestCase {
     @MainActor
-    func testD753WidgetRocketUsesTheSameCoverageAndWordmarkInkInBothFinishes() throws {
+    func testWidgetRocketUsesTheApprovedCoverageAndTheKeyLegendInk() throws {
         let mask = try XCTUnwrap(NSBitmapImageRep(data: T2BundledArtwork.data("te-widget-mark"))?.cgImage)
         let coverage = try sRGBBytes(mask)
         XCTAssertTrue(stride(from: 3, to: coverage.count, by: 4).contains { coverage[$0] == 255 })
-        for black in [false, true] {
-            let mark = try XCTUnwrap(StaticDockPreviewHost.teWidgetTopMark(dark: black))
-            let image = try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil))
-            XCTAssertEqual(image.width, mask.width)
-            XCTAssertEqual(image.height, mask.height)
-            let pixels = try sRGBBytes(image)
-            XCTAssertEqual(pixels.count, coverage.count)
-            let ink = UIToken.teWordmark(black: black)
-            let components = [ink.redComponent, ink.greenComponent, ink.blueComponent].map { Int(($0 * 255).rounded()) }
-            for pixel in stride(from: 0, to: min(coverage.count, pixels.count), by: 4) {
-                let alpha = coverage[pixel + 3]
-                XCTAssertEqual(pixels[pixel + 3], alpha)
-                guard alpha == 255 else { continue }
-                for (offset, expected) in components.enumerated() {
-                    XCTAssertEqual(Int(pixels[pixel + offset]), expected)
+        let mark = try XCTUnwrap(StaticDockPreviewHost.teWidgetTopMark)
+        let image = try XCTUnwrap(mark.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(image.width, mask.width)
+        XCTAssertEqual(image.height, mask.height)
+        let pixels = try sRGBBytes(image)
+        XCTAssertEqual(pixels.count, coverage.count)
+        let components = [240, 240, 236]
+        for pixel in stride(from: 0, to: min(coverage.count, pixels.count), by: 4) {
+            let alpha = coverage[pixel + 3]
+            XCTAssertEqual(pixels[pixel + 3], alpha)
+            guard alpha == 255 else { continue }
+            for (offset, expected) in components.enumerated() {
+                XCTAssertEqual(Int(pixels[pixel + offset]), expected)
+            }
+        }
+    }
+
+    @MainActor
+    func testNormalWidgetFollowsTEFinishAndHasReadableRocketAtEverySize() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-finish-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root)
+        try await settings.update { $0.dockEdge = .right; $0.te.appearance = .day }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let rows = try HostPairedProjectionTests.rows(weekly: 75, secondWeekly: 12)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { now },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+        await app.prepare()
+        app.allowDockPresentation()
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.composition.start()
+        let view = app.composition.dock.dockView
+        // Leave the system appearance light while the app's TE finish changes.
+        view.appearance = NSAppearance(named: .aqua)
+
+        for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
+            _ = try await app.settingsCoordinatorForChecks.commit(.size(size))
+            for (finish, dark) in [(SettingsTheme.night, true), (.day, false)] {
+                _ = try await app.settingsCoordinatorForChecks.editor.commit(.appearance(finish))
+                XCTAssertEqual(view.bounds.width, CGFloat(side))
+                let context = try XCTUnwrap(CGContext(data: nil, width: side, height: Int(view.bounds.height),
+                    bitsPerComponent: 8, bytesPerRow: side * 4, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.translateBy(x: 0, y: view.bounds.height)
+                context.scaleBy(x: 1, y: -1)
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                view.draw(view.bounds)
+                let raster = try sRGBBytes(XCTUnwrap(context.makeImage()))
+                func luminance(_ x: Int, _ y: Int) -> Double {
+                    let index = (y * side + x) * 4
+                    let components = raster[index..<(index + 3)].map { value in
+                        let component = Double(value) / 255
+                        return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+                    }
+                    return 0.2126 * components[0] + 0.7152 * components[1] + 0.0722 * components[2]
                 }
+                let message = "\(size) · \(finish)"
+                let body = luminance(side / 2, 2)
+                if dark { XCTAssertLessThan(body, 0.12, message) }
+                else { XCTAssertGreaterThan(body, 0.55, message) }
+                let keycap = luminance(11, 13)
+                let rocket = (7..<19).flatMap { y in
+                    (side / 2 - 6..<side / 2 + 6).map { x in luminance(x, y) }
+                }.max() ?? 0
+                XCTAssertGreaterThanOrEqual((rocket + 0.05) / (keycap + 0.05), 3, message)
             }
         }
     }
