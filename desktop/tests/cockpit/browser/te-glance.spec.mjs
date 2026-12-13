@@ -57,7 +57,7 @@ async function open(page, theme = 'day', locale = 'en') {
 }
 const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(message => message.action));
 
-test('Signed Glance uses full-height glass and hands the current row to the Deck by pointer or keyboard', async ({ page }) => {
+test('D695: keys 1–4 select a subscription in Glance like on the Deck', async ({ page }) => {
   await open(page);
   await expect(page.locator('[data-role=te-subscription]')).toHaveCount(0);
   await expect(page.locator('[data-role=te-screen]')).toHaveCSS('height', '340px');
