@@ -185,8 +185,51 @@ import ModelPlanWire
     }
 
     func testD710CaptureTEWidgetDesignEvidence() async throws {
+        try checkActivityLampMotion()
         try await captureTEEvidence(language: .chinese, folder: "d710")
         try await captureTEEvidence(language: .english, folder: "d710-en")
+    }
+
+    private func checkActivityLampMotion() throws {
+        let id = "codex"
+        let end = base.addingTimeInterval(7_200)
+        let window = DockQuotaWindowInput(id: "session", period: .fiveHour, label: "5h",
+            remainingPercent: 60, resetsAt: end, durationSeconds: 18_000)
+        var input = DockInstrumentInput(id: id, name: "Codex", windows: [window])
+        input.dataState = .fresh
+        input.working = .init(subscriptionID: id, bindingVerified: true, fresh: true,
+                              observedOutput: true, expiresAt: end)
+        let reading = try DockInstrumentProjection.evaluate(input, now: base)
+        XCTAssertTrue(reading.isWorking)
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        view.presentationBackingScale = 1
+        for reduceMotion in [false, true] {
+            try view.applyTEWidget([reading], layout: .init(side: 56, count: 1), dark: true,
+                locale: "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [],
+                now: base, deckOpen: false, reduceMotion: reduceMotion)
+            let anchor = try XCTUnwrap(view.interactionAnchor(id))
+            view.teActivityTimeForChecks = 0
+            let peak = try lampBrightness(widgetImage(view), anchor: anchor)
+            view.teActivityTimeForChecks = 1.4
+            let floor = try lampBrightness(widgetImage(view), anchor: anchor)
+            XCTAssertGreaterThan(peak, 0.8, "The working lamp is visible at its peak")
+            checkLampPhases(peak: peak, floor: floor, reduceMotion: reduceMotion)
+        }
+    }
+
+    private func lampBrightness(_ image: CGImage, anchor: CGRect) throws -> CGFloat {
+        let color = try XCTUnwrap(NSBitmapImageRep(cgImage: image)
+            .colorAt(x: Int(anchor.maxX - 6), y: Int(anchor.minY + 6))?.usingColorSpace(.sRGB))
+        return color.redComponent
+    }
+
+    private func checkLampPhases(peak: CGFloat, floor: CGFloat, reduceMotion: Bool) {
+        if reduceMotion {
+            XCTAssertEqual(peak, floor, accuracy: 1.0 / 255, "Reduce Motion keeps the working lamp steady")
+        } else {
+            XCTAssertGreaterThan(peak, floor + 0.3, "The working lamp breathes from peak to floor over 1.4 seconds")
+        }
     }
 
     private func captureTEEvidence(language: SettingsLanguage, folder: String) async throws {
@@ -296,7 +339,8 @@ import ModelPlanWire
         }
         var hovered = false
         var opened = false
-        var brightLamp: NSColor?
+        var brightLamp: CGFloat?
+        let reduceMotion = host.applicationForChecks?.effective.reduceMotion == true || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var time: TimeInterval = 0
         let clock = { time }
         let controller = DockInteractionController(clock: clock, scheduler: DockCommonModeScheduler(clock: clock)) {
@@ -332,13 +376,11 @@ import ModelPlanWire
             view.teActivityTimeForChecks = time
             let widget = try widgetImage(view)
             if !overage && size == .medium && (frame == 0 || frame == 42) {
-                let lamp = try XCTUnwrap(NSBitmapImageRep(cgImage: widget)
-                    .colorAt(x: Int(anchor.maxX - 6), y: Int(anchor.minY + 6))?.usingColorSpace(.sRGB))
+                let lamp = try lampBrightness(widget, anchor: anchor)
                 if frame == 0 {
                     brightLamp = lamp
                 } else {
-                    XCTAssertGreaterThan(try XCTUnwrap(brightLamp).redComponent, lamp.redComponent + 0.3,
-                                         "The working lamp breathes from peak to floor over 1.4 seconds")
+                    checkLampPhases(peak: try XCTUnwrap(brightLamp), floor: lamp, reduceMotion: reduceMotion)
                 }
                 let crop = try XCTUnwrap(widget.cropping(to: CGRect(x: anchor.maxX - 16, y: anchor.minY - 2, width: 16, height: 16)))
                 let detail = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8,
