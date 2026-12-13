@@ -50,7 +50,7 @@ export function buildControls(c: TE) {
     <div class="te-models">${Array.from({length: 4}, (_, index) => c.button('te-model-key', 'model' + index)).join('')}</div>
     <output class="te-dot" data-grid data-role="te-dot"></output>
     <svg class="te-dial-scale" width="112" height="112" aria-hidden="true">${dialLabels}</svg>
-    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><i></i></button>
+    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"><span class="te-dial-face" aria-hidden="true"><i></i></span></button>
     ${c.glance ? c.button('te-expand', 'expand') : ''}`;
 }
 

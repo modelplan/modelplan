@@ -118,6 +118,28 @@ for (const theme of ['day', 'night']) {
   });
 }
 
+for (const theme of ['day', 'night']) {
+  test(`D766: Deck frame, disabled pager and dial hit region match D24 (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { receive } = await open(page, theme);
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const dial = page.getByRole('button', { name: 'Effort preview' });
+    expect(await dial.boundingBox()).toEqual({ x: 460, y: 432, width: 80, height: 80 });
+    await expect(dial.locator('.te-dial-face')).toHaveCSS('width', '72px');
+    await page.mouse.move(461, 472);
+    expect(await dial.evaluate(button => document.elementFromPoint(461, 472) === button)).toBe(true);
+    await expect(page.locator('[data-role=te-next]')).toHaveCSS('opacity', '0.3');
+    await expect(page.locator('[data-role=te-screen]')).toHaveCSS('box-shadow',
+      theme === 'day' ? 'rgba(0, 0, 0, 0.95) 0px 1px 1.5px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px' :
+        'rgba(255, 255, 255, 0.1) 0px 0px 0px 0.5px');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    expect(await dial.locator('i').evaluate(node => {
+      const style = getComputedStyle(node, '::after');
+      return [style.transitionDuration, style.transitionTimingFunction];
+    })).toEqual(['0.14s', 'cubic-bezier(0.3, 1.35, 0.5, 1)']);
+  });
+}
+
 test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async ({ page }) => {
   const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
   const data = readings();
