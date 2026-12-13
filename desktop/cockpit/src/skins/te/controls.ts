@@ -46,9 +46,10 @@ export function buildControls(c: TE) {
   c.root.dataset.role = 'te-deck';
   c.root.dataset.form = c.form;
   c.root.style.transformOrigin = '50% 0';
-  c.root.innerHTML = `<i class="te-brand" data-grid aria-hidden="true"></i>
+  c.root.innerHTML = `<div class="te-chassis" aria-hidden="true"></div><div class="te-face" aria-hidden="true"></div>
+    <i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
-    <div class="te-range" data-grid role="group">${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
+    <div class="te-range" data-grid role="group"><i class="te-range-thumb" aria-hidden="true"></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
     ${Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
@@ -108,9 +109,13 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
+  // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop.
+  c.root.querySelector<HTMLElement>('.te-range-thumb')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
-    button.textContent = teRangeNames[c.appearance.locale][value];
+    const label = teRangeNames[c.appearance.locale][value];
+    button.textContent = c.appearance.locale === 'en' && value !== 'today' ? value : label;
+    button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
   });
   c.subKeys.forEach((button, index) => {
