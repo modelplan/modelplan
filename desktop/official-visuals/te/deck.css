@@ -359,42 +359,51 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 .te-deck .te-dot .preview circle.star { fill:#111 }
 .te-deck .te-dot .star { fill:var(--te-accent) }
 .te-deck .te-dot .inverse { fill:var(--te-glass) }
-.te-deck .te-dial-scale { position:absolute; left:444px; top:416px; overflow:visible; fill:currentColor; font-size:10px; pointer-events:none }
-.te-deck .te-dial-scale text { text-anchor:middle; dominant-baseline:central; fill:var(--te-print); font-size:10px }
-.te-deck .te-dial-scale .te-recommended-star { visibility:hidden; fill:var(--te-accent); font-size:11px; font-weight:700 }
-.te-deck .te-dial-scale .recommended + circle + .te-recommended-star { visibility:visible }
-/* syncStar uses the tier half-width plus 6 pt. Convert the existing SVG anchors to right-side marks.
-   Lower the L mark slightly to clear its lamp, which occupies the same line as the label. */
-.te-deck .te-dial-scale .te-recommended-star:nth-of-type(2) { transform:translate(20px,7px) }
-.te-deck .te-dial-scale .te-recommended-star:nth-of-type(4) { transform:translateX(21px) }
-.te-deck .te-dial-scale .te-recommended-star:nth-of-type(6) { transform:translateX(4px) }
-.te-deck .te-dial-scale .te-recommended-star:nth-of-type(8) { transform:translateX(8px) }
-.te-deck .te-dial-scale .te-recommended-star:nth-of-type(10) { transform:translateX(12px) }
-.te-deck .te-dial-scale circle { fill:var(--te-rule) }
-.te-deck .te-dial-scale .current + circle { fill:var(--te-accent); filter:drop-shadow(0 0 3px var(--te-accent)) }
-/* Prototype knob: wl7, sk7, kn8r, cp7 and ix7 from the D24 material stack. */
-.te-deck .te-dial { position:absolute; left:464px; top:436px; width:72px; height:72px; border:0; border-radius:50%;
-  background:var(--te-ring); box-shadow:var(--te-ring-shadow); cursor:ns-resize; touch-action:none }
-.te-deck .te-dial::before, .te-deck .te-dial::after {
-  content:''; position:absolute; inset:2px; border-radius:50%; pointer-events:none;
-}
-.te-deck .te-dial::before { background:var(--te-skirt); box-shadow:var(--te-skirt-shadow) }
-.te-deck .te-dial::after {
+/* D24 knob layers, LP/LL markings, and bindTiers bounds at the 580 × 528 deck size. */
+.te-deck .te-dial-face { position:absolute; inset:0; pointer-events:none;
+  --te-dial-label:#5f6061; --te-dial-observed:#2b2c2d; --te-dial-lamp:#a9aaa9; --te-dial-lamp-lip:rgba(255,255,255,.85) }
+.te-deck[data-finish=black] .te-dial-face {
+  --te-dial-label:#8e8f8d; --te-dial-observed:#dcdcd8; --te-dial-lamp:#3b3c3e; --te-dial-lamp-lip:rgba(255,255,255,.13) }
+.te-deck .te-dial-scale { position:absolute; left:0; top:0; overflow:visible }
+.te-deck .te-dial-scale text { text-anchor:middle; fill:var(--te-dial-label); font:600 10px 'DM Sans',sans-serif; letter-spacing:.04em }
+.te-deck .te-dial-scale .observed { fill:var(--te-dial-observed) }
+.te-deck .te-dial-scale .te-recommended-star { visibility:hidden; fill:var(--te-accent); font:700 11px 'DM Sans',sans-serif; letter-spacing:normal }
+.te-deck .te-dial-scale .recommended + .te-recommended-star { visibility:visible }
+.te-deck .te-dial-lamp { width:5px; height:5px; background:var(--te-dial-lamp);
+  box-shadow:inset 0 .5px 1px rgba(0,0,0,.45),0 .5px 0 var(--te-dial-lamp-lip) }
+.te-deck .te-dial-lamp[data-level=L] { left:462px; top:490px }
+.te-deck .te-dial-lamp[data-level=M] { left:462px; top:449px }
+.te-deck .te-dial-lamp[data-level=H] { left:497.5px; top:428.5px }
+.te-deck .te-dial-lamp[data-level=XH] { left:533px; top:449px }
+.te-deck .te-dial-lamp[data-level=MAX] { left:533px; top:490px }
+.te-deck .te-dial-lamp.observed { background:var(--te-accent); box-shadow:0 0 0 1.5px rgba(223,96,76,.25),0 0 7px rgba(223,96,76,.9) }
+.te-deck .te-detent-key { position:absolute; width:32px; height:30px; padding:0; border:0; border-radius:6px;
+  background:transparent; cursor:pointer; z-index:6 }
+/* bindTiers uses the midpoint of the printed label and lamp, offset by half the hit size. */
+.te-deck .te-detent-key[data-act="effort:low"] { left:444.15px; top:479.8px }
+.te-deck .te-detent-key[data-act="effort:medium"] { left:444.15px; top:433.8px }
+.te-deck .te-detent-key[data-act="effort:high"] { left:484px; top:410.8px }
+.te-deck .te-detent-key[data-act="effort:xhigh"] { left:523.85px; top:433.8px }
+.te-deck .te-detent-key[data-act="effort:max"] { left:523.85px; top:479.8px }
+.te-deck .te-detent-key:enabled:hover { background:rgba(223,96,76,.14) }
+.te-deck .te-detent-key[data-preview=true] { box-shadow:inset 0 -2px 0 var(--te-accent) }
+.te-deck .te-detent-key:disabled { pointer-events:none }
+.te-deck .te-dial { position:absolute; left:460px; top:432px; width:80px; height:80px; padding:0;
+  border:0; border-radius:50%; background:transparent; cursor:ns-resize; z-index:5; touch-action:none }
+.te-deck .te-dial-face > :not(svg) { position:absolute; border-radius:50% }
+.te-deck .te-dial-well { left:464px; top:436px; width:72px; height:72px;
+  background:var(--te-ring); box-shadow:var(--te-ring-shadow) }
+.te-deck :is(.te-dial-skirt,.te-dial-knurl,.te-dial-index) { left:466px; top:438px; width:68px; height:68px }
+.te-deck .te-dial-skirt { background:var(--te-skirt); box-shadow:var(--te-skirt-shadow) }
+.te-deck .te-dial-knurl {
   background:repeating-conic-gradient(rgba(0,0,0,.20) 0 1.2deg,transparent 1.2deg 6deg);
   mask:radial-gradient(circle,transparent 0 31.5px,#000 32px 33.5px,transparent 34px);
 }
-.te-deck .te-dial i { position:absolute; inset:2px; z-index:1; pointer-events:none }
-.te-deck .te-dial i::before {
-  content:''; position:absolute; inset:11px; border-radius:50%; background:var(--te-accent);
-  box-shadow:0 0 0 .5px rgba(90,25,12,.45),0 1px 1.5px rgba(0,0,0,.25);
-}
-.te-deck .te-dial i::after {
-  content:''; position:absolute; top:14px; left:32.8px; width:2.4px; height:12px; background:#fff; border-radius:1.2px;
-  transform-origin:1.2px 20px; transform:rotate(var(--te-detent, -100deg));
-  transition:transform 140ms cubic-bezier(.3,1.35,.5,1);
-}
-.te-deck .te-dial:disabled i::after { transform:rotate(0deg) }
-.te-deck[data-reduce-motion=true] .te-dial i::after { transition:none }
+.te-deck .te-dial-cap { left:477px; top:449px; width:46px; height:46px; background:var(--te-accent);
+  box-shadow:0 0 0 .5px rgba(90,25,12,.45),0 1px 1.5px rgba(0,0,0,.25) }
+.te-deck .te-dial-index { transform:rotate(var(--te-detent,0deg)); transition:transform 140ms cubic-bezier(.3,1.35,.5,1) }
+.te-deck .te-dial-index i { position:absolute; left:32.8px; top:14px; width:2.4px; height:12px; border-radius:1.2px; background:#fff }
+.te-deck[data-reduce-motion=true] .te-dial-index { transition:none }
 .te-deck .te-top[data-where=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-where=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 'DM Sans',system-ui,sans-serif }
 .te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(124px,1fr) 88px 120px 66px; gap:4px }
@@ -529,7 +538,6 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 .te-deck[data-tour-step] .te-lower > * { visibility:hidden }
 .te-deck[data-tour-step="4"] .te-lower .te-time { position:absolute; top:57px; left:30px; right:5px; padding-block:0; visibility:visible }
 .te-deck[data-tour-step="3"] .te-dial { opacity:1 }
-.te-deck[data-tour-step="3"] .te-dial:disabled { --te-detent:0deg!important }
 .te-tour { position:absolute; top:242px; left:34px; right:9px; color:var(--te-ink) }
 .te-tour h2 { margin:0 0 5px; font:700 14px/18px 'DM Sans',system-ui,sans-serif; outline:none }
 .te-tour p { margin:0 0 4px; font:500 11px/14px 'DM Sans',system-ui,sans-serif; white-space:nowrap }
@@ -559,7 +567,8 @@ html[lang=en] .te-sub-panel-note { white-space:normal }
 #cockpit.te-deck[data-form=glance] { width:352px; height:396px; border-radius:12px }
 .te-deck[data-form=glance] .te-range, .te-deck[data-form=glance] [data-role=te-close], .te-deck[data-form=glance] [data-role=te-all],
 .te-deck[data-form=glance] [data-role=te-next], .te-deck[data-form=glance] .te-pages, .te-deck[data-form=glance] .te-models,
-.te-deck[data-form=glance] .te-dot, .te-deck[data-form=glance] .te-dial-scale, .te-deck[data-form=glance] .te-dial { display:none }
+.te-deck[data-form=glance] .te-dot, .te-deck[data-form=glance] .te-dial-face,
+.te-deck[data-form=glance] .te-dial, .te-deck[data-form=glance] .te-detent-key { display:none }
 .te-deck[data-form=glance] .te-brand { left:12px; top:12px; width:24px; height:24px }
 .te-deck[data-form=glance] .te-wordmark { left:44px; top:12px }
 .te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }
