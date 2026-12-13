@@ -66,6 +66,10 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 			out.Today.SubscriptionProjects = cockpitProjectScopes(u.Today.ProjectScopes, labels, scopedLimit, models)
 			out.Recent7d.SubscriptionProjects = cockpitProjectScopes(u.Recent7d.ProjectScopes, labels, scopedLimit, models)
 			out.Recent30d.SubscriptionProjects = cockpitProjectScopes(u.Recent30d.ProjectScopes, labels, scopedLimit, models)
+			modelLimit := min(max(1, scopedLimit), 128)
+			out.Today.UnboundModels = cockpitScopedModels(u.Today.UnboundModels, models, modelLimit)
+			out.Recent7d.UnboundModels = cockpitScopedModels(u.Recent7d.UnboundModels, models, modelLimit)
+			out.Recent30d.UnboundModels = cockpitScopedModels(u.Recent30d.UnboundModels, models, modelLimit)
 			if b, err := json.Marshal(out); err == nil && len(b) <= cockpitUsageBudget {
 				return out
 			}
@@ -105,12 +109,17 @@ func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit i
 func cockpitScopedModels(observations map[speed.UsageModelKey]speed.UsageModelObservation, models []digest.Model, limit int) []wire.CockpitUsageScopedModel {
 	byModel := map[string]wire.CockpitUsageScopedModel{}
 	for key, observed := range observations {
-		id := usageModel(key.Model, key.Source, models)
-		if id == nil {
-			continue
+		id := cockpitModelID(key.Model, key.Source, models)
+		display := cockpitUnlistedModelDisplay(id, key.Model)
+		modelKey := id
+		if id == "unknown" {
+			if display == nil {
+				continue
+			}
+			modelKey = "unlisted:" + *display
 		}
-		entry := byModel[*id]
-		entry.Model = *id
+		entry := byModel[modelKey]
+		entry.Model, entry.ModelDisplay = id, display
 		entry.Tokens += min(observed.Tokens, math.MaxInt64-entry.Tokens)
 		effort := reportedUsageEffort(observed.Effort, observed.EffortStatus)
 		if observed.LastAt.After(entry.LastObservedAt) || (observed.LastAt.Equal(entry.LastObservedAt) &&
@@ -118,19 +127,24 @@ func cockpitScopedModels(observations map[speed.UsageModelKey]speed.UsageModelOb
 			entry.LastObservedAt = observed.LastAt.UTC()
 			entry.Effort = effort
 		}
-		byModel[*id] = entry
+		byModel[modelKey] = entry
 	}
-	out := make([]wire.CockpitUsageScopedModel, 0, len(byModel))
-	for _, entry := range byModel {
-		out = append(out, entry)
+	keys := make([]string, 0, len(byModel))
+	for key := range byModel {
+		keys = append(keys, key)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Tokens != out[j].Tokens {
-			return out[i].Tokens > out[j].Tokens
+	sort.Slice(keys, func(i, j int) bool {
+		if a, b := byModel[keys[i]].Tokens, byModel[keys[j]].Tokens; a != b {
+			return a > b
 		}
-		return out[i].Model < out[j].Model
+		return keys[i] < keys[j]
 	})
-	return out[:min(len(out), limit)]
+	keys = keys[:min(len(keys), limit)]
+	out := make([]wire.CockpitUsageScopedModel, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, byModel[key])
+	}
+	return out
 }
 
 // cockpitUsageBudget: the encoded size the usage ranking may take in a cockpit update (a quarter of the 1 MiB
@@ -254,6 +268,9 @@ func usageSession(r speed.UsageRow, labels bool, models []digest.Model) wire.Coc
 	}
 	s.CostUsd, s.CostState = usageCost(r.Cost)
 	s.Model = usageModel(r.Model, r.Source, models)
+	if s.Model == nil && !s.ModelApprox {
+		s.ModelDisplay = cockpitUnlistedModelDisplay("unknown", r.Model)
+	}
 	return s
 }
 

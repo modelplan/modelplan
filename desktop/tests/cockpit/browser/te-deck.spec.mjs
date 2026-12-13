@@ -128,15 +128,15 @@ for (const theme of ['day', 'night']) {
     await expect(deck).toHaveAttribute('data-reduce-motion', 'false');
     const dial = page.getByRole('button', { name: 'Effort preview' });
     expect(await dial.boundingBox()).toEqual({ x: 460, y: 432, width: 80, height: 80 });
-    await expect(dial.locator('.te-dial-face')).toHaveCSS('width', '72px');
+    await expect(deck.locator('.te-dial-well')).toHaveCSS('width', '72px');
     await page.mouse.move(461, 472);
     expect(await dial.evaluate(button => document.elementFromPoint(461, 472) === button)).toBe(true);
     await expect(page.locator('[data-role=te-next]')).toHaveCSS('opacity', '0.3');
     await expect(page.locator('[data-role=te-screen]')).toHaveCSS('box-shadow',
       theme === 'day' ? 'rgba(0, 0, 0, 0.95) 0px 1px 1.5px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px' :
         'rgba(255, 255, 255, 0.1) 0px 0px 0px 0.5px');
-    expect(await dial.locator('i').evaluate(node => {
-      const style = getComputedStyle(node, '::after');
+    expect(await deck.locator('.te-dial-index').evaluate(node => {
+      const style = getComputedStyle(node);
       return [style.transitionDuration, style.transitionTimingFunction];
     })).toEqual(['0.14s', 'cubic-bezier(0.3, 1.35, 0.5, 1)']);
   });
@@ -301,12 +301,14 @@ for (const theme of ['day', 'night']) {
       const svg = node.ownerSVGElement.getBoundingClientRect();
       return [node.textContent, [svg.x + node.x.baseVal.getItem(0).value, svg.y + node.y.baseVal.getItem(0).value]];
     })));
-    expect(Object.keys(labels)).toEqual(['L', 'M', 'H', 'XH', 'MAX']);
-    const cx = dial.x + dial.width / 2, cy = dial.y + dial.height / 2;
-    for (const [x, y] of Object.values(labels)) expect(Math.abs(Math.hypot(x - cx, y - cy) - 51)).toBeLessThanOrEqual(0.5);
-    for (const [left, right] of [['L', 'MAX'], ['M', 'XH']]) {
-      expect(labels[left][0] + labels[right][0]).toBeCloseTo(2 * cx, 0);
-      expect(labels[left][1]).toBeCloseTo(labels[right][1], 0);
+    const frame = await deck.boundingBox();
+    expect([dial.x - frame.x, dial.y - frame.y, dial.width, dial.height]).toEqual([460, 432, 80, 80]);
+    const prototypeLabels = { L: [455.8, 501.1], M: [455.8, 450.1], H: [500, 424.6],
+      XH: [544.2, 450.1], MAX: [544.2, 501.1] };
+    expect(Object.keys(labels)).toEqual(Object.keys(prototypeLabels));
+    for (const [code, [x, y]] of Object.entries(prototypeLabels)) {
+      expect(labels[code][0] - frame.x).toBeCloseTo(x, 2);
+      expect(labels[code][1] - frame.y).toBeCloseTo(y, 2);
     }
     const availability = await deck.getByRole('heading', { name: /^Available:/ }).innerText();
     for (const name of ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI']) expect(availability).toContain(name);
@@ -475,7 +477,7 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
   expect(await receive('display', { data: readings() })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
-  const duration = () => dial.locator('i').evaluate(node => getComputedStyle(node, '::after').transitionDuration);
+  const duration = () => page.locator('.te-dial-index').evaluate(node => getComputedStyle(node).transitionDuration);
   await expect.poll(duration).toBe('0.14s');
   const before = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
@@ -564,8 +566,7 @@ test.describe('signed D24 shared controls', () => {
     const dial = page.locator('[data-role=te-dial]');
     await expect(dial).toBeDisabled();
     await expect(page.locator('[data-role=te-detent].current')).toHaveCount(0);
-    expect(await dial.locator('i').evaluate(node => getComputedStyle(node, '::after').transform))
-      .toBe('matrix(1, 0, 0, 1, 0, 0)');
+    await expect(page.locator('.te-dial-index')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   });
 });
 
@@ -712,18 +713,25 @@ test('D712: the low and medium recommendations clear the labels and lamps', asyn
   const data = readings();
   const publication = data.details.publication.models[0];
   const label = page.locator('[data-role=te-detent].recommended');
-  const lamp = page.locator('[data-role=te-detent].recommended + circle');
-  const star = page.locator('[data-role=te-detent].recommended + circle + .te-recommended-star');
+  const star = page.locator('[data-role=te-detent].recommended + .te-recommended-star');
   for (const theme of ['day', 'night']) {
     expect(await receive('appearance', { ...appearance, theme })).toBe(true);
     for (const [effort, code] of [['low', 'L'], ['medium', 'M']]) {
+      const lamp = page.locator(`.te-dial-lamp[data-level=${code}]`);
       publication.recommended = effort;
       for (const tier of publication.efforts) tier.star = tier.effort === effort;
       expect(await receive('display', { data })).toBe(true);
       await expect(label).toHaveText(code);
       await expect(star).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      const [starBox, labelBox, lampBox] = await Promise.all([star, label, lamp].map(item => item.boundingBox()));
+      const textBox = item => item.evaluate(node => {
+        const box = node.getBBox();
+        const transform = node.getScreenCTM();
+        const topLeft = new DOMPoint(box.x, box.y).matrixTransform(transform);
+        const bottomRight = new DOMPoint(box.x + box.width, box.y + box.height).matrixTransform(transform);
+        return { x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y };
+      });
+      const [starBox, labelBox, lampBox] = await Promise.all([textBox(star), textBox(label), lamp.boundingBox()]);
       expect(starBox.x).toBeGreaterThan(labelBox.x + labelBox.width);
       expect(starBox.x > lampBox.x + lampBox.width || starBox.x + starBox.width < lampBox.x ||
         starBox.y > lampBox.y + lampBox.height || starBox.y + starBox.height < lampBox.y).toBe(true);

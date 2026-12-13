@@ -53,9 +53,6 @@ test('MOT-2.3-13 cockpit leg: no spring, bounce or liquid timing',async({page})=
    }}};
   for(const sheet of document.styleSheets)walk(sheet.cssRules);
   for(const e of document.querySelectorAll('#cockpit, #cockpit *')){const s=getComputedStyle(e);found.push('live '+s.transitionTimingFunction+' '+s.animationTimingFunction);}
-  for(const pointer of document.querySelectorAll('.te-dial i')){
-    const s=getComputedStyle(pointer,'::after');found.push('live '+s.transitionTimingFunction+' '+s.animationTimingFunction);
-  }
   return found;});
  expect(timing.length).toBeGreaterThan(20);
  expect(timing.filter(t=>t.includes('cubic-bezier')).length).toBeGreaterThan(0);
