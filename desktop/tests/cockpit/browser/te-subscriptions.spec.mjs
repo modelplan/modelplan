@@ -68,6 +68,35 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
 });
 
+test('a declared plan stays visible without consent actions and leaves other subscriptions manageable', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const declaredID = 'declared:' + 'a'.repeat(64);
+  expect(await page.evaluate(id => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: [
+      { id, name: 'Team / EU', plan: '', status: 'reading', attached: true,
+        routes: [], location: 'Manual reading', last: '10:00', actions: [] },
+      { id: 'codex', tool: 'codex', name: 'Codex', plan: '', status: 'failed', attached: true,
+        routes: [], location: '', last: '', actions: ['dismiss'] },
+    ],
+  }), declaredID)).toBe(true);
+  await expect(page.getByRole('heading', { name: '2 subscriptions' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Team \/ EU/ })).toContainText('Manual reading');
+  await page.getByRole('button', { name: /Team \/ EU/ }).press('Enter');
+  await expect(page.locator('.te-sub-disclosure').getByRole('button')).toHaveCount(0);
+  await page.getByRole('button', { name: /Codex/ }).press('Enter');
+  await page.getByRole('button', { name: 'Dismiss' }).press('Enter');
+  expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'codex', value: 'dismiss' }]);
+  await page.getByRole('button', { name: 'Add…' }).press('Enter');
+  await expect(page.getByRole('button', { name: /Team \/ EU/ })).toHaveCount(0);
+});
+
 test('D692: English Never fits in both route disclosures and Chinese Reads uses the current read location', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });
   await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);

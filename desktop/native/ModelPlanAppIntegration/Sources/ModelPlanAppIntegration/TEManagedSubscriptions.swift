@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import CryptoKit
 import ModelPlanSettings
 import ModelPlanWire
 
@@ -9,12 +10,20 @@ import ModelPlanWire
         let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
-        let attached: Bool, dismissed: Bool
+        let attached: Bool, dismissed: Bool, isDeclared: Bool
         let routes: [String], actions: [String]
+        var panelID: String {
+            guard isDeclared else { return id }
+            // A declared member can contain a percent-encoded user key. Only the
+            // panel's read-only selection uses this fixed-length identifier.
+            let digest = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
+            return "declared:" + digest
+        }
         var wire: [String: Any] {
-            var result: [String: Any] = ["id": id, "tool": tool, "name": name, "plan": plan, "status": status, "location": location,
+            var result: [String: Any] = ["id": panelID, "name": name, "plan": plan, "status": status, "location": location,
                 "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
                 "attached": attached, "dismissed": dismissed, "routes": routes, "actions": actions]
+            if !isDeclared { result["tool"] = tool }
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             return result
@@ -102,6 +111,7 @@ import ModelPlanWire
         }
         let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
         return Array(toolIDs.flatMap { toolID -> [Row] in
+            let declared = toolID.hasPrefix("declared:")
             let tool = catalogue[toolID]?.first
             let accounts = byTool[toolID] ?? []
             let candidates: [SettingsSubscription?] = accounts.isEmpty ? [nil] : accounts.map { Optional($0) }
@@ -148,8 +158,9 @@ import ModelPlanWire
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                     } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
                 }
-                let isDismissed = status != "reading" && dismissed.contains(dismissalKey)
-                if isDismissed { actions = ["restore"] }
+                let isDismissed = !declared && status != "reading" && dismissed.contains(dismissalKey)
+                if declared { actions = [] }
+                else if isDismissed { actions = ["restore"] }
                 else if attached && status != "reading" { actions.append("dismiss") }
                 let observed = found?.observedAt
                 let formatter = DateFormatter()
@@ -158,11 +169,11 @@ import ModelPlanWire
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String((found?.name.value(language) ?? toolTitle(toolID)).prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
-                           status: status, location: localSource(toolID, route: source),
+                           status: status, location: declared ? text("Manual reading", "手动读数") : localSource(toolID, route: source),
                            last: observed.map(formatter.string(from:)) ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
-                           attached: attached, dismissed: isDismissed, routes: routes, actions: actions)
+                           attached: attached, dismissed: isDismissed, isDeclared: declared, routes: routes, actions: actions)
             }
         }.prefix(64))
     }
@@ -170,7 +181,7 @@ import ModelPlanWire
     func snapshot() -> [String: Any] {
         let entries = rows()
         var result: [String: Any] = ["subscriptionTools": entries.map(\.wire)]
-        if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) { result["subscriptionFocus"] = row.id }
+        if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) { result["subscriptionFocus"] = row.panelID }
         if let pending { result["subscriptionPending"] = ["id": pending.id, "action": pending.action] }
         return result
     }
@@ -188,7 +199,7 @@ import ModelPlanWire
     }
 
     func perform(tool id: String, action: String, window: NSWindow) {
-        guard let row = rows().first(where: { $0.id == id }) else { return }
+        guard let row = rows().first(where: { $0.id == id }), !row.isDeclared else { return }
         let tool = row.tool
         let controller = entry.controller
         if action == "confirm" || action == "confirm-history" {

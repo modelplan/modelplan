@@ -108,6 +108,43 @@ import ModelPlanWire
         XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
     }
 
+    func testManagementExportsDeclaredPlansAsReadOnlyRowsBesideTools() async throws {
+        let app = try application()
+        await app.reload()
+        let declaredTool = "declared:Team%20%2F%20EU"
+        let declaredMember = declaredTool + "#manual"
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: declaredMember, name: .init("Team / EU", "Team / EU"), source: .unavailable,
+                  tool: declaredTool, readRoute: .manual),
+            .init(id: "codex#runtime_rpc", name: .init("Codex", "Codex"), source: .unavailable,
+                  tool: "codex", readRoute: .runtimeRpc),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: snapshot), ready: { true })
+        entry.controller.onRetryTool = { _ in XCTFail("The declared plan has no reader to retry") }
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: declaredMember)
+        let state = panel.snapshot()
+        let tools = try XCTUnwrap(state["subscriptionTools"] as? [[String: Any]])
+        XCTAssertEqual(tools.count, 2)
+        let declared = try XCTUnwrap(tools.first)
+        let panelID = try XCTUnwrap(declared["id"] as? String)
+        XCTAssertNotNil(panelID.range(of: "^declared:[a-f0-9]{64}$", options: .regularExpression))
+        XCTAssertEqual(state["subscriptionFocus"] as? String, panelID)
+        XCTAssertEqual(declared["name"] as? String, "Team / EU")
+        XCTAssertNil(declared["tool"])
+        XCTAssertEqual(declared["routes"] as? [String], [])
+        XCTAssertEqual(declared["actions"] as? [String], [])
+        XCTAssertEqual(tools.last?["tool"] as? String, "codex")
+        XCTAssertEqual(tools.last?["actions"] as? [String], ["retry", "dismiss"])
+        let window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        panel.perform(tool: panelID, action: "retry", window: window)
+        panel.perform(tool: declaredMember, action: "retry", window: window)
+    }
+
     func testD692SubscriptionDisclosuresNameLocalizedReadingLocations() async throws {
         let app = try application()
         await app.reload()

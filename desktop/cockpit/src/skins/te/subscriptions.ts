@@ -23,6 +23,8 @@ export type TESubscriptionSnapshot = {
   subscriptionPending?: { id: string; action: keyof typeof confirmations };
 };
 
+const isDeclared = (tool: Tool) => tool.id.startsWith('declared:');
+
 export function validSubscriptions(value: Record<string, unknown>) {
   const bounded = (value: unknown, size: number) => typeof value === 'string' && value.length <= size;
   const oneOf = (value: unknown, allowed: readonly string[]) => typeof value === 'string' && allowed.includes(value);
@@ -38,7 +40,9 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
       Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
-      Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions)))) return false;
+      Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions)) &&
+      (!isDeclared(tool) || /^declared:[a-f0-9]{64}$/.test(tool.id) && tool.tool === undefined &&
+        tool.attached && tool.routes.length === 0 && tool.actions.length === 0))) return false;
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
   }
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
@@ -67,7 +71,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const tool = tools.find(entry => entry.id === selecting);
     const attached = tools.filter(entry => entry.attached && !entry.dismissed);
     const dismissed = tools.filter(entry => entry.dismissed);
-    const available = tools.filter(entry => !entry.dismissed);
+    const available = tools.filter(entry => !entry.dismissed && !isDeclared(entry));
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
     const routeDetails = (tool: Tool, mode: Route | undefined) =>
       mode === 'key' ? words.secure : tool.location || words.signIn;
@@ -106,10 +110,13 @@ export function subscriptionPanel(post: (message: string) => void) {
         const primary = actionFor(tool);
         const selected = expanded === tool.id || pending?.id === tool.id;
         const signIn = tool.status === 'signed-out';
-        const status = tool.status === 'failed' ? failure(tool) : tool.status !== 'reading' ? words[tool.status] :
-          [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
+        const declared = isDeclared(tool);
+        const status = declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
+          tool.status === 'failed' ? failure(tool) : tool.status !== 'reading' ? words[tool.status] :
+            [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
         const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' ? '·' : '?'}</i>`;
         const currentRoute = tool.activeRoute ?? tool.routes[0];
+        const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
           ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
           ${definition(words.last, tool.last || words.dash)}
@@ -126,7 +133,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
             <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b>
-            <small>${html([tool.plan, currentRoute ? routeName(currentRoute) : words.noRoute].filter(Boolean).join(' · '))}</small></span>
+            <small>${html([tool.plan, routeLabel].filter(Boolean).join(' · '))}</small></span>
           </button>
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
             ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
