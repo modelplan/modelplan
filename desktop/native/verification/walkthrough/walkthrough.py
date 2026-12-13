@@ -37,6 +37,7 @@ WIDGET_KEY = "ax:dock.ignition"
 WIDGET_WINDOW = "window-of:" + WIDGET_KEY
 WIDGET_TILES = "ax^:dock.subscription."
 CARD_NAME = "ax:dock.card.text.name"
+DECK_WINDOW = "window:ModelPlan"
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
 QUIT_SECONDS = 15
@@ -103,6 +104,10 @@ def resolve_all(tree, target):
             if window is not None and test(node) and window not in found:
                 found.append(window)
         return found
+    if target.startswith("window:"):
+        title = target[len("window:"):]
+        return [window for window in tree.get("windows", [])
+                if window.get("role") == "AXWindow" and window.get("title") == title]
     test = matcher(target)
     return [node for node, _ in nodes(tree) if test(node)]
 
@@ -488,7 +493,7 @@ class Walkthrough:
         # The cockpit's window, as the checks measure it, not just its page: the app prewarms the next page while the
         # cockpit is closed, and a page caught mid-prewarm once passed for an open cockpit, so the Air 1470x956 step
         # never clicked the icon and found nothing to measure (build 6a084a0e). "Open" must also hold a moment later.
-        target = "window-of:label:ModelPlan Cockpit"
+        target = DECK_WINDOW
         shown = resolve(self.full_tree(), target) is not None
         if shown and action["want"] == "open":
             self.host.sleep(1.5)
@@ -543,6 +548,12 @@ class Walkthrough:
                 self.host.sleep(0.3)
         raise WalkthroughError("widget did not resize to %s%s" %
                                (action["size"], " (" + str(failure) + ")" if failure else ""))
+
+    def op_recordSettingsContents(self, action):
+        window = self.need(action["target"])
+        self.measures["settingsOptionsVisible"] = any(
+            node.get("role") == "AXCheckBox" and visible(node) for node, _ in walk(window)
+        )
 
     def op_key(self, action):
         self.host.helper("key", action["name"])

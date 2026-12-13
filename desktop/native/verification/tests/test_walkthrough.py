@@ -176,6 +176,13 @@ class Targets(unittest.TestCase):
 
 
 class WidgetTargets(unittest.TestCase):
+    def test_settings_web_area_cannot_resolve_as_the_deck_window(self):
+        web = {"role": "AXWebArea", "label": "ModelPlan Cockpit", "frame": [30, 40, 456, 416]}
+        settings = {"role": "AXWindow", "title": "ModelPlan Settings", "frame": web["frame"], "children": [web]}
+        deck = {"role": "AXWindow", "title": "ModelPlan", "frame": [700, 40, 580, 528], "children": [web]}
+        self.assertIsNone(w.resolve({"windows": [settings]}, w.DECK_WINDOW))
+        self.assertIs(w.resolve({"windows": [settings, deck]}, w.DECK_WINDOW), deck)
+
     def test_te_top_key_resolves_widget_window_and_tiles_in_order(self):
         tree = {"windows": [widget()]}
         self.assertEqual(w.resolve(tree, w.WIDGET_WINDOW)["frame"], [0, 100, 56, 140])
@@ -274,7 +281,7 @@ class DogfoodSeed(unittest.TestCase):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
         self.assertEqual(chosen["j-page-breakdown"]["checks"], [{"on": "label:去向"}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒 · ")
-        self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "label:重放引导"})
+        self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "window:ModelPlan Settings"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
         self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
@@ -701,7 +708,7 @@ class NewChecks(unittest.TestCase):
     def test_toggle_open_clicks_the_icon_when_a_prewarmed_page_only_passes_by(self):
         # Build 6a084a0e, air-1470x956: a page caught mid-prewarm passed for an open cockpit, so the icon was never
         # clicked and the check found nothing. "Already open" must hold a moment later, as the cockpit window.
-        cockpit = {"windows": [{"role": "AXWindow", "frame": [700, 30, 541, 775], "children": [
+        cockpit = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": [700, 30, 541, 775], "children": [
                        {"role": "AXWebArea", "label": "ModelPlan Cockpit", "frame": [700, 30, 541, 775]}]}],
                    "extras": {"children": [{"role": "AXMenuBarItem", "frame": [700, 0, 60, 24]}]}}
         empty = {"windows": [], "extras": cockpit["extras"]}
@@ -739,7 +746,7 @@ class NewChecks(unittest.TestCase):
     def test_the_air_steps_require_the_whole_te_deck_to_fit(self):
         for step_id in ("air-1440x900", "air-1470x956"):
             step = next(s for s in self.STEPS if s["id"] == step_id)
-            self.assertIn({"fits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
+            self.assertIn({"fits": w.DECK_WINDOW}, step["checks"], step_id)
 
     def test_a_harness_fault_fails_the_step_and_the_walk_goes_on(self):
         class Broken(FakeHost):
