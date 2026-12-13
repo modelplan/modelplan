@@ -84,13 +84,33 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     }
   };
   render(null);
+  let pointerNavigated = false;
+  // D24 subs25: primary mouse presses navigate. Native operations still require a button click.
+  if (subscriptions) {
+    const navigation = new Set(['add', 'back', 'expand', 'pick', 'route']);
+    root.addEventListener('pointerdown', event => {
+      if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
+      pointerNavigated = false;
+      if (event.pointerType !== 'mouse' || !(event.target instanceof Element) || !current) return;
+      const button = event.target.closest('button') ??
+        event.target.closest('.te-sub-manage-row')?.querySelector('button.te-sub-summary');
+      if (!(button instanceof HTMLButtonElement) || button.disabled || !navigation.has(button.dataset.subAction ?? '')) return;
+      event.preventDefault();
+      pointerNavigated = true;
+      subscriptions.activate(button);
+      render(current);
+    });
+  }
   root.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    // Pointer-down can replace the target with another action under the pointer.
+    if (pointerNavigated && event.detail !== 0) { pointerNavigated = false; return; }
     const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
-    if (!event.isTrusted || !button) return;
+    if (!button) return;
     if (button.dataset.action === 'close') { close(); return; }
     if (!current) return;
     if (subscriptions && button.dataset.subAction) {
-      subscriptions.click(button);
+      subscriptions.activate(button);
       render(current);
       return;
     }

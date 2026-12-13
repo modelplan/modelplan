@@ -53,6 +53,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       ` aria-label="${html(spokenName)}"`}>${html(name)}</button>`;
   const send = (key: string, value: string) => post(JSON.stringify({ action: 'manage', key, value }));
 
+  // D24 prototype subs25 / list25 / add25. Account facts and mutations stay at the native boundary.
   function render(state: TESubscriptionSnapshot, locale: Locale) {
     const words = teSubscriptionWords[locale];
     tools = state.subscriptionTools ?? [];
@@ -86,10 +87,12 @@ export function subscriptionPanel(post: (message: string) => void) {
     const choice = tool && adding ? heading(words.connect.replace('{name}', () => tool.name), words.chooseRoute) + `
       <div class="te-sub-route">${tool.routes.map(mode => `<button type="button" class="${mode === route ? 'te-sub-primary' : 'te-sub-outline'}"
         data-sub-action="route" data-sub-id="${mode}" aria-pressed="${mode === route}">${words[mode]}</button>`).join('')}</div>
-      <div class="te-sub-disclosure"><dl>${definition(words.reads, routeDetails(tool, route))}
-      ${definition(words.never, words.limits)}</dl>
-      ${route === 'key' && tool.actions.includes('key') ? button(words.enterKey + ' ⏎', 'submit', tool.id) :
-        route === 'local' && tool.actions.includes('allow') ? button(words.allowRead + ' ⏎', 'submit', tool.id) : ''}</div>` : '';
+      <div class="te-sub-disclosure"><dl>
+      ${route === 'local' ? definition(words.from, routeDetails(tool, route)) + definition(words.found, words.localDetected) :
+        definition(words.stored, routeDetails(tool, route))}
+      ${definition(words.reads, words.quotaEndpoint)}${definition(words.never, words.limits)}</dl>
+      <div class="te-sub-disclosure-actions">${route === 'key' && tool.actions.includes('key') ? button(words.enterKey + ' ⏎', 'submit', tool.id) :
+        route === 'local' && tool.actions.includes('allow') ? button(words.allowRead + ' ⏎', 'submit', tool.id) : ''}</div></div>` : '';
     const add = heading(words.addTitle, words.pickOne) + `<div class="te-sub-grid">${available.map(tool =>
       `<button type="button" data-sub-action="pick" data-sub-id="${html(tool.id)}" ${tool.attached || !tool.routes.length ? 'disabled' : ''}>
         ${brand(tool.tool ?? tool.id, tool.name)}<b>${html(tool.name)}</b>
@@ -110,18 +113,18 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${definition(words.last, tool.last || words.dash)}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
             (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
-          ${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' ||
+          <div class="te-sub-disclosure-actions">${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' ||
             (action === 'key' && primary !== 'key')).map(action => {
               if ((action === 'history' || action === 'revoke' || action === 'remove') && pending?.id === tool.id && pending.action === action) {
                 return button(words[confirmations[action]], action === 'history' ? 'confirm-history' : 'confirm', tool.id, 'te-sub-outline');
               }
               return button(words[action], action, tool.id, 'te-sub-outline');
-            }).join('')}</div>` : '';
+            }).join('')}</div></div>` : '';
         return `<div class="te-sub-manage-row" data-expanded="${selected}">
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
-            ${brand(tool.tool ?? tool.id, tool.name)}<b>${html(tool.name)}</b>
-            <small>${html([tool.plan, currentRoute ? routeName(currentRoute) : words.noRoute].filter(Boolean).join(' · '))}</small>
+            <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b>
+            <small>${html([tool.plan, currentRoute ? routeName(currentRoute) : words.noRoute].filter(Boolean).join(' · '))}</small></span>
           </button>
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
             ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
@@ -131,24 +134,25 @@ export function subscriptionPanel(post: (message: string) => void) {
       }).join('') : empty(words.empty, words.emptyHint)) +
       (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>
         ${dismissed.map(tool => `<div class="te-sub-manage-row"><span class="te-sub-summary">
-          ${brand(tool.tool ?? tool.id, tool.name)}<b>${html(tool.name)}</b></span>
+          <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b></span></span>
           <span class="te-sub-status">${html(words[tool.status])}</span>
           <div class="te-sub-row-action">${button(words.restore, 'restore', tool.id, 'te-sub-outline')}</div></div>`).join('')}</details>` : '');
     return {
       add: button(adding ? words.back : words.add, adding ? 'back' : 'add', '', 'te-key'),
-      body: `<div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>
+      body: `<div class="te-sub-frame" aria-hidden="true"></div><div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>
         <p class="te-sub-panel-note">${words.footer}</p>`,
     };
   }
 
   return {
     render,
-    click(button: HTMLButtonElement) {
+    // D24 act25: selecting a row toggles its disclosure, and the header key returns Add to the list.
+    activate(button: HTMLButtonElement) {
       const action = button.dataset.subAction ?? '', id = button.dataset.subId ?? '';
       const tool = tools.find(entry => entry.id === id);
       switch (action) {
       case 'add': adding = true; selecting = ''; return;
-      case 'back': if (selecting) selecting = ''; else adding = false; return;
+      case 'back': adding = false; selecting = ''; return;
       case 'pick':
         if (tool && tool.routes.length) { adding = true; selecting = tool.id; route = tool.routes.includes('local') ? 'local' : 'key'; }
         return;

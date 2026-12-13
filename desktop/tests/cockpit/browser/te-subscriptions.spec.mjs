@@ -36,6 +36,11 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   await page.getByRole('button', { name: 'Add…' }).click();
   await page.getByRole('button', { name: /ZCode/ }).click();
   await page.getByRole('button', { name: 'Paste an API key' }).click();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByRole('heading', { name: '1 subscription' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add…' }).click();
+  await page.getByRole('button', { name: /ZCode/ }).click();
+  await page.getByRole('button', { name: 'Paste an API key' }).click();
   await expect(page.locator('input[type=password]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Continue to secure entry' }).click();
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
@@ -200,7 +205,7 @@ test('D771 b14-owner-11/12: Subscriptions asks for native state and lets a user 
   await expect(page.getByRole('heading', { name: '订阅', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '4 个订阅' })).toBeVisible();
   const d24 = await page.locator('.te-sub-manage-row').first().evaluate(row => {
-    const frame = row.closest('.te-sub-manage-screen').getBoundingClientRect();
+    const frame = row.closest('[data-panel=subscriptions]').querySelector('.te-sub-frame').getBoundingClientRect();
     return [frame.width, frame.height, row.getBoundingClientRect().height,
       row.querySelector('.te-sub-status').getBoundingClientRect().left];
   });
@@ -215,4 +220,35 @@ test('D771 b14-owner-11/12: Subscriptions asks for native state and lets a user 
   await page.getByText('已忽略的订阅', { exact: true }).press('Enter');
   await page.getByRole('button', { name: '恢复', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'restore' });
+});
+
+test('D772 ports D24’s layered window and selects a subscription from its whole row on pointer down', async ({ page }) => {
+  await openZCode(page, { routes: ['local', 'key'], activeRoute: 'local', actions: ['key', 'revoke'] });
+  const window = page.locator('[data-panel=subscriptions]');
+  const boxes = await window.evaluate(panel => {
+    const origin = panel.getBoundingClientRect();
+    const box = selector => {
+      const child = panel.querySelector(selector);
+      if (!child) return null;
+      const { x, y, width, height } = child.getBoundingClientRect();
+      return [x - origin.x, y - origin.y, width, height];
+    };
+    return ['.te-sub-frame', '.te-sub-manage-screen', 'header [data-sub-action]', '.te-panel-close', '.te-sub-panel-note'].map(box);
+  });
+  expect(boxes.slice(0, 4)).toEqual([[12, 44, 512, 356], [16, 48, 504, 348], [360, 12, 76, 24], [444, 12, 76, 24]]);
+  expect(boxes[4].slice(0, 2)).toEqual([20, 412]);
+
+  const disclosure = page.locator('#te-sub-zai');
+  await expect(disclosure).toBeVisible();
+  const status = await page.locator('.te-sub-status').boundingBox();
+  await page.mouse.move(status.x + status.width / 2, status.y + status.height / 2);
+  await page.mouse.down();
+  await expect(disclosure).toHaveCount(0);
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+
+  await page.getByRole('button', { name: 'Add…' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Add a subscription' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).press('Enter');
+  await expect(page.getByRole('heading', { name: '1 subscription' })).toBeVisible();
 });
