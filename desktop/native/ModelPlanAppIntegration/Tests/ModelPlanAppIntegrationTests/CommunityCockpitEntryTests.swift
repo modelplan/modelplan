@@ -115,6 +115,40 @@ final class CommunityCockpitEntryTests:XCTestCase {
         }
     }
 
+    /// D770 (macrevb-1767-1): the official beta package (release identity, entry open, beta channel, no owner-test
+    /// marker) is admitted by the production page factory and renders the TE deck from the pinned official page, not
+    /// the Rocket; the same release bundle on the stable channel renders the Rocket (its entry is closed, above).
+    @MainActor func testD770BetaReleasePackageRendersTheTEDeckNotTheRocket() async throws {
+        guard NSScreen.main != nil else { throw XCTSkip("Needs a display for the packaged cockpit") }
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard CommunityCockpitApplicationFactory.manifestPins["official"] != nil,
+              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path)
+        else { throw XCTSkip("Build the official cockpit edition and generate its pins") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("d770-page-" + UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let app = NSApplication.shared, initialAppearance = app.appearance
+        defer { app.appearance = initialAppearance }
+        app.appearance = NSAppearance(named: .aqua)
+        for (channel, expected) in [("beta", "silver"), ("stable", "rocket")] {
+            let bundle = try Self.betaReleaseShapedApp(at: root.appendingPathComponent(channel), helper: helper, official: official,
+                                                       channel: channel, entryOpen: channel == "beta")
+            XCTAssertTrue(CommunityConsentBundleIdentity.matches(bundle: bundle))
+            XCTAssertFalse(CommunityConsentBundleIdentity.matchesOwnerTest(bundle: bundle))
+            let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings-\(channel)"))
+            let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
+            owner.adoptAppearance(await store.snapshot(), applied: nil)
+            let page = try owner.makePage(context: .init(sessionID: UUID(), storeEpoch: "d770-\(channel)", generation: 1),
+                                          executable: bundle.appendingPathComponent("Contents/Helpers/modelplan"))
+            page.open()
+            defer { page.discard() }
+            try await assertFinish(expected, page: page)
+            if channel == "beta" { XCTAssertEqual(page.verificationLayout?.usesTE, true) }
+        }
+    }
+
     @MainActor private func assertFinish(_ expected: String, page: CockpitWindowController) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         var actual: String?
@@ -597,6 +631,43 @@ final class CommunityCockpitEntryTests:XCTestCase {
             entry.composition.dock.perform(NSSelectorFromString("openConsole"))
             XCTAssertEqual(constructed,enabled ? 1 : 0,mode)
             XCTAssertEqual(surface.shows,enabled ? 2 : 0,mode)
+            await entry.composition.stop()
+        }
+    }
+    // D770 (macrevb-1767-1): the official beta package opens the cockpit through the normal entry from its packaged
+    // Info.plist alone (release identity, no owner-test marker) and its page owner selects the TE deck; the stable
+    // package keeps the entry closed and the Rocket selection. Fails with the pre-D770 factory (TE only for the marker).
+    @MainActor func testD770BetaReleasePackageOpensTEThroughNormalEntryAndStableStaysClosed() async throws {
+        for (channel, enabled) in [("beta", true), ("stable", false)] {
+            let root=FileManager.default.temporaryDirectory.appendingPathComponent("d770-\(channel)-"+UUID().uuidString).resolvingSymlinksInPath()
+            defer { try? FileManager.default.removeItem(at:root) }
+            try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+            let helper=root.appendingPathComponent("synthetic-helper"),page=root.appendingPathComponent("page")
+            try Data("synthetic helper".utf8).write(to:helper)
+            try FileManager.default.createDirectory(at:page,withIntermediateDirectories:true)
+            try Data("synthetic page".utf8).write(to:page.appendingPathComponent("index.html"))
+            let app=try Self.betaReleaseShapedApp(at:root.appendingPathComponent("pkg"),helper:helper,official:enabled ? page : nil,
+                                                  channel:channel,entryOpen:enabled)
+            XCTAssertTrue(CommunityConsentBundleIdentity.matches(bundle:app),"\(channel): the release consent identity")
+            XCTAssertFalse(CommunityConsentBundleIdentity.matchesOwnerTest(bundle:app),"\(channel): not an owner test build")
+            let store=try EngineRowsEntry.makeSettingsStore(applicationSupport:root.appendingPathComponent("support"),preferredLanguages:["en"])
+            // The page owner the production factory builds for this bundle: TE deck for beta, never for stable.
+            let owner=CockpitConsoleOwner(bundle:app,settingsStore:store)
+            XCTAssertEqual(owner.usesTE,enabled,channel)
+            owner.adoptAppearance(await store.snapshot(),applied:nil)
+            XCTAssertEqual([CockpitAppearance.Skin.teSystem,.teSilver,.teBlack].contains(owner.appearance.skin),enabled,"\(channel): \(owner.appearance.skin)")
+            let surface=ConsoleRouteProbe(); var constructed=0
+            let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/not-launched"),applicationVersion:"synthetic",allowedEnvironment:[:]),settingsStore:store,createsNativePanels:false,bundleURL:app,
+                makeClient:{_,_ in RouteClient()},makeConsole:{_ in constructed += 1; return surface},activateSettings:{})
+            XCTAssertEqual(entry.cockpitEntryEnabled,enabled,channel)
+            await entry.prepare(); entry.composition.dock.setPresentationAllowed(true); entry.renderMenu()
+            let status=try XCTUnwrap(entry.liveStatusMenu)
+            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Cockpit" : "Coming soon") }, channel)
+            XCTAssertEqual(item.isEnabled,enabled,channel)
+            entry.perform(NSSelectorFromString("showConsoleMenu"))
+            entry.composition.dock.perform(NSSelectorFromString("openConsole"))
+            XCTAssertEqual(constructed,enabled ? 1 : 0,channel)
+            XCTAssertEqual(surface.shows,enabled ? 2 : 0,channel)
             await entry.composition.stop()
         }
     }
