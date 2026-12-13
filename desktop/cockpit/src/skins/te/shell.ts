@@ -31,9 +31,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   wireInput(c);
   wireTape(c);
   wireKeyPress(c);
-  if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
-    if (!c.abort.signal.aborted && c.screenPage === 3) c.refresh();
-  });
 
   const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
@@ -47,14 +44,10 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
-      const nextRange = value.range ?? INITIAL_RANGE;
-      if (nextRange !== c.range) c.preview = null;
-      c.range = nextRange;
+      c.range = value.range ?? INITIAL_RANGE;
       const revision = value.scopeRevision ?? 0;
       const nextScope = (!c.scope.startsWith('consent:') || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
-      if (nextScope !== c.scope) {
-        c.gap = null; c.modelID = ''; c.preview = null; c.pages.models.onLeave();
-      }
+      if (nextScope !== c.scope) c.gap = null;
       c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
       c.refresh();

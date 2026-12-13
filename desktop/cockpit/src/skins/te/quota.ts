@@ -2,8 +2,6 @@
 import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, memberOrder } from '../../members.js';
-import { memberModelList } from '../../plan-models.js';
-import { toolDevelopers } from '../../session-binding.js';
 import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -111,8 +109,6 @@ export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
 export interface ModelKey {
   model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
   current: string | null;
-  used: boolean;
-  owner?: QuotaRow;
 }
 
 export function publishedModelLookup(details: WireCockpitData['details']) {
@@ -124,8 +120,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  const published = publishedModelLookup(data.details);
-  const byID = new Map<string, ModelKey['model']>(published);
+  const byID = new Map<string, ModelKey['model']>(publishedModelLookup(data.details));
   const observedID = (id: string | null, display?: string) => {
     if (id && byID.has(id)) return id;
     if ((id && id !== 'unknown') || !display) return;
@@ -205,24 +200,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     addUsage(session.model, session.effort, session.at,
       counted.get(session.position)?.has(session.model) ? 0 : session.tokens, session.position);
   }
-  const inventory = new Map<string, QuotaRow>();
-  for (const row of rows) {
-    if (!positions.has(row.id) || row.consent) continue;
-    const list = memberModelList(data, row.row.id, row.account?.plan.id, row.id);
-    const developer = toolDevelopers[row.row.id] ?? toolDevelopers[row.row.vendorKey ?? ''];
-    for (const model of published.values()) {
-      const eligible = list ? list.has(model.id) : !!developer && model.developerId === developer;
-      if (eligible && !inventory.has(model.id)) inventory.set(model.id, row);
-    }
-  }
-  const used = [...usages].map(([id, use]) => {
-    const model = byID.get(id)!;
-    const current = model.efforts.some(level => level.effort === use.current) ? use.current : model.recommended || null;
-    return { ...use, model, current, used: true, owner: inventory.get(id) ?? rows[use.position] };
-  }).sort((a, b) => b.tokens - a.tokens ||
-    Number(b.current === b.model.recommended) - Number(a.current === a.model.recommended) || a.position - b.position);
-  return [...used, ...[...inventory].filter(([id]) => !usages.has(id)).map(([id, owner]) => {
-    const model = byID.get(id)!;
-    return { model, owner, current: model.recommended || null, used: false };
-  })];
+  return [...usages].map(([id, use]) => ({ model: byID.get(id)!, ...use })).sort((a, b) =>
+    b.tokens - a.tokens || Number(b.current === b.model.recommended) - Number(a.current === a.model.recommended) || a.position - b.position);
 }

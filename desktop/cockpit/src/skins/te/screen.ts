@@ -28,14 +28,9 @@ export function refresh(c: TE) {
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
   const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
-  const allModels = c.scope === 'all';
-  c.models = c.model ? modelKeys(c.model.data, selected ? [selected] : allModels ? c.rows : [], c.range, now, allModels) : [];
-  if (c.screenPage !== 3) c.models = c.models.filter(entry => entry.used);
-  if (!c.models.some(entry => entry.model.id === c.modelID)) {
-    c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; c.pages.models.onLeave();
-  }
+  c.models = c.model ? modelKeys(c.model.data, selected ? [selected] : c.rows, c.range, now, c.scope === 'all') : [];
+  if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
-  if (c.preview && !key?.model.efforts.some(tier => tier.effort === c.preview)) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
@@ -61,7 +56,7 @@ export function refresh(c: TE) {
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
     c.more ? moreModelsHTML(c) :
-    pageView && (pageView.showsFailed || !selected?.failed) && (pageId === 'models' || !(c.preview && key && !c.holdingDial)) ? pageView.lower : quotaView.lower;
+    pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   c.top.setAttribute('aria-label', heading);
   c.top.dataset.single = String(!!selected || !!focusedTool);
   c.top.dataset.usage = String(pageId === 'usage');
@@ -76,18 +71,14 @@ export function refresh(c: TE) {
     pageMarker}</header>
       ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
       ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
-  const active = document.activeElement;
-  const focusedTop = (active instanceof HTMLButtonElement || active instanceof SVGElement) && c.top.contains(active)
-    ? active.dataset : undefined;
+  const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
+    ? document.activeElement.dataset : undefined;
   if (c.top.dataset.html !== topHTML) {
     c.top.innerHTML = topHTML;
     c.top.dataset.html = topHTML;
     animateReadings(c);
     if (focusedTop?.role === 'page-index') {
       c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
-    } else if (focusedTop?.modelId) {
-      const point = c.top.querySelector<SVGElement>(`[data-model-id="${CSS.escape(focusedTop.modelId)}"]`);
-      (point ?? c.buttons('te-page-key')[3])?.focus({ preventScroll: true });
     } else if (focusedTop?.gapRow && focusedTop.gapWindow) {
       const selector = `[data-gap-row="${CSS.escape(focusedTop.gapRow)}"][data-gap-window="${CSS.escape(focusedTop.gapWindow)}"]`;
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });

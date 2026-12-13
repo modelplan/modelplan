@@ -67,7 +67,7 @@ export interface TE {
   pages: TEPages;
   /** Set by the shell, so modules can ask for a repaint or an action without importing each other. */
   refresh: () => void;
-  act: (action: string, button?: HTMLElement | SVGElement) => void;
+  act: (action: string, button?: HTMLButtonElement) => void;
   readonly text: (key: keyof typeof teCopy.en) => string;
   readonly local: (value: { en: string; zh: string }) => string;
   readonly shortTime: (at: number) => string;

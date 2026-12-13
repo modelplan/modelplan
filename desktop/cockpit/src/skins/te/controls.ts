@@ -4,7 +4,6 @@ import { teCommonWords, tePageNames, teRangeNames } from '../../strings/te/commo
 import { teModelWords } from '../../strings/te/models.js';
 import { brand } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
-import { hasModelLadder } from './model-lineup.js';
 import { pendingTools } from './overlays/consent.js';
 import { rowBrand } from './page.js';
 import { PAGE_SIZE, limiting } from './quota.js';
@@ -70,8 +69,7 @@ export function buildControls(c: TE) {
 /** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */
 export function paintDial(c: TE, key: ModelKey | undefined) {
   const dial = c.get<HTMLButtonElement>('te-dial');
-  dial.disabled = c.screenPage === 3 ? !hasModelLadder(key) :
-    !key?.current || !key.model.efforts.some(effort => effort.effort === key.current);
+  dial.disabled = !key?.current || !key.model.efforts.some(effort => effort.effort === key.current);
   dial.setAttribute('aria-label', c.text('preview'));
   const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.current ?? null;
   const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
