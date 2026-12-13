@@ -116,10 +116,10 @@ export function subscriptionPanel(post: (message: string) => void) {
             ${brand(tool.id, tool.name)}<b>${html(tool.name)}</b>
             <small>${html([tool.plan, currentRoute ? routeName(currentRoute) : words.noRoute].filter(Boolean).join(' · '))}</small>
           </button>
-          <span class="te-sub-status" data-state="${tool.status}">${plate}${html(status)}</span>
+          <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
+            ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${primary ? button(signIn ? words.retryLogin : words[primary],
-            primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id) : ''}
-            ${signIn ? `<small>${words.relogin}</small>` : ''}</div></div>${disclosure}`;
+            primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id) : ''}</div></div>${disclosure}`;
       }).join('') : empty(words.empty, words.emptyHint));
     return {
       add: button(adding ? words.back : words.add, adding ? 'back' : 'add', '', 'te-key'),

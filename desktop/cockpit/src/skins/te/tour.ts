@@ -29,7 +29,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     guide.setAttribute('aria-label', words.steps[0][0]);
     const forward = step === 0 ? words.start : step === highlights.length - 1 ? words.finish : words.next;
     guide.innerHTML = `<h2 tabindex="-1">${step ? `${step} / ${highlights.length - 1} · ` : ''}${html(title)}</h2>
-      <p>${html(line)}</p><p>${html(detail)}</p>
+      <p>${html(line)}</p>${detail ? `<p>${html(detail)}</p>` : ''}
       <div class="te-tour-controls">
         <button type="button" data-tour="next">${step === 0 || step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
         ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
