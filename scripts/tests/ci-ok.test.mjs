@@ -59,12 +59,15 @@ test("every pull_request or merge_group workflow is classed once; unknown runs f
 test("every queue workflow is required by exactly one check, and only gate machinery is ignored", () => {
   const both = [...requiredQueue("linux"), ...requiredQueue("mac")].sort();
   assert.deepEqual(both, [...R.QUEUE_WORKFLOWS].sort());
-  // The gate's own machinery, plus one named exception: the D709 report-only Rocket run.
-  const REPORT_ONLY = ".github/workflows/rocket-widget-report.yml";
-  assert.deepEqual(Object.keys(TABLE.ignore).sort(), [SELF_WORKFLOW, ...R.SELF_WORKFLOWS, REPORT_ONLY].sort());
+  // The gate's own machinery, plus the named report-only runs: the D709 Rocket run and the D815 opt-in TE fidelity report.
+  const REPORT_ONLY = ".github/workflows/rocket-widget-report.yml", FIDELITY_REPORT = ".github/workflows/te-fidelity-report.yml";
+  assert.deepEqual(Object.keys(TABLE.ignore).sort(), [SELF_WORKFLOW, ...R.SELF_WORKFLOWS, REPORT_ONLY, FIDELITY_REPORT].sort());
   assert.match(TABLE.ignore[REPORT_ONLY], /D709/);
-  assert.equal(classOf(REPORT_ONLY), null);
-  assert.ok(!R.QUEUE_WORKFLOWS.includes(REPORT_ONLY));
+  assert.match(TABLE.ignore[FIDELITY_REPORT], /D815/);
+  for (const report of [REPORT_ONLY, FIDELITY_REPORT]) {
+    assert.equal(classOf(report), null);
+    assert.ok(!R.QUEUE_WORKFLOWS.includes(report));
+  }
   assert.deepEqual(Object.values(CHECKS).sort(), ["linux", "mac"]);
 });
 
