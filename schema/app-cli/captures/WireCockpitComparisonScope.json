@@ -1,5 +1,5 @@
 {
-  "scope": "codex.runtime_usage",
+  "scope": "all",
   "models": [
     {
       "model": "synthetic",

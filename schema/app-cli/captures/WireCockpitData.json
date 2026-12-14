@@ -236,7 +236,7 @@
       "publicationId": "synthetic",
       "today": [
         {
-          "scope": "codex.runtime_usage",
+          "scope": "all",
           "models": [
             {
               "model": "synthetic",
@@ -255,7 +255,7 @@
       ],
       "recent7d": [
         {
-          "scope": "codex.runtime_usage",
+          "scope": "all",
           "models": [
             {
               "model": "synthetic",
@@ -274,7 +274,7 @@
       ],
       "recent30d": [
         {
-          "scope": "codex.runtime_usage",
+          "scope": "all",
           "models": [
             {
               "model": "synthetic",

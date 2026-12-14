@@ -115,6 +115,14 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 			Status: wire.PluginPlanned, Commands: [][]string{{"codex", "plugin", "marketplace", "add", "modelplan/modelplan"}, {"codex", "plugin", "add", "modelplan-codex@modelplan"}},
 			Completed: 0, Docs: "https://github.com/modelplan/modelplan/tree/main/codex"}), nil
 	}
+	if t == reflect.TypeFor[wire.CockpitComparisonScope]() {
+		// Scope is "all" or a subscription reference, never a consent scope (the name-based seed below).
+		models, err := m.seed(reflect.TypeFor[[]wire.CockpitComparisonModel](), "Models")
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		return reflect.ValueOf(wire.CockpitComparisonScope{Scope: "all", Models: models.Interface().([]wire.CockpitComparisonModel), OtherModels: 1}), nil
+	}
 	if t == reflect.TypeFor[time.Time]() {
 		return reflect.ValueOf(time.Date(2026, 10, 29, 12, 0, 0, 123456789, time.UTC)), nil
 	}
