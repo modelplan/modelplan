@@ -377,7 +377,8 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 					row.State, row.NextRetry = "unavailable:not_read", ""
 					budget, _ := readReaderAttempt(p.Cache, "zai")
 					switch {
-					case !zs.AttemptAt.IsZero():
+					case !zs.AttemptAt.IsZero() && !(zaiRefreshDeferred(p.Cache) && !zaiDeferredAt(p.Cache).Before(zs.AttemptAt)):
+						// A deferral note newer than the checkpoint wins (macrevb-1805-1): the first read is still running.
 						// b15-owner-1: an attempt was recorded but never finished (killed, or held by a prompt):
 						// name it instead of saying nothing ever ran.
 						row.State = "unavailable:reader_error:timeout"
@@ -385,7 +386,12 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 						// macrev2-1794-1/2: a user-asked refresh was deferred (lock or attempt budget) before
 						// any read finished; it says so, with the time until the reservation lets a read run.
 						row.State = refreshDeferredState
-						if wait := budget.NextAttemptAt.Sub(now); wait > 0 {
+						next := budget.NextAttemptAt
+						if next.Before(now) {
+							// P2-06: deferred by another read's lock, no reservation: the note's own floor.
+							next = zaiDeferredRetryAt(p.Cache)
+						}
+						if wait := next.Sub(now); wait > 0 {
 							row.NextRetry = fmt.Sprintf("%ds", int64(wait.Seconds()))
 						}
 					case budget.AttemptAt != nil:
@@ -474,7 +480,7 @@ func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) b
 // gates reserve before I/O; ordinary and diagnostic legacy dispatch share the
 // persistent floor and cached interval/backoff. No helper fallback is run.
 func RefreshReaderDiagnostics(ctx context.Context, p Paths, now time.Time) error {
-	err := refreshNative(ctx, InteractiveReaders(p), now, true)
+	err := refreshNative(withDeferralNote(ctx), InteractiveReaders(p), now, true)
 	home, _ := os.UserHomeDir()
 	for _, id := range localusage.HistoryProviders() {
 		if ctx.Err() != nil {
