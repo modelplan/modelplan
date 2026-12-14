@@ -59,7 +59,7 @@ for (const form of ['deck', 'glance']) {
     expect(await receive('display', { data: readings() })).toBe(true);
     const instrument = page.locator('[data-role=te-deck]');
     const title = instrument.locator('.te-screen-title');
-    const key = instrument.locator('[data-role=te-subscription]').first();
+    const key = instrument.locator(form === 'glance' ? '[data-role=glance-row-open]' : '[data-role=te-subscription]').first();
     await expect(title).toHaveCSS('-webkit-user-select', 'none');
     const caption = await title.locator('b').boundingBox();
     await page.mouse.move(caption.x + 4, caption.y + 4);
