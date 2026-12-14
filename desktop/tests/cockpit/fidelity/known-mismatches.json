@@ -1,6 +1,6 @@
 {
  "note": "Skin differences from design-tokens.json with their exact prototype and skin values. The test fails on a new difference, on a changed value and on a fixed one still listed; write mode only removes.",
- "snapshot": "ef4972b51aace1ab403ae10cc48cbbb18f80b7cf36c0264ffdddd42235b21f6d",
+ "snapshot": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e",
  "known": [
   {
    "theme": "-",
