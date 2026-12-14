@@ -221,6 +221,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const allTotalPrefix = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) + ' · ' : '';
   const totalLabel = totals.size ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') :
     pagedAll ? words.tokens : unit;
+  // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
+  const staleLabel = price && cost?.publicationStale ? ` · <span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
   const retainedLabel = retained && totals.size ? ` · <span data-role="te-usage-retained">${html(words.asOf.replace('{date}',
     delivery.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
   return {
@@ -231,7 +233,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
-      <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${retainedLabel}</small></h2>
+      <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
       ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
   };
