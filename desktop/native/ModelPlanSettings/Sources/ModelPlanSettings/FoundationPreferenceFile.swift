@@ -26,12 +26,21 @@ public struct FoundationCorePreferences: Codable, Equatable, Sendable {
         self.localeIdentifier = localeIdentifier; self.favouriteModelIDs = favouriteModelIDs; self.fieldPickerValue = fieldPickerValue
     }
 }
+/// SWIFT-03: what launch did with a settings document it could not read. `backup` names the moved original when
+/// defaults were restored and saved; nil means the original could not be moved, so this launch runs read-only on defaults.
+public struct FoundationPreferenceRecovery: Equatable, Sendable {
+    public let backup: URL?
+    public let failure: FoundationSettingsMigration.Failure
+    public init(backup: URL?, failure: FoundationSettingsMigration.Failure) { self.backup = backup; self.failure = failure }
+}
 public struct FoundationPreferenceStatus: Sendable {
     public let path: URL
     public let createdByMigration: Bool
     public let readOnlyRecovery: Bool
     public let selection: FoundationSettingsMigration.Selection?
     public let issues: [FoundationSettingsMigration.Issue]
+    /// Set only on the launch that found the document unreadable; the next launch reads the restored file.
+    public var recovery: FoundationPreferenceRecovery? = nil
 }
 
 /// Bounded file transactions used only by the app's one SettingsStore actor.

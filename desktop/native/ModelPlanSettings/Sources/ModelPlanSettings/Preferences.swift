@@ -238,9 +238,10 @@ enum SettingsSparseFile {
     /// and a missing `language` key is read as the old default, so the choice is always stored explicitly.
     static let alwaysWritten: Set<String> = ["language", "followsSystemLanguage"]
     /// The encoded preferences without the keys that equal a default-constructed value (except `alwaysWritten`).
-    static func sparse(_ preferences: SettingsPreferences) throws -> [String: Any] {
+    /// `defaults` is this build's default-constructed value; tests pass another build's defaults.
+    static func sparse(_ preferences: SettingsPreferences, defaults base: SettingsPreferences = SettingsPreferences()) throws -> [String: Any] {
         guard let values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as? [String: Any],
-              let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsPreferences())) as? [String: Any]
+              let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as? [String: Any]
         else { throw SettingsError.invalidPreference }
         return values.filter { key, value in
             guard !alwaysWritten.contains(key), let base = defaults[key] else { return true }
@@ -305,7 +306,8 @@ public actor SettingsStore {
     public func foundationStatus() -> FoundationPreferenceStatus? {
         guard let backing = foundationBacking else { return nil }
         return .init(path: backing.status.path, createdByMigration: backing.status.createdByMigration,
-            readOnlyRecovery: backing.writeBlocked, selection: backing.status.selection, issues: backing.status.issues)
+            readOnlyRecovery: backing.writeBlocked, selection: backing.status.selection, issues: backing.status.issues,
+            recovery: backing.status.recovery)
     }
     public func coreSnapshot() -> FoundationCorePreferences? { foundationBacking?.document.core }
     @discardableResult public func updateCore(_ core: FoundationCorePreferences, expectedRevision: UInt64? = nil) throws -> SettingsSnapshot {

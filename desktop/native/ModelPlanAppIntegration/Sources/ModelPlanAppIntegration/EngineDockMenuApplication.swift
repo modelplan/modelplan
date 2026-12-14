@@ -304,6 +304,9 @@ struct StatusNoticePresentation {
         setupLaunched = true; renderMenu()
         await firstRunFlow?.presentSetupAtLaunch()
     }
+    /// SWIFT-03: shows the settings recovery notice; tests replace it.
+    var presentSettingsRecoveryNotice: @MainActor (SettingsRecoveryNotice.Message) -> Void = SettingsRecoveryNotice.present
+    private var settingsRecoveryNoticeShown = false
     /// The local presence check that lists tool rows before the reader answers (E2). Tests replace it.
     public var firstRunPresence: FirstRunPresenceDetector = .live()
     /// Set by the cockpit factory: starts the cockpit prewarm that the first launch held back (E4).
