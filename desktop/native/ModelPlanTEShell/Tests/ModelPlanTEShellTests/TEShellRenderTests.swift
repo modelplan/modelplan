@@ -28,6 +28,7 @@ final class TEShellRenderTests: XCTestCase {
 
   func testD822RendersStaticShellAtPrototypeSize() throws {
     let r = try renderer()
+    var stats: [String] = []
     for theme in TEShellScene.themes {
       let scene = try TEShellScene.bundled(theme)
       let started = Date()
@@ -43,17 +44,20 @@ final class TEShellRenderTests: XCTestCase {
       var sum = 0
       for y in 0..<11 { for x in 0..<72 { sum += Int(img.pixel(pad + 43 + x, pad + 15 + y).g) } }
       let g = Double(sum) / Double(72 * 11)
-      print("TESHELL-STAT \(theme) \(img.width)x\(img.height) \(ms) ms device=\(r.device.name) topLeftG=\(String(format: "%.2f", g))")
+      stats.append("TESHELL-STAT \(theme) \(img.width)x\(img.height) \(ms) ms device=\(r.device.name) topLeftG=\(String(format: "%.2f", g))")
       if theme == "silver" { XCTAssert((200...250).contains(g), "silver plate G \(g)") } else { XCTAssert(g < 90, "black plate G \(g)") }
       dump(theme, img)
     }
+    // After the dumps: mac-compile shows only the last 60 lines of the test log.
+    stats.forEach { print($0) }
   }
 
   /// Prints the raw premultiplied render for the Linux comparison.
   private func dump(_ theme: String, _ img: TEShellImage) {
     guard let z = try? (Data(img.rgba) as NSData).compressed(using: .zlib) as Data else { return }
     let b64 = z.base64EncodedString()
-    let chunk = 8000
+    // Few long lines: mac-compile prints only the last 60 lines of the test log.
+    let chunk = 48_000
     let n = (b64.count + chunk - 1) / chunk
     var i = 0, idx = b64.startIndex
     while idx < b64.endIndex {
