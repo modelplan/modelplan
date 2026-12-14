@@ -46,6 +46,11 @@ func cockpitSubscriptionUsage(out *wire.CockpitHistory, now time.Time) {
 }
 
 func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, from, today string, midnight, now time.Time, hourly bool) wire.CockpitRangeUsage {
+	// Nothing is measured until the daily history reaches the range start (a ledger that begins inside the range
+	// has only seen part of it, whatever its buckets say).
+	if out.DailyFrom == nil || *out.DailyFrom > from {
+		return wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}
+	}
 	var tokens int64
 	var usd float64
 	var priced, costed bool
@@ -108,7 +113,7 @@ func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, from, 
 	if outputSeen {
 		return wire.CockpitRangeUsage{State: cockpitUsageMeasured, Tokens: output, Unit: "output"}
 	}
-	if len(sources) != 0 && out.DailyFrom != nil && *out.DailyFrom <= from {
+	if len(sources) != 0 {
 		return wire.CockpitRangeUsage{State: cockpitUsageMeasured, Unit: "total"}
 	}
 	return wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}

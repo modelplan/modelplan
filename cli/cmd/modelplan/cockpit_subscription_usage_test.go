@@ -90,3 +90,24 @@ func TestCockpitSubscriptionUsageSumsCostAndOutputByRange(t *testing.T) {
 		t.Fatalf("kimi = %+v", kimi)
 	}
 }
+
+// macrevb-1775-3: a bucket does not make a range measured while the history starts inside it.
+func TestCockpitSubscriptionUsagePartialCoverageWithZeroBucketIsNotReported(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.Local)
+	h := usageHistory("2026-11-01", boundSub("00000000000000a1", "codex"))
+	h.Daily = append(h.Daily, wire.CockpitSourceBucket{At: "2026-11-02", Source: "codex", Origin: "live", ObservedOutputTokens: 0})
+	cockpitSubscriptionUsage(&h, now)
+	u := h.Subscriptions[0].Usage
+	if u.Recent30d.State != "not-reported" {
+		t.Fatalf("30 days from a ledger starting Nov 1 = %+v, want not-reported", u.Recent30d)
+	}
+	if u.Recent7d.State != "not-reported" || u.Today.State != "measured" {
+		t.Fatalf("7 days / today = %+v / %+v", u.Recent7d, u.Today)
+	}
+	// Control: fully covered and empty stays a measured zero.
+	covered := usageHistory("2026-10-06", boundSub("00000000000000a1", "codex"))
+	cockpitSubscriptionUsage(&covered, now)
+	if r := covered.Subscriptions[0].Usage.Recent30d; r.State != "measured" || r.Tokens != 0 {
+		t.Fatalf("covered empty range = %+v", r)
+	}
+}
