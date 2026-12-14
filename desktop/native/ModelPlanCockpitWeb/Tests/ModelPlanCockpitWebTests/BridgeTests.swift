@@ -583,6 +583,28 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(action("all",6),source:source))
   }
 
+  /// F05: while a clear blocks the page only a dismissal crosses the barrier (it carries no data), also from the view
+  /// revision before the clear; a revision the host never sent, another page, a Glance action on a Deck page, any other
+  /// action and a replay stay refused.
+  func testF05OnlyADismissalCrossesAClearBarrier() throws {
+    let state = CockpitBridgeState(context: try context()), load = try ready(state)
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: true))
+    _ = try state.clear()
+    XCTAssertTrue(state.blocked)
+    func act(_ name: String, _ sequence: Int, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> String {
+      var body = try object(reply(load, "action", sequence, extra: ["action": name]))
+      body["requestId"] = UUID().uuidString; change(&body); return try encode(body)
+    }
+    XCTAssertThrowsError(try state.accept(act("openSettings", 3), source: source))
+    XCTAssertThrowsError(try state.accept(act("glanceDismiss", 3), source: source))
+    XCTAssertThrowsError(try state.accept(act("close", 3) { $0["viewRevision"] = "9" }, source: source))
+    XCTAssertThrowsError(try state.accept(act("close", 3) { $0["pageId"] = UUID().uuidString }, source: source))
+    XCTAssertEqual(try state.accept(act("close", 3), source: source), .action(.close))
+    XCTAssertThrowsError(try state.accept(act("close", 3), source: source), "a replay is refused")
+    XCTAssertTrue(state.blocked, "the barrier stays closed for data")
+    XCTAssertNil(state.queryTicket)
+  }
+
   /// G3-56: the page reports acknowledged cautions as an `ids` string array; the flat parser must carry it to an intent.
   func testCautionAckCarriesTheIdsArrayAndKeepsItsBounds() throws {
     let state = CockpitBridgeState(context: try context())
