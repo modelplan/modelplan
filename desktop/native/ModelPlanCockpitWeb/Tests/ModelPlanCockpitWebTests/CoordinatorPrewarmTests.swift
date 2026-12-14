@@ -390,6 +390,72 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await coordinator.shutdown(); await client.complete()
   }
 
+  /// b15: the engine crashed while the cockpit was shown. The old session's data is cleared and never comes back, and the
+  /// cleared page says the engine is busy (not blank and silent) until the replacement session's first reply; past the
+  /// crash limit the console is told, so its slow notice can say the engine keeps trying.
+  @MainActor func testB15EngineCrashKeepsTheShownPageBusyUntilTheNewSessionAnswers() async throws {
+    var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.onUnavailable = { unavailable.append($0) }
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last)
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(first, name: "old"))
+    XCTAssertEqual(page.displayedNames, ["old"])
+    XCTAssertEqual(page.busy, [])
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .connectionLost, previous: first, nextFloor: nil)))
+    XCTAssertTrue(coordinator.engineRestarting)
+    XCTAssertEqual(page.busy, [true], "the cleared page says the engine is busy instead of staying blank")
+    await coordinator.consume(.connection(.restarting(attempt: 1, delay: .seconds(1))))
+    XCTAssertEqual(unavailable, [], "a restart in progress is not announced")
+    await coordinator.consume(.connection(.stopped(.crashLimit)))
+    XCTAssertEqual(unavailable, [.engineStopped], "past the crash limit the console is told")
+    XCTAssertTrue(CockpitUnavailableReason.engineStopped.path == "engine.stopped")
+    await coordinator.consume(try reply(first, name: "old"))
+    XCTAssertEqual(page.displayedNames, ["old"], "a late reply of the dead session is never drawn again")
+    let second = delivery(generation: 4)
+    await coordinator.consume(.context(second))
+    XCTAssertEqual(page.busy, [true], "still busy while the new session has not answered")
+    await settle { await client.requests >= 2 }
+    await coordinator.consume(try reply(second, name: "new"))
+    XCTAssertEqual(page.displayedNames, ["old", "new"])
+    XCTAssertEqual(page.busy, [true, false], "the new session's first reply ends the busy state")
+    XCTAssertFalse(coordinator.engineRestarting)
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  /// b15: a page built while the engine is still restarting (a WebContent rebuild, a reopen) starts busy; a clear for a
+  /// consent or store change, or a requested stop, is not an engine restart and announces nothing.
+  @MainActor func testB15APageBuiltDuringAnEngineRestartStartsBusy() async throws {
+    var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.onUnavailable = { unavailable.append($0) }
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .protocolFault, previous: first, nextFloor: nil)))
+    pages[0].discard() // the page's WebContent died too; the console rebuilds it
+    let second = delivery(generation: 4)
+    await coordinator.consume(.context(second))
+    coordinator.open()
+    XCTAssertEqual(pages.count, 2)
+    XCTAssertEqual(pages[1].busy, [true], "the rebuilt page starts busy while the new session has not answered")
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(second))
+    XCTAssertEqual(pages[1].busy, [true, false])
+    await coordinator.consume(.clearPrivateViews(.init(revision: 5, reason: .generationAdvanced, previous: second, nextFloor: nil)))
+    XCTAssertFalse(coordinator.engineRestarting, "a consent change is not an engine restart")
+    XCTAssertEqual(pages[1].busy, [true, false])
+    await coordinator.consume(.connection(.stopped(.requested)))
+    XCTAssertEqual(unavailable, [], "a requested stop is not a failure")
+    await coordinator.shutdown(); await client.complete()
+  }
+
   /// b9-owner-97 (owner 12-04): open, read, close, reopen. Returns the frozen page after the reopen.
   @MainActor private func openReadClose(_ coordinator: EngineCockpitCoordinator, _ client: CountingClient,
     _ pages: () -> [WarmProbe], _ session: EngineDeliveryContext, name: String = "cached") async throws -> WarmProbe {

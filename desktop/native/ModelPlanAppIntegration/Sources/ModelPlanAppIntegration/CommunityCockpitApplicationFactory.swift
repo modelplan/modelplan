@@ -671,7 +671,7 @@ struct CockpitUnavailableNotice {
     /// waits for the engine's first context, and a read that timed out or lost its connection. They wait the long
     /// deadline (the page stays open and says it is busy; the read is retried) before any notice.
     static func isSlow(path: String) -> Bool {
-        ["open.noDelivery", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
+        ["open.noDelivery", "engine.stopped", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
     }
     private static let bundleErrors: Set<String> = ["unavailable", "invalidManifest", "unsafePath", "unsafeRoot", "unsafeInventory", "unsafeOpen", "unsafeRegular", "integrity", "limit"]
     /// True when a page could not be created because the bundle or its pins failed (the path ends in the error's case name).

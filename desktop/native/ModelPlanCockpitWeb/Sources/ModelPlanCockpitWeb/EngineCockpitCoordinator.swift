@@ -394,7 +394,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       self.page?.setEngineBusy(true)
     }
   }
-  private func endBusy() { busyTimer?.cancel(); busyTimer = nil; page?.setEngineBusy(false) }
+  /// b15: the engine connection was lost (a crash or a protocol fault) and no reply of the replacement session has been
+  /// accepted yet. The page was cleared with the old session's data, so it says the engine is busy instead of sitting
+  /// empty and silent; a page built meanwhile (a WebContent rebuild, a reopen) starts busy too. Ends with the first
+  /// accepted reply, a clear for any other reason, or shutdown.
+  public private(set) var engineRestarting = false
+  private func endBusy() { busyTimer?.cancel(); busyTimer = nil; page?.setEngineBusy(engineRestarting) }
   /// b8-owner-63: a read that timed out or lost its engine connection says the engine is slow or restarting, not that
   /// the cockpit is broken. The page keeps waiting (busy) and the read is retried; the console waits its long deadline.
   static func isTransient(_ error: Error) -> Bool {
@@ -665,6 +670,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let pluginsJSON { newPage.setPlugins(pluginsJSON) }
     if let id = pluginScreenRequest { newPage.openPluginScreen(id); pluginScreenRequest = nil }
     newPage.updateRange(selectedRange)
+    if engineRestarting { newPage.setEngineBusy(true) }
     let generation = UUID()
     pageGeneration = generation
     newPage.onReady = { [weak self] in
@@ -989,6 +995,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func consume(_ event: EngineClientEvent) async {
     switch event {
     case .clearPrivateViews(let invalidation):
+      // b15: set before cancelQuery, whose endBusy shows it on the page that is being cleared.
+      engineRestarting = invalidation.previous != nil
+        &amp;&amp; (invalidation.reason == .connectionLost || invalidation.reason == .protocolFault)
       cancelQuery(); presentedPageRendered = false; consentReviewRequest = nil
       lastReply = nil; importState = nil
       // The engine's first floor arrives as a clear with no previous session; nothing private was shown yet, so a
@@ -1017,6 +1026,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         reply.envelope.consentGeneration == delivery.floor.generation
       {
         lastReply = (delivery, reply.envelope.data); readRetryAttempt = 0
+        engineRestarting = false
         if presented { endBusy() }
         LaunchTimingLog.shared.mark("first-cockpit-reply", detail: "presented=\(presented)")
         trace(presented ? "query.reply" : "warm.reply")
@@ -1035,6 +1045,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         displayOnGlance(reply.envelope.data, delivery: delivery)
       }
     case .rowsChanged: refresh()
+    case .connection(.stopped(let reason)):
+      // b15: past the crash limit (or a child that would not exit) the supervisor waits before its next attempt. A shown
+      // page with nothing of this session to draw must not stay blank without a word: the console's slow notice says the
+      // engine keeps trying. A requested stop (quit) is not a failure.
+      if reason == .requested { engineRestarting = false; endBusy() }
+      else if presented, delivery == nil || engineRestarting { onUnavailable?(.engineStopped) }
     case .response(_, .historyImport(let reply)):
       guard let delivery, reply.delivery == delivery else { break }
       let status = reply.envelope.data
@@ -1075,6 +1091,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Owner calls outside the delivery turn; stop itself emits a clear event.
   public func shutdown() async {
     prewarmEnabled = false
+    engineRestarting = false
     close()
     glanceEnabled = false
     delivery = nil; selectedScope="all"; scopeMembers.removeAll(); lastReply = nil
