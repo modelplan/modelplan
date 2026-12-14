@@ -377,7 +377,8 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 					row.State, row.NextRetry = "unavailable:not_read", ""
 					budget, _ := readReaderAttempt(p.Cache, "zai")
 					switch {
-					case !zs.AttemptAt.IsZero():
+					case !zs.AttemptAt.IsZero() && !(zaiRefreshDeferred(p.Cache) && !zaiDeferredAt(p.Cache).Before(zs.AttemptAt)):
+						// A deferral note newer than the checkpoint wins (macrevb-1805-1): the first read is still running.
 						// b15-owner-1: an attempt was recorded but never finished (killed, or held by a prompt):
 						// name it instead of saying nothing ever ran.
 						row.State = "unavailable:reader_error:timeout"

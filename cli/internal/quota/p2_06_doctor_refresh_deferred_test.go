@@ -49,3 +49,34 @@ func TestP206DoctorRefreshDeferredNamesCause(t *testing.T) {
 		})
 	}
 }
+
+// Invariant (P2-06, macrevb-1805-1): a deferral note written after the first read's pre-fetch checkpoint
+// (that read still holds the lock) wins over the unfinished-attempt timeout: refresh_deferred with a
+// nextRetry. A checkpoint newer than the note (a later attempt that died) still reads as timeout.
+func TestP206FreshDeferralBeatsUnfinishedCheckpoint(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	now := time.Now().UTC()
+	if !saveZaiConfigState(cache, zaiConfigState{SchemaVersion: 1, AttemptAt: now.Add(-10 * time.Second), NextAt: now.Add(5 * time.Minute)}) {
+		t.Fatal("save")
+	}
+	lock := filepath.Join(cache, "observed", "native.lock")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = RefreshReaderDiagnostics(context.Background(), p, now)
+	r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+	if r.State != refreshDeferredState || r.Cause != "refresh_deferred" || r.NextRetry == "" {
+		t.Fatalf("fresh deferral lost to the unfinished checkpoint: %+v", r)
+	}
+	// A later attempt that never finished is newer than the note: timeout again.
+	if !saveZaiConfigState(cache, zaiConfigState{SchemaVersion: 1, AttemptAt: now.Add(time.Minute), NextAt: now.Add(5 * time.Minute)}) {
+		t.Fatal("save")
+	}
+	r = diagnosticRow(t, ReaderDiagnostics(p, now.Add(2*time.Minute)), "zai")
+	if r.State != "unavailable:reader_error:timeout" {
+		t.Fatalf("stale deferral hid a newer unfinished attempt: %+v", r)
+	}
+}

@@ -280,9 +280,8 @@ func zaiRefreshDeferred(cache string) bool {
 	return status == ""
 }
 
-// zaiDeferredRetryAt is when a deferred refresh may run again with no attempt reservation to say so
-// (the lock holder was another read): the note's time plus the user-asked refresh floor.
-func zaiDeferredRetryAt(cache string) time.Time {
+// zaiDeferredAt is the time of the recorded deferral note, zero when there is none.
+func zaiDeferredAt(cache string) time.Time {
 	b, status := readBounded(zaiDeferredPath(cache), 4096)
 	if status != "" {
 		return time.Time{}
@@ -290,10 +289,20 @@ func zaiDeferredRetryAt(cache string) time.Time {
 	var n struct {
 		At time.Time `json:"at"`
 	}
-	if json.Unmarshal(b, &n) != nil || n.At.IsZero() {
+	if json.Unmarshal(b, &n) != nil {
 		return time.Time{}
 	}
-	return n.At.Add(zaiManualFloor)
+	return n.At
+}
+
+// zaiDeferredRetryAt is when a deferred refresh may run again with no attempt reservation to say so
+// (the lock holder was another read): the note's time plus the user-asked refresh floor.
+func zaiDeferredRetryAt(cache string) time.Time {
+	at := zaiDeferredAt(cache)
+	if at.IsZero() {
+		return time.Time{}
+	}
+	return at.Add(zaiManualFloor)
 }
 
 func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
