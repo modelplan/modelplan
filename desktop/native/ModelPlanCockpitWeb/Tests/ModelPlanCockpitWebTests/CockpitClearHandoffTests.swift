@@ -225,10 +225,15 @@ import ModelPlanWire
     var closed = 0; page.verificationDidDiscard = { closed += 1 }
     let flag = Flag(), mark = rig.sent.count
     let clearing = await startClear(page, flag: flag)
-    _ = try await waitForClear(rig, from: mark)
+    let clear = try await waitForClear(rig, from: mark)
     XCTAssertTrue(page.bridge.blocked)
     page.verificationReceive(try pageMessage(preClear, type: "action", sequence: rig.next(), extra: ["action": "close"]), source: source)
     XCTAssertEqual(closed, 1, "the close is taken while the clear is pending")
+    if closed == 0 {
+      // A refused close leaves the clear waiting (no timers run here): end it, so the test fails instead of hanging.
+      clear.1(.accepted)
+      page.verificationReceive(try reply(clear.0, type: "cleared", sequence: rig.next()), source: source)
+    }
     await clearing.value
     XCTAssertTrue(flag.done, "closing releases the clear's waiter")
     XCTAssertEqual(rig.failures, [])
