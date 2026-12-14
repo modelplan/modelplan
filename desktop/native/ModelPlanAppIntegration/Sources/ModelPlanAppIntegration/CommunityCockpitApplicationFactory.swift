@@ -167,14 +167,15 @@ import ModelPlanResources
                 guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
                 return TEAuxiliaryPanel(bundle: bundle)
             }
-            application.settingsHost.showTEReplay = { [weak application] in application?.showConsole() }
             application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
         application.settingsHost.checkTEUpdates = owner.checkTEUpdates
-        owner.settings = { [weak application] in Task { await application?.presentSettings() } }
-        owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
+        owner.settings = { [weak application] in application?.settingsHost.action() }
+        owner.settingsSubscriptions = { [weak application] in
+            Task { await application?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+        }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.deckConsent = { [weak application, weak owner] tool, sources in

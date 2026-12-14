@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { cardFacts } from '../../../calendar-data.js';
-import { costView, subscriptionCost } from '../../../prototype-cost.js';
+import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceRowHTML } from '../glance.js';
@@ -153,10 +153,10 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
 }
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
-  const costs = costView(c.model?.data, now);
-  const paygValue = (usd: number | null, label: string, minimumFractionDigits = 0) => {
-    if (usd === null) return '<span class="te-missing"></span>';
-    const amount = '$' + new Intl.NumberFormat(c.appearance.locale, { minimumFractionDigits, maximumFractionDigits: 2 }).format(usd);
+  // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
+  // OpenCode and ZCode), so a PAYG row shows its verified wallet and never a Today / 7 days spend it cannot attribute.
+  const paygValue = (amount: string | null, label: string) => {
+    if (amount === null) return '<span class="te-missing"></span>';
     return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
   };
   return (selected ? [selected] : visible).map((row, index) => {
@@ -175,9 +175,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const fields = slots(row.windows);
     const tightest = limiting(fields.filter((window): window is QuotaWindow => !!window));
     const api = row.account?.kind === 'api' && !!row.account.credits;
-    const spend = api ? subscriptionCost(costs, row.account?.subscriptionRef) : null;
-    const payg = api ? [paygValue(spend?.today?.usd ?? null, c.text('today'), 2),
-      paygValue(spend?.last7d?.usd ?? null, c.text('sevenDays')),
+    const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
+      '<span class="te-missing"></span>',
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
     if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;

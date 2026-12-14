@@ -1,0 +1,316 @@
+{
+ "note": "Part map of te-proto-diff.mjs. proto/impl: {sel, nth?, text?} inside that side root; proto may be {region:[x,y,w,h]} (pixel only, root-relative). states: \"*\" or a list. interact: states where hover/press/focus are captured. selected: states where the part is the selected one. focus: {proto,impl} selectors of the focus target when it is not the part itself.",
+ "root": {
+  "proto": "#deck .d6",
+  "impl": "[data-role=te-deck]"
+ },
+ "parts": [
+  {
+   "id": "wordmark",
+   "states": "*",
+   "proto": {
+    "sel": ".wm6"
+   },
+   "impl": {
+    "sel": "[data-role=wordmark]"
+   }
+  },
+  {
+   "id": "screen",
+   "states": "*",
+   "proto": {
+    "sel": ".pk6"
+   },
+   "impl": {
+    "sel": "[data-role=te-screen]"
+   }
+  },
+  {
+   "id": "key-range-today",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 0
+   },
+   "impl": {
+    "sel": "[data-role=te-range-key]",
+    "nth": 0
+   }
+  },
+  {
+   "id": "key-range-7d",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 1
+   },
+   "impl": {
+    "sel": "[data-role=te-range-key]",
+    "nth": 1
+   }
+  },
+  {
+   "id": "key-range-30d",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 2
+   },
+   "impl": {
+    "sel": "[data-role=te-range-key]",
+    "nth": 2
+   }
+  },
+  {
+   "id": "key-close",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 3
+   },
+   "impl": {
+    "sel": "[data-role=te-close]"
+   }
+  },
+  {
+   "id": "key-all",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 4
+   },
+   "impl": {
+    "sel": "[data-role=te-all]"
+   }
+  },
+  {
+   "id": "key-sub-1",
+   "states": "*",
+   "interact": [
+    "quota-4plans"
+   ],
+   "selected": [
+    "quota-single"
+   ],
+   "proto": {
+    "sel": ".k7",
+    "nth": 5
+   },
+   "impl": {
+    "sel": "[data-role=te-subscription]",
+    "nth": 0
+   }
+  },
+  {
+   "id": "key-sub-2",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 6
+   },
+   "impl": {
+    "sel": "[data-role=te-subscription]",
+    "nth": 1
+   }
+  },
+  {
+   "id": "key-sub-3",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 7
+   },
+   "impl": {
+    "sel": "[data-role=te-subscription]",
+    "nth": 2
+   }
+  },
+  {
+   "id": "key-sub-4",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 8
+   },
+   "impl": {
+    "sel": "[data-role=te-subscription]",
+    "nth": 3
+   }
+  },
+  {
+   "id": "key-alert",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 9
+   },
+   "impl": {
+    "sel": "[data-role=te-alert]"
+   }
+  },
+  {
+   "id": "key-next",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 10
+   },
+   "impl": {
+    "sel": "[data-role=te-next]"
+   }
+  },
+  {
+   "id": "key-page-quota",
+   "states": "*",
+   "interact": [
+    "quota-4plans"
+   ],
+   "selected": [
+    "quota-4plans",
+    "quota-single"
+   ],
+   "proto": {
+    "sel": ".k7",
+    "nth": 11
+   },
+   "impl": {
+    "sel": "[data-role=te-page-key]",
+    "nth": 0
+   }
+  },
+  {
+   "id": "key-page-usage",
+   "states": "*",
+   "interact": [
+    "quota-4plans"
+   ],
+   "selected": [
+    "usage-7d"
+   ],
+   "proto": {
+    "sel": ".k7",
+    "nth": 12
+   },
+   "impl": {
+    "sel": "[data-role=te-page-key]",
+    "nth": 1
+   }
+  },
+  {
+   "id": "key-page-where",
+   "states": "*",
+   "selected": [
+    "where-all"
+   ],
+   "proto": {
+    "sel": ".k7",
+    "nth": 13
+   },
+   "impl": {
+    "sel": "[data-role=te-page-key]",
+    "nth": 2
+   }
+  },
+  {
+   "id": "key-page-models",
+   "states": "*",
+   "selected": [
+    "models-ladder"
+   ],
+   "proto": {
+    "sel": ".k7",
+    "nth": 14
+   },
+   "impl": {
+    "sel": "[data-role=te-page-key]",
+    "nth": 3
+   }
+  },
+  {
+   "id": "key-model-1",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 15
+   },
+   "impl": {
+    "sel": "[data-role=te-model-key]",
+    "nth": 0
+   }
+  },
+  {
+   "id": "key-model-2",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 16
+   },
+   "impl": {
+    "sel": "[data-role=te-model-key]",
+    "nth": 1
+   }
+  },
+  {
+   "id": "key-model-3",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 17
+   },
+   "impl": {
+    "sel": "[data-role=te-model-key]",
+    "nth": 2
+   }
+  },
+  {
+   "id": "key-model-more",
+   "states": "*",
+   "proto": {
+    "sel": ".k7",
+    "nth": 18
+   },
+   "impl": {
+    "sel": "[data-role=te-model-key]",
+    "nth": 3
+   }
+  },
+  {
+   "id": "knob",
+   "states": "*",
+   "interact": [
+    "quota-4plans"
+   ],
+   "proto": {
+    "sel": ".wl7"
+   },
+   "impl": {
+    "sel": "[data-role=te-dial]"
+   },
+   "focus": {
+    "proto": ".knobhit",
+    "impl": "[data-role=te-dial]"
+   }
+  },
+  {
+   "id": "time-slider",
+   "states": [
+    "quota-4plans",
+    "quota-tape"
+   ],
+   "interact": [
+    "quota-4plans"
+   ],
+   "proto": {
+    "region": [
+     116,
+     332,
+     435,
+     69
+    ]
+   },
+   "impl": {
+    "sel": "[data-role=quota-tape]"
+   }
+  }
+ ]
+}

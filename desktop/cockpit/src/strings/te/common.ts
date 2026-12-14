@@ -55,6 +55,7 @@ export const teCopy = {
     sevenDays: "7d",
     payAsYouGo: "pay as you go",
     noReset: "no reset",
+    walletBalance: "wallet balance",
   },
   "zh-CN": {
     cannotRead: "读不到",
@@ -110,6 +111,7 @@ export const teCopy = {
     sevenDays: "7天",
     payAsYouGo: "按量付费",
     noReset: "没有重置",
+    walletBalance: "钱包余额",
   },
 } as const;
 

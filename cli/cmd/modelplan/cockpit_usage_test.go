@@ -28,6 +28,54 @@ func usageFixture(now time.Time) speed.PerfView {
 	}}}
 }
 
+func TestCockpitUnlistedModelNamesStayInAdmittedSessions(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	view := usageFixture(now)
+	ref := "aaaaaaaaaaaaaaaa"
+	names := []string{"Unscored Nova", "key-do-not-display", "Unbound Nova", "Denied Nova"}
+	for i, name := range names {
+		view.Ledger.Sessions[i].Days = append([]speed.SessionDay(nil), view.Ledger.Sessions[i].Days...)
+		view.Ledger.Sessions[i].Days[0].Model = name
+		if i < 2 {
+			view.Ledger.Sessions[i].SubscriptionRef = ref
+		}
+	}
+	allowed := map[string]bool{"codex": true, "claude-code": true}
+	got := cockpitUsage(view, allowed, map[string][]wire.CockpitAccount{ref: {}}, false, nil, nil).Recent30d
+	displays := map[string]string{}
+	for _, row := range got.Sessions {
+		if row.ModelDisplay != nil {
+			if row.Model != nil {
+				t.Fatalf("unlisted model claimed a published ID: %+v", row)
+			}
+			displays[row.SessionRef] = *row.ModelDisplay
+		}
+	}
+	if len(displays) != 2 || displays["1111111111111111"] != names[0] || displays["3333333333333333"] != names[2] {
+		t.Fatalf("ranked session names: %+v", displays)
+	}
+	if got.SubscriptionProjects == nil || len(*got.SubscriptionProjects) != 1 {
+		t.Fatalf("verified subscription scopes: %+v", got.SubscriptionProjects)
+	}
+	scope := (*got.SubscriptionProjects)[0]
+	if scope.Models == nil || len(*scope.Models) != 1 || (*scope.Models)[0].Model != "unknown" ||
+		(*scope.Models)[0].ModelDisplay == nil || *(*scope.Models)[0].ModelDisplay != names[0] {
+		t.Fatalf("scoped observations: %+v", scope.Models)
+	}
+	// The unbound model remains in the aggregate even when every listed session binds to an account.
+	capped := view.UsageCappedWithProjectScopes(nil, 1, func(key string) bool { return key == ref }).Recent30d
+	if len(capped.SessionRows) != 1 || capped.SessionRows[0].SubscriptionRef == nil || len(got.UnboundModels) != 1 ||
+		got.UnboundModels[0].ModelDisplay == nil || *got.UnboundModels[0].ModelDisplay != names[2] {
+		t.Fatalf("unbound observations: %+v", got.UnboundModels)
+	}
+	recent := cockpitRecentSessions(view.Ledger.Sessions, allowed, map[string]string{"codex": "codex", "claude-code": "claude-code"},
+		map[string]*wire.CockpitSubscriptionDetails{ref: {}}, false, nil, now)
+	if len(recent) != 3 || recent[0].ModelDisplay == nil || *recent[0].ModelDisplay != names[0] ||
+		recent[1].ModelDisplay != nil || recent[2].ModelDisplay == nil || *recent[2].ModelDisplay != names[2] {
+		t.Fatalf("recent session names: %+v", recent)
+	}
+}
+
 func TestCockpitUsageWireShapeAndLabelSwitch(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	models := []digest.Model{{ID: "public-model", HarnessIDs: map[string][]string{"codex": {"synthetic-alias"}, "claude-code": {"synthetic-alias"}}}}
