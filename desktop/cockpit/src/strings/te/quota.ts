@@ -6,12 +6,14 @@ export const teEdgeWords = {
     availableMore: ' +{remaining}', availableCount: '{total} subscriptions', meteredSuffix: ' (PAYG)',
     formatSettings: 'Review this reader in Subscriptions', gap: 'Gap', estimate: 'Estimated from recent usage',
     covered: 'Could cover the gap', noCover: 'No subscription can cover the entire gap',
-    exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap' },
+    exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap',
+    busy: 'Reading quotas…', busyNote: 'Retries on its own if the reader restarts' },
   'zh-CN': { freshness: '等待最新额度读数', noSubscriptions: '还没有订阅', empty: '在订阅管理里接入一家',
     availableMore: ' 等 {total} 家', availableCount: '{total} 家', meteredSuffix: '（按量）',
     formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
     covered: '空档里能接上', noCover: '还没有能接上整个空档的订阅',
-    exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档' },
+    exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
+    busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
 } as const;
 
 export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null): string {
@@ -67,6 +69,34 @@ export const teQuotaWords = {
 } as const;
 
 export const teTapeWeekdayWidth = { en: 'short', 'zh-CN': 'narrow' } as const;
+export const teGlanceMonthWidth = { en: 'short', 'zh-CN': 'numeric' } as const;
+
+export const teGlanceConclusion = {
+  en: {
+    unavailable: 'Nothing available now · return time unknown',
+    earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
+    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range}`,
+    restore: (time: string) => `back ${time}`,
+    overage: (time: string) => `back within quota ${time} (pay-as-you-go now)`,
+    forecast: (window: string, time: string) => window ? `${window} runs out ~${time} (at current pace)` : `runs out ~${time} (at current pace)`,
+    reset: (window: string, time: string) => window ? `${window} resets ${time}` : `resets ${time}`,
+    announced: (time: string) => `announced reset ${time} (unconfirmed)`,
+    confirmed: (time: string) => `extra reset ${time} (confirmed)`,
+    page: (page: number) => ` (page ${page})`,
+  },
+  'zh-CN': {
+    unavailable: '现在都用不了 · 恢复时间未知',
+    earliest: (name: string, time: string) => `现在都用不了 · 最早 ${name} ${time} 恢复`,
+    none: (range: string) => `${range}内没有已知变化`,
+    restore: (time: string) => `${time} 恢复`,
+    overage: (time: string) => `${time} 回到额度内（现在按量）`,
+    forecast: (window: string, time: string) => `${window ? window + '额' : ''}约 ${time} 用完（按当前速度）`,
+    reset: (window: string, time: string) => `${window ? window + '额 ' : ''}${time} 重置`,
+    announced: (time: string) => `官宣 ${time} 重置（待确认）`,
+    confirmed: (time: string) => `${time} 额外重置（已确认）`,
+    page: (page: number) => `（第 ${page} 页）`,
+  },
+} as const;
 
 export const teTapeWords = {
   en: {
@@ -143,3 +173,16 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
   return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完（按当前速度）` :
     `${name} ${window} out in ${duration} (at current pace)`;
 }
+
+export const teHomeQuotaWords = {
+  en: {
+    noUsageSource: 'Not reported', unusedRange: 'No use in this range',
+    mainModel: 'Top model', shareOf: '{percent}% of {n} subscriptions', seeUsage: 'See {page}',
+    reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
+  },
+  'zh-CN': {
+    noUsageSource: '这家不给用量', unusedRange: '范围内没用',
+    mainModel: '主力', shareOf: '占 {n} 家合计 {percent}%', seeUsage: '看「{page}」页',
+    reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
+  },
+} as const;

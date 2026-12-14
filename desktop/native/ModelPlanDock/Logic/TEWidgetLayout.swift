@@ -5,6 +5,8 @@ public struct TEWidgetLayout: Sendable, Equatable {
     public let body: CGRect
     public let topKey: CGRect
     public let tiles: [CGRect]
+    public let grip: CGRect
+    public let dragStrip: CGRect
     public let hidden: Int
 
     public init(side: CGFloat, count: Int, horizontal: Bool = false) {
@@ -17,7 +19,11 @@ public struct TEWidgetLayout: Sendable, Equatable {
             orient(CGRect(x: 0, y: 26 + CGFloat(i) * (side + 2) + CGFloat(i / 4) * 6, width: side, height: side))
         }
         topKey = orient(CGRect(x: 4, y: 4, width: side - 8, height: 18))
-        body = orient(CGRect(x: 0, y: 0, width: side, height: 26 + CGFloat(shown) * side +
-                             CGFloat(shown - 1) * 2 + CGFloat((shown - 1) / 4) * 6))
+        // D24 widget18 / T18: the footer below the last tile is 6 / 8 / 10 pt at S / M / L.
+        let footer: CGFloat = side <= 48 ? 6 : side <= 56 ? 8 : 10
+        let bottom = 26 + CGFloat(shown) * side + CGFloat(shown - 1) * 2 + CGFloat((shown - 1) / 4) * 6
+        body = orient(CGRect(x: 0, y: 0, width: side, height: bottom + footer))
+        grip = orient(CGRect(x: side / 2 - 8, y: bottom + footer / 2 - 2, width: 16, height: 3))
+        dragStrip = orient(CGRect(x: 8, y: bottom, width: side - 16, height: footer))
     }
 }

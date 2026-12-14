@@ -184,7 +184,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public private(set) var pluginsRunning: [String] = []
   /// D466: the app's shared news clock answers (`DockNewsClock`); handed to every page and re-sent when they change.
   public var newsItems: [CockpitNewsItem] = [] {
-    didSet { if newsItems != oldValue { page?.setNews(newsItems) } }
+    didSet {
+      guard newsItems != oldValue else { return }
+      page?.setNews(newsItems)
+      glancePage?.setNews(newsItems)
+    }
   }
   /// D474 decision 3 (C45): the app's seen-subscriptions memory; handed to every page and re-sent when it changes.
   /// Nil (an app without the store) sends nothing, so the page keeps every member.
@@ -224,9 +228,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// not a current member is ignored once a reply is known; before the first reply it is held, and `showLastReply`
   /// resets it to All if the reply has no such member. A cockpit that is already open only switches.
   public func selectScope(_ key: String) {
-    guard CockpitMemberScopes.isValidKey(key), !CockpitMemberScopes.isIndexedFallback(key), !hiddenMembers.contains(key),
-      scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
-    selectedScope = key; page?.selectScopeFromApp(key); glancePage?.updateScope(key)
+    let handoff = admittingGlanceScope.flatMap { $0.key == key ? $0 : nil }
+    let indexed = CockpitMemberScopes.isIndexedFallback(key)
+    guard CockpitMemberScopes.isValidKey(key), !hiddenMembers.contains(key), !indexed || handoff != nil,
+      handoff != nil || scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
+    indexedGlanceScope = indexed ? handoff : nil
+    selectedScope = key
+    if !indexed || deckReplyID == handoff?.replyID { page?.selectScopeFromApp(key) }
+    glancePage?.updateScope(key)
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.
@@ -273,6 +282,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private var scopeMembers = Set<String>()
   private var hiddenMembers = Set<String>()
+  private struct ReplyScope {
+    let key: String
+    let replyID: UUID
+  }
+  private var admittingGlanceScope: ReplyScope?
+  private var indexedGlanceScope: ReplyScope?
+  private var deckReplyID: UUID?
+  private var glanceReplyID: UUID?
   private var request: Task<Void, Never>?
   private var requestToken: UUID?
   private var requestTicket: CockpitQueryTicket?
@@ -288,7 +305,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// replaces it), in memory only (never written to disk, gone when the app quits), tagged by the exact delivery
   /// (session, store epoch, consent generation, delivery revision; any scope consent change advances the generation),
   /// and kept across a close only while its JSON form fits `replyCacheLimit`.
-  private var lastReply: (delivery: EngineDeliveryContext, data: WireCockpitData)? {
+  private struct ReadingReply {
+    let id = UUID()
+    let delivery: EngineDeliveryContext
+    let data: WireCockpitData
+  }
+  private var lastReply: ReadingReply? {
     didSet { cachedReplyBytes = nil; if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
   }
   /// b9-owner-97: the most a reply kept across a close (or for a hidden page) may weigh as JSON; a larger one is dropped
@@ -307,7 +329,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     cachedReplyBytes = bytes
   }
   // A warm open holds the reply present at the click until onShown; a faster fresh query waits behind it.
-  private var openingReply: (delivery: EngineDeliveryContext, data: WireCockpitData)?
+  private var openingReply: ReadingReply?
   private var openingFreshPending = false
   private var openingShown = false
   /// The last settled history-import state seen for this delivery (phase, rows, coverage). The cockpit reads
@@ -394,7 +416,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       self.page?.setEngineBusy(true)
     }
   }
-  private func endBusy() { busyTimer?.cancel(); busyTimer = nil; page?.setEngineBusy(false) }
+  /// b15: the engine connection was lost (a crash or a protocol fault) and no reply of the replacement session has been
+  /// accepted yet. The page was cleared with the old session's data, so it says the engine is busy instead of sitting
+  /// empty and silent; a page built meanwhile (a WebContent rebuild, a reopen) starts busy too. Ends with the first
+  /// accepted reply, a clear for any other reason, or shutdown.
+  public private(set) var engineRestarting = false
+  private func endBusy() { busyTimer?.cancel(); busyTimer = nil; page?.setEngineBusy(engineRestarting) }
   /// b8-owner-63: a read that timed out or lost its engine connection says the engine is slow or restarting, not that
   /// the cockpit is broken. The page keeps waiting (busy) and the read is retried; the console waits its long deadline.
   static func isTransient(_ error: Error) -> Bool {
@@ -464,6 +491,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let lastAppearance { page.updateAppearance(lastAppearance) }
     page.updateScope(selectedScope)
     page.updateRange(selectedRange)
+    page.setNews(newsItems)
     page.setSeen(seenIDs ?? [])
     if let detectedTools { page.setDetected(detectedTools, idle: detectedIdle) }
     page.onReady = { [weak self] in
@@ -488,10 +516,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       // An open never waits on a page that is gone; the plate shows and the next page is fed when it is ready.
       let drawn = self.glanceDrawn; self.glanceDrawn = nil; drawn?()
       self.prewarmGlance()
-      if self.glancePresented, let next = self.glancePage { next.present(true, offersDeck: self.glanceOffersDeck) }
     }
     glancePage = page
     onGlancePageChanged?(page)
+    if glancePresented { page.present(true, offersDeck: glanceOffersDeck) }
     page.load()
   }
   private var glanceOffersDeck = false
@@ -512,45 +540,61 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// that is on screen, at once when there is nothing to draw yet, or when the page goes away. A Deck that is not
   /// presented leaves the fresh query to Glance.
   public func showGlance(offersDeck: Bool, drawn: @escaping @MainActor () -> Void) {
-    if glancePage == nil { glanceFailures = 0; prewarmGlance() }
-    guard let page = glancePage else { drawn(); return }
+    guard glanceEnabled else { drawn(); return }
     glancePresented = true
     glanceOffersDeck = offersDeck
     glanceDrawn = drawn
-    page.present(true, offersDeck: offersDeck)
-    if page.queryTicket != nil { glanceReady() }
+    if let page = glancePage {
+      page.present(true, offersDeck: offersDeck)
+      if page.queryTicket != nil { glanceReady() }
+    } else {
+      glanceFailures = 0
+      prewarmGlance()
+      // The empty panel may grow while the engine starts. A late page will still mount and request its data.
+      if glancePage == nil { glanceDrawn = nil; drawn() }
+    }
   }
   /// Glance went away (closed, or handed to the Deck): the page empties itself; nothing private stays in it.
   public func hideGlance() {
     guard glancePresented else { return }
     glancePresented = false
-    glanceDrawn = nil
-    glancePage?.present(false, offersDeck: false)
+    glanceDrawn = nil; glanceReplyID = nil
     if !presented, let ticket = requestTicket, ticket == glancePage?.queryTicket { cancelQuery() }
+    glancePage?.present(false, offersDeck: false)
   }
   private func glanceReady() {
     guard glancePresented, let page = glancePage, page.queryTicket != nil else { return }
     // macrevb-1756-2: with nothing cached the open keeps waiting (the window's own cap ends the wait), so a first reply
     // that lands within it is drawn before Glance grows.
-    if let last = lastReply { displayOnGlance(last.data, delivery: last.delivery) }
+    if let last = lastReply { displayOnGlance(last) }
     // A presented Deck's own query feeds both; otherwise Glance asks for fresh data now.
     if !presented { refresh() }
   }
   /// The reply for the current delivery, on a shown Glance whose page holds the same context. Never retagged.
-  @discardableResult private func displayOnGlance(_ data: WireCockpitData, delivery reply: EngineDeliveryContext) -> Bool {
-    guard glancePresented, let page = glancePage, let ticket = page.queryTicket, let delivery, reply == delivery,
+  @discardableResult private func displayOnGlance(_ reply: ReadingReply) -> Bool {
+    guard glancePresented, let page = glancePage, let ticket = page.queryTicket, let delivery, reply.delivery == delivery,
       let context = try? Self.bridgeContext(delivery), ticket.context == context else { return false }
     if !presented {
-      scopeMembers = CockpitMemberScopes.keys(data)
+      scopeMembers = CockpitMemberScopes.keys(reply.data)
       if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope = "all" }
     }
-    page.display(data, ticket: ticket)
+    glanceReplyID = reply.id
+    page.display(reply.data, ticket: ticket)
     page.updateScope(selectedScope)
     return true
   }
   private func receiveGlanceIntent(_ intent: CockpitIntent) {
     switch intent {
     case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook: receiveIntent(intent)
+    case .glanceOpenMember(let key):
+      guard glancePresented, let delivery, key != "all", !hiddenMembers.contains(key) else { return }
+      if let reply = lastReply, reply.id == glanceReplyID, reply.delivery == delivery, CockpitMemberScopes.keys(reply.data).contains(key) {
+        admittingGlanceScope = ReplyScope(key: key, replyID: reply.id)
+      } else if CockpitMemberScopes.isIndexedFallback(key) || !scopeMembers.contains(key) {
+        return
+      }
+      defer { admittingGlanceScope = nil }
+      onGlanceIntent?(intent)
     // Glance has no plugin columns.
     case .pluginsRunning, .pluginsEdit, .pluginClose: return
     default: onGlanceIntent?(intent)
@@ -558,12 +602,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   /// Privacy: a clear reaches Glance before the consumer acknowledges it; a page that cannot clear is disposed.
   private func clearGlance() async {
-    glanceDrawn = nil
+    glanceDrawn = nil; glanceReplyID = nil
     if let glance = glancePage { await glance.clearPrivateViews(adopting: nil) }
   }
   private func discardGlance() {
     let page = glancePage
-    glanceGeneration = nil; glancePage = nil; glanceDrawn = nil
+    glanceGeneration = nil; glancePage = nil; glanceDrawn = nil; glanceReplyID = nil
     page?.discard()
     if page != nil { onGlancePageChanged?(nil) }
   }
@@ -665,6 +709,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let pluginsJSON { newPage.setPlugins(pluginsJSON) }
     if let id = pluginScreenRequest { newPage.openPluginScreen(id); pluginScreenRequest = nil }
     newPage.updateRange(selectedRange)
+    if engineRestarting { newPage.setEngineBusy(true) }
     let generation = UUID()
     pageGeneration = generation
     newPage.onReady = { [weak self] in
@@ -744,13 +789,17 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if hasFresh { showLastReply(lastReply); onDisplayed?() }
   }
   /// The last reply for this exact delivery, on a page confirmed visible. Never retagged to a newer context.
-  @discardableResult private func showLastReply(_ reply: (delivery: EngineDeliveryContext, data: WireCockpitData)?) -> Bool {
+  @discardableResult private func showLastReply(_ reply: ReadingReply?) -> Bool {
     guard let page, let ticket = page.queryTicket, let delivery, let last = reply, last.delivery == delivery,
       let context = try? Self.bridgeContext(delivery), ticket.context == context else { return false }
     scopeMembers = CockpitMemberScopes.keys(last.data)
-    if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope = "all" }
+    let matchesGlanceReply = indexedGlanceScope?.key == selectedScope && indexedGlanceScope?.replyID == last.id
+    if (CockpitMemberScopes.isIndexedFallback(selectedScope) && !matchesGlanceReply) || !scopeMembers.contains(selectedScope) {
+      selectedScope = "all"; indexedGlanceScope = nil
+    }
     CockpitTimingLog.record("open display=last clickMs=\(CockpitTimingLog.sinceClick())")
     trace("display.last")
+    deckReplyID = last.id
     page.display(last.data, ticket: ticket)
     page.updateScope(selectedScope)
     return true
@@ -859,6 +908,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     if case .scopeSelect(let key)=intent {
       guard delivery != nil,scopeMembers.contains(key), !hiddenMembers.contains(key) else { return }
+      indexedGlanceScope = nil
       selectedScope=key; page?.updateScope(key); glancePage?.updateScope(key)
       scopeMemory?.save(Self.persistable(key) ? key : nil); return
     }
@@ -899,6 +949,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     prewarmTask?.cancel(); prewarmTask = nil
     let previous = page, wasPresented = presented
     page = nil; pageGeneration = nil; scopeMembers.removeAll(); presented = false; presentedPageRendered = false
+    deckReplyID = nil; indexedGlanceScope = nil
     openingReply = nil; openingFreshPending = false; openingShown = false
     if wasPresented { capCachedReply() }
     previous?.discard()
@@ -989,6 +1040,13 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func consume(_ event: EngineClientEvent) async {
     switch event {
     case .clearPrivateViews(let invalidation):
+      // b15: set before cancelQuery, whose endBusy shows it on the page that is being cleared.
+      // macrevb-1785-2: the replacement child's own first floor arrives with no previous session (its launch closed the
+      // delivery gate, so even an unchanged floor is a generationAdvanced clear): that leaves the restart state as it is.
+      // Only a clear of a live session decides it: a lost connection starts it, a consent or store change ends it.
+      if invalidation.previous != nil {
+        engineRestarting = invalidation.reason == .connectionLost || invalidation.reason == .protocolFault
+      }
       cancelQuery(); presentedPageRendered = false; consentReviewRequest = nil
       lastReply = nil; importState = nil
       // The engine's first floor arrives as a clear with no previous session; nothing private was shown yet, so a
@@ -1016,7 +1074,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         reply.envelope.storeEpoch == delivery.floor.storeEpoch,
         reply.envelope.consentGeneration == delivery.floor.generation
       {
-        lastReply = (delivery, reply.envelope.data); readRetryAttempt = 0
+        let reading = ReadingReply(delivery: delivery, data: reply.envelope.data)
+        lastReply = reading; readRetryAttempt = 0
+        engineRestarting = false
         if presented { endBusy() }
         LaunchTimingLog.shared.mark("first-cockpit-reply", detail: "presented=\(presented)")
         trace(presented ? "query.reply" : "warm.reply")
@@ -1026,15 +1086,22 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
           openingFreshPending = true
         } else if presented {
           scopeMembers=CockpitMemberScopes.keys(reply.envelope.data)
-          if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope="all" }
+          if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope="all"; indexedGlanceScope = nil }
+          deckReplyID = reading.id
           page?.display(reply.envelope.data, ticket: ticket)
           page?.updateScope(selectedScope)
           onDisplayed?()
         }
         // D695 (F01): a shown Glance draws the same reply, with its own page's ticket for the same context.
-        displayOnGlance(reply.envelope.data, delivery: delivery)
+        displayOnGlance(reading)
       }
     case .rowsChanged: refresh()
+    case .connection(.stopped(let reason)):
+      // b15: past the crash limit (or a child that would not exit) the supervisor waits before its next attempt. A shown
+      // page with nothing of this session to draw must not stay blank without a word: the console's slow notice says the
+      // engine keeps trying. A requested stop (quit) is not a failure.
+      if reason == .requested { engineRestarting = false; endBusy() }
+      else if presented, delivery == nil || engineRestarting { onUnavailable?(.engineStopped) }
     case .response(_, .historyImport(let reply)):
       guard let delivery, reply.delivery == delivery else { break }
       let status = reply.envelope.data
@@ -1075,6 +1142,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Owner calls outside the delivery turn; stop itself emits a clear event.
   public func shutdown() async {
     prewarmEnabled = false
+    engineRestarting = false
     close()
     glanceEnabled = false
     delivery = nil; selectedScope="all"; scopeMembers.removeAll(); lastReply = nil

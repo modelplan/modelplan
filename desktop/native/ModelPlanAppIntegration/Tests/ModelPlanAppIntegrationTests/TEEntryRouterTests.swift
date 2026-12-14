@@ -87,9 +87,9 @@ import XCTest
     }
     func testD695GlanceAndDeckKeyRows() {
         XCTAssertEqual(TEEntryRouter.route(.glanceToDeck, deck: .closed, glance: .open(origin: .mark, offersDeck: false)),
-                       [.expandGlance(scope: nil)])
+                       [.expandGlance(scope: .all)])
         XCTAssertEqual(TEEntryRouter.route(.glanceToDeck, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
-                       [.closeGlance, .revealDeck(scope: nil)])
+                       [.closeGlance, .revealDeck(scope: .all)])
         XCTAssertEqual(TEEntryRouter.route(.deckToGlance, deck: .visibleHere, glance: .closed), [.shrinkDeck])
         XCTAssertEqual(TEEntryRouter.route(.deckToGlance, deck: .closed, glance: .closed), [])
         XCTAssertEqual(TEEntryRouter.route(.deckClose, deck: .visibleHere, glance: .closed), [.closeDeck])
@@ -103,6 +103,15 @@ import XCTest
         XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
                        [.closeGlance, .revealDeck(scope: nil)])
         XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .closed, glance: .closed), [])
+    }
+    func testSignedGlanceMemberHandsOffTheSelectionWithoutMovingAnExistingDeck() {
+        let member = TEEntry.glanceOpenMember("0123456789abcdef")
+        let scope = TEDeckScope.subscription("0123456789abcdef")
+        XCTAssertEqual(TEEntryRouter.route(member, deck: .closed, glance: .closed), [])
+        XCTAssertEqual(TEEntryRouter.route(member, deck: .closed, glance: .open(origin: .mark, offersDeck: false)),
+                       [.expandGlance(scope: scope)])
+        XCTAssertEqual(TEEntryRouter.route(member, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
+                       [.closeGlance, .revealDeck(scope: scope)])
     }
     func testD695SightClassification() {
         XCTAssertEqual(TEDeckSight.classify(showing: false, visibleToUser: true, deckDisplay: left, entryDisplay: left, pendingHere: true), .closed)
@@ -152,7 +161,7 @@ import XCTest
         let entry = coordinator(world)
         XCTAssertEqual(entry.handle(.markClick, display: left), [.showGlance(.mark, offersDeck: true)])
         assertOneVisiblePerDisplay(world, entry)
-        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.closeGlance, .revealDeck(scope: nil)])
+        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.closeGlance, .revealDeck(scope: .all)])
         XCTAssertEqual(world.deckDisplay, right)
     }
     func testD695DeckBehindAFullScreenAppOnThisDisplayGetsGlance() {
@@ -163,7 +172,7 @@ import XCTest
     func testD695GlanceExpandsAndCommandReturnShrinksBackWithoutTwoVisible() {
         let world = World(), entry = coordinator(world)
         entry.handle(.markClick, display: left)
-        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.expandGlance(scope: nil)])
+        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.expandGlance(scope: .all)])
         XCTAssertFalse(entry.glance.isOpen)
         assertOneVisiblePerDisplay(world, entry)
         XCTAssertEqual(entry.handle(.deckToGlance, display: left), [.shrinkDeck])

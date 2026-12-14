@@ -113,8 +113,16 @@ import ModelPlanResources
                 #endif
                 return SharedEngineCockpitConsole(owner:owner,composition:composition)
             },activateSettings:activateSettings)
+        // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
+        application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
         owner.coordinator?.rangeState = application.cockpitRange
+        application.selectTEDeckScope = { [weak owner] scope in
+            switch scope {
+            case .all: owner?.coordinator?.selectScope("all")
+            case .subscription(let key): owner?.coordinator?.selectScope(key)
+            }
+        }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
             let composition = application.composition
@@ -560,12 +568,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func handle(_ intent: CockpitIntent) {
         switch intent {
         case .glanceToDeck: route?(.glanceToDeck)
+        case .glanceOpenMember(let key): route?(.glanceOpenMember(key))
         case .glanceEscape: route?(.glanceEscape)
         case .glanceDismiss: route?(.glanceDismiss)
         // macrevb-1756-1: the Deck opens on this tool's consent disclosure, whatever it showed before, where the grant works.
         case .glanceConsent(let tool):
             coordinator?.requestConsentReview(tool)
-            route?(.glanceToDeck)
+            route?(.menuOpenDeck)
         case .retryReadings: owner?.retryReadings?()
         case .openSettingsSubscriptions: owner?.settingsSubscriptions?()
         case .openSettingsRow(let key): owner?.settingsRow?(key)
@@ -671,7 +680,7 @@ struct CockpitUnavailableNotice {
     /// waits for the engine's first context, and a read that timed out or lost its connection. They wait the long
     /// deadline (the page stays open and says it is busy; the read is retried) before any notice.
     static func isSlow(path: String) -> Bool {
-        ["open.noDelivery", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
+        ["open.noDelivery", "engine.stopped", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
     }
     private static let bundleErrors: Set<String> = ["unavailable", "invalidManifest", "unsafePath", "unsafeRoot", "unsafeInventory", "unsafeOpen", "unsafeRegular", "integrity", "limit"]
     /// True when a page could not be created because the bundle or its pins failed (the path ends in the error's case name).
@@ -875,7 +884,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
         case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
-             .glanceToDeck,.glanceEscape,.glanceDismiss,.glanceConsent:
+             .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()

@@ -441,6 +441,19 @@ test('D695: the Glance offersDeck message is strictly typed, and the Glance acti
   assert.deepEqual(f.events.filter(e=>e.type==='action').map(e=>e.action),['glanceToDeck','glanceEscape','glanceDismiss']);
   assert.equal(f.bridge.action('glanceOpen'),false);
 });
+test('Glance opens only an active, currently displayed member', () => {
+  const f = fixture();
+  const data = capture();
+  const key = data.subscriptions[0].subscriptionRef;
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+  assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', 'all'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', 'ffffffffffffffff'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', key), true);
+  assert.equal(f.events.at(-1).key, key);
+  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+});
 test('Alerts Retry is a payload-free action from an active display', () => {
   const f = fixture();
   assert.equal(f.bridge.action('retryReadings'), false);

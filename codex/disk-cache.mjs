@@ -3,7 +3,7 @@ import { readFile, open, writeFile, mkdir, rename, unlink, stat, readdir, rm } f
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { encodePublicJSON, publicContentHash } from './lib/client-reader.mjs';
+import { decodePublicComponent, encodePublicComponent, encodePublicJSON, publicContentHash } from './lib/client-reader.mjs';
 
 const hashID=/^[0-9a-f]{64}$/,releaseID=/^[0-9a-f]{24}$/;
 export function cacheDirectory(){
@@ -23,11 +23,12 @@ export function diskCache({dir=cacheDirectory(),base,now=Date.now}={}){
     const s=await state();if(s.base!==base||s.component!=='client'||!releaseID.test(s.publicationId??'')||!hashID.test(s.componentHash??''))return null;
     const manifest=JSON.parse(await readFile(manifestPath(s.publicationId),'utf8'));
     if(manifest.publicationId!==s.publicationId||manifest.components?.client?.hash!==s.componentHash)return null;
-    return {manifest,component:JSON.parse(await readFile(objectPath(s.componentHash),'utf8'))};
+    // The object file holds the published bytes (shared with the Go CLI); schemaVersion 2 data is unpacked here.
+    return {manifest,component:decodePublicComponent(JSON.parse(await readFile(objectPath(s.componentHash),'utf8')))};
   }
   async function save(value){
     const {manifest,component}=value,ref=manifest.components.client,s=await state();
-    await atomic(objectPath(ref.hash),encodePublicJSON(component));
+    await atomic(objectPath(ref.hash),encodePublicComponent(component));
     await atomic(manifestPath(manifest.publicationId),encodePublicJSON(manifest));
     await atomic(statePath,JSON.stringify({base,publicationId:manifest.publicationId,manifestHash:await publicContentHash(encodePublicJSON(manifest)),
       publishedAt:manifest.publishedAt,component:'client',componentHash:ref.hash,

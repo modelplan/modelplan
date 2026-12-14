@@ -95,15 +95,37 @@ export function slots(windows: QuotaWindow[]): (QuotaWindow | undefined)[] {
 
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
 
+function compareTightness(a: QuotaWindow, b: QuotaWindow) {
+  return (a.remaining === 0 ? 0 : a.runOut ?? Infinity) - (b.remaining === 0 ? 0 : b.runOut ?? Infinity) ||
+    (a.remaining ?? Infinity) - (b.remaining ?? Infinity);
+}
+
 export function limiting(windows: QuotaWindow[]): QuotaWindow | undefined {
-  return windows.filter(window => planWide(window) && window.remaining !== null && !window.full).sort((a, b) =>
-    (a.remaining === 0 ? 0 : a.runOut ?? Infinity) - (b.remaining === 0 ? 0 : b.runOut ?? Infinity) ||
-    (a.remaining ?? Infinity) - (b.remaining ?? Infinity))[0];
+  return windows.filter(window => planWide(window) && window.remaining !== null && !window.full).sort(compareTightness)[0];
+}
+
+export function quotaHomeSlots(windows: QuotaWindow[]) {
+  const isShort = ({ wire }: QuotaWindow) => wire.role === 'session' || wire.role === 'daily' ||
+    (wire.role === 'other' && wire.durationSeconds !== null && wire.durationSeconds <= 86_400);
+  const usable = (window: QuotaWindow) => window.remaining !== null && !window.full;
+  const rank = (a: QuotaWindow, b: QuotaWindow) => Number(usable(b)) - Number(usable(a)) || compareTightness(a, b);
+  const fields = [true, false].map(short => {
+    const options = windows.filter(window => isShort(window) === short);
+    const primary = options.filter(planWide).sort(rank)[0];
+    if (!primary) return undefined;
+    return options.filter(window => !planWide(window) && usable(window) && rank(window, primary) < 0).sort(rank)[0] ?? primary;
+  });
+  return { fields, tightest: fields.filter((window): window is QuotaWindow => !!window && usable(window)).sort(compareTightness)[0] };
 }
 
 export function canUseQuotaReading(row: QuotaRow, now: number): boolean {
   const age = now - row.observed;
   return !row.failed && !row.consent && (!row.stale || (age >= 0 && age <= RETAINED_AVAILABILITY_MS));
+}
+
+export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
+  return row.row.state === 'fresh' && !row.stale && !row.failed && !row.consent &&
+    row.account?.valueState === 'current' && !(time(row.row.expiresAt) <= now) && !(time(row.account.freshUntil) <= now);
 }
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
@@ -184,7 +206,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     if (!model) continue;
     // The ranked session describes the whole thread. Its representative configuration must not
     // overwrite a matching model observation in the scoped range, even if the thread ended later.
-    if ('tokens' in session && counted.get(position)?.has(model)) continue;
+    // A verified scope that supplies scoped aggregates owns token ranking exclusively: its capped model list may omit a
+    // model that a listed (ranked) session names, and counting that session's whole total would double-count tokens the
+    // aggregates already hold. Live recent sessions carry no whole-thread total and are unaffected.
+    if ('tokens' in session && counted.get(position)) continue;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
     // Older deliveries can name a different model in Where and in live details for the same

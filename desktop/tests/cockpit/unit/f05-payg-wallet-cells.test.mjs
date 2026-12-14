@@ -17,7 +17,7 @@ const account={kind:'api',route:'api_key_api',subscriptionRef:'sub-deepseek',pla
 const row={id:'deepseek',row:{id:'deepseek',name:{en:'DeepSeek',zh:'DeepSeek'},vendorKey:'deepseek'},account,windows:[],
  observed:Date.parse('2026-12-01T00:00:00Z'),stale:false,failed:false,consent:false};
 const now=Date.parse('2026-12-01T00:01:00Z');
-const context=data=>({model:{data},appearance:{locale},glance:false,tapeOffset:0,showUsed:false,
+const context=data=>({model:{data},appearance:{locale},glance:false,rows:[row],range:'7d',models:[],tapeOffset:0,showUsed:false,
  local:v=>typeof v==='string'?v:v[locale==='zh-CN'?'zh':'en'],text:key=>words[key]??key,shortTime:()=>'',since:()=>''});
 
 test('F05: a production-shaped reply (no DeepSeek cost bucket) shows the wallet and no spend labels',()=>{

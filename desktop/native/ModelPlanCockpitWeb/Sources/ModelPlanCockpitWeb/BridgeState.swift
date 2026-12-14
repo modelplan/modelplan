@@ -155,6 +155,7 @@ public enum CockpitIntent: Equatable, Sendable {
   /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到操控台 key and ⌘↩, its last Esc (after its own layers),
   /// and ⌘W. The host routes them to the entry state machine; a Deck page never sends them (`admitsGlanceActions`).
   case glanceToDeck, glanceEscape, glanceDismiss
+  case glanceOpenMember(String)
   /// #1756: Glance's "Allow in the Deck" on this tool's consent disclosure: the Deck opens on that disclosure.
   case glanceConsent(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
@@ -416,6 +417,9 @@ public final class CockpitBridgeState {
   public private(set) var context: CockpitEngineContext
   public private(set) var viewRevision: UInt64 = 0
   public private(set) var blocked = true, disposed = false, ready = false
+  /// b15: the page acknowledged a clear to an unknown floor (the engine connection was lost). It holds no private view
+  /// and stays blocked for data until a context is adopted, but it may show its waiting state and take shell state.
+  public private(set) var clearedAwaitingFloor = false
   public static let requiredCapabilities: Set<String> = ["appearanceUpdates", "shellState", "shellActions"]
   public private(set) var readyCapabilities: Set<String> = []
   public private(set) var appearanceVersion: Int?
@@ -545,7 +549,8 @@ public final class CockpitBridgeState {
     return try envelope("appearance", extra: extra, appearanceDeadline: correlated)
   }
   public func setShell(_ shell: CockpitShellState) throws -> String {
-    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
+    // b15: shell state carries no private data, so a page cleared to an unknown floor may take it (its busy line).
+    guard ready, !blocked || clearedAwaitingFloor, !disposed, supportsAppearance else { throw CockpitBridgeError.unavailable }
     guard CockpitMemberScopes.isValidKey(shell.scope), scopeMembers.isEmpty || scopeMembers.contains(shell.scope) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("shell", extra: shell.fields)
   }
@@ -773,6 +778,7 @@ public final class CockpitBridgeState {
     context = next
     viewRevision += 1
     blocked = true
+    clearedAwaitingFloor = false
     historyTools.removeAll()
     scopeMembers.removeAll()
     deckQuotaSources.removeAll()
@@ -788,6 +794,7 @@ public final class CockpitBridgeState {
   public func dispose() {
     disposed = true
     blocked = true
+    clearedAwaitingFloor = false
     ready = false
     readyCapabilities.removeAll(); appearanceVersion = nil
     historyTools.removeAll()
@@ -874,9 +881,9 @@ public final class CockpitBridgeState {
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
       let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
-      let focusedField = action == "openField" && m["key"] != nil, glanceConsent = action == "glanceConsent"
+      let focusedField = action == "openField" && m["key"] != nil, glanceMember = action == "glanceOpenMember", glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       guard Set(m.keys) == base.union(extra), ready, !blocked,
@@ -892,6 +899,13 @@ public final class CockpitBridgeState {
       case "openSettingsUpdate": intent = .openSettingsUpdate
       case "openReaderPermissions": intent = .openReaderPermissions
       case "glanceToDeck" where admitsGlanceActions: intent = .glanceToDeck
+      case "glanceOpenMember" where admitsGlanceActions:
+        guard let key = m["key"] as? String, key != "all", scopeMembers.contains(key),
+          earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }
+        if CockpitMemberScopes.isIndexedFallback(key), let latestDisplayRequest, pending[latestDisplayRequest] != nil {
+          throw CockpitBridgeError.invalidMessage
+        }
+        intent = .glanceOpenMember(key)
       case "glanceEscape" where admitsGlanceActions: intent = .glanceEscape
       case "glanceDismiss" where admitsGlanceActions: intent = .glanceDismiss
       case "glanceConsent" where admitsGlanceActions:
@@ -1017,6 +1031,7 @@ public final class CockpitBridgeState {
       return .ready
     case "cleared":
       blocked = !authoritative
+      clearedAwaitingFloor = !authoritative
       return .cleared
     case "rendered":
       if id == latestDisplayRequest && expected.sequence == deadlineBasisSequence && visibility.visible && !visibility.occluded {
