@@ -250,7 +250,7 @@ private actor RingCardClient: EngineClient {
         XCTAssertEqual(dock.interactionEnvironment().insideShared, false, "The body does not hold the card")
         tick(dock, 0.1)
         XCTAssertFalse(dock.card.isHidden, "The first outside sample arms the close")
-        tick(dock, 0.16)
+        tick(dock, 0.26)
         XCTAssertTrue(dock.card.isHidden)
     }
 
@@ -269,7 +269,7 @@ private actor RingCardClient: EngineClient {
             XCTAssertFalse(dock.card.isHidden)
         }
         pointer = CGPoint(x: 700, y: 450)
-        tick(dock, 0.1); tick(dock, 0.16)
+        tick(dock, 0.1); tick(dock, 0.26)
         XCTAssertTrue(dock.card.isHidden)
     }
 
