@@ -214,7 +214,9 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     const { fields, tightest } = quotaHomeSlots(row.windows);
     const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
-    return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
+    // The signed mock lets a name or plan line use the empty 5-hour cell beside it; with a reading there it ellipsizes.
+    const spill = usage && !row.consent && !payg && !fields[0] ? ' te-home-first-empty' : '';
+    return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}${spill}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
           ${consentLocationsHTML(c, row.row.id)}</button>` :

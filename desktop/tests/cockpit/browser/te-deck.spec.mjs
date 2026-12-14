@@ -142,6 +142,29 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await expect(usage).toContainText('3.9 B tokens');
   const cells = await Promise.all([windows.boundingBox(), usage.boundingBox()]);
   expect(cells[1].y - cells[0].y).toBe(144);
+  // More than three windows: the list scrolls and shows a thin visible indicator, and Tab reaches it with a focus mark.
+  expect(await windows.evaluate(node => [node.offsetWidth - node.clientWidth, node.scrollHeight > node.clientHeight])).toEqual([2, true]);
+  expect(await windows.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor)).toBe('rgb(149, 149, 146)');
+  await windows.focus();
+  await expect(windows).toHaveCSS('outline-style', 'solid');
+});
+
+test('Signed Deck redesign: a name and plan line use the empty 5-hour cell beside them and truncate only beside a reading', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  const [empty, full] = data.projection.rows;
+  for (const row of [empty, full]) {
+    row.name = { en: 'Antigravity Extended', zh: 'Antigravity Extended' };
+    row.accounts[0].plan = { ...row.accounts[0].plan, name: { en: 'Pro 100 · reserve 1 time', zh: 'Pro 100 · 储备 1次' } };
+  }
+  empty.accounts[0].windows = empty.accounts[0].windows.filter(window => window.role === 'weekly');
+  expect(await receive('display', { data })).toBe(true);
+  const fits = row => row.locator('.te-reading-name, strong small').evaluateAll(nodes => nodes.map(node => node.scrollWidth <= node.clientWidth));
+  const rows = page.locator('.te-quota-home-row');
+  expect(await fits(rows.nth(0))).toEqual([true, true]);
+  expect(await fits(rows.nth(1))).toEqual([false, false]);
+  await expect(rows.nth(0)).toHaveClass(/te-home-first-empty/);
+  await expect(rows.nth(1)).not.toHaveClass(/te-home-first-empty/);
 });
 
 test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus stays on the overview until Enter', async ({ page }) => {
