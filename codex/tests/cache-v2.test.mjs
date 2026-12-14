@@ -109,3 +109,37 @@ test('a corrupt shared cache is repaired by downloading the publication again', 
     await rm(dir, {recursive: true, force: true});
   }
 });
+
+test('a forced refresh restores a shared cache object changed while the reader runs', async () => {
+  const {dir, state} = await goWrittenCopy();
+  const base = 'https://example.test';
+  try {
+    await writeFile(join(dir, 'state.json'), JSON.stringify({...state, base}));
+    const object = join(dir, 'objects', state.componentHash + '.json');
+    const published = await readFile(object);
+    const manifestBytes = await readFile(join(dir, 'releases', state.publicationId, 'manifest.json'));
+    let offline = false;
+    const fetcher = async input => {
+      if (offline) throw Error('offline');
+      const path = new URL(input).pathname;
+      if (path.endsWith('/current.json')) return new Response(JSON.stringify({schemaVersion: 1, publicationId: state.publicationId, manifestHash: state.manifestHash}));
+      if (path.endsWith('/manifest.json')) return new Response(manifestBytes);
+      if (path === '/publications/objects/' + state.componentHash + '.json') return new Response(published);
+      return new Response('', {status: 404});
+    };
+    const read = createReader({base, cacheDir: dir, fetcher});
+    assert.equal((await read({refresh: true})).status, 'published');
+    await writeFile(object, Buffer.concat([published, Buffer.from(' ')]));
+    const r = await read({refresh: true});
+    assert.equal(r.status, 'published', r.error);
+    assert.equal(await publicContentHash(new Uint8Array(await readFile(object))), state.componentHash, 'the shared object was not restored');
+    assert.ok(await diskCache({dir, base}).load(), 'a fresh cache reader cannot load the restored cache');
+    // A network failure keeps the last-good digest in memory.
+    offline = true;
+    const last = await read({refresh: true});
+    assert.equal(last.status, 'last-good');
+    assert.equal(last.publicationId, state.publicationId);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+});
