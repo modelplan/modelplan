@@ -164,6 +164,12 @@ export function releaseKey(c: TE, button: HTMLButtonElement) {
   });
 }
 
+function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
+  if (target.closest('button, a, input, select, textarea, [data-act]')) return;
+  const slot = target.closest<HTMLElement>('[data-lcd-key]')?.dataset.lcdKey;
+  if (slot !== undefined) return c.subKeys[Number(slot)];
+}
+
 export function wireInput(c: TE) {
   // The shared focus-ring CSS uses keyboard modality so pointer and host-driven focus stay quiet.
   const clearKeyboardNavigation = () => { delete c.root.dataset.kbdNav; };
@@ -180,8 +186,9 @@ export function wireInput(c: TE) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }
   c.root.addEventListener('click', event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>('[data-act]');
-    if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);
+    if (button?.disabled || !button?.dataset.act) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
     if (button.dataset.role === 'te-range-key' && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
@@ -336,8 +343,9 @@ export function wireInput(c: TE) {
 
 export function wireKeyPress(c: TE) {
   c.root.addEventListener('pointerdown', event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>('button.te-key');
-    if (!event.isTrusted || event.button !== 0 || !button || button.disabled) return;
+    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>('button.te-key') ?? lcdRowKey(c, event.target);
+    if (!button || button.disabled) return;
     pressKey(c, button);
     if (button.dataset.role === 'te-range-key') c.act(button.dataset.act!, button);
   }, { signal: c.abort.signal });

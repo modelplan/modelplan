@@ -403,6 +403,41 @@ test('TE-02: model pools cannot occupy the plan-wide five-hour or weekly columns
   for (const column of [0, 1]) await expect(row.locator(':scope > span').nth(column)).toBeEmpty();
 });
 
+async function lcdRowCentres(locator) {
+  return locator.evaluateAll(elements => elements.map(element => {
+    const { top, height } = element.getBoundingClientRect();
+    return top + height / 2;
+  }));
+}
+
+test('Build 15: first-run LCD rows share the number-key centres and open only disclosure', async ({ page }, testInfo) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const tools = [['codex', 'Codex'], ['claude', 'Claude Code'], ['cursor', 'Cursor'], ['gemini', 'Gemini CLI']]
+    .map(([id, name]) => ({ id, name, detected: true, quotaSources: ['runtime'] }));
+  expect(await receive('detected', { tools })).toBe(true);
+
+  const rows = page.getByRole('row');
+  await expect(rows).toHaveCount(4);
+  const keys = page.locator('[data-role=te-subscription]');
+  expect(await lcdRowCentres(keys)).toEqual([120, 168, 216, 264]);
+  expect(await lcdRowCentres(rows)).toEqual(await lcdRowCentres(keys));
+
+  await page.screenshot({ path: testInfo.outputPath('first-run-silver-1x.png'), scale: 'css' });
+  expect(await receive('appearance', { ...appearance, theme: 'night', reduceMotion: true })).toBe(true);
+  expect(await lcdRowCentres(rows)).toEqual(await lcdRowCentres(keys));
+  await page.screenshot({ path: testInfo.outputPath('first-run-black-1x.png'), scale: 'css' });
+
+  const hint = rows.filter({ hasText: 'Claude Code' }).getByText(/Sign-in found/);
+  const box = await hint.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(page.getByRole('button', { name: '2 · Claude Code' })).toHaveAttribute('data-down', 'true');
+  await page.mouse.up();
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
+  await expect(page.locator('[data-role=consent-title]')).toBeVisible();
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'deckConsent'))).toEqual([]);
+});
+
 test('TE-03: detection alone offers a keyboard handoff to Subscriptions without a read', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
@@ -522,6 +557,18 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
   await expect(lanes).toHaveText(['Kimi', 'Antigravity']);
   await expect(conclusion).toContainText('Codex');
   await expect(topModel).toHaveAttribute('title', 'Bravo');
+
+  const secondRow = rows.filter({ hasText: 'Antigravity' });
+  const box = await secondRow.boundingBox();
+  const selections = () => page.evaluate(() => window.sent.filter(message => message.action === 'scopeSelect').map(message => message.key));
+  await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
+  await expect(heading).toHaveText('Quota · Antigravity');
+  const rowSelection = (await selections()).at(-1);
+  await page.locator('[data-role=te-all]').press('Enter');
+  await page.getByRole('button', { name: '2 · Antigravity' }).press('Enter');
+  await expect(heading).toHaveText('Quota · Antigravity');
+  expect((await selections()).slice(-3)).toEqual([rowSelection, 'all', rowSelection]);
+  await page.locator('[data-role=te-all]').press('Enter');
 
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true })).toBe(true);
   await expect(heading).toHaveText('额度 · 全部 6 家');
@@ -647,7 +694,7 @@ test('D710 N2 and N3: All emphasizes the limiting window and the run-out conclus
 });
 
 test('D703: stale values keep their place; unread values explain remediation', async ({ page }) => {
-  const { receive } = await open(page);
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = readings();
   const [codex, claude] = data.projection.rows;
   codex.accounts[0].observedAt = '2026-11-04T11:35:00Z';
@@ -656,6 +703,7 @@ test('D703: stale values keep their place; unread values explain remediation', a
   claude.state = 'failed';
   expect(await receive('display', { data })).toBe(true);
   await expect(page.getByRole('row').filter({ hasText: 'Codex' })).toContainText('25m ago');
+  expect(await lcdRowCentres(page.getByRole('row'))).toEqual(await lcdRowCentres(page.locator('[data-role=te-subscription]')));
   await expect(page.getByRole('heading', { name: /Available: .*Codex/ })).toBeVisible();
   await page.getByRole('button', { name: /Claude Code/ }).click();
   await expect(page.getByRole('heading', { name: 'No permission to read' })).toBeVisible();
@@ -902,6 +950,7 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   expect(await receive('display', { data })).toBe(true);
   await page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' }).click();
   await expect(page.locator('[data-role=te-quota-gap]')).toContainText('Codex');
+  await expect(page.locator('.te-screen-title b')).toHaveText('Quota · All');
 
   expect(await receive('shell', { ...shell, scope: subscriptionRef, scopeRevision: 1 })).toBe(true);
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);

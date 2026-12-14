@@ -32,6 +32,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-muted:#959592;
   --te-rule:#3c3c3a;
   --te-empty:#222221;
+  --te-quota-row-height:48px;
   --te-accent:#df604c;
   --te-plate:#dcdddd; --te-plate-base:#d1d2d2; --te-plate-light:.20;
   --te-plate-light-edge:rgba(255,255,255,.75); --te-plate-dark-edge:rgba(0,0,0,.09);
@@ -168,9 +169,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-sub:disabled { opacity:1 }
 .te-deck .te-sub:disabled b { opacity:.35 }
 .te-deck .te-sub[data-act="0"] { top:100px }
-.te-deck .te-sub[data-act="1"] { top:148px }
-.te-deck .te-sub[data-act="2"] { top:196px }
-.te-deck .te-sub[data-act="3"] { top:244px }
+.te-deck .te-sub[data-act="1"] { top:calc(100px + 1 * var(--te-quota-row-height)) }
+.te-deck .te-sub[data-act="2"] { top:calc(100px + 2 * var(--te-quota-row-height)) }
+.te-deck .te-sub[data-act="3"] { top:calc(100px + 3 * var(--te-quota-row-height)) }
 .te-deck [data-role=te-next] { top:292px }
 .te-deck [data-role=te-next]:disabled { opacity:var(--te-next-disabled-opacity) }
 .te-deck [data-role=te-alert] { top:372px; --te-alert-ink:var(--te-function) }
@@ -227,10 +228,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:100px repeat(3, minmax(0,1fr)); gap:8px; align-items:center }
 .te-deck .te-column-labels small { font:inherit }
 .te-deck .te-top:has([data-role=page-index]) .te-column-labels { right:31px }
-.te-deck .te-reading { min-height:48px; position:relative }
+.te-deck .te-reading { min-height:var(--te-quota-row-height); position:relative }
 /* D24 rowFrame starts 40 pt below the glass and advances 48 pt per subscription. */
-.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading {
-  height:48px; grid-template-rows:minmax(0,1fr);
+.te-deck:not([data-form=glance]) .te-top[data-single=false] > :is(.te-reading, .te-first-row) {
+  height:var(--te-quota-row-height); grid-template-rows:minmax(0,1fr);
 }
 .te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value small:not(.te-overage-reset) {
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
