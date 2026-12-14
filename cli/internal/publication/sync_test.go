@@ -33,6 +33,11 @@ type fakeServer struct {
 
 func publish(f *fakeServer, label string, ability float64, corrupt bool) string {
 	client := []byte(`{"schemaVersion":1,"kind":"client","dependencies":{"models":"` + strings.Repeat("a", 64) + `","registry":"` + strings.Repeat("a", 64) + `","rules":"` + strings.Repeat("a", 64) + `","calendar":"` + strings.Repeat("a", 64) + `"},"evidence":[],"data":{"units":{"ability":"websiteAbility","cost":"usdPerReferenceTask","time":"taskTimeCrossModel"},"models":[{"id":"m1","name":"Claude Opus 9","developerId":"anthropic","recommended":"medium","harnessIds":{"claude-code":["claude-opus-9"],"api":[],"codex":[]},"efforts":[{"effort":"medium","label":"Med","ability":` + jsonNum(ability) + `,"cost":2,"time":null}]}],"lineups":[],"resets":` + resetsJSON(f) + `,"windows":[]}}`)
+	return publishClient(f, label, client, 1, corrupt)
+}
+
+// publishClient serves one client object under a manifest whose client reference has refVersion.
+func publishClient(f *fakeServer, label string, client []byte, refVersion int, corrupt bool) string {
 	h := hashOf(client)
 	stored := append([]byte(nil), client...)
 	if corrupt {
@@ -43,7 +48,7 @@ func publish(f *fakeServer, label string, ability float64, corrupt bool) string 
 	for _, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar"} {
 		refs[name] = component{1, strings.Repeat("a", 64), 2}
 	}
-	refs["client"] = component{1, h, int64(len(client))}
+	refs["client"] = component{refVersion, h, int64(len(client))}
 	refsBody := []byte("{")
 	for i, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar", "client"} {
 		if i > 0 {
@@ -1071,5 +1076,63 @@ func TestLegacyManifestSurvivesSameIDFromAnotherSource(t *testing.T) {
 				t.Fatalf("an unchanged pointer moved the display: %s %v", after.Base, err)
 			}
 		})
+	}
+}
+
+func packedClient(ability string) []byte {
+	deps := strings.Repeat("a", 64)
+	return []byte(`{"schemaVersion":2,"kind":"client","dependencies":{"models":"` + deps + `","registry":"` + deps + `","rules":"` + deps + `","calendar":"` + deps + `"},"evidence":[],"data":{"format":"record-table-v1",` +
+		`"shapes":[["units","models","lineups","resets","windows"],["ability","cost","time"],["id","name","developerId","recommended","harnessIds","efforts"],["claude-code","api","codex"],["effort","label","ability","cost","time"]],` +
+		`"texts":["websiteAbility"],` +
+		`"records":[{"o":[2,"m1","Claude Opus 9","anthropic","medium",{"o":[3,["claude-opus-9"],[],[]]},[{"o":[4,"medium","Med",` + ability + `,2,null]}]]}],` +
+		`"data":{"o":[0,{"o":[1,{"s":0},"usdPerReferenceTask","taskTimeCrossModel"]},[{"r":0}],[],[],[]]}}}`)
+}
+
+func TestSyncReadsRecordPackedClient(t *testing.T) {
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	id := publishClient(f, "packed", packedClient("80"), 2, false)
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Now = func() time.Time { return time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC) }
+	if res, err := c.Sync(context.Background(), false); err != nil || !res.Switched {
+		t.Fatalf("packed sync: %+v %v", res, err)
+	}
+	d, s, err := Load(st)
+	if err != nil || s.PublicationID != id || *d.Model("m1").Rec().Ability != 80 {
+		t.Fatalf("packed load: %+v %v", s, err)
+	}
+	if m := d.Match("claude-code", "claude-opus-9"); m == nil || m.ID != "m1" {
+		t.Fatal("packed harness identifier did not match")
+	}
+
+	// The object's schemaVersion must equal its manifest reference, both ways.
+	var m manifest
+	publishClient(f, "mismatch-1", packedClient("81"), 1, false)
+	_ = json.Unmarshal(f.manifest, &m)
+	if err := verify(m, f.objects[m.Components["client"].Hash]); err == nil {
+		t.Fatal("packed object under a schemaVersion 1 reference accepted")
+	}
+	plain := bytes.Replace(packedClient("82"), []byte(`"schemaVersion":2`), []byte(`"schemaVersion":1`), 1)
+	publishClient(f, "mismatch-2", plain, 2, false)
+	_ = json.Unmarshal(f.manifest, &m)
+	if err := verify(m, f.objects[m.Components["client"].Hash]); err == nil {
+		t.Fatal("schemaVersion 1 object under a schemaVersion 2 reference accepted")
+	}
+	// A packed object that fails verification keeps the last good publication.
+	publishClient(f, "corrupt", packedClient("83"), 2, true)
+	if _, err := c.Sync(context.Background(), true); err == nil {
+		t.Fatal("corrupt packed object accepted")
+	}
+	if d, s, _ := Load(st); s.PublicationID != id || *d.Model("m1").Rec().Ability != 80 {
+		t.Fatalf("last good not kept: %+v", s)
 	}
 }
