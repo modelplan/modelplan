@@ -221,7 +221,8 @@ import ModelPlanWire
         content.enabled = true
         defer { coordinator.glanceEnabled = false; glance.handOffToDeck() }
 
-        coordinator.detectedTools = [.init(id: "zai", name: "ZCode", detected: true, quotaSources: ["runtime"])]
+        let detected = CockpitDetectedTool(id: "zai", name: "ZCode", detected: true, quotaSources: ["runtime"])
+        coordinator.detectedTools = [detected]
         entry.handle(.markClick)
         let panel = try XCTUnwrap(glance.panel)
         XCTAssertTrue(panel.isVisible)
@@ -233,28 +234,9 @@ import ModelPlanWire
         let web = try XCTUnwrap(page.view as? WKWebView)
         XCTAssertTrue(glance.contentHost.subviews.contains(web), "the page's web view is in the panel's content host")
 
-        let consentRow = "document.querySelector('[data-act=\"consent-review:zai\"]')"
-        let consentAction = "document.querySelector('[data-role=consent-to-deck][data-tool=zai]')"
-        for open in 0..<2 {
-            await waitFor(.open, glance)
-            try await waitForPage(web, "!!" + consentRow)
-            _ = try await web.callAsyncJavaScript(consentRow + "?.click()", arguments: [:], in: nil, contentWorld: .page)
-            try await waitForPage(web, "!!" + consentAction)
-            try await waitForPage(web, "document.querySelector('.te-consent dd:nth-of-type(2)')?.textContent.includes('local runtime interface')")
-            var asked = false
-            for _ in 0..<600 where !asked { asked = await client.requests >= open + 1; try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertTrue(asked, "the shown Glance asks the engine while the Deck stays closed")
-            if open == 0 {
-                entry.handle(.markClick)
-                await waitFor(.hidden, glance)
-                try await waitForPage(web, "!" + consentRow + " && !" + consentAction)
-                await client.complete()
-                entry.handle(.markClick)
-                XCTAssertTrue(coordinator.glancePage === page, "the ready page is reopened with the same admitted facts")
-            }
-        }
-        _ = try await web.callAsyncJavaScript("document.querySelector('[data-act=all]')?.click()",
-            arguments: [:], in: nil, contentWorld: .page)
+        var asked = false
+        for _ in 0..<600 where !asked { asked = await client.requests > 0; try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(asked, "a single mark click before connection still asks for the first engine reply")
         let data = try sixSubscriptions()
         await coordinator.consume(.response(requestID: .string("te-glance"), .cockpit(.init(envelope: try WireEnvelope(
             sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation,
@@ -275,6 +257,7 @@ import ModelPlanWire
         }
         XCTAssertTrue(seen.hasPrefix("4|4|"), "one bank of four quota rows showing the engine's 61% (saw \(seen))")
         XCTAssertTrue(seen.contains("1/2"), "the bank pager reads 1/2 › (saw \(seen))")
+        try await waitForPage(web, "!document.querySelector('[data-act=\"consent-review:zai\"]')")
         await waitFor(.open, glance)
         XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)
 
@@ -290,6 +273,26 @@ import ModelPlanWire
         XCTAssertTrue(emptied, "a closed Glance keeps no readings")
         XCTAssertEqual(routed, [], "nothing but the mark opened and closed it")
         await client.complete()
+
+        // F02: a client that has not negotiated managed Subscriptions can still show a detection-only disclosure.
+        // The normal coordinator assertion above covers the current managed path. This real page covers the fallback
+        // bridge receipts without relying on a JavaScript-generated click (the page accepts only trusted clicks).
+        let fallback = try owner.makeGlancePage(context: page.bridge.context)
+        let fallbackWeb = try XCTUnwrap(fallback.view as? WKWebView)
+        let host = NSPanel(contentRect: panel.frame, styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        host.contentView = fallbackWeb
+        host.orderFrontRegardless()
+        defer { fallback.discard(); host.orderOut(nil) }
+        let consentRow = "document.querySelector('[data-act=\"consent-review:zai\"]')"
+        let source = consentRow + "?.closest('.te-first-row')?.querySelector('small')?.textContent.includes('local runtime interface')"
+        fallback.setDetected([detected], idle: true)
+        fallback.present(true, offersDeck: false)
+        try await waitForPage(fallbackWeb, source)
+        fallback.present(false, offersDeck: false)
+        try await waitForPage(fallbackWeb, "!" + consentRow)
+        fallback.present(true, offersDeck: false)
+        try await waitForPage(fallbackWeb, source)
     }
 }
 

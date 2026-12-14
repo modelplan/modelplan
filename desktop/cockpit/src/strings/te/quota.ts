@@ -6,12 +6,14 @@ export const teEdgeWords = {
     availableMore: ' +{remaining}', availableCount: '{total} subscriptions', meteredSuffix: ' (PAYG)',
     formatSettings: 'Review this reader in Subscriptions', gap: 'Gap', estimate: 'Estimated from recent usage',
     covered: 'Could cover the gap', noCover: 'No subscription can cover the entire gap',
-    exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap' },
+    exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap',
+    busy: 'Reading quotas…', busyNote: 'Retries on its own if the reader restarts' },
   'zh-CN': { freshness: '等待最新额度读数', noSubscriptions: '还没有订阅', empty: '在订阅管理里接入一家',
     availableMore: ' 等 {total} 家', availableCount: '{total} 家', meteredSuffix: '（按量）',
     formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
     covered: '空档里能接上', noCover: '还没有能接上整个空档的订阅',
-    exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档' },
+    exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
+    busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
 } as const;
 
 export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null): string {
@@ -105,6 +107,7 @@ export const teTapeWords = {
     tapeUnavailable: 'Unavailable (estimated)',
     tapeNoReading: 'No current reading',
     tapeRecovery: 'Reading reset',
+    tapeProjectedRecovery: 'Projected cycle reset',
     tapePeak: 'Published peak hours',
     tapeObserved: 'observed',
     tapeOfficial: 'official notice',
@@ -121,6 +124,7 @@ export const teTapeWords = {
     tapeUnavailable: '用不了（估算）',
     tapeNoReading: '没有当前读数',
     tapeRecovery: '恢复（读数）',
+    tapeProjectedRecovery: '周期恢复（估算）',
     tapePeak: '官方高峰',
     tapeObserved: '实测',
     tapeOfficial: '官方公告',

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { CockpitView, ShellState } from '../../bridge.js';
 import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
-import { setHiddenMembers, setMemberOrder } from '../../members.js';
+import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubscriptions } from '../../members.js';
 import { drawnNews, newsClock } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { nextSessionActivityDeadline } from '../../session-activity.js';
@@ -39,6 +39,11 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   };
   const view: Omit<CockpitView, 'render'> = {
     configure,
+    seen(ids) {
+      c.managedSubscriptions = true;
+      setSeenSubscriptions(ids);
+      c.refresh();
+    },
     restoreAcked(ids) { c.reminderMemory.restore(ids); },
     forgetAcked() { c.reminderMemory.forget(); },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
@@ -54,6 +59,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (nextScope !== c.scope) c.gap = null;
       c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
+      c.engineBusy = value.busy === true;
       c.refresh();
     },
     active(value) {
@@ -84,6 +90,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
       if (c.glance || !pendingTools(c).some(entry => entry.id === tool)) return;
+      if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
       resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
@@ -97,6 +104,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.detected = tools; c.refresh();
     },
     clear() {
+      forgetSeenSubscriptions();
       resetTape(c); c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
       c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
       c.refresh();

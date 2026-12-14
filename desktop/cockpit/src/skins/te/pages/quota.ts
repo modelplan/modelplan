@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { cardFacts } from '../../../calendar-data.js';
-import { costView, subscriptionCost } from '../../../prototype-cost.js';
+import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML } from '../glance.js';
@@ -129,6 +129,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (c.preview && key && !c.holdingDial) return compare(c, key);
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
   if (selected?.failed) return unread(c, selected);
+  // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
+  // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
+  if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
   if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
@@ -155,14 +158,14 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
 }
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
-  const costs = c.glance ? null : costView(c.model?.data, now);
   const usage = c.glance ? subscriptionUsageTotals(c.model?.data, c.rows, c.range, now, c.appearance.locale) : undefined;
-  const paygValue = (usd: number | null, label: string, minimumFractionDigits = 0) => {
-    if (usd === null) return '<span class="te-missing"></span>';
-    const amount = '$' + new Intl.NumberFormat(c.appearance.locale, { minimumFractionDigits, maximumFractionDigits: 2 }).format(usd);
+  // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
+  // OpenCode and ZCode), so a PAYG row shows its verified wallet and never a Today / 7 days spend it cannot attribute.
+  const paygValue = (amount: string | null, label: string) => {
+    if (amount === null) return '<span class="te-missing"></span>';
     return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
   };
-  return (selected ? [selected] : visible).map(row => {
+  return (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = !c.glance && c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now)?.count : null;
@@ -179,11 +182,11 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const fields = slots(row.windows);
     const tightest = limiting(fields.filter((window): window is QuotaWindow => !!window));
     const api = row.account?.kind === 'api' && !!row.account.credits;
-    const spend = api ? subscriptionCost(costs, row.account?.subscriptionRef) : null;
-    const payg = api ? [paygValue(spend?.today?.usd ?? null, c.text('today'), 2),
-      paygValue(spend?.last7d?.usd ?? null, c.text('sevenDays')),
+    const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
+      '<span class="te-missing"></span>',
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
-    return `<div role="row" class="${readingClass}">${summary}
+    const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
+    return `<div role="row" class="${readingClass}"${key}>${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
           ${consentLocationsHTML(c, row.row.id)}</button>` :

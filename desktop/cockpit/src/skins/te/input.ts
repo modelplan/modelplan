@@ -2,13 +2,15 @@
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
-import { PAGE_SIZE } from './quota.js';
+import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, wipePage } from './screen.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { resetTape, scrub } from './tape-input.js';
 import { tapeStep } from './tape.js';
+
+const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
 function glanceRows(c: TE) {
   return [...c.top.querySelectorAll<HTMLButtonElement>('button[data-role="glance-row-open"], button[data-act^="consent-review:"]')];
@@ -22,6 +24,7 @@ export function select(c: TE, index: number) {
   }
   const position = c.page * PAGE_SIZE + index;
   if (c.rows.every(row => row.consent)) {
+    if (c.managedSubscriptions) return;
     const tool = pendingTools(c)[position];
     if (tool) c.act('consent-review:' + tool.id);
     return;
@@ -34,20 +37,32 @@ export function select(c: TE, index: number) {
   c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
   c.refresh();
 }
+const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
+
+function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
+  if (!key?.current || !key.model.efforts.some(level => level.effort === key.current) ||
+      !key.model.efforts.some(level => level.effort === effort) || effort === (c.preview ?? key.current)) return;
+  if (!c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
+  c.preview = effort === key.current ? null : effort;
+  c.alerts = false; c.more = false;
+  c.refresh();
+}
+
 export function stepDial(c: TE, step: number) {
-  const key = c.models.find(entry => entry.model.id === c.modelID);
-  if (!key?.current) return;
+  const key = dialModel(c);
+  if (!key) return;
   const levels = key.model.efforts;
   const current = levels.findIndex(effort => effort.effort === (c.preview ?? key.current));
   if (current < 0) return;
   const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
-  if (next && next !== (c.preview ?? key.current) && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
-  c.preview = next && next !== key.current ? next : null;
-  c.alerts = false; c.more = false;
-  c.refresh();
+  if (next) previewEffort(c, key, next);
 }
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!c.active) return;
+  if (action.startsWith('effort:')) {
+    previewEffort(c, dialModel(c), action.slice('effort:'.length));
+    return;
+  }
   const selected = c.rows.find(row => row.id === c.scope);
   const dismissed = action === 'all' ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
@@ -97,6 +112,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action.startsWith('consent-review:')) {
     const id = action.slice('consent-review:'.length);
     if (!pendingTools(c).some(tool => tool.id === id)) return;
+    if (c.managedSubscriptions) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
@@ -163,10 +179,33 @@ export function releaseKey(c: TE, button: HTMLButtonElement) {
   });
 }
 
+function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
+  if (target.closest('button, a, input, select, textarea, [data-act]')) return;
+  const slot = target.closest<HTMLElement>('[data-lcd-key]')?.dataset.lcdKey;
+  if (slot !== undefined) return c.subKeys[Number(slot)];
+}
+
 export function wireInput(c: TE) {
+  // The shared focus-ring CSS uses keyboard modality so pointer and host-driven focus stay quiet.
+  const clearKeyboardNavigation = () => { delete c.root.dataset.kbdNav; };
+  const { signal } = c.abort;
+  c.root.addEventListener('pointerdown', clearKeyboardNavigation, { capture: true, signal });
+  c.root.addEventListener('focusout', event => {
+    if (!(event.relatedTarget instanceof Node) || !c.root.contains(event.relatedTarget)) clearKeyboardNavigation();
+  }, { signal });
+  window.addEventListener('focus', clearKeyboardNavigation, { signal });
+  window.addEventListener('blur', clearKeyboardNavigation, { signal });
+  document.addEventListener('visibilitychange', clearKeyboardNavigation, { signal });
+  signal.addEventListener('abort', clearKeyboardNavigation, { once: true });
+  for (const type of ['contextmenu', 'dragstart']) {
+    c.root.addEventListener(type, event => event.preventDefault(), { signal });
+  }
   c.root.addEventListener('click', event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>('[data-act]');
-    if (!event.isTrusted || button?.disabled || !button?.dataset.act) return;
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);
+    if (button?.disabled || !button?.dataset.act) return;
+    // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
+    if (button.dataset.role === 'te-range-key' && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
       c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
@@ -176,8 +215,10 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   document.addEventListener('keydown', event => {
     const target = event.target;
-    if (!c.active || !event.isTrusted || event.ctrlKey || event.key === 'Tab' ||
+    if (!c.active || !event.isTrusted || event.ctrlKey ||
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
+    if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
+    if (event.key === 'Tab') return;
     if (event.metaKey) {
       if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
       if (c.glance) {
@@ -247,36 +288,96 @@ export function wireInput(c: TE) {
     event.preventDefault();
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
+  const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
+  // D24 bindKnob dampens the trackpad inertia tail before it advances the next detent.
+  let accumulated = 0, lastWheel = -Infinity, lastStep = -Infinity, gestureSteps = 0;
   dial.addEventListener('wheel', event => {
-    if (!c.active || !event.isTrusted || !event.deltaY) return;
-    stepDial(c, event.deltaY < 0 ? 1 : -1);
+    if (!canTurn() || !event.isTrusted) return;
     event.preventDefault();
+    const now = performance.now();
+    let delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : -event.deltaX;
+    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+    if (now - lastWheel > 150) { accumulated = 0; gestureSteps = 0; }
+    lastWheel = now;
+    if (Math.abs(delta) < 2) return;
+    accumulated += delta;
+    if (Math.abs(accumulated) >= (gestureSteps ? 140 : 40) && now - lastStep > 220) {
+      stepDial(c, accumulated < 0 ? 1 : -1);
+      accumulated = 0; lastStep = now; gestureSteps += 1;
+    }
   }, { passive: false, signal: c.abort.signal });
-  let pointerAt: number | null = null;
-  let dialMoved = false;
+  let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
+    initial: number; model: string; moved: boolean; hold?: Animation } | null = null;
+  const release = () => {
+    drag?.hold?.cancel();
+    drag = null;
+    if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
+  };
   dial.addEventListener('pointerdown', event => {
-    if (!c.active || !event.isTrusted || event.button !== 0) return;
-    pointerAt = event.clientY; dialMoved = false;
+    const key = dialModel(c);
+    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key || drag) return;
+    const rect = dial.getBoundingClientRect();
+    const initial = key.model.efforts.findIndex(level => level.effort === (c.preview ?? key.current));
+    if (initial < 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
+      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, moved: false };
     dial.setPointerCapture(event.pointerId);
-    if (c.preview) { c.holdingDial = true; c.refresh(); }
+    if (c.preview) drag.hold = after(c, dial, 260, () => {
+      if (!drag || drag.moved || !canTurn() || drag.model !== c.modelID) return;
+      c.holdingDial = true;
+      c.refresh();
+    });
   }, { signal: c.abort.signal });
   dial.addEventListener('pointermove', event => {
-    if (pointerAt === null || Math.abs(pointerAt - event.clientY) < 14 || !event.isTrusted) return;
-    dialMoved = true; c.holdingDial = false;
-    stepDial(c, pointerAt > event.clientY ? 1 : -1); pointerAt = event.clientY;
+    if (!drag || !event.isTrusted || event.pointerId !== drag.pointer || c.holdingDial ||
+        !canTurn() || drag.model !== c.modelID) return;
+    const dx = (event.clientX - drag.x) / drag.scale, dy = (event.clientY - drag.y) / drag.scale;
+    if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
+    drag.moved = true;
+    drag.hold?.cancel();
+    const key = dialModel(c);
+    const levels = key?.model.efforts ?? [];
+    const next = levels[Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)))];
+    if (next) previewEffort(c, key, next.effort);
   }, { signal: c.abort.signal });
-  const release = () => { pointerAt = null; if (c.holdingDial) { c.holdingDial = false; c.refresh(); } };
+  dial.addEventListener('pointerup', event => {
+    if (!drag || !event.isTrusted || event.pointerId !== drag.pointer) return;
+    const { centerX, centerY, scale, model, moved } = drag;
+    const held = c.holdingDial;
+    release();
+    if (held || moved || !canTurn() || model !== c.modelID) return;
+    const x = (event.clientX - centerX) / scale, y = (event.clientY - centerY) / scale;
+    if (Math.hypot(x, y) < 11) c.act('dial');
+    else stepDial(c, x - y > 0 ? 1 : -1);
+  }, { signal: c.abort.signal });
   dial.addEventListener('lostpointercapture', release, { signal: c.abort.signal });
+  dial.addEventListener('pointercancel', release, { signal: c.abort.signal });
   dial.addEventListener('click', event => {
-    if (!dialMoved) return;
-    dialMoved = false; event.stopPropagation();
+    // Pointer release handles the cap geometry. Keyboard activation still returns to the current effort.
+    if (event.detail > 0) event.stopPropagation();
   }, { signal: c.abort.signal });
+  // D24 bindTiers selects on pointerdown. A keyboard or accessibility click still uses the button.
+  for (const tier of c.buttons('te-detent-key')) {
+    tier.addEventListener('pointerdown', event => {
+      if (!canTurn() || !event.isTrusted || event.button !== 0 || tier.disabled) return;
+      event.stopPropagation();
+      c.act(tier.dataset.act!);
+    }, { signal: c.abort.signal });
+    tier.addEventListener('click', event => {
+      if (event.detail > 0) event.stopPropagation();
+    }, { signal: c.abort.signal });
+  }
 }
 
 export function wireKeyPress(c: TE) {
   c.root.addEventListener('pointerdown', event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>('button.te-key');
-    if (event.isTrusted && event.button === 0 && button) pressKey(c, button);
+    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>('button.te-key') ?? lcdRowKey(c, event.target);
+    if (!button || button.disabled) return;
+    pressKey(c, button);
+    if (button.dataset.role === 'te-range-key') c.act(button.dataset.act!, button);
   }, { signal: c.abort.signal });
   for (const type of ['pointerup', 'pointercancel']) {
     window.addEventListener(type, () => c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button)), { signal: c.abort.signal });

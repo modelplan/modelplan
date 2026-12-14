@@ -1431,6 +1431,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1856,6 +1864,14 @@
       "type": "WireCockpitUsageScopedModel",
       "optional": [
         {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "effort",
           "omission": true,
           "null": true,
@@ -1942,6 +1958,14 @@
           "nullPolicy": "coalesced"
         },
         {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "effort",
           "omission": true,
           "null": true,
@@ -1999,6 +2023,14 @@
         },
         {
           "field": "subscriptionProjects",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "unboundModels",
           "omission": true,
           "null": false,
           "wrongType": false,
