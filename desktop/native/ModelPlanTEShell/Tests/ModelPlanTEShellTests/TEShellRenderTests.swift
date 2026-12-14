@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import Metal
+import XCTest
+@testable import ModelPlanTEShell
+
+/// Spike checks for the Metal Deck shell. The pixel comparison against WebKit runs on Linux (tools/compare.mjs) from
+/// the raw render this test prints (TESHELL-RAW lines: raw-deflate, base64), because the WebKit reference is not
+/// committed (several MB per theme).
+final class TEShellRenderTests: XCTestCase {
+  private func renderer() throws -> TEShellRenderer {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    return try TEShellRenderer(device: device)
+  }
+
+  func testUniformBlockMatchesShader() throws {
+    let r = try renderer()
+    XCTAssertEqual(r.uniformBufferSize, TEShellUniforms.byteCount, "Swift packing and the MSL TEUniforms struct disagree")
+  }
+
+  func testScenesUseOnlyKnownUniforms() throws {
+    for theme in TEShellScene.themes {
+      let s = try TEShellScene.bundled(theme)
+      XCTAssertNoThrow(try TEShellUniforms.pack(s.uniforms), theme)
+      XCTAssertEqual(s.dpr, 2, theme)
+    }
+  }
+
+  func testD822RendersStaticShellAtPrototypeSize() throws {
+    let r = try renderer()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let started = Date()
+      let img = try r.render(scene)
+      let ms = Int(Date().timeIntervalSince(started) * 1000)
+      XCTAssertEqual([img.width, img.height], scene.pixels, theme)
+      // Plate centre is opaque; the pad corner outside the plate is empty.
+      let c = img.pixel(img.width / 2, img.height / 2)
+      XCTAssertEqual(c.a, 255, theme)
+      XCTAssertEqual(img.pixel(0, 0).a, 0, theme)
+      // Plate G near the top-left corner patch (Astra's four-corner metric at DPR 2).
+      let pad = Int((64 * scene.dpr).rounded())
+      var sum = 0
+      for y in 0..<11 { for x in 0..<72 { sum += Int(img.pixel(pad + 43 + x, pad + 15 + y).g) } }
+      let g = Double(sum) / Double(72 * 11)
+      print("TESHELL-STAT \(theme) \(img.width)x\(img.height) \(ms) ms device=\(r.device.name) topLeftG=\(String(format: "%.2f", g))")
+      if theme == "silver" { XCTAssert((200...250).contains(g), "silver plate G \(g)") } else { XCTAssert(g < 90, "black plate G \(g)") }
+      dump(theme, img)
+    }
+  }
+
+  /// Prints the raw premultiplied render for the Linux comparison.
+  private func dump(_ theme: String, _ img: TEShellImage) {
+    guard let z = try? (Data(img.rgba) as NSData).compressed(using: .zlib) as Data else { return }
+    let b64 = z.base64EncodedString()
+    let chunk = 8000
+    let n = (b64.count + chunk - 1) / chunk
+    var i = 0, idx = b64.startIndex
+    while idx < b64.endIndex {
+      let end = b64.index(idx, offsetBy: chunk, limitedBy: b64.endIndex) ?? b64.endIndex
+      print("TESHELL-RAW \(theme) \(img.width)x\(img.height) \(i)/\(n) \(b64[idx..<end])")
+      i += 1; idx = end
+    }
+  }
+}
