@@ -1120,7 +1120,8 @@
         "today",
         "recent7d",
         "recent30d",
-        "ladders"
+        "ladders",
+        "truncated"
       ]
     },
     {

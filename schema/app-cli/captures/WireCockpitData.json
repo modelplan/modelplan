@@ -315,7 +315,8 @@
             }
           ]
         }
-      ]
+      ],
+      "truncated": false
     }
   },
   "history": {

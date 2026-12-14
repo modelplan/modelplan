@@ -363,6 +363,125 @@ func TestK2F02SessionFeedsNeverOverrideScopedRanking(t *testing.T) {
 	}
 }
 
+// Review of #1803 (P1): the aggregates date every model of a thread's final day at the thread's last turn. Alpha at
+// low at 09:00 and Bravo at 11:00 in one thread, Alpha at high at 10:00 in another: whether Alpha's low came after
+// 10:00 is unknown, so there is no baseline (the old code reported low at 11:00).
+func TestK2ReviewRollupNeverDatesAnotherModelsTurn(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	at := func(h int) time.Time { return time.Date(2026, 12, 14, h, 0, 0, 0, time.Local) }
+	large, small := k2Tokens(t)
+	one := k2Session("1000000000000001", "codex", k2X, "alpha-alias", "low", at(9), large)
+	bravo := int64(small)
+	one.LastAt = at(11)
+	one.Days = append(one.Days, speed.SessionDay{Day: at(11).Format(time.DateOnly), Model: "bravo-alias", EffortStatus: "reported", Effort: "medium",
+		ObservedRequests: 1, ObservedOutputTokens: 1, Kinds: &speed.TokenKinds{TotalTokens: &bravo}})
+	two := k2Session("1000000000000002", "codex", k2X, "alpha-alias", "high", at(10), small)
+	got := cockpitComparisons(k2View(now, one, two), k2Digest(), k2Sources, k2Verified)
+	for _, scope := range []wire.CockpitComparisonScope{k2Scope(t, got.Today, k2X), k2Scope(t, got.Today, "all")} {
+		k2Order(t, scope, "alpha", "bravo")
+		k2Current(t, scope, "alpha", "", "")
+		k2Current(t, scope, "bravo", "medium", "history")
+	}
+	// Without the other model the thread's final turn is Alpha's own, dated exactly.
+	only := k2Session("1000000000000003", "codex", k2X, "alpha-alias", "low", at(11), large)
+	got = cockpitComparisons(k2View(now, only, two), k2Digest(), k2Sources, k2Verified)
+	x := k2Scope(t, got.Today, k2X)
+	k2Current(t, x, "alpha", "low", "history")
+	if !k2Model(x, "alpha").Current.ObservedAt.Equal(at(11)) {
+		t.Fatalf("observedAt: %+v", k2Model(x, "alpha").Current)
+	}
+	// A live record dates the thread's current configuration and settles it.
+	v := k2View(now, one, two)
+	v.Ledger.Live = []speed.LiveRecord{{Key: "l", Ref: one.Ref, Source: "codex", Model: "alpha-alias", Effort: "xhigh", SubscriptionRef: k2X, LastAt: now.Add(-time.Minute)}}
+	k2Current(t, k2Scope(t, cockpitComparisons(v, k2Digest(), k2Sources, k2Verified).Today, k2X), "alpha", "xhigh", "live")
+}
+
+// Review of #1803 (Codex P1): one day of one thread used Alpha at high, then a smaller unreported-effort request. The
+// day's leading configuration is not its newest, so there is no baseline once no live record covers it.
+func TestK2ReviewMixedEffortsOnOneDayHaveNoBaseline(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	large, small := k2Tokens(t)
+	s := k2Session("1000000000000001", "codex", k2X, "alpha-alias", "high", now.Add(-time.Hour), large)
+	s.FirstAt = now.Add(-3 * time.Hour)
+	s.Days = append(s.Days, speed.SessionDay{Day: s.Days[0].Day, Model: "alpha-alias", EffortStatus: "unreported",
+		ObservedRequests: 1, ObservedOutputTokens: 1, Kinds: &speed.TokenKinds{TotalTokens: &small}})
+	older := k2Session("1000000000000002", "codex", k2X, "alpha-alias", "medium", now.Add(-5*time.Hour), small)
+	got := cockpitComparisons(k2View(now, s, older), k2Digest(), k2Sources, k2Verified)
+	x := k2Scope(t, got.Today, k2X)
+	k2Current(t, x, "alpha", "", "")
+	if k2Model(x, "alpha").Tokens != large+2*small {
+		t.Fatalf("tokens still rank: %+v", x.Models)
+	}
+	if len(got.Ladders) != 0 {
+		t.Fatalf("ladders: %+v", got.Ladders)
+	}
+}
+
+// Review of #1803 (P2): 128 subscriptions, each with its own published five-effort model at a reported effort, do not
+// fit at one model per scope. Subscription scopes are dropped from the end ("all" stays), the result says so, and
+// every listed baseline keeps its ladder.
+func TestK2LadderHeavyStaysWithinItsBudget(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	d := k2Digest()
+	base := d.Models[0]
+	d.Models = nil
+	sessions := []speed.PerfSession{}
+	verified := map[string]bool{}
+	for i := 0; i < 128; i++ {
+		m := base
+		m.ID, m.Name = fmt.Sprintf("model-%03d", i), fmt.Sprintf("Model %03d", i)
+		m.HarnessIDs = map[string][]string{"codex": {fmt.Sprintf("alias-%03d", i)}}
+		d.Models = append(d.Models, m)
+		ref := fmt.Sprintf("%016x", 0x100+i)
+		verified[ref] = true
+		sessions = append(sessions, k2Session(fmt.Sprintf("%016x", 0x10000+i), "codex", ref, fmt.Sprintf("alias-%03d", i),
+			[]string{"low", "medium", "high", "xhigh", "max"}[i%5], now.Add(-time.Hour), int64(1000+i)))
+	}
+	got := cockpitComparisons(k2View(now, sessions...), d, k2Sources, verified)
+	if got == nil {
+		t.Fatal("withheld")
+	}
+	b, err := json.Marshal(got)
+	if err != nil || len(b) > cockpitComparisonBudget {
+		t.Fatalf("%d bytes, budget %d: %v", len(b), cockpitComparisonBudget, err)
+	}
+	if !got.Truncated {
+		t.Fatal("dropped scopes are not marked")
+	}
+	ladders := map[string]bool{}
+	for _, l := range got.Ladders {
+		ladders[l.Model+"/"+l.Current] = true
+	}
+	used := map[string]bool{}
+	for _, scopes := range [][]wire.CockpitComparisonScope{got.Today, got.Recent7d, got.Recent30d} {
+		if len(scopes) == 0 || scopes[0].Scope != "all" || len(scopes) == 129 {
+			t.Fatalf("scopes: %d", len(scopes))
+		}
+		for i, scope := range scopes {
+			if i > 0 && scope.Scope <= scopes[i-1].Scope && i > 1 {
+				t.Fatalf("kept scopes are not the leading references: %s after %s", scope.Scope, scopes[i-1].Scope)
+			}
+			for _, m := range scope.Models {
+				if m.Current != nil {
+					key := m.Model + "/" + m.Current.Effort
+					if !ladders[key] {
+						t.Fatalf("baseline without a ladder: %s", key)
+					}
+					used[key] = true
+				}
+			}
+		}
+	}
+	if len(used) != len(ladders) {
+		t.Fatalf("ladders not referenced by a listed baseline: %d of %d", len(used), len(ladders))
+	}
+	// The same payload fits untouched when it is small.
+	small := cockpitComparisons(k2View(now, sessions[:4]...), d, k2Sources, verified)
+	if small.Truncated || len(small.Today) != 5 {
+		t.Fatalf("a small result was truncated: %+v", small.Today)
+	}
+}
+
 func TestK2StaysWithinItsBudget(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
 	digest := k2Digest()

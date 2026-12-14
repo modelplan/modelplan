@@ -2869,19 +2869,22 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
     public let `recent7d`: [WireCockpitComparisonScope]
     public let `recent30d`: [WireCockpitComparisonScope]
     public let `ladders`: [WireCockpitEffortLadder]
+    public let `truncated`: Bool
     private enum CodingKeys: String, CodingKey {
         case `publicationId`
         case `today`
         case `recent7d`
         case `recent30d`
         case `ladders`
+        case `truncated`
     }
-    public init(`publicationId`: String, `today`: [WireCockpitComparisonScope], `recent7d`: [WireCockpitComparisonScope], `recent30d`: [WireCockpitComparisonScope], `ladders`: [WireCockpitEffortLadder]) throws {
+    public init(`publicationId`: String, `today`: [WireCockpitComparisonScope], `recent7d`: [WireCockpitComparisonScope], `recent30d`: [WireCockpitComparisonScope], `ladders`: [WireCockpitEffortLadder], `truncated`: Bool) throws {
         self.`publicationId` = `publicationId`
         self.`today` = `today`
         self.`recent7d` = `recent7d`
         self.`recent30d` = `recent30d`
         self.`ladders` = `ladders`
+        self.`truncated` = `truncated`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -2891,6 +2894,7 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
         self.`recent7d` = try c.decode([WireCockpitComparisonScope].self, forKey: .`recent7d`)
         self.`recent30d` = try c.decode([WireCockpitComparisonScope].self, forKey: .`recent30d`)
         self.`ladders` = try c.decode([WireCockpitEffortLadder].self, forKey: .`ladders`)
+        self.`truncated` = try c.decode(Bool.self, forKey: .`truncated`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -2901,6 +2905,7 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
         try c.encode(`recent7d`, forKey: .`recent7d`)
         try c.encode(`recent30d`, forKey: .`recent30d`)
         try c.encode(`ladders`, forKey: .`ladders`)
+        try c.encode(`truncated`, forKey: .`truncated`)
     }
     private func validate() throws {
         try WireValidation.identity(`publicationId`)

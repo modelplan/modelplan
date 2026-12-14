@@ -68,7 +68,8 @@ type CockpitDetails struct {
 // CockpitEffortComparisons is the knob's comparison, computed once in Go (arch K2). Each range lists the "all" scope
 // first, then each verified subscription with local usage. A scope's models are ranked by total tokens over the range
 // (deduplicated per thread before ranking); a model's current effort is its newest observation in that range and
-// scope, and only when that observation reported an effort the publication lists for the model. The ★ recommendation
+// scope, and only when that observation reported an effort the publication lists for the model and no observation
+// of another effort can be newer (otherwise null). The ★ recommendation
 // and approximate (dated fallback) models never stand in for it. Ladders hold the values per model and current effort.
 type CockpitEffortComparisons struct {
 	PublicationID string                   `json:"publicationId" schema:"minLength=1,maxLength=128"`
@@ -76,6 +77,9 @@ type CockpitEffortComparisons struct {
 	Recent7d      []CockpitComparisonScope `json:"recent7d" schema:"maxItems=129"`
 	Recent30d     []CockpitComparisonScope `json:"recent30d" schema:"maxItems=129"`
 	Ladders       []CockpitEffortLadder    `json:"ladders" schema:"maxItems=1024"`
+	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
+	// scope has no comparison; the client shows none for it.
+	Truncated bool `json:"truncated"`
 }
 
 // CockpitComparisonScope is one range's model list for "all" or one verified subscription. "all" holds the verified
@@ -96,7 +100,8 @@ type CockpitComparisonModel struct {
 }
 
 // CockpitCurrentEffort is the baseline's evidence: the effort, whether a live session record or the recorded history
-// reported it, which tool, and when.
+// reported it, which tool, and the latest time that use can have happened (history dates a turn by day unless it was
+// the thread's last and only configuration that day).
 type CockpitCurrentEffort struct {
 	Effort     string    `json:"effort" schema:"minLength=1,maxLength=64"`
 	Basis      string    `json:"basis"` // live | history

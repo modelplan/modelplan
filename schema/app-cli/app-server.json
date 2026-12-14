@@ -1025,6 +1025,9 @@
           },
           "maxItems": 129,
           "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1032,7 +1035,8 @@
         "today",
         "recent7d",
         "recent30d",
-        "ladders"
+        "ladders",
+        "truncated"
       ],
       "type": "object"
     },

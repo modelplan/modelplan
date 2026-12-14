@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: d995d79105d6da7bcc0141f00e714b67f35ed9c574ce8c1f8933e01ce7310f74
+// Schema SHA-256: 7269e4455c67892dac398d37018b64c4d765be9f4ff26c807c7344eaa5dc8949
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -181,6 +181,7 @@ export type WireCockpitEffortComparisons = {
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
   readonly "recent7d": ReadonlyArray<WireCockpitComparisonScope>;
   readonly "today": ReadonlyArray<WireCockpitComparisonScope>;
+  readonly "truncated": boolean;
 };
 
 export type WireCockpitEffortLadder = {
@@ -1704,6 +1705,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 129,
         "type": "array"
+      },
+      "truncated": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -1711,7 +1715,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "today",
       "recent7d",
       "recent30d",
-      "ladders"
+      "ladders",
+      "truncated"
     ],
     "type": "object"
   },
