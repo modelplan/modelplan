@@ -11,7 +11,7 @@ import { value } from './pages/quota.js';
 import { glanceReadingCurrent, limiting, PAGE_SIZE, planWide } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
-import { escapeHTML as html, HOUR, tapeHTML, tapeSpan } from './tape.js';
+import { escapeHTML as html, HOUR, nextUnblockedReset, tapeHTML, tapeSpan } from './tape.js';
 import { usageNumber, type QuotaUsage } from './usage-data.js';
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
@@ -83,14 +83,15 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
     const blocked = windows.filter(window => !window.full && window.remaining === 0);
     allBlocked &&= blocked.length > 0;
     if (blocked.length && blocked.every(window => window.reset > now)) {
-      add(row, Math.max(...blocked.map(window => window.reset)), 'restore');
+      const restoreAt = nextUnblockedReset(windows, now);
+      if (restoreAt !== undefined) add(row, restoreAt, 'restore');
     }
-    const limitingWindow = blocked.length ? undefined : limiting(windows);
-    const forecast = limitingWindow?.runOut != null && limitingWindow.runOut < limitingWindow.reset ? limitingWindow : undefined;
-    if (forecast) add(row, forecast.runOut!, 'forecast', forecast);
+    const forecastWindow = blocked.length ? undefined : limiting(windows);
+    const runOut = forecastWindow?.runOut;
+    if (runOut != null) add(row, runOut, 'forecast', forecastWindow);
     for (const window of windows) {
       if (window.full && window.remaining === 0 && !blocked.length) add(row, window.reset, 'overage', window);
-      else if (window === forecast || (window.wire.durationSeconds ?? 0) >= 7 * 86_400) {
+      else if ((window === forecastWindow && runOut != null) || (window.wire.durationSeconds ?? 0) >= 7 * 86_400) {
         add(row, window.reset, 'reset', window);
       }
     }

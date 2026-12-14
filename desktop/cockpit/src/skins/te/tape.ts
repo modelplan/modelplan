@@ -17,6 +17,12 @@ function unavailable(window: QuotaWindow, at: number): boolean {
   return !window.full && (!Number.isFinite(window.reset) || at < window.reset) && (window.remaining === 0 || (window.runOut !== null && at >= window.runOut));
 }
 
+export function nextUnblockedReset(windows: readonly QuotaWindow[], now: number): number | undefined {
+  // Availability can resume only at a reset. Check each candidate against the same outages the strip draws.
+  return windows.map(window => window.reset).filter(reset => reset > now).sort((a, b) => a - b)
+    .find(reset => !windows.some(window => unavailable(window, reset)));
+}
+
 export function projectedRemaining(window: QuotaWindow, at: number, now: number): number | null {
   if (window.remaining === null || at <= now) return window.remaining;
   if (window.reset > now && at >= window.reset) return 100;

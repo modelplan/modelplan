@@ -340,6 +340,61 @@ test('D757: the Glance conclusion waits for all currently exhausted windows', as
   await expect(conclusion).toHaveText('Nothing available now · return time unknown');
 });
 
+test('Glance recovery follows overlapping hard-limit forecasts and preserves gaps', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const row = data.projection.rows[0];
+  const account = row.accounts[0];
+  const first = '2026-11-04T13:00:00Z', last = '2026-11-04T15:00:00Z';
+  const [session, week] = account.windows;
+  Object.assign(session, { remainingPercent: 0, resetsAt: first });
+  week.resetsAt = last;
+  data.projection.rows = [row];
+  const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
+    runsOutAt: '2026-11-04T12:30:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt };
+  data.details.forecasts = [forecast];
+  const conclusion = page.locator('[data-role=glance-conclusion]');
+  const expectRecovery = async at => {
+    expect(await receive('display', { data })).toBe(true);
+    const clock = await page.evaluate(value => new Date(value).toLocaleTimeString('en', {
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }), at);
+    await expect(conclusion).toHaveText('Nothing available now · earliest: Codex back ' + clock);
+  };
+  await expectRecovery(last);
+  forecast.runsOutAt = first;
+  await expectRecovery(last);
+  forecast.runsOutAt = '2026-11-04T13:30:00Z';
+  await expectRecovery(first);
+  week.resetsAt = null;
+  await expectRecovery(first);
+  forecast.runsOutAt = '2026-11-04T12:30:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
+});
+
+test('Glance announces an admitted run-out forecast with an unknown reset', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const row = data.projection.rows[0];
+  const account = row.accounts[0];
+  const week = account.windows[1];
+  week.resetsAt = null;
+  data.projection.rows = [row];
+  const runsOutAt = '2026-11-04T12:30:00Z';
+  data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
+    runsOutAt, pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+  expect(await receive('display', { data })).toBe(true);
+  const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', {
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }), runsOutAt);
+  const conclusion = page.locator('[data-role=glance-conclusion]');
+  await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  week.resetsAt = '2026-11-04T12:15:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
+});
+
 test('Codex review #1716: Glance reads the plan-wide window, never a model-scoped one in its place', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
