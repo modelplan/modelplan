@@ -146,7 +146,7 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
 
 export const teHomeQuotaWords = {
   en: {
-    noUsageSource: 'Usage unavailable for this subscription', unusedRange: 'No use in this range',
+    noUsageSource: 'Not reported', unusedRange: 'No use in this range',
     mainModel: 'Top model', shareOf: '{percent}% of {n} subscriptions', seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },

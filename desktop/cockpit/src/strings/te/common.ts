@@ -53,9 +53,9 @@ export const teCopy = {
     noReadings: "No readings yet",
     today: "today",
     sevenDays: "7d",
-    payAsYouGo: "pay as you go",
-    noReset: "no reset",
-    walletBalance: "wallet balance",
+    payAsYouGo: "Pay as you go",
+    noReset: "No reset",
+    walletBalance: "Wallet balance",
   },
   "zh-CN": {
     cannotRead: "读不到",

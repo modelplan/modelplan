@@ -167,6 +167,38 @@ test('Signed Deck redesign: a name and plan line use the empty 5-hour cell besid
   await expect(rows.nth(1)).not.toHaveClass(/te-home-first-empty/);
 });
 
+test('Signed Deck redesign: an exhausted specialty window never takes the 5-hour cell', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
+  expect(await receive('display', { data: readings() })).toBe(true);
+  const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+  const first = codex.locator('.te-home-quota-cell').first();
+  await expect(first).toContainText('79%');
+  await expect(first).not.toContainText(/Used|Extra model/);
+});
+
+test('Signed Deck redesign: the Chinese page-two title leaves 8 pt before the first column header', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  const seed = data.projection.rows[0];
+  for (const [index, id] of ['kimi', 'antigravity'].entries()) {
+    const subscriptionRef = '000000000000001' + index;
+    const row = structuredClone(seed);
+    Object.assign(row, { id, vendorKey: id, name: { en: id, zh: id } });
+    Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
+    data.projection.rows.push(row);
+    data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+  }
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('[data-role=te-next]').click();
+  const title = page.locator('.te-screen-title b');
+  await expect(title).toContainText('全部 6 家');
+  const [titleBox, headerBox] = await Promise.all([
+    title.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right; }),
+    page.locator('.te-quota-home-labels small').first().boundingBox(),
+  ]);
+  expect(headerBox.x - titleBox).toBeGreaterThanOrEqual(8);
+});
+
 test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus stays on the overview until Enter', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   expect(await receive('display', { data: readings() })).toBe(true);
