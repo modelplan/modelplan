@@ -351,6 +351,68 @@
       ],
       "type": "object"
     },
+    "CockpitComparisonModel": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CockpitCurrentEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "tokens",
+        "current"
+      ],
+      "type": "object"
+    },
+    "CockpitComparisonScope": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonModel"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "otherModels": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scope": {
+          "maxLength": 16,
+          "pattern": "^(all|[a-f0-9]{16})$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "models",
+        "otherModels"
+      ],
+      "type": "object"
+    },
     "CockpitCost": {
       "additionalProperties": false,
       "properties": {
@@ -489,6 +551,34 @@
       },
       "required": [
         "balance",
+        "observedAt"
+      ],
+      "type": "object"
+    },
+    "CockpitCurrentEffort": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "effort": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "observedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 32,
+          "type": "string"
+        }
+      },
+      "required": [
+        "effort",
+        "basis",
+        "source",
         "observedAt"
       ],
       "type": "object"
@@ -675,6 +765,9 @@
           "maxItems": 128,
           "type": "array"
         },
+        "effortComparisons": {
+          "$ref": "#/$defs/CockpitEffortComparisons"
+        },
         "forecasts": {
           "items": {
             "$ref": "#/$defs/CockpitForecast"
@@ -759,6 +852,223 @@
         "sessionCoverage",
         "resetEvents",
         "alerts"
+      ],
+      "type": "object"
+    },
+    "CockpitEffortComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "abilityBaseline": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityDelta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityPercent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityRelative": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityTarget": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costCurrent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costRatio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costTarget": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "speedRatio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeCurrent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeTarget": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "effort",
+        "abilityBaseline",
+        "abilityTarget",
+        "abilityDelta",
+        "abilityRelative",
+        "abilityPercent",
+        "costCurrent",
+        "costTarget",
+        "costRatio",
+        "timeCurrent",
+        "timeTarget",
+        "speedRatio"
+      ],
+      "type": "object"
+    },
+    "CockpitEffortComparisons": {
+      "additionalProperties": false,
+      "properties": {
+        "ladders": {
+          "items": {
+            "$ref": "#/$defs/CockpitEffortLadder"
+          },
+          "maxItems": 1024,
+          "type": "array"
+        },
+        "publicationId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "recent30d": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonScope"
+          },
+          "maxItems": 129,
+          "type": "array"
+        },
+        "recent7d": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonScope"
+          },
+          "maxItems": 129,
+          "type": "array"
+        },
+        "today": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonScope"
+          },
+          "maxItems": 129,
+          "type": "array"
+        }
+      },
+      "required": [
+        "publicationId",
+        "today",
+        "recent7d",
+        "recent30d",
+        "ladders"
+      ],
+      "type": "object"
+    },
+    "CockpitEffortLadder": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "efforts": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/CockpitEffortComparison"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "model",
+        "current",
+        "efforts",
+        "targets"
       ],
       "type": "object"
     },

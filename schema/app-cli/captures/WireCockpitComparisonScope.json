@@ -1,0 +1,17 @@
+{
+  "scope": "codex.runtime_usage",
+  "models": [
+    {
+      "model": "synthetic",
+      "modelDisplay": "synthetic",
+      "tokens": 1,
+      "current": {
+        "effort": "synthetic",
+        "basis": "synthetic",
+        "source": "synthetic",
+        "observedAt": "2026-10-29T12:00:00.123456789Z"
+      }
+    }
+  ],
+  "otherModels": 1
+}

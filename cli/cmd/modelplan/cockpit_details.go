@@ -282,6 +282,17 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 			result.Sessions[len(result.Sessions)-1].Title = &title
 		}
 	}
+	if appserver.CockpitModelsEnabled(ctx) {
+		// arch K2: the knob's comparison reads the same verified publication the public fields were converted from.
+		sources, verified := map[string]bool{}, map[string]bool{}
+		for source, scope := range sourceScope {
+			sources[source] = allowed[scope]
+		}
+		for ref := range byRef {
+			verified[ref] = true
+		}
+		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified)
+	}
 	if appserver.CockpitSessionsEnabled(ctx) {
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
 		var pricer speed.Pricer
