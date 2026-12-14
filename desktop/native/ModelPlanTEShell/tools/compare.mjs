@@ -52,8 +52,7 @@ for (const theme of Object.keys(parts)) {
   const t = parts[theme];
   if (t.c.filter(Boolean).length !== t.n) { report[theme] = { error: "incomplete dump" }; continue; }
   // Apple's raw-deflate stream (NSData .zlib) may end without a final empty block; a sync flush reads it whole.
-  let metal = zlib.inflateRawSync(Buffer.from(t.c.join(""), "base64"), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
-  if (process.env.TRIM && metal.length > t.w * t.h * 4) metal = metal.subarray(0, t.w * t.h * 4);
+  const metal = zlib.inflateRawSync(Buffer.from(t.c.join(""), "base64"), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
   const ref = zlib.gunzipSync(fs.readFileSync(path.join(refDir, theme + ".rgba.gz")));
   const scene = JSON.parse(fs.readFileSync(path.join(refDir, theme + ".scene.json"), "utf8"));
   const [w, h] = scene.pixels;
