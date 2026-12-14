@@ -518,6 +518,10 @@ func forgetProductionReaderState(cache, tool, scope string) error {
 		if err := os.Remove(zcodeKeylessPath(cache)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		// macrev2-1794: the deferral note goes with the readings it explains.
+		if err := os.Remove(zaiDeferredPath(cache)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	names := map[string]string{"copilot": "copilot-v1.json", "antigravity": "antigravity-v1.json", "zai": "zai-config-v1.json", "amp": "amp-v1.json"}
 	name := names[tool]

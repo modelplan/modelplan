@@ -50,6 +50,10 @@ type ReaderDiagnostic struct {
 // found no reading to join for the current route or generation (D506 backstop).
 const readingLostState = "unavailable:reading_lost"
 
+// refreshDeferredState (macrev2-1794-2): a user-asked refresh of an admitted ZCode/GLM reader was held by
+// another read's lock or the attempt budget before any read finished.
+const refreshDeferredState = "unavailable:refresh_deferred"
+
 // DiagnosticFailure is one entry of the Codex failure ring.
 type DiagnosticFailure struct {
 	Code          string `json:"code"`
@@ -64,6 +68,9 @@ func diagnosticCause(state string) string {
 	}
 	if state == readingLostState {
 		return "reading_lost"
+	}
+	if state == refreshDeferredState {
+		return "refresh_deferred"
 	}
 	if code, ok := strings.CutPrefix(state, "unavailable:reader_error:"); ok {
 		return ReaderErrorCode(code)
@@ -367,10 +374,22 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				}
 				// G3-112: no attempt recorded at all is "not read yet", not a stale reading.
 				if zs := loadZaiConfigState(p.Cache); zs.Availability == "" {
-					row.State = "unavailable:not_read"
-					if !zs.AttemptAt.IsZero() {
+					row.State, row.NextRetry = "unavailable:not_read", ""
+					budget, _ := readReaderAttempt(p.Cache, "zai")
+					switch {
+					case !zs.AttemptAt.IsZero():
 						// b15-owner-1: an attempt was recorded but never finished (killed, or held by a prompt):
 						// name it instead of saying nothing ever ran.
+						row.State = "unavailable:reader_error:timeout"
+					case zaiRefreshDeferred(p.Cache):
+						// macrev2-1794-1/2: a user-asked refresh was deferred (lock or attempt budget) before
+						// any read finished; it says so, with the time until the reservation lets a read run.
+						row.State = refreshDeferredState
+						if wait := budget.NextAttemptAt.Sub(now); wait > 0 {
+							row.NextRetry = fmt.Sprintf("%ds", int64(wait.Seconds()))
+						}
+					case budget.AttemptAt != nil:
+						// macrev2-1794-2: the dispatcher started an attempt that never reached the reader state.
 						row.State = "unavailable:reader_error:timeout"
 					}
 				}

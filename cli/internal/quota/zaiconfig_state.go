@@ -240,16 +240,44 @@ const zaiManualFloor = 30 * time.Second
 
 var zaiConfigAttempts sync.Map
 
-// recordZaiUnreadRefresh (b15-owner-1): a user-asked refresh that cannot read (another read holds the
-// lock, or the attempt budget holds it) on a route that never recorded an attempt would leave the
-// doctor and the card at "not read" with no cause. Stamp the attempt time so the state names one.
-func recordZaiUnreadRefresh(ctx context.Context, cache string, s zaiConfigState, now time.Time, access ZaiConfigAccess) {
-	if !IsManualRefresh(ctx) || s.Availability != "" || !s.AttemptAt.IsZero() {
+// zaiDeferredPath (b15-owner-1, macrev2-1794-1/2): a user-asked refresh of an admitted ZCode/GLM route
+// that did not read (another read held the lock, or the attempt budget held it) notes the deferral
+// here, never in the reading cache. A refresh without the provider lock must not rewrite
+// zai-config-v1.json: a read completing meanwhile would lose its reading, availability and generation
+// (D692 last-good retention). Doctor reads the note only while no read ever finished.
+func zaiDeferredPath(cache string) string {
+	return filepath.Join(cache, "observed", "zai-deferred.json")
+}
+
+// zaiDeferredBeforeWrite is a test seam: it runs after a deferred refresh found no finished read and
+// before it writes its note.
+var zaiDeferredBeforeWrite func()
+
+// noteZaiDeferredRefresh records that a user-asked refresh was deferred, so doctor names a cause
+// instead of "not read". It writes only its own small file and never touches the reading cache or
+// the attempt reservation; the note carries a time only.
+func noteZaiDeferredRefresh(ctx context.Context, cache string, now time.Time) {
+	if !IsManualRefresh(ctx) || cache == "" || loadZaiConfigState(cache).Availability != "" {
 		return
 	}
-	s.AttemptAt = now.UTC()
-	s.NextAt = now.Add(5 * time.Minute).UTC()
-	publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) })
+	if zaiDeferredBeforeWrite != nil {
+		zaiDeferredBeforeWrite()
+	}
+	path := zaiDeferredPath(cache)
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	b, _ := json.Marshal(struct {
+		SchemaVersion int       `json:"schemaVersion"`
+		At            time.Time `json:"at"`
+	}{1, now.UTC()})
+	_ = writeAtomic(path, append(b, '\n'))
+}
+
+// zaiRefreshDeferred reports a recorded deferral note.
+func zaiRefreshDeferred(cache string) bool {
+	_, status := readBounded(zaiDeferredPath(cache), 4096)
+	return status == ""
 }
 
 func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
@@ -266,8 +294,8 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "zai.lock"), time.Now(), 2*nativeTimeout)
 	if !ok {
-		s := loadZaiConfigState(cache)
-		recordZaiUnreadRefresh(ctx, cache, s, now, access)
+		// Without the lock nothing is written to the reading cache (macrev2-1794-1).
+		noteZaiDeferredRefresh(ctx, cache, now)
 		return zaiConfigCachedEntryScope(loadZaiConfigState(cache), now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	defer unlock()
@@ -290,7 +318,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 			s.AttemptAt = last.(time.Time)
 		}
 		if err != nil || now.Before(budget.deadline(local, s.AttemptAt, s.ErrorCode, IsManualRefresh(ctx))) {
-			recordZaiUnreadRefresh(ctx, cache, s, now, access)
+			noteZaiDeferredRefresh(ctx, cache, now)
 			return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 		}
 		ctx, err = startReaderAttempt(ctx, cache, "zai", now, now.Add(5*time.Minute))
