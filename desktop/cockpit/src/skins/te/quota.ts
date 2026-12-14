@@ -2,7 +2,7 @@
 import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
-import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
+import { beforeDisplayDeadline, currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
@@ -66,7 +66,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     const retained = account.valueState === 'retained';
     const current = !failed && row.state === 'fresh' &&
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
-    const remaining = retained || current ? wire.remainingPercent : null;
+    const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
     const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, true);
     return { wire, remaining, reset, runOut: minutes === null ? null : now + minutes * 60_000,
       full: current && windowIsFull(data, row.id, account, wire, now) };
@@ -130,8 +130,9 @@ export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS,
-    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
-    [window.reset, time(window.wire.validUntil), window.runOut ?? NaN])]).filter(value => value > now));
+    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), time(row.account?.nextChangeAt),
+    ...row.windows.flatMap(window => [window.reset, time(window.wire.validUntil), time(window.wire.displayUntil), window.runOut ?? NaN])])
+    .filter(value => value > now));
   return Number.isFinite(next) ? next : null;
 }
 

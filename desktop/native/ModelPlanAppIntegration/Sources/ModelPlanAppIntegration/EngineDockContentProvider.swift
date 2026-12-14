@@ -125,6 +125,12 @@ public enum EngineDeadlineFacts {
             include(row.expiresAt)
             for account in accounts {
                 include(account.freshUntil)
+                // Q1 (windowDeadlinesV1): the engine's own next change and each window's display deadline; absent from an
+                // older engine, which leaves the deadlines above as they were.
+                if let change = EngineResetTimestampContract.date(account.nextChangeAt) { includeDate(change) }
+                for window in account.windows {
+                    if let until = EngineResetTimestampContract.date(window.displayUntil) { includeDate(until) }
+                }
                 for window in account.windows where window.current {
                     include(window.validUntil)
                     if window.resetsAt != nil { include(window.resetsAt) }
@@ -709,7 +715,8 @@ public enum EngineDeadlineFacts {
         // macrevb-1051-1: only a producer-stated reset ends a kept reading. A guessed end (reading time plus duration) can
         // outlive the real reset by hours when the reading was taken near the window's end, so no reset means no kept value.
         guard let reset = date(window.resetsAt) else { return nil }
-        let until = reset
+        // Q1: the engine's display deadline (reset, or 24 h after this window's own reading) ends a kept value too.
+        let until = date(window.displayUntil).map { min($0, reset) } ?? reset
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }
         return .init(memberID: member.id, windowID: window.id, remainingPercent: percent, resetsAt: reset, observedAt: observed, until: until)
     }

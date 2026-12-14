@@ -57,7 +57,12 @@ export function withoutProjectNames(data:WireCockpitData):WireCockpitData {
 // A producer-current observation ceases to be current at its deadline, even
 // when the containing account and other windows are still current.
 export function currentWindow(account:WireAccount,window:WireWindow,now:number):boolean {
- return account.valueState==='current' && window.current && window.remainingPercent!==null && window.validUntil!==null && Date.parse(window.validUntil)>now;
+ return account.valueState==='current' && window.current && window.remainingPercent!==null && window.validUntil!==null && Date.parse(window.validUntil)>now && beforeDisplayDeadline(window,now);
+}
+// Q1 (windowDeadlinesV1): past the engine's display deadline a value is gone, whatever the account state says; an older
+// engine sends no deadline and nothing changes. The page never extends or recomputes it.
+export function beforeDisplayDeadline(window:WireWindow,now:number):boolean {
+ return !window.displayUntil || !(Date.parse(window.displayUntil)<=now);
 }
 // Minutes until the engine's forecast run-out. Only a current window qualifies, and a forecast that has
 // passed or no longer falls before a known reset is not shown. WP-03: the engine also forecasts a window whose reset time
@@ -85,7 +90,7 @@ export function deckWindow(data:WireCockpitData|null|undefined,rowId:string,acco
 export const runOutFields=(minutes:number|null)=>({trend:minutes===null?null:-1,runOutMin:minutes});
 export const forecastOf=(windows:readonly {trend:number|null;runOutMin:number|null}[])=>{const w=windows.find(x=>x.trend!==null&&x.trend<0);return w?{runOutMin:w.runOutMin}:null;};
 export function displayWindow(account:WireAccount,window:WireWindow,now:number):boolean {
- return account.valueState==='retained' || currentWindow(account,window,now);
+ return account.valueState==='retained' && beforeDisplayDeadline(window,now) || currentWindow(account,window,now);
 }
 
 // A window limited to named models or a named pool is a 专项 / scoped extra:

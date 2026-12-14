@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {conforms} from '../../../cockpit/.tmp/compiled/src/schema.js';
 import {definitions} from '../../../cockpit/.tmp/compiled/generated/wire.js';
+import {displayWindow,currentWindow} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
+import {quotaRows,quotaDeadline} from '../../../cockpit/.tmp/compiled/src/skins/te/quota.js';
 
 // Q1: the Go producer's golden captures (cli/internal/swiftwire/captures.go windowDeadlinesCapture), as a
 // windowDeadlinesV1 client and an older one read them. The web validator accepts both; only the new one
@@ -33,4 +35,30 @@ test('Q1: each window and the wallet carry their own deadline; the old reply car
  assert.equal(old.nextChangeAt,undefined);
  assert.equal(old.credits.displayUntil,undefined);
  for (const w of old.windows) assert.deepEqual([w.displayUntil,w.displayEnds,w.nextChangeAt],[undefined,undefined,undefined]);
+});
+
+// Consumers only drop a value at the engine's deadline and wake for a new snapshot at its next change; they never extend it.
+test('Q1: the page drops each kept value at its own display deadline',()=>{
+ const a=account(current),weekly=a.windows.find(w=>w.role==='weekly'),short=a.windows.find(w=>w.role==='session');
+ assert.equal(a.valueState,'retained');
+ const before=Date.parse(weekly.displayUntil)-1,at=Date.parse(weekly.displayUntil);
+ assert.equal(displayWindow(a,weekly,before),true);
+ assert.equal(displayWindow(a,weekly,at),false);
+ assert.equal(displayWindow(a,short,Date.parse(short.displayUntil)),false);
+ assert.equal(currentWindow({...a,valueState:'current'},{...weekly,current:true,validUntil:'2099-01-01T00:00:00Z'},at),false);
+ // An older engine sends no deadline: the kept value stays as before.
+ const old=account(legacy);
+ assert.equal(displayWindow(old,old.windows.find(w=>w.role==='weekly'),at),true);
+});
+
+test('Q1: the TE quota page withdraws the value and wakes at the engine next change',()=>{
+ const data={projection:current,subscriptions:[]};
+ const a=account(current),weekly=a.windows.find(w=>w.role==='weekly');
+ const row=now=>quotaRows(data,now).find(r=>r.row.id==='kimi');
+ const at=Date.parse(weekly.displayUntil);
+ const kept=row(at-1).windows.find(w=>w.wire.role==='weekly');
+ assert.equal(kept.remaining,weekly.remainingPercent);
+ assert.equal(row(at).windows.find(w=>w.wire.role==='weekly').remaining,null);
+ const start=Date.parse('2026-12-14T08:00:00Z');
+ assert.equal(quotaDeadline([row(start)],start)<=Date.parse(a.nextChangeAt),true);
 });

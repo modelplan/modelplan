@@ -4,6 +4,17 @@ import { origin } from './port.mjs';
 export const pageId='00000000-0000-4000-8000-000000000001';
 export const sessionId='00000000-0000-4000-8000-000000000002';
 export const source={origin,isMainFrame:true};
+// Q1: an older client never negotiated windowDeadlinesV1, so the engine sends it no display deadlines. Scenarios that
+// move a window's clocks by hand model that client; the full-field capture's fixed deadlines would otherwise end them.
+export function withoutDeadlines(value) {
+  for(const row of value.projection.rows)for(const account of row.accounts){
+    delete account.nextChangeAt;
+    if(account.credits){delete account.credits.observedAt;delete account.credits.displayUntil;}
+    for(const window of account.windows){delete window.displayUntil;delete window.displayEnds;delete window.nextChangeAt;}
+  }
+  for(const group of value.subscriptions??[])for(const member of group.accounts)withoutDeadlines({projection:{rows:[{accounts:[member.account]}]}});
+  return value;
+}
 export const capture=()=>JSON.parse(readFileSync(new URL('../../../schema/app-cli/captures/WireCockpitData.json',import.meta.url)));
 export function commands() {
   let sequence=0;
@@ -15,6 +26,7 @@ export function sample() {
   const value=capture();
   // Generic browser scenarios model an older client without negotiated details.
   delete value.details;
+  withoutDeadlines(value);
   const seed=value.projection.rows[0];
   value.projection.rows=[["codex","Codex"],["claude","Claude Code"],["cursor","Cursor"],["gemini","Gemini CLI"]].map(([id,name],index)=>{const row=structuredClone(seed);row.id=id;row.name={en:name,zh:name};if(index)row.accounts.forEach(a=>{a.subscriptionRef=null;a.accountLocator=null;});return row;});
   // All structure comes from a real Go encoding; only synthetic display labels
