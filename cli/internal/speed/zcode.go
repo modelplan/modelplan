@@ -30,21 +30,44 @@ func ZCodeDB(home string) string {
 	return filepath.Join(home, ".zcode", "cli", "db", "db.sqlite")
 }
 
-func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
-	return readZCodeRows(db, "mu.rowid > ?"+inRowIDs("mu.rowid", pending), true, after)
+// zcodeFields: what a read of model_usage takes from the request's session. Each level adds to the one
+// before; a field not named is not selected, so it is never read into memory (F07). A field left out
+// reads as empty.
+type zcodeFields int
+
+const (
+	zcodeUsage     zcodeFields = iota // usage only, no session field (the history import)
+	zcodeSessionID                    // + the session id, which only becomes a hashed key (the price backfill)
+	zcodeFolders                      // + the session's folder and project, which become a project reference
+	zcodeTitles                       // + its title: only while project labels are on (D470)
+)
+
+// zcodeScanFields: what the live scan reads, by the project label setting.
+func zcodeScanFields(titles bool) zcodeFields {
+	if titles {
+		return zcodeTitles
+	}
+	return zcodeFolders
 }
 
-func readZCodeRows(db *sql.DB, predicate string, includeSession bool, args ...any) ([]dbRow, error) {
+// readZCode: a reader of the rows past after and the pending ones, taking fields from their sessions.
+func readZCode(fields zcodeFields) func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+	return func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+		return readZCodeRows(db, "mu.rowid > ?"+inRowIDs("mu.rowid", pending), fields, after)
+	}
+}
+
+func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any) ([]dbRow, error) {
 	join, session, dir, pid, title := "", "''", "''", "''", "''"
-	if includeSession {
+	if fields >= zcodeSessionID {
 		session = "COALESCE(mu.session_id, '')"
 	}
-	if includeSession && hasColumns(db, "session", "id", "directory") {
+	if fields >= zcodeFolders && hasColumns(db, "session", "id", "directory") {
 		join, dir = " LEFT JOIN session s ON s.id = mu.session_id", "COALESCE(s.directory, '')"
 		if hasColumns(db, "session", "project_id") {
 			pid = "COALESCE(s.project_id, '')"
 		}
-		if hasColumns(db, "session", "title") {
+		if fields >= zcodeTitles && hasColumns(db, "session", "title") {
 			title = "COALESCE(s.title, '')"
 		}
 	}
@@ -156,9 +179,9 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
+		migrated := l.reattributeDB(path, "zcode", func(db *sql.DB) ([]dbSession, error) { return zcodeSessions(db, l.titles) })
 		backfilled := l.backfillZCodeEndpoints(path, now)
-		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated || backfilled
+		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode(zcodeScanFields(l.titles))) || migrated || backfilled
 	})
 }
 
@@ -222,7 +245,7 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	}
 	seen := map[string]bool{}
 	for after := int64(0); after < cursor.RowID; {
-		batch, err := readZCodeRows(db, "mu.rowid > ? AND mu.rowid <= ? AND mu.started_at >= ?", true, after, cursor.RowID, start.UnixMilli())
+		batch, err := readZCodeRows(db, "mu.rowid > ? AND mu.rowid <= ? AND mu.started_at >= ?", zcodeSessionID, after, cursor.RowID, start.UnixMilli())
 		if err != nil {
 			return false
 		}
@@ -397,8 +420,9 @@ func (l *LongLedger) splitZCodeDaily() {
 	}
 }
 
-// zcodeSessions: every session's folder, project and title, as readZCode joins them.
-func zcodeSessions(db *sql.DB) ([]dbSession, error) {
+// zcodeSessions: every session's folder and project, as readZCode joins them, and its title only while project
+// labels are on (D470): with them off the title column is not selected.
+func zcodeSessions(db *sql.DB, titles bool) ([]dbSession, error) {
 	if !hasColumns(db, "session", "id", "directory") {
 		return nil, nil
 	}
@@ -406,7 +430,7 @@ func zcodeSessions(db *sql.DB) ([]dbSession, error) {
 	if hasColumns(db, "session", "project_id") {
 		pid = "COALESCE(project_id, '')"
 	}
-	if hasColumns(db, "session", "title") {
+	if titles && hasColumns(db, "session", "title") {
 		title = "COALESCE(title, '')"
 	}
 	rows, err := db.Query(`SELECT CAST(id AS TEXT), COALESCE(directory, ''), ` + pid + `, ` + title + ` FROM session`)
