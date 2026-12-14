@@ -650,7 +650,9 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 			row.TokenKinds = *d.Kinds
 		}
 		b, known := rowBuckets(&row)
-		var reported *int64
+		// The day's recorded total, as the day rows' cost reads it: tokens beyond the classified
+		// buckets have no price (b15-audit1212-f03).
+		reported := row.TotalTokens
 		if regional, ok := p.(ProviderPricer); ok && s.Source == "zcode" && len(d.EndpointBuckets) > 0 {
 			var accounted tokenacct.Buckets
 			for _, bucket := range d.EndpointBuckets {
