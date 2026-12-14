@@ -76,6 +76,16 @@ for (const theme of Object.keys(parts)) {
   const toPng = (buf, file) => { const p = new PNG({ width: w, height: h }); for (let i = 0; i < w * h; i++) { const a = buf[i * 4 + 3]; for (let c = 0; c < 3; c++) p.data[i * 4 + c] = a ? Math.min(255, Math.round(buf[i * 4 + c] * 255 / a)) : 0; p.data[i * 4 + 3] = a; } fs.writeFileSync(path.join(out, file), PNG.sync.write(p)); };
   toPng(metal, theme + "-metal.png"); toPng(ref, theme + "-webkit.png");
   fs.writeFileSync(path.join(out, theme + "-diff.png"), PNG.sync.write(diff));
-  report[theme] = { canvas: fin(all), plate: fin(plate), worstPixels: worstAt, webkit: metrics(ref, w, scene), metal: metrics(metal, w, scene) };
+  // Rounded outer corners: alpha (coverage) in a 40x40 device-pixel box at each plate corner (radius 15 CSS px = 30 px).
+  const pw = (scene.size[0]) * F, ph = (scene.size[1]) * F, B = 40;
+  const cornerAlpha = [[0, 0], [pw - B, 0], [0, ph - B], [pw - B, ph - B]].map(([cx, cy]) => {
+    let n = 0, diff = 0, max = 0, sw = 0, sm = 0, partial = 0;
+    for (let y = cy; y < cy + B; y++) for (let x = cx; x < cx + B; x++) {
+      const o = ((y + PAD) * w + x + PAD) * 4 + 3, a = ref[o], b = metal[o];
+      n++; sw += a; sm += b; if (a > 0 && a < 255) partial++; if (a !== b) { diff++; max = Math.max(max, Math.abs(a - b)); }
+    }
+    return { px: n, edgePx: partial, alphaDiffPx: diff, maxAbsAlpha: max, sumWebKit: sw, sumMetal: sm };
+  });
+  report[theme] = { cornerAlpha, canvas: fin(all), plate: fin(plate), worstPixels: worstAt, webkit: metrics(ref, w, scene), metal: metrics(metal, w, scene) };
 }
 console.log(JSON.stringify(report, null, 1));

@@ -637,7 +637,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       bool knob = corner > 20. * uRecK;
       float4 cap = knob ? float4(34., 12., -1., 0.) : uBP[i];
       int m = int(cap.z);
-      bool dark = m == 1 || (m == 2 && !uNight);
+      bool dark = m == 1;   // v2: grey uses the chassis wall in both finishes
       float3 face = float3(0.);
       if (dark) face = studio(C, uCol[m].xyz, P[123], P[124], float2(0.), world, RMS * RKEYTOP, true, 0., 0.);
       float3 bed = pocket89(C, metal, face, edgeDir(q, h, corner), -sd / uRecK, dark, knob, m == 5);
