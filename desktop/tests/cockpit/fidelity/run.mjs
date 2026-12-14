@@ -75,6 +75,8 @@ function diffTraces(scenario, p, s) {
     if ((a.lcd !== p.rest.lcd) !== (b.lcd !== s.rest.lcd)) add('small LCD changed vs rest', a.lcd !== p.rest.lcd, b.lcd !== s.rest.lcd, 'prototype "' + a.lcdRaw + '", skin "' + b.lcdRaw + '"');
     if ((a.tape ?? null) !== (b.tape ?? null) && (a.tape == null || b.tape == null || Math.abs(a.tape - b.tape) > 0.005)) add('time slider position (share of span)', a.tape, b.tape);
   }
+  // a state scenario's rest IS the result (the fixture is the subject), so its rest differences are real rows
+  if (scenario.restIsResult) { rows.unshift(...rest); rest.length = 0; }
   return { rows, rest };
 }
 

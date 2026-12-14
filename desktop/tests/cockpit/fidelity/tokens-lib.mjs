@@ -120,4 +120,3 @@ export function compareToTokens(tokens, skin, constants) {
   }
   return out;
 }
-export const mismatchKey = m => [m.theme, m.part, m.kind, m.prop].join('|');

@@ -20,4 +20,8 @@ export const SCENARIOS = [
   { id: 'time-slider', fixture: 'normal', title: 'drag the time slider to half a detent and release', frameCrop: 'time-slider', range: '7d',
     // 7 days: detent every 3 h; 61.5 h is half way between detent 20 (60 h) and 21 (63 h)
     steps: [T('rest'), { op: 'tapeDown', at: 0.1, frame: true }, { op: 'tapeTo', at: 61.5 / 168 }, T('dragging'), { op: 'up' }, T('released'), { op: 'advance', ms: 500 }, T('settled')] },
+  // fixture states (D815 review macrevb-1798-2): each state the prototype can show runs on both sides and its rest state is compared as a result;
+  // stale has no prototype state, so it runs as a scenario that reports the gap.
+  ...['pending-consent', 'read-failed', 'stale', 'warning', 'exhausted'].map(fixture => ({ id: 'state-' + fixture, fixture, restIsResult: true,
+    title: 'the ' + fixture + ' state: lamps at rest, then select the first plan', steps: [T('rest'), { op: 'click', part: 'key-sub-1' }, { op: 'advance', ms: 200 }, T('selected')] })),
 ];

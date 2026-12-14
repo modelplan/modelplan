@@ -15,7 +15,7 @@
     "fidelity:snapshot": "node ../tests/cockpit/fidelity/snapshot.mjs",
     "fidelity:tokens": "node ../tests/cockpit/fidelity/extract-tokens.mjs",
     "fidelity:run": "node ../tests/cockpit/fidelity/run.mjs",
-    "test:fidelity": "node --test ../tests/cockpit/fidelity/tokens.test.mjs"
+    "test:fidelity": "node --test ../tests/cockpit/fidelity/*.test.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.55.0",
