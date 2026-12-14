@@ -64,8 +64,9 @@ var providers = newProviderRegistry(declaredRoutes)
 
 // Register admits a vendor's routes or none of them. It rejects a malformed declaration, a second registration of the
 // vendor, a route id another vendor owns, a permission outside the consent table, and a route whose permission,
-// reader or config source differs from its routes.registry.json entry. A route the registry does not list may register
-// (a vendor can precede its registry row); the tests compare the compiled set with the registry both ways.
+// reader or config source differs from its routes.registry.json entry. A route registers only when the registry lists it
+// with this vendor as its adapter, so neither an unlisted id nor a route another owner holds (a host-owned local history,
+// a row naming no adapter) can ride along; a new vendor adds its registry rows first.
 func (r *providerRegistry) Register(p contract.Provider) error {
 	if err := contract.ValidateProvider(p); err != nil {
 		return err
@@ -83,11 +84,16 @@ func (r *providerRegistry) Register(p contract.Provider) error {
 		if !ok {
 			return fmt.Errorf("route %s names unknown consent %q", route.ID, route.Permission)
 		}
-		if d, listed := r.declared(route.ID); listed {
-			if d.Scope != route.Permission || d.ConfigSource != route.ConfigSource || d.Reader != scope.Tool {
-				return fmt.Errorf("route %s differs from routes.registry.json: scope %q source %q reader %q, declared scope %q source %q reader %q",
-					route.ID, route.Permission, route.ConfigSource, scope.Tool, d.Scope, d.ConfigSource, d.Reader)
-			}
+		d, listed := r.declared(route.ID)
+		if !listed {
+			return fmt.Errorf("route %s is not listed in routes.registry.json", route.ID)
+		}
+		if d.Adapter != vendor {
+			return fmt.Errorf("route %s is assigned to adapter %q in routes.registry.json, not to %s", route.ID, d.Adapter, vendor)
+		}
+		if d.Scope != route.Permission || d.ConfigSource != route.ConfigSource || d.Reader != scope.Tool {
+			return fmt.Errorf("route %s differs from routes.registry.json: scope %q source %q reader %q, declared scope %q source %q reader %q",
+				route.ID, route.Permission, route.ConfigSource, scope.Tool, d.Scope, d.ConfigSource, d.Reader)
 		}
 	}
 	sort.SliceStable(routes, func(i, j int) bool { return routes[i].Priority < routes[j].Priority })
