@@ -108,13 +108,12 @@ export function quotaHomeSlots(windows: QuotaWindow[]) {
   const isShort = ({ wire }: QuotaWindow) => wire.role === 'session' || wire.role === 'daily' ||
     (wire.role === 'other' && wire.durationSeconds !== null && wire.durationSeconds <= 86_400);
   const usable = (window: QuotaWindow) => window.remaining !== null && !window.full;
-  // An exhausted specialty window never takes a home cell: it does not change the whole subscription's availability.
   const rank = (a: QuotaWindow, b: QuotaWindow) => Number(usable(b)) - Number(usable(a)) || compareTightness(a, b);
   const fields = [true, false].map(short => {
     const options = windows.filter(window => isShort(window) === short);
     const primary = options.filter(planWide).sort(rank)[0];
     if (!primary) return undefined;
-    return options.filter(window => !planWide(window) && usable(window) && (window.remaining ?? 0) > 0 && rank(window, primary) < 0).sort(rank)[0] ?? primary;
+    return options.filter(window => !planWide(window) && usable(window) && rank(window, primary) < 0).sort(rank)[0] ?? primary;
   });
   return { fields, tightest: fields.filter((window): window is QuotaWindow => !!window && usable(window)).sort(compareTightness)[0] };
 }

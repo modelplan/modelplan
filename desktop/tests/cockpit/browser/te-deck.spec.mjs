@@ -167,15 +167,6 @@ test('Signed Deck redesign: a name and plan line use the empty 5-hour cell besid
   await expect(rows.nth(1)).not.toHaveClass(/te-home-first-empty/);
 });
 
-test('Signed Deck redesign: an exhausted specialty window never takes the 5-hour cell', async ({ page }) => {
-  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
-  expect(await receive('display', { data: readings() })).toBe(true);
-  const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
-  const first = codex.locator('.te-home-quota-cell').first();
-  await expect(first).toContainText('79%');
-  await expect(first).not.toContainText(/Used|Extra model/);
-});
-
 test('Signed Deck redesign: the Chinese page-two title leaves 8 pt before the first column header', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
