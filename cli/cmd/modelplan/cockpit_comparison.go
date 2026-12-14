@@ -19,124 +19,31 @@ const (
 	cockpitComparisonModels = 32
 )
 
-// comparisonEvidence is one observation of a model's effort. Effort is the published effort key, or "" when the
-// observation reported none, reported one the model's published ladder lacks, or mixed several: such an observation
-// is not a baseline and blocks any baseline it could be newer than. The model's last use it describes happened at
-// some time in [lo, hi]; precise evidence (a live record, or a thread's final turn when its final day holds one
-// configuration only) has lo == hi.
+// comparisonEvidence is one live record of a model's configuration, dated exactly. Effort is the published effort
+// key, or "" when the record reported none or one the model's published ladder lacks: such a record is no baseline.
 type comparisonEvidence struct {
-	effort, basis, source string
-	lo, hi                time.Time
-	precise               bool
+	effort, source string
+	at             time.Time
 }
 
-// newestEffort is the baseline the evidence establishes, or nil. The candidate is the evidence that can be latest
-// (the greatest hi; on a tie precise, then reported, then a fixed order). It stands only when it reported a published
-// effort and every evidence of another effort (or of none) certainly ended before it: an overlap means the newest
-// effort cannot be established, and no older effort is carried forward.
+// newestEffort is the baseline the live records establish, or nil: the newest record, when it reported a published
+// effort and no other record at the same instant reported another (or none). No older effort is carried forward.
 func newestEffort(evidence []comparisonEvidence) *comparisonEvidence {
-	if len(evidence) == 0 {
-		return nil
-	}
-	w := evidence[0]
-	for _, e := range evidence[1:] {
-		switch {
-		case !e.hi.Equal(w.hi):
-			if e.hi.After(w.hi) {
-				w = e
-			}
-		case e.precise != w.precise:
-			if e.precise {
-				w = e
-			}
-		case (e.effort != "") != (w.effort != ""):
-			if e.effort != "" {
-				w = e
-			}
-		case e.basis+e.source+e.effort < w.basis+w.source+w.effort:
-			w = e
+	var w *comparisonEvidence
+	for i := range evidence {
+		if w == nil || evidence[i].at.After(w.at) {
+			w = &evidence[i]
 		}
 	}
-	if w.effort == "" {
+	if w == nil || w.effort == "" {
 		return nil
 	}
 	for _, e := range evidence {
-		if e.effort == w.effort {
-			continue
-		}
-		// Evidence that ends exactly at a precise instant describes that same final turn, so it does not compete.
-		if e.hi.After(w.lo) || (e.hi.Equal(w.lo) && !w.precise) {
+		if e.at.Equal(w.at) && e.effort != w.effort {
 			return nil
 		}
 	}
-	return &w
-}
-
-// sessionEvidence is a recorded thread's evidence per raw (source, model) within the range's days. Day rollups carry
-// no time per configuration, so only the model's latest day in range counts: its effort is known when that day holds
-// one effort for the model, and its time is the thread's final turn when that day is the thread's last and holds no
-// other configuration; otherwise it is anywhere in that day (from the thread's first turn, to its last).
-func sessionEvidence(s speed.PerfSession, from, through string, trusted func(model, effort, status string) string) map[string]comparisonEvidence {
-	type dayModel struct {
-		efforts map[string]bool
-	}
-	lastDay := s.LastAt.Local().Format(time.DateOnly)
-	byDay := map[string]map[string]*dayModel{}
-	configs := map[string]map[[3]string]bool{}
-	for _, d := range s.Days {
-		if d.Day < from || d.Day > through {
-			continue
-		}
-		total, _ := d.CompleteTotal()
-		if total == 0 && d.ObservedOutputTokens <= 0 && d.ObservedRequests <= 0 {
-			continue
-		}
-		if configs[d.Day] == nil {
-			configs[d.Day], byDay[d.Day] = map[[3]string]bool{}, map[string]*dayModel{}
-		}
-		configs[d.Day][[3]string{d.Model, d.Effort, d.EffortStatus}] = true
-		if d.Model == "" || d.Model == "unknown" || d.Model == "codex-auto-review" {
-			continue
-		}
-		m := byDay[d.Day][d.Model]
-		if m == nil {
-			m = &dayModel{efforts: map[string]bool{}}
-			byDay[d.Day][d.Model] = m
-		}
-		m.efforts[trusted(d.Model, d.Effort, d.EffortStatus)] = true
-	}
-	latest := map[string]string{}
-	for day, models := range byDay {
-		for model := range models {
-			if day > latest[model] {
-				latest[model] = day
-			}
-		}
-	}
-	out := map[string]comparisonEvidence{}
-	for model, day := range latest {
-		start, err := time.ParseInLocation(time.DateOnly, day, time.Local)
-		if err != nil {
-			continue
-		}
-		e := comparisonEvidence{basis: "history", source: s.Source, lo: start, hi: start.AddDate(0, 0, 1).Add(-time.Nanosecond)}
-		if efforts := byDay[day][model].efforts; len(efforts) == 1 {
-			for effort := range efforts {
-				e.effort = effort
-			}
-		}
-		if s.FirstAt.After(e.lo) && !s.FirstAt.After(e.hi) {
-			e.lo = s.FirstAt
-		}
-		if day == lastDay && !s.LastAt.Before(e.lo) {
-			e.hi = s.LastAt
-			if len(configs[day]) == 1 {
-				e.lo, e.precise = s.LastAt, true
-			}
-		}
-		out[model] = e
-	}
-	return out
+	return w
 }
 
 type comparisonEntry struct {
@@ -152,9 +59,9 @@ type comparisonEntry struct {
 // cockpitComparisons computes the knob's comparison (arch K2) from one verified client publication (the same one
 // the public fields are converted from) and the admitted local history. Per range and scope ("all", or one verified
 // subscription) it ranks the models by their total tokens, taken from the full scoped aggregates (every thread once,
-// before any list is capped), and picks each model's current effort: the newest observation, from the day rollups
-// or a live record of a model already listed there, counts only when it reported an effort the model's published
-// ladder has. The ★ recommendation never stands in, and dated fallback (≈) models are never observed. Then each
+// before any list is capped), and picks each model's current effort from live records only: the newest live record of a model
+// already listed there, when it reported an effort the model's published ladder has. Recorded history only ranks;
+// without a live record there is no baseline. The ★ recommendation never stands in, and dated fallback (≈) models are never observed. Then each
 // model and current effort gets one K1 comparison per published effort. Nil without a verified client publication or
 // local history.
 func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources map[string]bool, verified map[string]bool) *wire.CockpitEffortComparisons {
@@ -224,7 +131,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 	}{{u.Today, 1}, {u.Recent7d, 7}, {u.Recent30d, 30}}
 	lists := make([][]comparisonScope, len(ranges))
 	for i, r := range ranges {
-		lists[i] = comparisonScopes(r.window, view.Ledger.Sessions, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, resolve, trusted)
+		lists[i] = comparisonScopes(r.window, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, resolve, trusted)
 	}
 	subscriptions := 0
 	for _, scopes := range lists {
@@ -252,7 +159,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 						m.Model, m.ModelDisplay = "unknown", e.display
 					}
 					if e.model != nil && e.latest != nil && e.latest.effort != "" {
-						m.Current = &wire.CockpitCurrentEffort{Effort: e.latest.effort, Basis: e.latest.basis, Source: e.latest.source, ObservedAt: e.latest.hi.UTC()}
+						m.Current = &wire.CockpitCurrentEffort{Effort: e.latest.effort, Basis: "live", Source: e.latest.source, ObservedAt: e.latest.at.UTC()}
 						if key := [2]string{e.key, e.latest.effort}; !ladders[key] {
 							ladders[key] = true
 							out.Ladders = append(out.Ladders, cockpitEffortLadder(e.model, e.latest.effort))
@@ -294,7 +201,7 @@ type comparisonScope struct {
 // comparisonScopes builds one range's scopes, "all" first and then the verified subscriptions in reference order.
 // "all" holds the sessions bound to no subscription and every verified one; a session bound to an unverified
 // subscription is in no scope (its aggregates are never built). Tokens come only from the aggregates.
-func comparisonScopes(w speed.UsageWindow, sessions []speed.PerfSession, from, now time.Time, live []speed.LiveSession, verified map[string]bool,
+func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.LiveSession, verified map[string]bool,
 	resolve func(raw, source string) (string, *string, *digest.Model), trusted func(m *digest.Model, effort, status string) string) []comparisonScope {
 	scopes := map[string]map[string]*comparisonEntry{}
 	add := func(scope string, key speed.UsageModelKey, o speed.UsageModelObservation) {
@@ -327,8 +234,8 @@ func comparisonScopes(w speed.UsageWindow, sessions []speed.PerfSession, from, n
 			add("all", key, o)
 		}
 	}
-	// The aggregates rank; they never date an effort (a thread's day rollup gives every model of its final day the
-	// thread's last turn). The baseline comes from each thread's own evidence, for models its scope already lists.
+	// The aggregates only rank: a day rollup dates no configuration (it gives every model of a thread's final day the
+	// thread's last turn), so recorded history never supplies a baseline (follow-up k2-history-baseline).
 	targetsOf := func(ref *string) []string {
 		if ref == nil || *ref == "" {
 			return []string{"all"}
@@ -338,31 +245,9 @@ func comparisonScopes(w speed.UsageWindow, sessions []speed.PerfSession, from, n
 		}
 		return []string{"all", *ref}
 	}
-	fromDay, throughDay := from.Format(time.DateOnly), now.Local().Format(time.DateOnly)
-	for _, s := range sessions {
-		ref := s.SubscriptionRef
-		targets := targetsOf(&ref)
-		if len(targets) == 0 {
-			continue
-		}
-		evidence := sessionEvidence(s, fromDay, throughDay, func(raw, effort, status string) string {
-			_, _, m := resolve(raw, s.Source)
-			return trusted(m, effort, status)
-		})
-		for raw, e := range evidence {
-			id, _, m := resolve(raw, s.Source)
-			if m == nil {
-				continue
-			}
-			for _, scope := range targets {
-				if entry := scopes[scope][id]; entry != nil {
-					entry.evidence = append(entry.evidence, e)
-				}
-			}
-		}
-	}
-	// A live record dates its thread's current configuration exactly. It never adds a model or tokens: its thread's
-	// completed turns are in the aggregates, and an open turn is not yet measured.
+	// The baseline comes only from live records, which date their thread's current configuration exactly, for models
+	// their scope already lists. A live record never adds a model or tokens: its thread's completed turns are in the
+	// aggregates, and an open turn is not yet measured.
 	for _, s := range live {
 		if s.LastAt.Before(from) || s.LastAt.After(now) {
 			continue
@@ -373,7 +258,7 @@ func comparisonScopes(w speed.UsageWindow, sessions []speed.PerfSession, from, n
 		}
 		for _, scope := range targetsOf(s.SubscriptionRef) {
 			if entry := scopes[scope][id]; entry != nil {
-				entry.evidence = append(entry.evidence, comparisonEvidence{effort: trusted(m, s.Effort, s.EffortStatus), basis: "live", source: s.Source, lo: s.LastAt, hi: s.LastAt, precise: true})
+				entry.evidence = append(entry.evidence, comparisonEvidence{effort: trusted(m, s.Effort, s.EffortStatus), source: s.Source, at: s.LastAt})
 			}
 		}
 	}

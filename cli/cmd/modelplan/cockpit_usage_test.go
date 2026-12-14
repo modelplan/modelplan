@@ -78,6 +78,11 @@ func k2Session(ref, source, sub, model, effort string, at time.Time, total int64
 			EffortStatus: status, Effort: effort, ObservedRequests: 1, ObservedOutputTokens: 1, Kinds: &speed.TokenKinds{TotalTokens: &total}}}}
 }
 
+// k2Live is a live record of a thread's current configuration at at.
+func k2Live(ref, sub, model, effort string, at time.Time) speed.LiveRecord {
+	return speed.LiveRecord{Key: "key-" + ref, Ref: ref, Source: "codex", Model: model, Effort: effort, SubscriptionRef: sub, StartedAt: at, LastAt: at}
+}
+
 func k2View(now time.Time, sessions ...speed.PerfSession) speed.PerfView {
 	return speed.PerfView{OK: true, Recording: true, Now: now, Ledger: speed.PerfLedger{Sessions: sessions}}
 }
@@ -147,12 +152,13 @@ var k2Verified = map[string]bool{k2X: true, k2Y: true}
 func TestK2ComparisonValuesComeFromK1AndTheVerifiedPublication(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
 	large, _ := k2Tokens(t)
-	got := cockpitComparisons(k2View(now, k2Session("1000000000000001", "codex", k2X, "alpha-alias", "xhigh", now.Add(-time.Hour), large)),
-		k2Digest(), k2Sources, k2Verified)
+	v := k2View(now, k2Session("1000000000000001", "codex", k2X, "alpha-alias", "xhigh", now.Add(-time.Hour), large))
+	v.Ledger.Live = []speed.LiveRecord{k2Live("1000000000000001", k2X, "alpha-alias", "xhigh", now.Add(-30*time.Minute))}
+	got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
 	if got == nil || got.PublicationID != "0123456789abcdef01234567" {
 		t.Fatalf("comparison: %+v", got)
 	}
-	k2Current(t, k2Scope(t, got.Today, k2X), "alpha", "xhigh", "history")
+	k2Current(t, k2Scope(t, got.Today, k2X), "alpha", "xhigh", "live")
 	if len(got.Ladders) != 1 || got.Ladders[0].Model != "alpha" || got.Ladders[0].Current != "xhigh" ||
 		strings.Join(got.Ladders[0].Efforts, ",") != "low,medium,high,xhigh,max" || len(got.Ladders[0].Targets) != 5 {
 		t.Fatalf("ladder: %+v", got.Ladders)
@@ -202,21 +208,24 @@ func TestK2SameThreadAcrossSourcesCountsOnceAndLiveRefinesTheEffort(t *testing.T
 			t.Fatalf("the thread's tokens count once: %+v", m)
 		}
 		k2Current(t, scope, "alpha", "xhigh", "live")
-		k2Current(t, scope, "bravo", "medium", "history")
+		// Bravo has recorded history only: it ranks, with no baseline.
+		k2Current(t, scope, "bravo", "", "")
 	}
 }
 
 func TestK2SameModelOnTwoAccountsKeepsEachBaseline(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
 	large, small := k2Tokens(t)
-	got := cockpitComparisons(k2View(now,
+	v := k2View(now,
 		k2Session("1000000000000001", "codex", k2X, "alpha-alias", "high", now.Add(-time.Hour), large),
-		k2Session("1000000000000002", "codex", k2Y, "alpha-alias", "low", now.Add(-2*time.Hour), small)),
-		k2Digest(), k2Sources, k2Verified)
-	k2Current(t, k2Scope(t, got.Today, k2X), "alpha", "high", "history")
-	k2Current(t, k2Scope(t, got.Today, k2Y), "alpha", "low", "history")
+		k2Session("1000000000000002", "codex", k2Y, "alpha-alias", "low", now.Add(-2*time.Hour), small))
+	v.Ledger.Live = []speed.LiveRecord{k2Live("1000000000000002", k2Y, "alpha-alias", "low", now.Add(-2*time.Hour)),
+		k2Live("1000000000000001", k2X, "alpha-alias", "high", now.Add(-time.Hour))}
+	got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
+	k2Current(t, k2Scope(t, got.Today, k2X), "alpha", "high", "live")
+	k2Current(t, k2Scope(t, got.Today, k2Y), "alpha", "low", "live")
 	all := k2Scope(t, got.Today, "all")
-	k2Current(t, all, "alpha", "high", "history")
+	k2Current(t, all, "alpha", "high", "live")
 	if m := k2Model(all, "alpha"); m.Tokens != large+small {
 		t.Fatalf("all sums both accounts: %+v", m)
 	}
@@ -228,18 +237,23 @@ func TestK2SameModelOnTwoAccountsKeepsEachBaseline(t *testing.T) {
 func TestK2HiddenMemberAndUnboundSessions(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
 	large, small := k2Tokens(t)
-	got := cockpitComparisons(k2View(now,
+	v := k2View(now,
 		k2Session("1000000000000001", "codex", k2X, "alpha-alias", "high", now.Add(-time.Hour), small),
 		k2Session("1000000000000002", "codex", k2Hidden, "charlie-alias", "max", now.Add(-time.Hour), 100*large),
 		k2Session("1000000000000003", "codex", "", "bravo-alias", "low", now.Add(-time.Hour), large),
-		k2Session("1000000000000004", "gemini", "", "charlie-alias", "max", now.Add(-time.Hour), 100*large)),
-		k2Digest(), k2Sources, k2Verified)
+		k2Session("1000000000000004", "gemini", "", "charlie-alias", "max", now.Add(-time.Hour), 100*large))
+	// The hidden member's live record reaches no scope either.
+	v.Ledger.Live = []speed.LiveRecord{k2Live("1000000000000003", "", "bravo-alias", "low", now.Add(-time.Hour)),
+		k2Live("1000000000000002", k2Hidden, "alpha-alias", "max", now.Add(-time.Minute))}
+	got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
 	if k2HasScope(got.Today, k2Hidden) {
 		t.Fatal("an unverified subscription has a scope")
 	}
 	k2Order(t, k2Scope(t, got.Today, "all"), "bravo", "alpha")
-	k2Current(t, k2Scope(t, got.Today, "all"), "bravo", "low", "history")
+	k2Current(t, k2Scope(t, got.Today, "all"), "bravo", "low", "live")
+	k2Current(t, k2Scope(t, got.Today, "all"), "alpha", "", "")
 	k2Order(t, k2Scope(t, got.Today, k2X), "alpha")
+	k2Current(t, k2Scope(t, got.Today, k2X), "alpha", "", "")
 	if got.Today[0].Scope != "all" {
 		t.Fatalf("all comes first: %+v", got.Today)
 	}
@@ -253,9 +267,11 @@ func TestK2RanksModelsBelowTheSessionCap(t *testing.T) {
 		sessions = append(sessions, k2Session(fmt.Sprintf("%016x", 0x2000+i), "claude-code", k2Y, "alpha-cc", "high", now.Add(-time.Hour), 1_000*large))
 	}
 	sessions = append(sessions, k2Session("1000000000000001", "codex", k2X, "bravo-alias", "xhigh", now.Add(-time.Hour), small))
-	got := cockpitComparisons(k2View(now, sessions...), k2Digest(), k2Sources, k2Verified)
+	v := k2View(now, sessions...)
+	v.Ledger.Live = []speed.LiveRecord{k2Live("1000000000000001", k2X, "bravo-alias", "xhigh", now.Add(-time.Hour))}
+	got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
 	k2Order(t, k2Scope(t, got.Today, k2X), "bravo")
-	k2Current(t, k2Scope(t, got.Today, k2X), "bravo", "xhigh", "history")
+	k2Current(t, k2Scope(t, got.Today, k2X), "bravo", "xhigh", "live")
 	all := k2Scope(t, got.Today, "all")
 	k2Order(t, all, "alpha", "bravo")
 	if k2Model(all, "alpha").Tokens != int64(speed.RankCap+5)*1_000*large || k2Model(all, "bravo").Tokens != small {
@@ -266,12 +282,12 @@ func TestK2RanksModelsBelowTheSessionCap(t *testing.T) {
 func TestK2OutOfOrderAndMissingEfforts(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
 	large, small := k2Tokens(t)
-	// Newest first in the ledger and in the live records; the newest observation decides.
+	// Newest first in the ledger and out of order in the live records; the newest live record decides.
 	v := k2View(now,
 		k2Session("1000000000000003", "codex", k2X, "alpha-alias", "max", now.Add(-time.Hour), small),
 		k2Session("1000000000000001", "codex", k2X, "alpha-alias", "low", now.Add(-3*time.Hour), small),
 		k2Session("1000000000000002", "codex", k2X, "alpha-alias", "medium", now.Add(-2*time.Hour), small),
-		// Bravo's newest observation reports no effort: an older reported effort is never carried forward.
+		// Bravo and Charlie have recorded history only (Bravo's newest unreported, Charlie's not on its ladder).
 		k2Session("1000000000000005", "codex", k2X, "bravo-alias", "", now.Add(-time.Hour), large),
 		k2Session("1000000000000004", "codex", k2X, "bravo-alias", "high", now.Add(-2*time.Hour), large),
 		// Charlie reports an effort its published ladder lacks.
@@ -297,28 +313,31 @@ func TestK2OutOfOrderAndMissingEfforts(t *testing.T) {
 
 func TestK2RangesAndScopesNeverShareABaseline(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	yesterday := now.Add(-23 * time.Hour) // still a live record, but before today's midnight
 	large, small := k2Tokens(t)
-	got := cockpitComparisons(k2View(now,
+	v := k2View(now,
 		k2Session("1000000000000001", "codex", k2X, "alpha-alias", "low", now.Add(-time.Hour), small),
-		k2Session("1000000000000002", "codex", k2Y, "alpha-alias", "max", now.AddDate(0, 0, -3), large),
-		k2Session("1000000000000003", "codex", k2X, "bravo-alias", "xhigh", now.AddDate(0, 0, -10), large)),
-		k2Digest(), k2Sources, k2Verified)
+		k2Session("1000000000000002", "codex", k2Y, "alpha-alias", "max", yesterday, large),
+		k2Session("1000000000000003", "codex", k2X, "bravo-alias", "xhigh", now.AddDate(0, 0, -10), large))
+	v.Ledger.Live = []speed.LiveRecord{k2Live("1000000000000002", k2Y, "alpha-alias", "max", yesterday),
+		k2Live("1000000000000001", k2X, "alpha-alias", "low", now.Add(-time.Hour))}
+	got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
 	k2Order(t, k2Scope(t, got.Today, "all"), "alpha")
-	k2Current(t, k2Scope(t, got.Today, "all"), "alpha", "low", "history")
+	k2Current(t, k2Scope(t, got.Today, "all"), "alpha", "low", "live")
 	if k2HasScope(got.Today, k2Y) {
 		t.Fatal("today has no usage on Y")
 	}
-	k2Current(t, k2Scope(t, got.Recent7d, "all"), "alpha", "low", "history")
-	k2Current(t, k2Scope(t, got.Recent7d, k2Y), "alpha", "max", "history")
+	k2Current(t, k2Scope(t, got.Recent7d, "all"), "alpha", "low", "live")
+	k2Current(t, k2Scope(t, got.Recent7d, k2Y), "alpha", "max", "live")
 	k2Order(t, k2Scope(t, got.Recent7d, k2X), "alpha")
 	k2Order(t, k2Scope(t, got.Recent30d, k2X), "bravo", "alpha")
-	k2Current(t, k2Scope(t, got.Recent30d, k2X), "bravo", "xhigh", "history")
+	k2Current(t, k2Scope(t, got.Recent30d, k2X), "bravo", "", "")
 	k2Order(t, k2Scope(t, got.Recent30d, "all"), "alpha", "bravo")
 	ladders := map[string]bool{}
 	for _, l := range got.Ladders {
 		ladders[l.Model+"/"+l.Current] = true
 	}
-	if len(ladders) != 3 || !ladders["alpha/low"] || !ladders["alpha/max"] || !ladders["bravo/xhigh"] {
+	if len(ladders) != 2 || !ladders["alpha/low"] || !ladders["alpha/max"] {
 		t.Fatalf("one ladder per model and baseline: %v", ladders)
 	}
 }
@@ -359,14 +378,56 @@ func TestK2F02SessionFeedsNeverOverrideScopedRanking(t *testing.T) {
 			t.Fatalf("scoped aggregates own the tokens: %+v", scope.Models)
 		}
 		k2Current(t, scope, "bravo", "medium", "live")
-		k2Current(t, scope, "alpha", "high", "history")
+		k2Current(t, scope, "alpha", "", "")
 	}
 }
 
-// Review of #1803 (P1): the aggregates date every model of a thread's final day at the thread's last turn. Alpha at
-// low at 09:00 and Bravo at 11:00 in one thread, Alpha at high at 10:00 in another: whether Alpha's low came after
-// 10:00 is unknown, so there is no baseline (the old code reported low at 11:00).
-func TestK2ReviewRollupNeverDatesAnotherModelsTurn(t *testing.T) {
+// Scope cut (#1803, R11): recorded history only ranks. Reported efforts in the day rollups and no live record: every
+// model is listed with its tokens, none has a baseline, and there is no ladder.
+func TestK2HistoryOnlyHasNoBaseline(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	large, small := k2Tokens(t)
+	got := cockpitComparisons(k2View(now,
+		k2Session("1000000000000001", "codex", k2X, "alpha-alias", "high", now.Add(-time.Hour), large),
+		k2Session("1000000000000002", "codex", "", "bravo-alias", "xhigh", now.Add(-2*time.Hour), small)),
+		k2Digest(), k2Sources, k2Verified)
+	for _, scopes := range [][]wire.CockpitComparisonScope{got.Today, got.Recent7d, got.Recent30d} {
+		for _, scope := range scopes {
+			for _, m := range scope.Models {
+				if m.Current != nil {
+					t.Fatalf("history supplied a baseline: %s %+v", scope.Scope, m)
+				}
+			}
+		}
+	}
+	k2Order(t, k2Scope(t, got.Today, "all"), "alpha", "bravo")
+	if len(got.Ladders) != 0 {
+		t.Fatalf("ladders: %+v", got.Ladders)
+	}
+}
+
+// A live record and the history disagree at the same instant: the live record is the baseline.
+func TestK2LiveWinsOverHistoryAtTheSameInstant(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	large, _ := k2Tokens(t)
+	at := now.Add(-time.Hour)
+	v := k2View(now, k2Session("1000000000000001", "codex", k2X, "alpha-alias", "high", at, large))
+	v.Ledger.Live = []speed.LiveRecord{k2Live("1000000000000001", k2X, "alpha-alias", "low", at)}
+	got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
+	for _, scope := range []wire.CockpitComparisonScope{k2Scope(t, got.Today, k2X), k2Scope(t, got.Today, "all")} {
+		k2Current(t, scope, "alpha", "low", "live")
+		if !k2Model(scope, "alpha").Current.ObservedAt.Equal(at) {
+			t.Fatalf("observedAt: %+v", k2Model(scope, "alpha").Current)
+		}
+	}
+	// Two live records at the same instant with different efforts establish none.
+	v.Ledger.Live = append(v.Ledger.Live, speed.LiveRecord{Key: "other", Ref: "1000000000000002", Source: "codex", Model: "alpha-alias", Effort: "max", SubscriptionRef: k2X, LastAt: at})
+	k2Current(t, k2Scope(t, cockpitComparisons(v, k2Digest(), k2Sources, k2Verified).Today, k2X), "alpha", "", "")
+}
+
+// Review of #1803 (P1, macrevb's boundary case): Alpha at low at 09:00 and Bravo at 11:00 in one thread, Alpha at
+// high at 10:00 in another, no live record. The old code reported Alpha low at 11:00; now there is no baseline.
+func TestK2ReviewBoundaryHasNoBaseline(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
 	at := func(h int) time.Time { return time.Date(2026, 12, 14, h, 0, 0, 0, time.Local) }
 	large, small := k2Tokens(t)
@@ -380,20 +441,8 @@ func TestK2ReviewRollupNeverDatesAnotherModelsTurn(t *testing.T) {
 	for _, scope := range []wire.CockpitComparisonScope{k2Scope(t, got.Today, k2X), k2Scope(t, got.Today, "all")} {
 		k2Order(t, scope, "alpha", "bravo")
 		k2Current(t, scope, "alpha", "", "")
-		k2Current(t, scope, "bravo", "medium", "history")
+		k2Current(t, scope, "bravo", "", "")
 	}
-	// Without the other model the thread's final turn is Alpha's own, dated exactly.
-	only := k2Session("1000000000000003", "codex", k2X, "alpha-alias", "low", at(11), large)
-	got = cockpitComparisons(k2View(now, only, two), k2Digest(), k2Sources, k2Verified)
-	x := k2Scope(t, got.Today, k2X)
-	k2Current(t, x, "alpha", "low", "history")
-	if !k2Model(x, "alpha").Current.ObservedAt.Equal(at(11)) {
-		t.Fatalf("observedAt: %+v", k2Model(x, "alpha").Current)
-	}
-	// A live record dates the thread's current configuration and settles it.
-	v := k2View(now, one, two)
-	v.Ledger.Live = []speed.LiveRecord{{Key: "l", Ref: one.Ref, Source: "codex", Model: "alpha-alias", Effort: "xhigh", SubscriptionRef: k2X, LastAt: now.Add(-time.Minute)}}
-	k2Current(t, k2Scope(t, cockpitComparisons(v, k2Digest(), k2Sources, k2Verified).Today, k2X), "alpha", "xhigh", "live")
 }
 
 // Review of #1803 (Codex P1): one day of one thread used Alpha at high, then a smaller unreported-effort request. The
@@ -437,7 +486,14 @@ func TestK2LadderHeavyStaysWithinItsBudget(t *testing.T) {
 		sessions = append(sessions, k2Session(fmt.Sprintf("%016x", 0x10000+i), "codex", ref, fmt.Sprintf("alias-%03d", i),
 			[]string{"low", "medium", "high", "xhigh", "max"}[i%5], now.Add(-time.Hour), int64(1000+i)))
 	}
-	got := cockpitComparisons(k2View(now, sessions...), d, k2Sources, verified)
+	v := k2View(now, sessions...)
+	for _, s := range sessions {
+		// Running, so the live view keeps every record (it keeps only the newest LiveIdleMax idle ones).
+		r := k2Live(s.Ref, s.SubscriptionRef, s.Days[0].Model, s.Days[0].Effort, now.Add(-time.Minute))
+		r.Running = true
+		v.Ledger.Live = append(v.Ledger.Live, r)
+	}
+	got := cockpitComparisons(v, d, k2Sources, verified)
 	if got == nil {
 		t.Fatal("withheld")
 	}
@@ -476,7 +532,9 @@ func TestK2LadderHeavyStaysWithinItsBudget(t *testing.T) {
 		t.Fatalf("ladders not referenced by a listed baseline: %d of %d", len(used), len(ladders))
 	}
 	// The same payload fits untouched when it is small.
-	small := cockpitComparisons(k2View(now, sessions[:4]...), d, k2Sources, verified)
+	sv := k2View(now, sessions[:4]...)
+	sv.Ledger.Live = v.Ledger.Live[:4]
+	small := cockpitComparisons(sv, d, k2Sources, verified)
 	if small.Truncated || len(small.Today) != 5 {
 		t.Fatalf("a small result was truncated: %+v", small.Today)
 	}
