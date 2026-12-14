@@ -30,6 +30,9 @@ type ReaderDiagnostic struct {
 	Windows  int    `json:"windows"`
 	Last     string `json:"last"`
 	Beta     bool   `json:"beta"`
+	// NextRetry (b15-owner-1): seconds until the next automatic read of a reader that is waiting out a
+	// failure backoff, "<n>s"; absent otherwise.
+	NextRetry string `json:"nextRetry,omitempty"`
 	// Cause: the fixed failure code behind a failed state (reader_error:<code> or runtime_missing).
 	Cause string `json:"cause,omitempty"`
 	// Failures: Codex's recent failures, oldest first (fixed codes and times only).
@@ -358,6 +361,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				fillDiagnosticCache(&row, r.Availability, r.Freshness, r.ObservedAt, r.Reading, now)
 				if r.ErrorCode != "" {
 					row.State = nativeDiagnosticState(r.Availability, r.ErrorCode)
+					if wait := r.NextAttemptAt.Sub(now); wait > 0 {
+						row.NextRetry = fmt.Sprintf("%ds", int64(wait.Seconds()))
+					}
 				}
 				// G3-112: no attempt recorded at all is "not read yet", not a stale reading.
 				if zs := loadZaiConfigState(p.Cache); zs.Availability == "" {

@@ -67,6 +67,11 @@
           "beta": {
             "type": "boolean"
           },
+          "nextRetry": {
+            "type": "string",
+            "description": "Machine value: seconds until the next automatic read of a reader waiting out a failure backoff; absent otherwise.",
+            "pattern": "^[0-9]+s$"
+          },
           "cause": {
             "type": "string",
             "description": "Fixed failure code behind a failed state (reader_error:<code>, runtime_missing, or reading_lost: a subscription read under the current consent that the report no longer joins); absent otherwise."
