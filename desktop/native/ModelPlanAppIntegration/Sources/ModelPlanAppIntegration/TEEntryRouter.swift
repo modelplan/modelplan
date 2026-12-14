@@ -14,6 +14,8 @@ enum TEEntry: Equatable {
     case widgetTopKey
     /// Glance's 展开 / 到操控台 key, or ⌘↩ in Glance.
     case glanceToDeck
+    /// A Glance quota row or its keyboard shortcut opens the Deck on that member.
+    case glanceOpenMember(String)
     /// ⌘↩ in the Deck.
     case deckToGlance
     /// The Deck's 收起 key or ⌘W in the Deck.
@@ -99,7 +101,10 @@ enum TEEntryRouter {
             case .elsewhere: return [.showGlance(.mark, offersDeck: true)]
             case .closed: return [.showGlance(.mark, offersDeck: false)]
             }
-        case .menuOpenDeck, .glanceToDeck: return deckEntry(.mark, scope: nil, deck: deck, glance: glance)
+        case .menuOpenDeck: return deckEntry(.mark, scope: nil, deck: deck, glance: glance)
+        case .glanceToDeck: return deckEntry(.mark, scope: .all, deck: deck, glance: glance)
+        case .glanceOpenMember(let id):
+            return glance.isOpen ? deckEntry(.mark, scope: .subscription(id), deck: deck, glance: glance) : []
         case .widgetTile(let id): return deckEntry(.widget, scope: .subscription(id), deck: deck, glance: glance)
         case .widgetTopKey: return deckEntry(.widget, scope: .all, deck: deck, glance: glance)
         case .deckToGlance: return deck == .closed ? [] : [.shrinkDeck]

@@ -123,6 +123,11 @@ export function canUseQuotaReading(row: QuotaRow, now: number): boolean {
   return !row.failed && !row.consent && (!row.stale || (age >= 0 && age <= RETAINED_AVAILABILITY_MS));
 }
 
+export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
+  return row.row.state === 'fresh' && !row.stale && !row.failed && !row.consent &&
+    row.account?.valueState === 'current' && !(time(row.row.expiresAt) <= now) && !(time(row.account.freshUntil) <= now);
+}
+
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS,
     row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>

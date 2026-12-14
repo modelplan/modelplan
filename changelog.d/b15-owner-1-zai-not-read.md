@@ -1,0 +1,1 @@
+A ZCode / GLM reader that was asked to refresh but could not read now reports why in the diagnostics, instead of "not read", without overwriting a reading another refresh completed meanwhile; plain `modelplan doctor readers` also shows the time until the next retry.

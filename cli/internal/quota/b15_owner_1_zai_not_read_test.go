@@ -1,0 +1,191 @@
+package quota
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+)
+
+func b15ZaiAdmitted(t *testing.T) (Paths, string) {
+	t.Helper()
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	home, _ := os.UserHomeDir()
+	writeZCodeProviders(t, home, zcodeTemplateProvider)
+	writeLegacyConsent(t, `"zai":{"allowed":true,`+legacyAt+`,"readerId":"native:zai","backend":"native"}`)
+	cache := t.TempDir()
+	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+	if g, ok := p.ReaderAccessGrant("zai"); !ok || g.ConfigSource == nil {
+		t.Fatalf("fixture: ZCode route not admitted: %+v %v", g, ok)
+	}
+	return p, cache
+}
+
+// Invariant (b15-owner-1): an admitted ZCode/GLM reader is "not_read" only when no read was ever
+// started. A recorded attempt that never finished (killed, hung on a prompt) names its cause.
+func TestB15DoctorZaiUnfinishedAttemptNamesItsCause(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	now := time.Now()
+	if !saveZaiConfigState(cache, zaiConfigState{SchemaVersion: 1, AttemptAt: now.Add(-time.Hour), NextAt: now.Add(-55 * time.Minute)}) {
+		t.Fatal("save")
+	}
+	r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+	if r.State == "unavailable:not_read" || r.Cause == "" {
+		t.Fatalf("started-but-unfinished zai read has no cause: %+v", r)
+	}
+}
+
+// Invariant (b15-owner-1): an explicit refresh that cannot read (another read holds the lock)
+// leaves a recorded cause, never "not_read".
+func TestB15ManualRefreshBlockedByLockRecordsCause(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	now := time.Now()
+	lock := filepath.Join(cache, "observed", "zai.lock")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithManualRefresh(productionReaderContext(context.Background(), p, "zai"))
+	collectZaiConfig(ctx, nil, cache, now)
+	r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+	if r.State == "unavailable:not_read" {
+		t.Fatalf("explicit refresh left no recorded cause: %+v", r)
+	}
+}
+
+// Invariant (b15-owner-1): a failed read that is waiting out its backoff always shows its last
+// failure code and the next retry time, also when an earlier read had succeeded.
+func TestB15DoctorZaiBackoffShowsCodeAndNextRetry(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	now := time.Now()
+	good := &codexbarEntry{Status: "ok", ObservedAt: now.Add(-30 * time.Minute)}
+	access, _ := zaiConfigAdmission(productionReaderContext(context.Background(), p, "zai"))
+	s := zaiConfigState{SchemaVersion: 1, LoginGeneration: access.LoginGeneration, GoodGeneration: access.LoginGeneration, AttemptAt: now.Add(-time.Minute), NextAt: now.Add(10 * time.Minute),
+		Failures: 1, Availability: "upstream_changed", ErrorCode: "timeout", Good: good}
+	if !saveZaiConfigState(cache, s) {
+		t.Fatal("save")
+	}
+	r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+	if r.State != "unavailable:reader_error:timeout" || r.Cause != "timeout" {
+		t.Fatalf("backoff state hides the failure code: %+v", r)
+	}
+	if r.NextRetry != "600s" {
+		t.Fatalf("next retry %q, want 600s: %+v", r.NextRetry, r)
+	}
+}
+
+// Invariant (b15-owner-1): an explicit refresh bypasses the backoff once (the lock and the 30 s
+// anti-spam floor still apply); an automatic read does not.
+func TestB15ManualRefreshBypassesBackoffOnce(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer server.Close()
+	useClient(t, server, "api.z.ai")
+	now := time.Now()
+	back := func(at time.Time) {
+		s := zaiConfigState{SchemaVersion: 1, AttemptAt: at, NextAt: now.Add(40 * time.Minute),
+			Failures: 3, Availability: "upstream_changed", ErrorCode: "timeout"}
+		if !saveZaiConfigState(cache, s) {
+			t.Fatal("save")
+		}
+	}
+	base := productionReaderContext(context.Background(), p, "zai")
+	back(now.Add(-2 * time.Minute))
+	collectZaiConfig(base, nil, cache, now)
+	if got := loadZaiConfigState(cache).AttemptAt; !got.Equal(now.Add(-2 * time.Minute)) {
+		t.Fatalf("an automatic read inside the backoff ran: attempt %v", got)
+	}
+	collectZaiConfig(WithManualRefresh(base), nil, cache, now)
+	if got := loadZaiConfigState(cache).AttemptAt; got.Before(now.Add(-time.Second)) {
+		t.Fatalf("explicit refresh did not bypass the backoff: attempt %v", got)
+	}
+	back(now.Add(-5 * time.Second))
+	collectZaiConfig(WithManualRefresh(base), nil, cache, now)
+	if got := loadZaiConfigState(cache).AttemptAt; !got.Equal(now.Add(-5 * time.Second)) {
+		t.Fatalf("explicit refresh inside the 30 s floor ran: attempt %v", got)
+	}
+}
+
+// Invariant (macrev2-1794-1, D692 last-good retention): a refresh that lost the provider lock never
+// rewrites the reading cache, so a read that completes while it is deferred keeps its reading,
+// availability and generation.
+func TestReview1794BlockedRefreshPreservesConcurrentSuccess(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	now := time.Now()
+	lock := filepath.Join(cache, "observed", "zai.lock")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithManualRefresh(productionReaderContext(context.Background(), p, "zai"))
+	access, _ := zaiConfigAdmission(ctx)
+	winner := zaiConfigState{SchemaVersion: 1, LoginGeneration: access.LoginGeneration, GoodGeneration: access.LoginGeneration,
+		AttemptGeneration: access.LoginGeneration, AttemptAt: now.UTC(), NextAt: now.Add(5 * time.Minute).UTC(), Availability: "ok",
+		Good: &codexbarEntry{Status: "ok", ObservedAt: now.UTC()}}
+	// The lock holder publishes its completed read inside the deferred refresh's window: after the
+	// deferred refresh decided no read had finished yet, before it records its deferral.
+	zaiDeferredBeforeWrite = func() {
+		if !saveZaiConfigState(cache, winner) {
+			t.Error("winner save")
+		}
+	}
+	t.Cleanup(func() { zaiDeferredBeforeWrite = nil })
+	collectZaiConfig(ctx, nil, cache, now)
+	got := loadZaiConfigState(cache)
+	if got.Availability != "ok" || got.Good == nil || got.GoodGeneration != access.LoginGeneration || got.LoginGeneration != access.LoginGeneration || !got.AttemptAt.Equal(winner.AttemptAt) {
+		t.Fatalf("completed reading overwritten by a deferred refresh: %+v", got)
+	}
+	if r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai"); r.Cause == "refresh_deferred" || r.State == "unavailable:not_read" {
+		t.Fatalf("doctor hides the completed read: %+v", r)
+	}
+}
+
+// Invariant (macrev2-1794-2): a manual refresh the production dispatcher defers on an active attempt
+// reservation records a fixed cause; the provider is not called and the reservation keeps its deadline.
+func TestReview1794ProductionBudgetRecordsCause(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	useClient(t, server, "api.z.ai")
+	now := time.Now().UTC()
+	if _, err := startReaderAttempt(context.Background(), cache, "zai", now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := readReaderAttempt(cache, "zai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ExecuteScopeRefresh(WithManualRefresh(context.Background()), p, consent.ScopeZaiAccountUsageAPIKey, now); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("deferred refresh called the provider %d times", calls.Load())
+	}
+	after, err := readReaderAttempt(cache, "zai")
+	if err != nil || !after.NextAttemptAt.Equal(before.NextAttemptAt) {
+		t.Fatalf("reservation moved: before %+v after %+v (%v)", before, after, err)
+	}
+	r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+	if r.State != "unavailable:refresh_deferred" || r.Cause != "refresh_deferred" {
+		t.Fatalf("deferred manual refresh has no fixed cause: %+v", r)
+	}
+	if r.NextRetry == "" {
+		t.Fatalf("deferred manual refresh has no next retry: %+v", r)
+	}
+}

@@ -69,6 +69,34 @@ export const teQuotaWords = {
 } as const;
 
 export const teTapeWeekdayWidth = { en: 'short', 'zh-CN': 'narrow' } as const;
+export const teGlanceMonthWidth = { en: 'short', 'zh-CN': 'numeric' } as const;
+
+export const teGlanceConclusion = {
+  en: {
+    unavailable: 'Nothing available now · return time unknown',
+    earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
+    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range}`,
+    restore: (time: string) => `back ${time}`,
+    overage: (time: string) => `back within quota ${time} (pay-as-you-go now)`,
+    forecast: (window: string, time: string) => window ? `${window} runs out ~${time} (at current pace)` : `runs out ~${time} (at current pace)`,
+    reset: (window: string, time: string) => window ? `${window} resets ${time}` : `resets ${time}`,
+    announced: (time: string) => `announced reset ${time} (unconfirmed)`,
+    confirmed: (time: string) => `extra reset ${time} (confirmed)`,
+    page: (page: number) => ` (page ${page})`,
+  },
+  'zh-CN': {
+    unavailable: '现在都用不了 · 恢复时间未知',
+    earliest: (name: string, time: string) => `现在都用不了 · 最早 ${name} ${time} 恢复`,
+    none: (range: string) => `${range}内没有已知变化`,
+    restore: (time: string) => `${time} 恢复`,
+    overage: (time: string) => `${time} 回到额度内（现在按量）`,
+    forecast: (window: string, time: string) => `${window ? window + '额' : ''}约 ${time} 用完（按当前速度）`,
+    reset: (window: string, time: string) => `${window ? window + '额 ' : ''}${time} 重置`,
+    announced: (time: string) => `官宣 ${time} 重置（待确认）`,
+    confirmed: (time: string) => `${time} 额外重置（已确认）`,
+    page: (page: number) => `（第 ${page} 页）`,
+  },
+} as const;
 
 export const teTapeWords = {
   en: {
