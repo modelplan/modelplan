@@ -559,6 +559,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				}
 				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
 			}
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("not_due")
 			bb.Cache("unchanged", "")
 			pendingRounds = pend(pendingRounds, x.Provider, bb)
@@ -576,6 +577,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
 		}
 		if reserveErr != nil {
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("busy")
 			pendingRounds = pend(pendingRounds, x.Provider, bb)
 			if !diagnostic {
@@ -1516,6 +1518,19 @@ func pastedGLMKeyRoute(p Paths) bool {
 }
 
 // zcodeLoginRoute: the provider is read through ZCode's sign-in (D369).
+// noteZaiDispatchDeferred (macrev2-1794-2): a user-asked refresh that the dispatcher defers before the
+// ZCode/GLM collector runs (an active attempt reservation, the shared floor) records the same fixed
+// deferral note the collector records, so an admitted reader never shows "not read" without a cause.
+// The reservation and the reading cache are left as they are.
+func noteZaiDispatchDeferred(ctx context.Context, p Paths, provider string, now time.Time) {
+	if provider != "zai" {
+		return
+	}
+	if g, ok := p.ReaderAccessGrant(provider); ok && g.ConfigSource != nil {
+		noteZaiDeferredRefresh(ctx, p.Cache, now)
+	}
+}
+
 func zcodeLoginRoute(p Paths, provider string) bool {
 	g, ok := p.ReaderAccessGrant(provider)
 	return ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool
