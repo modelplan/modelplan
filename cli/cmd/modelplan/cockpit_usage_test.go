@@ -340,6 +340,29 @@ func TestK2NoApproximateOrUnlistedBaseline(t *testing.T) {
 	}
 }
 
+// Audit 2026-12-14 F02: one thread spends 200 tokens on A and 100 on B, and its live record names B. A session feed
+// (here the live record; Go reads no recent-session totals at all) must neither credit the thread total to B nor
+// reorder the scoped ranking: A 200 stays ahead of B 100.
+func TestK2F02SessionFeedsNeverOverrideScopedRanking(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	a, b := int64(200), int64(100)
+	s := k2Session("1000000000000001", "codex", k2X, "alpha-alias", "high", now.Add(-2*time.Hour), a)
+	s.LastAt = now.Add(-time.Hour)
+	s.Days = append(s.Days, speed.SessionDay{Day: now.Format(time.DateOnly), Model: "bravo-alias", EffortStatus: "reported", Effort: "low",
+		ObservedRequests: 1, ObservedOutputTokens: 1, Kinds: &speed.TokenKinds{TotalTokens: &b}})
+	v := k2View(now, s)
+	v.Ledger.Live = []speed.LiveRecord{{Key: s.Key, Ref: s.Ref, Source: "codex", Model: "bravo-alias", Effort: "medium", SubscriptionRef: k2X, LastAt: now.Add(-time.Minute)}}
+	got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
+	for _, scope := range []wire.CockpitComparisonScope{k2Scope(t, got.Today, k2X), k2Scope(t, got.Today, "all")} {
+		k2Order(t, scope, "alpha", "bravo")
+		if k2Model(scope, "alpha").Tokens != a || k2Model(scope, "bravo").Tokens != b {
+			t.Fatalf("scoped aggregates own the tokens: %+v", scope.Models)
+		}
+		k2Current(t, scope, "bravo", "medium", "live")
+		k2Current(t, scope, "alpha", "high", "history")
+	}
+}
+
 func TestK2StaysWithinItsBudget(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
 	digest := k2Digest()
