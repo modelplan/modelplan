@@ -171,9 +171,11 @@ enum FoundationPreferenceFile {
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         return "settings.damaged-" + formatter.string(from: date) + "-" + UUID().uuidString.prefix(8).lowercased() + ".json"
     }
-    /// SWIFT-03, inside the writer lock: move the damaged original aside (same folder, never overwriting), then publish
-    /// a default document that is past first run. If publishing fails the original is moved back, so a failed restore
-    /// leaves the folder as it was and the launch runs read-only.
+    /// SWIFT-03, inside the writer lock: keep the damaged original under a backup name (a hard link, so `settings.json`
+    /// is untouched), then atomically replace `settings.json` with a default document that is past first run. At every
+    /// point `settings.json` is either the original or the restored defaults, never absent, so an interrupted restore
+    /// is simply done again on the next launch (macrevb-1811-2). A failed restore removes its backup name and runs
+    /// this launch read-only.
     private static func restore(_ fd: Int32, location: FoundationPreferenceLocation, identity: DirectoryIdentity, failure: Migration.Failure,
                                 defaultLanguage: SettingsLanguage?, defaultOpenAtLogin: Bool?, onboarding: OnboardingDefinition,
                                 hooks: Hooks, now: Date) throws -> Opened {
@@ -183,16 +185,15 @@ enum FoundationPreferenceFile {
         pastFirstRun(&document, onboarding)
         let bytes = try document.encoded()
         let backup = backupName(at: now)
-        guard renameatx_np(fd, "settings.json", fd, backup, UInt32(RENAME_EXCL)) == 0 else {
-            return try recovery(location, failure: failure, onboarding: onboarding)
-        }
+        guard linkat(fd, "settings.json", fd, backup, 0) == 0 else { return try recovery(location, failure: failure, onboarding: onboarding) }
         do {
             let temporary = try stage(bytes, in: fd); defer { _ = unlinkat(fd, temporary, 0) }
+            // The backup name is durable before the original's name is reused.
+            guard fsync(fd) == 0 else { throw posix() }
             try hooks.beforePublish?()
-            guard linkat(fd, temporary, fd, "settings.json", 0) == 0 else { throw posix() }
+            guard renameat(fd, temporary, fd, "settings.json") == 0 else { throw posix() }
         } catch {
-            // Put the original back only if nothing else took its place; it is never overwritten either way.
-            _ = renameatx_np(fd, backup, fd, "settings.json", UInt32(RENAME_EXCL))
+            _ = unlinkat(fd, backup, 0)
             return try recovery(location, failure: failure, onboarding: onboarding)
         }
         guard fsync(fd) == 0 else { throw FoundationPreferenceError.durabilityUncertain }
@@ -241,17 +242,21 @@ enum FoundationPreferenceFile {
     static func open(_ location: FoundationPreferenceLocation, rowIDMap: [String: String] = [:],
                      defaultLanguage: SettingsLanguage? = nil, defaultOpenAtLogin: Bool? = nil,
                      onboarding: OnboardingDefinition = .task65, hooks: Hooks = .init(), now: Date = Date()) throws -> Opened {
+        var damage: Migration.Failure?
         if let fd = try directory(location, create: false) {
             defer { Darwin.close(fd) }
             let id = try identity(fd)
             switch existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: id) {
             case .valid(let value): return value
             case .damaged(let failure, movable: false): return try recovery(location, failure: failure, onboarding: onboarding)
-            case .damaged(_, movable: true), .absent: break // both write, so both take the lock below
+            case .damaged(let failure, movable: true): damage = failure // a restore writes, so it takes the lock below
+            case .absent: break
             }
         }
         let fd = try directory(location, create: true)!; defer { Darwin.close(fd) }
-        return try locked(fd) {
+        var entered = false
+        do { return try locked(fd) {
+            entered = true
             let id = try identity(fd)
             switch existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: id) {
             case .valid(let value): return value
@@ -299,6 +304,13 @@ enum FoundationPreferenceFile {
             guard fsync(fd) == 0 else { throw FoundationPreferenceError.durabilityUncertain }
             return .init(location: location, document: document, bytes: initialBytes, directoryIdentity: id, writeBlocked: false,
                 status: .init(path: location.target, createdByMigration: true, readOnlyRecovery: false, selection: candidate.selection, issues: candidate.issues))
+        } } catch FoundationPreferenceError.busy {
+            throw FoundationPreferenceError.busy // another writer: the launch retries (SWIFT-04)
+        } catch {
+            // macrevb-1811-1: the lock itself cannot be opened (no permission). A damaged document then runs this
+            // launch read-only, past first run and untouched, instead of failing the launch.
+            if !entered, let damage { return try recovery(location, failure: damage, onboarding: onboarding) }
+            throw error
         }
     }
     static func replace(_ bytes: Data, expected: Opened) throws {
