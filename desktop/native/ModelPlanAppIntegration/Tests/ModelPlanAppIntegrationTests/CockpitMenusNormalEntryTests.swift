@@ -111,8 +111,10 @@ extension CommunityCockpitEntryTests {
     }
 
     /// CKP-SHELL-29: Reset Position in the cockpit, widget and status menus returns the cockpit to its anchor.
-    /// With the packaged TE Deck (D24, D695) the status menu is the TE entry menu, which has no Reset Position by design;
-    /// the test then checks that menu's own entries and resets from the cockpit and widget menus.
+    /// With the packaged TE Deck (D24, D695) the status menu is the TE entry menu, which has no Reset Position yet. The
+    /// owner-approved window family (D831, todo parity2-N-10) adds Show Quota Gauges, Reset Position, Help and Send Feedback
+    /// to it; re-enable the status-menu reset step below when that lands. Until then the test checks that the TE menu is
+    /// shown and resets from the cockpit and widget menus.
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
@@ -123,7 +125,7 @@ extension CommunityCockpitEntryTests {
             let menus: [(String, NSMenu)] = [("cockpit", cockpitMenu), ("status", status), ("widget", widget)]
             for (name, menu) in menus {
                 if name == "status", entry.usesPackagedTEDeck {
-                    XCTAssertNil(menu.items.firstIndex { $0.title == "Reset Position" }, "the TE status menu has no Reset Position")
+                    // D831 / parity2-N-10: skip the reset step until the TE status menu gets Reset Position.
                     XCTAssertNotNil(menu.items.firstIndex { $0.title == "Open Deck" }, "the packaged TE Deck shows the TE status menu")
                     continue
                 }
