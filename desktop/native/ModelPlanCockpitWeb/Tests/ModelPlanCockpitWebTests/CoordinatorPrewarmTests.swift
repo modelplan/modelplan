@@ -428,6 +428,42 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await coordinator.shutdown(); await client.complete()
   }
 
+  /// macrevb-1785-2: the production restart sequence. The replacement child handshakes with the same consent floor; its
+  /// launch closed the delivery gate, so initialize adoption emits a generationAdvanced clear with no previous session.
+  /// That clear must not end the waiting state: busy holds through it, the replacement context and a rejected reply of
+  /// the dead session, and ends only with the first accepted reply of the new session.
+  @MainActor func testB15ASameFloorReplacementHandshakeKeepsBusyUntilAnAcceptedReply() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last)
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(first, name: "old"))
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .connectionLost, previous: first, nextFloor: nil)))
+    await coordinator.consume(.connection(.restarting(attempt: 1, delay: .seconds(1))))
+    // The replacement's initialize: same floor, gate closed, so a generationAdvanced clear without a previous session.
+    await coordinator.consume(.clearPrivateViews(.init(revision: 4, reason: .generationAdvanced, previous: nil, nextFloor: first.floor)))
+    XCTAssertTrue(coordinator.engineRestarting, "the replacement's first floor does not end the restart")
+    XCTAssertEqual(page.busy, [true])
+    let second = delivery() // same floor, new session
+    XCTAssertEqual(second.floor, first.floor)
+    await coordinator.consume(.connection(.ready(second)))
+    XCTAssertEqual(page.busy, [true], "the replacement context alone does not end it")
+    await coordinator.consume(try reply(first, name: "old"))
+    XCTAssertEqual(page.busy, [true], "a rejected reply of the dead session does not end it")
+    XCTAssertEqual(page.displayedNames, ["old"])
+    XCTAssertTrue(coordinator.engineRestarting)
+    await coordinator.consume(try reply(second, name: "new"))
+    XCTAssertEqual(page.busy, [true, false], "only the accepted reply of the new session ends it")
+    XCTAssertEqual(page.displayedNames, ["old", "new"])
+    XCTAssertFalse(coordinator.engineRestarting)
+    await coordinator.shutdown(); await client.complete()
+  }
+
   /// b15: a page built while the engine is still restarting (a WebContent rebuild, a reopen) starts busy; a clear for a
   /// consent or store change, or a requested stop, is not an engine restart and announces nothing.
   @MainActor func testB15APageBuiltDuringAnEngineRestartStartsBusy() async throws {

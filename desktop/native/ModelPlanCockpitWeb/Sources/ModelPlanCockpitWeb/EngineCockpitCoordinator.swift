@@ -996,8 +996,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     switch event {
     case .clearPrivateViews(let invalidation):
       // b15: set before cancelQuery, whose endBusy shows it on the page that is being cleared.
-      engineRestarting = invalidation.previous != nil
-        && (invalidation.reason == .connectionLost || invalidation.reason == .protocolFault)
+      // macrevb-1785-2: the replacement child's own first floor arrives with no previous session (its launch closed the
+      // delivery gate, so even an unchanged floor is a generationAdvanced clear): that leaves the restart state as it is.
+      // Only a clear of a live session decides it: a lost connection starts it, a consent or store change ends it.
+      if invalidation.previous != nil {
+        engineRestarting = invalidation.reason == .connectionLost || invalidation.reason == .protocolFault
+      }
       cancelQuery(); presentedPageRendered = false; consentReviewRequest = nil
       lastReply = nil; importState = nil
       // The engine's first floor arrives as a clear with no previous session; nothing private was shown yet, so a
