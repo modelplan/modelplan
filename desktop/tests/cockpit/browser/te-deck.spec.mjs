@@ -1196,6 +1196,7 @@ for (const [theme, finish, ink] of [
     await expect(wordmark).toHaveCSS('fill', ink);
     await expect(mark).toHaveCSS('background-color', ink);
     await expect(mark).toHaveCSS('mask-image', /assets\/te\/deck-silver\.svg/);
+    if (finish === 'silver') await expect(deck.locator('.te-dial-scale text.observed')).toHaveCSS('fill', ink);
     await deck.evaluate(root => root.style.setProperty('--te-wordmark-ink', 'rgb(127, 127, 127)'));
     await expect(wordmark).toHaveCSS('fill', 'rgb(127, 127, 127)');
     await expect(mark).toHaveCSS('background-color', 'rgb(127, 127, 127)');
