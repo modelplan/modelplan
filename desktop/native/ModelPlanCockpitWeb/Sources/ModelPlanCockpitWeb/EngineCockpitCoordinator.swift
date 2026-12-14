@@ -464,7 +464,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let lastAppearance { page.updateAppearance(lastAppearance) }
     page.updateScope(selectedScope)
     page.updateRange(selectedRange)
-    if let seenIDs { page.setSeen(seenIDs) }
+    page.setSeen(seenIDs ?? [])
     if let detectedTools { page.setDetected(detectedTools, idle: detectedIdle) }
     page.onReady = { [weak self] in
       guard let self, self.glanceGeneration == generation else { return }
@@ -658,6 +658,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let newPage = try makePage(context)
     newPage.setNews(newsItems)
     if let seenIDs { newPage.setSeen(seenIDs) }
+    else if lastAppearance?.skin.usesTE == true { newPage.setSeen([]) }
     if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
     newPage.setAckedCautions(ackedCautions)
     newPage.setPinnedModels(pinnedModels)

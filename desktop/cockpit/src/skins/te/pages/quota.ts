@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { cardFacts } from '../../../calendar-data.js';
+import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceRowHTML } from '../glance.js';
@@ -186,6 +187,12 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
   const usage = !c.glance ? renderHomeUsage(c, now) : undefined;
+  // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
+  // OpenCode and ZCode), so a PAYG row shows its verified wallet and never a Today / 7 days spend it cannot attribute.
+  const paygValue = (amount: string | null, label: string) => {
+    if (amount === null) return '<span class="te-missing"></span>';
+    return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
+  };
   return (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
@@ -200,6 +207,10 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
       return `<div class="te-home-single${row.stale ? ' stale' : ''}">${singleWindows(c, row, now, reserve)}${usage.detailRow(row)}</div>`;
     }
+    const api = row.account?.kind === 'api' && !!row.account.credits;
+    const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
+      '<span class="te-missing"></span>',
+      `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
     if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     const { fields, tightest } = quotaHomeSlots(row.windows);
     const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
@@ -207,6 +218,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
           ${consentLocationsHTML(c, row.row.id)}</button>` :
+        payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
         fields.map((window, index) => `<div class="te-home-quota-cell" role="cell">${value(c, window, row, now, !!window &&
           (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest)}</div>`).join('') +
           (usage?.column(row) ?? '')}</div>`;

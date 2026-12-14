@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, withSnapshot } from "../preflight.mjs";
+import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot } from "../preflight.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -338,4 +338,26 @@ test("pr-format: the notices step never downloads modules and a failing go list 
   // A real notice problem (catalog out of date) is not skipped.
   assert.equal(stepSkip(step, "notice check failed: notice catalog out of date"), null);
   assert.equal(stepSkip({ name: "x" }, out), null);
+});
+
+test("D766: the TE prototype diff is an opt-in step: absent by default, report or strict when asked, a missing prototype is a skip", () => {
+  assert.ok(!names(selectChecks({ changed: ["desktop/cockpit/src/skins/te/quota.ts"] })).includes("te-proto-diff"));
+  const report = selectChecks({ changed: ["README.md"], teProtoDiff: "report", teProtoDiffOut: "/x/out" }).find((x) => x.name === "te-proto-diff");
+  assert.equal(report.cmd, "node");
+  assert.deepEqual(report.args, ["desktop/cockpit/tools/te-proto-diff.mjs", "--out", "/x/out"]);
+  const strict = selectChecks({ changed: ["README.md"], teProtoDiff: "strict" }).find((x) => x.name === "te-proto-diff");
+  assert.ok(strict.args.includes("--strict"));
+  assert.match(stepSkip(strict, "te-proto-diff: SKIP prototype page not found: /x"), /prototype/);
+  assert.equal(stepSkip(strict, "te-proto-diff: DIFFERENT - 3 unexplained"), null);
+  const noDeps = names(selectChecks({ changed: ["README.md"], teProtoDiff: "report", cockpitDepsInstalled: false }));
+  assert.ok(noDeps.indexOf("cockpit dependencies") < noDeps.indexOf("te-proto-diff"));
+});
+
+test("the TE prototype diff mode comes from a flag or TE_PROTO_DIFF", () => {
+  assert.equal(teProtoDiffMode([], {}), false);
+  assert.equal(teProtoDiffMode(["--te-proto-diff"], {}), "report");
+  assert.equal(teProtoDiffMode(["--te-proto-diff=strict"], {}), "strict");
+  assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "1" }), "report");
+  assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "strict" }), "strict");
+  assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "0" }), false);
 });

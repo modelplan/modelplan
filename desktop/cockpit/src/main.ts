@@ -9,9 +9,13 @@ declare global {interface Window {modelPlanCockpit?:{receive(raw:string):boolean
 const url=new URL(location.href),pageId=url.searchParams.get('pageId');
 const origin=url.protocol==='modelplan-cockpit:'&&url.hostname==='bundle'?'modelplan-cockpit://bundle':url.protocol==='http:'&&url.hostname==='127.0.0.1'?url.origin:null;
 const root=document.getElementById('cockpit'),panel=url.searchParams.get('panel');
-if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te'&&(panel==='settings'||panel==='about'||panel==='subscriptions')) {
-  const host = window.webkit as { messageHandlers?: { tePanel?: { postMessage(message: string): void } } } | undefined;
+if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te'&&(panel==='about'||panel==='subscriptions'||(panel==='settings'&&url.protocol==='http:'))) {
+  const host = window.webkit as { messageHandlers?: {
+    tePanel?: { postMessage(message: string): void };
+    tePanelReady?: { postMessage(message: string): void };
+  } } | undefined;
   Object.defineProperty(window, 'modelPlanTEPanel', { value: mountTEPanel(root,panel,message=>host?.messageHandlers?.tePanel?.postMessage(message)) });
+  host?.messageHandlers?.tePanelReady?.postMessage(JSON.stringify({ action: 'ready' }));
 } else if(pageId&&origin&&root&&window.top===window) {
   let bridge:CockpitBridge;
   // Spec 1.3 / D695: the native Glance window loads the TE page with form=glance (same renderer as the Deck).
