@@ -417,6 +417,9 @@ public final class CockpitBridgeState {
   public private(set) var context: CockpitEngineContext
   public private(set) var viewRevision: UInt64 = 0
   public private(set) var blocked = true, disposed = false, ready = false
+  /// b15: the page acknowledged a clear to an unknown floor (the engine connection was lost). It holds no private view
+  /// and stays blocked for data until a context is adopted, but it may show its waiting state and take shell state.
+  public private(set) var clearedAwaitingFloor = false
   public static let requiredCapabilities: Set<String> = ["appearanceUpdates", "shellState", "shellActions"]
   public private(set) var readyCapabilities: Set<String> = []
   public private(set) var appearanceVersion: Int?
@@ -546,7 +549,8 @@ public final class CockpitBridgeState {
     return try envelope("appearance", extra: extra, appearanceDeadline: correlated)
   }
   public func setShell(_ shell: CockpitShellState) throws -> String {
-    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
+    // b15: shell state carries no private data, so a page cleared to an unknown floor may take it (its busy line).
+    guard ready, !blocked || clearedAwaitingFloor, !disposed, supportsAppearance else { throw CockpitBridgeError.unavailable }
     guard CockpitMemberScopes.isValidKey(shell.scope), scopeMembers.isEmpty || scopeMembers.contains(shell.scope) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("shell", extra: shell.fields)
   }
@@ -774,6 +778,7 @@ public final class CockpitBridgeState {
     context = next
     viewRevision += 1
     blocked = true
+    clearedAwaitingFloor = false
     historyTools.removeAll()
     scopeMembers.removeAll()
     deckQuotaSources.removeAll()
@@ -789,6 +794,7 @@ public final class CockpitBridgeState {
   public func dispose() {
     disposed = true
     blocked = true
+    clearedAwaitingFloor = false
     ready = false
     readyCapabilities.removeAll(); appearanceVersion = nil
     historyTools.removeAll()
@@ -1025,6 +1031,7 @@ public final class CockpitBridgeState {
       return .ready
     case "cleared":
       blocked = !authoritative
+      clearedAwaitingFloor = !authoritative
       return .cleared
     case "rendered":
       if id == latestDisplayRequest && expected.sequence == deadlineBasisSequence && visibility.visible && !visibility.occluded {

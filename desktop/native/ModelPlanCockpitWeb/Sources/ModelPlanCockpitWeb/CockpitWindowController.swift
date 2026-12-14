@@ -1363,6 +1363,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
           // D397: a hidden (frozen or prewarmed) page is not woken, but the clear emptied its plugin state. Forget what it
           // had taken so the next shown visibility receipt (or the open) sends the state again before any screen request.
           pluginsAccepted = nil; pluginsConfirmedOnPage = false
+          // b15: cleared to an unknown floor while the engine restarts: the busy line, then the waiting state on screen.
+          if shown, restartWaitShown { publishBusyShell(); visibilityChanged() }
         }
         waiter?.resume()
       case .action(let intent):
@@ -1585,7 +1587,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     porthole?.setVisible(visible && shown)
     // Withdraw the actual surface at once, even if WebKit has yet to
     // acknowledge the message that stops its page's motion.
-    if shown { web?.isHidden = !visible || bridge.queryTicket == nil }
+    // b15: a page cleared to an unknown floor while the engine restarts shows its waiting state (no private view is left
+    // after the clear receipt) instead of a blank window; any other page without a query ticket stays withdrawn.
+    if shown { web?.isHidden = !visible || (bridge.queryTicket == nil && !restartWaitShown) }
     if !visible { if !health.paused { pauseHealth() }; stopPluginSampling() }
     else {
       health.resume()
@@ -1938,7 +1942,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard value != engineBusy else { return }
     engineBusy = value
     CockpitFailureLog.record("engine-busy=\(value)")
-    guard bridge.ready, !bridge.blocked, !ending, let shell = currentShell else { return }
+    publishBusyShell()
+    // b15: on a page cleared to an unknown floor, busy decides whether its waiting state is shown or withdrawn.
+    if shown, bridge.clearedAwaitingFloor { visibilityChanged() }
+  }
+  /// b15: the engine restarts and this shown page was cleared to an unknown floor: it shows its waiting state.
+  private var restartWaitShown: Bool { engineBusy && bridge.ready && !bridge.disposed && bridge.clearedAwaitingFloor }
+  private func publishBusyShell() {
+    guard bridge.ready, !bridge.blocked || bridge.clearedAwaitingFloor, !ending, let shell = currentShell else { return }
     do {
       send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
