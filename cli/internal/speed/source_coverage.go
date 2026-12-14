@@ -14,7 +14,10 @@ import (
 //     current grant and the tool's last clear (the recorder counts nothing before any of them, PerfLedger.start);
 //   - the import of source under its current grant covers its own span (ImportLedger.Coverage), which may lie before
 //     the grant. It extends coverage back only when it reaches liveStart: the importer stops at the live ledger's
-//     Since, not at the source's grant, so a span that ends earlier leaves a gap no ledger saw (macrevb-1813-1);
+//     Since, not at the source's grant, so a span that ends earlier leaves a gap no ledger saw (macrevb-1813-1). It
+//     bridges only to a liveStart at local midnight: ImportedRows drops a source's imported day once the source has a
+//     live row on it, so an import ending at a mid-day liveStart loses that morning. Coverage then begins at the next
+//     midnight (ruling 1813-r2; counting both halves of that day is follow-up usage-consent-day-undercount);
 //   - nothing counts from before the tool's last clear, live or imported.
 //
 // A start inside a day leaves that day partial, so coverage begins on the next day; only a local-midnight start
@@ -36,7 +39,8 @@ func SourceCoverageFrom(live PerfView, imp ImportLedger, a consent.Admission, c 
 	}
 	from := max(*f, wholeDayFrom(since), wholeDayFrom(start))
 	span, ok := imp.Coverage[source]
-	if epoch := currentEpoch(a, source); ok && epoch != nil && sameEpoch(span.Epoch, epoch) && !span.From.IsZero() && !span.Through.Before(start) {
+	bridge := dayStart(start).Equal(start.UTC()) // only a midnight live start: see above
+	if epoch := currentEpoch(a, source); bridge && ok && epoch != nil && sameEpoch(span.Epoch, epoch) && !span.From.IsZero() && !span.Through.Before(start) {
 		if d := wholeDayFrom(span.From); d < from {
 			from = d
 		}

@@ -153,3 +153,30 @@ func writeImportLedger(t *testing.T, cache string, led speed.ImportLedger) {
 		t.Fatal(err)
 	}
 }
+
+// macrevb-1813-1, round 2 (ruling 1813-r2). Invariant: an import bridges to a source's live start only when that
+// start is at local midnight. ImportedRows drops the imported boundary day once the source has a live row on it, so
+// an import ending at a 10:00 live start would leave that morning uncounted: the boundary day and every range
+// crossing it stay not-reported.
+func TestReview1813ImportBridgeDropsPartialBoundaryDay(t *testing.T) {
+	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-2 * time.Hour) // live ledger first started 10:00 today
+	imp := &speed.ImportLedger{SchemaVersion: 1,
+		Coverage: map[string]speed.Span{"codex": {AccountingVersion: 1, Archived: true, From: time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC), Through: start, Complete: true}},
+		Rows: []speed.PerfRow{func() speed.PerfRow {
+			r := review1813Row(0, "codex", "gpt-5.3", 400)
+			r.Origin = speed.OriginImport
+			return r
+		}(),
+			func() speed.PerfRow {
+				r := review1813Row(12, "codex", "gpt-5.3", 300)
+				r.Origin = speed.OriginImport
+				return r
+			}()}}
+	u := review1813(t, start, time.Time{}, []speed.PerfRow{review1813Row(0, "codex", "gpt-5.3", 700)}, imp)
+	for name, r := range map[string]wire.CockpitRangeUsage{"today": u["codex"].Today, "7d": u["codex"].Recent7d, "30d": u["codex"].Recent30d} {
+		if r.State != "not-reported" {
+			t.Errorf("codex %s across a 10:00 import-to-live boundary = %+v, want not-reported", name, r)
+		}
+	}
+}

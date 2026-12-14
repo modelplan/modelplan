@@ -82,6 +82,12 @@ func TestSourceCoverageFromIsPerSource(t *testing.T) {
 	if got := SourceCoverageFrom(late, ImportLedger{}, adm, Cleared{}, "codex"); got != "2026-11-06" {
 		t.Fatalf("10:00 ledger start = %q", got)
 	}
+	// An import ending at a 10:00 live start does not bridge: the boundary day is partial once its imported rows
+	// give way to the live ones, so coverage begins tomorrow.
+	midday := ImportLedger{Coverage: map[string]Span{"codex": {From: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), Through: now.Add(-2 * time.Hour), Epoch: epoch}}}
+	if got := SourceCoverageFrom(late, midday, adm, Cleared{}, "codex"); got != "2026-11-06" {
+		t.Fatalf("import bridging to a 10:00 live start = %q", got)
+	}
 	// No live ledger: nothing is covered.
 	if got := SourceCoverageFrom(PerfView{}, imp, adm, Cleared{}, "codex"); got != "" {
 		t.Fatalf("no ledger = %q", got)
