@@ -52,6 +52,12 @@ final class TEShellRenderTests: XCTestCase {
     stats.forEach { emit($0) }
   }
 
+  /// One unbuffered write per line: print() is block-buffered when the log is a file, and XCTest's own lines then land in
+  /// the middle of a dump line (seen in the first hosted run).
+  private func emit(_ line: String) {
+    FileHandle.standardOutput.write(Data((line + "\n").utf8))
+  }
+
   /// Prints the raw premultiplied render for the Linux comparison.
   private func dump(_ theme: String, _ img: TEShellImage) {
     guard let z = try? (Data(img.rgba) as NSData).compressed(using: .zlib) as Data else { return }
