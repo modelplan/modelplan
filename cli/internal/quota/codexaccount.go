@@ -813,7 +813,10 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		// Usage credits are an independent fact from quota windows. A later failed
 		// attempt may outlive the window that owns Good, so carry the wallet on its
 		// own original clock while it is still within the retention contract.
-		if !s.UsageRead {
+		// A definitive sign-in-required answer withdraws the wallet even under an unchanged login
+		// generation; transient failures keep carrying it on its original clock.
+		signedOut := s.ErrorCode == "not_signed_in"
+		if !s.UsageRead && !signedOut {
 			usageSource := previous
 			if usageSource != nil && !usageSource.UsageRead && usageSource.Good != nil {
 				usageSource = usageSource.Good
@@ -855,6 +858,12 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			}
 		}
 		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
+		if signedOut && s.Good != nil && (s.Good.UsageRead || s.Good.Usage != nil) {
+			kept := *s.Good
+			kept.Usage, kept.UsageRead = nil, false
+			kept.UsageRoute, kept.UsageLoginGeneration, kept.UsageSubscriptionRef, kept.UsageAdmission = "", "", "", nil
+			s.Good = &kept
+		}
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
 		if s.Status != "ok" {

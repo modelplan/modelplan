@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 0418e874e0b597eac22d51c9cf4b56b0ad0426fe5e35b42122e5253c4f275f46
+// Schema SHA-256: 75c9cf470b9c1e67b23d39343aa7e8c312b6fc4ab5e2f7b88585a5d6aeabb85f
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -277,6 +277,7 @@ export type WireCockpitRecentSession = {
   readonly "lastObservedAt": string;
   readonly "model": string;
   readonly "modelApprox"?: boolean;
+  readonly "modelDisplay"?: string;
   readonly "projectKind"?: "repo" | "workspace" | "independent" | "home" | "none";
   readonly "projectLabel": string | null;
   readonly "projectState"?: "named" | "unnamed" | "hidden" | "none";
@@ -436,6 +437,7 @@ export type WireCockpitUsageScopedModel = {
   readonly "effort": string | null;
   readonly "lastObservedAt": string;
   readonly "model": string;
+  readonly "modelDisplay"?: string;
   readonly "tokens": number;
 };
 
@@ -454,6 +456,7 @@ export type WireCockpitUsageSession = {
   readonly "lastObservedAt": string;
   readonly "model": string | null;
   readonly "modelApprox": boolean;
+  readonly "modelDisplay"?: string;
   readonly "projectKind": "repo" | "workspace" | "independent" | "home" | "none";
   readonly "projectLabel": string | null;
   readonly "projectRef": string | null;
@@ -488,6 +491,7 @@ export type WireCockpitUsageWindow = {
   readonly "sessions": ReadonlyArray<WireCockpitUsageSession>;
   readonly "subscriptionProjects"?: ReadonlyArray<WireCockpitUsageProjectScope>;
   readonly "tokens": WireCockpitUsageTokens;
+  readonly "unboundModels"?: ReadonlyArray<WireCockpitUsageScopedModel>;
 };
 
 export type WireCredits = {
@@ -2077,6 +2081,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "modelApprox": {
         "type": "boolean"
       },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
       "projectKind": {
         "enum": [
           "repo",
@@ -2902,6 +2911,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "minLength": 1,
         "type": "string"
       },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
       "tokens": {
         "minimum": 0,
         "type": "integer"
@@ -3006,6 +3020,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "modelApprox": {
         "type": "boolean"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
       },
       "projectKind": {
         "enum": [
@@ -3214,6 +3233,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "tokens": {
         "$ref": "#/$defs/CockpitUsageTokens"
+      },
+      "unboundModels": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedModel"
+        },
+        "maxItems": 128,
+        "type": "array"
       }
     },
     "required": [

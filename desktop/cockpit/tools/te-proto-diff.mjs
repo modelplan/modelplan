@@ -13,7 +13,7 @@ import { createServer } from 'node:net';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { STYLE_PROPS, diffBox, diffStyles, applyExplained, verdict, renderReport } from './te-proto-diff-lib.mjs';
+import { STYLE_PROPS, diffBox, diffStyles, applyExplained, verdict, renderReport, interactionMissing } from './te-proto-diff-lib.mjs';
 import { scenes, mutators, NOW } from './te-proto-diff-scenes.mjs';
 import { appearance, commands, pageId, shell } from '../../tests/cockpit/fixture.mjs';
 
@@ -237,6 +237,10 @@ async function main() {
             const pbase = regionOnly ? null : await find(P2, part.proto), ibase = await find(I2, part.impl);
             const aim = async (S, f) => { const c = { x: f.abs.x + f.abs.w / 2, y: f.abs.y + f.abs.h / 2 }; await S.page.mouse.move(c.x, c.y); await S.page.waitForTimeout(250); return c; };
             let pf = null, i2 = null;
+            const fresh = (list) => list.filter((m) => !missing.some((x) => x.part === m.part && x.state === m.state && x.side === m.side));
+            // a base lookup that finds nothing is recorded before any coordinate is derived from it
+            const baseGone = fresh(interactionMissing({ part: part.id, tag, interaction, regionOnly, pbase, ibase, p2: { found: true }, i2: { found: true } }));
+            if (baseGone.length) { missing.push(...baseGone); continue; }
             if (interaction === 'focus') {
               for (const [S, spec] of [[P2, regionOnly ? null : focusSel('proto')], [I2, focusSel('impl')]]) {
                 if (!spec) continue;
@@ -245,7 +249,7 @@ async function main() {
                   const r = document.querySelector(root); const list = [...r.querySelectorAll(spec.sel)]; const el = list[spec.nth || 0];
                   if (!el) return false; el.focus(); return document.activeElement === el;
                 }, { root: S.root, spec });
-                if (!ok) missing.push({ part: part.id, state: tag + '/focus', side: S.side === 'proto' ? 'prototype' : 'build' });
+                if (!ok) missing.push({ part: part.id, state: tag + '/' + interaction, side: S.side === 'proto' ? 'prototype' : 'build' });
                 await S.page.waitForTimeout(200);
               }
             } else {
@@ -255,8 +259,11 @@ async function main() {
             }
             const p2 = pbase ? await find(P2, interaction === 'focus' ? focusSel('proto') : part.proto) : { found: true };
             i2 = await find(I2, interaction === 'focus' ? focusSel('impl') : part.impl);
+            // the real re-query after the settle: a target that took focus and then stopped matching is missing too
+            const gone = interactionMissing({ part: part.id, tag, interaction, regionOnly, pbase, ibase, p2, i2 });
+            missing.push(...fresh(gone));
             if (pbase && p2.found && i2.found) compare(info, p2, i2);
-            await cropDiff(P2, I2, part, state, theme, interaction, (await find(P2, {})).root, (await find(I2, {})).root);
+            if (!gone.length) await cropDiff(P2, I2, part, state, theme, interaction, (await find(P2, {})).root, (await find(I2, {})).root);
           } catch (e) { errors.push(tag + '/' + part.id + '/' + interaction + ': ' + String(e.message).split('\n')[0]); }
           finally { await I2?.ctx.close().catch(() => {}); }
         }
@@ -278,12 +285,12 @@ async function main() {
   const meta = { proto: PROTO, lang: LANG, themes: THEMES, when: new Date().toISOString() };
   const md = renderReport({ meta, diffs: final, pixels, missing, errors, pixelTolerance: PIXEL_TOLERANCE });
   writeFileSync(resolve(OUT, 'report.md'), md + '\n');
-  writeFileSync(resolve(OUT, 'report.json'), JSON.stringify({ meta, verdict: verdict(final), diffs: final, pixels, missing, errors }, null, 1) + '\n');
-  const v = verdict(final);
+  writeFileSync(resolve(OUT, 'report.json'), JSON.stringify({ meta, verdict: verdict(final, missing), diffs: final, pixels, missing, errors }, null, 1) + '\n');
+  const v = verdict(final, missing);
   console.log('te-proto-diff: ' + v + ' - ' + final.filter((d) => !d.explained).length + ' unexplained, ' + final.filter((d) => d.explained).length + ' explained, ' + missing.length + ' missing, ' + errors.length + ' error(s); report ' + resolve(OUT, 'report.md'));
   for (const e of errors) console.error('  error: ' + e);
   if (errors.length) return 1;
-  return flag('strict') && v === 'DIFFERENT' ? 1 : 0;
+  return flag('strict') && (v === 'DIFFERENT' || v === 'INCOMPLETE') ? 1 : 0;
 }
 
 process.exit(await main());

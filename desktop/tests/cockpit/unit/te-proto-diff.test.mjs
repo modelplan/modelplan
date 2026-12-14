@@ -2,7 +2,7 @@
 // The pure half of the TE prototype-vs-build diff tool (desktop/cockpit/tools/te-proto-diff.mjs, D766).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseColor,colorsClose,diffBox,diffStyles,applyExplained,verdict,renderReport,stateKey} from '../../../cockpit/tools/te-proto-diff-lib.mjs';
+import {parseColor,colorsClose,diffBox,diffStyles,applyExplained,verdict,renderReport,stateKey,interactionMissing} from '../../../cockpit/tools/te-proto-diff-lib.mjs';
 
 test('colours parse from computed rgb and rgba values',()=>{
  assert.deepEqual(parseColor('rgb(10, 20, 30)'),[10,20,30,1]);
@@ -42,6 +42,15 @@ test('D766: the verdict is zero-diff, explained or different',()=>{
  assert.equal(verdict([{explained:'r'}]),'EXPLAINED');
  assert.equal(verdict([{explained:'r'},{explained:null}]),'DIFFERENT');
 });
+test('F08: a missing mapped part is never ZERO-DIFF or EXPLAINED, and the report says so',()=>{
+ const missing=[{part:'tape',state:'quota-4plans/silver',side:'build'}];
+ assert.equal(verdict([],missing),'INCOMPLETE');
+ assert.equal(verdict([{explained:'r'}],missing),'INCOMPLETE');
+ assert.equal(verdict([{explained:null}],missing),'DIFFERENT');
+ assert.equal(verdict([],[]),'ZERO-DIFF');
+ const md=renderReport({meta:{},diffs:[],pixels:[],missing,errors:[]});
+ assert.match(md,/Verdict: INCOMPLETE/);assert.doesNotMatch(md,/ZERO-DIFF/);
+});
 test('state keys are stable',()=>assert.equal(stateKey('quota-4plans','silver','hover','key-page-usage'),'quota-4plans/silver/hover/key-page-usage'));
 test('the report lists the verdict, every unexplained diff and the pixel numbers',()=>{
  const md=renderReport({meta:{proto:'p.html',lang:'zh',themes:['silver','black'],when:'2026-12-12T00:00:00Z'},
@@ -51,4 +60,27 @@ test('the report lists the verdict, every unexplained diff and the pixel numbers
  assert.match(md,/Verdict: DIFFERENT/);
  assert.match(md,/knob/);assert.match(md,/12\.00%/);assert.match(md,/known/);assert.match(md,/tape/);
  assert.match(renderReport({meta:{},diffs:[],pixels:[],missing:[],errors:[]}),/Verdict: ZERO-DIFF/);
+});
+test('F08: a part missing in ANY interaction lookup, on either side, is recorded as missing',()=>{
+ const f={found:true},n={found:false};
+ const rec=(o)=>interactionMissing({part:'key',tag:'quota/silver',interaction:'press',regionOnly:false,pbase:f,ibase:f,p2:f,i2:f,...o});
+ assert.deepEqual(rec({}),[]);
+ // the prototype control matched before the press and vanished during it while the build counterpart remains
+ assert.deepEqual(rec({p2:n}),[{part:'key',state:'quota/silver/press',side:'prototype'}]);
+ assert.deepEqual(rec({i2:n}),[{part:'key',state:'quota/silver/press',side:'build'}]);
+ assert.deepEqual(rec({pbase:n,p2:n}),[{part:'key',state:'quota/silver/press',side:'prototype'}]);
+ assert.deepEqual(rec({ibase:n,i2:n}),[{part:'key',state:'quota/silver/press',side:'build'}]);
+ assert.deepEqual(rec({p2:n,i2:n}).map(m=>m.side),['prototype','build']);
+ // a region-only prototype part has no prototype lookup to fail
+ assert.deepEqual(rec({regionOnly:true,pbase:null,p2:{found:true}}),[]);
+ assert.equal(verdict([],rec({p2:n})),'INCOMPLETE');
+});
+test('F08: a focus target that accepts focus and then stops matching is recorded as missing',()=>{
+ const f={found:true},n={found:false};
+ // the focus re-query after the settle finds nothing on either side
+ const proto=interactionMissing({part:'key',tag:'quota/silver',interaction:'focus',regionOnly:false,pbase:f,ibase:f,p2:n,i2:f});
+ assert.deepEqual(proto,[{part:'key',state:'quota/silver/focus',side:'prototype'}]);
+ const build=interactionMissing({part:'key',tag:'quota/silver',interaction:'focus',regionOnly:false,pbase:f,ibase:f,p2:f,i2:n});
+ assert.deepEqual(build,[{part:'key',state:'quota/silver/focus',side:'build'}]);
+ assert.equal(verdict([],proto),'INCOMPLETE');
 });

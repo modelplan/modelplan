@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, memberOrder } from '../../members.js';
+import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
+  WireRow, WireWindow } from '../../../generated/wire.js';
+import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -32,8 +33,15 @@ export interface QuotaRow {
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 const needsConsent = (row: WireRow) => row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset' || row.reason.code === 'consent_changed';
 
-export function quotaRows(data: WireCockpitData, now: number): QuotaRow[] {
+export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
   const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+  // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
+  if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
+    if (consent || row.state === 'unsupported') return false;
+    const hasReading = account?.valueState === 'current' || account?.valueState === 'retained';
+    if (row.state === 'off') return row.reason.code === 'ok' && hasReading;
+    return !failed || hasReading || (account !== undefined && unavailableZCodeMember(row, account));
+  });
   const consentRows = data.projection.rows.filter(row => needsConsent(row) && !rows.some(member => member.row === row));
   const order = memberOrder();
   const positions = new Map(data.projection.rows.map((row, index) => [row.id, index]));
@@ -106,7 +114,7 @@ export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
 }
 
 export interface ModelKey {
-  model: WireCockpitPublicationModel;
+  model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
   current: string | null;
 }
 
@@ -115,11 +123,18 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean): ModelKey[] {
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  const byID = publishedModelLookup(data.details);
+  const byID = new Map<string, ModelKey['model']>(publishedModelLookup(data.details));
+  const observedID = (id: string | null, display?: string) => {
+    if (id && byID.has(id)) return id;
+    if ((id && id !== 'unknown') || !display) return;
+    const unlisted = 'unlisted:' + display;
+    if (!byID.has(unlisted)) byID.set(unlisted, { id: unlisted, name: display, efforts: [], recommended: '' });
+    return unlisted;
+  };
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
@@ -133,24 +148,40 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       position: Math.min(previous?.position ?? Infinity, position) });
   };
   const counted = new Map<number, Set<string>>();
-  for (const scope of usage?.subscriptionProjects ?? []) {
-    const position = positions.get(scope.subscriptionRef);
-    if (position === undefined || !scope.models) continue;
+  const addScope = (position: number, observations: readonly WireCockpitUsageScopedModel[]) => {
     const ids = new Set<string>();
-    for (const model of scope.models) {
-      const at = Date.parse(model.lastObservedAt);
-      if (!byID.has(model.model) || !(at >= since && at <= now) || ids.has(model.model)) continue;
-      addUsage(model.model, model.effort, at, model.tokens, position);
-      ids.add(model.model);
+    for (const observation of observations) {
+      const id = observedID(observation.model, observation.modelDisplay);
+      const at = Date.parse(observation.lastObservedAt);
+      if (!id || !(at >= since && at <= now) || ids.has(id)) continue;
+      addUsage(id, observation.effort, at, observation.tokens, position);
+      ids.add(id);
     }
     counted.set(position, ids);
+  };
+  if (all && usage?.unboundModels) addScope(Infinity, usage.unboundModels);
+  for (const scope of usage?.subscriptionProjects ?? []) {
+    const position = positions.get(scope.subscriptionRef);
+    if (position !== undefined && scope.models) addScope(position, scope.models);
   }
   const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number;
     rangeTokens?: number; position: number }>();
-  for (const session of [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
-    const position = session.subscriptionRef ? positions.get(session.subscriptionRef) : undefined;
-    if (position === undefined || !session.model || ('modelApprox' in session && session.modelApprox) || !byID.has(session.model)) continue;
-    const { lastObservedAt, model, effort } = session;
+  const observations = [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []];
+  const thread = (session: typeof observations[number]) => session.source + ':' + session.sessionRef;
+  const bound = observations.filter(session => session.subscriptionRef !== null);
+  const boundThreads = new Set(bound.map(thread));
+  const visibleBoundThreads = new Set(bound.filter(session => positions.has(session.subscriptionRef!)).map(thread));
+  for (const session of observations) {
+    // The engine already admitted unbound sessions by source consent. They have no single-subscription attribution.
+    const position = session.subscriptionRef === null && all ? Infinity :
+      session.subscriptionRef === null ? undefined : positions.get(session.subscriptionRef);
+    if (position === undefined || ('modelApprox' in session && session.modelApprox)) continue;
+    const threadID = thread(session);
+    const duplicateBinding = position === Infinity && boundThreads.has(threadID);
+    if (duplicateBinding && !visibleBoundThreads.has(threadID)) continue;
+    const { lastObservedAt, effort } = session;
+    const model = observedID(session.model, session.modelDisplay);
+    if (!model) continue;
     // The ranked session describes the whole thread. Its representative configuration must not
     // overwrite a matching model observation in the scoped range, even if the thread ended later.
     // A verified scope that supplies scoped aggregates owns token ranking exclusively: its capped model list may omit a
@@ -160,8 +191,12 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     if (scoped && (!scoped.has(model) || 'tokens' in session)) continue;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
+    // Older deliveries can name a different model in Where and in live details for the same
+    // thread. Remember both published observations, while the session join below assigns tokens once.
+    addUsage(model, effort, at, 0, position);
+    if (duplicateBinding) continue;
     const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
-    const id = position + ':' + session.sessionRef;
+    const id = position + ':' + threadID;
     const previous = sessions.get(id);
     if (!previous || previous.at <= at) {
       const same = previous?.model === model ? previous : undefined;

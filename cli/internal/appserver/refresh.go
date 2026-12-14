@@ -537,6 +537,11 @@ func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time
 
 func (s *RefreshScheduler) pacingDeadlineForPlan(source string, manual bool, plan quota.ScopeRefreshPlan) (time.Time, wire.MemberRefreshReason) {
 	at, reason := s.pacingDeadline(source, manual)
+	if plan.Early && reason == wire.MemberRefreshBackoff {
+		// b15-audit1212-f05: the reader state ended this failure back-off (new sign-in or grant);
+		// the plan already carries the five-minute floor, Retry-After and the attempt gate.
+		return time.Time{}, ""
+	}
 	if manual && s.autoReason[source] == wire.MemberRefreshFloor &&
 		plan.ManualAt != nil && plan.ManualAt.Before(plan.At) {
 		floor := s.autoLast[source].Add(30 * time.Second)

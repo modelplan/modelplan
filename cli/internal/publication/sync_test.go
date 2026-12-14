@@ -605,6 +605,10 @@ func TestPendingResetShortensCheckInterval(t *testing.T) {
 		{"single time ahead", `[{"status":"upstream-announced","schedule":{"from":"` + at(20*time.Minute) + `"}}]`, PendingResetCheckInterval},
 		{"legacy announced status", `[{"status":"announced","schedule":{"from":"` + at(time.Hour) + `","through":"` + at(2*time.Hour) + `"}}]`, PendingResetCheckInterval},
 		{"window ended, awaiting confirmation", `[{"status":"upstream-announced","schedule":{"from":"` + at(-2*time.Hour) + `","through":"` + at(-time.Hour) + `"}}]`, PendingResetCheckInterval},
+		// D530 / reset projector: a date-only window covers its whole final day, so the awaiting-confirmation
+		// day starts when that day ends (b15 audit F07: polling slowed a day early).
+		{"date window, final day ended 12 h ago", `[{"status":"upstream-announced","schedule":{"precision":"date","from":"` + at(-36*time.Hour) + `","through":"` + at(-36*time.Hour) + `"}}]`, PendingResetCheckInterval},
+		{"date window, awaiting day over", `[{"status":"upstream-announced","schedule":{"precision":"date","from":"` + at(-80*time.Hour) + `","through":"` + at(-80*time.Hour) + `"}}]`, MinCheckInterval},
 		{"window ended a day ago", `[{"status":"upstream-announced","schedule":{"from":"` + at(-26*time.Hour) + `","through":"` + at(-25*time.Hour) + `"}}]`, MinCheckInterval},
 		{"undated, recent", `[{"status":"upstream-announced","publishedAt":"` + at(-time.Hour) + `"}]`, PendingResetCheckInterval},
 		{"undated, two days old", `[{"status":"upstream-announced","publishedAt":"` + at(-49*time.Hour) + `"}]`, MinCheckInterval},
