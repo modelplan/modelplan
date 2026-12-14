@@ -11,6 +11,12 @@ import (
 // prices also recovers the session days (and so the project rows) built from the same requests;
 // the usage counts of both stay as they were.
 func TestF04BackfillRecoversSessionAndProjectEndpoints(t *testing.T) {
+	for _, prior := range []bool{false, true} {
+		t.Run(map[bool]string{false: "first backfill", true: "after a day-only backfill"}[prior], func(t *testing.T) { f04(t, prior) })
+	}
+}
+
+func f04(t *testing.T, priorRelease bool) {
 	utc(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
@@ -48,8 +54,22 @@ func TestF04BackfillRecoversSessionAndProjectEndpoints(t *testing.T) {
 	if !ok || len(before.Sessions) != 1 || len(before.Sessions[0].Days) != 1 || before.Sessions[0].Days[0].ObservedRequests != 3 || len(before.Sessions[0].Days[0].EndpointBuckets) != 0 {
 		t.Fatalf("fixture did not create an old session without endpoints: %+v", before.Sessions)
 	}
-	if err := ObserveZCode(cache, home, Ingest{}, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
+	if priorRelease {
+		// A release that ran only the day-row backfill saved its cursor as complete.
+		if err := observePerf(cache, now, Ingest{}, func(l *PerfLedger) bool {
+			for k, c := range l.Stores {
+				c.ZCodeEndpoints = true
+				l.Stores[k] = c
+			}
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, at := range []time.Duration{time.Minute, 2 * time.Minute} {
+		if err := ObserveZCode(cache, home, Ingest{}, now.Add(at)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	after, ok := loadPerf(cache)
 	if !ok || len(after.Rows) != 1 || len(after.Rows[0].Slots) != 2 {

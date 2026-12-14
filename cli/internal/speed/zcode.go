@@ -171,7 +171,7 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	cursor := l.Stores[key]
 	scope := sourceScope("zcode")
 	allowed, _, _, _ := l.admission.ScopeGrant(scope)
-	if !allowed || l.admission.CleanupPending(scope) || l.admission.CleanupPending("zai") || cursor.ZCodeEndpoints || cursor.RowID == 0 || cursor.Anchor == "" ||
+	if !allowed || l.admission.CleanupPending(scope) || l.admission.CleanupPending("zai") || cursor.ZCodeSessionEndpoints || cursor.RowID == 0 || cursor.Anchor == "" ||
 		cursor.More || cursor.Unread || cursor.ResetRow != 0 || l.cleared.Newer {
 		return false
 	}
@@ -275,7 +275,7 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 			l.backfillSessionEndpoints(epoch, key.day, key.model, recovered.sessions)
 		}
 	}
-	cursor.ZCodeEndpoints = true
+	cursor.ZCodeEndpoints, cursor.ZCodeSessionEndpoints = true, true
 	l.Stores[key] = cursor
 	return true
 }
