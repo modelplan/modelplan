@@ -1,10 +1,10 @@
 {
-  "version": "0.83.0",
-  "release": "https://github.com/steipete/CodexBar/releases/tag/v0.83.0",
+  "version": "0.87.0",
+  "release": "https://github.com/steipete/CodexBar/releases/tag/v0.87.0",
   "assets": {
-    "darwin/arm64": ["macos-arm64", "3fb6af9582a0b232dc1708e1d8f13985441dbe2e74903791c902d1fa8bb7c4a9"],
-    "darwin/amd64": ["macos-x86_64", "29e26cf8b0781bded65970028cccbf60c0ef5153a9a1ee3e5c65b00f489b61c7"],
-    "linux/arm64": ["linux-aarch64", "bb12897c935555faba951d0c026f422912a921d87db21295c30288aa470042b5"],
-    "linux/amd64": ["linux-x86_64", "e278eb0a1b6d620b5c84c157dfb16860a82477af6ec7330b6b6fb5c7f2729b5b"]
+    "darwin/arm64": ["macos-arm64", "caebb298fd9fb7f1f6b9cece5ded88d64858af15c55448e7ddb09356048a4c21"],
+    "darwin/amd64": ["macos-x86_64", "de5d5758df2530da1942b26bf6e8d2738d91eeabbc0b404bee408ad6c543adbf"],
+    "linux/arm64": ["linux-aarch64", "6f6ec84bfac56cbe0010a5cab7b8870491fc7e0b7c107db4109c877ca0652c6b"],
+    "linux/amd64": ["linux-x86_64", "5475cdc4fdc024d54d5bf530f6cb9b080d7e3a06ad9adc78614c2383fefd1558"]
   }
 }
