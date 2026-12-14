@@ -45,6 +45,8 @@ export interface TE {
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;
+  /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
+  engineBusy: boolean;
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
@@ -89,7 +91,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     keyPress: new WeakMap(),
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
-    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, gap: null,
+    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
     tapeDrag: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
     rows: [], models: [],
