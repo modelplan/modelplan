@@ -25,7 +25,7 @@ final class T2ResourceTests: XCTestCase {
         let records = try T2BundledArtwork.records()
         XCTAssertEqual(records.count, 22)
         XCTAssertEqual(records.keys.filter { $0.hasSuffix(".webp") }.count, 16)
-        XCTAssertEqual(records.keys.filter { $0.hasSuffix(".png") }.count, 4)
+        XCTAssertEqual(records.keys.filter { $0.hasSuffix(".png") }.count, 5)
         for (name, record) in records {
             let data = try T2BundledArtwork.data(name)
             XCTAssertEqual(data.count, record.bytes)
