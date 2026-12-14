@@ -21,6 +21,9 @@ import ModelPlanWire
     var failures: [CockpitWindowFailure] = []
     var sequence = 1
     func next() -> Int { sequence += 1; return sequence }
+    var completed = 0
+    /// Completes every call handed over so far, and the ones those completions hand over.
+    func drain() { while completed < sent.count { completed += 1; sent[completed - 1].1(.accepted) } }
   }
   private final class Flag { var done = false }
 
@@ -59,6 +62,29 @@ import ModelPlanWire
     _ = try page.bridge.accept(reply(load, type: "ready", sequence: 1), source: source)
     try page.verificationConfirmVisible()
     return page
+  }
+  /// A message the page posts on the context of the host message `raw` (only the envelope keys are kept; a page action
+  /// carries its own request id).
+  private func pageMessage(_ raw: String, type: String, sequence: Int, extra: [String: Any] = [:]) throws -> String {
+    let host = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+    var value = host.filter { ["version", "pageId", "sessionId", "storeEpoch", "generation", "viewRevision"].contains($0.key) }
+    value["requestId"] = UUID().uuidString; value["type"] = type; value["sequence"] = String(sequence)
+    for (key, item) in extra { value[key] = item }
+    return String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+  }
+  /// A page the host has shown (key, visible) with every call so far completed.
+  private func shownPage(_ rig: Rig) throws -> CockpitWindowController {
+    let page = try page(rig)
+    page.verificationSetHostVisibility(.init(visible: true, occluded: false, key: true))
+    rig.drain()
+    return page
+  }
+  private func visibilityKeys(_ rig: Rig, from index: Int) -> [Bool] {
+    rig.sent.dropFirst(index).compactMap { entry -> Bool? in
+      guard let value = try? JSONSerialization.jsonObject(with: Data(entry.0.utf8)) as? [String: Any],
+        value["type"] as? String == "visibility" else { return nil }
+      return value["key"] as? Bool
+    }
   }
   /// Starts a clear and waits until the bridge has withdrawn the page (the clear is under way).
   private func startClear(_ page: CockpitWindowController, adopting context: CockpitEngineContext? = nil, flag: Flag = Flag()) async -> Task<Void, Never> {
@@ -186,6 +212,76 @@ import ModelPlanWire
     await laterClearing.value
     XCTAssertTrue(flag.done)
     XCTAssertNil(page.queryTicket, "an unknown floor still takes no data after its own receipt")
+    XCTAssertEqual(rig.failures, [])
+  }
+
+  /// F05, invariant 5: a user's close closes within one cycle in any engine state. Close pressed while a clear is still
+  /// pending: the page posted it on the context it had before it saw the clear. A close carries nothing and reveals
+  /// nothing, so it is taken although the page is blocked and its view revision is behind; closing releases the waiter.
+  func testACloseSentWhileAClearIsPendingStillClosesThePage() async throws {
+    let rig = Rig(); let page = try shownPage(rig)
+    defer { page.discard() }
+    let preClear = try XCTUnwrap(rig.sent.last).0
+    var closed = 0; page.verificationDidDiscard = { closed += 1 }
+    let flag = Flag(), mark = rig.sent.count
+    let clearing = await startClear(page, flag: flag)
+    _ = try await waitForClear(rig, from: mark)
+    XCTAssertTrue(page.bridge.blocked)
+    page.verificationReceive(try pageMessage(preClear, type: "action", sequence: rig.next(), extra: ["action": "close"]), source: source)
+    XCTAssertEqual(closed, 1, "the close is taken while the clear is pending")
+    await clearing.value
+    XCTAssertTrue(flag.done, "closing releases the clear's waiter")
+    XCTAssertEqual(rig.failures, [])
+  }
+
+  /// F05, invariant 5 (engine restart): the page was cleared to an unknown floor while the engine restarts and shows its
+  /// waiting state. Its Close key closes the window; any other action stays refused, so the data barrier is unchanged.
+  func testCloseOnTheRestartWaitingStateClosesWhileOtherActionsStayRefused() async throws {
+    let rig = Rig(); let page = try shownPage(rig)
+    defer { page.discard() }
+    var closed = 0, intents: [CockpitIntent] = []
+    page.verificationDidDiscard = { closed += 1 }
+    page.onIntent = { intents.append($0) }
+    page.setEngineBusy(true); rig.drain()
+    let mark = rig.sent.count
+    let clearing = await startClear(page)
+    let clear = try await waitForClear(rig, from: mark)
+    rig.drain()
+    page.verificationReceive(try reply(clear.0, type: "cleared", sequence: rig.next()), source: source)
+    await clearing.value
+    XCTAssertTrue(page.bridge.clearedAwaitingFloor)
+    XCTAssertNil(page.queryTicket)
+    page.verificationReceive(try pageMessage(clear.0, type: "action", sequence: rig.next(), extra: ["action": "openSettings"]), source: source)
+    XCTAssertTrue(intents.isEmpty, "a non-close action stays refused while the page is blocked")
+    XCTAssertEqual(closed, 0)
+    page.verificationReceive(try pageMessage(clear.0, type: "action", sequence: rig.next(), extra: ["action": "close"]), source: source)
+    XCTAssertEqual(closed, 1, "the waiting state's Close key closes the window")
+    XCTAssertFalse(rig.sent.contains { type($0.0) == "display" }, "no data reached the cleared page")
+    XCTAssertEqual(rig.failures, [])
+  }
+
+  /// F05, invariant 5 (focus during the restart): the window lost key while the page was being cleared and gets it back
+  /// on the waiting state. The page hears the key change (a visibility message carries no data), so its keys are live
+  /// again instead of inert until the engine returns.
+  func testTheRestartWaitingStateIsToldWhenItsWindowBecomesKeyAgain() async throws {
+    let rig = Rig(); let page = try shownPage(rig)
+    defer { page.discard() }
+    page.setEngineBusy(true); rig.drain()
+    let mark = rig.sent.count
+    let clearing = await startClear(page)
+    let clear = try await waitForClear(rig, from: mark)
+    page.verificationSetHostVisibility(.init(visible: true, occluded: false, key: false))
+    rig.drain()
+    page.verificationReceive(try reply(clear.0, type: "cleared", sequence: rig.next()), source: source)
+    await clearing.value
+    rig.drain()
+    XCTAssertTrue(page.bridge.clearedAwaitingFloor)
+    let afterReceipt = rig.sent.count
+    page.verificationSetHostVisibility(.init(visible: true, occluded: false, key: true))
+    rig.drain()
+    XCTAssertEqual(visibilityKeys(rig, from: afterReceipt), [true], "the waiting page is told it is key again")
+    XCTAssertNil(page.queryTicket, "and still takes no data")
+    XCTAssertFalse(rig.sent.dropFirst(mark).contains { type($0.0) == "display" })
     XCTAssertEqual(rig.failures, [])
   }
 }
