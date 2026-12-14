@@ -134,23 +134,72 @@ enum FoundationPreferenceFile {
             return bytes.count <= limit ? .bytes(bytes) : .invalid(.tooLarge)
         } catch { return .invalid(.unreadable) }
     }
-    private static func existing(_ read: Read, location: FoundationPreferenceLocation, identity: DirectoryIdentity?) throws -> Opened? {
+    /// What an existing target holds. A damaged regular file (bad JSON, unknown schema, invalid values, too large) can
+    /// be moved aside and replaced; anything else unreadable (a link, a folder, no permission) is never touched.
+    private enum Existing { case absent, valid(Opened), damaged(Migration.Failure, movable: Bool) }
+    private static func existing(_ read: Read, location: FoundationPreferenceLocation, identity: DirectoryIdentity?) -> Existing {
         switch read {
-        case .absent: return nil
+        case .absent: return .absent
         case .bytes(let bytes):
             do {
                 let doc = try Document.decode(bytes)
-                return .init(location: location, document: doc, bytes: bytes, directoryIdentity: identity, writeBlocked: false,
-                    status: .init(path: location.target, createdByMigration: false, readOnlyRecovery: false, selection: nil, issues: []))
-            } catch { return try recovery(location, failure: (error as? Migration.Failure) ?? .invalidPreferences) }
-        case .invalid(let failure): return try recovery(location, failure: failure)
+                return .valid(.init(location: location, document: doc, bytes: bytes, directoryIdentity: identity, writeBlocked: false,
+                    status: .init(path: location.target, createdByMigration: false, readOnlyRecovery: false, selection: nil, issues: [])))
+            } catch { return .damaged((error as? Migration.Failure) ?? .invalidPreferences, movable: true) }
+        case .invalid(let failure): return .damaged(failure, movable: failure == .tooLarge)
         }
     }
-    private static func recovery(_ location: FoundationPreferenceLocation, failure: Migration.Failure) throws -> Opened {
+    /// SWIFT-03: an existing installation is past first run, whatever happened to its settings document.
+    private static func pastFirstRun(_ document: inout Document, _ definition: OnboardingDefinition) {
+        document.settings.onboarding = .finished(in: definition)
+    }
+    /// The original cannot be moved: this launch runs read-only on defaults and leaves it exactly as it is.
+    private static func recovery(_ location: FoundationPreferenceLocation, failure: Migration.Failure,
+                                 onboarding: OnboardingDefinition) throws -> Opened {
         let decision = try Migration.prepare(product: location.product, target: .invalid(failure), legacy: { preconditionFailure("existing targets never read legacy") })
         guard case .blocked(let candidate) = decision else { preconditionFailure("expected recovery candidate") }
-        return .init(location: location, document: try Document.decode(candidate.document), bytes: candidate.document, directoryIdentity: nil, writeBlocked: true,
-            status: .init(path: location.target, createdByMigration: false, readOnlyRecovery: true, selection: candidate.selection, issues: candidate.issues))
+        var document = try Document.decode(candidate.document); pastFirstRun(&document, onboarding)
+        var status = FoundationPreferenceStatus(path: location.target, createdByMigration: false, readOnlyRecovery: true,
+                                                selection: candidate.selection, issues: candidate.issues)
+        status.recovery = .init(backup: nil, failure: failure)
+        return .init(location: location, document: document, bytes: candidate.document, directoryIdentity: nil, writeBlocked: true, status: status)
+    }
+    /// A backup name that sorts by time and never replaces an earlier backup.
+    static func backupName(at date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        return "settings.damaged-" + formatter.string(from: date) + "-" + UUID().uuidString.prefix(8).lowercased() + ".json"
+    }
+    /// SWIFT-03, inside the writer lock: move the damaged original aside (same folder, never overwriting), then publish
+    /// a default document that is past first run. If publishing fails the original is moved back, so a failed restore
+    /// leaves the folder as it was and the launch runs read-only.
+    private static func restore(_ fd: Int32, location: FoundationPreferenceLocation, identity: DirectoryIdentity, failure: Migration.Failure,
+                                defaultLanguage: SettingsLanguage?, defaultOpenAtLogin: Bool?, onboarding: OnboardingDefinition,
+                                hooks: Hooks, now: Date) throws -> Opened {
+        var document = Document(settings: SettingsPreferences(), core: .init())
+        if let defaultLanguage { document.settings.language = defaultLanguage; document.settings.followsSystemLanguage = true }
+        if let defaultOpenAtLogin { document.settings.openAtLogin = defaultOpenAtLogin }
+        pastFirstRun(&document, onboarding)
+        let bytes = try document.encoded()
+        let backup = backupName(at: now)
+        guard renameatx_np(fd, "settings.json", fd, backup, UInt32(RENAME_EXCL)) == 0 else {
+            return try recovery(location, failure: failure, onboarding: onboarding)
+        }
+        do {
+            let temporary = try stage(bytes, in: fd); defer { _ = unlinkat(fd, temporary, 0) }
+            try hooks.beforePublish?()
+            guard linkat(fd, temporary, fd, "settings.json", 0) == 0 else { throw posix() }
+        } catch {
+            // Put the original back only if nothing else took its place; it is never overwritten either way.
+            _ = renameatx_np(fd, backup, fd, "settings.json", UInt32(RENAME_EXCL))
+            return try recovery(location, failure: failure, onboarding: onboarding)
+        }
+        guard fsync(fd) == 0 else { throw FoundationPreferenceError.durabilityUncertain }
+        var status = FoundationPreferenceStatus(path: location.target, createdByMigration: false, readOnlyRecovery: false,
+                                                selection: nil, issues: [.init(source: .newSettings, failure: failure)])
+        status.recovery = .init(backup: location.directory.appendingPathComponent(backup), failure: failure)
+        return .init(location: location, document: document, bytes: bytes, directoryIdentity: identity, writeBlocked: false, status: status)
     }
     private static func legacy(_ parent: Int32, group: String, name: String, limit: Int) -> Migration.Input {
         let fd = openat(parent, group, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -191,15 +240,27 @@ enum FoundationPreferenceFile {
     }
     static func open(_ location: FoundationPreferenceLocation, rowIDMap: [String: String] = [:],
                      defaultLanguage: SettingsLanguage? = nil, defaultOpenAtLogin: Bool? = nil,
-                     hooks: Hooks = .init()) throws -> Opened {
+                     onboarding: OnboardingDefinition = .task65, hooks: Hooks = .init(), now: Date = Date()) throws -> Opened {
         if let fd = try directory(location, create: false) {
             defer { Darwin.close(fd) }
-            if let value = try existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: identity(fd)) { return value }
+            let id = try identity(fd)
+            switch existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: id) {
+            case .valid(let value): return value
+            case .damaged(let failure, movable: false): return try recovery(location, failure: failure, onboarding: onboarding)
+            case .damaged(_, movable: true), .absent: break // both write, so both take the lock below
+            }
         }
         let fd = try directory(location, create: true)!; defer { Darwin.close(fd) }
         return try locked(fd) {
             let id = try identity(fd)
-            if let value = try existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: id) { return value }
+            switch existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: id) {
+            case .valid(let value): return value
+            case .damaged(let failure, movable: false): return try recovery(location, failure: failure, onboarding: onboarding)
+            case .damaged(let failure, movable: true):
+                return try restore(fd, location: location, identity: id, failure: failure, defaultLanguage: defaultLanguage,
+                                   defaultOpenAtLogin: defaultOpenAtLogin, onboarding: onboarding, hooks: hooks, now: now)
+            case .absent: break
+            }
             let decision = try Migration.prepare(product: location.product, target: .absent, legacy: {
                 hooks.onLegacyRead?(.officialSettings)
                 let official = legacy(fd, group: "Beta07", name: "settings-v1.json", limit: SettingsStore.maximumBytes)
@@ -226,7 +287,13 @@ enum FoundationPreferenceFile {
             let temporary = try stage(initialBytes, in: fd); defer { _ = unlinkat(fd, temporary, 0) }
             try hooks.beforePublish?()
             guard linkat(fd, temporary, fd, "settings.json", 0) == 0 else {
-                if errno == EEXIST, let winner = try existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: id) { return winner }
+                if errno == EEXIST {
+                    switch existing(read(fd, "settings.json", limit: maximumBytes), location: location, identity: id) {
+                    case .valid(let winner): return winner
+                    case .damaged(let failure, _): return try recovery(location, failure: failure, onboarding: onboarding)
+                    case .absent: break
+                    }
+                }
                 throw posix()
             }
             guard fsync(fd) == 0 else { throw FoundationPreferenceError.durabilityUncertain }

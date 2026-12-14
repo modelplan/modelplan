@@ -237,6 +237,7 @@ enum SettingsSparseFile {
     /// Keys written even when they equal the default. The language default changed once (Chinese to English, #873),
     /// and a missing `language` key is read as the old default, so the choice is always stored explicitly.
     static let alwaysWritten: Set<String> = ["language", "followsSystemLanguage"]
+    static let channelKey = "updateChannel"
     /// The encoded preferences without the keys that equal a default-constructed value (except `alwaysWritten`).
     /// `defaults` is this build's default-constructed value; tests pass another build's defaults.
     static func sparse(_ preferences: SettingsPreferences, defaults base: SettingsPreferences = SettingsPreferences()) throws -> [String: Any] {
@@ -245,6 +246,9 @@ enum SettingsSparseFile {
         else { throw SettingsError.invalidPreference }
         return values.filter { key, value in
             guard !alwaysWritten.contains(key), let base = defaults[key] else { return true }
+            // SWIFT-01: the update channel's default is the build's packaged channel, so a beta enrollment left out
+            // on a beta build would read as stable on the next stable build. Anything but stable is always written.
+            if key == channelKey, value as? String != UpdateChannel.stable.rawValue { return true }
             return !(value as AnyObject).isEqual(base)
         }
     }
@@ -295,7 +299,7 @@ public actor SettingsStore {
                 onboardingDefinition: OnboardingDefinition = .task65) throws {
         let location = try FoundationPreferenceLocation(applicationSupport: applicationSupport, product: product)
         let opened = try FoundationPreferenceFile.open(location, rowIDMap: rowIDMap, defaultLanguage: defaultLanguage,
-                                                   defaultOpenAtLogin: defaultOpenAtLogin)
+                                                   defaultOpenAtLogin: defaultOpenAtLogin, onboarding: onboardingDefinition)
         self.url = location.target; self.onboardingDefinition = onboardingDefinition
         self.current = opened.document.settings; self.foundationBacking = opened
         if let preferredLanguages, current.followsSystemLanguage {
