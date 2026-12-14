@@ -28,19 +28,22 @@ Read the task's current issue/comments before editing and report concrete checks
 
 ## Review guidelines
 
-Report defects introduced by the diff, one finding per defect. Mark a finding [P0] for immediate critical harm or [P1] for a material regression. Both need evidence (a changed line, a reachable input or state, and the wrong outcome) and both block the merge. An issue that looks plausible but that you cannot prove from the diff may be reported as [P2]; P2 findings do not block. Leave style to lint.
+Report defects introduced by the diff, one finding per defect. Mark a finding [P0] for immediate critical harm. Mark it [P1] for a material regression, or for a demonstrated failure of an explicit acceptance requirement on a supported path (a requirement the PR body, its linked issue or an applicable decision promises; it counts even if the old code failed the same way). Both need evidence (a changed line or the code path that owns the requirement, a reachable input or state, and the wrong outcome) and both block the merge. An issue that looks plausible but that you cannot prove may be reported as [P2]; P2 findings do not block, and an unrelated pre-existing defect or an unproven hypothesis is never raised to [P1]. Leave style to lint.
 
 Before reviewing the code, read the PR body. Verify every invariant it states and every row of its path table against the diff, and check that the diff does what the body says it fixes. Name the stated requirement a finding violates.
 
-- Check live scoped consent at dispatch, including before listing protected data. Revocation stops reads. Switching accounts or keys must isolate cached values. Forget must erase derived history.
-- Flag undocumented credential sources, secret exposure in output, captures or artifacts, credential forwarding to unintended hosts, rewriting another tool’s tokens, and paid calls from readers.
-- Trace duplicates, migrations, cached tokens, units and reset windows through displayed totals. Flag materially wrong quota, cost or model/provider/plan attribution, unsupported shapes producing plausible numbers, and stale readings presented as current.
-- Flag queue admission when required work failed, was cancelled, is missing or unexpectedly skipped on the combined SHA, or approval belongs to an older head. Flag untrusted code gaining secrets or owner-runner access.
-- Identify the supported consumer or stored record broken by a CLI, wire or on-disk format change.
-- Flag a change that makes the merge gate, a required check or the main build red: workflow and gate files (job conditions, path filters, skip rules, required-check names, matrix and partition changes, runner or permission scope), tests the diff breaks without updating, a compile error at the reviewed head, and a PR-body line the gate rejects.
-- Check backward and forward compatibility of readers and stored data: a published map, schema or key added, removed or renamed; strict readers on older data; older readers on newer data; validation that accepts an invalid key or silently ignores a misspelt one. Name the supported consumer that breaks.
-- Check rollout and ordering constraints: a PR body, plan or linked issue that says what must merge or land first, a hold, or a staged release. Flag a diff that violates that order or ships something half-wired.
-- For UI, window, focus, drag, retry and timing code, trace the state machine on the unusual orders: reopen or close while a transition is pending, reversal of a drag, an app switch the user started, a retry that is dropped, two surfaces visible at once. State the sequence that reaches the wrong state.
-- Check that new or changed tests prove the claim: a test that passes on the old code, a fixture that cannot fail, a hard-coded environment assumption (display size, platform, home directory), or coverage the PR body promises but the diff lacks. Report a test that proves nothing as [P2] unless it hides a defect, which is [P1].
-- On privacy and consent paths, follow the revoked, upgraded and legacy-profile states, symlinks and inherited environment variables, and every entry point that reaches the same read (CLI command, status line, desktop callback, watcher).
-- For quota, history and model data, check what happens when history is capped, a read fails, a window is refreshed or another window is exhausted: stale or missing rows must not be presented as current, and unrelated data must not disappear.
+1. For each required outcome, try to falsify it. Start at a supported entry point, follow the changed behavior through unchanged callers and consumers, and challenge one omitted or supposedly unaffected path.
+2. Construct a minimal failing case and a passing control. Vary ordering, missing data, ownership, or prior state where relevant. Run the narrowest safe check available. Distinguish executed evidence from a static trace.
+3. Report a material regression or a demonstrated failure of an explicit acceptance requirement at the responsible changed line. Give the triggering state, expected and observed outcome, and impact. Separate unrelated pre-existing issues and unproven hypotheses.
+
+The kind of change only helps you pick counterexamples; it does not limit what you may check.
+
+| What the change alters | A counterexample or control pair | Where to look last |
+| --- | --- | --- |
+| Time, ordering, expiry | The same events in swapped order, then exactly equal times | The final reader, the retry moment, whether a stale result overwrites a newer value |
+| Totals, overrides, units | Same endpoints with a missing middle segment; zero and unknown swapped | The row actually booked, the denominator, the sum and the displayed state |
+| Concurrency, locks, persistence | A reads the old value, B commits first, A fails or arrives late | Persisted state, the value read after reopening, partial writes after a failure |
+| Permission, privacy | Allowed when queued, revoked or switched to another principal before execution | The point of execution, and isolation from old caches, history and exports |
+| Authoritative sources and contracts | A valid item beside an unknown, misattributed or contradicting one | Whether admission holds per item, and whether failure is atomic |
+| UI, several entry points, lifecycle | Automatic against manual, foreground against background, a callback after close | What the user finally sees and where focus is, not an internal flag |
+| Compatibility, numbers, release | Old writer with new reader and the reverse; a legal extreme value through the transform; only one side released | A real old consumer, the serialized output, the release order |
