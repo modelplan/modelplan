@@ -36,37 +36,54 @@ func TestSourceCoverageFromIsPerSource(t *testing.T) {
 	time.Local = time.UTC
 	t.Cleanup(func() { time.Local = oldLocal })
 	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-	live := PerfView{OK: true, Now: now, Ledger: PerfLedger{Since: now.AddDate(0, 0, -40)}}
-	c := Cleared{Tools: map[string]time.Time{"claude": time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC)}}
-	imported := []PerfRow{{Source: "codex", Day: "2026-08-01"}, {Source: "claude-code", Day: "2026-10-20"}}
-	ledgerFrom := *live.LongCoverage().From
-	// No grant time (implicit first grant): the ledger start.
-	if got := SourceCoverageFrom(live, nil, emptyAdmission(), Cleared{}, "codex"); got != ledgerFrom {
-		t.Fatalf("codex live only = %q, want %q", got, ledgerFrom)
+	since := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	live := PerfView{OK: true, Now: now, Ledger: PerfLedger{Since: since}}
+	state := consent.Empty()
+	state.StoreEpoch = "e1"
+	if state.Scopes == nil {
+		state.Scopes = map[string]consent.Record{}
 	}
-	// Granted today at 10:00: today is partial, so the live ledger covers claude-code from tomorrow, whatever
-	// codex has.
-	granted := consent.Empty()
-	if granted.Scopes == nil {
-		granted.Scopes = map[string]consent.Record{}
+	state.Scopes[consent.ScopeCodexLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+	state.Scopes[consent.ScopeClaudeLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion, At: now.Add(-2 * time.Hour)}
+	adm := consent.NewAdmission(state, consent.Automatic)
+	epoch := currentEpoch(adm, "codex")
+	if epoch == nil {
+		t.Fatal("fixture admission has no current epoch")
 	}
-	granted.Scopes[consent.ScopeClaudeLocalHistory] = consent.Record{Allowed: true, At: now.Add(-2 * time.Hour)}
-	if got := SourceCoverageFrom(live, nil, consent.NewAdmission(granted, consent.Automatic), Cleared{}, "claude-code"); got != "2026-11-06" {
-		t.Fatalf("claude-code granted today = %q", got)
+	imp := ImportLedger{Coverage: map[string]Span{
+		"codex":       {From: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), Through: since, Epoch: epoch},
+		"claude-code": {From: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), Through: since, Epoch: epoch},
+	}}
+	// Live only, no grant time: the ledger start.
+	if got := SourceCoverageFrom(live, ImportLedger{}, adm, Cleared{}, "codex"); got != "2026-10-01" {
+		t.Fatalf("codex live only = %q", got)
 	}
-	if got := SourceCoverageFrom(live, nil, consent.NewAdmission(granted, consent.Automatic), Cleared{}, "codex"); got != ledgerFrom {
-		t.Fatalf("codex beside a fresh claude grant = %q", got)
-	}
-	// Imported codex rows reach back further; another source's import does not move claude-code.
-	if got := SourceCoverageFrom(live, imported, emptyAdmission(), Cleared{}, "codex"); got != "2026-08-01" {
+	// A contiguous import reaches back further.
+	if got := SourceCoverageFrom(live, imp, adm, Cleared{}, "codex"); got != "2026-08-01" {
 		t.Fatalf("codex with import = %q", got)
 	}
-	// claude-code was cleared on 11-01 at 15:00: neither its live nor its imported days count before 11-02.
-	if got := SourceCoverageFrom(live, imported, emptyAdmission(), c, "claude-code"); got != "2026-11-02" {
-		t.Fatalf("cleared claude-code = %q", got)
+	// Claude granted today at 10:00: its import ended at the ledger's Since, a month before the grant, so it does not
+	// count; today is partial, so coverage starts tomorrow, whatever codex has.
+	if got := SourceCoverageFrom(live, imp, adm, Cleared{}, "claude-code"); got != "2026-11-06" {
+		t.Fatalf("claude-code granted today = %q", got)
 	}
-	// No ledger and no import for the source: nothing is covered.
-	if got := SourceCoverageFrom(PerfView{}, imported, emptyAdmission(), Cleared{}, "zcode"); got != "" {
-		t.Fatalf("zcode = %q", got)
+	// A span from another grant does not count.
+	stale := ImportLedger{Coverage: map[string]Span{"codex": {From: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), Through: since, Epoch: &GrantEpoch{StoreEpoch: "old"}}}}
+	if got := SourceCoverageFrom(live, stale, adm, Cleared{}, "codex"); got != "2026-10-01" {
+		t.Fatalf("codex with an old grant's import = %q", got)
+	}
+	// Cleared on 11-01 at 15:00: neither live nor imported days count before 11-02.
+	c := Cleared{Tools: map[string]time.Time{"codex": time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC)}}
+	if got := SourceCoverageFrom(live, imp, adm, c, "codex"); got != "2026-11-02" {
+		t.Fatalf("cleared codex = %q", got)
+	}
+	// A ledger started at 10:00 today leaves today partial.
+	late := PerfView{OK: true, Now: now, Ledger: PerfLedger{Since: now.Add(-2 * time.Hour)}}
+	if got := SourceCoverageFrom(late, ImportLedger{}, adm, Cleared{}, "codex"); got != "2026-11-06" {
+		t.Fatalf("10:00 ledger start = %q", got)
+	}
+	// No live ledger: nothing is covered.
+	if got := SourceCoverageFrom(PerfView{}, imp, adm, Cleared{}, "codex"); got != "" {
+		t.Fatalf("no ledger = %q", got)
 	}
 }

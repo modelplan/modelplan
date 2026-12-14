@@ -60,11 +60,13 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
 	coverage := map[string]string{}
+	var impLedger speed.ImportLedger
 	if s.cache != "" && len(allowed) != 0 {
 		ledger, ok := speed.LoadPerf(s.cache)
 		// Imported history (observed/imported.json) counts only for admitted sources, only before a
 		// source's first live day, and only while the file is readable.
-		impLedger, impOK := speed.LoadImported(s.cache)
+		var impOK bool
+		impLedger, impOK = speed.LoadImported(s.cache)
 		var impRows []speed.PerfRow
 		if impOK && !speed.Off() {
 			for _, r := range impLedger.Rows {
@@ -102,7 +104,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			out.DailyFrom, out.Daily, out.Hourly = cockpitBuckets(*live, imported, allowed, now)
 			cleared := speed.LoadCleared(s.cache)
 			for source := range allowed {
-				if from := speed.SourceCoverageFrom(*live, imported, current, cleared, source); from != "" {
+				if from := speed.SourceCoverageFrom(*live, impLedger, current, cleared, source); from != "" {
 					coverage[source] = from
 				}
 			}
