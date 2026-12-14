@@ -478,6 +478,19 @@ func WithManualRefresh(ctx context.Context) context.Context {
 	return context.WithValue(ctx, manualRefreshKey{}, true)
 }
 
+// deferralNoteKey marks the doctor's explicit refresh (P2-06): it records a deferral cause but is not a
+// manual refresh, so the reader budgets stay exactly as they are.
+type deferralNoteKey struct{}
+
+func withDeferralNote(ctx context.Context) context.Context {
+	return context.WithValue(ctx, deferralNoteKey{}, true)
+}
+
+func deferralNoted(ctx context.Context) bool {
+	v, _ := ctx.Value(deferralNoteKey{}).(bool)
+	return v
+}
+
 // IsManualRefresh reports a refresh marked by WithManualRefresh.
 func IsManualRefresh(ctx context.Context) bool {
 	v, _ := ctx.Value(manualRefreshKey{}).(bool)

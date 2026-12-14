@@ -257,7 +257,7 @@ var zaiDeferredBeforeWrite func()
 // instead of "not read". It writes only its own small file and never touches the reading cache or
 // the attempt reservation; the note carries a time only.
 func noteZaiDeferredRefresh(ctx context.Context, cache string, now time.Time) {
-	if !IsManualRefresh(ctx) || cache == "" || loadZaiConfigState(cache).Availability != "" {
+	if !(IsManualRefresh(ctx) || deferralNoted(ctx)) || cache == "" || loadZaiConfigState(cache).Availability != "" {
 		return
 	}
 	if zaiDeferredBeforeWrite != nil {
@@ -278,6 +278,22 @@ func noteZaiDeferredRefresh(ctx context.Context, cache string, now time.Time) {
 func zaiRefreshDeferred(cache string) bool {
 	_, status := readBounded(zaiDeferredPath(cache), 4096)
 	return status == ""
+}
+
+// zaiDeferredRetryAt is when a deferred refresh may run again with no attempt reservation to say so
+// (the lock holder was another read): the note's time plus the user-asked refresh floor.
+func zaiDeferredRetryAt(cache string) time.Time {
+	b, status := readBounded(zaiDeferredPath(cache), 4096)
+	if status != "" {
+		return time.Time{}
+	}
+	var n struct {
+		At time.Time `json:"at"`
+	}
+	if json.Unmarshal(b, &n) != nil || n.At.IsZero() {
+		return time.Time{}
+	}
+	return n.At.Add(zaiManualFloor)
 }
 
 func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {

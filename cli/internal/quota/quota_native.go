@@ -430,6 +430,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
 		for _, x := range on {
+			// P2-06: the doctor's refresh lost the shared lock before any read: note the cause.
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			if route := nativeBlackboxRoute(p, x); route != "" && blackbox.Enabled(p.Cache) {
 				blackboxSkip(ctx, p.Cache, x.Provider, route, "busy")
 			}
