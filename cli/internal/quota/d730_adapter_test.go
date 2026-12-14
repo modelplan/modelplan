@@ -25,35 +25,46 @@ func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
 	if err := json.Unmarshal(body, &registry); err != nil {
 		t.Fatal(err)
 	}
-	if len(readerAdapters) != 3 || readerAdapters["claude"] == nil || readerAdapters["copilot"] == nil {
-		t.Errorf("D726 step 4 must register Claude, Copilot and Antigravity, got %d adapters", len(readerAdapters))
-	}
-	want := map[string]string{
-		"antigravity.hub":             consent.ScopeAntigravityRuntimeUsage,
-		"antigravity.language_server": consent.ScopeAntigravityRuntimeUsage,
-		"antigravity.agy_cli":         consent.ScopeAntigravityRuntimeUsage,
-		"claude.saved_login":          consent.ScopeClaudeAccountUsageSavedLogin,
-		"copilot.runtime":             consent.ScopeCopilotRuntimeUsage,
-	}
+	// D825 P1: the registry and the compiled providers are compared both ways instead of against a fixed list of three.
+	declared := map[string]bool{}
 	for _, route := range registry.Routes {
-		scope, migrated := want[route.ID]
-		if !migrated {
-			if route.Adapter != "" {
-				t.Errorf("%s declares adapter %q before its D726 stage", route.ID, route.Adapter)
+		declared[route.ID] = true
+		owner, owned := providers.Owner(route.ID)
+		if route.Adapter == "" {
+			if owned {
+				t.Errorf("%s is provided by %s but the registry names no adapter", route.ID, owner)
 			}
 			continue
 		}
-		if route.Adapter != route.Reader || route.Scope != scope {
-			t.Errorf("%s: got adapter %q and scope %q, want %q and %q", route.ID, route.Adapter, route.Scope, route.Reader, scope)
+		adapter := readerAdapters[route.Reader]
+		if route.Adapter != route.Reader || !owned || owner != route.Adapter || adapter == nil ||
+			adapter.ConsentScope() != route.Scope && !providerDeclaresPermission(route.ID, route.Scope) || nativeReaders[route.Reader] == nil {
+			t.Errorf("%s: compiled adapter, provider route and consent scope differ from registry", route.ID)
 		}
-		if adapter := readerAdapters[route.Reader]; adapter == nil || adapter.ConsentScope() != route.Scope || nativeReaders[route.Reader] == nil {
-			t.Errorf("%s: compiled adapter and consent scope differ from registry", route.ID)
+	}
+	for vendor, adapter := range readerAdapters {
+		for _, route := range providers.Routes(vendor) {
+			if !declared[route.ID] {
+				t.Errorf("%s: %s declares a route missing from the registry", vendor, route.ID)
+			}
 		}
-		delete(want, route.ID)
+		if len(providers.Routes(vendor)) == 0 || adapter.Vendor() != vendor {
+			t.Errorf("%s: adapter registers no routes", vendor)
+		}
 	}
-	if len(want) != 0 {
-		t.Errorf("missing adapter routes: %v", want)
+}
+
+func providerDeclaresPermission(id, scope string) bool {
+	owner, ok := providers.Owner(id)
+	if !ok {
+		return false
 	}
+	for _, route := range providers.Routes(owner) {
+		if route.ID == id {
+			return route.Permission == scope
+		}
+	}
+	return false
 }
 
 func TestD730_AdapterBlackboxRecordsThePublishedCard(t *testing.T) {
