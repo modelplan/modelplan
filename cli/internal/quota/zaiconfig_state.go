@@ -240,6 +240,18 @@ const zaiManualFloor = 30 * time.Second
 
 var zaiConfigAttempts sync.Map
 
+// recordZaiUnreadRefresh (b15-owner-1): a user-asked refresh that cannot read (another read holds the
+// lock, or the attempt budget holds it) on a route that never recorded an attempt would leave the
+// doctor and the card at "not read" with no cause. Stamp the attempt time so the state names one.
+func recordZaiUnreadRefresh(ctx context.Context, cache string, s zaiConfigState, now time.Time, access ZaiConfigAccess) {
+	if !IsManualRefresh(ctx) || s.Availability != "" || !s.AttemptAt.IsZero() {
+		return
+	}
+	s.AttemptAt = now.UTC()
+	s.NextAt = now.Add(5 * time.Minute).UTC()
+	publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) })
+}
+
 func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
 	access, blocked := zaiConfigAdmission(ctx)
 	if access.Admission == nil {
@@ -254,6 +266,8 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "zai.lock"), time.Now(), 2*nativeTimeout)
 	if !ok {
+		s := loadZaiConfigState(cache)
+		recordZaiUnreadRefresh(ctx, cache, s, now, access)
 		return zaiConfigCachedEntryScope(loadZaiConfigState(cache), now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	defer unlock()
@@ -276,6 +290,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 			s.AttemptAt = last.(time.Time)
 		}
 		if err != nil || now.Before(budget.deadline(local, s.AttemptAt, s.ErrorCode, IsManualRefresh(ctx))) {
+			recordZaiUnreadRefresh(ctx, cache, s, now, access)
 			return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 		}
 		ctx, err = startReaderAttempt(ctx, cache, "zai", now, now.Add(5*time.Minute))

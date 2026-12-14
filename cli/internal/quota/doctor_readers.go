@@ -360,8 +360,13 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 					row.State = nativeDiagnosticState(r.Availability, r.ErrorCode)
 				}
 				// G3-112: no attempt recorded at all is "not read yet", not a stale reading.
-				if loadZaiConfigState(p.Cache).Availability == "" {
+				if zs := loadZaiConfigState(p.Cache); zs.Availability == "" {
 					row.State = "unavailable:not_read"
+					if !zs.AttemptAt.IsZero() {
+						// b15-owner-1: an attempt was recorded but never finished (killed, or held by a prompt):
+						// name it instead of saying nothing ever ran.
+						row.State = "unavailable:reader_error:timeout"
+					}
 				}
 			}
 		}
