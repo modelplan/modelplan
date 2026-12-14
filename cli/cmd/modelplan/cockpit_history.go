@@ -59,6 +59,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	now := cockpitHistoryNow()
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
+	coverage := map[string]string{}
 	if s.cache != "" && len(allowed) != 0 {
 		ledger, ok := speed.LoadPerf(s.cache)
 		// Imported history (observed/imported.json) counts only for admitted sources, only before a
@@ -99,6 +100,12 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 		out.Sources = append(out.Sources, "local-history")
 		if perf != nil {
 			out.DailyFrom, out.Daily, out.Hourly = cockpitBuckets(*live, imported, allowed, now)
+			cleared := speed.LoadCleared(s.cache)
+			for source := range allowed {
+				if from := speed.SourceCoverageFrom(*live, imported, current, cleared, source); from != "" {
+					coverage[source] = from
+				}
+			}
 			out.Projects = cockpitProjects(perf.Projects(), projectLabels(), view.PublicModels)
 			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
@@ -126,7 +133,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			}
 			out.Subscriptions = append(out.Subscriptions, entry)
 		}
-		cockpitSubscriptionUsage(&out, now)
+		cockpitSubscriptionUsage(&out, coverage, now)
 	}
 	return out, ctx.Err()
 }
