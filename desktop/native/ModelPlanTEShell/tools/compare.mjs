@@ -51,11 +51,13 @@ const report = {};
 for (const theme of Object.keys(parts)) {
   const t = parts[theme];
   if (t.c.filter(Boolean).length !== t.n) { report[theme] = { error: "incomplete dump" }; continue; }
-  const metal = zlib.inflateRawSync(Buffer.from(t.c.join(""), "base64"));
+  // Apple's raw-deflate stream (NSData .zlib) may end without a final empty block; a sync flush reads it whole.
+  let metal = zlib.inflateRawSync(Buffer.from(t.c.join(""), "base64"), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
+  if (process.env.TRIM && metal.length > t.w * t.h * 4) metal = metal.subarray(0, t.w * t.h * 4);
   const ref = zlib.gunzipSync(fs.readFileSync(path.join(refDir, theme + ".rgba.gz")));
   const scene = JSON.parse(fs.readFileSync(path.join(refDir, theme + ".scene.json"), "utf8"));
   const [w, h] = scene.pixels;
-  if (t.w !== w || t.h !== h || metal.length !== ref.length) { report[theme] = { error: "size", metal: [t.w, t.h], ref: [w, h] }; continue; }
+  if (t.w !== w || t.h !== h || metal.length !== ref.length || metal.length !== w * h * 4) { report[theme] = { error: "size", metal: [t.w, t.h, metal.length], ref: [w, h, ref.length] }; continue; }
   const st = () => ({ n: 0, sumG: 0, maxG: 0, sumRGB: 0, maxRGB: 0, maxA: 0, over2: 0, over4: 0, hist: {} });
   const all = st(), plate = st(), worstAt = [];
   const diff = new PNG({ width: w, height: h });

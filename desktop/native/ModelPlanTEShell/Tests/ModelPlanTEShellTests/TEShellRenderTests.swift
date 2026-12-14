@@ -49,7 +49,7 @@ final class TEShellRenderTests: XCTestCase {
       dump(theme, img)
     }
     // After the dumps: mac-compile shows only the last 60 lines of the test log.
-    stats.forEach { print($0) }
+    stats.forEach { emit($0) }
   }
 
   /// Prints the raw premultiplied render for the Linux comparison.
@@ -62,7 +62,7 @@ final class TEShellRenderTests: XCTestCase {
     var i = 0, idx = b64.startIndex
     while idx < b64.endIndex {
       let end = b64.index(idx, offsetBy: chunk, limitedBy: b64.endIndex) ?? b64.endIndex
-      print("TESHELL-RAW \(theme) \(img.width)x\(img.height) \(i)/\(n) \(b64[idx..<end])")
+      emit("TESHELL-RAW \(theme) \(img.width)x\(img.height) \(i)/\(n) \(b64[idx..<end])")
       i += 1; idx = end
     }
   }
