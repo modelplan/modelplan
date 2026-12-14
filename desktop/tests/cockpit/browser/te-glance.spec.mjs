@@ -320,6 +320,35 @@ test('Codex review #1716: the Glance strip lets an exhausted hard limit win over
   await expect(lane.locator('.te-tape-available').first()).toBeVisible();
 });
 
+test('D757: Glance announces a known five-hour reset without a run-out forecast', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const row = data.projection.rows[0];
+  const account = row.accounts[0];
+  const [session, week] = account.windows;
+  Object.assign(session, { remainingPercent: 50, resetsAt: '2026-11-04T13:00:00Z' });
+  week.resetsAt = '2026-11-04T15:00:00Z';
+  account.windows = [session];
+  data.projection.rows = [row];
+  data.details.forecasts = [];
+  data.details.resetEvents = [];
+
+  const markers = page.locator('[data-role=tape-lane][aria-label=Codex] .te-tape-reset');
+  const conclusion = page.locator('[data-role=glance-conclusion]');
+  const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', {
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }), session.resetsAt);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(markers).toHaveCount(1);
+  await expect(markers.first()).toBeVisible();
+  await expect(conclusion).toHaveAccessibleName(`Codex 5 hours resets ${clock}`);
+
+  account.windows.push(week);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(markers).toHaveCount(2);
+  await expect(conclusion).toHaveAccessibleName(`Codex 5 hours resets ${clock}`);
+});
+
 test('D757: the Glance conclusion waits for all currently exhausted windows', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();

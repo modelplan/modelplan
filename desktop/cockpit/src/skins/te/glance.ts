@@ -90,10 +90,8 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
     const runOut = forecastWindow?.runOut;
     if (runOut != null) add(row, runOut, 'forecast', forecastWindow);
     for (const window of windows) {
-      if (window.full && window.remaining === 0 && !blocked.length) add(row, window.reset, 'overage', window);
-      else if ((window === forecastWindow && runOut != null) || (window.wire.durationSeconds ?? 0) >= 7 * 86_400) {
-        add(row, window.reset, 'reset', window);
-      }
+      const overage = window.full && window.remaining === 0 && !blocked.length;
+      add(row, window.reset, overage ? 'overage' : 'reset', window);
     }
     for (const event of resetEvents) {
       if (!appliesReset(event, row, now)) continue;
