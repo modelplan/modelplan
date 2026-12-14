@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 import * as H from './harness.mjs';
 import { FIXTURES } from './fixtures.mjs';
 import { compareToTokens, loadTokens, measureParts, readConstants, sha256 } from './tokens-lib.mjs';
-import { judge, keyOf, prune, seed } from './ratchet.mjs';
+import { judge, keyOf, seed } from './ratchet.mjs';
 
 const KNOWN = resolve(H.here, 'known-mismatches.json');
 const skip = existsSync(H.SNAPSHOT) ? false : 'no prototype snapshot (npm run fidelity:snapshot --prefix desktop/cockpit)';
@@ -33,18 +33,14 @@ test('D815: the built TE skin matches the prototype design tokens', { skip, time
   const exists = existsSync(KNOWN);
   if (process.env.FIDELITY_SEED_KNOWN === '1') {
     // a baseline may only be created for a new design: no list yet, or a list of another snapshot (D837 freeze / re-snapshot)
-    assert.ok(!exists || JSON.parse(readFileSync(KNOWN, 'utf8')).snapshot !== snapshot, 'known-mismatches.json already belongs to this snapshot: it can only shrink (FIDELITY_WRITE_KNOWN=1)');
+    assert.ok(!exists || JSON.parse(readFileSync(KNOWN, 'utf8')).snapshot !== snapshot, 'known-mismatches.json already belongs to this snapshot: it changes only for a new snapshot');
     writeFileSync(KNOWN, JSON.stringify(seed(diffs, snapshot), null, 1) + '\n');
     return;
   }
   const list = process.env.FIDELITY_STRICT === '1' ? seed([], snapshot) : JSON.parse(readFileSync(KNOWN, 'utf8'));
-  if (process.env.FIDELITY_WRITE_KNOWN === '1') { // only removes; throws on anything new or changed
-    writeFileSync(KNOWN, JSON.stringify(prune(list, diffs), null, 1) + '\n');
-    return;
-  }
   const { fresh, changed, gone } = judge(diffs, list, { snapshot });
   const show = d => '  ' + [d.theme, d.part, d.kind, d.prop, 'prototype=' + d.proto, 'skin=' + d.impl].join(' | ');
   assert.equal(fresh.length, 0, 'skin differs from the prototype tokens:\n' + fresh.map(show).join('\n'));
   assert.equal(changed.length, 0, 'a known difference changed value:\n' + changed.map(c => show(c) + '   [was prototype=' + c.was.proto + ' skin=' + c.was.skin + ']').join('\n'));
-  assert.equal(gone.length, 0, 'fixed differences still listed in known-mismatches.json (run FIDELITY_WRITE_KNOWN=1):\n' + gone.map(keyOf).join('\n'));
+  assert.equal(gone.length, 0, 'fixed differences still listed in known-mismatches.json (re-seed for the snapshot after review):\n' + gone.map(keyOf).join('\n'));
 });

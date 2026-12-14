@@ -22,11 +22,3 @@ export function judge(diffs, list, { snapshot } = {}) {
   const gone = list.known.filter(e => !seen.has(keyOf(e)));
   return { fresh, changed, gone };
 }
-
-/** Write mode: drop fixed entries. Adding or widening (a new or changed difference) is refused. */
-export function prune(list, diffs) {
-  const { fresh, changed, gone } = judge(diffs, list);
-  if (fresh.length || changed.length) throw new Error('refusing to add or widen known mismatches: ' + fresh.length + ' new, ' + changed.length + ' changed');
-  const drop = new Set(gone.map(keyOf));
-  return { ...list, known: list.known.filter(e => !drop.has(keyOf(e))) };
-}

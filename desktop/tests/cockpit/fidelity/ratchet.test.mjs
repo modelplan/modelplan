@@ -2,7 +2,7 @@
 // D815 review macrevb-1798-1: the known-mismatch list is a ratchet on exact values. No browser needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { judge, prune, seed } from './ratchet.mjs';
+import { judge, seed } from './ratchet.mjs';
 
 const d = (part, proto, impl) => ({ theme: 'silver', part, kind: 'style', prop: 'color', proto, impl });
 const list = () => seed([d('a', 'rgb(1, 1, 1)', 'rgb(2, 2, 2)'), d('b', '4px', '0px')], 'sha1');
@@ -22,11 +22,10 @@ test('D815: a new difference fails and a fixed one is reported', () => {
   const r = judge([d('a', 'rgb(1, 1, 1)', 'rgb(2, 2, 2)'), d('c', 'x', 'y')], list());
   assert.deepEqual([r.fresh.length, r.gone.length], [1, 1]);
 });
-test('D815: write mode only removes: it refuses to add or widen an entry', () => {
-  assert.throws(() => prune(list(), [d('c', 'x', 'y')]), /add|widen|new/i);
-  assert.throws(() => prune(list(), [d('a', 'rgb(1, 1, 1)', 'rgb(9, 9, 9)'), d('b', '4px', '0px')]), /changed|widen/i);
-  const pruned = prune(list(), [d('a', 'rgb(1, 1, 1)', 'rgb(2, 2, 2)')]);
-  assert.deepEqual(pruned.known.map(e => e.part), ['a']);
+test('D815: there is no write/prune mode: the list changes only through seed()', async () => {
+  const mod = await import('./ratchet.mjs');
+  assert.equal(mod.prune, undefined);
+  assert.deepEqual(Object.keys(mod).sort(), ['judge', 'keyOf', 'seed']);
 });
 test('D815: a list seeded for another prototype snapshot is not accepted', () => {
   assert.throws(() => judge([], seed([], 'sha-old'), { snapshot: 'sha-new' }), /snapshot/i);
