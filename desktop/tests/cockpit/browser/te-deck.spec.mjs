@@ -241,7 +241,7 @@ for (const form of ['deck', 'glance']) {
     expect(await receive('display', { data: readings() })).toBe(true);
     const instrument = page.locator('[data-role=te-deck]');
     const title = instrument.locator('.te-screen-title');
-    const key = instrument.locator('[data-role=te-subscription]').first();
+    const key = instrument.locator(form === 'glance' ? '[data-role=glance-row-open]' : '[data-role=te-subscription]').first();
     await expect(title).toHaveCSS('-webkit-user-select', 'none');
     const caption = await title.locator('b').boundingBox();
     await page.mouse.move(caption.x + 4, caption.y + 4);
@@ -1420,6 +1420,31 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
   expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
 });
 
+for (const [theme, finish, ink] of [
+  ['day', 'silver', 'rgb(43, 44, 45)'],
+  ['night', 'black', 'rgb(185, 187, 190)'],
+]) {
+  test(`b14-owner-41: the ${finish} Deck mark uses the same ink as the ModelPlan wordmark`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion: true } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+
+    const deck = page.locator('[data-role=te-deck]');
+    const mark = deck.locator('.te-brand');
+    const wordmark = deck.locator('[data-role=wordmark]');
+    await expect(deck).toHaveAttribute('data-finish', finish);
+    await deck.screenshot({ path: testInfo.outputPath(`deck-${finish}-1x.png`), scale: 'css' });
+    await page.screenshot({ clip: { x: 16, y: 12, width: 124, height: 40 }, path: testInfo.outputPath(`header-${finish}-1x.png`), scale: 'css' });
+
+    await expect(wordmark).toHaveCSS('fill', ink);
+    await expect(mark).toHaveCSS('background-color', ink);
+    await expect(mark).toHaveCSS('mask-image', /assets\/te\/deck-silver\.svg/);
+    await deck.evaluate(root => root.style.setProperty('--te-wordmark-ink', 'rgb(127, 127, 127)'));
+    await expect(wordmark).toHaveCSS('fill', 'rgb(127, 127, 127)');
+    await expect(mark).toHaveCSS('background-color', 'rgb(127, 127, 127)');
+  });
+}
+
 test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions and leave pending tools to Subscriptions', async ({ page }) => {
   test.setTimeout(120_000);
   for (const form of ['deck', 'glance']) {
@@ -1440,7 +1465,9 @@ test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions 
     expect(await receive('display', { data })).toBe(true);
     expect(await receive('detected', { tools: [{ id: 'cursor', name: 'Cursor', detected: true }] })).toBe(true);
     const screen = page.locator('[data-role=te-screen]');
-    const subscriptionKey = name => page.getByRole('button', { name: new RegExp(' · ' + name + '$') });
+    const subscriptionKey = name => form === 'glance'
+      ? screen.locator('[data-role=glance-row-open]').filter({ hasText: name })
+      : page.getByRole('button', { name: new RegExp(' · ' + name + '$') });
     await expect(subscriptionKey('Codex')).toBeVisible();
     await expect(screen.getByText('Cursor', { exact: true })).toHaveCount(0);
     await expect(screen.getByText('Claude Code', { exact: true })).toHaveCount(0);

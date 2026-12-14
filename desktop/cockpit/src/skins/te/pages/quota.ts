@@ -3,7 +3,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
-import { glanceRowHTML } from '../glance.js';
+import { glanceConclusion, glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
@@ -14,8 +14,9 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML } from '../tape.js';
+import { subscriptionUsageTotals } from '../usage.js';
 
-export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean): string {
+export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = ''): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
   const remaining = projectedRemaining(window, row.stale ? now : now + c.tapeOffset, now)!;
   const amount = c.showUsed ? 100 - remaining : remaining;
@@ -32,7 +33,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     teResetText(c.appearance.locale, reset, remaining === 0);
   const label = showLabel ? c.local(window.wire.label) : '';
   const unit = /^\d+$/.test(number) ? '%' : '';
-  const gap = !c.tapeOffset && gapStart(window, row, now) !== null;
+  const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;
   const reading = `<b><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
   const readingButton = gap ? `<button type="button" class="te-gap-reading" data-act="quota-gap"
     data-gap-row="${html(row.id)}" data-gap-window="${html(window.wire.id)}"
@@ -40,7 +41,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
   return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
       data-remaining="${remaining}" data-reset="${window.reset}">
-      <span class="te-reading-clip">${readingButton}
+      <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${label || description ? `<small${overage ? ' class="te-overage-reset"' : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
@@ -138,6 +139,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
   if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
   const available = availableRows(c, now);
@@ -158,7 +160,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const names = !selected && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
   return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
-    (c.model && !c.glance ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '');
+    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '');
 }
 
 type Reserve = ReturnType<typeof cardFacts>;
@@ -189,6 +191,7 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
 }
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
+  const glanceUsage = c.glance ? subscriptionUsageTotals(c.model?.data, c.rows, c.range, now, c.appearance.locale) : undefined;
   const usage = !c.glance ? renderHomeUsage(c, now) : undefined;
   // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
   // OpenCode and ZCode), so a PAYG row shows its verified wallet and never a Today / 7 days spend it cannot attribute.
@@ -199,12 +202,13 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   return (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
-    const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
+    const reserve = !c.glance && c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
     const status = observe(c, row, now) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
         <span class="te-reading-name" title="${html(name)}">${html(name)}</span>
         <small title="${html(status)}">${html(status)}</small></span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
+    if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, now, glanceUsage?.get(row.id));
     if (selected && !row.consent) {
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
@@ -214,7 +218,6 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
       '<span class="te-missing"></span>',
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
-    if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, readingClass, now);
     const { fields, tightest } = quotaHomeSlots(row.windows);
     const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
     // The signed mock lets a name or plan line use the empty 5-hour cell beside it; with a reading there it ellipsizes.

@@ -155,6 +155,7 @@ public enum CockpitIntent: Equatable, Sendable {
   /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到操控台 key and ⌘↩, its last Esc (after its own layers),
   /// and ⌘W. The host routes them to the entry state machine; a Deck page never sends them (`admitsGlanceActions`).
   case glanceToDeck, glanceEscape, glanceDismiss
+  case glanceOpenMember(String)
   /// #1756: Glance's "Allow in the Deck" on this tool's consent disclosure: the Deck opens on that disclosure.
   case glanceConsent(String)
   /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
@@ -880,9 +881,9 @@ public final class CockpitBridgeState {
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
       let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
-      let focusedField = action == "openField" && m["key"] != nil, glanceConsent = action == "glanceConsent"
+      let focusedField = action == "openField" && m["key"] != nil, glanceMember = action == "glanceOpenMember", glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       guard Set(m.keys) == base.union(extra), ready, !blocked,
@@ -898,6 +899,13 @@ public final class CockpitBridgeState {
       case "openSettingsUpdate": intent = .openSettingsUpdate
       case "openReaderPermissions": intent = .openReaderPermissions
       case "glanceToDeck" where admitsGlanceActions: intent = .glanceToDeck
+      case "glanceOpenMember" where admitsGlanceActions:
+        guard let key = m["key"] as? String, key != "all", scopeMembers.contains(key),
+          earlyDisplay.map({ pending[$0.requestID]?.members.contains(key) == true }) ?? true else { throw CockpitBridgeError.invalidMessage }
+        if CockpitMemberScopes.isIndexedFallback(key), let latestDisplayRequest, pending[latestDisplayRequest] != nil {
+          throw CockpitBridgeError.invalidMessage
+        }
+        intent = .glanceOpenMember(key)
       case "glanceEscape" where admitsGlanceActions: intent = .glanceEscape
       case "glanceDismiss" where admitsGlanceActions: intent = .glanceDismiss
       case "glanceConsent" where admitsGlanceActions:

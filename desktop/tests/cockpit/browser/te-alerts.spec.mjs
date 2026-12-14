@@ -238,18 +238,20 @@ test('ghglm-1709-6: acknowledging survives reopening and reload until the consen
   await openReminders(page, data);
   const key = reminderKey(page);
   const lamp = key.locator('.te-reminder-lamp');
-  await expect(lamp).toHaveCSS('display', 'block');
+  await expect(lamp).toHaveCSS('background-color', 'rgb(240, 240, 236)');
+  expect(await key.evaluate(node => getComputedStyle(node, '::after').content)).toBe('none');
   await key.press('Enter');
+  await expect(lamp).toHaveCSS('background-color', 'rgb(223, 96, 76)');
   await key.press('Enter');
   const [{ ids }] = await acks(page);
-  await expect(lamp).toHaveCSS('display', 'none');
+  await expect(lamp).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.1)');
   await key.press('Enter');
   await page.keyboard.press('Escape');
-  await expect(lamp).toHaveCSS('display', 'none');
+  await expect(lamp).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.1)');
 
   const receive = await openReminders(page, data, ids);
   await expect(key).toHaveAttribute('data-unread', '0');
-  await expect(lamp).toHaveCSS('display', 'none');
+  await expect(lamp).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.1)');
   for (const context of [
     { generation: '42', viewRevision: '4' },
     { storeEpoch: 'epoch-next', generation: '42', viewRevision: '5' },
@@ -257,10 +259,10 @@ test('ghglm-1709-6: acknowledging survives reopening and reload until the consen
     expect(await receive('clear', context)).toBe(true);
     expect(await receive('display', { ...context, data })).toBe(true);
     await expect(key).toHaveAttribute('data-unread', '1');
-    await expect(lamp).toHaveCSS('display', 'block');
+    await expect(lamp).toHaveCSS('background-color', 'rgb(240, 240, 236)');
     await key.press('Enter');
     await key.press('Enter');
-    await expect(lamp).toHaveCSS('display', 'none');
+    await expect(lamp).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.1)');
   }
 });
 

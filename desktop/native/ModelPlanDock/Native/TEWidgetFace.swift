@@ -20,7 +20,7 @@ import AppKit
     var hoveredID: String?
     var deckOpen: Bool
 
-    private let light = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
+    private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
     private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
@@ -28,12 +28,14 @@ import AppKit
     func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval) {
         NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
         NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
-        NSColor(white: dark ? 0.10 : 0.91, alpha: 1).setFill()
+        // Give the antialiased rocket at least 3:1 on the silver cap at 1×.
+        (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
+              : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
         NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
         if let tapeTime {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: tapeTime)
             let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-            label(time, at: layout.topKey.offsetBy(dx: 0, dy: 3), size: 10, ink: dark ? light : .black, weight: .bold)
+            label(time, at: layout.topKey.offsetBy(dx: 0, dy: 3), size: 9, ink: light, weight: .bold)
         } else {
             let logo = CGRect(x: layout.topKey.midX - 6.5, y: layout.topKey.midY - 6.5, width: 13, height: 13)
             topMark?.draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -46,7 +48,11 @@ import AppKit
             glow.shadowBlurRadius = dark ? 6 : 5
             glow.set()
         }
-        NSBezierPath(ovalIn: CGRect(x: layout.topKey.maxX - 7, y: layout.topKey.minY + 3, width: 3, height: 3)).fill()
+        let key = layout.topKey
+        let horizontal = layout.dragStrip.height > layout.dragStrip.width
+        let lamp = horizontal ? CGRect(x: key.minX + 7.5, y: key.maxY - 9, width: 3, height: 3)
+                              : CGRect(x: key.maxX - 9, y: key.minY + 7.5, width: 3, height: 3)
+        NSBezierPath(ovalIn: lamp).fill()
         NSGraphicsContext.restoreGraphicsState()
         for (index, tile) in layout.tiles.enumerated() {
             let overflow = index == layout.tiles.count - 1 && layout.hidden > 0
@@ -60,11 +66,21 @@ import AppKit
                 draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
                 if reading.subscriptionID == hoveredID {
                     accent.setFill()
-                    CGRect(x: tile.minX, y: tile.minY + 3, width: 2, height: tile.height - 6).fill()
+                    CGRect(x: tile.minX, y: tile.minY + 8, width: 3, height: tile.height - 16).fill()
                 }
             } else {
                 label("—", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: muted, weight: .medium)
             }
+        }
+        // widget18's .grip is a transparent 16 × 3 strip with two 1 pt rules.
+        NSColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.25).setFill()
+        let grip = layout.grip
+        if horizontal {
+            CGRect(x: grip.minX, y: grip.minY, width: 1, height: grip.height).fill()
+            CGRect(x: grip.maxX - 1, y: grip.minY, width: 1, height: grip.height).fill()
+        } else {
+            CGRect(x: grip.minX, y: grip.minY, width: grip.width, height: 1).fill()
+            CGRect(x: grip.minX, y: grip.maxY - 1, width: grip.width, height: 1).fill()
         }
     }
 
@@ -145,7 +161,7 @@ import AppKit
                   ink: ink, weight: .semibold)
         }
         if showsActivity(row) {
-            let alpha = CGFloat(reduceMotion ? 1 : 0.675 + 0.325 * cos(activityTime * 2 * .pi / 2.8))
+            let alpha = CGFloat(reduceMotion ? 1 : TEWidgetActivityLamp.opacity(at: activityTime))
             let lamp = lampRect(in: tile)
             if runsOut {
                 plate.setFill()

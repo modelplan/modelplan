@@ -2,9 +2,11 @@
 import type { CockpitView, ShellState } from '../../bridge.js';
 import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
 import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubscriptions } from '../../members.js';
+import { drawnNews, newsClock } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
+import { glanceResetDeadline } from './glance.js';
 import type { TEForm } from './index.js';
 import { act, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
@@ -29,7 +31,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.subKeys = c.buttons('te-subscription');
   c.modelButtons = c.buttons('te-model-key');
   wireInput(c);
-  wireTape(c);
+  if (!c.glance) wireTape(c);
   wireKeyPress(c);
 
   const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
@@ -51,7 +53,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     shell(value: ShellState) {
       c.range = value.range ?? INITIAL_RANGE;
       const revision = value.scopeRevision ?? 0;
-      const nextScope = (!c.scope.startsWith('consent:') || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
+      const reviewsConsent = c.scope.startsWith('consent:');
+      const nextScope = c.glance ? (reviewsConsent ? c.scope : 'all') :
+        (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
       if (nextScope !== c.scope) c.gap = null;
       c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
@@ -77,6 +81,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     nextDeadline() {
       if (!c.model) return null;
       const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
+        newsClock.nextChange(drawnNews(c.model.data, c.model.now), c.model.now) ?? Infinity,
+        c.glance ? glanceResetDeadline(c) : Infinity,
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
     },
@@ -91,6 +97,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.refresh();
     },
     tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
+    news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
       if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) c.scope = 'all';
