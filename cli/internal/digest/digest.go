@@ -247,6 +247,16 @@ func Parse(component string, b []byte) (*Digest, error) {
 	if component != ComponentClient {
 		return nil, fmt.Errorf("unsupported component %q; client digest required", component)
 	}
+	data, err := ClientData(b)
+	if err != nil {
+		return nil, err
+	}
+	return parseData(data)
+}
+
+// ClientData returns the plain data of a client component body: schemaVersion 1 as published,
+// schemaVersion 2 expanded from its record table. Callers verify the body's hash first.
+func ClientData(b []byte) (json.RawMessage, error) {
 	var raw struct {
 		SchemaVersion int             `json:"schemaVersion"`
 		Kind          string          `json:"kind"`
@@ -258,13 +268,14 @@ func Parse(component string, b []byte) (*Digest, error) {
 	if (raw.SchemaVersion != 1 && raw.SchemaVersion != 2) || raw.Kind != ComponentClient || raw.Data == nil {
 		return nil, errors.New("client: unsupported schema")
 	}
-	if raw.SchemaVersion == 2 { // record-packed transport of the same data
-		data, err := expandRecordTable(raw.Data)
-		if err != nil {
-			return nil, err
-		}
-		raw.Data = data
+	if raw.SchemaVersion == 2 {
+		return expandRecordTable(raw.Data)
 	}
+	return raw.Data, nil
+}
+
+func parseData(plain json.RawMessage) (*Digest, error) {
+	raw := struct{ Data json.RawMessage }{plain}
 	screened, dropped, err := screenClientV16(raw.Data) // client-v1.6: drops malformed optional fields
 	if err != nil {
 		return nil, err

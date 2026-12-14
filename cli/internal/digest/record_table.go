@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"regexp"
 )
 
 // Client schemaVersion 2 carries its data as the publication's lossless record table
@@ -21,13 +22,23 @@ const (
 
 var errRecordTable = errors.New("client: invalid record table")
 
+// privateField is the producer's assertPublicField list: a shape may not name a private field.
+var privateField = regexp.MustCompile("(?i)^(pages|payload|raw|rawPayload|rawSnapshot|accountRef|credentialRef|apiKey|api_key|accessToken|authorization|owner|prompt|prompts|quotaSnapshot|localReservations|privateQuota|newsAIRecords|password|secret|credentials|cookies|balances)$")
+
+type memoRecord struct {
+	out    []byte
+	height int // nesting below the record, so a shared record cannot bypass the depth limit
+}
+
 type recordTable struct {
 	shapes  [][]string
 	texts   []string
 	records []any
-	memo    map[int][]byte
+	memo    map[int]memoRecord
 	active  map[int]bool
 	nodes   int
+	spent   int // bytes produced by record expansions, unused records included
+	height  int // deepest level reached by the current expansion
 }
 
 func expandRecordTable(raw json.RawMessage) (json.RawMessage, error) {
@@ -46,23 +57,37 @@ func expandRecordTable(raw json.RawMessage) (json.RawMessage, error) {
 		}
 	}
 	var format string
-	t := recordTable{memo: map[int][]byte{}, active: map[int]bool{}}
+	t := recordTable{memo: map[int]memoRecord{}, active: map[int]bool{}}
+	var shapes, texts []any
 	if json.Unmarshal(fields["format"], &format) != nil || format != "record-table-v1" ||
-		json.Unmarshal(fields["shapes"], &t.shapes) != nil || json.Unmarshal(fields["texts"], &t.texts) != nil ||
-		len(t.shapes) > 50_000 || len(t.texts) > 100_000 {
+		json.Unmarshal(fields["shapes"], &shapes) != nil || json.Unmarshal(fields["texts"], &texts) != nil ||
+		len(shapes) > 50_000 || len(texts) > 100_000 {
 		return nil, errRecordTable
 	}
-	for _, shape := range t.shapes {
-		if shape == nil {
+	// Strict types, as the producer's decoder checks them: a JSON null is never read as "".
+	for _, text := range texts {
+		s, ok := text.(string)
+		if !ok {
 			return nil, errRecordTable
 		}
-		seen := make(map[string]bool, len(shape))
-		for _, key := range shape {
-			if seen[key] {
+		t.texts = append(t.texts, s)
+	}
+	for _, value := range shapes {
+		keys, ok := value.([]any)
+		if !ok {
+			return nil, errRecordTable
+		}
+		shape := make([]string, 0, len(keys))
+		seen := make(map[string]bool, len(keys))
+		for _, k := range keys {
+			key, ok := k.(string)
+			if !ok || seen[key] || privateField.MatchString(key) {
 				return nil, errRecordTable
 			}
 			seen[key] = true
+			shape = append(shape, key)
 		}
+		t.shapes = append(t.shapes, shape)
 	}
 	var data any
 	if decodeNumbers(fields["records"], &t.records) != nil || decodeNumbers(fields["data"], &data) != nil || len(t.records) > 100_000 {
@@ -112,6 +137,7 @@ func (t *recordTable) expand(v any, depth int) ([]byte, error) {
 	if t.nodes > recordTableNodeLimit || depth > recordTableDepthLimit {
 		return nil, errRecordTable
 	}
+	t.height = max(t.height, depth)
 	var out []byte
 	switch node := v.(type) {
 	case nil:
@@ -161,18 +187,29 @@ func (t *recordTable) expand(v any, depth int) ([]byte, error) {
 				return nil, errRecordTable
 			}
 			if cached, ok := t.memo[i]; ok {
-				return cached, nil
+				if depth+cached.height > recordTableDepthLimit {
+					return nil, errRecordTable
+				}
+				t.height = max(t.height, depth+cached.height)
+				return cached.out, nil
 			}
 			if t.active[i] {
 				return nil, errRecordTable
 			}
 			t.active[i] = true
+			outer := t.height
+			t.height = depth
 			part, err := t.expand(t.records[i], depth+1)
 			delete(t.active, i)
 			if err != nil {
 				return nil, err
 			}
-			t.memo[i] = part
+			t.memo[i] = memoRecord{out: part, height: t.height - depth}
+			t.height = max(outer, t.height)
+			t.spent += len(part)
+			if t.spent > recordTableExpandLimit {
+				return nil, errRecordTable
+			}
 			return part, nil
 		}
 		fields, ok := node["o"].([]any)
