@@ -997,7 +997,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     case .clearPrivateViews(let invalidation):
       // b15: set before cancelQuery, whose endBusy shows it on the page that is being cleared.
       engineRestarting = invalidation.previous != nil
-        &amp;&amp; (invalidation.reason == .connectionLost || invalidation.reason == .protocolFault)
+        && (invalidation.reason == .connectionLost || invalidation.reason == .protocolFault)
       cancelQuery(); presentedPageRendered = false; consentReviewRequest = nil
       lastReply = nil; importState = nil
       // The engine's first floor arrives as a clear with no previous session; nothing private was shown yet, so a
