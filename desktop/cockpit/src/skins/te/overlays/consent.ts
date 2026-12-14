@@ -87,7 +87,7 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
   const tourFirst = c.appearance.teTour;
   const rows = visiblePending.map((tool, index) => {
     const key = c.glance ? '' : ` data-lcd-key="${index}"`;
-    return `<div class="te-first-row" role="row"${key}>${brand(tool.id, tool.name)}
+    return `<div class="te-first-row" role="row"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
       <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
   }).join('');

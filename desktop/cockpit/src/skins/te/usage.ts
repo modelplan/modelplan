@@ -7,6 +7,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
+import { usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type Count = { tokens: number; priced: number; usd: number };
@@ -72,28 +73,12 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
     pagedAll ? words.allCount.replace('{count}', String(rows.length)) : teCopy[locale].all;
-  const history = data?.history?.coverage === 'local-history' ? data.history : null;
-  const cost = history?.cost?.basis === 'api-list-price' && history.cost.currency === 'USD' ? history.cost : null;
+  const { history, cost, owner } = usageSourceBindings(data, rows);
   const currentDay = sameLocalDay(now, delivery);
   // Model totals have no per-day breakdown. Retain their original chart and share denominator until a fresh delivery.
   const retained = !!selected && !!cost && range !== 'today' && !currentDay;
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
-  const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
-  const members = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && verified.has(row.id)).map(row => row.id));
-  const owners = new Map<string, string | null>();
-  for (const binding of history?.subscriptions ?? []) {
-    if (!verified.has(binding.subscriptionRef)) continue;
-    for (const { source } of binding.sources) {
-      if (!owners.has(source)) owners.set(source, binding.subscriptionRef);
-      else if (owners.get(source) !== binding.subscriptionRef) owners.set(source, null);
-    }
-  }
-  const owner = (source: string) => {
-    const ref = owners.get(source);
-    return ref && members.has(ref) ? ref : null;
-  };
-
   const bars = slots.map(() => zero());
   const totals = new Map<string, Count>();
   const trendSize = range === 'today' ? 24 : range === '7d' ? 7 : 30;
@@ -156,13 +141,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   }
   const names = publishedModelLookup(data?.details);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
-  const number = (n: number) => {
-    for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
-      if (n >= size) return [String(Math.round(n * 10 / size) / 10), unit] as const;
-    }
-    return [String(n), ''] as const;
-  };
-  const amount = (value: Count) => number(value.tokens).join('');
+  const amount = (value: Count) => usageNumber(value.tokens).join('');
   const currency = (value: Count) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
   const rangeLabel = teRangeNames[locale][range];
   const rangeText = `<small data-role="te-usage-range">${rangeLabel}</small>`;
@@ -179,7 +158,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   };
   const line = (key: string, name: string, row: QuotaRow, value: Count | undefined, share: number | null, modelID?: string) => {
     const price = value && currency(value);
-    const [digits, suffix] = value ? number(value.tokens) : ['', ''];
+    const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}">
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : shareBar(share)}</span>

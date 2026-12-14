@@ -1363,6 +1363,30 @@
       "required": [],
       "type": "object"
     },
+    "CockpitRangeUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "estimatedUsd": {
+          "type": "number"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "tokens",
+        "unit"
+      ],
+      "type": "object"
+    },
     "CockpitRankedEntity": {
       "additionalProperties": false,
       "properties": {
@@ -2002,11 +2026,34 @@
           "maxLength": 16,
           "pattern": "^[a-f0-9]{16}$",
           "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/CockpitSubscriptionUsage"
         }
       },
       "required": [
         "subscriptionRef",
         "sources"
+      ],
+      "type": "object"
+    },
+    "CockpitSubscriptionUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "recent30d": {
+          "$ref": "#/$defs/CockpitRangeUsage"
+        },
+        "recent7d": {
+          "$ref": "#/$defs/CockpitRangeUsage"
+        },
+        "today": {
+          "$ref": "#/$defs/CockpitRangeUsage"
+        }
+      },
+      "required": [
+        "today",
+        "recent7d",
+        "recent30d"
       ],
       "type": "object"
     },

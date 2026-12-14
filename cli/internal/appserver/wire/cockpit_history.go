@@ -86,6 +86,27 @@ type CockpitRankedProject struct {
 type CockpitSubscriptionHistory struct {
 	SubscriptionRef string                 `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
 	Sources         []CockpitSourceHistory `json:"sources" schema:"maxItems=4"`
+	// Usage is the subscription's usage sum per cockpit range, with an explicit state (D794). Present whenever
+	// the history is local-history; the page only displays it.
+	Usage *CockpitSubscriptionUsage `json:"usage,omitempty" null:"forbidden"`
+}
+
+// CockpitSubscriptionUsage holds one CockpitRangeUsage for each cockpit range (today, 7 days, 30 days).
+type CockpitSubscriptionUsage struct {
+	Today     CockpitRangeUsage `json:"today"`
+	Recent7d  CockpitRangeUsage `json:"recent7d"`
+	Recent30d CockpitRangeUsage `json:"recent30d"`
+}
+
+// CockpitRangeUsage is one subscription's usage in one range. State is "measured" when the history covers the whole
+// range for a source bound to only this subscription (Tokens may then be 0: covered, no use) and "not-reported"
+// otherwise (Tokens is 0 and means nothing). Unit is "total" (priced plus unpriced tokens, with EstimatedUsd when any
+// were priced) or "output" (observed output tokens, when no cost buckets exist).
+type CockpitRangeUsage struct {
+	State        string   `json:"state"`
+	Tokens       int64    `json:"tokens" schema:"minimum=0"`
+	Unit         string   `json:"unit"`
+	EstimatedUsd *float64 `json:"estimatedUsd,omitempty" null:"forbidden"`
 }
 type CockpitSourceHistory struct {
 	Source       string             `json:"source"`

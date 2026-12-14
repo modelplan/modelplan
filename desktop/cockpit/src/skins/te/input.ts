@@ -217,6 +217,8 @@ export function wireInput(c: TE) {
       return;
     }
     const key = event.key.toLowerCase();
+    if (target.closest('[data-role=quota-home-window-scroll]') &&
+      ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
     if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
     const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
       { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
@@ -244,6 +246,14 @@ export function wireInput(c: TE) {
     }
     else if (event.altKey && key === 'arrowdown') c.act('next');
     else if (key === 'arrowdown' || key === 'arrowup') {
+      if (!c.glance && c.screenPage === 0 && c.scope === 'all' && !c.alerts && c.top.querySelector('[data-lcd-key]')) {
+        const keys = c.subKeys.filter(button => !button.disabled);
+        const index = keys.indexOf(target as HTMLButtonElement);
+        const next = index < 0 ? 0 : Math.max(0, Math.min(keys.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
+        keys[next]?.focus({ preventScroll: true });
+        event.preventDefault();
+        return;
+      }
       const position = c.rows.every(row => row.consent) ? pendingTools(c).findIndex(tool => 'consent:' + tool.id === c.scope) :
         c.rows.findIndex(row => row.id === c.scope);
       const index = position < 0 ? -1 : position - c.page * PAGE_SIZE;
