@@ -173,3 +173,16 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
   return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完（按当前速度）` :
     `${name} ${window} out in ${duration} (at current pace)`;
 }
+
+export const teHomeQuotaWords = {
+  en: {
+    noUsageSource: 'Not reported', unusedRange: 'No use in this range',
+    mainModel: 'Top model', shareOf: '{percent}% of {n} subscriptions', seeUsage: 'See {page}',
+    reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
+  },
+  'zh-CN': {
+    noUsageSource: '这家不给用量', unusedRange: '范围内没用',
+    mainModel: '主力', shareOf: '占 {n} 家合计 {percent}%', seeUsage: '看「{page}」页',
+    reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
+  },
+} as const;

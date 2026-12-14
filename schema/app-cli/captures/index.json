@@ -1311,6 +1311,25 @@
       "required": []
     },
     {
+      "file": "WireCockpitRangeUsage.json",
+      "type": "WireCockpitRangeUsage",
+      "optional": [
+        {
+          "field": "estimatedUsd",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state",
+        "tokens",
+        "unit"
+      ]
+    },
+    {
       "file": "WireCockpitRankedEntity.json",
       "type": "WireCockpitRankedEntity",
       "optional": [],
@@ -1723,10 +1742,29 @@
     {
       "file": "WireCockpitSubscriptionHistory.json",
       "type": "WireCockpitSubscriptionHistory",
-      "optional": [],
+      "optional": [
+        {
+          "field": "usage",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "subscriptionRef",
         "sources"
+      ]
+    },
+    {
+      "file": "WireCockpitSubscriptionUsage.json",
+      "type": "WireCockpitSubscriptionUsage",
+      "optional": [],
+      "required": [
+        "today",
+        "recent7d",
+        "recent30d"
       ]
     },
     {

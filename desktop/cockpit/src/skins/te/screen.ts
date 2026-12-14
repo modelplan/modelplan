@@ -72,14 +72,22 @@ export function refresh(c: TE) {
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
     `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
-  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${pageView?.header ? pageView.header(pageMarker) :
-    pageMarker}</header>
-      ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
+  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+      ${pageView?.labels ?? quotaView.labels}
       ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   if (c.top.dataset.html !== topHTML) {
+    const windowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
+    const scrollScope = windowScroll?.dataset.scope;
+    const scrollTop = windowScroll?.scrollTop ?? 0;
+    const scrollFocused = document.activeElement === windowScroll;
     c.top.innerHTML = topHTML;
+    const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
+    if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
+      nextWindowScroll.scrollTop = scrollTop;
+      if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
+    }
     c.top.dataset.html = topHTML;
     animateReadings(c);
     if (focusedTop?.role === 'page-index') {

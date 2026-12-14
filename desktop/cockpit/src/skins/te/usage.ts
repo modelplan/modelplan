@@ -7,9 +7,10 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
+import { quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
-export type UsageCount = { tokens: number; priced: number; usd: number };
+type UsageCount = { tokens: number; priced: number; usd: number };
 type Slot = { label: string; name: string; current: boolean; future: boolean; startsAt: number; endsAt: number };
 const zero = (): UsageCount => ({ tokens: 0, priced: 0, usd: 0 });
 const add = (a: UsageCount, b: UsageCount) => {
@@ -65,25 +66,8 @@ export function nextUsageDeadline(instant: number, range: CockpitRange) {
   return instant + (60 - now.getMinutes()) * 60_000 - now.getSeconds() * 1000 - now.getMilliseconds();
 }
 
-function collectUsage(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
+function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBindings>, range: CockpitRange,
     instant: number, rangeDay: Date, slots: readonly Slot[]) {
-  const history = data?.history?.coverage === 'local-history' ? data.history : null;
-  const cost = history?.cost?.basis === 'api-list-price' && history.cost.currency === 'USD' ? history.cost : null;
-  const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
-  const members = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && verified.has(row.id)).map(row => row.id));
-  const owners = new Map<string, string | null>();
-  for (const binding of history?.subscriptions ?? []) {
-    if (!verified.has(binding.subscriptionRef)) continue;
-    for (const { source } of binding.sources) {
-      if (!owners.has(source)) owners.set(source, binding.subscriptionRef);
-      else if (owners.get(source) !== binding.subscriptionRef) owners.set(source, null);
-    }
-  }
-  const owner = (source: string) => {
-    const ref = owners.get(source);
-    return ref && members.has(ref) ? ref : null;
-  };
-
   const bars = slots.map(() => zero());
   const totals = new Map<string, UsageCount>();
   const trendSize = range === 'today' ? 24 : range === '7d' ? 7 : 30;
@@ -137,19 +121,24 @@ function collectUsage(data: WireCockpitData | undefined, rows: readonly QuotaRow
 }
 
 export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
-    instant: number, locale: Locale) {
+    instant: number, locale: Locale): ReadonlyMap<string, QuotaUsage> {
+  const { values } = quotaUsageView(data, rows, instant, range);
+  const bindings = usageSourceBindings(data, rows);
+  const { history, cost } = bindings;
+  // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for
+  // those replies. A newer engine's explicit missing state is authoritative, even if it also sends buckets.
+  const reported = new Set(history?.subscriptions.filter(binding => binding.usage).map(binding => binding.subscriptionRef));
+  if (!history?.subscriptions.some(binding => !reported.has(binding.subscriptionRef))) return values;
   const now = new Date(instant);
-  return collectUsage(data, rows, range, instant, now, usageSlots(now, range, locale, false)).totals;
-}
-
-export function usageTokenParts(n: number) {
-  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
-    if (n >= size) return [String(Math.round(n * 10 / size) / 10), unit] as const;
+  const { totals } = collectUsage(bindings, range, instant, now, usageSlots(now, range, locale, false));
+  for (const [id, count] of totals) {
+    if (reported.has(id)) continue;
+    values.set(id, { tokens: count.tokens, unit: cost ? 'total' : 'output', usd: count.priced > 0 ? count.usd : null });
   }
-  return [String(n), ''] as const;
+  return values;
 }
 
-export const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
+const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
 
 export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, keys: ModelKey[], instant: number,
   deliveredAt: number, range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
@@ -158,14 +147,14 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
     pagedAll ? words.allCount.replace('{count}', String(rows.length)) : teCopy[locale].all;
-  const history = data?.history?.coverage === 'local-history' ? data.history : null;
-  const cost = history?.cost?.basis === 'api-list-price' && history.cost.currency === 'USD' ? history.cost : null;
+  const bindings = usageSourceBindings(data, rows);
+  const { cost } = bindings;
   const currentDay = sameLocalDay(now, delivery);
   // Model totals have no per-day breakdown. Retain their original chart and share denominator until a fresh delivery.
   const retained = !!selected && !!cost && range !== 'today' && !currentDay;
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
-  const { bars, totals, trends, trendSize, recordTrend, owner } = collectUsage(data, rows, range, instant, rangeDay, slots);
+  const { bars, totals, trends, trendSize, recordTrend, owner } = collectUsage(bindings, range, instant, rangeDay, slots);
 
   const total = zero();
   for (const value of totals.values()) add(total, value);
@@ -180,7 +169,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   }
   const names = publishedModelLookup(data?.details);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
-  const amount = (value: UsageCount) => usageTokenParts(value.tokens).join('');
+  const amount = (value: UsageCount) => usageNumber(value.tokens).join('');
   const rangeLabel = teRangeNames[locale][range];
   const rangeText = `<small data-role="te-usage-range">${rangeLabel}</small>`;
   const current = range === 'today' ? now.getHours() : trendSize - 1;
@@ -196,7 +185,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   };
   const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string) => {
     const price = value && usagePrice(value);
-    const [digits, suffix] = value ? usageTokenParts(value.tokens) : ['', ''];
+    const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}">
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : shareBar(share)}</span>

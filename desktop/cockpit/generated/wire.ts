@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 75c9cf470b9c1e67b23d39343aa7e8c312b6fc4ab5e2f7b88585a5d6aeabb85f
+// Schema SHA-256: 0e9af511637a2adb01b39b7b79167a0dc3e61bb19f19220803d81d88f5af3815
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -255,6 +255,13 @@ export type WireCockpitQueryParams = {
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
 };
 
+export type WireCockpitRangeUsage = {
+  readonly "estimatedUsd"?: number;
+  readonly "state": string;
+  readonly "tokens": number;
+  readonly "unit": string;
+};
+
 export type WireCockpitRankedEntity = {
   readonly "name": string;
   readonly "observedOutputTokens": number;
@@ -381,6 +388,13 @@ export type WireCockpitSubscriptionDetails = {
 export type WireCockpitSubscriptionHistory = {
   readonly "sources": ReadonlyArray<WireCockpitSourceHistory>;
   readonly "subscriptionRef": string;
+  readonly "usage"?: WireCockpitSubscriptionUsage;
+};
+
+export type WireCockpitSubscriptionUsage = {
+  readonly "recent30d": WireCockpitRangeUsage;
+  readonly "recent7d": WireCockpitRangeUsage;
+  readonly "today": WireCockpitRangeUsage;
 };
 
 export type WireCockpitToday = {
@@ -1977,6 +1991,30 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [],
     "type": "object"
   },
+  "CockpitRangeUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "estimatedUsd": {
+        "type": "number"
+      },
+      "state": {
+        "type": "string"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "unit": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "tokens",
+      "unit"
+    ],
+    "type": "object"
+  },
   "CockpitRankedEntity": {
     "additionalProperties": false,
     "properties": {
@@ -2616,11 +2654,34 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$",
         "type": "string"
+      },
+      "usage": {
+        "$ref": "#/$defs/CockpitSubscriptionUsage"
       }
     },
     "required": [
       "subscriptionRef",
       "sources"
+    ],
+    "type": "object"
+  },
+  "CockpitSubscriptionUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "recent30d": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      },
+      "recent7d": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      },
+      "today": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      }
+    },
+    "required": [
+      "today",
+      "recent7d",
+      "recent30d"
     ],
     "type": "object"
   },

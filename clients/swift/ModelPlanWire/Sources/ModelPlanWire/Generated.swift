@@ -3366,6 +3366,46 @@ public struct WireCockpitQueryParams: Codable, Sendable {
     }
 }
 
+public struct WireCockpitRangeUsage: Codable, Sendable {
+    public let `state`: String
+    public let `tokens`: Int64
+    public let `unit`: String
+    public let `estimatedUsd`: Double?
+    private enum CodingKeys: String, CodingKey {
+        case `state`
+        case `tokens`
+        case `unit`
+        case `estimatedUsd`
+    }
+    public init(`state`: String, `tokens`: Int64, `unit`: String, `estimatedUsd`: Double? = nil) throws {
+        self.`state` = `state`
+        self.`tokens` = `tokens`
+        self.`unit` = `unit`
+        self.`estimatedUsd` = `estimatedUsd`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`state` = try c.decode(String.self, forKey: .`state`)
+        self.`tokens` = try c.decode(Int64.self, forKey: .`tokens`)
+        self.`unit` = try c.decode(String.self, forKey: .`unit`)
+        if c.contains(.`estimatedUsd`), try c.decodeNil(forKey: .`estimatedUsd`) { throw WireDecodeError.invalidIdentity }
+        self.`estimatedUsd` = try c.decodeIfPresent(Double.self, forKey: .`estimatedUsd`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`state`, forKey: .`state`)
+        try c.encode(`tokens`, forKey: .`tokens`)
+        try c.encode(`unit`, forKey: .`unit`)
+        try c.encodeIfPresent(`estimatedUsd`, forKey: .`estimatedUsd`)
+    }
+    private func validate() throws {
+        guard `tokens` >= 0 else { throw WireDecodeError.invalidBound }
+    }
+}
+
 public struct WireCockpitRankedEntity: Codable, Sendable {
     public let `name`: String
     public let `observedRequests`: Int
@@ -4050,19 +4090,24 @@ public struct WireCockpitSubscriptionDetails: Codable, Sendable {
 public struct WireCockpitSubscriptionHistory: Codable, Sendable {
     public let `subscriptionRef`: String
     public let `sources`: [WireCockpitSourceHistory]
+    public let `usage`: WireCockpitSubscriptionUsage?
     private enum CodingKeys: String, CodingKey {
         case `subscriptionRef`
         case `sources`
+        case `usage`
     }
-    public init(`subscriptionRef`: String, `sources`: [WireCockpitSourceHistory]) throws {
+    public init(`subscriptionRef`: String, `sources`: [WireCockpitSourceHistory], `usage`: WireCockpitSubscriptionUsage? = nil) throws {
         self.`subscriptionRef` = `subscriptionRef`
         self.`sources` = `sources`
+        self.`usage` = `usage`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`subscriptionRef` = try c.decode(String.self, forKey: .`subscriptionRef`)
         self.`sources` = try c.decode([WireCockpitSourceHistory].self, forKey: .`sources`)
+        if c.contains(.`usage`), try c.decodeNil(forKey: .`usage`) { throw WireDecodeError.invalidIdentity }
+        self.`usage` = try c.decodeIfPresent(WireCockpitSubscriptionUsage.self, forKey: .`usage`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -4070,9 +4115,43 @@ public struct WireCockpitSubscriptionHistory: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
         try c.encode(`sources`, forKey: .`sources`)
+        try c.encodeIfPresent(`usage`, forKey: .`usage`)
     }
     private func validate() throws {
         try WireValidation.reference(`subscriptionRef`)
+    }
+}
+
+public struct WireCockpitSubscriptionUsage: Codable, Sendable {
+    public let `today`: WireCockpitRangeUsage
+    public let `recent7d`: WireCockpitRangeUsage
+    public let `recent30d`: WireCockpitRangeUsage
+    private enum CodingKeys: String, CodingKey {
+        case `today`
+        case `recent7d`
+        case `recent30d`
+    }
+    public init(`today`: WireCockpitRangeUsage, `recent7d`: WireCockpitRangeUsage, `recent30d`: WireCockpitRangeUsage) throws {
+        self.`today` = `today`
+        self.`recent7d` = `recent7d`
+        self.`recent30d` = `recent30d`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`today` = try c.decode(WireCockpitRangeUsage.self, forKey: .`today`)
+        self.`recent7d` = try c.decode(WireCockpitRangeUsage.self, forKey: .`recent7d`)
+        self.`recent30d` = try c.decode(WireCockpitRangeUsage.self, forKey: .`recent30d`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`today`, forKey: .`today`)
+        try c.encode(`recent7d`, forKey: .`recent7d`)
+        try c.encode(`recent30d`, forKey: .`recent30d`)
+    }
+    private func validate() throws {
     }
 }
 

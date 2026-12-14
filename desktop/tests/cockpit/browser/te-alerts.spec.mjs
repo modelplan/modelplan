@@ -129,7 +129,10 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
   await expect(name).toHaveText('Claude Code');
   await expect(name).toHaveCSS('white-space', 'nowrap');
-  expect(await name.evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
+  // The signed Deck grid gives the name column 76 px beside two quota columns and the usage column: names stay on one line and
+  // ellipsize with their full text in the tooltip.
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(name).toHaveAttribute('title', 'Claude Code');
   claude.name.zh = 'Claude Code Enterprise';
   Object.assign(claude.accounts[0], { valueState: 'current', observedAt: now.toISOString(),
     freshUntil: '2026-11-04T13:00:00Z', plan: { ...claude.accounts[0].plan, name: { en: 'Enterprise', zh: 'Enterprise 周额 · 储备 2 次' } } });
@@ -139,7 +142,8 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   await expect(plan).toHaveText('Enterprise 周额 · 储备 2 次');
   for (const label of [name, plan]) {
     await expect(label).toHaveCSS('white-space', 'nowrap');
-    expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(label).toHaveAttribute('title', /\S/);
   }
   await key.press('Enter'); await key.press('Enter');
   await expect(list.locator('li[data-unread=true]')).toHaveCount(0);
@@ -149,7 +153,7 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   await expect(list).not.toContainText('没有未读提醒');
 });
 
-test('Alerts preserves the weekly and other columns when only the five-hour reading is missing', async ({ page }) => {
+test('Alerts keeps the weekly column and its tighter long window when only the five-hour reading is missing', async ({ page }) => {
   const data = reminderFixture();
   const row = data.projection.rows[1];
   const account = row.accounts[0];
@@ -167,8 +171,10 @@ test('Alerts preserves the weekly and other columns when only the five-hour read
 
   for (const open of [false, true]) {
     await expect(key).toHaveAttribute('aria-pressed', String(open));
-    await expect(readings).toHaveCount(2);
-    for (const [index, text] of ['71%', '64%'].entries()) {
+    // Signed redesign: the Week column shows the tighter long window under its own name; the 5-hour column stays blank.
+    await expect(readings).toHaveCount(1);
+    await expect(readings.first()).toContainText('Month');
+    for (const [index, text] of ['64%'].entries()) {
       const reading = readings.nth(index);
       await expect(reading.locator('[data-role=reading-number]')).toHaveText(text);
       const label = await headings.nth(index + 1).boundingBox();

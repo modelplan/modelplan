@@ -126,6 +126,19 @@ test('Signed Glance usage follows the host range and verified subscription bindi
   expect(await receive('shell', { ...shell, range: '7d', scope: member })).toBe(true);
   await expect(title).toHaveText(/Usage · 7/);
   await expect(usage.first()).toHaveText(/3 M≈\$3/);
+
+  data.history.subscriptions[0].usage = {
+    today: { state: 'measured', tokens: 0, unit: 'total' },
+    recent7d: { state: 'measured', tokens: 42_000, unit: 'total', estimatedUsd: 2 },
+    recent30d: { state: 'not-reported', tokens: 0, unit: 'total' },
+  };
+  expect(await receive('display', { data })).toBe(true);
+  await expect(usage.first()).toHaveText(/42 K≈\$2/);
+  expect(await receive('shell', { ...shell, range: 'today', scope: member })).toBe(true);
+  await expect(usage.first()).toHaveText('0');
+  expect(await receive('shell', { ...shell, range: '30d', scope: member })).toBe(true);
+  await expect(usage.first()).toHaveText('No record');
+  expect(await receive('shell', { ...shell, range: '7d', scope: member })).toBe(true);
   data.history.subscriptions = [];
   expect(await receive('display', { data })).toBe(true);
   await expect(usage.first()).toHaveText('No record');
