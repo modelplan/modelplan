@@ -1,14 +1,16 @@
 # ModelPlanTEShell (D822 Metal spike)
 
 Static TE Deck shell (aluminium plate, key holes, porcelain caps, knob, range slot, LCD inset wall) rendered with Metal,
-ported from the frozen D26 prototype's WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path
-D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
+ported from the FROZEN D26 prototype (`d26-final.html`, md5 eff28214, D837: Astra's unified light `light89` and LCD
+edge option B) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
 
 - `Sources/ModelPlanTEShell/TEShellShader.swift`: the MSL port. Line-for-line with the GLSL; GLSL-only semantics are
   spelled out (`gmod` for `mod`, `atan2`, `rsqrt`, vector `mix`/`clamp` with scalar weights).
-- `Scenes/*.scene.json`: the exact uniform values the prototype draws the deck with (silver, black), captured in WebKit
-  by `tools/capture-reference.mjs`. Every light, shadow and finish value the prototype passes as a uniform is a scene
-  parameter; the remaining constants are the prototype shader's own literals, kept identical.
+- `Scenes/*.scene.json`: per theme, the exact uniform values the prototype draws the deck with (captured in WebKit by
+  `tools/capture-reference.mjs`) and `params`, the material parameter table (D833): every light, shadow and finish
+  constant the shader uses, by name (`TEShellShader.parameterNames` is the buffer order). Tuning edits this table only.
+  Debug builds read `TESHELL_PARAMS=<file.json>` overrides at render time; `TEShellRenderer.parameterOverrides` does the
+  same from code. Geometry constants (knob radii, tick layout, world scale) stay in the shader.
 - Colour pipeline: sRGB-encoded values end to end (no linearisation, as in the prototype), `rgba8Unorm` / `bgra8Unorm`
   targets (not `_srgb`) tagged sRGB, premultiplied output with blending off and a transparent clear, fast math off.
 - y: Metal's `[[position]]` is top-left, WebGL's `gl_FragCoord` bottom-left; the fragment entry hands the prototype the

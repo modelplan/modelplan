@@ -5,7 +5,8 @@
 //  - the material canvas itself (premultiplied RGBA from gl.readPixels, rows top-down) at DPR 2.
 // The material layer is the canvas only: no DOM text, ink or lamps.
 // Usage: PLAYWRIGHT_MODULE=<dir>/node_modules/playwright node capture-reference.mjs <d26-proto.html> <out dir>
-// Writes <out>/<theme>.scene.json (uniforms, committed as Sources/ModelPlanTEShell/Scenes/) and <out>/<theme>.rgba.gz
+// Writes <out>/<theme>.scene.json (uniforms; with PARAMS_FROM=<Scenes dir> it keeps that dir's "params" table, which is
+// maintained by hand and is the material source of truth (D833)) and <out>/<theme>.rgba.gz
 // (raw premultiplied canvas, not committed) plus <theme>.png (straight alpha, for people).
 import fs from "node:fs";
 import path from "node:path";
@@ -66,6 +67,7 @@ try {
     fs.writeFileSync(path.join(out, theme + ".png"), Buffer.from(r.png, "base64"));
     const scene = { theme, source: path.basename(proto), browser: result.browser, size: r.size, pixels: [r.w, r.h], dpr: r.dpr * (+r.z || 1),
       uniforms: Object.fromEntries(Object.entries(r.uniforms).sort().map(([k, x]) => [k, x.v])) };
+    if (process.env.PARAMS_FROM) scene.params = JSON.parse(fs.readFileSync(path.join(process.env.PARAMS_FROM, theme + ".scene.json"), "utf8")).params;
     fs.writeFileSync(path.join(out, theme + ".scene.json"), JSON.stringify(scene, null, 1) + "\n");
     result.themes[theme] = { cls: r.cls, err: r.err, pixels: [r.w, r.h], dpr: r.dpr, z: r.z, size: r.size, uniforms: Object.keys(r.uniforms).length };
   }

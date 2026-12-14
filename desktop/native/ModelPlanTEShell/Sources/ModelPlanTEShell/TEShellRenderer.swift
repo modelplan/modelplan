@@ -17,6 +17,8 @@ public final class TEShellRenderer {
   public let device: MTLDevice
   public let pipeline: MTLRenderPipelineState
   public let queue: MTLCommandQueue
+  /// Parameter overrides applied on top of each scene's table (tuning). Debug builds start from TESHELL_PARAMS.
+  public var parameterOverrides: [String: Double] = TEShellParams.debugOverrides()
   /// Size of the fragment uniform buffer as the compiled shader declares it (reflection).
   public let uniformBufferSize: Int
 
@@ -60,9 +62,11 @@ public final class TEShellRenderer {
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
     var u = try uniforms(scene, dpr: dpr)
+    var k = try TEShellParams.pack(scene.params, overrides: parameterOverrides)
     guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("render encoder") }
     enc.setRenderPipelineState(pipeline)
     enc.setFragmentBytes(&u, length: u.count * MemoryLayout<Float>.stride, index: 0)
+    enc.setFragmentBytes(&k, length: k.count * MemoryLayout<Float>.stride, index: 1)
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
   }
