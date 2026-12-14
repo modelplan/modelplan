@@ -255,8 +255,15 @@ func Parse(component string, b []byte) (*Digest, error) {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, err
 	}
-	if raw.SchemaVersion != 1 || raw.Kind != ComponentClient || raw.Data == nil {
+	if (raw.SchemaVersion != 1 && raw.SchemaVersion != 2) || raw.Kind != ComponentClient || raw.Data == nil {
 		return nil, errors.New("client: unsupported schema")
+	}
+	if raw.SchemaVersion == 2 { // record-packed transport of the same data
+		data, err := expandRecordTable(raw.Data)
+		if err != nil {
+			return nil, err
+		}
+		raw.Data = data
 	}
 	screened, dropped, err := screenClientV16(raw.Data) // client-v1.6: drops malformed optional fields
 	if err != nil {
