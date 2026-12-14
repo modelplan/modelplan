@@ -234,7 +234,9 @@ private actor RingCardClient: EngineClient {
         XCTAssertEqual(dock.interactionControllerForChecks?.presentation?.card.subscriptionID, id)
     }
 
-    func testThePointerRestingOnTheWidgetBodyAwayFromTheTileClosesTheCardOnTheNextSample() async throws {
+    /// D24: the TE widget is one hover region (its whole frame is painted), so the body holds the card; the card
+    /// closes only after the pointer leaves the widget and the 250 ms leave delay passes.
+    func testThePointerRestingOnTheWidgetBodyHoldsTheCardAndLeavingItClosesAfterTheLeaveDelay() async throws {
         let (dock, _, tile) = try await widget()
         let placement = try XCTUnwrap(dock.edgePresentation?.placement)
         let view = dock.dockView
@@ -247,11 +249,17 @@ private actor RingCardClient: EngineClient {
         let global = try XCTUnwrap(StaticDockPreviewHost.interactionGlobal(CGRect(origin: local, size: CGSize(width: 1, height: 1)),
                                                                          view: view, frame: placement.frame, expanded: true))
         pointer = CGPoint(x: global.midX, y: global.midY)
-        XCTAssertEqual(dock.interactionEnvironment().insideShared, false, "The body does not hold the card")
+        XCTAssertEqual(dock.interactionEnvironment().insideShared, true, "The TE widget body holds the card (D24)")
+        tick(dock, 0.1); tick(dock, 0.3)
+        XCTAssertFalse(dock.card.isHidden, "A pointer resting on the widget body keeps the card open")
+        pointer = CGPoint(x: 700, y: 450)
+        XCTAssertEqual(dock.interactionEnvironment().insideShared, false, "Away from the widget nothing holds the card")
         tick(dock, 0.1)
-        XCTAssertFalse(dock.card.isHidden, "The first outside sample arms the close")
-        tick(dock, 0.26)
-        XCTAssertTrue(dock.card.isHidden)
+        XCTAssertFalse(dock.card.isHidden, "The first outside sample arms the 250 ms leave")
+        tick(dock, 0.1)
+        XCTAssertFalse(dock.card.isHidden, "The card stays until the leave delay passes")
+        tick(dock, 0.16)
+        XCTAssertTrue(dock.card.isHidden, "The next sample after the leave delay closes it")
     }
 
     func testTheBandBetweenTileAndCardHoldsTheCard() async throws {
