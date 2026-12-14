@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
 	"github.com/modelplan/modelplan/cli/internal/modelid"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -37,6 +38,18 @@ func init() { registerReaderAdapter(antigravityAdapter{}) }
 
 func (antigravityAdapter) Detect(ctx context.Context) adapterTarget {
 	return adapterTarget{servers: discoverAntigravityServers(ctx)}
+}
+
+func (antigravityAdapter) Vendor() string { return "antigravity" }
+
+// The three runtime routes share one request budget and move on only when the previous one found nothing (the
+// registry selection for antigravity). antigravity.local_history has its own Local permission and stays with the host.
+func (antigravityAdapter) Routes() []contract.Route {
+	fallback := []string{"not_found", "no_figures"}
+	route := func(id string, priority int) contract.Route {
+		return contract.Route{ID: id, Permission: consent.ScopeAntigravityRuntimeUsage, Priority: priority, BudgetGroup: "antigravity.runtime", FallbackOn: fallback}
+	}
+	return []contract.Route{route("antigravity.hub", 1), route("antigravity.language_server", 2), route("antigravity.agy_cli", 3)}
 }
 
 func (antigravityAdapter) ConsentScope() string    { return consent.ScopeAntigravityRuntimeUsage }
