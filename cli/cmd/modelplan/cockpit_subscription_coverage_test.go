@@ -18,7 +18,7 @@ import (
 // F03 (audit 2026-12-14): a month of Codex history must not make Claude's range look complete when Claude history
 // was granted today. Invariant: a subscription range is "measured" only when every source it counts has history
 // covering the whole range under its current grant and clear boundary; otherwise it is "not-reported".
-func TestCockpitSubscriptionUsageCoverageIsPerSource(t *testing.T) {
+func TestD794_F03_SubscriptionUsageCoverageIsPerSource(t *testing.T) {
 	oldLocal, oldNow := time.Local, cockpitHistoryNow
 	time.Local, cockpitHistoryNow = time.UTC, func() time.Time { return time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC) }
 	t.Cleanup(func() { time.Local, cockpitHistoryNow = oldLocal, oldNow })
