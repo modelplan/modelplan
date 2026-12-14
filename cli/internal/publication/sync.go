@@ -460,8 +460,9 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 		Confirms    string    `json:"confirms"`
 		PublishedAt time.Time `json:"publishedAt"`
 		Schedule    *struct {
-			From    time.Time `json:"from"`
-			Through time.Time `json:"through"`
+			Precision string    `json:"precision"`
+			From      time.Time `json:"from"`
+			Through   time.Time `json:"through"`
 		} `json:"schedule"`
 	}
 	var announced []record
@@ -491,6 +492,11 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 				end = r.Schedule.From
 			}
 			if !end.IsZero() {
+				// A date-only marker denotes the whole final calendar day (resetevents.scheduleEnd), so the
+				// awaiting-confirmation day starts when that day ends, not at its midnight marker.
+				if r.Schedule.Precision == "date" {
+					end = end.AddDate(0, 0, 1)
+				}
 				until = end.Add(awaitingConfirmation)
 			}
 		} else if !r.PublishedAt.IsZero() {
