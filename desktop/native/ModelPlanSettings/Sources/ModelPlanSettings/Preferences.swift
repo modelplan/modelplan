@@ -99,6 +99,7 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var haptics = true
     public var selfTest = true
     public var tourSeen: Bool?
+    public var dismissedSubscriptions: [String]?
 }
 
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
@@ -205,7 +206,10 @@ public struct SettingsPreferences: Codable, Sendable {
     }
     public func validate() throws {
         func validID(_ id: String) -> Bool { !id.isEmpty && id.utf8.count <= 256 && !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
-        guard dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
+        let dismissed = te.dismissedSubscriptions ?? []
+        guard dismissed.count <= 64, Set(dismissed).count == dismissed.count,
+              dismissed.allSatisfy({ $0.range(of: "^[a-z0-9][a-z0-9#_.:-]{0,127}$", options: .regularExpression) != nil }),
+              dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
               (Self.redBelowChoices + [16]).contains(redBelow), yellowBelowChoices.contains(yellowBelow), [100, 150, 300].contains(revealMilliseconds),
               [150, 200, 250].contains(beatMilliseconds),
               openShortcut.isValid || openShortcut.isUnassigned, dockShortcut.isValid || dockShortcut.isUnassigned,

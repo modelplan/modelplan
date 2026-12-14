@@ -6,6 +6,26 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.89 (2026-12-13)
+
+- Restore quota widget slots for previously read subscriptions when their readings are unavailable, and keep the English consent sheet's scope names alongside the concrete read locations.
+
+- Restore native Settings in TE and match subscriptions across management, Deck, Glance, and the widget.
+
+## CLI v0.5.88 (2026-12-13)
+
+- Beta builds of the Mac app now open the cockpit (the TE deck) from the menu bar, so a beta copy updates straight to it; stable builds keep the cockpit entry closed.
+
+- Prevent Copilot quota from an older cache from reappearing after sign-out and a failed refresh.
+
+- Codex no longer keeps showing an earlier credits balance after Codex reports that sign-in is required.
+
+- Usage and Where show model keys and observed effort from verified session history, even when the displayed session list is capped.
+
+- TE restores clickable effort previews and visible keyboard focus, keeps crowded chart labels apart, and makes models seen in the selected session history range available on the model page and keys, including models without published scores.
+
+- TE Where shows how many sessions were left out of the current page when the session list is capped.
+
 ## CLI v0.5.87 (2026-12-13)
 
 - A scoped Forget of Codex's saved sign-in or of Claude Code's local history no longer erases quota history that other readings produced after an older engine (CLI 0.5.82 or earlier, as the desktop app bundled) rewrote the ledgers. Those engines drop the per-row provenance when they rewrite `cycles.json` or `pace.json`, so the provenance is now also kept in `cycles-feeds.json` and `pace-feeds.json` beside them, which they never open. Forget and disconnect remove the erased rows from these files too. A row that an older engine itself advanced after this still counts as untracked, because that engine could have read the saved sign-in without recording it.
