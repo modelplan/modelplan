@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {conforms} from '../../../cockpit/.tmp/compiled/src/schema.js';
+import {definitions} from '../../../cockpit/.tmp/compiled/generated/wire.js';
+
+// Q1: the Go producer's golden captures (cli/internal/swiftwire/captures.go windowDeadlinesCapture), as a
+// windowDeadlinesV1 client and an older one read them. The web validator accepts both; only the new one
+// carries the deadlines Go computed.
+const capture=name=>JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/'+name,import.meta.url),'utf8')).result.data.projection;
+const current=capture('rows-window-deadlines.json'),legacy=capture('rows-window-deadlines-legacy.json');
+const account=projection=>projection.rows.find(row=>row.id==='kimi').accounts[0];
+
+test('Q1: both replies conform to the generated web schema',()=>{
+ const ref={$ref:'#/$defs/RowsProjection'};
+ assert.equal(conforms(current,ref,definitions),true);
+ assert.equal(conforms(legacy,ref,definitions),true);
+ // The web validator refuses keys it does not know, which is why the deadlines need negotiating.
+ const stray=structuredClone(legacy);account(stray).windows[0].unknownKey=1;
+ assert.equal(conforms(stray,ref,definitions),false);
+});
+
+test('Q1: each window and the wallet carry their own deadline; the old reply carries none',()=>{
+ const now=account(current),old=account(legacy);
+ const short=now.windows.find(w=>w.role==='session'),weekly=now.windows.find(w=>w.role==='weekly');
+ assert.equal(short.displayEnds,'reset');
+ assert.equal(short.displayUntil,short.resetsAt);
+ assert.equal(weekly.displayEnds,'retention');
+ assert.equal(Date.parse(weekly.displayUntil)-Date.parse(weekly.observedAt),24*3600e3);
+ assert.equal(Date.parse(now.credits.displayUntil)-Date.parse(now.credits.observedAt),24*3600e3);
+ assert.equal(now.nextChangeAt,now.credits.displayUntil);
+ assert.equal(old.nextChangeAt,undefined);
+ assert.equal(old.credits.displayUntil,undefined);
+ for (const w of old.windows) assert.deepEqual([w.displayUntil,w.displayEnds,w.nextChangeAt],[undefined,undefined,undefined]);
+});

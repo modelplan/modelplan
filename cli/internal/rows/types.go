@@ -118,6 +118,11 @@ type Account struct {
 	FreshUntil       *time.Time        `json:"freshUntil" null:"coalesced"`
 	LastFailure      *Failure          `json:"lastFailure" null:"coalesced"`
 	Windows          []Window          `json:"windows"`
+	// NextChangeAt (Q1, windowDeadlinesV1): the earliest instant after the snapshot at which a value of
+	// this account changes meaning from the clock alone (a window's stale hint, validity or display
+	// deadline, the wallet's display deadline, the fresh account going stale, an activity lamp going
+	// out). A client asks for a new snapshot then. Absent when nothing is scheduled.
+	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
 }
 
 // AccountToday contains only observed values; omission means unknown.
@@ -156,6 +161,10 @@ type Credits struct {
 	// BaselineSince is when that peak was seen. Both absent when unknown or not positive; API accounts only.
 	Baseline      *float64   `json:"baseline,omitempty" null:"forbidden" schema:"minimum=0"`
 	BaselineSince *time.Time `json:"baselineSince,omitempty" null:"forbidden"`
+	// ObservedAt/DisplayUntil (Q1, windowDeadlinesV1): when this balance was read, and the instant after
+	// which it is no longer shown (its own retention ceiling, independent of every window). Absent when unknown.
+	ObservedAt   *time.Time `json:"observedAt,omitempty" null:"forbidden"`
+	DisplayUntil *time.Time `json:"displayUntil,omitempty" null:"forbidden"`
 }
 
 type Failure struct {
@@ -185,6 +194,15 @@ type Window struct {
 	// Full marks a limit that may run over (Copilot overage): 100% used is full, not used up (D507). It rides on the window
 	// because an unbound reading has no subscription ref for the per-subscription forecast list to key on. Absent otherwise.
 	Full bool `json:"full,omitempty" null:"forbidden"`
+	// DisplayUntil (Q1, windowDeadlinesV1): after this instant the window's value is no longer shown;
+	// a client drops RemainingPercent then and asks for a new snapshot. It is the earlier of the window's
+	// reset and the retention ceiling after this window's own observation, never renewed by a failed or
+	// partial refresh. DisplayEnds names which clock set it. Both absent when no deadline is known.
+	DisplayUntil *time.Time `json:"displayUntil,omitempty" null:"forbidden"`
+	DisplayEnds  DisplayEnd `json:"displayEnds,omitempty" null:"forbidden"`
+	// NextChangeAt (Q1): the earliest instant after the snapshot at which this window changes meaning from
+	// the clock alone: its stale hint (StaleHintAfter after observation), ValidUntil, or DisplayUntil.
+	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
 	// Forecast stays out of the rows contract; the cockpit details project it when negotiated.
 	Forecast *WindowForecast `json:"-"`
 }

@@ -182,7 +182,9 @@
                   "unit": "synthetic",
                   "currency": "USD",
                   "baseline": 42.5,
-                  "baselineSince": "2026-10-29T12:00:00.123456789Z"
+                  "baselineSince": "2026-10-29T12:00:00.123456789Z",
+                  "observedAt": "2026-10-29T12:00:00.123456789Z",
+                  "displayUntil": "2026-10-29T12:00:00.123456789Z"
                 },
                 "valueState": "current",
                 "observedAt": "2026-10-29T12:00:00.123456789Z",
@@ -213,9 +215,13 @@
                     "resetsAt": "2026-10-29T12:00:00.123456789Z",
                     "observedAt": "2026-10-29T12:00:00.123456789Z",
                     "current": false,
-                    "validUntil": "2026-10-29T12:00:00.123456789Z"
+                    "validUntil": "2026-10-29T12:00:00.123456789Z",
+                    "displayUntil": "2026-10-29T12:00:00.123456789Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
                   }
-                ]
+                ],
+                "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
               }
             ],
             "expiresAt": "2026-10-29T12:00:00.123456789Z",
