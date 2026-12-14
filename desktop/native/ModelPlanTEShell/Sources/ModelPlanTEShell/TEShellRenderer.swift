@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import CoreGraphics
+import ModelPlanTEShellVisuals
 import Foundation
 import ImageIO
 import Metal
@@ -31,12 +32,12 @@ public final class TEShellRenderer {
     options.fastMathEnabled = false
     options.preserveInvariance = true
     let library: MTLLibrary
-    do { library = try device.makeLibrary(source: TEShellShader.source, options: options) } catch {
+    do { library = try device.makeLibrary(source: TEShellVisuals.shaderSource, options: options) } catch {
       throw TEShellError.shader(String(describing: error))
     }
     let d = MTLRenderPipelineDescriptor()
-    d.vertexFunction = library.makeFunction(name: TEShellShader.vertexFunction)
-    d.fragmentFunction = library.makeFunction(name: TEShellShader.fragmentFunction)
+    d.vertexFunction = library.makeFunction(name: TEShellVisuals.vertexFunction)
+    d.fragmentFunction = library.makeFunction(name: TEShellVisuals.fragmentFunction)
     d.colorAttachments[0].pixelFormat = pixelFormat
     d.colorAttachments[0].isBlendingEnabled = false
     var reflection: MTLRenderPipelineReflection?

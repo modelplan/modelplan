@@ -1,12 +1,22 @@
-// SPDX-License-Identifier: MIT
-// Metal Shading Language source of the TE Deck shell material (see the header comment inside the source).
-// Compiled at run time with fast math off, so the maths matches the WebGL2 prototype's highp floats.
+// SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
+// Copyright (c) 2026 ModelPlan. All rights reserved.
+// The official TE Deck shell material (D822): the Metal port of the frozen D26 prototype shader (D837) and its scene
+// files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
+// (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
+import Foundation
 
-enum TEShellShader {
-  static let vertexFunction = "teShellVertex"
-  static let fragmentFunction = "teShellFragment"
+public enum TEShellVisuals {
+  public static let vertexFunction = "teShellVertex"
+  public static let fragmentFunction = "teShellFragment"
+  public static let themes = ["silver", "black"]
+
+  /// URL of a bundled scene file (uniforms + params) for a theme.
+  public static func sceneURL(_ theme: String) -> URL? {
+    Bundle.module.url(forResource: theme, withExtension: "scene.json", subdirectory: "Scenes")
+  }
+
   /// Names of the shader's material parameters, in buffer order (P[0], P[1], ...). Values live in the scene files.
-  static let parameterNames: [String] = [
+  public static let parameterNames: [String] = [
     "studio.minZ",
     "studio.spreadX",
     "studio.specFalloff",
@@ -192,8 +202,11 @@ enum TEShellShader {
     "cap.shoulder",
     "cap.press",
   ]
-  static let source = #"""
-// SPDX-License-Identifier: MIT
+
+  /// Metal Shading Language source; compiled at run time with fast math off.
+  public static let shaderSource = #"""
+// SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
+// Copyright (c) 2026 ModelPlan. Portions derived from oyn remain MIT (desktop/native/ModelPlanTEShell/LICENSE-oyn.txt).
 // TE Deck shell material: Metal port of the FROZEN D26 prototype shader (d26-final.html, md5 eff28214, D837), the
 // recorderScene path with Astra's unified light (light89) and LCD edge option B. Ported line by line; every light,
 // shadow and material constant is a parameter (P[i], see TEShellParams.swift and the scene file's "params"), so tuning

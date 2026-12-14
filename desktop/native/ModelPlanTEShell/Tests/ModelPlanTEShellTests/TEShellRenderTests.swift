@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanTEShellVisuals
 import Metal
 import XCTest
 @testable import ModelPlanTEShell
@@ -20,25 +21,25 @@ final class TEShellRenderTests: XCTestCase {
 
   /// D833: every light, shadow and material constant is a scene parameter; the table and the shader cannot drift.
   func testD833EveryShaderParameterComesFromTheScene() throws {
-    XCTAssertEqual(Set(TEShellShader.parameterNames).count, TEShellShader.parameterNames.count, "duplicate parameter name")
+    XCTAssertEqual(Set(TEShellVisuals.parameterNames).count, TEShellVisuals.parameterNames.count, "duplicate parameter name")
     for theme in TEShellScene.themes {
       let s = try TEShellScene.bundled(theme)
-      XCTAssertEqual(Set(s.params.keys), Set(TEShellShader.parameterNames), theme)
-      XCTAssertEqual(try TEShellParams.pack(s.params).count, TEShellShader.parameterNames.count, theme)
+      XCTAssertEqual(Set(s.params.keys), Set(TEShellVisuals.parameterNames), theme)
+      XCTAssertEqual(try TEShellParams.pack(s.params).count, TEShellVisuals.parameterNames.count, theme)
     }
     // The source reads parameters only through P[i] with i inside the table.
-    let src = TEShellShader.source
+    let src = TEShellVisuals.shaderSource
     let re = try NSRegularExpression(pattern: #"P\[(\d+)\]"#)
     let ns = src as NSString
     let used = Set(re.matches(in: src, range: NSRange(location: 0, length: ns.length)).compactMap { Int(ns.substring(with: $0.range(at: 1))) })
-    XCTAssertEqual(used, Set(0..<TEShellShader.parameterNames.count))
+    XCTAssertEqual(used, Set(0..<TEShellVisuals.parameterNames.count))
   }
 
   func testOverrideChangesOnlyItsParameter() throws {
     let s = try TEShellScene.bundled("silver")
     let base = try TEShellParams.pack(s.params)
     let moved = try TEShellParams.pack(s.params, overrides: ["lcd.wall": 3.0])
-    let i = TEShellShader.parameterNames.firstIndex(of: "lcd.wall")!
+    let i = TEShellVisuals.parameterNames.firstIndex(of: "lcd.wall")!
     XCTAssertEqual(moved[i], 3.0)
     XCTAssertEqual(zip(base, moved).filter { $0 != $1 }.count, 1)
     XCTAssertThrowsError(try TEShellParams.pack(s.params, overrides: ["no.such.param": 1]))

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanTEShellVisuals
 
 public enum TEShellError: Error, CustomStringConvertible {
   case noMetalDevice
@@ -44,10 +45,10 @@ public struct TEShellScene: Codable, Sendable {
     return (c[0], c[1])
   }
 
-  public static let themes = ["silver", "black"]
+  public static let themes = TEShellVisuals.themes
 
   public static func bundled(_ theme: String) throws -> TEShellScene {
-    guard let url = Bundle.module.url(forResource: theme, withExtension: "scene.json", subdirectory: "Scenes") else {
+    guard let url = TEShellVisuals.sceneURL(theme) else {
       throw TEShellError.missingScene(theme)
     }
     return try load(url)

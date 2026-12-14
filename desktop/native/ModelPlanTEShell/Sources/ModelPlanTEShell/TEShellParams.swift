@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanTEShellVisuals
 
 /// The material parameter table (D833): every light, shadow and finish constant of the frozen D26 shader, by name.
 /// The scene file is the single source of the values; the shader reads them from buffer(1) in
-/// `TEShellShader.parameterNames` order. Tuning changes parameters only, never the shader.
+/// `TEShellVisuals.parameterNames` order. Tuning changes parameters only, never the shader.
 public enum TEShellParams {
-  public static var names: [String] { TEShellShader.parameterNames }
+  public static var names: [String] { TEShellVisuals.parameterNames }
 
   /// Packs named values in shader order. A missing or unknown name is an error, so the table and the shader cannot drift.
   public static func pack(_ params: [String: Double], overrides: [String: Double] = [:]) throws -> [Float] {

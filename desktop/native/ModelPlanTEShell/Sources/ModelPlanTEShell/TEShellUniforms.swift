@@ -2,7 +2,7 @@
 // Packs a prototype scene (the uniform values the D26 WebGL2 layer draws with) into the Metal uniform block.
 // Every light, shadow and finish value is a scene parameter: a new prototype material block drops in as a new scene file.
 
-/// One slot in `TEUniforms` (TEShellShader.swift): the float4 index and first component a prototype uniform lands in.
+/// One slot in `TEUniforms` (TEShellVisuals.swift in desktop/official-visuals/te-shell): the float4 index and first component a prototype uniform lands in.
 struct TEUniformSlot {
   let slot: Int
   let component: Int
