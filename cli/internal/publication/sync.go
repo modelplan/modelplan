@@ -389,12 +389,15 @@ func ResetPending(s *store.Store, st store.State, now time.Time) bool {
 	if err != nil || sum(b) != st.ComponentHash {
 		return false
 	}
-	var o struct {
-		Data struct {
-			Resets []json.RawMessage `json:"resets"`
-		} `json:"data"`
+	// The same decode path as the digest: a schemaVersion 2 body carries its resets inside the record table.
+	data, err := digest.ClientData(b)
+	if err != nil {
+		return false
 	}
-	return json.Unmarshal(b, &o) == nil && HasPendingReset(o.Data.Resets, now)
+	var o struct {
+		Resets []json.RawMessage `json:"resets"`
+	}
+	return json.Unmarshal(data, &o) == nil && HasPendingReset(o.Resets, now)
 }
 
 // failureWait is the delay before the next unforced check after n consecutive failures:
