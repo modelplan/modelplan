@@ -126,6 +126,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			}
 			out.Subscriptions = append(out.Subscriptions, entry)
 		}
+		cockpitSubscriptionUsage(&out, now)
 	}
 	return out, ctx.Err()
 }

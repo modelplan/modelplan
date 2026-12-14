@@ -66,19 +66,23 @@ const quotaHomeDesignFixture = () => {
     observedRequests: 0, generationTps: null, cacheHitRatio: null };
   const ranking = { attribution: 'source', measure: 'observed-output-tokens',
     recent7d: { entities: 0, top: [], totalObservedOutputTokens: 0 }, recent30d: { entities: 0, top: [], totalObservedOutputTokens: 0 } };
-  const scopes = data.projection.rows.map(row => ({
+  // Go-shaped (D794): provenance is ["local-history"], bindings sit under subscriptions[].sources, and Go sends each
+  // subscription's range usage with an explicit state. The page displays it without inferring anything.
+  const measured = (tokens, estimatedUsd) => ({ state: 'measured', tokens, unit: 'total', ...(estimatedUsd === undefined ? {} : { estimatedUsd }) });
+  const usages = [
+    { today: measured(300_000_000, 30), recent7d: measured(3_900_000_000, 410), recent30d: measured(4_000_000_000, 420) },
+    { today: measured(1_000_000_000, 90), recent7d: measured(1_000_000_000, 90), recent30d: measured(1_000_000_000, 90) },
+    { today: measured(0), recent7d: measured(0), recent30d: measured(0) },
+  ];
+  const scopes = data.projection.rows.slice(0, 3).map((row, index) => ({
     subscriptionRef: row.accounts[0].subscriptionRef,
     sources: [{ source: row.id, bindingBasis: 'source-wide-current-binding', recent7d: blank, recent30d: blank }],
+    usage: usages[index],
   }));
-  const day = (at, source, pricedTokens, estimatedUsd) => ({ at, source, pricedTokens, estimatedUsd, unpricedTokens: 0 });
   data.history = {
     version: 1, coverage: 'local-history', dailyFrom: '2026-10-06', recordingSince: null, cycles: [],
-    sources: ['codex', 'claude', 'cursor'], subscriptions: scopes.slice(0, 3),
+    sources: ['local-history'], subscriptions: scopes,
     daily: [], hourly: [], models: ranking, tools: ranking, projects: { recent7d: [], recent30d: [] },
-    cost: { currency: 'USD', basis: 'api-list-price', pricesAsOf: '2026-11-04', hourly: [],
-      daily: [day('2026-11-03', 'codex', 3_600_000_000, 380), day('2026-11-04', 'codex', 300_000_000, 30),
-        day('2026-10-18', 'codex', 100_000_000, 10), day('2026-11-04', 'claude', 1_000_000_000, 90)],
-      models: { today: [], recent7d: [], recent30d: [] } },
   };
   return data;
 };
@@ -107,10 +111,24 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   await expect(cells.nth(0)).toContainText('4 B token');
 
   const ambiguous = quotaHomeDesignFixture();
-  ambiguous.history.subscriptions[1].sources.push(ambiguous.history.subscriptions[0].sources[0]);
+  // Go withholds a source bound to two subscriptions: its subscription is not reported, never a zero.
+  ambiguous.history.subscriptions[0].usage = Object.fromEntries(['today', 'recent7d', 'recent30d'].map(key => [key, { state: 'not-reported', tokens: 0, unit: 'total' }]));
   expect(await receive('display', { data: ambiguous })).toBe(true);
   await expect(cells.nth(0)).toContainText('没有记录');
   await expect(cells.nth(1)).toContainText('1 B token');
+});
+
+test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound range shows 0 token and no use', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'en', reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  expect(data.history.sources).toEqual(['local-history']);
+  expect(await receive('display', { data })).toBe(true);
+  const cells = page.locator('[data-role=quota-home-usage]');
+  await expect(cells.nth(2)).toContainText('0 token');
+  await expect(cells.nth(2)).toContainText('No use in this range');
+  // A subscription Go does not report stays unavailable, and the page never turns it into a zero.
+  await expect(cells.nth(3)).toContainText('Not reported');
+  await expect(cells.nth(3)).not.toContainText('0 token');
 });
 
 test('Signed Deck redesign: use a tighter specialty in its own quota column and keep every window in detail', async ({ page }) => {
