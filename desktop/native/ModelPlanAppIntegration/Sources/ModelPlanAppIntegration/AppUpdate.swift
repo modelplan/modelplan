@@ -42,6 +42,55 @@ public struct AppUpdateConfiguration: Equatable, Sendable {
     }
 }
 
+/// A TE offer outlives the updater session, but belongs to one installed build and selected feed.
+struct TEUpdateOfferStore {
+    struct Offer: Codable {
+        fileprivate let installedVersion: String
+        fileprivate let installedBuild: String
+        fileprivate let channel: UpdateChannel
+        let version: String
+        let acknowledged: Bool
+    }
+
+    private let file: URL
+    private let installedVersion: String
+    private let installedBuild: String
+
+    init?(directory: URL, info: [String: Any]) {
+        guard let version = info["CFBundleShortVersionString"] as? String, Self.validVersion(version),
+              let build = info["CFBundleVersion"] as? String, build.utf8.count <= 32,
+              build.range(of: #"\A[0-9]+(?:\.[0-9]+){0,2}\z"#, options: .regularExpression) != nil else { return nil }
+        file = directory.appendingPathComponent("te-update-offer.json")
+        installedVersion = version
+        installedBuild = build
+    }
+
+    static func validVersion(_ version: String) -> Bool {
+        !version.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
+            SettingsAbout(appVersion: version).version == version && version != "unknown"
+    }
+
+    func load(channel: UpdateChannel) -> Offer? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 513), data.count <= 512,
+              let offer = try? JSONDecoder().decode(Offer.self, from: data),
+              offer.installedVersion == installedVersion, offer.installedBuild == installedBuild,
+              offer.channel == channel, Self.validVersion(offer.version) else { return nil }
+        return offer
+    }
+
+    func save(version: String, acknowledged: Bool, channel: UpdateChannel) {
+        guard Self.validVersion(version) else { return }
+        let offer = Offer(installedVersion: installedVersion, installedBuild: installedBuild, channel: channel,
+                          version: version, acknowledged: acknowledged)
+        guard let data = try? JSONEncoder().encode(offer) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
+    func clear() { try? FileManager.default.removeItem(at: file) }
+}
+
 /// The schedule: once a day plus up to an hour of jitter, re-drawn at every launch, so copies installed at the
 /// same moment do not hit the feed together (the same idea as the publication client's cadence + jitter). Sparkle
 /// measures from the last check, not from launch, so a relaunch does not add a request.
