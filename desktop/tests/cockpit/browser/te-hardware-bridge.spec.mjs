@@ -49,6 +49,23 @@ test('a press before any visibility message lights its lamp once, and a clear en
   expect(await page.evaluate(() => window.posted.filter(message => message.action === 'close').length)).toBe(1);
 });
 
+test('a key on the glass asks for focus in a frame that answers no input, again in the next view until it is confirmed', async ({ page }) => {
+  const { send, receive, input, frames } = await load(page, '&hardware=native');
+  expect(await receive(send('display', { data: capture() }))).toBe(true);
+  const shown = input({ kind: 'focusChanged', partId: 'lcd-main' });
+  expect(await receive(shown)).toBe(true);
+  await page.keyboard.press('ArrowDown');
+  const request = { kind: 'focusRequest', partId: 'key-sub-1' };
+  expect((await frames()).at(-1)).toMatchObject({ through: JSON.parse(shown).sequence, frame: { focus: request } });
+  const clear = async revision => {
+    expect(await page.evaluate(raw => window.modelPlanCockpit.clear(raw), send('clear', { viewRevision: String(revision) }))).toBe(true);
+    return (await frames()).findLast(message => message.viewRevision === String(revision));
+  };
+  expect((await clear(4)).frame).toMatchObject({ viewRevision: 4, focus: request });
+  expect(await receive(input({ kind: 'focusChanged', partId: 'key-sub-1' }, { head: { viewRevision: '4' }, viewRevision: 4 }))).toBe(true);
+  expect((await clear(5)).frame.focus).toBeUndefined();
+});
+
 test('the mode is off unless the host asks for it, and the Glance has none', async ({ page }) => {
   for (const query of ['', '&hardware=on', '&form=glance&hardware=native']) {
     const { receive, input, frames } = await load(page, query);

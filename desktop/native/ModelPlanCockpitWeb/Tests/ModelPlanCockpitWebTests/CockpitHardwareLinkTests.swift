@@ -12,13 +12,18 @@ import XCTest
     let layout: ShellLayout
     var onInput: ((HardwareInput) -> Void)?
     var frames: [HardwareFrame] = []
+    /// Moves focus as asked and says so, inside `apply`.
+    var confirmsFocus = false
     init() throws {
       layout = try ShellLayout.decode(Data("""
         {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
           {"id":"knob","kind":"knob","rect":{"x":1,"y":1,"w":2,"h":2},"section":"main","focusIndex":null,"a11yKey":null}]}]}
         """.utf8))
     }
-    func apply(_ frame: HardwareFrame) { frames.append(frame) }
+    func apply(_ frame: HardwareFrame) {
+      frames.append(frame)
+      if confirmsFocus, case .focusRequest(let request)? = frame.focus { make(.focusChanged(.init(partId: request.partId))) }
+    }
     /// As the shell does: the input names the view of the frame on show.
     func make(_ event: HardwareInputEvent) {
       guard let frame = frames.last else { return XCTFail("no frame on show") }
@@ -233,6 +238,52 @@ import XCTest
     XCTAssertNil(rig.shell.frames.last?.focus, "the page asked before it heard of the move")
     rig.frame(.h, through: rig.sequence(3), focus: "key-alert")
     XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-alert")))
+  }
+
+  func testEveryRequestIsConfirmedAlsoForThePartThatHasFocus() throws {
+    let rig = try Rig()
+    rig.shell.confirmsFocus = true
+    for call in 0..<2 {
+      rig.frame(.l, through: call == 0 ? 0 : rig.sequence(call - 1), focus: "key-alert")
+      XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-alert")))
+      XCTAssertEqual(rig.calls.count, call + 1)
+      XCTAssertEqual(rig.event(call), ["kind": "focusChanged", "partId": "key-alert"])
+      rig.calls[call].complete(.accepted)
+    }
+  }
+
+  func testAConfirmationDoesNotRetireANewerRequest() throws {
+    let rig = try Rig()
+    rig.shell.confirmsFocus = true
+    rig.frame(.l, focus: "key-sub-1")
+    // Asked before the page heard of the first confirmation.
+    rig.frame(.m, focus: "key-sub-2")
+    rig.frame(.m, through: rig.sequence(0))
+    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-sub-2")))
+    rig.calls[0].complete(.accepted)
+    XCTAssertEqual(rig.event(1), ["kind": "focusChanged", "partId": "key-sub-2"])
+  }
+
+  func testARequestWithoutAnInputMovesFocusBeforeTheNextKey() throws {
+    let rig = try Rig()
+    rig.shell.confirmsFocus = true
+    rig.frame(.h, focus: "key-sub-1")
+    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-sub-1")), "handed over before receive returns")
+    rig.shell.make(.key(.init(key: "ArrowDown", code: "ArrowDown", modifiers: [], isRepeat: false)))
+    rig.answerAll(from: 0)
+    XCTAssertEqual((0..<2).map { rig.event($0)?["kind"] as? String }, ["focusChanged", "key"])
+  }
+
+  func testAMoveDuringAClearOutlivesTheRequestThePageRepeats() throws {
+    let rig = try Rig()
+    rig.frame(.h, focus: "key-alert")
+    try rig.clear(adopting: rig.bridge.context)
+    rig.shell.make(.focusChanged(.init(partId: "key-close")))
+    try rig.cleared(call: 0)
+    rig.frame(.m, focus: "key-alert")
+    XCTAssertEqual(rig.shell.frames.last?.currentTier, .m)
+    XCTAssertNil(rig.shell.frames.last?.focus)
+    XCTAssertEqual(rig.event(1), ["kind": "focusChanged", "partId": "key-close"])
   }
 
   func testRepeatedAndReorderedFrames() throws {

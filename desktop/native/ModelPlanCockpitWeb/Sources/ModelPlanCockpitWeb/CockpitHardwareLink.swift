@@ -11,7 +11,8 @@ import ModelPlanShellInterface
 ///   It is never sent again: one that cannot be delivered did not happen;
 /// - a frame is shown only if it is of the current page and view, is the newest, and was drawn after the page had taken
 ///   every input sent so far (its `through`), so an answer still on its way cannot move the shell back;
-/// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since;
+/// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since.
+///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
 /// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input. The
 ///   focused part is state, so its last value is delivered late rather than never.
 @MainActor final class CockpitHardwareLink {
@@ -19,16 +20,20 @@ import ModelPlanShellInterface
   private unowned let delivery: CockpitPageDelivery
   private weak var shell: (any HardwareShell)?
   private var view: CockpitBridgeState.HardwareView?
+  /// `confirms`: the `focusChanged` that answers a directive of the page, not a move by the user.
+  private struct Input { let event: HardwareInputEvent; var confirms = false }
   /// Inputs whose call to the page has not completed, by host sequence.
-  private var calling: [UInt64: HardwareInputEvent] = [:]
+  private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
   private var unanswered: Set<UInt64> = []
   /// What the page must still hear before the next input: cancels, and at most one focus change.
-  private var owed: [HardwareInputEvent] = []
+  private var owed: [Input] = []
   /// The newest frame, waiting for its turn, and the last one shown. Neither carries its focus.
   private var held: HardwareFrame?, shown: HardwareFrame?
   private var focus: HardwareFocus?
-  /// Page sequences of the newest frame and the newest focus directive; host sequence of the last focus change sent.
+  /// The directive the shell was given and has not confirmed.
+  private var unconfirmed: HardwareFocus?
+  /// Page sequences of the newest frame and the newest focus directive; host sequence of the user's last focus move sent.
   private var frameSequence: UInt64 = 0, focusSequence: UInt64 = 0, focusMoved: UInt64 = 0
   private var pointerGen = 0, sentPointerGen = 0
 
@@ -39,6 +44,9 @@ import ModelPlanShellInterface
 
   /// The shell that shows this page's frames. It stamps its inputs with the context and revision of the frame it shows.
   /// A frame may repeat the last one: after an input that did not count, it puts the shell back.
+  /// A frame may also ask for focus without answering an input, and for the part that has it already. The shell moves
+  /// focus inside `apply`, before the next key, and answers every such frame with `focusChanged`; without one the page
+  /// asks again in its next view.
   func connect(_ shell: any HardwareShell) {
     self.shell = shell
     shell.onInput = { [weak self] input in self?.send(input) }
@@ -55,10 +63,19 @@ import ModelPlanShellInterface
   func send(_ input: HardwareInput) {
     sync()
     flush()
-    if owed.isEmpty, view == .init(context: input.context, viewRevision: input.viewRevision), submit(input.event) { return }
+    let made = Input(event: input.event, confirms: confirms(input.event))
+    if owed.isEmpty, view == .init(context: input.context, viewRevision: input.viewRevision), submit(made) { return }
     CockpitFailureLog.record("hardware-input skipped ready=\(bridge.ready) blocked=\(bridge.blocked) outstanding=\(delivery.outstanding)")
-    lost(input.event)
+    lost(made)
     settle()
+  }
+
+  /// Whether this is the shell's answer to the directive it was given. After `focusExit` the shell chooses the part.
+  private func confirms(_ event: HardwareInputEvent) -> Bool {
+    guard case .focusChanged(let move) = event, let directive = unconfirmed else { return false }
+    unconfirmed = nil
+    if case .focusRequest(let request) = directive { return request.partId == move.partId }
+    return true
   }
 
   /// Takes a message of the page if it is a hardware frame (true even when the frame is refused); any other message is
@@ -75,7 +92,8 @@ import ModelPlanShellInterface
     unanswered = unanswered.filter { $0 > message.through }
     if let directive = message.frame.focus, message.sequence > focusSequence {
       focusSequence = message.sequence
-      if message.through >= focusMoved { focus = directive }
+      let movedSince = message.through < focusMoved || owed.contains { $0.event.isFocusChange && !$0.confirms }
+      if !movedSince { focus = directive }
     }
     if message.sequence > frameSequence {
       frameSequence = message.sequence
@@ -100,7 +118,7 @@ import ModelPlanShellInterface
     guard now != view else { return }
     view = now
     forgetCalls()
-    owed.removeAll { !$0.isFocusChange }
+    owed.removeAll { !$0.event.isFocusChange }
     held = nil
     shown = nil
     focus = nil
@@ -110,17 +128,18 @@ import ModelPlanShellInterface
     let dropped = calling.sorted { $0.key < $1.key }
     calling = [:]
     unanswered = []
-    for (_, event) in dropped { lost(event) }
+    for (_, input) in dropped { lost(input) }
   }
 
   /// False: the page is not ready for input, or the queue is full. Nothing was sent.
-  private func submit(_ event: HardwareInputEvent) -> Bool {
+  private func submit(_ input: Input) -> Bool {
+    let event = input.event
     guard let view, let (raw, sequence) = try? bridge.hardwareInput(
       .init(context: view.context, viewRevision: view.viewRevision, event: event)) else { return false }
-    calling[sequence] = event
+    calling[sequence] = input
     unanswered.insert(sequence)
     let before = (focusMoved, sentPointerGen)
-    if event.isFocusChange { focus = nil; focusMoved = sequence }
+    if event.isFocusChange, !input.confirms { focusMoved = sequence }
     sentPointerGen = max(sentPointerGen, event.pointerGen ?? 0)
     var admitted = true
     delivery.send(raw,
@@ -128,7 +147,10 @@ import ModelPlanShellInterface
       onRejected: { [weak self] in self?.called(sequence, refused: true); return true },
       onFailed: { [weak self] in self?.called(sequence, refused: true, unknown: true) },
       dropped: { admitted = false })
-    guard !admitted else { return true }
+    guard !admitted else {
+      if event.isFocusChange, !input.confirms { focus = nil }
+      return true
+    }
     calling[sequence] = nil
     unanswered.remove(sequence)
     (focusMoved, sentPointerGen) = before
@@ -138,18 +160,18 @@ import ModelPlanShellInterface
   /// The page's call returned. An accepted input is answered by its frame; a refused one has none. `unknown`: the call
   /// threw, so nobody knows how far it got.
   private func called(_ sequence: UInt64, refused: Bool = false, unknown: Bool = false) {
-    let event = calling.removeValue(forKey: sequence)
-    if unknown, let event { lost(event) }
+    let input = calling.removeValue(forKey: sequence)
+    if unknown, let input { lost(input) }
     if refused, unanswered.remove(sequence) != nil { settle() }
     flush()
   }
 
-  private func lost(_ event: HardwareInputEvent) {
-    switch event {
+  private func lost(_ input: Input) {
+    switch input.event {
     case .focusChanged:
-      focus = nil
-      owed.removeAll(where: \.isFocusChange)
-      owed.append(event)
+      if !input.confirms { focus = nil }
+      owed.removeAll { $0.event.isFocusChange }
+      owed.append(input)
     case .cancel(let cancel): owe(cancel)
     case .knobDrag(let drag) where drag.phase == .ended || drag.phase == .cancelled:
       owe(.init(partId: drag.partId, pointerGen: drag.pointerGen, reason: .superseded))
@@ -161,13 +183,13 @@ import ModelPlanShellInterface
   }
   /// The first one per part counts: nothing later of that part can have reached the page.
   private func owe(_ cancel: HardwareCancel) {
-    let known = owed.contains { if case .cancel(let other) = $0 { return other.partId == cancel.partId } else { return false } }
-    if !known { owed.append(.cancel(cancel)) }
+    let known = owed.contains { if case .cancel(let other) = $0.event { return other.partId == cancel.partId } else { return false } }
+    if !known { owed.append(.init(event: .cancel(cancel))) }
   }
   private func flush() {
-    while let event = owed.first {
+    while let input = owed.first {
       owed.removeFirst()
-      guard submit(event) else { owed.insert(event, at: 0); return }
+      guard submit(input) else { owed.insert(input, at: 0); return }
     }
   }
 
@@ -182,6 +204,7 @@ import ModelPlanShellInterface
     held = nil
     shown = frame
     focus = nil
+    if let directive { unconfirmed = directive }
     shell.apply(frame.with(focus: directive))
   }
 }
