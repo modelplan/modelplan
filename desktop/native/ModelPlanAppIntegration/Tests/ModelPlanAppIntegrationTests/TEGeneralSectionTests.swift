@@ -56,6 +56,24 @@ import ModelPlanTEWindowLayout
         try await waitUntil { section.page.contentHeight > 0 }
     }
 
+    func testAppearanceChangesAreSavedAtOnce() async throws {
+        let editor = try await editor()
+        let section = TEAppearanceSection(editor: editor, finish: .black)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
+        let rockers = section.page.controls.compactMap { $0 as? NSSegmentedControl }
+        XCTAssertEqual(rockers.count, 7, "appearance, contrast, motion, run lamp, key sound, haptics, self test")
+        rockers[0].selectedSegment = 2 // Black · Night
+        _ = rockers[0].sendAction(rockers[0].action, to: rockers[0].target)
+        try await waitUntil { editor.snapshot?.preferences.te.appearance == .night }
+        rockers[2].selectedSegment = 1 // Reduce motion: on
+        _ = rockers[2].sendAction(rockers[2].action, to: rockers[2].target)
+        try await waitUntil { editor.snapshot?.preferences.motion == .on }
+        rockers[3].selectedSegment = 1 // Steady
+        _ = rockers[3].sendAction(rockers[3].action, to: rockers[3].target)
+        try await waitUntil { editor.snapshot?.preferences.te.runLamp == .steady }
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
@@ -77,7 +95,10 @@ import ModelPlanTEWindowLayout
             let frame = try TEWindowFrame(surface: surface, finish: finish, device: device, navigationTitles: titles)
             let window = frame.makeWindow(title: "通用")
             defer { window.close() }
-            let section = TEGeneralSection(editor: editor, finish: finish)
+            let pages: [(String, TESettingsSection)] = [("general", TEGeneralSection(editor: editor, finish: finish)),
+                                                         ("appearance", TEAppearanceSection(editor: editor, finish: finish))]
+            for (name, section) in pages {
+            for view in frame.bodyView.subviews { view.removeFromSuperview() }
             section.page.frame = frame.bodyView.bounds
             section.page.autoresizingMask = [.width, .height]
             frame.bodyView.addSubview(section.page)
@@ -93,7 +114,8 @@ import ModelPlanTEWindowLayout
                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
             bitmap.size = bounds.size
             chrome.cacheDisplay(in: bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("general-" + finish.rawValue + ".png"))
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent(name + "-" + finish.rawValue + ".png"))
+            }
         }
     }
 }

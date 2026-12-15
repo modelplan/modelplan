@@ -324,6 +324,9 @@ export const teParams = {
       focusInset: 2,
       focusWidth: 1,
       focusRadius: 3,
+      pressedInkOpacity: 0.8,
+      pressedInnerShade: 0.18,
+      textLift: 0.5,
     },
     popup: {
       radius: 5,
@@ -331,9 +334,10 @@ export const teParams = {
       rightPad: 8,
       gap: 8,
       arrowWidth: 8,
-      arrowHeight: 9,
-      strokeWidth: 1,
+      arrowHeight: 12,
+      strokeWidth: 1.3,
       arrowOpacity: 0.8,
+      chevron: [1.5, 4.5, 4, 2, 6.5, 4.5, 1.5, 7.5, 4, 10, 6.5, 7.5],
     },
     rocker: {
       height: 24,
@@ -348,6 +352,7 @@ export const teParams = {
       outsideEdge: 0.5,
       outsideDark: 0.2,
       upperSolid: 0.5,
+      sideShade: 2,
     },
     lamp: {
       glowCoverage: [0.3, 0.3, 0.24, 0.18, 0.1, 0.04, 0, 0],
@@ -385,6 +390,9 @@ export const teParams = {
       lcdFace: [10, 10, 11],
       lcdInk: [240, 240, 236],
       lcdEmptyInk: [149, 149, 146],
+      pressedPrimaryFace: [15, 15, 17],
+      pressedGreyFace: [90, 91, 93],
+      wellSideShade: [178, 178, 178],
     },
     black: {
       plateTop: [54, 56, 59],
@@ -418,6 +426,9 @@ export const teParams = {
       lcdFace: [9, 10, 11],
       lcdInk: [240, 240, 236],
       lcdEmptyInk: [149, 149, 146],
+      pressedPrimaryFace: [185, 185, 181],
+      pressedGreyFace: [50, 50, 53],
+      wellSideShade: [22, 23, 25],
     },
     page: {
       padLeft: 8,

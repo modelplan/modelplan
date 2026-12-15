@@ -103,6 +103,9 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var runLamp: TERunLamp?
     public var tourSeen: Bool?
     public var dismissedSubscriptions: [String]?
+    /// P2-40: set once when the old `theme` choice was carried into `appearance`. It makes the saved `te` object differ from
+    /// the default so the sparse writer keeps it, and the carry never runs a second time.
+    public var themeCarried: Bool?
 }
 
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
@@ -186,6 +189,9 @@ public struct SettingsPreferences: Codable, Sendable {
         redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
         skin = try value(.skin, skin); te = try value(.te, te)
+        // P2-40: Appearance replaces the old theme choice. A file that never saved TE choices carries a day or night
+        // theme into the TE appearance once; `theme` itself stays stored (D817: nothing on disk is dropped).
+        if !c.contains(.te), theme != .system { te.appearance = theme; te.themeCarried = true }
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)

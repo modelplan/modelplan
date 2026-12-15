@@ -6,68 +6,111 @@ import ModelPlanShell
 import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 
-/// P2-39 previews the chassis. Existing pane links still route through SettingsWindowHost.
+/// The native TE Settings window. P2-39 supplied the chassis; P2-40 fills it page by page. Existing pane links still
+/// route through SettingsWindowHost.
 @MainActor final class SettingsFramePreview {
     private let window: NSWindow
     private let presence: PulseDockPresence
-    private let frame: TEWindowFrame
+    private var frame: TEWindowFrame
+    private let surface: TELayout.Surface
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
     private var section: TESettingsSection?
     private var closeObserver: NSObjectProtocol?
+    private var editorObserver: UUID?
+    private var english: Bool
+
+    private static let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
+                                   "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
+                                   "section-privacy": "privacy", "section-diag": "diagnostics", "section-about": "about"]
+
+    /// The silver or black finish follows the saved appearance, and the system appearance when that is "follow system".
+    private static func finish(_ editor: SettingsEditor) -> TEWindowFrame.Finish {
+        let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
+        let dark = preferences.te.appearance == .night || (preferences.te.appearance == .system && editor.environment.darkAppearance)
+        return dark ? .black : .silver
+    }
+
+    private static func names(english: Bool) -> [String: String] {
+        sections.compactMapValues { id -> String? in
+            guard let title = SettingsStructure.te.panes.first(where: { $0.id == id })?.title else { return nil }
+            return english ? title.english : title.chinese
+        }
+    }
 
     init(editor: SettingsEditor, presence: PulseDockPresence) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
-        let dark = preferences.te.appearance == .night || (preferences.te.appearance == .system && editor.environment.darkAppearance)
-        let english = preferences.language == .english
-        let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
-                        "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
-                        "section-privacy": "privacy", "section-diag": "diagnostics", "section-about": "about"]
-        let names = sections.compactMapValues { id -> String? in
-            guard let title = SettingsStructure.te.panes.first(where: { $0.id == id })?.title else { return nil }
-            return english ? title.english : title.chinese
-        }
-        let frame = try TEWindowFrame(surface: surface, finish: dark ? .black : .silver, navigationTitles: names)
+        let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
+        let frame = try TEWindowFrame(surface: surface, finish: Self.finish(editor), navigationTitles: Self.names(english: english))
         window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
         titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
         self.frame = frame
+        self.surface = surface
         self.editor = editor
+        self.english = english
+        self.presence = presence
         frame.setBodyHeight(475 - titleHeight, reduceMotion: true)
         window.center()
-        self.presence = presence
         frame.onSelectSection = { [weak self] id in self?.select(id) }
         select("section-general")
+        editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { self?.presence.apply(closing: window) }
         }
     }
 
+    /// Appearance and language apply at once: the same window takes a new chassis, and the page is rebuilt on it.
+    private func reskinIfNeeded() {
+        let finish = Self.finish(editor)
+        let nowEnglish = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
+        guard finish != frame.finish || nowEnglish != english,
+              let next = try? TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish)) else { return }
+        let selected = frame.selectedSection ?? "section-general"
+        let bodyHeight = frame.bounds.height - titleHeight
+        english = nowEnglish
+        frame = next
+        next.install(in: window, title: nowEnglish ? "Settings" : "设置")
+        next.onSelectSection = { [weak self] id in self?.select(id) }
+        next.selectSection(selected)
+        next.setBodyHeight(bodyHeight, reduceMotion: true)
+        select(selected)
+    }
+
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     private func select(_ id: String) {
         section = nil
         for view in frame.bodyView.subviews { view.removeFromSuperview() }
-        guard id == "section-general" else { return }
-        let general = TEGeneralSection(editor: editor, finish: frame.finish,
-                                       openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
-        let page = general.page
-        page.frame = frame.bodyView.bounds
-        page.autoresizingMask = [.width, .height]
-        frame.bodyView.addSubview(page)
-        page.onContentHeightChange = { [weak self] height in
+        let page: TESettingsSection
+        switch id {
+        case "section-general":
+            page = TEGeneralSection(editor: editor, finish: frame.finish,
+                                    openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
+        case "section-appearance":
+            page = TEAppearanceSection(editor: editor, finish: frame.finish)
+        default:
+            return
+        }
+        let view = page.page
+        view.frame = frame.bodyView.bounds
+        view.autoresizingMask = [.width, .height]
+        frame.bodyView.addSubview(view)
+        view.onContentHeightChange = { [weak self] height in
             guard let self else { return }
             self.frame.setBodyHeight(max(height, 475 - self.titleHeight), reduceMotion: self.editor.environment.reduceMotion)
         }
-        page.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
-        section = general
+        view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
+        section = page
     }
 
     deinit {
-        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        MainActor.assumeIsolated {
+            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            if let editorObserver { editor.removeChangeObserver(editorObserver) }
+        }
     }
 
     func show() {

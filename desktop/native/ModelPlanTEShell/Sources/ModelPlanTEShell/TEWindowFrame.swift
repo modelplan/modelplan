@@ -235,6 +235,15 @@ import ModelPlanShellInterface
 
 private final class TEFrameWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) { performClose(sender) }
+
+  /// Command-W closes the window. A menu bar app has no Close item in a main menu to carry the shortcut.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
 }
 
 #endif

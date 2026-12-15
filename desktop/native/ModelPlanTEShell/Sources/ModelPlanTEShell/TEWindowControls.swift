@@ -26,6 +26,7 @@ struct TEWindowPalette {
   var lcdFace: NSColor { color(S.lcdFace, B.lcdFace) }
   var lcdInk: NSColor { color(S.lcdInk, B.lcdInk) }
   var lcdEmptyInk: NSColor { color(S.lcdEmptyInk, B.lcdEmptyInk) }
+  var wellSideShade: NSColor { color(S.wellSideShade, B.wellSideShade) }
   var lcdLip: NSColor { .white.withAlphaComponent(dark ? 0.13 : 0.85) }
 
   func face(_ style: TEWindowFrame.KeyStyle) -> NSColor {
@@ -33,6 +34,15 @@ struct TEWindowPalette {
     case .light: color(S.lightFace, B.lightFace)
     case .grey: color(S.greyFace, B.greyFace)
     case .primary: color(S.primaryFace, B.primaryFace)
+    }
+  }
+
+  /// The face while the key is held down (P2-39 review, round two, follow-up 3).
+  func pressedFace(_ style: TEWindowFrame.KeyStyle) -> NSColor {
+    switch style {
+    case .light: color(S.pressedFace, B.pressedFace)
+    case .grey: color(S.pressedGreyFace, B.pressedGreyFace)
+    case .primary: color(S.pressedPrimaryFace, B.pressedPrimaryFace)
     }
   }
 
@@ -67,7 +77,7 @@ struct TEWindowPalette {
 
   static func text(_ title: NSAttributedString, in rect: NSRect, leading: Bool = false) {
     let size = title.size()
-    let origin = NSPoint(x: leading ? rect.minX : rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+    let origin = NSPoint(x: leading ? rect.minX : rect.midX - size.width / 2, y: rect.midY - size.height / 2 + K.textLift)
     title.draw(at: origin)
   }
 
@@ -110,14 +120,23 @@ struct TEWindowPalette {
     }
     NSGraphicsContext.restoreGraphicsState()
     fill(rect.insetBy(dx: -K.seam, dy: -K.seam), radius: radius + K.seam, color: palette.seam)
-    fill(rect, radius: radius, color: pressed ? palette.face(style).blended(withFraction: K.pressMix, of: .black) ?? palette.face(style) : palette.face(style))
+    fill(rect, radius: radius, color: pressed ? palette.pressedFace(style) : palette.face(style))
+    // Held down: no top highlight and no outer shadow, and (except the dark-faced primary) the same inner shade as the
+    // selected section key.
+    let darkPrimary = style == .primary && palette.finish == .silver
+    if pressed && !darkPrimary {
+      clipped(rect, radius: radius) {
+        let shade = NSGradient(colors: [NSColor.black.withAlphaComponent(K.pressedInnerShade), NSColor.black.withAlphaComponent(0)])
+        shade?.draw(in: NSRect(x: rect.minX, y: rect.maxY - K.insetShade, width: rect.width, height: K.insetShade), angle: 270)
+      }
+    }
     if !pressed {
       clipped(rect, radius: radius) {
         palette.highlight.setFill()
         NSRect(x: rect.minX, y: rect.maxY - K.highlight, width: rect.width, height: K.highlight).fill()
       }
     }
-    content(palette.ink(style))
+    content(pressed && darkPrimary ? palette.ink(style).withAlphaComponent(K.pressedInkOpacity) : palette.ink(style))
     if !enabled { ctx?.endTransparencyLayer() }
     ctx?.restoreGState()
   }
@@ -230,18 +249,22 @@ struct TEWindowPalette {
                            pressed: cell?.isHighlighted == true, enabled: isEnabled) { color in
       let label = NSRect(x: p.leftPad, y: 0, width: ink.size().width, height: bounds.height)
       TEWindowDrawing.text(ink, in: label, leading: true)
+      // The prototype chevron: an 8 x 12 box, two round-capped arms (path points in box coordinates, y down).
       let x = label.maxX + p.gap
-      let y = bounds.midY
-      for direction in [-1.0, 1.0] {
-        let edge = y + direction * p.arrowHeight / 2
-        let arms = y + direction * p.strokeWidth
-        let arrow = NSBezierPath()
-        arrow.move(to: NSPoint(x: x, y: arms))
-        arrow.line(to: NSPoint(x: x + p.arrowWidth / 2, y: edge))
-        arrow.line(to: NSPoint(x: x + p.arrowWidth, y: arms))
-        arrow.lineWidth = p.strokeWidth
+      let top = bounds.midY + p.arrowHeight / 2
+      let q = p.chevron
+      for arm in 0..<2 {
+        let path = NSBezierPath()
+        let base = arm * 6
+        for point in 0..<3 {
+          let at = NSPoint(x: x + q[base + point * 2], y: top - q[base + point * 2 + 1])
+          if point == 0 { path.move(to: at) } else { path.line(to: at) }
+        }
+        path.lineWidth = p.strokeWidth
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
         color.withAlphaComponent(p.arrowOpacity).setStroke()
-        arrow.stroke()
+        path.stroke()
       }
       if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: color) }
     }
@@ -265,6 +288,11 @@ struct TEWindowPalette {
       let gradient = NSGradient(colors: [palette.well, palette.wellShade, palette.wellShade],
                                 atLocations: [0, fadeEnd, 1], colorSpace: .sRGB)
       gradient?.draw(in: NSRect(x: 0, y: bounds.maxY - r.upperShade, width: bounds.width, height: r.upperShade), angle: 90)
+    }
+    TEWindowDrawing.clipped(bounds, radius: r.radius) {
+      let side = NSGradient(colors: [palette.wellSideShade, palette.well])
+      side?.draw(in: NSRect(x: 0, y: 0, width: r.sideShade, height: bounds.height), angle: 0)
+      side?.draw(in: NSRect(x: bounds.maxX - r.sideShade, y: 0, width: r.sideShade, height: bounds.height), angle: 180)
     }
     var left = r.inset
     for index in 0..<segmentCount {
