@@ -6,6 +6,9 @@ import ModelPlanSettings
 
 /// The cockpit, widget and status menus: items, language and actions. No window or page is created.
 @MainActor final class CockpitContextMenusTests: XCTestCase {
+    /// performActionForItem sends the action through NSApp: without NSApplication.shared the items do nothing, which is
+    /// what happened when this class ran alone (the CI selects the changed test classes; the full suite always had it).
+    override func setUp() { super.setUp(); _ = NSApplication.shared }
     private func menu(_ language: SettingsLanguage, size: SettingsSize? = .medium, log: @escaping (String) -> Void) -> CockpitContextMenu {
         CockpitContextMenu(language: language, size: size, actions: .init(
             settings: { log("settings") }, resetPosition: { log("reset") }, help: { log("help") }, setSize: { log("size:" + $0.rawValue) }))
