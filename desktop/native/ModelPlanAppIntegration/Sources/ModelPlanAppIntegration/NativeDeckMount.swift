@@ -163,23 +163,36 @@ import WebKit
             let isPage = part.id.hasPrefix("key-page-")
             let ink = (isPage && !dark ? printInk : light).withAlphaComponent((disabled.contains(part.id) || legend.dimmed == true) ? P.dim : 1)
             if part.id.hasPrefix("key-sub-") {
-                draw(legend.text ?? "", box.offsetBy(dx: -P.numberOffset, dy: 0), P.numberSize, ink)
+                let hasBrand = legend.icon != nil || legend.detail != nil
+                let numberInk = !hasBrand && legend.dimmed == true ? light.withAlphaComponent(P.emptyNumberOpacity) : light
+                let opacity = legend.dimmed == true ? P.exhaustedBrandOpacity : 1
+                draw(legend.text ?? "", box.offsetBy(dx: -P.numberOffset, dy: 0), P.numberSize, numberInk)
                 let artwork = ["openai": "openai-white", "zai": "zai-white", "kimi": "kimi-white"]
                 if let detail = legend.detail {
-                    draw(detail, box.offsetBy(dx: P.numberOffset, dy: 0), P.keySize, ink)
+                    draw(detail, box.offsetBy(dx: P.numberOffset, dy: 0), P.keySize, light.withAlphaComponent(opacity))
                 }
                 if let icon = legend.icon, icon.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil,
                    let data = try? bundle?.resource(path: "assets/brands/" + (artwork[icon] ?? icon) + (icon == "antigravity" ? ".png" : ".svg")), let image = NSImage(data: data) {
                     let size = icon == "openai" ? P.iconSize * P.openAIImageScale : P.iconSize
                     image.draw(in: CGRect(x: box.maxX-P.iconInset-size, y: box.midY-size/2, width: size, height: size),
-                               from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                               from: .zero, operation: .sourceOver, fraction: opacity, respectFlipped: true, hints: nil)
                 }
-            } else if let detail = legend.detail {
+            } else if part.id.hasPrefix("key-model-") {
                 let display = box.insetBy(dx: P.displayInset, dy: P.displayInset)
                 NSColor.black.withAlphaComponent(P.displayOpacity).setFill()
                 NSBezierPath(roundedRect: display, xRadius: P.displayRadius, yRadius: P.displayRadius).fill()
-                draw(legend.text ?? "", box.offsetBy(dx: 0, dy: -P.lineOffset), P.modelSize, ink)
-                draw((legend.recommended == true ? "★ " : "") + detail, box.offsetBy(dx: 0, dy: P.lineOffset), P.modelSize, ink)
+                let lines = (legend.text ?? "").components(separatedBy: "\n")
+                let name = lines.first ?? ""
+                let suffix = lines.dropFirst().joined(separator: " ")
+                let tier = (legend.recommended == true ? "★ " : "") + (legend.detail ?? "")
+                let lower = [suffix, tier].filter { !$0.isEmpty }.joined(separator: " ")
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(rect: display).addClip()
+                draw(name, box.offsetBy(dx: 0, dy: lower.isEmpty ? 0 : -P.lineOffset), P.modelSize, ink)
+                if !lower.isEmpty {
+                    draw(lower, box.offsetBy(dx: 0, dy: P.lineOffset), P.modelSize, ink)
+                }
+                NSGraphicsContext.restoreGraphicsState()
             } else {
                 let symbols = ["close": "chevron.up.to.line", "next": "chevron.down", "alert": "exclamationmark.square.fill",
                                "quota": "chart.bar.fill", "usage": "chart.bar.xaxis", "where": "arrow.triangle.branch",

@@ -426,5 +426,7 @@ public enum TEDesignParams {
     public static let displayOpacity: Double = 0.82
     public static let lineOffset: Double = 6
     public static let openAIImageScale: Double = 1.7
+    public static let exhaustedBrandOpacity: Double = 0.45
+    public static let emptyNumberOpacity: Double = 0.35
   }
 }

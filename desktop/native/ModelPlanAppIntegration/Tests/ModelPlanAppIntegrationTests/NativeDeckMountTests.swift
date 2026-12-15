@@ -125,3 +125,39 @@ extension NativeDeckMountTests {
         }
     }
 }
+
+extension NativeDeckMountTests {
+    func testExhaustionDimsOnlyTheBrandAndEmptySlotsKeepAFadedNumber() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        deck.controls.frame = deck.surfaceBounds
+        func samples(_ legend: HardwareLegend) throws -> (number: CGFloat, brand: CGFloat) {
+            deck.apply(.init(context: "fixture", viewRevision: 1, lamps: [], disabled: [],
+                             legends: [legend], a11ySummary: ""))
+            let layer = deck.controls
+            let image = try XCTUnwrap(layer.bitmapImageRepForCachingDisplay(in: layer.bounds))
+            layer.cacheDisplay(in: layer.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / layer.bounds.width
+            func peak(_ xs: Range<Int>) -> CGFloat {
+                var value: CGFloat = 0
+                for x in xs {
+                    for y in 103..<137 {
+                        let pixel = image.colorAt(x: Int(CGFloat(x)*scale), y: Int(CGFloat(y)*scale))
+                        value = max(value, pixel?.alphaComponent ?? 0)
+                    }
+                }
+                return value
+            }
+            return (peak(22..<50), peak(67..<95))
+        }
+        let full = try samples(.init(partId: "key-sub-1", text: "1", detail: "Ac"))
+        let exhausted = try samples(.init(partId: "key-sub-1", text: "1", detail: "Ac", dimmed: true))
+        let empty = try samples(.init(partId: "key-sub-1", text: "1", dimmed: true))
+        XCTAssertGreaterThan(full.number, 0.8)
+        XCTAssertEqual(exhausted.number, full.number, accuracy: 0.01)
+        XCTAssertLessThan(exhausted.brand, full.brand)
+        XCTAssertGreaterThan(empty.number, 0)
+        XCTAssertLessThan(empty.number, full.number)
+        XCTAssertEqual(empty.brand, 0)
+    }
+}

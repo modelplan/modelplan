@@ -426,5 +426,7 @@ export const teParams = {
     displayOpacity: 0.82,
     lineOffset: 6,
     openAIImageScale: 1.7,
+    exhaustedBrandOpacity: 0.45,
+    emptyNumberOpacity: 0.35,
   },
 } as const;

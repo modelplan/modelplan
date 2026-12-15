@@ -3572,6 +3572,8 @@
   "displayRadius": 2,
   "displayOpacity": 0.82,
   "lineOffset": 6,
-  "openAIImageScale": 1.7
+  "openAIImageScale": 1.7,
+  "exhaustedBrandOpacity": 0.45,
+  "emptyNumberOpacity": 0.35
  }
 }
