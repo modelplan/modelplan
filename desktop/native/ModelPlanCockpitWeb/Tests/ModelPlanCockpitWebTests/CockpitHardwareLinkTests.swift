@@ -337,6 +337,8 @@ import XCTest
     let late = rig.frameMessage(.l, through: rig.sequence(0), focus: "key-alert")
     try rig.clear(adopting: .init(sessionID: rig.bridge.context.sessionID, storeEpoch: "epoch/one", generation: 8))
     XCTAssertEqual(rig.calls.count, 1, "the call in flight ends first")
+    XCTAssertEqual(rig.shell.frames.map(\.currentTier), [.h, .h], "the dropped presses did not count: the picture on show, again")
+    rig.shell.frames.removeFirst()
     rig.post(late)
     rig.calls[0].complete(.accepted)
     XCTAssertEqual(rig.calls.map { $0.message["type"] as? String }, ["hardware", "clear"], "the queued press is gone")
