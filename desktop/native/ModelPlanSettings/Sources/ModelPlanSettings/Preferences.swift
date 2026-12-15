@@ -142,6 +142,9 @@ public struct SettingsPreferences: Codable, Sendable {
     public var dockDisplayID: String?
     /// Global bottom-to-top on sides, left-to-right on bottom, independent of display dimensions.
     public var dockAlongFraction: Double = 0.5
+    /// P2-40 (D831 placement): the Quota Bar stands free of every edge. Nil means docked. While free, `dockEdge` and
+    /// `dockAlongFraction` stay as saved, so switching back to Left or Right docks at the same height.
+    public var dockFloating: Bool?
     public var readerConsent = ReaderConsent()
     public var helpHints = FirstUseHintPreferences()
     /// App-owned choice, never the observed SMAppService state. Missing v1 fields default on.
@@ -174,7 +177,7 @@ public struct SettingsPreferences: Codable, Sendable {
         case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin, te
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
-        case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
+        case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, dockFloating, readerConsent, helpHints
     }
     /// Missing v1 choices adopt defaults; malformed preferences fail closed. Progress recovery is flow-owned.
     public init(from decoder: Decoder) throws {
@@ -211,6 +214,7 @@ public struct SettingsPreferences: Codable, Sendable {
         helpHints = try value(.helpHints, helpHints)
         dockDisplayID = try c.decodeIfPresent(String.self, forKey: .dockDisplayID)
         dockAlongFraction = try value(.dockAlongFraction, dockAlongFraction)
+        dockFloating = try c.decodeIfPresent(Bool.self, forKey: .dockFloating)
         try validate()
     }
     public func validate() throws {

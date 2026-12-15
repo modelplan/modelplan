@@ -82,6 +82,21 @@ public struct TESettingsGroup {
     needsLayout = true
   }
 
+  /// Changes the enabled state and note of one row without rebuilding its controls, so keyboard focus stays put.
+  public func update(row id: String, enabled: Bool, note: String? = nil) {
+    var changed = false
+    for g in groups.indices {
+      for r in groups[g].rows.indices where groups[g].rows[r].id == id {
+        if groups[g].rows[r].enabled != enabled { groups[g].rows[r].enabled = enabled; changed = true }
+        if let note, groups[g].rows[r].note != note { groups[g].rows[r].note = note; changed = true }
+      }
+    }
+    if changed {
+      dirty = true
+      needsLayout = true
+    }
+  }
+
   private func paragraph(height: Double) -> NSParagraphStyle {
     let style = NSMutableParagraphStyle()
     style.minimumLineHeight = height
