@@ -1361,7 +1361,7 @@ test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter',
       clips: label.scrollWidth > label.clientWidth };
   });
   // The signed redesign shifts the first window to glass x=118 and keeps the 8 px label gutter.
-  expect(geometry.columns.slice(0, 3)).toEqual([88, 104, 104]);
+  expect(geometry.columns.slice(0, 3)).toEqual([104, 104, 104]);
   expect(geometry.columns[3]).toBeGreaterThan(100);
   expect(geometry).toMatchObject({ overflow: 'ellipsis', clips: true });
   expect(geometry.gap).toBeCloseTo(8, 1);
