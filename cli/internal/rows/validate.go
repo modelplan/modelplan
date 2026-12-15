@@ -76,7 +76,7 @@ func Validate(in Input, out Projection) error {
 				return fail("declared id provenance")
 			}
 			declaredPlan = plan
-			if row.Name != (Name{EN: plan, ZH: plan, UserAuthored: true}) || row.VendorKey != nil || row.Consent != ConsentNotRequired {
+			if row.Name != *declaredPlanValue(plan, in.DeclaredPlanNames[plan]).Name || row.VendorKey != nil || row.Consent != ConsentNotRequired {
 				return fail("declared name/consent")
 			}
 		default:
@@ -102,7 +102,8 @@ func Validate(in Input, out Projection) error {
 				return fail("unpermitted values")
 			}
 		}
-		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
+		establishedZai := row.ID == "zai" && in.ZaiSubscriptionEstablished && row.State == StateFailed
+		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now, establishedZai); err != nil {
 			return err
 		}
 		var expiry *time.Time
@@ -130,7 +131,7 @@ func Validate(in Input, out Projection) error {
 			if row.StateAfterExpiry == nil || row.StateAfterExpiry.State == StateFresh {
 				return fail("missing/conservative latch")
 			}
-			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
+			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now, false); err != nil {
 				return err
 			}
 		}
@@ -161,8 +162,11 @@ func Validate(in Input, out Projection) error {
 
 // name: the row's name, whose not-signed-in sentence names the tool (G3-38); nil for the expiry
 // latch, which keeps the generic action text.
-func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
+func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time, establishedZai bool) error {
 	expected, ok := outcomes[reason.Code]
+	if establishedZai {
+		expected = establishedZaiOutcome(expected)
+	}
 	if !ok || expected.State != state || reasonForTool(tool, expected) != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
@@ -244,11 +248,11 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 	}
 	if declared != "" {
-		if !reflect.DeepEqual(a.Plan, planValue("", "", declared)) {
+		if !reflect.DeepEqual(a.Plan, declaredPlanValue(declared, in.DeclaredPlanNames[declared])) {
 			return fail("declared plan")
 		}
 	} else if a.Plan.ID == "unknown" {
-		if a.Plan.Name != nil {
+		if a.Plan.Name != nil && *a.Plan.Name != unknownPlanName {
 			return fail("unknown plan name")
 		}
 	} else {

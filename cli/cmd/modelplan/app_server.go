@@ -137,15 +137,9 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			if options.Offline || options.ReadOnly {
 				return time.Time{}, false
 			}
-			state, err := st.State()
-			if err != nil {
-				return time.Time{}, false
-			}
-			own := aihotfallback.OwnState(state, appPublicationBase())
-			if aihotfallback.Stale(own, time.Now()) {
-				return aihot.NextDue()
-			}
-			return aihotfallback.StaleAt(own)
+			// The same load and the same decision as ResetFallback (A03).
+			d, state, err := publication.LoadShared(st)
+			return aihotfallback.WakeAt(d, aihotfallback.OwnState(state, appPublicationBase()), err, time.Now(), aihot.NextDue)
 		},
 		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {

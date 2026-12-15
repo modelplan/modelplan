@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const css=read('../../../cockpit/web/cockpit.css'),view=read('../../../cockpit/src/view.ts');
+const css=read('../../../cockpit/web/cockpit.css'),view=read('../../../cockpit/src/skins/rocket/view.ts');
 
 test('the grace starts when the page is shown, and the stylesheet never runs its own clock',()=>{
  assert.match(view,/root\.dataset\.engineWait=key==='empty'\?'':key;const now=key==='cleared'&&painted;painted=key==='empty';armWait\(now\)/);

@@ -14,7 +14,7 @@ test('cockpit rendering and navigation emit no inline-style CSP violations',asyn
   expect(await page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw)).toBe(true);
  for(let i=0;i<await page.locator('.mfd-pk .pk').count();i++)await page.locator('.mfd-pk .pk').nth(i).click();
  const strip=page.locator('.fd-ch:not(.empty) .fd-strip').first();if(await strip.count())await strip.click();
- const next=page.locator('.eng-pk[data-bpage="1"]');if(await next.count())await next.click();
+ const next=page.locator('.eng-pk[data-role=subscription-page-key][data-bpage="1"]');if(await next.count())await next.click();
  await page.waitForTimeout(100);expect(violations).toEqual([]);
 });
 

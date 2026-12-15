@@ -1,0 +1,25 @@
+# Preflight pr-format (D664)
+
+`node scripts/preflight.mjs` checks the PR body format before you push, with the merge gate's own code (`scripts/merge-gates/*.mjs`); no rule is copied.
+
+## Supplying the body draft
+
+Write the PR body to one of these (first found wins), commit your work, and run preflight:
+
+1. `--pr-body <path>` (`node scripts/preflight.mjs --pr-body /tmp/body.md`)
+2. `PR_BODY_FILE=<path>`
+3. `.pr-body.md` in the worktree root (gitignored)
+4. `PR_BODY.md` in the git common dir (`.git/PR_BODY.md`, shared by every worktree of the clone)
+
+Without a draft nothing fails: preflight prints what the body must contain for your diff (Reference:, Ported from:, Deviations:, Visual-change:, Decisions: test titles) and moves on.
+
+## What is checked
+
+| Rule | Where it runs |
+| --- | --- |
+| D239/D507: reader and adapter paths need `Reference:`, `Ported from:`, `Deviations:`, or `Reference: none (<reason>)` | `scripts/check-pr-body.mjs` (`bodyVerdict`), called by preflight when a draft exists |
+| D493: every D<n> on the `Decisions:` line has an added test whose title names it, or `D<n> (no-build)` | same |
+| Visual paths changed (`VISUAL_PATHS` in `scripts/merge-gates/visual.mjs`) need a `Visual-change: <area>` or `Visual-change: none` line | preflight `prFormatReport` (draft required to fail) |
+| Third-party notices: `python3 scripts/third-party-notices.py` when its inputs change (the `repo-checks.yml` scope), with or without a body draft | preflight step; needs go and python3, else a recorded SKIP and CI runs it |
+
+The only network use is the citation lookup `check-pr-body.mjs` already does for reader paths; offline it reports SKIP, never a pass. The notices step runs with `GOPROXY=off`, so it never downloads Go modules; when `go list` cannot resolve them from the local module cache (fresh clone, empty cache, offline) the step is a recorded SKIP named in the stamp's `skipped:` line ("Go module cache missing; CI runs this check"), not a failure. Any other notices failure (an out-of-date catalog) still fails.

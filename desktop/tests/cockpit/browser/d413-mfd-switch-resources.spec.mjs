@@ -30,8 +30,8 @@ async function open(page,{locale='zh-CN',counters=false}={}){
  const show=async id=>{const key=page.locator(`.eng-keys .pl-key[data-plugin="${id}"]`);if(await key.count())await key.click();else expect(await receive(send('pluginScreen',{id}))).toBe(true);};
  return {send,receive,push,show};
 }
-const keyWidths=page=>page.evaluate(()=>[...document.querySelectorAll('.dk-mfd .mfd-pk > .pk, .dk-mfd .mfd-pk > .pk-seg')].filter(e=>!e.hidden&&e.getClientRects().length).map(e=>Math.round(e.getBoundingClientRect().width*100)/100));
-const seg=page=>page.locator('.dk-mfd .mfd-pk .pk-seg');
+const keyWidths=page=>page.evaluate(()=>[...document.querySelectorAll('[data-role=screen] .mfd-pk > .pk, [data-role=screen] .mfd-pk > .pk-seg')].filter(e=>!e.hidden&&e.getClientRects().length).map(e=>Math.round(e.getBoundingClientRect().width*100)/100));
+const seg=page=>page.locator('[data-role=screen] .mfd-pk .pk-seg');
 
 for(const locale of ['zh-CN','en'])
 test(`D413 D466 the five page keys keep one width in every screen state (${locale})`,async({page})=>{
@@ -71,7 +71,7 @@ test('D413 switch names: short name beside the icon, icon only without one, lit 
 test('D413 Escape, the left half (pointer or keyboard) all return to the overview',async({page})=>{
  const {push}=await open(page,{locale:'en'});
  expect(await push([reading(T0)])).toBe(true);
- const overview=page.locator('.dk-mfd [data-mfd="page:overview"]'),screen=page.locator('.mfd-screen .pl-screen');
+ const overview=page.locator('[data-role=screen] [data-mfd="page:overview"]'),screen=page.locator('.mfd-screen .pl-screen');
  for(const how of ['escape','click','keys']){
   await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
   await expect(screen).toBeVisible();await expect(overview).toBeHidden();
@@ -80,7 +80,7 @@ test('D413 Escape, the left half (pointer or keyboard) all return to the overvie
   else if(how==='click')await seg(page).locator('.back').click();
   else{await seg(page).locator('.back').focus();await page.keyboard.press('ArrowRight');await expect(seg(page).locator('.cur')).toBeFocused();await page.keyboard.press('ArrowLeft');await expect(seg(page).locator('.back')).toBeFocused();await page.keyboard.press('Enter');}
   await expect(screen).toHaveCount(0);await expect(overview).toBeVisible();await expect(overview).toHaveAttribute('aria-pressed','true');
-  await expect(page.locator('.dk-mfd .mfd-page.pg-overview')).toBeVisible();
+  await expect(page.locator('[data-role=screen] [data-role=screen-page][data-page-id=overview]')).toBeVisible();
  }
 });
 
@@ -95,7 +95,7 @@ test('D413 Resources screen: four cards and the 10 min | 1 h key switch the seri
  await expect(grid.locator('[data-card]')).toHaveCount(4);
  const points=()=>grid.locator('[data-card="cpu"] [data-line]').evaluate(p=>(p.getAttribute('d').match(/L/g)??[]).length+1);
  expect(await points()).toBe(120);
- const keys=page.locator('.dk-mfd .mfd-ok > *');await expect(keys).toHaveCount(3);
+ const keys=page.locator('[data-role=screen] .mfd-ok > *');await expect(keys).toHaveCount(3);
  await expect(keys.nth(0)).toHaveClass(/dead/);await expect(keys.nth(2)).toHaveClass(/dead/);
  await expect(keys.nth(1).locator('b')).toHaveText(['10分钟','1小时']);await expect(keys.nth(1).locator('b.on')).toHaveText('10分钟');
  await keys.nth(1).locator('[data-choice="1h"]').click();

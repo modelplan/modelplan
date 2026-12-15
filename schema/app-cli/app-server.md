@@ -133,7 +133,29 @@ Notification:
 | `engine/health` | server → app | `ok`, `degraded` or `recovering`, with a code | first candidate |
 | `history/query` | app → server | Paged history items for one scope; fenced, see below | cockpit |
 | `cockpit/query` | app → server | Cockpit display data computed by Go; fenced, see below | cockpit |
+| `unread/acknowledge` | app → server | Acknowledge the IDs captured when a reminder list opened, capability `unreadRecordsV1` | D667 |
 | `publication/get` | app → server | Verified publication summary | cockpit |
+
+## Unread quota records (D667)
+
+An app that declares `unreadRecordsV1` receives `projection.unread.records` in
+`rows/subscribe`, `rows/changed` and `cockpit/query`. The Widget and menu bar use
+the rows projection. The Deck and Glance use the same set in the cockpit
+projection. With the capability enabled, an empty set is `records: []`. Older
+clients receive the projection without `unread`.
+
+The first reminder press opens the list and retains its IDs. The second press
+sends `{ "ids": [...] }` with that batch. The engine acknowledges only those IDs
+that are still active. Records arriving while the list is open remain unread.
+An expired or withdrawn record disappears without an acknowledgement. A
+recurrence has a new ID, so replaying a batch cannot acknowledge it. Delivery and
+acknowledgement use the current consent stamp. A stamp change discards the
+session's reminder state. IDs are scoped to this engine process.
+
+The feed covers admitted quota conditions on verified subscriptions and uses the
+default Go quota thresholds until the display-policy work supplies configured
+thresholds. The separate notice and update sources can add records without
+changing the batch protocol.
 
 ## Sensitive queries
 

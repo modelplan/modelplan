@@ -77,10 +77,7 @@ import CoreText
                                      help: help.explanation(.control, context: .init(fact: p.addLabel)), intent: .openSubscriptionsSettings, tabStop: false))
                 continue
             }
-            if col.caution >= .amber {
-                let color = col.caution == .critical ? UIToken.crit : UIToken.warn
-                commands.append(.fill(rect: frame, radius: 0, ink: EngineInk(color.withAlphaComponent(0.12))))
-            }
+            // D667 (owner 2026-12-09): no whole-column red or amber wash; the column's cells say its state.
             for row in 0..<3 {
                 guard let cell = col.cells[row] else { continue }
                 let area = CGRect(x: x + 6, y: lcd.minY + CGFloat(row) * rowHeight, width: width - 12, height: rowHeight)

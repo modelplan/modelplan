@@ -212,3 +212,61 @@ func TestCorruptCodexCaptureCannotResetBudget(t *testing.T) {
 		t.Fatal("unknown budget reached runtime")
 	}
 }
+
+func TestD702V1KiroManualRefreshUsesThePersistedFailureFloor(t *testing.T) {
+	scope := consent.ScopeKiroRuntimeUsage
+	p := schedulePaths(t, scope)
+	bin, trace := fakeKiro(t, `"unexpected shape"`)
+	t.Setenv("MODELPLAN_KIRO", bin)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ctx := context.Background()
+	if err := ExecuteScopeRefresh(ctx, p, scope, now); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls := func(want int) {
+		t.Helper()
+		calls, err := os.ReadFile(trace)
+		if err != nil || strings.Count(string(calls), "_kiro/account/getUsage") != want {
+			t.Fatalf("quota requests = %q, want %d (%v)", calls, want, err)
+		}
+	}
+	checkCalls(1)
+	plan, err := PlanScopeRefresh(p, scope, now.Add(time.Minute))
+	if err != nil || !plan.Admitted || !plan.At.Equal(now.Add(nativeRetryAfter)) ||
+		!plan.Deadline(true).Equal(now.Add(5*time.Minute)) {
+		t.Fatalf("expected separate automatic and manual deadlines: %+v %v", plan, err)
+	}
+	if err := ExecuteScopeRefresh(WithManualRefresh(ctx), p, scope, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(1)
+	if err := ExecuteScopeRefresh(ctx, p, scope, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(1)
+	if err := ExecuteScopeRefresh(WithManualRefresh(ctx), p, scope, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(2)
+}
+
+func TestD702V1RuntimeDeadlineRetainsUpstreamHold(t *testing.T) {
+	p := Paths{Cache: t.TempDir()}
+	at := time.Now().UTC()
+	hold := at.Add(45 * time.Minute)
+	ctx, err := startReaderAttempt(context.Background(), p.Cache, "kiro", at, at.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteReaderRateLimit(ctx, &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Retry-After": []string{"2700"}}})
+	if err := finishReaderAttempt(ctx, p.Cache, "kiro", "network", at.Add(nativeRetryAfter)); err != nil {
+		t.Fatal(err)
+	}
+	auto, manual, err := runtimeRefreshDeadlines(p, "kiro", codexbarEntry{})
+	if err != nil || !auto.Equal(hold) || !manual.Equal(hold) {
+		t.Fatalf("upstream hold %v projected as automatic %v, manual %v (%v)", hold, auto, manual, err)
+	}
+}

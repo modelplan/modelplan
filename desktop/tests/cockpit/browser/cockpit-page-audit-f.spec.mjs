@@ -29,7 +29,7 @@ async function open(page,data){
  await display(data);return display;
 }
 const fader=(page,name)=>page.locator('.fd-ch:not(.empty)').filter({has:page.locator(`.fd-strip[aria-label^="Synthetic ${name}:"]`)});
-const screen=page=>page.locator('.mfd-page.pg-compare');
+const screen=page=>page.locator('[data-role=screen-page][data-page-id=compare]');
 
 test('audit F 1 (CKP-FAD-09): an open trial stays on its model when a session update reorders the faders',async({page})=>{
  const display=await open(page,fixture());
@@ -87,8 +87,8 @@ test('audit F 7 (CKP-FAD-17): an empty slot never keeps a trial\'s ghost cap',as
  // the trial renders asynchronously on a loaded runner: wait for the ghost cap before switching banks
  await expect(ghost).toBeVisible();
  await expect(ghost).toHaveJSProperty('hidden',false);
- await page.keyboard.press(']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
- await page.keyboard.press(']');
+ await page.keyboard.press('Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
+ await page.keyboard.press('Shift+BracketRight');
  await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
  await expect(page.locator('.fd-ch[data-slot="1"]')).toHaveClass(/\bempty\b/);
  await expect(ghost).toHaveJSProperty('hidden',true);

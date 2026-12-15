@@ -54,6 +54,23 @@ test("sweep workflow: schedule, main's scripts only, owner token only in the swe
   assert.doesNotMatch(text, /self-hosted/);
 });
 
+test("events whose trigger job is skipped never share a concurrency group with a real run (#1393 @169c8955)", () => {
+  const text = readFileSync(new URL("../../.github/workflows/mac-compile-trigger.yml", import.meta.url), "utf8");
+  const group = /^  group: (.*)$/m.exec(text)?.[1] ?? "";
+  assert.match(text, /^  cancel-in-progress: true$/m);
+  // The group must vary with exactly the conditions of the job's if:, so a skipped event lands elsewhere.
+  assert.match(group, /github\.event\.pull_request\.draft/);
+  assert.match(group, /github\.event\.action == 'edited' && !github\.event\.changes\.base/);
+  assert.match(group, /'skipped' \|\| 'run'/);
+  // Evaluate both sides: a body edit and a real push to the same PR resolve to different groups.
+  const resolve = (ev) => group.replace(/^mac-compile-trigger-\$\{\{ github\.event\.pull_request\.number \}\}-/, "").slice(3, -2).replace(/github\.event\.pull_request\.draft/g, String(ev.draft)).replace(/github\.event\.action == 'edited'/g, String(ev.action === "edited")).replace(/!github\.event\.changes\.base/g, String(!ev.base));
+  const run = (ev) => new Function(`return (${resolve(ev)})`)();
+  assert.equal(run({ action: "synchronize", draft: false }), "run");
+  assert.equal(run({ action: "edited", draft: false, base: false }), "skipped");
+  assert.equal(run({ action: "edited", draft: false, base: true }), "run");
+  assert.equal(run({ action: "synchronize", draft: true }), "skipped");
+});
+
 test("the mac-compile trigger also runs when a PR is retargeted to main (the missed #1129 trigger)", () => {
   const text = readFileSync(new URL("../../.github/workflows/mac-compile-trigger.yml", import.meta.url), "utf8");
   assert.match(text, /types: \[opened, synchronize, reopened, ready_for_review, edited\]/);

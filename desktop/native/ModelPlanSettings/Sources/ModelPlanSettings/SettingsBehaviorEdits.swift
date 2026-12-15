@@ -5,9 +5,9 @@ import Foundation
 public enum SettingsB21Edit: Sendable {
     case showDock(Bool), autoHide(Bool), reveal(Int), magnification(HoverMagnification)
     case dockDisplay(String?), dockPosition(Double)
-    case dockPlacement(displayID: String, edge: SettingsDockEdge, alongFraction: Double)
+    case dockPlacement(displayID: String?, edge: SettingsDockEdge, alongFraction: Double)
     case fullscreen(Bool), activeDisplay(Bool), dockEdge(SettingsDockEdge)
-    case login(Bool), automaticUpdates(Bool), menuDisplay(MenuDisplay), language(SettingsLanguage)
+    case login(Bool), automaticUpdates(Bool), updateChannel(UpdateChannel), menuDisplay(MenuDisplay), language(SettingsLanguage)
     /// "Follow System": carries the language the macOS list resolves to now; the app re-resolves it at each launch.
     case followSystemLanguage(resolved: SettingsLanguage)
     case shortcut(ShortcutAction, ShortcutChord), opening(OpeningPreference), countdown(Int), cockpitSize(SettingsCockpitSize)
@@ -16,7 +16,7 @@ public enum SettingsB21Edit: Sendable {
 
     public static let keys: Set<SettingKey> = [
         .showDock, .autoHide, .reveal, .magnification, .fullscreen, .activeDisplay, .dockEdge, .dockDisplay, .dockPosition, .order,
-        .login, .automaticUpdates, .menuDisplay, .language, .openShortcut, .dockShortcut, .opening, .countdown, .cockpitSize,
+        .login, .automaticUpdates, .updateChannel, .menuDisplay, .language, .openShortcut, .dockShortcut, .opening, .countdown, .cockpitSize,
         .visible, .alias, .optionalReaders, .resetHints,
     ]
     public init(key: SettingKey, value: String, subscriptionID: String? = nil) throws {
@@ -32,6 +32,7 @@ public enum SettingsB21Edit: Sendable {
         case .dockEdge: if let v = SettingsDockEdge(rawValue: value) { self = .dockEdge(v); return }
         case .login: if let v = Bool(value) { self = .login(v); return }
         case .automaticUpdates: if let v = Bool(value) { self = .automaticUpdates(v); return }
+        case .updateChannel: if let v = UpdateChannel(rawValue: value) { self = .updateChannel(v); return }
         case .menuDisplay: if let v = MenuDisplay(rawValue: value) { self = .menuDisplay(v); return }
         case .language:
             if value == SettingsLanguage.followSystemValue { self = .followSystemLanguage(resolved: SettingsLanguage.resolve(preferredLanguages: Locale.preferredLanguages)); return }
@@ -70,6 +71,7 @@ public enum SettingsB21Edit: Sendable {
             p.dockDisplayID = displayID; p.dockEdge = edge; p.dockAlongFraction = fraction
         case .login(let v): p.openAtLogin = v
         case .automaticUpdates(let v): p.automaticUpdates = v
+        case .updateChannel(let v): p.updateChannel = v
         case .menuDisplay(let v): p.menuDisplay = v
         case .language(let v): p.language = v; p.followsSystemLanguage = false
         case .followSystemLanguage(let resolved): p.followsSystemLanguage = true; p.language = resolved
@@ -88,7 +90,9 @@ public enum SettingsB21Edit: Sendable {
             if visible { p.subscriptions.hiddenIDs.remove(id) } else { p.subscriptions.hiddenIDs.insert(id) }
         case .alias(let draft): try draft.commit(to: &p)
         case .readerConsent(let id, let consent): p.readerConsent[id] = consent
-        case .resetHints: p.helpHints = .init()
+        case .resetHints:
+            p.helpHints = .init()
+            p.te.tourSeen = false
         }
         try p.validate()
     }

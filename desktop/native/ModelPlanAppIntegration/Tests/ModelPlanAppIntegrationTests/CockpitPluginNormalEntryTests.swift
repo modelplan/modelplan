@@ -13,13 +13,13 @@ import ModelPlanSettings
 /// page's running plugins drive the sampler, Settings-side pin / move / disable reach the open page, a page Remove is
 /// saved, and a reopened page starts from the saved choices. They need the canonical official cockpit and the
 /// synthetic-test CLI (as the CKP-SHELL-28 tests) and skip without them.
-extension CommunityCockpitEntryTests {
+extension FrozenRocketCockpitTests {
     private final class PluginPageProbe { var made: [CockpitWindowController] = [] }
 
     @MainActor private func withPluginCockpit(
         _ body: (_ entry: EngineDockMenuApplication, _ plugins: CockpitPluginBridge, _ probe: PluginPageProbe, _ support: URL) async throws -> Void
     ) async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -27,11 +27,11 @@ extension CommunityCockpitEntryTests {
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-plugins-" + UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
         let helper = app.appendingPathComponent("Contents/Helpers/modelplan")
-        let environment = try await Self.syntheticHome(root, helper: helper)
+        let environment = try await CommunityCockpitEntryTests.syntheticHome(root, helper: helper)
         // Plugin columns sit beside subscription columns; with none the page shows the CKP-ENG-57 empty engine.
-        try Self.seedCodexSubscription(root)
+        try CommunityCockpitEntryTests.seedCodexSubscription(root)
         let probe = PluginPageProbe()
         let saved = CommunityCockpitApplicationFactory.verificationPage
         CommunityCockpitApplicationFactory.verificationPage = { [weak probe] page in probe?.made.append(page) }
@@ -60,7 +60,7 @@ extension CommunityCockpitEntryTests {
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
         let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-        try await eventually("the synthetic Codex subscription draws the engine table") { await self.js(page, Self.engineDrawnScript) as? Bool == true }
+        try await eventually("the synthetic Codex subscription draws the engine table") { await self.js(page, CommunityCockpitEntryTests.engineDrawnScript) as? Bool == true }
         return page
     }
     @MainActor private func eventually(_ what: String, seconds: Int = 15, _ condition: () async -> Bool) async throws {

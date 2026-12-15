@@ -35,10 +35,7 @@ for(const [dpr,zooms] of Object.entries(cases))test.describe(`device scale ${dpr
    await page.waitForTimeout(700);
    const {cap,wall}=await page.evaluate(()=>{
     const rect=q=>{const r=document.querySelector('.ck-shell '+q).getBoundingClientRect();return {x:r.x,right:r.right,top:r.top};};
-    // D662: the upper wall starts at --hull-wall-top (21); the cap-to-rail joint stays at --hull-cap-h (30).
-    const root=getComputedStyle(document.querySelector('#cockpit')),wall=rect('.hull-upper');
-    wall.top+=parseFloat(root.getPropertyValue('--hull-cap-h'))-parseFloat(root.getPropertyValue('--hull-wall-top'));
-    return {cap:rect('.hull-crown'),wall};
+    return {cap:rect('.hull-crown'),wall:rect('.hull-upper')};
    });
    const pixels=decodeRgba(await page.screenshot({omitBackground:true}));
    const seam=Math.round(wall.top*zoom*k),from=Math.ceil((cap.x*zoom+2)*k),through=Math.floor((cap.right*zoom-2)*k);

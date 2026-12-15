@@ -320,6 +320,13 @@ final class D166ResetCreditTests: XCTestCase {
             expiresAt: confirmed.addingTimeInterval(3600), planIDs: nil, confirms: nil)
         XCTAssertFalse(early.pendingRetired(at: confirmed.addingTimeInterval(47 * 3600)), "the cap is a bound, expiry is checked by the caller")
         XCTAssertTrue(early.pendingRetired(at: confirmed.addingTimeInterval(48 * 3600)))
+        // A10: a date-only window is kept 24 h past the END of its day, the cockpit's deadline, not 24 h past the date marker.
+        let marker = confirmed.addingTimeInterval(48 * 3600)
+        let dateOnly = EngineResetEvent(id: "date", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed,
+            expiresAt: confirmed.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: marker, scheduledThrough: marker, schedulePrecision: "date")
+        XCTAssertFalse(dateOnly.pendingRetired(at: marker.addingTimeInterval(30 * 3600)))
+        XCTAssertFalse(dateOnly.pendingRetired(at: marker.addingTimeInterval(48 * 3600 - 1)))
+        XCTAssertTrue(dateOnly.pendingRetired(at: marker.addingTimeInterval(48 * 3600)))
         // D537: an announcement published two hours before its deadline has no dot at the deadline.
         let through = confirmed.addingTimeInterval(7200)
         let late = EngineResetEvent(id: "l", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed,

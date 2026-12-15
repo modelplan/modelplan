@@ -46,6 +46,11 @@ import XCTest
     XCTAssertTrue(allowed.contains(frame), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
   }
 
+  /// D635: a dragged or replayed window only has to keep its title strip reachable on the display.
+  private func assertReachable(_ frame: CGRect, handle: CGRect, on usable: CGRect, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(CockpitScreenSelection.reachable(frame, handle: handle, in: [usable]), "\(message): the strip of \(NSStringFromRect(frame)) is not reachable on \(NSStringFromRect(usable))", file: file, line: line)
+  }
+
   private func hull(_ windowFrame: CGRect, reserve: CGFloat) -> CGRect {
     let (_, hull) = windowFrame.divided(atDistance: reserve, from: .minYEdge)
     return hull
@@ -180,16 +185,17 @@ import XCTest
     let page = try page(click: nil)
     let placement = try XCTUnwrap(page.placement())
     let start = placement.frame
-    let reserve = placement.fit.hullBottomInset
+    let handle = placement.fit.scaledTitleDragFrame
     let from = CGPoint(x: start.minX + 100, y: start.maxY - 20)
-    // Well into B, then hard against B's bottom-right corner: before 14c this was clamped back into A.
+    // Well into B, then hard against B's bottom-right corner: before 14c this was clamped back into A. D635: the window may
+    // hang partly off B; its title strip stays on it.
     for to in [CGPoint(x: 2600, y: 600), CGPoint(x: 4071, y: 1)] {
       let moved = page.dragFrame(start: start, from: from, to: to)
-      assertInside(hull(moved, reserve: reserve), b.visibleFrame, "drag to \(to)")
+      assertReachable(moved, handle: handle, on: b.visibleFrame, "drag to \(to)")
       XCTAssertEqual(moved.size, start.size, "a drag never resizes")
     }
     let back = page.dragFrame(start: start, from: from, to: CGPoint(x: 300, y: 300))
-    assertInside(hull(back, reserve: reserve), a.visibleFrame, "and back onto A")
+    assertReachable(back, handle: handle, on: a.visibleFrame, "and back onto A")
     XCTAssertEqual(back.size, start.size, "the return drag keeps the same size")
   }
 
@@ -207,8 +213,8 @@ import XCTest
     page.titleDrag(.moved, point: CGPoint(x: 2800, y: 900))
     page.titleDrag(.ended, point: CGPoint(x: 2800, y: 900))
     XCTAssertFalse(page.isAttached, "a drag detaches")
-    let reserve = try XCTUnwrap(page.placement()).fit.hullBottomInset
-    assertInside(hull(window.frame, reserve: reserve), b.visibleFrame, "the window followed the pointer onto B (a drag may hang the base reserve below the frame)")
+    let handle = try XCTUnwrap(page.placement()).fit.scaledTitleDragFrame
+    assertReachable(window.frame, handle: handle, on: b.visibleFrame, "the window followed the pointer onto B (D635: it may hang partly off it)")
     XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place on B is remembered")
   }
 
@@ -246,9 +252,7 @@ import XCTest
     page.titleDrag(.moved, point: CGPoint(x: 600, y: 400))
     page.titleDrag(.ended, point: CGPoint(x: 600, y: 400))
     XCTAssertEqual(window.frame.size, size, "and back on the short display: the same size")
-    let droppedHull = hull(window.frame, reserve: smallest.hullBottomInset)
-    assertInside(droppedHull, short.visibleFrame, "the hull is on the short display")
-    XCTAssertEqual(droppedHull.minY, short.visibleFrame.minY, accuracy: 1, "the hull reaches the bottom")
+    assertReachable(window.frame, handle: smallest.scaledTitleDragFrame, on: short.visibleFrame, "the title strip is on the short display (D635: the rest may hang off it)")
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.size, size)
     XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place is remembered")
   }
@@ -387,28 +391,126 @@ import XCTest
 
     let reopened = try page(session: session, click: nil)
     let placement = try XCTUnwrap(reopened.placement())
-    let visibleHull = hull(placement.frame, reserve: placement.fit.hullBottomInset)
-    assertInside(visibleHull, b.visibleFrame, "the reopened hull is on the display where it was dropped")
-    XCTAssertEqual(visibleHull.minY, b.visibleFrame.minY, accuracy: 1)
+    // D635: dropped at the bottom edge, the window hangs below it with the strip still on B, and reopening keeps that.
+    assertReachable(placement.frame, handle: placement.fit.scaledTitleDragFrame, on: b.visibleFrame, "the reopened strip is on the display where it was dropped")
     XCTAssertEqual(placement.frame, dropped, "reopening keeps the origin and window size")
   }
 
-  /// G3-159 (owner, build 2): the clamp counted the transparent flame reserve under the hull as part of the window, so a
-  /// detached cockpit stopped a gap above the screen's bottom edge. The hull's bottom reaches the visible frame's bottom.
-  func testADragToTheBottomPutsTheHullOnTheVisibleFramesBottomEdge() throws {
+  /// G3-159 (owner, build 2) superseded by D635: the detached cockpit may hang below the visible frame's bottom edge until only
+  /// its title strip is left on it (macOS windows do the same); it never goes lower.
+  func testADragToTheBottomLeavesOnlyTheTitleStripOnTheVisibleFrame() throws {
     let page = try page(click: nil)
     let start = try XCTUnwrap(page.placement())
     let from = CGPoint(x: start.frame.minX + 100, y: start.frame.maxY - 20)
     for (screen, target) in [(a, CGPoint(x: 700, y: 1)), (b, CGPoint(x: 2600, y: 1))] {
       let moved = page.dragFrame(start: start.frame, from: from, to: target)
-      let hullBottom = moved.minY + start.fit.hullBottomInset
-      XCTAssertEqual(hullBottom, screen.visibleFrame.minY, accuracy: 2, "hull bottom on \(NSStringFromRect(screen.visibleFrame))")
-      XCTAssertGreaterThan(start.fit.hullBottomInset, 20, "the reserve under the hull is real")
+      let handle = start.fit.scaledTitleDragFrame
+      XCTAssertEqual(moved.minY + handle.minY, screen.visibleFrame.minY, accuracy: 1e-6, "strip bottom on \(NSStringFromRect(screen.visibleFrame))")
+      XCTAssertLessThan(moved.minY + start.fit.hullBottomInset, screen.visibleFrame.minY, "D635: the hull hangs below the edge too")
       XCTAssertEqual(moved.size, start.frame.size)
     }
     // Top edge rule unchanged: dragged to the very top it stays under the menu bar.
     let top = page.dragFrame(start: start.frame, from: from, to: CGPoint(x: 700, y: 5000))
     XCTAssertLessThanOrEqual(top.maxY, a.visibleFrame.maxY)
+  }
+  /// D635: the pure rule, on one display and across two (multi-display): the strip stays reachable, the top edge stops
+  /// at the visible frame's top, and a window is kept as it is while its strip is reachable on any display.
+  func testTheTitleStripRuleOnOneAndTwoDisplays() throws {
+    let usable = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let handle = CGRect(x: 24, y: 360, width: 190, height: 32)   // in a 300 x 400 window
+    let size = CGSize(width: 300, height: 400)
+    func put(_ x: CGFloat, _ y: CGFloat) -> CGRect { CockpitScreenSelection.clamp(CGRect(origin: CGPoint(x: x, y: y), size: size), handle: handle, into: usable) }
+    // Far left: 40 pt of the strip (x 24...214) stay on screen, so the window origin is at most 40 - 214 = -174.
+    XCTAssertEqual(CockpitScreenSelection.reachMinWidth, 40, "D635: about 40 pt of the title bar stay on screen")
+    XCTAssertEqual(put(-5000, 100).minX, -174, accuracy: 1e-9)
+    // Far right: the strip's left 40 pt stay, origin.x + 24 + 40 = 1000.
+    XCTAssertEqual(put(5000, 100).minX, 936, accuracy: 1e-9)
+    // Bottom: the strip's bottom edge (window y + 360) rests on the visible frame's bottom.
+    XCTAssertEqual(put(100, -5000).minY, -360, accuracy: 1e-9)
+    // Top: the window's top edge stops at the visible frame's top.
+    XCTAssertEqual(put(100, 5000).maxY, 800, accuracy: 1e-9)
+    // Inside the allowed range nothing moves, and the size never changes.
+    XCTAssertEqual(put(-100, -200), CGRect(x: -100, y: -200, width: 300, height: 400))
+    XCTAssertTrue(CockpitScreenSelection.reachable(put(-5000, -5000), handle: handle, in: [usable]))
+    XCTAssertFalse(CockpitScreenSelection.reachable(CGRect(x: 100, y: 500, width: 300, height: 400), handle: handle, in: [usable]), "the top edge above the visible frame's top is not reachable (it would be under the menu bar)")
+    XCTAssertEqual(CockpitScreenSelection.replayFrame(origin: CGPoint(x: 100, y: 500), size: size, screens: [CockpitScreen(frame: usable, visibleFrame: usable)], handle: handle)?.maxY, 800, "a replay pulls it down to the top edge")
+    XCTAssertFalse(CockpitScreenSelection.reachable(CGRect(x: -175, y: 100, width: 300, height: 400), handle: handle, in: [usable]), "39 pt of strip is too little")
+    XCTAssertTrue(CockpitScreenSelection.reachable(CGRect(x: -174, y: 100, width: 300, height: 400), handle: handle, in: [usable]))
+    // Two displays side by side: a window straddling the seam is kept (the strip is on B), and a strip on neither is pulled back.
+    let left = CGRect(x: 0, y: 0, width: 1000, height: 800), right = CGRect(x: 1000, y: 0, width: 1000, height: 800)
+    let straddling = CGRect(x: 900, y: 100, width: 300, height: 400)
+    XCTAssertTrue(CockpitScreenSelection.reachable(straddling, handle: handle, in: [left, right]))
+    let screens = [CockpitScreen(frame: left, visibleFrame: left), CockpitScreen(frame: right, visibleFrame: right)]
+    XCTAssertEqual(CockpitScreenSelection.replayFrame(origin: straddling.origin, size: size, screens: screens, handle: handle), straddling, "a window hanging over the seam is replayed as it was")
+    let gone = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: CGPoint(x: -149, y: -380), size: size, screens: screens, handle: handle))
+    XCTAssertEqual(gone.minY, -360, "a remembered strip below every display is pulled up to the bottom edge")
+    XCTAssertEqual(gone.minX, -149, "and only vertically")
+    // Dragging to the right display's far edge keeps the strip on it.
+    let dragged = CockpitScreenSelection.dragFrame(start: CGRect(x: 100, y: 100, width: 300, height: 400), from: CGPoint(x: 150, y: 480), to: CGPoint(x: 1990, y: 480),
+                                                   screens: screens, fallback: nil, handle: handle)
+    XCTAssertEqual(dragged.minX, 1000 + 1000 - 40 - 24, accuracy: 1e-9)
+    XCTAssertTrue(CockpitScreenSelection.reachable(dragged, handle: handle, in: [right]))
+    // A strip narrower than 40 pt is kept whole.
+    let thin = CGRect(x: 10, y: 360, width: 40, height: 32)
+    XCTAssertEqual(CockpitScreenSelection.clamp(CGRect(x: -5000, y: 0, width: 300, height: 400), handle: thin, into: usable).minX, -10, accuracy: 1e-9)
+  }
+  /// D635: a reopen pulls a mostly off-screen window back (centred on the display that holds most of it); a drag may leave it
+  /// half out, and a window with at least half on screen is kept where it is.
+  /// Through the controller: Center and Move to display place a detached cockpit on the chosen display, Bring Cockpit Back
+  /// pulls a mostly off-screen one back, and a reopen pulls a remembered mostly off-screen origin back (D635).
+  func testCenterMoveBringBackAndReopenOnTheController() throws {
+    let session = CockpitShellSession()
+    let page = try page(session: session, click: nil, reduceMotion: true)
+    session.detached = true
+    let fit = try XCTUnwrap(page.placement()).fit
+    let handle = fit.scaledTitleDragFrame
+    // Dropped on A's bottom edge with only the title strip on screen: mostly off-screen (D635: allowed while dragging, pulled back on reopen).
+    let edge = CGPoint(x: 100, y: a.visibleFrame.minY - handle.minY)
+    session.remember(edge, arrangement: page.arrangement)
+    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, edge, "while open the half-out window stays where it is")
+    page.prewarm()
+    defer { page.discard() }
+    let window = try XCTUnwrap(page.window)
+    page.pullBackMostlyOffScreenOrigin()
+    let pulled = try XCTUnwrap(session.origin(for: page.arrangement))
+    XCTAssertNotEqual(pulled, edge, "a reopen pulls a mostly off-screen window back")
+    XCTAssertGreaterThanOrEqual(CockpitScreenSelection.visibleFraction(CGRect(origin: pulled, size: fit.frame.size), in: [a.visibleFrame, b.visibleFrame]), 0.5)
+    // Center on the display it is on, then Move to B.
+    window.setFrame(CGRect(origin: edge, size: window.frame.size), display: false)
+    // ghglm-1636-1: Bring Cockpit Back now orders the window front. With the synthetic displays AppKit then re-constrains the
+    // ordered frame against the runner's real screen (hosted runs show it pulled to y = -126 on both legs, with or without
+    // the activation stubbed), so the placement under test is the controller's remembered place, not the window's frame.
+    page.bringCockpitBack()
+    let size = window.frame.size
+    let centred = CockpitScreenSelection.centered(size, in: a.visibleFrame, handle: handle)
+    XCTAssertEqual(session.origin(for: page.arrangement), centred.origin, "Bring Cockpit Back centres a mostly off-screen window on its display")
+    page.centerCockpit(onDisplay: b.frame)
+    XCTAssertEqual(window.frame, CockpitScreenSelection.centered(size, in: b.visibleFrame, handle: handle), "Move to B")
+    XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place is remembered")
+    XCTAssertEqual(window.frame.size, size, "never resized")
+    let before = window.frame
+    page.bringCockpitBack()
+    XCTAssertEqual(window.frame, before, "a window that is on screen stays where it is")
+    page.centerCockpit()
+    XCTAssertEqual(window.frame, CockpitScreenSelection.centered(size, in: b.visibleFrame, handle: handle), "Center keeps the display it is on")
+  }
+  func testAReopenPullsAMostlyOffScreenWindowBack() throws {
+    let left = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1000, height: 800), visibleFrame: CGRect(x: 0, y: 0, width: 1000, height: 775))
+    let right = CockpitScreen(frame: CGRect(x: 1000, y: 0, width: 1000, height: 800), visibleFrame: CGRect(x: 1000, y: 0, width: 1000, height: 775))
+    let handle = CGRect(x: 24, y: 360, width: 190, height: 32)
+    let size = CGSize(width: 300, height: 400)
+    XCTAssertEqual(CockpitScreenSelection.visibleFraction(CGRect(x: -150, y: 100, width: 300, height: 400), in: [left.visibleFrame]), 0.5, accuracy: 1e-9)
+    XCTAssertEqual(CockpitScreenSelection.visibleFraction(CGRect(x: 900, y: 100, width: 300, height: 400), in: [left.visibleFrame, right.visibleFrame]), 1, accuracy: 1e-9, "across the seam it is all on screen")
+    XCTAssertNil(CockpitScreenSelection.reopenOrigin(origin: CGPoint(x: -150, y: 100), size: size, screens: [left, right], handle: handle), "half on screen is kept")
+    XCTAssertNil(CockpitScreenSelection.reopenOrigin(origin: CGPoint(x: 100, y: 100), size: size, screens: [left, right], handle: handle), "fully on screen is kept")
+    // Only the strip's 40 pt on screen: mostly off, pulled back and centred on the display that holds it.
+    let pulled = try XCTUnwrap(CockpitScreenSelection.reopenOrigin(origin: CGPoint(x: -174, y: 100), size: size, screens: [left, right], handle: handle))
+    XCTAssertEqual(pulled, CGPoint(x: 350, y: 188), "centred on the left display (visible 1000 x 775)")
+    let onRight = try XCTUnwrap(CockpitScreenSelection.reopenOrigin(origin: CGPoint(x: 1936, y: -300), size: size, screens: [left, right], handle: handle))
+    XCTAssertEqual(onRight, CGPoint(x: 1350, y: 188), "centred on the right display")
+    XCTAssertNil(CockpitScreenSelection.reopenOrigin(origin: CGPoint(x: 5000, y: 5000), size: size, screens: [left, right], handle: handle), "on no display: the existing replay fallback applies")
+    let centred = CockpitScreenSelection.centered(CGSize(width: 300, height: 900), in: left.visibleFrame, handle: CGRect(x: 24, y: 860, width: 190, height: 32))
+    XCTAssertEqual(centred.maxY, 775, accuracy: 1e-9, "taller than the room: the top edge stops at the visible frame's top")
   }
   func testTheClampLetsOnlyTheBottomOverhang() {
     let usable = CGRect(x: 0, y: 0, width: 1000, height: 800)

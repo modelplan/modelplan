@@ -56,7 +56,7 @@ test('b8-owner-46 after the record start a day without sessions keeps the 3 px s
  assert.match(late[2],/ov-stub/);
 });
 test('b8-owner-46 the deck measures the overview chart area for bars too',async()=>{
- const src=(await import('node:fs')).readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+ const src=(await import('node:fs')).readFileSync(new URL('../../../cockpit/src/skins/rocket/prototype-deck.ts',import.meta.url),'utf8');
  assert.doesNotMatch(src,/selected===0&&uiChart==='grid'\)\{const area=page\.querySelector<HTMLElement>\('\[data-fill="ov"\]'\)/);
 });
 test('WP-12 six subscriptions stack six layers in their own colours, no legend',()=>{
@@ -230,10 +230,14 @@ test('macrevc-1057-8 a lower day with more layers never grows taller than the da
  assert.ok(Math.min(...tops)>=line-0.1,`a bar top ${Math.min(...tops)} is above the line ${line}`);
 });
 
-test('D536 R1 the alert slot is one fixed block: two lines at most, "No alerts" when empty, "+N ▸" ends line 2',()=>{
- const n=k=>Array.from({length:k},(_,i)=>({level:'red',text:'Alert '+i}));
+test('D536 R1 the alert slot is one fixed block: two lines at most, blank when empty (D667), "+N ▸" ends line 2',()=>{
+ // D667: the slot holds the list-only lines (blue news, peaks, advice; grey reads); red and amber quota lines go to the lamp.
+ const n=k=>Array.from({length:k},(_,i)=>({level:'blue',topic:'news',text:'Notice '+i}));
  const lines=html=>(html.match(/<li/g)||[]).length;
- assert.match(alertSlot({alerts:[]}),/<li class="ov-none">No notices<\/li>/);
+ assert.match(alertSlot({alerts:[]}),/<li class="ov-none" aria-hidden="true"><\/li>/);
+ const quota=[{level:'red',text:'Codex Weekly used up'},{level:'amber',topic:'quota',text:'Claude 5h 35%'}];
+ assert.doesNotMatch(alertSlot({alerts:quota}),/Codex|Claude/,'D667: no red or amber quota line at the top of the big screen');
+ assert.match(alertSlot({alerts:[...quota,...n(1)]}),/Notice 0/);assert.match(alertSlot({alerts:[{level:'amber',topic:'reserve',text:'2 banked resets expire'}]}),/banked resets expire/,'the reserve line is list-only, it stays');
  for(const k of [0,1,2,5]){const html=alertSlot({alerts:n(k)});assert.match(html,/^<ul class="mfd-alerts ov-alerts" data-slot="alerts">/);assert.ok(lines(html)<=2,k+' alerts');}
  const five=alertSlot({alerts:n(5)});assert.match(five,/<button class="ov-more" data-mfd="alerts">\+3 ▸<\/button><\/li><\/ul>$/);
  assert.doesNotMatch(alertSlot({alerts:n(2)}),/ov-more/);

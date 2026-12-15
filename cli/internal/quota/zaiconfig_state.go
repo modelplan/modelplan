@@ -52,6 +52,7 @@ type ZaiConfigResult struct {
 	ObservedAt    time.Time `json:"observedAt,omitempty"`
 	NextAttemptAt time.Time `json:"nextAttemptAt,omitempty"`
 	Reading       *Account  `json:"reading,omitempty"`
+	refresh       *ZaiRefreshDiagnostic
 }
 type zaiConfigState struct {
 	ErrorCode       string    `json:"errorCode,omitempty"`
@@ -64,9 +65,10 @@ type zaiConfigState struct {
 	// AttemptGeneration: the route generation the latest attempt was admitted under (before a sign-in
 	// read files its result under the account it opened). A different current generation makes a
 	// read due at once (b8-owner-61, zcodeGenerationRetryDue).
-	AttemptGeneration string         `json:"attemptGeneration,omitempty"`
-	GoodGeneration    string         `json:"goodGeneration,omitempty"`
-	Good              *codexbarEntry `json:"lastGood,omitempty"`
+	AttemptGeneration string                `json:"attemptGeneration,omitempty"`
+	GoodGeneration    string                `json:"goodGeneration,omitempty"`
+	Good              *codexbarEntry        `json:"lastGood,omitempty"`
+	Refresh           *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
 }
 
 func zaiConfigStatePath(cache string) string {
@@ -167,6 +169,9 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 	if r.Availability == "" || s.LoginGeneration != access.LoginGeneration {
 		r.Availability = "stale"
 	}
+	if s.LoginGeneration == access.LoginGeneration {
+		r.refresh = s.Refresh
+	}
 	if r.Availability != "ok" && r.Availability == s.Availability && s.ErrorCode != "" {
 		r.ErrorCode = ReaderErrorCode(s.ErrorCode)
 	}
@@ -184,12 +189,9 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 	r.NextStep = zaiConfigNext(r.Availability)
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
-		a := Account{Source: "native:zai", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}}
-		for _, w := range s.Good.Windows {
-			if w.ResetsAt == nil || w.ResetsAt.After(now) {
-				a.Windows = append(a.Windows, w)
-			}
-		}
+		current := decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: r.ObservedAt},
+			displayAttempt{}, now, displayBoundary{})
+		a := Account{Source: "native:zai", ObservedAt: r.ObservedAt, Via: "native", Windows: current.windows}
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
 			r.Freshness = "stale"
@@ -231,21 +233,74 @@ func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scop
 		e.ErrorCode = s.ErrorCode
 		e.Error = zaiConfigNext(availability)
 	}
-	e.Windows = nil
-	for _, w := range s.Good.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			e.Windows = append(e.Windows, w)
-		}
-	}
+	e.Windows = decideDisplay(displayReading{windows: e.Windows, lastGoodAt: e.ObservedAt},
+		displayAttempt{}, now, displayBoundary{}).windows
 	return e
 }
 
 // In-process time.Time values retain their monotonic component; persisted wall
 // gates cover restart and rollback. Never reset this gate on consent changes.
+// zaiManualFloor spaces the reads of a user-asked refresh of the ZCode sign-in route.
+const zaiManualFloor = 30 * time.Second
+
 var zaiConfigAttempts sync.Map
+
+// zaiDeferredPath (b15-owner-1, macrev2-1794-1/2): a user-asked refresh of an admitted ZCode/GLM route
+// that did not read (another read held the lock, or the attempt budget held it) notes the deferral
+// here, never in the reading cache. A refresh without the provider lock must not rewrite
+// zai-config-v1.json: a read completing meanwhile would lose its reading, availability and generation
+// (D692 last-good retention).
+func zaiDeferredPath(cache string) string {
+	return filepath.Join(cache, "observed", "zai-deferred.json")
+}
+
+// zaiDeferredBeforeWrite is a test seam for a read finishing during the note write.
+var zaiDeferredBeforeWrite func()
+
+// noteZaiDeferredRefresh records that a user-asked refresh was deferred, so doctor names a cause
+// instead of "not read". It writes only its own small file and never touches the reading cache or
+// the attempt reservation. The note carries a fixed source and time.
+func noteZaiDeferredRefresh(ctx context.Context, cache, source string, now time.Time) {
+	if !(IsManualRefresh(ctx) || deferralNoted(ctx)) || cache == "" {
+		return
+	}
+	if zaiDeferredBeforeWrite != nil {
+		zaiDeferredBeforeWrite()
+	}
+	path := zaiDeferredPath(cache)
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	b, _ := json.Marshal(struct {
+		SchemaVersion int       `json:"schemaVersion"`
+		Source        string    `json:"source"`
+		At            time.Time `json:"at"`
+	}{1, source, now.UTC()})
+	_ = writeAtomic(path, append(b, '\n'))
+}
+
+// zaiDeferredAt is the time of the recorded deferral note, zero when there is none.
+func zaiDeferredAt(cache, source string) time.Time {
+	b, status := readBounded(zaiDeferredPath(cache), 4096)
+	if status != "" {
+		return time.Time{}
+	}
+	var n struct {
+		Source string    `json:"source"`
+		At     time.Time `json:"at"`
+	}
+	if json.Unmarshal(b, &n) != nil || n.Source != "" && n.Source != source {
+		return time.Time{}
+	}
+	return n.At
+}
 
 func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
 	access, blocked := zaiConfigAdmission(ctx)
+	source := zaiProviderFile
+	if zaiConfigScope(ctx) == consent.ScopeZaiAccountUsageSavedLogin {
+		source = zaiSavedLogin
+	}
 	if access.Admission == nil {
 		state, _ := consent.Current()
 		access.Admission = state.CaptureStamp(zaiConfigScope(ctx))
@@ -258,6 +313,8 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "zai.lock"), time.Now(), 2*nativeTimeout)
 	if !ok {
+		// Without the lock nothing is written to the reading cache (macrev2-1794-1).
+		noteZaiDeferredRefresh(ctx, cache, source, now)
 		return zaiConfigCachedEntryScope(loadZaiConfigState(cache), now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	defer unlock()
@@ -269,31 +326,41 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		attempted = s.LoginGeneration
 	}
 	moved := access.RereadOnMove && access.LoginGeneration != "" && attempted != "" && attempted != access.LoginGeneration
-	floor := 5 * time.Minute
-	if moved {
-		floor = zcodeGenerationRetryFloor
+	standalone := currentReaderAttempt(ctx) == nil
+	if standalone {
+		budget, err := readReaderAttempt(cache, "zai")
+		local := laterRefreshTime(s.NextAt, s.AttemptAt.Add(5*time.Minute))
+		if moved {
+			local = s.AttemptAt.Add(zcodeGenerationRetryFloor)
+		}
+		if last, ok := zaiConfigAttempts.Load(cache); ok && s.AttemptAt.Before(last.(time.Time)) {
+			s.AttemptAt = last.(time.Time)
+		}
+		if err != nil || now.Before(budget.deadline(local, s.AttemptAt, s.ErrorCode, IsManualRefresh(ctx))) {
+			noteZaiDeferredRefresh(ctx, cache, source, now)
+			return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
+		}
+		ctx, err = startReaderAttempt(ctx, cache, "zai", now, now.Add(5*time.Minute))
+		if err != nil {
+			return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
+		}
 	}
-	if last, ok := zaiConfigAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < floor {
-		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
-	}
-	if (!moved && now.Before(s.NextAt)) || now.Before(s.AttemptAt.Add(floor)) {
-		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
-	}
+
 	// A supplied generation permits an authentication hold until a proven tool
 	// state change/Settings Retry. Legacy dispatch has no generation handoff:
 	// retry only after its persisted adaptive backoff, never hold it forever.
-	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
+	if !IsManualRefresh(ctx) && s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
-	s.LoginGeneration = access.LoginGeneration
 	s.AttemptGeneration = access.LoginGeneration
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 	}
 	zaiConfigAttempts.Store(cache, now)
-	e, key := fetchZaiConfigKey(ctx, nativeClient, now)
+	readCtx, observation := observeZaiRead(ctx)
+	e, key := fetchZaiConfigKey(readCtx, nativeClient, now)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := zaiConfigAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext("consent_required")}
@@ -314,14 +381,16 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		// store now names its account); the attempt counts for that generation, so no extra read follows.
 		s.AttemptGeneration = e.zcodeGeneration
 	}
-	if e.Status != "ok" && key != "" && s.Good != nil && s.GoodGeneration != access.LoginGeneration {
-		// b8-owner-61 (2): the provider file moved and this read, though it failed, used its key. The
-		// key's reference (looked up, never allocated) proves whether the last good reading is this
-		// account's: the same subscription keeps it, marked stale, under the new generation; another
-		// one (or no verified reference) never borrows it, and it stays filed under its own generation.
-		if !IdentityOff() && s.Good.SubscriptionRef != "" && lookupSubscription(cache, "api-key:zai", key) == s.Good.SubscriptionRef {
-			s.GoodGeneration = access.LoginGeneration
-		}
+	s.LoginGeneration = access.LoginGeneration
+	s.Refresh = observation.result(e, source, now)
+	var old codexbarEntry
+	if s.Good != nil {
+		old = *s.Good
+	}
+	sameAccount := s.GoodGeneration == access.LoginGeneration
+	if key != "" && old.SubscriptionRef != "" && !IdentityOff() {
+		ref := lookupSubscription(cache, "api-key:zai", key)
+		sameAccount = ref == old.SubscriptionRef
 	}
 	if e.Status == "ok" {
 		e.Admission = access.Admission
@@ -332,8 +401,21 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 			// routes. Its basis is the keyed account stamp the read resolved, never a credential.
 			e.SubscriptionRef = assignSubscription(cache, zcodeLoginBasis, e.zcodeAccount, now)
 		}
-		s.Good = &e
-		s.GoodGeneration = access.LoginGeneration
+	}
+	oldAllowed := typedCaptureAllowed(old.Admission, zaiConfigScope(ctx), access.CaptureAllowed)
+	decision := decideNativeWindows(old, e, now, displayBoundary{
+		accountChanged: !sameAccount || !oldAllowed,
+	})
+	switch {
+	case e.Status == "ok":
+		s.Good, s.GoodGeneration = &decision, access.LoginGeneration
+	case len(decision.Windows) > 0:
+		old.Windows = decision.Windows
+		s.Good, s.GoodGeneration = &old, access.LoginGeneration
+	case sameAccount || !oldAllowed:
+		s.Good, s.GoodGeneration = nil, ""
+	}
+	if e.Status == "ok" {
 		s.Failures = 0
 		s.Availability = "ok"
 		s.ErrorCode = ""
@@ -357,6 +439,9 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 				s.Availability = state
 			}
 		}
+	}
+	if standalone && finishReaderAttempt(ctx, cache, "zai", s.ErrorCode, s.NextAt) != nil {
+		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 	}
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig result cache unavailable"}

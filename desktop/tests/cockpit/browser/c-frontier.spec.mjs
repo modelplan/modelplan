@@ -15,7 +15,9 @@ async function open(page,published) {
  expect(await receive(send('load',{appearance,shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- await page.getByRole('button',{name:'Models',exact:true}).click(); await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.getByRole('button',{name:'Models',exact:true}).click();
+ // D667: the page's own 列表 | 图 (in its title line; an empty page has none and draws no chart either way).
+ const chart=page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]');if(await chart.count())await chart.click();
 }
 test('D-B the frontier plots published points, stars each model and dims the dominated one',async({page})=>{
  await open(page,models);

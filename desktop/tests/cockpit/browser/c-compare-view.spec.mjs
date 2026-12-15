@@ -41,7 +41,7 @@ test('CKP-MFD compare: a fader trial opens the comparison with the two change fi
  await open(page);
  await expect(page.locator('.mfd-page')).not.toHaveClass(/pg-compare/);
  await sol(page).locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');
- const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
+ const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
  await expect(screen.locator('.mfd-title')).toHaveText('Effort · Sol 6.1');
  // Sol: current High, trial XHigh, top effort Max (ability 47.5, cost 1.056).
  expect(await cells(page)).toEqual([[['current','36%'],['trial','60%']],[['current','90%'],['trial','97%']]]);
@@ -78,7 +78,7 @@ test('CKP-MFD compare: the effort keys move the trial, one trial at a time, and 
  await expect(page.locator('.mfd-page')).toHaveClass(/pg-overview/);await expect(page.locator('.mfd-pk .pk.on')).toHaveCount(1);
  await expect(page.locator('.fd-ch.trying')).toHaveCount(0);
  // Esc returns too, and pressing the LCD again toggles the card.
- await sol(page).locator('.fd-strip').click();await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+ await sol(page).locator('.fd-strip').click();await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
  await page.keyboard.press('Escape');await expect(page.locator('.mfd-page')).toHaveClass(/pg-overview/);
  await sol(page).locator('.fd-strip').click();await sol(page).locator('.fd-strip').click();
  await expect(page.locator('.mfd-page')).toHaveClass(/pg-overview/);
@@ -89,7 +89,7 @@ test('CKP-FAD-18 the footer says the session stays on its effort, only while a t
  for(const [locale,idle,trial] of [['en','Session on High','Trial · session on High'],['zh-CN','会话正在用 High','试算 · 会话仍用 High']]){
   await open(page,locale);
   await sol(page).locator('.fd-strip').click();
-  const note=page.locator('.mfd-page.pg-compare .cmp-status');
+  const note=page.locator('[data-role=screen-page][data-page-id=compare] .cmp-status');
   await expect(note).toHaveText(idle);
   await sol(page).locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');
   await expect(note).toHaveText(trial);
@@ -109,8 +109,8 @@ test('CKP-FAD-18 the footer still shows when the screen is measured before it is
  await page.evaluate(()=>{const e=document.querySelector('.mfd-page');e.style.height='0px';e.style.minHeight='0px';});
  await sol(page).locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');
  await page.evaluate(()=>{const e=document.querySelector('.mfd-page');e.style.height='';e.style.minHeight='';});
- await expect(page.locator('.mfd-page.pg-compare .cmp-status.trying')).toHaveCount(1);
- await expect(page.locator('.mfd-page.pg-compare svg.cmp-chart')).toHaveCount(1);
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare] .cmp-status.trying')).toHaveCount(1);
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare] svg.cmp-chart')).toHaveCount(1);
 });
 
 test('CKP-MFD compare: Chinese labels match the study',async({page})=>{
@@ -146,11 +146,11 @@ test('CKP-MFD compare: the title stays whole when the current effort is unknown'
 test('CKP-FAD-10 CKP-MFD-21: a record-line click closes the comparison and the trial, and shows the session view',async({page})=>{
  await open(page);
  await sol(page).locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');
- await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
  await expect(page.locator('.fd-ch.trying')).toHaveCount(1);
- await page.locator(`.ck-tape .t-observed[data-session="${SESSION_REF}"]`).click();
- await expect(page.locator('.mfd-page.pg-compare')).toHaveCount(0);
- await expect(page.locator('.mfd-page.pg-where .ws-list .ws').first()).toBeVisible();
+ await page.locator(`[data-role=session-timeline] .t-observed[data-session="${SESSION_REF}"]`).click();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toHaveCount(0);
+ await expect(page.locator('[data-role=screen-page][data-page-id=where] .ws-list .ws').first()).toBeVisible();
  await expect(page.locator('.fd-ch.trying')).toHaveCount(0);
 });
 
@@ -158,7 +158,7 @@ test('CKP-FAD-10 CKP-MFD-21: a record-line click closes the comparison and the t
 test('CKP-FAD-11 fast key: a published speed tier lights the LCD lamp and the Off|On key; no tier keeps it dark; an unstated ratio keeps the key with the time unknown',async({page})=>{
  await open(page,'en',true);
  const fader=name=>page.locator('.fd-ch:not(.empty)').filter({hasText:name}).first();
- const trial=async name=>{const f=fader(name);await f.locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();return f;};
+ const trial=async name=>{const f=fader(name);await f.locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();return f;};
  const back=()=>page.locator('.mfd-pk .pk').first().click();
  const key=page.locator('.mfd-vk button.vk-fast');
  // Overview: a model with a tier shows the fast lamp on its LCD (off until a fast session or trial), one without shows none.
@@ -207,7 +207,7 @@ test('CKP-FAD-11 CKP-MFD-19: a session the engine recorded as Fast compares as F
  const solFader=page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first();
  await expect(solFader.locator('.fd-indicator')).toHaveAttribute('data-fast','true');
  await solFader.locator('.fd-strip').click();
- await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
  const key=page.locator('.mfd-vk button.vk-fast');
  await expect(key).toHaveAttribute('aria-pressed','true');
 });
@@ -224,7 +224,7 @@ test('CKP-FAD-11 CKP-MFD-19: without the observed mode the same session stays st
 test('CKP-MFD-33 fast only: ability is unchanged (±0%), the cost shows both; nothing but numbers for fast on the big screen',async({page})=>{
  await open(page,'en',true);
  await page.locator('.fd-ch:not(.empty)').filter({hasText:'Terra'}).first().locator('.fd-strip').click(); // Terra: ladder Low..XHigh, XHigh is the top effort
- const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
+ const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
  await page.locator('.mfd-vk button.vk-fast').click();
  await expect(screen.locator('.er-d')).toHaveText(['+150%','±0%']);
  const [cost,abl]=await cells(page);

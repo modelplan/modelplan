@@ -3,9 +3,12 @@ package localusage
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Tokei 915e33b CALCULATION.md "Grok Build cost" (behaviour only): a usage.json turn carries
@@ -104,10 +107,57 @@ func TestGrokTurnCostSurvivesConflictingModelCosts(t *testing.T) {
 		}
 		if len(rows) > 1 {
 			for _, r := range rows {
-				if r.CostUSD != nil && *r.CostUSD != 0 && len(rows) > 1 {
+				// Only the model-free row carries the turn cost (A08); no model row claims any of it.
+				if r.Counts.Total != nil && r.CostUSD != nil && *r.CostUSD != 0 {
 					t.Errorf("%s: unsupported model attribution kept on %q", tc.name, r.ID)
 				}
 			}
+		}
+	}
+}
+
+// A08: when the model token subtotals agree with the turn total but the model costs are missing or
+// conflict with the turn cost, every model keeps its own tokens and the full turn cost is recorded
+// once, on a row that claims no model and no tokens.
+func TestGrokConflictingCostKeepsModelTokenRows(t *testing.T) {
+	for name, models := range map[string]string{
+		"conflicting model costs": `"grok-a":{"inputTokens":4,"outputTokens":6,"totalTokens":10,"costUsdTicks":1},"grok-b":{"inputTokens":15,"cachedReadTokens":3,"reasoningTokens":2,"totalTokens":20,"costUsdTicks":2}`,
+		"model costs missing":     `"grok-a":{"inputTokens":4,"outputTokens":6,"totalTokens":10},"grok-b":{"inputTokens":15,"cachedReadTokens":3,"reasoningTokens":2,"totalTokens":20}`,
+	} {
+		body := `{"turns":[{"turnNumber":1,"endedAt":"2026-12-07T10:00:00Z","totalTokens":30,"costUsdTicks":10000000000,"modelUsage":{` + models + `}}]}`
+		var state historyDecodeState
+		rows, err := decodeHistory("grok", []byte(body), false, &state)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		byModel := map[string]historyDatum{}
+		var costRows int
+		var cost float64
+		for _, r := range rows {
+			if r.CostUSD != nil {
+				cost += *r.CostUSD
+			}
+			if r.Counts.Total == nil {
+				costRows++
+				if r.Counts.Input != nil || r.Counts.Output != nil {
+					t.Errorf("%s: the cost row carries tokens: %+v", name, r.Counts)
+				}
+				continue
+			}
+			byModel[r.Model] = r
+			if r.CostUSD != nil {
+				t.Errorf("%s: model %q claims cost %v", name, r.Model, *r.CostUSD)
+			}
+		}
+		a, b := byModel[historyGrokModel("grok-a")], byModel[historyGrokModel("grok-b")]
+		if a.Counts.Total == nil || *a.Counts.Total != 10 || a.Counts.Input == nil || *a.Counts.Input != 4 || a.Counts.Output == nil || *a.Counts.Output != 6 {
+			t.Errorf("%s: grok-a lost its tokens: %+v", name, a.Counts)
+		}
+		if b.Counts.Total == nil || *b.Counts.Total != 20 || b.Counts.CacheRead == nil || *b.Counts.CacheRead != 3 || b.Counts.Reasoning == nil || *b.Counts.Reasoning != 2 {
+			t.Errorf("%s: grok-b lost its tokens: %+v", name, b.Counts)
+		}
+		if costRows != 1 || math.Abs(cost-1) > 1e-9 {
+			t.Errorf("%s: %d cost rows totalling %v, want one totalling $1", name, costRows, cost)
 		}
 	}
 }
@@ -155,5 +205,76 @@ func TestGrokQuotedCostRefreshKeepsTokenRows(t *testing.T) {
 	r := RefreshHistory(context.Background(), "grok", root, cache, a, testNow)
 	if len(r.Rows) != 1 || r.Rows[0].RecordedCostUSD == nil || math.Abs(*r.Rows[0].RecordedCostUSD-1) > 1e-9 {
 		t.Fatalf("rows = %+v, want one row recording $1", r.Rows)
+	}
+}
+
+// Review 1666-1: the cost-only row survives RefreshHistory, so the turn's recorded cost is not lost, and the models'
+// own tokens stay in their rows.
+func TestGrokConflictingCostSurvivesRefreshHistory(t *testing.T) {
+	a := historyTestAccess(t)
+	cache, root := t.TempDir(), t.TempDir()
+	fixtureFile(t, filepath.Join(root, "project/s1/summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(t, filepath.Join(root, "project/s1/usage.json"), `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"costUsdTicks":10000000000,"modelUsage":{"grok-a":{"totalTokens":10,"costUsdTicks":1},"grok-b":{"totalTokens":20,"costUsdTicks":2}}}]}`)
+	r := RefreshHistory(context.Background(), "grok", root, cache, a, testNow)
+	var cost float64
+	var tokens int64
+	for _, row := range r.Rows {
+		if row.RecordedCostUSD != nil {
+			cost += *row.RecordedCostUSD
+		}
+		if row.Total != nil {
+			tokens += *row.Total
+		}
+	}
+	if math.Abs(cost-1) > 1e-9 || tokens != 30 || len(r.Rows) != 3 {
+		t.Fatalf("rows = %+v, want 3 rows, $1 and 30 tokens", r.Rows)
+	}
+}
+
+// MP-07: a cache populated by decoder version 4 (the model rows folded into one unknown row) is re-read once after
+// the upgrade even though its source file has not changed.
+func TestGrokDecoderV4CacheIsReadAgainAfterTheUpgrade(t *testing.T) {
+	a := historyTestAccess(t)
+	cache, root := t.TempDir(), t.TempDir()
+	fixtureFile(t, filepath.Join(root, "project/s1/summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(t, filepath.Join(root, "project/s1/usage.json"), `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"costUsdTicks":10000000000,"modelUsage":{"grok-a":{"totalTokens":10,"costUsdTicks":1},"grok-b":{"totalTokens":20,"costUsdTicks":2}}}]}`)
+	RefreshHistory(context.Background(), "grok", root, cache, a, testNow)
+	// Rewrite the cache as version 4 wrote it: one row of the whole turn on an unknown model, and the decoder mark 4.
+	path := historyPath(cache, "grok", a)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	entries := doc["entries"].(map[string]any)
+	keep := ""
+	for id := range entries {
+		if keep == "" {
+			keep = id
+		} else {
+			delete(entries, id)
+		}
+	}
+	entry := entries[keep].(map[string]any)
+	entry["model"] = historyGrokModel("unknown")
+	entry["totalTokens"] = 30
+	delete(entry, "inputTokens")
+	doc["grokDecoder"] = 4
+	b, _ = json.Marshal(doc)
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := RefreshHistory(context.Background(), "grok", root, cache, a, testNow.Add(5*time.Minute))
+	models := map[string]int64{}
+	for _, row := range r.Rows {
+		if row.Total != nil {
+			models[row.Model] = *row.Total
+		}
+	}
+	if models[historyGrokModel("grok-a")] != 10 || models[historyGrokModel("grok-b")] != 20 {
+		t.Fatalf("the v4 cache kept its old attribution: %+v", r.Rows)
 	}
 }

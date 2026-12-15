@@ -15,6 +15,7 @@
     ".github/workflows/mac-compile-runner-smoke.yml": "mac",
     ".github/workflows/mac-compile-trigger.yml": "mac",
     ".github/workflows/macos-distribution.yml": "mac",
+    ".github/workflows/macos-updater-compile.yml": "mac",
     ".github/workflows/official-dock.yml": "mac",
     ".github/workflows/u10-candidate.yml": "mac",
     ".github/workflows/u11-native.yml": "mac",
@@ -30,7 +31,9 @@
   "ignore": {
     ".github/workflows/ci-ok.yml": "these two checks themselves",
     ".github/workflows/merge-gates-probe.yml": "the old gate's event relay (rules.mjs SELF_WORKFLOWS); it tests nothing",
-    ".github/workflows/merge-gates.yml": "the old gate itself (rules.mjs SELF_WORKFLOWS)"
+    ".github/workflows/merge-gates.yml": "the old gate itself (rules.mjs SELF_WORKFLOWS)",
+    ".github/workflows/te-fidelity-report.yml": "D815: opt-in, workflow_dispatch-only report of the TE prototype-fidelity harness; no input to linux-ok or mac-ok in any state",
+    ".github/workflows/rocket-widget-report.yml": "D709: report-only run of the frozen Rocket tests; its result stays visible in Actions and is no input to linux-ok or mac-ok in any state"
   },
   "statuses": {
     "mac-compile": "mac"

@@ -107,7 +107,7 @@
     {
      "step": "no good read for a day",
      "dock": true,
-     "reason": "no_usage_windows",
+     "reason": "not_read_yet",
      "accounts": [
       {
        "route": "unknown",

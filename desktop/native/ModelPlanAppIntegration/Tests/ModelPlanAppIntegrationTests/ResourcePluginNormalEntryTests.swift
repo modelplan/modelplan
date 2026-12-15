@@ -15,7 +15,7 @@ import ModelPlanSettings
 /// with a synthetic resource reader in place of this Mac's. One journey: the widget ring and its hover card, the
 /// cockpit column and its big screen, then Settings › Plugins Off clears both surfaces and stops sampling.
 /// It needs the canonical official cockpit and the synthetic-test CLI (as the G3-42 tests) and skips without them.
-extension CommunityCockpitEntryTests {
+extension FrozenRocketCockpitTests {
     private final class JourneyReader: ResourceReader {
         private(set) var reads = 0
         func read(uptime: TimeInterval, unixMs: Int64) -> ResourceSample? {
@@ -39,7 +39,7 @@ extension CommunityCockpitEntryTests {
     }
 
     @MainActor func testResourcePluginInstalledJourneyWidgetCardColumnScreenAndSettingsOff() async throws {
-        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
               FileManager.default.isExecutableFile(atPath: path),
               FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
@@ -47,11 +47,11 @@ extension CommunityCockpitEntryTests {
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("resource-journey-" + UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let app = try CommunityCockpitEntryTests.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
         let helper = app.appendingPathComponent("Contents/Helpers/modelplan")
-        let environment = try await Self.syntheticHome(root, helper: helper)
+        let environment = try await CommunityCockpitEntryTests.syntheticHome(root, helper: helper)
         // The resource column sits beside a subscription column; with none the page shows the CKP-ENG-57 empty engine.
-        try Self.seedCodexSubscription(root)
+        try CommunityCockpitEntryTests.seedCodexSubscription(root)
 
         let reader = JourneyReader()
         let probe = ResourcePageProbe()
@@ -101,7 +101,7 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(node?.accessibilityValue() as? String, "Memory " + reading.readout, "the spoken readout keeps its label")
         let card = try XCTUnwrap(dock.cardContent(for: id))
         XCTAssertEqual(card.rows.filter { $0.kind == .quota }.map(\.label), ["CPU", "Memory", "Disk"])
-        XCTAssertEqual(card.cockpitLabel, "View in cockpit")
+        XCTAssertEqual(card.cockpitLabel, "View in full panel")
         XCTAssertEqual(card.cockpitTarget, "Resources")
         // With the cockpit entry unavailable (release builds) the plugin card shows no footer row either.
         dock.cockpitEntryEnabled = false
@@ -123,7 +123,7 @@ extension CommunityCockpitEntryTests {
         }
         try await waitFor("the click shows the real cockpit page", seconds: 30) { shown() != nil }
         let page = try XCTUnwrap(shown()), web = try XCTUnwrap(page.verificationWebView)
-        try await waitFor("the synthetic Codex subscription draws the engine table") { await self.js(web, "String(\(Self.engineDrawnScript))") == "true" }
+        try await waitFor("the synthetic Codex subscription draws the engine table") { await self.js(web, "String(\(CommunityCockpitEntryTests.engineDrawnScript))") == "true" }
         try await waitFor("the page runs the resource column") { host.visibility.columnShown }
         XCTAssertEqual(ResourceCadence.interval(host.visibility), 2, "column shown: the column setting")
         let key = ".eng-keys .pl-key[data-plugin=\"resources\"]"
@@ -135,7 +135,7 @@ extension CommunityCockpitEntryTests {
         try await Task.sleep(for: .milliseconds(300))
         let scriptClick = await js(web, screenOpen)
         XCTAssertEqual(scriptClick, "false", "an untrusted script click does not open the screen")
-        // macrevb-1096-6 / sample S17: the widget card's "View in cockpit" footer row (card.onOpenCockpit, the same closure for a
+        // macrevb-1096-6 / sample S17: the widget card's "View in full panel" footer row (card.onOpenCockpit, the same closure for a
         // pointer click, Return/Space and a VoiceOver press) passes the ring's Dock ID, "plugin:resources", not the
         // plugin ID; the installed callback must still open the screen on the shown page.
         let open = try XCTUnwrap(dock.pluginScreenRequested, "the installed plugin wires the card action")

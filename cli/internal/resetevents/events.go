@@ -60,6 +60,15 @@ const confirmedLifetime = 24 * time.Hour
 // client can show it awaiting confirmation; a confirmation replaces it sooner.
 const awaitingLifetime = 24 * time.Hour
 
+// scheduleEnd is the end of the announced window. A date-only marker
+// denotes the entire final calendar day.
+func scheduleEnd(s *Schedule) time.Time {
+	if s.Precision == "date" {
+		return s.Through.AddDate(0, 0, 1)
+	}
+	return s.Through
+}
+
 // absentRetention is how long a memo entry outlives its record's absence
 // from the projected publication. An entry is never dropped while the
 // publication still carries the record, however old it is, so a remembered
@@ -371,13 +380,14 @@ func projectRoutes(d *digest.Digest, projection rows.Projection, now time.Time, 
 				continue
 			}
 			if r.Schedule.Through.Before(r.Schedule.From) ||
-				(r.Schedule.Through.Equal(r.Schedule.From) && r.Schedule.Precision != "deadline" && r.Schedule.Precision != "approximate") {
+				(r.Schedule.Precision == "window" && r.Schedule.Through.Equal(r.Schedule.From)) {
 				continue
 			}
-			if !r.Schedule.Through.After(r.PublishedAt) {
+			end := scheduleEnd(r.Schedule)
+			if !end.After(r.PublishedAt) {
 				continue
 			}
-			expiry = r.Schedule.Through.Add(awaitingLifetime)
+			expiry = end.Add(awaitingLifetime)
 		}
 		if !expiry.After(r.PublishedAt) {
 			continue

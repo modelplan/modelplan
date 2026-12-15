@@ -95,7 +95,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
-| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head |
+| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; D655: not in the main train, which runs train-native-headless itself |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
 | `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
@@ -179,7 +179,8 @@ owner's ordinary Macs. It routes to the label `modelplan-mac-nongui`, which only
 so the GUI Mac is never selected; the job also refuses to start on a runner whose name contains `gui`.
 The owner gate is the same as above. Unset or any other value, or an outside actor, uses hosted `macos-15`,
 the oldest supported macOS. `U11 native cockpit` calls the task at a pinned commit, so enabling it needs
-that commit admitted by the runner group as well.
+that commit admitted by the runner group as well. It runs for merge groups and main only: a pull_request never starts
+it (D587 WP5), so no PR head reaches an owner Mac through this variable.
 
 On a reused Mac the job keeps everything it writes in its runner temp: `HOME`, `CFFIXED_USER_HOME`,
 `TMPDIR`, the XDG, Codex, Claude, ModelPlan, Go and npm caches are redirected there, the checkout keeps no
@@ -196,16 +197,16 @@ lacks or shares with the GUI Mac's session.
 newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
 evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
 Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
-measurement) on the GUI Mac, `native-headless` and `u11-native` on the ordinary owner Macs, `transport` and
+measurement) on the GUI Mac, `native-headless` on the ordinary owner Macs, `transport` and
 `sequences` on hosted `macos-15`, and every hosted macOS leg of `scripts/merge-gates/hosted.mjs` through its own workflow,
 called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger). The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
 ref exactly (expressions ignore case) and stops a hosted fallback.
 
-`train-ok.yml` (main only; after each train and after each hosted-leg workflow on main) runs
+`train-ok.yml` (main only; after each train) runs
 `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
-hosted macOS leg in the same run (absent, cancelled, skipped or red holds the train). The last read before any success
+hosted macOS leg in the same run, with the D857 substitution below. The last read before any success
 lists the train runs at that commit again: the judged run must still be the newest, completed, at the judged attempt. It publishes the check run `train-ok` (app github-actions;
 `external_id` = `train-ok:<publisher run>:<attempt>:<train run>:<train attempt>`; the newest one on a commit wins, so a
 later failed attempt supersedes an earlier success) and moves `green` forward, fast-forward only, to the newest passing
@@ -225,6 +226,31 @@ passes the red. All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no re
 classes and failing step names only, never runner names or groups. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
+
+A newer push never cancels a running train: `main-train` only replaces the one pending run, and every called workflow's
+own group is keyed by `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
+GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
+not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08: every cancelled leg of every started
+train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
+newest train run on the same commit when those are its only failures, no train is waiting or running, and the run is below
+attempt 3. Those jobs used no minutes; the passed jobs carry into the new attempt. A product failure, a job that ran,
+or a cancel without that annotation is never requeued. Automatic requeue also stops once the current attempt uses
+an owner fallback, since rerunning all failed jobs would reopen the original hosted miss. Switch: `TRAIN_REQUEUE=off` stops it.
+
+D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. When the current leg and
+an earlier job for that leg at the exact commit both have the hosted acquisition annotation, the train can ask the
+pinned `trusted-mac.yml` for one run on `modelplan-mac-nongui`. The selector reads the history of that commit, including
+the job attempts of earlier main train runs. The pinned job checks protected main, the push or dispatch event, the
+caller and the current attempt before admission. It applies the D94 runner guard and checks out the train SHA without
+persistent credentials. The allowlist is `FALLBACK_LEGS` in `scripts/train/fallback.mjs`. It covers the non-GUI checks
+for Claude Code, the Dock host port and geometry, notices, U11, the U14 engine drive, the Swift wire decoder, the fake
+credential contract and the pointer helper. GUI, packaging and helper production stay hosted. The policy tests keep the
+pinned workloads in step with their hosted commands.
+
+If D648 defers the retry while a newer train waits, a capacity-only train publishes a neutral `train-ok` and stays
+unverified. An owner result can substitute for the missed hosted result only in the judged run and attempt, with
+proof of both misses and the owner runner. Every other required leg still has to pass before the train advances
+`green` or authorizes a build. Actual job failures still hold the train as failures.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
 verified commit, and builds use only that commit or hold.

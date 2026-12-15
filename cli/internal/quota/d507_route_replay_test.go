@@ -70,7 +70,8 @@ type replayStep struct {
 	Status int    `json:"status"`
 	Note   string `json:"note"`
 	// Scope: the consent scope a refresh runs under, api_key or saved_login (the default).
-	Scope string `json:"scope"`
+	Scope    string `json:"scope"`
+	Response string `json:"response,omitempty"` // named synthetic upstream response
 }
 
 type replayExpect struct {
@@ -220,15 +221,29 @@ func replayZCode(t *testing.T, c replayCase, clock time.Time) map[string]replayO
 		}
 		replayMustMatchShape(t, label, shape, b, clock)
 	}
-	body, _ := json.Marshal(in.Upstream.Body)
+	var body atomic.Value
+	initial, _ := json.Marshal(in.Upstream.Body)
+	body.Store(initial)
 	var calls, status atomic.Int32
+	var requestRoute atomic.Pointer[string]
+	_, key, _, _ := zcodeProviderKey(providerFile)
 	status.Store(200)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		route := "unexpected"
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + zcodeAccountCanary:
+			route = "zcode.signin"
+		case key:
+			if key != "" {
+				route = "zcode.provider_file_key"
+			}
+		}
+		requestRoute.Store(&route)
 		code := int(status.Load())
 		w.WriteHeader(code)
 		if code == 200 {
-			_, _ = w.Write(body)
+			_, _ = w.Write(body.Load().([]byte))
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -245,8 +260,20 @@ func replayZCode(t *testing.T, c replayCase, clock time.Time) map[string]replayO
 	seen := map[string]replayObservation{}
 	for _, s := range c.Steps {
 		at := replayAt(t, clock, s.At)
+		if s.Response != "" {
+			v, ok := in.Responses[s.Response]
+			if !ok {
+				t.Fatalf("step %s: missing synthetic response %q", s.ID, s.Response)
+			}
+			raw, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body.Store(raw)
+		}
 		var actionErr error
 		switch s.Do {
+		case "observe": // rebuild the card without an upstream read
 		case "first-start":
 			// The engine's first start: the key-scope refresh classifies the provider file (it may defer), then the
 			// saved-login refresh reads.
@@ -273,7 +300,11 @@ func replayZCode(t *testing.T, c replayCase, clock time.Time) map[string]replayO
 		}
 		r := ReadPermitted(paths(), show)
 		src, _ := zaiSource(r)
-		seen[s.ID] = replayObservation{actionErr: actionErr, report: r, source: src, account: replayAccount(r, "native:zai"),
+		route := ""
+		if latest := requestRoute.Load(); latest != nil {
+			route = *latest
+		}
+		seen[s.ID] = replayObservation{actionErr: actionErr, report: r, source: src, account: replayAccount(r, "native:zai"), route: route,
 			row: replayRow(t, r, "zai", show), requests: int(calls.Load()), cache: cache}
 	}
 	return seen

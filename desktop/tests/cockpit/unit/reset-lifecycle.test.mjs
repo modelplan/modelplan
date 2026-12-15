@@ -91,3 +91,19 @@ test('the reserve ledger clear forgets every subscription',()=>{
  l.clear();
  assert.deepEqual(l.around('x',T),{baseline:null,count:null});assert.deepEqual(l.around('y',T),{baseline:null,count:null});
 });
+
+// A10: one date-aware deadline. A date-only window ends with that whole day, so the record is kept 24 h past the END of the
+// day: the calendar's pendingRetired and the lifecycle's pendingUntil agree at every instant, with the fixture crossing the
+// boundary a date marker plus 24 h used to retire at.
+test('A10 a date-only announcement retires with the lifecycle deadline, in the calendar too',async()=>{
+ const {pendingRetired}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
+ const marker=T+48*H,d=ev('d','announced',{schedule:{from:iso(marker),through:iso(marker),precision:'date'},expiresAt:iso(marker+10*24*H)});
+ assert.equal(pendingUntil(d),marker+48*H);
+ for(const at of [marker+H,marker+30*H,marker+48*H-1,marker+48*H,marker+49*H]){
+  assert.equal(pendingRetired(d,at),at>=pendingUntil(d),`at marker+${(at-marker)/H} h`);
+ }
+ const exactEv=ev('e','announced',{schedule:exact(marker),expiresAt:iso(marker+10*24*H)});
+ for(const at of [marker+23*H,marker+24*H,marker+25*H])assert.equal(pendingRetired(exactEv,at),at>=pendingUntil(exactEv));
+ const u=ev('u','announced',{expiresAt:iso(T+10*24*H)});
+ for(const at of [T+47*H,T+48*H])assert.equal(pendingRetired(u,at),at>=pendingUntil(u));
+});

@@ -114,7 +114,7 @@ const pressureWords=(c:PluginContext,s:ResourceSample):PluginWords=>{
 // arc drops a leader line from its left foot to its own row below the radar: the name under the line, the number, the
 // detail, and a history sparkline when there is history. The arcs are the bars, so the rows draw none. Network has no
 // 100 % so it is never an arc: one text row at the bottom. Radar details (owner): faint range rings, ticks every 10 %,
-// bearing spokes, an amber/red tick at 80/90 %, and a static sweep glow. D397: nothing moves at idle; the host draws
+// bearing spokes, an amber/red tick at 80/90 %, and a static sweep (D667: no halo or tinted disc). D397: nothing moves at idle; the host draws
 // again only on a reading, a repaint or a size change, and this code starts no frame loop or timer.
 const SVG='http://www.w3.org/2000/svg';
 type Arc='cpu'|'memory'|'disk';
@@ -166,7 +166,6 @@ const arcPath=(cx:number,cy:number,r:number,v:number)=>{const [x,y]=polar(cx,cy,
 const arcSpan=(cx:number,cy:number,r:number,a:number,b:number)=>{const [x0,y0]=polar(cx,cy,r,a),[x1,y1]=polar(cx,cy,r,b);return `M${x0.toFixed(2)},${y0.toFixed(2)}A${r.toFixed(2)},${r.toFixed(2)} 0 0 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;};
 /** D548: segments of a full arc, and the afterglow's opacity at the start (the head is 1). */
 const ARC_SEGMENTS=60,ARC_TAIL=0.15;
-let radarSerial=0;
 /** Paints the R1 radar into the host's clipped area with cockpit tokens (column and big screen). */
 function drawRadar(c:PluginDrawContext,state:unknown):void {
   const samples=statesOf(state),last=samples[samples.length-1];if(!last||c.width<=0||c.height<=0)return;
@@ -180,11 +179,7 @@ function drawRadar(c:PluginDrawContext,state:unknown):void {
   const svg=node('svg',{class:'pl-draw-chart pl-radar',width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:'group',
     'aria-label':[...ARCS.map(a=>`${tags[a].full} ${pct(value[a])}%`),...(net?[`${netName} ${net}`]:[]),`${w('plugin.resourcesPressure').full} ${pressureWords(c,last).full}`].join(' · ')});
   const {cx,cy,scale,r,bw,fs,vfs,pad}=L,f=(n:number)=>n.toFixed(2);
-  // D548: the disc carries a slightly brighter tint, strongest at the centre (the C2b-F2 mock).
-  const gid=`pl-radar-disc-${++radarSerial}`;
-  {const defs=node('defs',{},svg),g=node('radialGradient',{id:gid,gradientUnits:'userSpaceOnUse',cx:f(cx),cy:f(cy),r:f(scale)},defs);
-   for(const [o,op] of [[0,0.17],[0.7,0.08],[1,0.04]] as const)node('stop',{offset:o,'stop-color':T.ok,'stop-opacity':op},g);
-   node('path',{'data-disc':'',d:`M${f(cx)},${f(cy)}L${f(cx-scale)},${f(cy)}A${f(scale)},${f(scale)} 0 0 1 ${f(cx+scale)},${f(cy)}Z`,fill:`url(#${gid})`},svg);}
+  // D667 (restraint pass): no tinted disc behind the radar; the screen stays flat black glass.
   // Range rings and bearing spokes inside the innermost arc, faint.
   const inner=r[2]-bw/2-2;
   for(const k of [0.36,0.7])if(inner*k>4)node('path',{'data-ring':'',d:arcPath(cx,cy,inner*k,100),fill:'none',stroke:T.muted,'stroke-opacity':0.35,'stroke-width':0.7,'stroke-dasharray':'2 3'},svg);
@@ -201,9 +196,8 @@ function drawRadar(c:PluginDrawContext,state:unknown):void {
       let prev=0;
       for(let k=0;k<n;k++){const want=n>1?ARC_TAIL+(1-ARC_TAIL)*k/(n-1):1,alpha=1-(1-want)/(1-prev);prev=want;
         node('path',{'data-seg':k,d:arcSpan(cx,cy,r[i]!,top*k/n,top),'stroke-opacity':f(alpha)},g);}
-      // The head: a round, fully bright end with a faint halo, centred on the reading.
+      // The head: a round, fully bright end centred on the reading (D667: no halo around it).
       const [hx,hy]=polar(cx,cy,r[i]!,top);
-      node('circle',{'data-halo':a,cx:f(hx),cy:f(hy),r:f(bw*0.85),fill:tone(lv[a]),stroke:'none','fill-opacity':0.2},g);
       node('circle',{'data-head':a,cx:f(hx),cy:f(hy),r:f(bw/2),fill:tone(lv[a]),stroke:'none'},g);}
   });
   // D548: one still sweep line at the overall load (the higher of CPU and memory) in that metric's own colour, with a

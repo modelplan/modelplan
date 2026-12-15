@@ -28,12 +28,31 @@ import ModelPlanSettings
     func refreshTourAnchors()
     /// The menu bar menu's "Attach to menu bar": the same switch as the detach / put-back key (true = attached).
     func setAttached(_ attached: Bool)
+    /// D635: Center and Move to <display> (that display's frame; nil = where the cockpit is), attached or detached.
+    func centerCockpit(onDisplay displayFrame: CGRect?)
+    /// D635: Bring Cockpit Back.
+    func bringCockpitBack()
+    /// D635: true when `window` is the cockpit's own window.
+    func ownsWindow(_ window: NSWindow?) -> Bool
+    /// D695: the user can see the Deck (on screen, on the active Space, not minimised, not fully covered, app not hidden);
+    /// the TE entry router sends a press to Glance when they cannot.
+    var isVisibleToUser: Bool { get }
+    /// D695: the Deck window's frame while shown, so an entry knows which display it is on.
+    var deckFrame: CGRect? { get }
+    /// D695: a TE entry found the Deck already visible here; its edge flashes (300 ms) and nothing moves.
+    func flashEdge()
 }
 public extension EngineRowsConsoleSurface {
     func show(fromStatusItem: Bool) { show() }
     var isDetached: Bool { false }
     var isInFront: Bool { true }
     func setAttached(_ attached: Bool) {}
+    func centerCockpit(onDisplay displayFrame: CGRect?) {}
+    func bringCockpitBack() {}
+    func ownsWindow(_ window: NSWindow?) -> Bool { false }
+    var isVisibleToUser: Bool { isShowing && isInFront }
+    var deckFrame: CGRect? { nil }
+    func flashEdge() {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
     var tourAnchorFrames: [String: CGRect] { [:] }
     func refreshTourAnchors() {}

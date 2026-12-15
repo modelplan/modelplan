@@ -1,1 +1,0 @@
-A model that has a ModelPlan score but no recommended effort now has an effort slider that rests on its highest-ability effort. The card shows that effort's name in the current-effort style, with no star and no "best" or "value" label.

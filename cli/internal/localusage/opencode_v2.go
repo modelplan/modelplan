@@ -21,12 +21,17 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 	_ "modernc.org/sqlite"
 )
 
 const openCodeTool = "opencode"
 const openCodeBatch = 1000
 const openCodeEntryLimit = 10000
+
+// 2: entries carry Linked, so a version 1 state is re-read once instead of keeping linked rows.
+// 3: the state remembers how far session_part was read, so a link written later is picked up; an older state is re-read once.
+const openCodeStateVersion = 3
 
 // OpenCodeV2Session is last observed completed assistant state, never a claim
 // about the foreground session. A variant name cannot establish effort or Fast.
@@ -46,6 +51,9 @@ type openCodeEntry struct {
 	Order      int64     `json:"order"`
 	At         time.Time `json:"at"`
 	Model      string    `json:"model,omitempty"`
+	// Linked: a claude-agent row that names the Claude Code session it ran in. Its usage is in the
+	// Claude transcript, so the OpenCode view leaves it out. Only the fact is kept, never the id.
+	Linked bool `json:"linked,omitempty"`
 	HistoryCounts
 }
 type openCodeMark struct {
@@ -53,15 +61,19 @@ type openCodeMark struct {
 	Row     int64 `json:"row"`
 }
 type openCodeState struct {
-	SchemaVersion int                      `json:"schemaVersion"`
-	Admission     *consent.CaptureStamp    `json:"admission,omitempty"`
-	Availability  string                   `json:"availability"`
-	Reason        string                   `json:"reason,omitempty"`
-	SourceRef     string                   `json:"sourceRef"`
-	Identity      string                   `json:"identity"`
-	Signature     string                   `json:"signature"`
-	Mark          openCodeMark             `json:"mark"`
-	Entries       map[string]openCodeEntry `json:"entries"`
+	SchemaVersion int                   `json:"schemaVersion"`
+	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
+	Availability  string                `json:"availability"`
+	Reason        string                `json:"reason,omitempty"`
+	SourceRef     string                `json:"sourceRef"`
+	Identity      string                `json:"identity"`
+	Signature     string                `json:"signature"`
+	Mark          openCodeMark          `json:"mark"`
+	// PartRow, PartUpdated: how far session_part was read (its rowid and, where it has one, time_updated). A part
+	// written past them may carry the Claude link of a message the cursor already passed.
+	PartRow     int64                    `json:"partRow,omitempty"`
+	PartUpdated int64                    `json:"partUpdated,omitempty"`
+	Entries     map[string]openCodeEntry `json:"entries"`
 	// Bounded recovery stages a replacement before replacing the last good view.
 	Working         map[string]openCodeEntry `json:"working,omitempty"`
 	Recovering      bool                     `json:"recovering,omitempty"`
@@ -91,8 +103,8 @@ func OpenCodeV2DB(home string) string {
 }
 func openCodeLoad(cache string, a HistoryAccess) openCodeState {
 	var s openCodeState
-	if !historyLoad(historyPath(cache, openCodeTool, a), &s, 8<<20) || s.SchemaVersion != 1 || len(s.Entries) > openCodeEntryLimit || len(s.Working) > openCodeEntryLimit || !historyCaptureAllowed(openCodeTool, a, s.Admission) {
-		s = openCodeState{SchemaVersion: 1}
+	if !historyLoad(historyPath(cache, openCodeTool, a), &s, 8<<20) || s.SchemaVersion != openCodeStateVersion || len(s.Entries) > openCodeEntryLimit || len(s.Working) > openCodeEntryLimit || !historyCaptureAllowed(openCodeTool, a, s.Admission) {
+		s = openCodeState{SchemaVersion: openCodeStateVersion}
 	}
 	if s.Reason != "" {
 		s.Reason = openCodeReason(errors.New(s.Reason))
@@ -129,7 +141,7 @@ func openCodeView(s openCodeState, a HistoryAccess, now time.Time) OpenCodeV2Res
 			sessions[e.SessionRef] = OpenCodeV2Session{e.SessionRef, e.Model, e.At}
 			orders[e.SessionRef] = e.Order
 		}
-		if !e.HistoryCounts.known() {
+		if e.Linked || !e.HistoryCounts.known() {
 			continue
 		}
 		day := e.At.UTC().Format("2006-01-02")
@@ -361,7 +373,18 @@ var openCodeModel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$`)
 
 // SQL constructs a small header projection. Neither the complete data JSON nor
 // content, parts, native/provider payloads, titles, paths or auth are selected.
-const openCodeProjection = `m.rowid, m.time_updated,
+func openCodeProjection(parts bool) string {
+	return openCodeProjectionHead + openCodeLinkColumn(parts) + openCodeProjectionTail
+}
+
+// A claude-agent row names its Claude Code session in content[].native.sessionID, or, in newer
+// OpenCode, in the first session_part with one (tokenacct.OpenCodeLinkedSQL, shared with the
+// performance ledger). Only whether a non-blank id exists leaves SQL.
+func openCodeLinkColumn(parts bool) string {
+	return ",\n 'linked'," + tokenacct.OpenCodeLinkedSQL(parts)
+}
+
+const openCodeProjectionHead = `m.rowid, m.time_updated,
  CASE WHEN length(m.id)<=200 THEN m.id END,
  CASE WHEN length(m.session_id)<=200 THEN m.session_id END,
  CASE WHEN json_valid(m.data) THEN json_object(
@@ -372,7 +395,8 @@ const openCodeProjection = `m.rowid, m.time_updated,
  'output',CASE WHEN json_type(m.data,'$.tokens.output')='integer' THEN json_extract(m.data,'$.tokens.output') WHEN json_type(m.data,'$.tokens.output') IS NULL OR json_type(m.data,'$.tokens.output')='null' THEN NULL ELSE 'invalid' END,
  'reasoning',CASE WHEN json_type(m.data,'$.tokens.reasoning')='integer' THEN json_extract(m.data,'$.tokens.reasoning') WHEN json_type(m.data,'$.tokens.reasoning') IS NULL OR json_type(m.data,'$.tokens.reasoning')='null' THEN NULL ELSE 'invalid' END,
  'read',CASE WHEN json_type(m.data,'$.tokens.cache.read')='integer' THEN json_extract(m.data,'$.tokens.cache.read') WHEN json_type(m.data,'$.tokens.cache.read') IS NULL OR json_type(m.data,'$.tokens.cache.read')='null' THEN NULL ELSE 'invalid' END,
- 'write',CASE WHEN json_type(m.data,'$.tokens.cache.write')='integer' THEN json_extract(m.data,'$.tokens.cache.write') WHEN json_type(m.data,'$.tokens.cache.write') IS NULL OR json_type(m.data,'$.tokens.cache.write')='null' THEN NULL ELSE 'invalid' END) END`
+ 'write',CASE WHEN json_type(m.data,'$.tokens.cache.write')='integer' THEN json_extract(m.data,'$.tokens.cache.write') WHEN json_type(m.data,'$.tokens.cache.write') IS NULL OR json_type(m.data,'$.tokens.cache.write')='null' THEN NULL ELSE 'invalid' END`
+const openCodeProjectionTail = `) END`
 
 func openCodeSchema(ctx context.Context, tx *sql.Tx) error {
 	for table, required := range map[string][]string{"session_v2": {"id", "parent_id", "fork_session_id"}, "session_message": {"id", "session_id", "type", "time_updated", "data"}} {
@@ -406,6 +430,29 @@ func openCodeSchema(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// openCodePartTable reports whether session_part is a native table with the columns the link
+// lookup reads. Older databases have none, and then only the inline link counts.
+func openCodePartTable(ctx context.Context, tx *sql.Tx) bool {
+	var n int
+	if tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='session_part'`).Scan(&n) != nil || n != 1 {
+		return false
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info('session_part')`)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	columns := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) != nil {
+			return false
+		}
+		columns[name] = true
+	}
+	return rows.Err() == nil && columns["message_id"] && columns["data"]
 }
 func openCodeDatabase(path string) (*sql.DB, error) {
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(100)"}
@@ -441,6 +488,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 	if err = openCodeSchema(ctx, tx); err != nil {
 		return err
 	}
+	parts := openCodePartTable(ctx, tx)
 	reset := source != s.SourceRef || identity != s.Identity
 	if !reset && s.Mark.Row != 0 {
 		var updated int64
@@ -448,10 +496,16 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 			reset = true
 		}
 	}
+	var partRow, partUpdated int64
+	partTime := false
+	if parts {
+		partRow, partUpdated, partTime = openCodePartMarks(ctx, tx)
+	}
 	if reset {
 		s.Mark = openCodeMark{}
 		s.Working = map[string]openCodeEntry{}
 		s.Recovering = true
+		s.PartRow, s.PartUpdated = partRow, partUpdated // a full read sees every link already written
 	}
 	if !s.Recovering && !s.Pending {
 		s.Working = cloneOpenCodeEntries(s.Entries, now)
@@ -462,7 +516,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 	if !s.Pending {
 		start.Row = 0
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+openCodeProjection+` FROM session_message m
+	rows, err := tx.QueryContext(ctx, `SELECT `+openCodeProjection(parts)+` FROM session_message m
  JOIN session_v2 s ON s.id=m.session_id
  WHERE m.type='assistant' AND s.parent_id IS NULL AND s.fork_session_id IS NULL
  AND (m.time_updated>? OR (m.time_updated=? AND m.rowid>?))
@@ -492,6 +546,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 		key := historyHash(a.Key, "opencode-v2/message/"+a.ProfileRef, id.String)
 		var r struct {
 			Model                                 string
+			Linked                                int
 			Created, Completed                    *int64
 			Input, Output, Reasoning, Read, Write *int64
 		}
@@ -523,7 +578,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 				if !openCodeModel.MatchString(model) {
 					model = ""
 				}
-				s.Working[key] = openCodeEntry{Order: row, SessionRef: historyHash(a.Key, "opencode-v2/session/"+a.ProfileRef, session.String), At: at, Model: model, HistoryCounts: counts}
+				s.Working[key] = openCodeEntry{Order: row, SessionRef: historyHash(a.Key, "opencode-v2/session/"+a.ProfileRef, session.String), At: at, Model: model, Linked: r.Linked == 1, HistoryCounts: counts}
 			}
 		} else {
 			delete(s.Working, key)
@@ -534,6 +589,12 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 	rows.Close()
 	if err != nil {
 		return err
+	}
+	if parts {
+		if err = openCodeRelink(ctx, tx, a, s, start, partTime, now); err != nil {
+			return err
+		}
+		s.PartRow, s.PartUpdated = partRow, partUpdated
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -564,4 +625,54 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 		}
 	}
 	return nil
+}
+
+// openCodePartMarks: the newest session_part rowid and, when the table has time_updated, its newest time_updated.
+func openCodePartMarks(ctx context.Context, tx *sql.Tx) (row, updated int64, timed bool) {
+	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(rowid),0) FROM session_part`).Scan(&row)
+	var n int
+	if tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('session_part') WHERE name='time_updated'`).Scan(&n) == nil && n == 1 {
+		if tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(time_updated),0) FROM session_part`).Scan(&updated) == nil {
+			timed = true
+		}
+	}
+	return row, updated, timed
+}
+
+// openCodeRelink marks the messages whose Claude link arrived in a session_part written after the last read, though
+// the message itself is older than the cursor and so is not read again (A11). Only an entry already kept is changed, and
+// only to linked: the main query reads every message at or past the cursor with its current link.
+func openCodeRelink(ctx context.Context, tx *sql.Tx, a HistoryAccess, s *openCodeState, start openCodeMark, timed bool, now time.Time) error {
+	changed := "p.rowid>?"
+	args := []any{s.PartRow}
+	if timed {
+		changed += " OR p.time_updated>?"
+		args = append(args, s.PartUpdated)
+	}
+	args = append(args, start.Updated, start.Updated, start.Row)
+	rows, err := tx.QueryContext(ctx, `SELECT CASE WHEN length(m.id)<=200 THEN m.id END FROM session_message m
+ JOIN session_v2 s ON s.id=m.session_id
+ WHERE m.type='assistant' AND s.parent_id IS NULL AND s.fork_session_id IS NULL
+ AND m.id IN (SELECT p.message_id FROM session_part p WHERE `+changed+`)
+ AND NOT (m.time_updated>? OR (m.time_updated=? AND m.rowid>?))
+ AND `+tokenacct.OpenCodeLinkedSQL(true)+`=1`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id sql.NullString
+		if rows.Scan(&id) != nil {
+			return errors.New("parse_error")
+		}
+		if !id.Valid || id.String == "" {
+			continue
+		}
+		key := historyHash(a.Key, "opencode-v2/message/"+a.ProfileRef, id.String)
+		if e, ok := s.Working[key]; ok && !e.Linked {
+			e.Linked = true
+			s.Working[key] = e
+		}
+	}
+	return rows.Err()
 }

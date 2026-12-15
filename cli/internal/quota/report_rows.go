@@ -80,6 +80,12 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 				continue
 			}
 			in.DeclaredPlanIDs = append(in.DeclaredPlanIDs, declared)
+			if account.DeclaredPlanName != "" {
+				if in.DeclaredPlanNames == nil {
+					in.DeclaredPlanNames = map[string]string{}
+				}
+				in.DeclaredPlanNames[declared] = account.DeclaredPlanName
+			}
 		} else if declaredOnly || managed[tool] {
 			continue
 		}

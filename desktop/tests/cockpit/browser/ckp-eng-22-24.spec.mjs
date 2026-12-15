@@ -35,7 +35,7 @@ function fixture(n) {
  return {data,account,sync};
 }
 
-const stale=(page,i)=>page.locator('.eng-cols > .ec[data-col]').nth(i).innerText();
+const stale=(page,i)=>page.locator('[data-role=subscription-column][data-col]').nth(i).innerText();
 for(const [locale,age] of [['en','2h ago'],['zh-CN','2h 前']])
  test(`CKP-ENG-22 a stale column shows its reading age once (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(2);Object.assign(account(1),{valueState:'retained',observedAt:iso(-125)});sync();
@@ -68,13 +68,13 @@ test('CKP-ENG-55 the overview update line follows the selected subscription, not
  await expect(btn).toHaveText('Retry');await expect(page.locator('.pg-overview .eng-upd')).toHaveAttribute('data-failing','true');
  await page.evaluate(()=>{window.sent.length=0;});await btn.click();
  expect(await page.evaluate(()=>window.sent.filter(m=>m.action==='refreshMember').map(m=>m.key))).toEqual(['all']);
- await page.locator('.ek[data-sub]').first().click();
+ await page.locator('[data-role=scope-key][data-sub]').first().click();
  await expect(text,'selected: its own reading').toHaveText('Updated 3 min ago');
  await expect(page.locator('.pg-overview .eng-upd')).toHaveAttribute('data-failing','false');
  await expect(btn).toHaveText('Refresh');
  await page.evaluate(()=>{window.sent.length=0;});await btn.click();
  const own=await page.evaluate(()=>window.sent.filter(m=>m.action==='refreshMember').map(m=>m.key));expect(own).toHaveLength(1);expect(own[0]).not.toBe('all');
- await page.locator('.eng-pk[data-bpage="1"]').click();
+ await page.locator('.eng-pk[data-role=subscription-page-key][data-bpage="1"]').click();
  await expect(text,'paging the table does not change the selection').toHaveText('Updated 3 min ago');
 });
 
@@ -83,8 +83,8 @@ test('CKP-ENG-22 a stale weekly-only subscription shows its reading age on its w
  const {data,account,sync}=fixture(2);
  Object.assign(account(1),{valueState:'retained',observedAt:iso(-125)});account(1).windows=account(1).windows.filter(w=>w.role==='weekly');sync();
  await open(page,data);
- const col=page.locator('.eng-cols > .ec[data-col]').nth(1);
- await expect(col.locator('.qcell[data-row="first"] .qtxt')).toHaveCount(0);
- await expect(col.locator('.qcell[data-row="second"] .qtxt')).toHaveText(/2h ago/);
+ const col=page.locator('[data-role=subscription-column][data-col]').nth(1);
+ await expect(col.locator('[data-role=quota-cell][data-row="first"] .qtxt')).toHaveCount(0);
+ await expect(col.locator('[data-role=quota-cell][data-row="second"] .qtxt')).toHaveText(/2h ago/);
  expect((await col.innerText()).split('2h ago').length-1).toBe(1);
 });

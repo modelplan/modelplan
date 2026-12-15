@@ -14,7 +14,7 @@ async function load(page,app=appearance){
  return {send,receive};
 }
 const visibility=(c,visible,gen={})=>c.receive(c.send('visibility',{...gen,visible,occluded:false,key:visible}));
-const line=page=>page.locator('.ck-eng .ec-empty');
+const line=page=>page.locator('[data-role=quota-panel] .ec-empty');
 // Frame speed must not decide the verdict (macrevb-1205-3): the grace is a CSS animation delay, so the line's animation is paused and
 // set to a chosen time ("at") and the rendered opacity read there; "elapsed" is how far the animation has run since it started.
 const frames=(page,ms=0)=>page.evaluate(ms=>new Promise(done=>{const end=performance.now()+ms;const step=()=>performance.now()>=end?requestAnimationFrame(()=>requestAnimationFrame(done)):requestAnimationFrame(step);step();}),ms);
@@ -66,7 +66,7 @@ test('a cleared page hidden and shown again waits the same grace, a quick displa
  expect(await visibility(c,false,gen(43))).toBe(true);await frames(page,1000);
  expect(await visibility(c,true,gen(43))).toBe(true);
  expect(await c.receive(c.send('display',{...gen(43),data:empty()}))).toBe(true);
- await expect(page.locator('.ck-eng .ec-empty-title')).toBeVisible();
+ await expect(page.locator('[data-role=quota-panel] .ec-empty-title')).toBeVisible();
  expect(await opacity(page)).toBe(1);
  // A clear on a page that already shows a display has no show race: the line is visible at once and runs no animation.
  expect(await c.receive(c.send('clear',gen(44)))).toBe(true);

@@ -245,6 +245,13 @@ class Host:
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
+    def stream_log(self, command, log):
+        """Start a background log reader; a host without the tool (or a refusal) just has no log."""
+        try:
+            return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        except OSError:
+            return None
+
     @staticmethod
     def sleep(seconds):
         time.sleep(seconds)
@@ -262,6 +269,8 @@ class Walkthrough:
         self.remembered = None
         self.window_baseline = set()
         self.results, self.statuses = [], {}
+        # D681: ids of steps whose failure is reported, not counted (steps.json "reportOnly"; a step blocked only by such steps joins them).
+        self.report_only = {step["id"] for step in steps if step.get("reportOnly")}
         self.after_step = {}  # step id -> callable run once that step has been walked
         self.frames_mirrored = False
         self.mirror_evidence = {}
@@ -763,7 +772,12 @@ class Walkthrough:
         name = "%02d-%s" % (index, step["id"])
         record = {"step": step["id"], "title": step["title"], "expected": step["expected"],
                   "prototype": step.get("prototype"), "file": None, "crop": None, "tree": None}
+        report_only = getattr(self, "report_only", set())
         blocked = [need for need in step.get("requires", []) if self.statuses.get(need) != "pass"]
+        if blocked and all(need in report_only for need in blocked):
+            report_only.add(step["id"])
+        if step["id"] in report_only:
+            record["reportOnly"] = True
         if blocked:
             record.update(status="not-run", reason="needs " + ", ".join(blocked))
             return record
@@ -1243,16 +1257,46 @@ def run(args, host):
     shutil.rmtree(str(home) + "-fresh", ignore_errors=True)
     failed = failures(manifest)
     print("not passed: " + (", ".join(failed) or "none"), flush=True)
+    print("report-only, not passed (D681): " + (", ".join(report_only_failures(manifest)) or "none"), flush=True)
     return 1 if failed else 0
 
 
 def failures(manifest):
     """Steps that did not pass (a host that cannot walk a step skips it) and failed checks."""
-    return ([r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped")]
+    return ([r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and not r.get("reportOnly")]
             + [c["check"] for c in manifest["checks"] if c["status"] == "fail"])
 
 
+def report_only_failures(manifest):
+    """D681: rocket-only steps that did not pass. They are listed, never counted by failures()."""
+    return [r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and r.get("reportOnly")]
+
+
+# The first-run tour invite logs which gate input is false (D641); debug level is only kept while a stream reads it.
+TOUR_LOG_COMMAND = ["/usr/bin/log", "stream", "--style", "compact", "--level", "debug",
+                    "--predicate", 'subsystem == "org.modelplan.community" AND category == "tour"']
+
+
+def stop_stream(stream):
+    if stream is None:
+        return
+    stream.terminate()
+    try:
+        stream.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        stream.kill()
+
+
 def walk_app(host, walkthrough, exe, cli, env, out):
+    with (out / "tour.log").open("w", encoding="utf-8") as tour_log:
+        stream = host.stream_log(TOUR_LOG_COMMAND, tour_log)
+        try:
+            return walk_app_logged(host, walkthrough, exe, cli, env, out)
+        finally:
+            stop_stream(stream)
+
+
+def walk_app_logged(host, walkthrough, exe, cli, env, out):
     checks = []
     with (out / "app.log").open("w", encoding="utf-8") as log:
         # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first
@@ -1286,7 +1330,7 @@ def walk_app(host, walkthrough, exe, cli, env, out):
 def summary(manifest):
     lines = ["# Test build walkthrough", "", "Source `%s`, %s profile, %s." % (manifest["sourceSHA"], manifest.get("profile", "synthetic"), manifest.get("language", "en")), "",
              "| Step | Status | Reason |", "|---|---|---|"]
-    lines += ["| %s | %s | %s |" % (r["step"], r["status"], (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
+    lines += ["| %s | %s | %s |" % (r["step"], r["status"] + (" (report-only, D681)" if r.get("reportOnly") else ""), (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
     lines += ["", "| Check | Status | Detail |", "|---|---|---|"]
     lines += ["| %s | %s | `%s` |" % (c["check"], c["status"], json.dumps(c["detail"], sort_keys=True)[:300]) for c in manifest["checks"]]
     return "\n".join(lines) + "\n"

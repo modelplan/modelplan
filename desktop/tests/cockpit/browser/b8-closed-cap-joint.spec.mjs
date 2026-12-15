@@ -20,15 +20,13 @@ for(const zoom of [.85,.96,1])for(const attached of [true,false]){
   await expect(page.locator('#cockpit')).toHaveAttribute('data-shell','closed');
   await page.evaluate(()=>document.fonts.ready);
   const {cap,wall,backing}=await page.evaluate(()=>{
-   const crown=document.querySelector('.hull-crown'),upper=document.querySelector('.hull-upper'),root=getComputedStyle(document.querySelector('#cockpit'));
-   // D662: the upper wall now starts at --hull-wall-top (21), behind the cap; the cap-to-body joint is still at --hull-cap-h (30).
-   const joint=upper.getBoundingClientRect().top+parseFloat(root.getPropertyValue('--hull-cap-h'))-parseFloat(root.getPropertyValue('--hull-wall-top'));
+   const crown=document.querySelector('.hull-crown'),upper=document.querySelector('.hull-upper');
    const rect=element=>{
     const r=element.getBoundingClientRect();
     return {x:r.x,top:r.top,right:r.right,bottom:r.bottom,height:r.height};
    };
    const paint=getComputedStyle(crown,'::before');
-   return {cap:rect(crown),wall:{...rect(upper),top:joint},backing:{content:paint.content,top:parseFloat(paint.top),bottom:parseFloat(paint.bottom)}};
+   return {cap:rect(crown),wall:rect(upper),backing:{content:paint.content,top:parseFloat(paint.top),bottom:parseFloat(paint.bottom)}};
   });
   const pixel=zoom*2;
   expect(cap.height).toBeCloseTo(17,0);

@@ -19,11 +19,13 @@ function roundRobin(list:readonly HudModel[]) {
  const out:HudModel[]=[];for(let slot=0;slot<Math.max(0,...[...groups.values()].map(g=>g.length));slot++)for(const g of groups.values())if(g[slot])out.push(g[slot]!);
  return out;
 }
-/** One order for the scope (the enlarged chart's field) (hud-selection/selection.js): models used this week, the lineup, then developers in turn; dominated last. */
-export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefined,scope='all',now=Date.now(),limit=FIELD_LIMIT,usedLimit=USED_LIMIT):HudModel[] {
+/** Which models a scope reaches (D86, D98, WP-14): the published models its subscriptions carry and the models its bound
+ *  sessions used this week. Shared by the HUD list and the porthole's live scene (D644), so both count the same models. Null
+ *  when the scope names no member. */
+export function scopeReach(data:WireCockpitData|null|undefined,scope='all',now=Date.now()) {
  const published=data?.details?.publishedModels??[],developerOf=new Map(published.map(m=>[m.id,m.developerId]));
  const members=data?cockpitMembers(data):[],member=scope==='all'?null:members.find(m=>m.key===scope)??null;
- if(scope!=='all'&&!member)return [];
+ if(scope!=='all'&&!member)return null;
  // D86: "All" is the union of the user's own subscriptions, never the whole published field. A model counts when its plan lists it (planModels), or, without a list, when its
  // developer is one of those subscriptions' developers, or a session bound to one of them used it this week (on a model that subscription carries).
  const owned=member?[member]:members;
@@ -39,6 +41,12 @@ export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefine
  const recent=[...observed].filter(s=>{const at=Date.parse(s.lastObservedAt),bound=sessionMember(members,s),l=bound?lists.get(bound.key):undefined;return !!l&&(!l.list&&l.developer===undefined||carries(l,s.model))&&at>=now-WEEK&&at<=now;}).sort((a,b)=>Date.parse(b.lastObservedAt)-Date.parse(a.lastObservedAt));
  const latest=new Map<string,string|null>();for(const s of recent)if(!latest.has(s.model))latest.set(s.model,s.effort);
  const running=new Set(recent.filter(s=>s.state==='running').map(s=>s.model));
+ return {published,developerOf,usable,latest,running};
+}
+/** One order for the scope (the enlarged chart's field) (hud-selection/selection.js): models used this week, the lineup, then developers in turn; dominated last. */
+export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefined,scope='all',now=Date.now(),limit=FIELD_LIMIT,usedLimit=USED_LIMIT):HudModel[] {
+ const reach=scopeReach(data,scope,now);if(!reach)return [];
+ const {published,developerOf,usable,latest,running}=reach;
  const candidates=published.flatMap(m=>{const f=fieldModel(m,shortLabel);return f&&(usable(m.id)||latest.has(m.id))?[f]:[];});
  // D637 star answer 4: a tentative effort is not compared across models, so it neither beats nor is beaten.
  const beaten=(m:FieldModel)=>!m.provisional&&candidates.some(n=>!n.provisional&&n.id!==m.id&&n.sel[2]>0&&m.sel[2]>0&&n.sel[1]>=m.sel[1]&&n.sel[2]<=m.sel[2]&&(n.sel[1]>m.sel[1]||n.sel[2]<m.sel[2]));

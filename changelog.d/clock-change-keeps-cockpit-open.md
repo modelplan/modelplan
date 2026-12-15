@@ -1,1 +1,0 @@
-An open cockpit no longer closes when the system clock or time zone changes (for example after a time sync). The engine still restarts to pick up the new time, but the cockpit stays open and reconnects; a real sleep or lock closes it as before.

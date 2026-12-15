@@ -1,1 +1,0 @@
-The first-run tour invite now appears once the Quota Gauges are on screen, even when the last condition (first run finished, the quota spotlight ending) turns true after the final refresh. The Model Map is now called Model Fleet.

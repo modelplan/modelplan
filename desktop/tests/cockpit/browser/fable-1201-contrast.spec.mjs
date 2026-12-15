@@ -17,7 +17,7 @@ test('option keys and countdown meet their contrast; quota-only cell has its rea
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  const data=visualFixture().data;
  expect(await receive(send('display',{data}))).toBe(true);
- await page.waitForFunction(()=>document.querySelectorAll('.eng-keys .ek[data-sub]').length>=2);
+ await page.waitForFunction(()=>document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]').length>=2);
  // B1 the unselected option-key label against the key face (computed colours).
  await page.locator('.mfd-pk .pk').nth(1).click();
  const ok=await page.evaluate(()=>{const b=document.querySelector('.ok-l b:not(.on)');if(!b)return null;return {fg:getComputedStyle(b).color,bg:getComputedStyle(b.closest('.ok')).backgroundColor,bgi:getComputedStyle(b.closest('.ok')).backgroundImage};});

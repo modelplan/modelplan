@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { GO_TEST_FLAGS, WEBKIT_CAP, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, withSnapshot } from "../preflight.mjs";
+import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot } from "../preflight.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -150,6 +150,15 @@ test("cockpit changes run the related WebKit specs one file at a time after an o
   assert.ok(!names(selectChecks({ changed: ["README.md"], browserSpecs: specs })).includes("webkit spec"));
 });
 
+test("D700: frozen rocket specs never gate local preflight", () => {
+  const c = selectChecks({
+    changed: [`${B}c-hud.spec.mjs`, "desktop/cockpit/web/cockpit.css"],
+    browserSpecs: specs,
+    rocketSpecs: ["c-hud.spec.mjs"],
+  });
+  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$"]);
+});
+
 test("a changed browser spec always runs and ranks first; unrelated specs are left out", () => {
   const c = selectChecks({ changed: [`${B}c-other.spec.mjs`], browserSpecs: specs });
   assert.deepEqual(webkitArgs(c), ["browser/c-other\\.spec\\.mjs$"]);
@@ -270,4 +279,85 @@ test("runGrouped reports status and output of a normal run", async () => {
   assert.equal(r.status, 3);
   assert.equal(r.timedOut, false);
   assert.match(r.stdout, /hi/);
+});
+
+// ---- pr-format (D664 item 1) ----
+test("pr-format: a visual path change without a Visual-change line fails; with it (or none) it passes", () => {
+  const paths = ["desktop/cockpit/src/cockpit.css"];
+  assert.equal(prFormatReport("## What\nrestyle", paths).fails.length, 1);
+  assert.match(prFormatReport("## What\nrestyle", paths).fails[0], /Visual-change/);
+  assert.deepEqual(prFormatReport("Visual-change: header", paths).fails, []);
+  assert.deepEqual(prFormatReport("**Visual-change:** none", paths).fails, []);
+  assert.deepEqual(prFormatReport("no line at all", ["docs/readme.md"]).fails, []);
+});
+
+test("pr-format: reader paths list Reference, Ported from and Deviations in what the body must contain", () => {
+  const needs = prFormatReport(null, ["cli/internal/quota/codex.go"]).needs.join("\n");
+  assert.match(needs, /Reference:/);
+  assert.match(needs, /Ported from:/);
+  assert.match(needs, /Deviations:/);
+  assert.doesNotMatch(prFormatReport(null, ["docs/x.md"]).needs.join("\n"), /Reference:|Visual-change/);
+  assert.match(prFormatReport(null, ["docs/x.md"]).needs.join("\n"), /D<n>/);
+});
+
+test("pr-format: no draft never fails; it only lists what the body must contain", () => {
+  const r = prFormatReport(null, ["desktop/cockpit/src/cockpit.css"]);
+  assert.deepEqual(r.fails, []);
+  assert.match(r.needs.join("\n"), /Visual-change:/);
+});
+
+test("pr-format: the body draft is found by flag, env, .pr-body.md, then .git/PR_BODY.md", () => {
+  const has = (...ps) => (p) => ps.includes(p);
+  assert.equal(prBodyFile("/r", {}, has(), [], "/r/.git"), null);
+  assert.equal(prBodyFile("/r", {}, has("/r/.git/PR_BODY.md"), [], "/r/.git"), "/r/.git/PR_BODY.md");
+  assert.equal(prBodyFile("/r", {}, has("/r/.pr-body.md", "/r/.git/PR_BODY.md"), [], "/r/.git"), "/r/.pr-body.md");
+  assert.equal(prBodyFile("/r", { PR_BODY_FILE: "b.md" }, has("/r/.pr-body.md"), [], "/r/.git"), "/r/b.md");
+  assert.equal(prBodyFile("/r", { PR_BODY_FILE: "b.md" }, has(), ["--pr-body", "x.md"], "/r/.git"), "/r/x.md");
+});
+
+test("pr-format: third-party notices run when their inputs change and go is available, else a recorded skip", () => {
+  assert.ok(NOTICE_INPUTS.test("cli/go.mod") && NOTICE_INPUTS.test("LICENSES/x") && !NOTICE_INPUTS.test("docs/x.md"));
+  const ran = selectChecks({ changed: ["cli/go.mod"], goAvailable: true }).find((c) => c.name === "pr-format: third-party notices");
+  assert.deepEqual([ran.kind, ran.cmd, ran.args], ["run", "python3", ["scripts/third-party-notices.py"]]);
+  const skip = selectChecks({ changed: ["cli/go.mod"], goAvailable: false }).find((c) => c.name === "pr-format: third-party notices");
+  assert.deepEqual([skip.kind, skip.skipped], ["note", true]);
+  assert.equal(selectChecks({ changed: ["docs/x.md"], goAvailable: true }).some((c) => c.name === "pr-format: third-party notices"), false);
+});
+
+test("pr-format: the notices step never downloads modules and a failing go list is a recorded SKIP", async () => {
+  const step = selectChecks({ changed: ["desktop/x.swift"], goAvailable: true }).find((c) => c.name === "pr-format: third-party notices");
+  assert.equal(step.env.GOPROXY, "off");
+  // Fake go that always fails, as with an empty module cache and GOPROXY=off: the real script reports it as a failed go command.
+  const bin = mkdtempSync(join(tmpdir(), "fakego-"));
+  writeFileSync(join(bin, "go"), "#!/bin/sh\necho 'module lookup disabled by GOPROXY=off' >&2\nexit 1\n", { mode: 0o755 });
+  const r = await runGrouped("python3", [...step.args], { cwd: join(fileURLToPath(import.meta.url), "..", "..", ".."), env: { ...process.env, ...step.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.notEqual(r.status, 0);
+  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  assert.match(out, NOTICE_GO_FAILURE);
+  assert.match(stepSkip(step, out), /Go module cache missing; CI runs this check/);
+  // A real notice problem (catalog out of date) is not skipped.
+  assert.equal(stepSkip(step, "notice check failed: notice catalog out of date"), null);
+  assert.equal(stepSkip({ name: "x" }, out), null);
+});
+
+test("D766: the TE prototype diff is an opt-in step: absent by default, report or strict when asked, a missing prototype is a skip", () => {
+  assert.ok(!names(selectChecks({ changed: ["desktop/cockpit/src/skins/te/quota.ts"] })).includes("te-proto-diff"));
+  const report = selectChecks({ changed: ["README.md"], teProtoDiff: "report", teProtoDiffOut: "/x/out" }).find((x) => x.name === "te-proto-diff");
+  assert.equal(report.cmd, "node");
+  assert.deepEqual(report.args, ["desktop/cockpit/tools/te-proto-diff.mjs", "--out", "/x/out"]);
+  const strict = selectChecks({ changed: ["README.md"], teProtoDiff: "strict" }).find((x) => x.name === "te-proto-diff");
+  assert.ok(strict.args.includes("--strict"));
+  assert.match(stepSkip(strict, "te-proto-diff: SKIP prototype page not found: /x"), /prototype/);
+  assert.equal(stepSkip(strict, "te-proto-diff: DIFFERENT - 3 unexplained"), null);
+  const noDeps = names(selectChecks({ changed: ["README.md"], teProtoDiff: "report", cockpitDepsInstalled: false }));
+  assert.ok(noDeps.indexOf("cockpit dependencies") < noDeps.indexOf("te-proto-diff"));
+});
+
+test("the TE prototype diff mode comes from a flag or TE_PROTO_DIFF", () => {
+  assert.equal(teProtoDiffMode([], {}), false);
+  assert.equal(teProtoDiffMode(["--te-proto-diff"], {}), "report");
+  assert.equal(teProtoDiffMode(["--te-proto-diff=strict"], {}), "strict");
+  assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "1" }), "report");
+  assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "strict" }), "strict");
+  assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "0" }), false);
 });
