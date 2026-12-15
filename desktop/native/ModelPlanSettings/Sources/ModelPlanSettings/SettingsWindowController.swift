@@ -254,8 +254,11 @@ enum SettingsWords {
         if let paneID { selectPane(paneID) }
         showWindow(nil); window?.makeKeyAndOrderFront(nil)
     }
-    public func selectPane(_ id: String) {
-        guard let index = SettingsStructure.task65.panes.firstIndex(where: { $0.id == id }) else { return }
+    private var structure: SettingsStructure { editor.context.usesTEAbout ? .te : .task65 }
+
+    public func selectPane(_ requestedID: String) {
+        let id = requestedID == "diagnostics" && editor.context.usesTEAbout ? "about" : requestedID
+        guard let index = structure.panes.firstIndex(where: { $0.id == id }) else { return }
         // Explicit pane targets (including a widget card's Subscriptions link) must be visible in a reused window.
         searchField.stringValue = ""
         selectedPaneID = id
@@ -283,14 +286,14 @@ enum SettingsWords {
         if scopeConsentEntry == nil { connectionsView.suspend() }
     }
     public func controlTextDidChange(_ obj: Notification) { if obj.object as? NSSearchField === searchField { refresh() } }
-    public func numberOfRows(in tableView: NSTableView) -> Int { SettingsStructure.task65.panes.count }
+    public func numberOfRows(in tableView: NSTableView) -> Int { structure.panes.count }
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        return SettingsSidebarCell.make(title: SettingsStructure.task65.panes[row].title.value(language),
-                                        identifier: "settings.pane." + SettingsStructure.task65.panes[row].id)
+        return SettingsSidebarCell.make(title: structure.panes[row].title.value(language),
+                                        identifier: "settings.pane." + structure.panes[row].id)
     }
     public func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !refreshing, SettingsStructure.task65.panes.indices.contains(sidebar.selectedRow) else { return }
-        selectedPaneID = SettingsStructure.task65.panes[sidebar.selectedRow].id; refresh()
+        guard !refreshing, structure.panes.indices.contains(sidebar.selectedRow) else { return }
+        selectedPaneID = structure.panes[sidebar.selectedRow].id; refresh()
     }
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
     private func buildWindow(_ window: NSWindow) {
@@ -385,7 +388,7 @@ enum SettingsWords {
         firstRunPreviewButton.isEnabled = !editor.isSaving && firstRunAvailable
         firstRunPreviewButton.setAccessibilityHelp(firstRunUnavailable ? firstRunPreviewButton.title : nil)
         sidebar.reloadData()
-        if let index = SettingsStructure.task65.panes.firstIndex(where: { $0.id == selectedPaneID }) {
+        if let index = structure.panes.firstIndex(where: { $0.id == selectedPaneID }) {
             sidebar.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         }
         guard let snapshot = editor.snapshot, let effective = editor.effective else {
@@ -429,7 +432,7 @@ enum SettingsWords {
             connectionsView.apply(language: language)
         }
         heading.stringValue = query.isEmpty
-            ? SettingsStructure.task65.panes.first(where: { $0.id == selectedPaneID })!.title.value(language)
+            ? structure.panes.first(where: { $0.id == selectedPaneID })!.title.value(language)
             : SettingsWords.text("Search results", "搜索结果", language)
         let feedbackText = feedback.map { $0 == .copied ? SettingsWords.text("Diagnostics copied", "诊断信息已复制", language) : SettingsWords.text("Request sent to the app", "请求已交给应用", language) }
         let deliveryWarning = editor.lastCommitDeliveryFailure?.message(language)
@@ -447,7 +450,7 @@ enum SettingsWords {
         status.isHidden = status.stringValue.isEmpty
         do {
             let catalogued = try SettingsCatalogue.rows(preferences: snapshot.preferences, context: editor.context,
-                                                     paneID: query.isEmpty ? selectedPaneID : nil, query: query)
+                                                     paneID: query.isEmpty ? selectedPaneID : nil, query: query, structure: structure)
             let consentRows = scopeConsentEntry?.retainingNonConsentRows(catalogued) ?? catalogued
             aliasServedInline = scopeConsentEntry != nil && !editor.context.subscriptions.isEmpty && consentRows.contains { $0.key == .alias }
             let visible = consentRows

@@ -383,6 +383,23 @@ struct StatusNoticePresentation {
         appUpdateAvailable = value
         currentCockpitPage?()?.setUpdateAvailable(value)
     }
+    private var teOfferID: UUID?
+    private var acknowledgedTEOffer: UUID?
+    private var automaticTEUpdateChecks = false
+    var onTEReminderChange: (() -> Void)?
+
+    var teUpdateReminder: UUID? {
+        guard automaticTEUpdateChecks, teOfferID != acknowledgedTEOffer else { return nil }
+        return teOfferID
+    }
+
+    func acknowledgeTEUpdate(_ id: UUID) {
+        guard teUpdateReminder == id else { return }
+        acknowledgedTEOffer = id
+        onTEReminderChange?()
+        refreshStatusTooltip()
+    }
+
     public init(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
                 createsNativePanels: Bool = true, bundleURL: URL = Bundle.main.bundleURL,
                 cockpitEntryEnabled: Bool? = nil,
@@ -951,6 +968,7 @@ struct StatusNoticePresentation {
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
+        context.usesTEAbout = usesTEMenuBar
         context.capabilities.updateServiceAvailable = updateService != nil
         if updateService != nil {
             for key in [SettingKey.automaticUpdates, .updateStatus, .updateChannel] { context.unavailableControls.removeValue(forKey: key) }
@@ -1026,6 +1044,7 @@ struct StatusNoticePresentation {
         if let updateService {
             updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
             if let preferences = settings.editor.snapshot?.preferences {
+                automaticTEUpdateChecks = preferences.automaticUpdates
                 updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
@@ -1240,12 +1259,31 @@ struct StatusNoticePresentation {
         let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
         if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
-        guard context.updateState != state || context.availableUpdateVersion != version else { return }
-        context.updateState = state; context.availableUpdateVersion = version
+        var offeredVersion = version
+        if usesTEMenuBar {
+            switch state {
+            case .available:
+                if context.availableUpdateVersion != version { teOfferID = UUID() }
+            case .checking, .current, .failed:
+                offeredVersion = context.availableUpdateVersion
+            case .unavailable, .notChecked:
+                teOfferID = nil
+                acknowledgedTEOffer = nil
+            }
+        }
+        guard context.updateState != state || context.availableUpdateVersion != offeredVersion else { return }
+        context.updateState = state
+        context.availableUpdateVersion = offeredVersion
         settings.update(context: context)
+        onTEReminderChange?()
+        if liveStatusMenu != nil { renderMenu() }
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
+        if automaticTEUpdateChecks != preferences.automaticUpdates {
+            automaticTEUpdateChecks = preferences.automaticUpdates
+            onTEReminderChange?()
+        }
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
     }
     private func revealFirstWidget(find: Bool) {
@@ -2003,6 +2041,17 @@ struct StatusNoticePresentation {
                 settings: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil,
                 about: { [weak self] in self?.showAbout() })
         }
+        if usesTEMenuBar, !setupActive, let offeredVersion = settings.editor.context.availableUpdateVersion,
+           !menuItems.contains(where: { $0.accessibilityID == "status.installUpdate" }) {
+            let version = SettingsAbout(appVersion: offeredVersion).version
+            let title = SettingsText("New Version \(version) Available…", "新版本 \(version) 可安装…").value(language)
+            menuItems.insert(contentsOf: [
+                .init(title: title, accessibilityID: "status.installUpdate", action: { [weak self] in
+                    self?.updateService?.checkNow()
+                }),
+                .init(title: nil)
+            ], at: 0)
+        }
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
@@ -2366,7 +2415,7 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
+    @objc private func showAbout() { Task { await settingsHost.present(paneID: "about", origin: .userInitiated) } }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {

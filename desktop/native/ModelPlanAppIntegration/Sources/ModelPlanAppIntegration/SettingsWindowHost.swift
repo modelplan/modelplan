@@ -167,7 +167,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         }
     }
 
-    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic, teAbout: Bool = false,
+    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic,
                         teSubscriptionsAllowed: Bool = true, subscriptionFocus: String? = nil) async {
         request &+= 1
         let current = request
@@ -176,12 +176,12 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         await application.reload()
         guard current == request, canPresent() else { return }
         let showsSubscriptions = paneID == "subscriptions" && teSubscriptionsAllowed && scopeConsentEntry != nil
-        if (teAbout || showsSubscriptions), let makeTEWindow {
+        if showsSubscriptions, let makeTEWindow {
             let panel: TEAuxiliaryPanel?
             if let teWindow { panel = teWindow } else { panel = await makeTEWindow() }
             guard current == request, canPresent() else { return }
             if let panel {
-                let pane: TEAuxiliaryPanel.Kind = showsSubscriptions ? .subscriptions : .about
+                let pane = TEAuxiliaryPanel.Kind.subscriptions
                 if panel.kind != pane { panel.close() }
                 teWindow = panel
                 panel.onIntent = { [weak self] in self?.updateTE($0) }

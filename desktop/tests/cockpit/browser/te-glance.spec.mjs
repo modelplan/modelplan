@@ -57,6 +57,22 @@ async function open(page, theme = 'day', locale = 'en') {
 }
 const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(message => message.action));
 
+test('an update adds one unread item and the second Alerts press acknowledges its offer', async ({ page }) => {
+  const { receive } = await open(page);
+  const offer = '00000000-0000-4000-8000-000000000041';
+  const alerts = page.locator('[data-role=te-alert]');
+  const before = Number(await alerts.getAttribute('data-unread'));
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
+  await expect(alerts).toHaveAttribute('data-unread', String(before + 1));
+  await alerts.press('Enter');
+  await expect(page.getByText('A ModelPlan update is available')).toHaveCount(1);
+  expect(await actions(page)).toEqual([]);
+  await alerts.press('Enter');
+  expect(await page.evaluate(() => window.sent.find(item => item.action === 'teAcknowledgeUpdate')?.key)).toBe(offer);
+  expect(await receive('appearance', appearance)).toBe(true);
+  await expect(alerts).toHaveAttribute('data-unread', '0');
+});
+
 test('F06: Glance Alerts follows the shared news clock for a published reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();

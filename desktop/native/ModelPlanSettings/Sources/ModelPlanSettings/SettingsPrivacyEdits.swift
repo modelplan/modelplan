@@ -43,7 +43,7 @@ public enum SettingsSystemPane: String, CaseIterable, Sendable {
         }
     }
 }
-public enum SettingsUpdateState: String, Sendable { case unavailable, notChecked, current, available, failed }
+public enum SettingsUpdateState: String, Sendable { case unavailable, notChecked, checking, current, available, failed }
 public enum SettingsB22Action: Sendable {
     case clearAppCache, openLink(SettingsPublicLink), openSystemSettings(SettingsSystemPane), checkForUpdates, previewFirstRun, exportDiagnostics
 }

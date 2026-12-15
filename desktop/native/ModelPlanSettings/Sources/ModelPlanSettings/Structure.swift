@@ -34,7 +34,7 @@ public struct SettingsStructure: Equatable, Sendable {
     public init(panes: [SettingsPaneDefinition]) throws {
         let keys = panes.flatMap { $0.groups.flatMap(\.keys) }
         // D709 retains the legacy preference on disk without requiring a settings control.
-        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin])
+        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin, .updateChannelSummary])
         guard !panes.isEmpty, panes.count <= 32, Set(panes.map(\.id)).count == panes.count,
               panes.allSatisfy({ pane in
                   validSettingsIdentifier(pane.id) && !pane.title.english.isEmpty && !pane.title.chinese.isEmpty &&
@@ -59,6 +59,23 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.exportDiagnostics])]),
         .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.cliStatus,.consentHelp,.architecture,.updateStatus,.updateChannel,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
     ])
+    public static let te = SettingsStructure(provisional: task65.panes.compactMap { pane in
+        switch pane.id {
+        case "diagnostics": return nil
+        case "general":
+            return .init(id: pane.id, title: pane.title, groups: pane.groups + [
+                .init(id: "updates", title: .init("Updates", "更新"), keys: [.updateChannel])
+            ])
+        case "about":
+            return .init(id: pane.id, title: pane.title, groups: [
+                .init(id: "main", keys: [.appVersion,.updateStatus,.updateChannelSummary,.cliStatus,.architecture,
+                    .websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.licenses,.feedback,.exportDiagnosticsAbout]),
+                .init(id: "diagnostics", title: .init("Diagnostics", "诊断"),
+                    keys: [.readerDetails,.refreshHistory,.consentHelp,.diagnostics])
+            ])
+        default: return pane
+        }
+    })
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.
     /// Current content only, not a final page/visual freeze. Regrouping changes this input table alone.
     public static let provisional = SettingsStructure(provisional: [
