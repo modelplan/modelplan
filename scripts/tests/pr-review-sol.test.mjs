@@ -1667,8 +1667,9 @@ test("WP4b decideSol: with Codex on, a routine head waits for Codex unless the f
   assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${OLD}`)] }).review, false, "an older head's marker");
   assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${H}`, { login: "x", id: 9 })] }).review, false, "an untrusted marker");
   // D520 risk path (IMPORTANT): the Sol review runs as before.
-  assert.equal(d({ files: t1 }).review, false, "D867: a sensitive head is the local Sol's, not the hosted reviewer's");
-  assert.equal(d({ files: t2 }).review, false, "D867: t2 is sensitive, so the local Sol decides");
+  assert.equal(d({ files: t1 }).review, true);
+  assert.equal(d({ files: t2 }).review, true);
+  for (const files of [t1, t2]) assert.equal(d({ files, localScope: "sensitive" }).review, false, "D870: a sensitive head is the local Sol's, not the hosted reviewer's");
 });
 
 test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> one GLM fallback", () => {
@@ -1696,19 +1697,26 @@ test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> 
   assert.match(C.requestBody(H), /^@codex review\n/);
 });
 
-test("D867: hosted Sol skips a sensitive head and leaves it to the local Sol verdict; a trusted fallback marker is the exception", () => {
-  for (const filename of ["scripts/merge-gates/evaluate.mjs", "scripts/merge-gates-wake.mjs"]) {
-    const gate = [{ filename, status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
-    assert.equal(S.prRoute(pr(), gate, [], true).localOnly, true, filename);
-    const d = (o) => S.decideSol({ pr: pr(), files: gate, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
-    assert.equal(d({}).review, false, `${filename}: skipped`);
-    assert.match(d({}).why, /local Sol/);
-    assert.equal(d({ force: true }).review, false, "even forced");
-    assert.equal(d({ dispatched: true }).review, false, "even dispatched");
-    assert.equal(d({ comments: [comment(C.fallbackBody("quota", H))] }).review, true, "a trusted fallback marker lifts it");
+test("D870: hosted Sol never reviews a head that needs the local Sol verdict, for every switch value; a docs head and an off switch are unchanged", () => {
+  const rec = (filename) => [{ filename, status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const heads = { sensitive: rec("scripts/merge-gates/evaluate.mjs"), gateWake: rec("scripts/merge-gates-wake.mjs"), normal: rec("cli/main.go") };
+  const d = (files, o) => S.decideSol({ pr: pr(), files, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
+  for (const [name, files] of Object.entries(heads)) {
+    const covered = (scope) => scope === "product" || (scope === "sensitive" && name !== "normal");
+    for (const scope of ["product", "sensitive", "off"]) {
+      assert.equal(S.prRoute(pr(), files, [], true, scope).localOnly === true, covered(scope), `${name}/${scope}: localOnly`);
+      if (!covered(scope)) continue;
+      for (const o of [{}, { force: true }, { dispatched: true }, { comments: [comment(C.fallbackBody("quota", H))] }])
+        assert.equal(d(files, { localScope: scope, ...o }).review, false, `${name}/${scope}: hosted skips ${JSON.stringify(Object.keys(o))}`);
+    }
   }
-  const ordinary = [{ filename: "scripts/changelog.mjs", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
-  assert.equal(S.prRoute(pr(), ordinary, [], true).localOnly, undefined);
+  assert.match(d(heads.sensitive, { localScope: "sensitive" }).why, /local Sol/);
+  // An ordinary script and a docs head are not covered by the sensitive scope.
+  assert.equal(S.prRoute(pr(), rec("scripts/changelog.mjs"), [], true, "sensitive").localOnly, undefined);
+  assert.equal(S.prRoute(pr(), rec("docs/a.md"), [], true, "product").localOnly, undefined);
+  // The hosted post is refused too (a backstop for a run started before the head was covered).
+  const route = S.prRoute(pr(), heads.sensitive, [], true, "sensitive");
+  assert.equal(S.postProblem({ pr: pr(), items: [], head: H, lane: S.SOL_LANE, files: heads.sensitive, codex: true, localScope: "sensitive", tier: route.tier }) !== null, true);
 });
 
 test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
@@ -1724,7 +1732,8 @@ test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL 
   assert.equal(d({}).review, false, "Codex decides the head first");
   assert.equal(d({ dispatched: true }).review, true, "the fallback dispatch reviews it");
   const sens = d({ files: t1 });
-  assert.equal(sens.review, false, "a sensitive head is left to the local Sol review (D867)");
+  assert.equal(sens.review, true, "a sensitive head keeps the Sol review");
+  assert.equal(d({ files: t1, localScope: "sensitive" }).review, false, "D870: with the local scope on, the hosted reviewer skips it");
   const fb = [comment(C.fallbackBody("timeout", H))];
   assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghglm", files: gate, codex: true, tier: S.prRoute(pr(), gate, R.feed(fb), true).tier }), null, "the GLM fallback verdict may post on it");
   // macrevb-1508-3: before the fallback the head is still IMPORTANT for lanes, so an old advisory GLM merge settles nothing and the sweep asks Codex.
@@ -1853,10 +1862,14 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     r = await run({ CODEX_NOW: "2026-12-04T02:30:00Z" });
     assert.equal(state.dispatched.length, 1, "one fallback per head");
     assert.ok(!r.log.includes(TOKEN));
-    // A risk-path PR is never asked or fallen back here (Sol path).
+    // A risk-path PR is never asked or fallen back here (Sol path) while the local scope is off (D870).
     state.comments = []; state.files = t1;
-    await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    await run({ PR_INPUT: "7", TRIGGER_SHA: H, LOCAL_REVIEW_SCOPE: "off" });
     assert.equal(state.comments.length, 0);
+    // D870: with the local scope on (the default) the connector reviews it too, whoever holds the local verdict.
+    await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(state.comments.length, 1, "the connector is asked for a head that also needs the local Sol verdict");
+    state.comments = [];
     // A data-sync PR gets the connector request after its trusted exact-head verdict and its dispatched CI.
     state.pr = pr({ user: syncBot, labels: [{ name: "high-risk" }], created_at: "2026-12-04T00:00:30Z",
       head: { sha: H, ref: syncBranch, repo: repoRecord } });
@@ -1985,9 +1998,9 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
 
 test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
-  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
+  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
-  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex: env\.CODEX_REVIEW_MODE === "on", dispatched: env\.EVENT === "workflow_dispatch", comments/);
+  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex: env\.CODEX_REVIEW_MODE === "on", localScope: parseLocalScope\(env\.LOCAL_REVIEW_SCOPE\), dispatched: env\.EVENT === "workflow_dispatch", comments/);
 });
 
 

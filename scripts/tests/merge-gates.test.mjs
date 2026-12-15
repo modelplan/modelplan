@@ -3042,7 +3042,7 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   // The evaluator reads the switch, and merge-gates.yml passes it.
   const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(ev, /const codexRule = resolverRule\(env\.CODEX_LOOP_MODE\);/);
-  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
+  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview \|\| localScope !== "off", log \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
   const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
@@ -3175,7 +3175,7 @@ test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMP
 });
 
 test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, privacy/consent and CI-trust heads keep Sol", () => {
-  const ev = (codex, files, comments = [], p = pr()) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
+  const ev = (codex, files, comments = [], p = pr(), localScope = "off") => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope });
   const pass = { state: "pass", why: "x" }, block = { state: "block", why: "Codex P1 finding open (1)" };
   const wf = (filename, patch) => file(filename, { status: "modified", changes: 2, patch });
   // IMPORTANT but not sensitive: a gate rule change and an ordinary workflow edit.
@@ -3242,8 +3242,13 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     if (R.prReview({ paths: R.prPaths(files), files }).cls !== R.IMPORTANT) continue;
     assert.equal(R.prReview({ paths: R.prPaths(files), files, codexDecides: true }).cls, R.IMPORTANT, `${name}: stays IMPORTANT`);
     assert.equal(ev(pass, files).state, R.PENDING, `${name}: a Codex pass is advice`);
-    assert.equal(ev(pass, files, [comment(v("merge", H, "ghsol"))]).state, R.PENDING, `${name}: hosted Sol alone is advice (D867)`);
-    assert.equal(ev(pass, files, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, `${name}: local Sol decides`);
+    assert.equal(ev(pass, files, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, `${name}: Sol decides`);
+    // D870: with the local scope on a sensitive head, hosted Sol never counts and the connector is also needed.
+    if (!/\.md$/.test(files[0].filename)) for (const scope of ["sensitive", "product"]) {   // docs need no local review
+      assert.equal(ev(pass, files, [comment(v("merge", H, "ghsol"))], pr(), scope).state, R.PENDING, `${name}: ${scope}: hosted Sol alone`);
+      assert.equal(ev(pass, files, [], pr(), scope).state, R.PENDING, `${name}: ${scope}: connector alone`);
+      assert.equal(ev(pass, files, [comment(v("merge", H, "macrevb"))], pr(), scope).state, R.SUCCESS, `${name}: ${scope}: both`);
+    }
   }
   // macrevb-1508-1: a child of an existing permissions mapping (the header is context) at workflow and job level.
   const perm = (hunk) => [wf(".github/workflows/repo-checks.yml", hunk)];
@@ -3312,18 +3317,50 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/server.go")] }).sensitive, false);
   // Ordinary scripts are the control: no broad scripts/** rule.
   for (const p of ["scripts/changelog.mjs", "scripts/preflight.mjs", "scripts/data-sync.mjs", "scripts/pin-cli.mjs"]) assert.equal(R.sensitiveReview({ files: [file(p)] }).sensitive, false, p);
-  // D867 acceptance (macrevb-1846-1): an unassigned sensitive merge-gate head. Hosted lanes never count; a local Sol merge does.
+  // D870 acceptance: every switch value against a normal, a sensitive and a docs head.
   const gateHead = [file("scripts/merge-gates/evaluate.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })];
-  assert.equal(R.prReview({ paths: R.prPaths(gateHead), files: gateHead, codexDecides: true }).localOnly, true);
-  assert.equal(R.eligibleLanes(1, [], R.IMPORTANT, true).includes("(ghsol)"), false);
-  assert.equal(R.eligibleLanes(1, [], R.IMPORTANT, true).includes("(macrevb)"), true);
-  assert.equal(ev(pass, gateHead).state, R.PENDING, "connector pass alone");
-  assert.equal(ev(pass, gateHead, [comment(v("merge", H, "ghsol"))]).state, R.PENDING, "hosted Sol merge alone");
-  assert.equal(ev(pass, gateHead, [comment(v("merge", H, "ghsol")), comment(v("block", H, "macrevb"))]).state, R.FAILURE, "a local block still blocks");
-  assert.equal(ev(pass, gateHead, [comment(v("merge", H, "macrev2"))]).state, R.SUCCESS, "a local Sol merge settles it");
-  assert.equal(ev(wait, gateHead, [comment(C.fallbackBody("quota", H)), comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "the trusted fallback marker stays the exception");
-  const ordinary = [file(".github/workflows/macos-distribution.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })];
-  assert.equal(R.prReview({ paths: R.prPaths(ordinary), files: ordinary, codexDecides: true }).localOnly, undefined, "ordinary head is not local-only");
+  const docsHead = [file("docs/a.md")];
+  const heads = { normal: NORMAL_T1, sensitive: gateHead, docs: docsHead };
+  const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
+  const outcome = (scope, head, codex, comments) => ev(codex, heads[head], comments, pr(), scope).state;
+  const S_ = R.SUCCESS, P_ = R.PENDING;
+  // [scope, head, connector pass alone, connector pass + local merge, local merge alone (connector pending), connector pass + hosted merge]
+  const matrix = [
+    ["off", "normal", S_, S_, S_, S_], ["off", "sensitive", P_, S_, S_, S_], ["off", "docs", S_, S_, S_, S_],
+    ["sensitive", "normal", S_, S_, S_, S_], ["sensitive", "sensitive", P_, S_, P_, P_], ["sensitive", "docs", S_, S_, S_, S_],
+    ["product", "normal", P_, S_, P_, P_], ["product", "sensitive", P_, S_, P_, P_], ["product", "docs", S_, S_, S_, S_],
+    [R.parseLocalScope("bogus"), "normal", P_, S_, P_, P_],   // an unknown value behaves as product
+  ];
+  for (const [scope, head, a1, a2, a3, a4] of matrix) {
+    assert.equal(outcome(scope, head, pass, []), a1, `${scope}/${head}: connector clean alone`);
+    assert.equal(outcome(scope, head, pass, local()), a2, `${scope}/${head}: connector clean + local Sol`);
+    assert.equal(outcome(scope, head, wait, local()), a3, `${scope}/${head}: local Sol, connector not done`);
+    assert.equal(outcome(scope, head, pass, [comment(v("merge", H, "ghsol"))]), a4, `${scope}/${head}: connector clean + hosted Sol`);
+  }
+  // A moved head drops both results (macrevb at the old head, a connector pass is read at the new head only).
+  assert.equal(outcome("product", "normal", pass, local(OLD)), P_, "local verdict of an older head does not count");
+  assert.equal(outcome("product", "sensitive", pass, local(OLD)), P_);
+  // A block from either result stops it; a hosted block still blocks.
+  assert.equal(outcome("product", "normal", block, local()), R.FAILURE, "connector block");
+  assert.equal(outcome("product", "normal", pass, [...local(), comment(v("block", H, "ghsol"))]), R.FAILURE, "hosted block");
+  // The connector's own timeout (the CODEX-FALLBACK marker): the local verdict alone decides; hosted GLM and Terra never stand in.
+  const fb = comment(C.fallbackBody("timeout", H));
+  for (const head of ["normal", "sensitive"]) {
+    assert.equal(outcome("product", head, wait, [fb, ...local()]), S_, `${head}: fallback, local verdict alone`);
+    assert.equal(outcome("product", head, wait, [fb, comment(v("merge", H, "ghglm"))]), P_, `${head}: fallback, hosted GLM does not count`);
+    assert.equal(outcome("product", head, wait, [fb, comment(v("merge", H, "macrevc"))]), P_, `${head}: fallback, Terra does not count`);
+    assert.equal(outcome("product", head, wait, [fb]), P_, `${head}: fallback, no local verdict`);
+  }
+  assert.equal(R.parseLocalScope(undefined), "product");
+  assert.equal(R.parseLocalScope("sensitive"), "sensitive");
+  assert.equal(R.parseLocalScope("off"), "off");
+  assert.equal(R.parseLocalScope("whatever"), "product");
+  // Data-sync heads and mode-off heads are exempt.
+  assert.equal(R.prReview({ paths: R.prPaths(gateHead), files: gateHead, codexDecides: true, localScope: "product" }).localOnly, true);
+  assert.equal(R.prReview({ paths: R.prPaths(gateHead), files: gateHead, codexDecides: false, localScope: "product" }).localOnly, undefined, "Codex mode off: unchanged");
+  assert.equal(R.prReview({ paths: R.prPaths(docsHead), files: docsHead, codexDecides: true, localScope: "product" }).localOnly, undefined, "docs");
+  assert.equal(R.prReview({ paths: ["desktop/cockpit/generated/wire.ts"], files: [file("desktop/cockpit/generated/wire.ts")], codexDecides: true, localScope: "product" }).localOnly, undefined, "generated");
+  assert.deepEqual(R.eligibleLanes(1, [], R.IMPORTANT, true), ["(macrev2)", "(macrevb)", "(macrevd)"]);
   // Test files never match a path rule.
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/readers/oauth_test.go")] }).sensitive, false);
   // Tier 0 and an ordinary NORMAL head are untouched.
@@ -3365,7 +3402,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
+  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview \|\| localScope !== "off", log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 

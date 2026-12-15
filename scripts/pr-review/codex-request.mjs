@@ -13,7 +13,7 @@
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, prRunScope, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
+import { dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
 import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodex, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
@@ -31,6 +31,7 @@ const now = env.CODEX_NOW ? Date.parse(env.CODEX_NOW) : Date.now();
 const runUrl = env.RUN_URL ?? "";
 const autoReview = env.CODEX_AUTO_REVIEW === "on";
 const codexOn = autoReview || env.CODEX_REVIEW_MODE === "on";
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (default) | sensitive | off
 const watchOn = env.VERDICT_WATCH_MODE === "on";
 const dispatchReviewer = (n) => gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n) } });
 
@@ -50,7 +51,7 @@ async function one(n, triggerSha = "") {
     const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync });
     if (resolved) say(`#${n} @ ${head.slice(0, 8)}: resolved ${resolved} outdated Codex thread(s)`);
   }
-  const { tier, cls, codexDecided } = prRoute(pr, files, items, codexOn);
+  const { tier, cls, codexDecided, localOnly } = prRoute(pr, files, items, codexOn, admittedDataSync ? "off" : localScope);
   let ciGreen = !!triggerSha;
   if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
     const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
@@ -81,11 +82,11 @@ async function one(n, triggerSha = "") {
   }
   if (!codexOn) return;
   // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
-  const reviewed = !highRisk && reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
+  const reviewed = !highRisk && !localOnly && reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
   // AUD-04: a completed Codex review suppresses the fallback only when the gate can read a pass or block from it (the shared evaluator).
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
-  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, strictSummary: autoReview, log: (x) => console.log(JSON.stringify(x)) })).state);
+  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, strictSummary: autoReview || localScope !== "off", log: (x) => console.log(JSON.stringify(x)) })).state);
   const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, admittedDataSync, reviewed, codexUsable, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   // Re-read right before writing: a newer head makes this action stale.
