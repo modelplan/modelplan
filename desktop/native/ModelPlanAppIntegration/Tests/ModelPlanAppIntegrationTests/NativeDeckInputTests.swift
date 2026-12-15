@@ -45,8 +45,9 @@ extension NativeDeckInputTests {
         var events = [HardwareInputEvent]()
         deck.onInput = { events.append($0.event) }
         let frame = HardwareFrame(context: "test", viewRevision: 1, lamps: [],
-            disabled: [.init(partId: "key-next", reason: "One page")],
-            legends: [.init(partId: "key-all", text: "All"), .init(partId: "key-next", text: "Next")],
+            disabled: [.init(partId: "key-next", reason: "One page"), .init(partId: "key-model-2", reason: "No more models")],
+            legends: [.init(partId: "key-all", text: "All"), .init(partId: "key-next", text: "Next"),
+                      .init(partId: "key-page-models", text: "Models")],
             currentTier: .h, sliderPosition: 1, a11ySummary: "Four plans",
             focus: .focusRequest(.init(partId: "key-all")))
         deck.apply(frame)
@@ -56,6 +57,10 @@ extension NativeDeckInputTests {
         XCTAssertEqual(events.last, .focusChanged(.init(partId: "key-all")))
         let next = try XCTUnwrap(deck.input.parts["key-next"])
         XCTAssertEqual(next.accessibilityHelp(), "One page")
+        let empty = try XCTUnwrap(deck.input.parts["key-model-2"])
+        XCTAssertEqual(empty.accessibilityLabel(), "Models 2")
+        XCTAssertEqual(empty.accessibilityHelp(), "No more models")
+        XCTAssertFalse(empty.isAccessibilityEnabled())
         XCTAssertFalse(next.accessibilityPerformPress())
         deck.input.advance(from: "key-sub-4", backwards: false)
         XCTAssertTrue(window.firstResponder === deck.input.parts["key-alert"])

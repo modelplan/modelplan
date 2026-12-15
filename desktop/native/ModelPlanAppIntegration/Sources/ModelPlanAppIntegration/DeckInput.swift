@@ -241,7 +241,12 @@ struct DeckTierTarget {
                 view.setAccessibilityValue(TEControlStrings.leverValue(lever.selected, lang))
             default:
                 let brand = id.hasPrefix("key-sub-") ? legend?.icon : nil
-                view.setAccessibilityLabel([legend?.text, brand, legend?.detail].compactMap { $0 }.joined(separator: " "))
+                var name = [legend?.text, brand, legend?.detail].compactMap { $0 }.joined(separator: " ")
+                if name.isEmpty, id.hasPrefix("key-model-"), let index = Int(id.dropFirst("key-model-".count)) {
+                    let section = deck.controls.legends.first { $0.partId == "key-page-models" }?.text
+                    name = [section, String(index)].compactMap { $0 }.joined(separator: " ")
+                }
+                view.setAccessibilityLabel(name)
                 view.setAccessibilityValue(frame.lamps.contains { $0.partId == id + "-lamp" && $0.state == .orange } ? 1 : 0)
             }
         }
