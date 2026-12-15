@@ -224,7 +224,7 @@ import ModelPlanWire
         alert.informativeText = text("The alias changes only this Mac’s display name.", "别名只改这台 Mac 上的显示名。")
         let alias = editor.snapshot?.preferences.subscriptionSettings[row.id]?.alias ?? ""
         let field = NSTextField(string: alias)
-        field.frame.size.width = 260
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: text("Save", "保存"))
         alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
