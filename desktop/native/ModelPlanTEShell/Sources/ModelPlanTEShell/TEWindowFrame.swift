@@ -21,7 +21,7 @@ import ModelPlanShellInterface
   private let plate = NSImageView()
   private let windowTitle = NSTextField(labelWithString: "")
   private let navigation: [TELayout.Part]
-  private(set) var navigationKeys: [NSButton] = []
+  public private(set) var navigationKeys: [NSButton] = []
   private(set) var materialRenderCount = 0
   private(set) var materialError: Error?
   private var cachedPlate: PlateKey?
@@ -224,6 +224,10 @@ import ModelPlanShellInterface
     TEWindowActionKey(title: title, style: style, palette: TEWindowPalette(finish: finish))
   }
 
+  public static func makeReadout(_ text: String, empty: Bool = false, finish: Finish) -> TEWindowReadout {
+    TEWindowReadout(text: text, empty: empty, finish: finish)
+  }
+
   public static func makePopup(_ options: [String], selected: Int, finish: Finish) -> NSPopUpButton {
     TEWindowPopupKey(options: options, selected: selected, palette: TEWindowPalette(finish: finish))
   }
@@ -231,6 +235,15 @@ import ModelPlanShellInterface
 
 private final class TEFrameWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) { performClose(sender) }
+
+  /// Command-W closes the window. A menu bar app has no Close item in a main menu to carry the shortcut.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
 }
 
 #endif

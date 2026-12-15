@@ -324,6 +324,9 @@ public enum TEDesignParams {
       public static let focusInset: Double = 2
       public static let focusWidth: Double = 1
       public static let focusRadius: Double = 3
+      public static let pressedInkOpacity: Double = 0.8
+      public static let pressedInnerShade: Double = 0.18
+      public static let textLift: Double = 0.5
     }
     public enum Popup {
       public static let radius: Double = 5
@@ -331,9 +334,10 @@ public enum TEDesignParams {
       public static let rightPad: Double = 8
       public static let gap: Double = 8
       public static let arrowWidth: Double = 8
-      public static let arrowHeight: Double = 9
-      public static let strokeWidth: Double = 1
+      public static let arrowHeight: Double = 12
+      public static let strokeWidth: Double = 1.3
       public static let arrowOpacity: Double = 0.8
+      public static let chevron: [Double] = [1.5, 4.5, 4, 2, 6.5, 4.5, 1.5, 7.5, 4, 10, 6.5, 7.5]
     }
     public enum Rocker {
       public static let height: Double = 24
@@ -348,6 +352,7 @@ public enum TEDesignParams {
       public static let outsideEdge: Double = 0.5
       public static let outsideDark: Double = 0.2
       public static let upperSolid: Double = 0.5
+      public static let sideShade: Double = 2
     }
     public enum Lamp {
       public static let glowCoverage: [Double] = [0.3, 0.3, 0.24, 0.18, 0.1, 0.04, 0, 0]
@@ -377,6 +382,17 @@ public enum TEDesignParams {
       public static let rockerOnInk: [Double] = [242, 242, 238]
       public static let rockerOffInk: [Double] = [77, 78, 80]
       public static let lampOff: [Double] = [169, 170, 169]
+      public static let ink: [Double] = [65, 66, 68]
+      public static let ink2: [Double] = [95, 96, 97]
+      public static let ink3: [Double] = [141, 142, 144]
+      public static let groupLineOpacity: Double = 0.13
+      public static let groupLightOpacity: Double = 0.6
+      public static let lcdFace: [Double] = [10, 10, 11]
+      public static let lcdInk: [Double] = [240, 240, 236]
+      public static let lcdEmptyInk: [Double] = [149, 149, 146]
+      public static let pressedPrimaryFace: [Double] = [15, 15, 17]
+      public static let pressedGreyFace: [Double] = [90, 91, 93]
+      public static let wellSideShade: [Double] = [178, 178, 178]
     }
     public enum Black {
       public static let plateTop: [Double] = [54, 56, 59]
@@ -402,6 +418,50 @@ public enum TEDesignParams {
       public static let rockerOnInk: [Double] = [242, 242, 238]
       public static let rockerOffInk: [Double] = [164, 165, 167]
       public static let lampOff: [Double] = [59, 60, 62]
+      public static let ink: [Double] = [220, 220, 216]
+      public static let ink2: [Double] = [154, 155, 157]
+      public static let ink3: [Double] = [102, 103, 106]
+      public static let groupLineOpacity: Double = 0.55
+      public static let groupLightOpacity: Double = 0.06
+      public static let lcdFace: [Double] = [9, 10, 11]
+      public static let lcdInk: [Double] = [240, 240, 236]
+      public static let lcdEmptyInk: [Double] = [149, 149, 146]
+      public static let pressedPrimaryFace: [Double] = [185, 185, 181]
+      public static let pressedGreyFace: [Double] = [50, 50, 53]
+      public static let wellSideShade: [Double] = [22, 23, 25]
+    }
+    public enum Page {
+      public static let padLeft: Double = 8
+      public static let padRight: Double = 24
+      public static let padBottom: Double = 20
+      public static let contentLeft: Double = 184
+      public static let groupSize: Double = 10
+      public static let groupWeight: Double = 600
+      public static let groupHeight: Double = 12
+      public static let groupTracking: Double = 0.8
+      public static let groupMarginTop: Double = 12
+      public static let groupPadTop: Double = 12
+      public static let groupPadBottom: Double = 4
+      public static let groupFirstPadTop: Double = 4
+      public static let rowMinHeight: Double = 32
+      public static let rowPadY: Double = 4
+      public static let rowGap: Double = 16
+      public static let indent: Double = 16
+      public static let nameSize: Double = 12
+      public static let nameHeight: Double = 16
+      public static let noteSize: Double = 11
+      public static let noteHeight: Double = 15
+      public static let noteTop: Double = 1
+      public static let disabledControlOpacity: Double = 0.45
+      public static let lcdHeight: Double = 24
+      public static let lcdMinWidth: Double = 112
+      public static let lcdRadius: Double = 4
+      public static let lcdPad: Double = 8
+      public static let lcdGap: Double = 8
+      public static let lcdSize: Double = 11
+      public static let lcdWeight: Double = 700
+      public static let lcdTracking: Double = 0.66
+      public static let controlGap: Double = 8
     }
   }
 }
