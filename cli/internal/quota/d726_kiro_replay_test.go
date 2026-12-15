@@ -4,7 +4,9 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,14 +25,17 @@ func TestD726_D721_KiroResourceTypeSurvivesLabelAndOrderChanges(t *testing.T) {
 		ID, Label, Reset string
 		Remaining        float64
 	}
+	var asked []string // the methods each replay really sent to the fake Kiro
 	replay := func(at time.Time, sample string) map[string]reading {
 		t.Helper()
-		bin, _ := fakeKiro(t, prefix+sample+`]}}`)
+		bin, calls := fakeKiro(t, prefix+sample+`]}}`)
 		t.Setenv("MODELPLAN_KIRO", bin)
 		p := lcPaths(cache)
 		if err := ExecuteScopeRefresh(context.Background(), p, consent.ScopeKiroRuntimeUsage, at); err != nil {
 			t.Fatal(err)
 		}
+		log, _ := os.ReadFile(calls)
+		asked = append(asked, string(log))
 		out := lcObserveAt(p, "kiro", d.source, at)
 		if out.rowsErr != nil || out.row == nil || len(out.row.Accounts) != 1 || out.account == nil {
 			t.Fatalf("Kiro card unavailable: %+v", out)
@@ -45,7 +50,7 @@ func TestD726_D721_KiroResourceTypeSurvivesLabelAndOrderChanges(t *testing.T) {
 			}
 		}
 		for _, w := range out.account.Windows {
-			if w.Limit == "Welcome" || w.Limit == "Overage" {
+			if (w.Limit == "Welcome" || w.Limit == "Overage") && w.ResetsAt != nil && w.UsedPercent != nil {
 				got[w.Limit] = reading{Reset: w.ResetsAt.Format(time.DateOnly), Remaining: 100 - *w.UsedPercent}
 			}
 		}
@@ -53,6 +58,14 @@ func TestD726_D721_KiroResourceTypeSurvivesLabelAndOrderChanges(t *testing.T) {
 	}
 	first := replay(d.at, credits+","+requests)
 	second := replay(d.at.Add(NativeEvery), requests+","+credits)
+	for i, log := range asked {
+		if !strings.Contains(log, "initialize") || !strings.Contains(log, "_kiro/account/getUsage") {
+			t.Fatalf("replay %d did not read Kiro again (a cached reading would also compare equal): %q", i+1, log)
+		}
+	}
+	if len(asked) != 2 {
+		t.Fatalf("expected two reads, got %d", len(asked))
+	}
 	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("pool identities changed with input order: %v / %v", first, second)
 	}
