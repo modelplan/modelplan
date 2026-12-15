@@ -228,6 +228,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// D439 (macrev2-1207-1): a departure is holding the cockpit at home while the clamp opens.
   private var clampReleasing = false
   private var rackPace: TimeInterval = CockpitLaunchRackTiming.fullTravel
+  private var rackSettledWaiters: [@MainActor () -> Void] = []
   private let animation = CockpitWindowAnimation()
   /// The nozzles are lit (the page's amber bell glow).
   private var ignited = false
