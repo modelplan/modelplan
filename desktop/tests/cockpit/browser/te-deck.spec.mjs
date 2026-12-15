@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:00:00Z');
@@ -86,6 +88,104 @@ const quotaHomeDesignFixture = () => {
   };
   return data;
 };
+
+test('F02: a mixed-model recent session cannot outrank its scoped model totals', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  const [codex, claude] = data.history.subscriptions;
+  const [alpha, bravo] = data.details.publication.models;
+  const at = data.details.recentSessions[0].lastObservedAt;
+  const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+  const other = { tokens: tokens(0), costUsd: null, costState: 'unpriced', count: 0, share: 0 };
+  const scope = (subscriptionRef, model, count) => ({ subscriptionRef, sessionCount: 1, projects: [], otherProjects: 0,
+    models: [{ model, tokens: count, effort: 'low', lastObservedAt: at }] });
+  const mixed = { ...data.details.recentSessions[0], model: bravo.id, totalTokens: 300, effort: 'high' };
+  const ranked = { ...mixed, tokens: tokens(300), projectRef: null, projectKind: 'none', projectState: 'none', modelApprox: false,
+    title: null, firstObservedAt: at, running: false, share: 1, costUsd: null, costState: 'unpriced' };
+  delete ranked.totalTokens;
+  const empty = { tokens: tokens(0), costUsd: null, costState: 'unpriced', projectCount: 0, sessionCount: 0,
+    projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
+  const recent7d = { ...empty, tokens: tokens(300), sessionCount: 1, sessions: [ranked],
+    subscriptionProjects: [scope(codex.subscriptionRef, alpha.id, 200)] };
+  data.history.usage = { measure: 'total-tokens', today: empty, recent7d, recent30d: empty };
+  data.details.recentSessions = [];
+
+  const keys = page.locator('[data-role=te-model-key]:enabled');
+  expect(await receive('display', { data })).toBe(true);
+  await expect(keys).toHaveCount(1);
+  await expect(keys.first()).toHaveAttribute('title', 'Alpha');
+
+  data.details.recentSessions = [mixed, { ...mixed, sessionRef: '00000000000000a2', model: alpha.id, effort: 'medium',
+    lastObservedAt: '2026-11-04T12:00:00Z', totalTokens: 200 }];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(keys.first()).toHaveAttribute('title', 'Alpha');
+  await expect(keys).toHaveCount(1);
+  await expect(keys.first()).toContainText('★M');
+
+  // Bravo can still rank when another verified scope actually reports its usage.
+  recent7d.subscriptionProjects.push(scope(claude.subscriptionRef, bravo.id, 100));
+  expect(await receive('display', { data })).toBe(true);
+  await expect(keys).toHaveCount(2);
+  const drawn = await keys.evaluateAll(nodes => nodes.map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
+  assertChartOrder(drawn, ['Alpha', 'Bravo'], 'TE Deck scoped model keys');
+});
+
+test.describe('Quota ranges in local time', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' });
+
+  test('F06: D794 Deck withholds yesterday’s ranges and estimates until a new display', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    const { expected } = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8')).window;
+    const scope = data.history.subscriptions[0];
+    const measured = ({ tokens, usd }) => ({ state: 'measured', tokens, unit: 'total', estimatedUsd: usd });
+    scope.usage = { today: measured(expected.today), recent7d: measured(expected.last7d), recent30d: measured(expected.last30d) };
+    const midnight = new Date('2026-11-05T08:00:00Z');
+    await page.clock.setFixedTime(new Date(midnight.getTime() - 60_000));
+    expect(await receive('display', { data })).toBe(true);
+    const reading = page.locator('[data-role=quota-home-usage]').first();
+    await expect(reading).toContainText('561 K tokens');
+    await expect(reading).toContainText('≈$1.1 est.');
+
+    await page.clock.setFixedTime(midnight);
+    expect(await receive('tick', { nowUnixMs: String(midnight.getTime()), reason: 'deadline' })).toBe(true);
+    await expect(reading).toContainText('Not reported');
+    await expect(reading).not.toContainText('est.');
+    for (const range of ['7d', '30d']) {
+      await page.locator(`[data-role=te-range-key][data-act="${range}"]`).press('Enter');
+      await expect(reading).toContainText('Not reported');
+      await expect(reading).not.toContainText('est.');
+    }
+
+    scope.usage.today = measured({ tokens: 0, usd: 0 });
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('851 K tokens');
+    await expect(reading).toContainText('≈$1.7 est.');
+    await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
+    await expect(reading).toContainText('0 tokens');
+    await expect(reading).toContainText('≈$0 est.');
+  });
+});
+
+test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  data.projection.rows = data.projection.rows.slice(0, 2);
+  data.subscriptions = data.subscriptions.slice(0, 2);
+  data.history.subscriptions = data.history.subscriptions.slice(0, 2);
+  const other = data.history.subscriptions[1].usage;
+  other.recent7d = { state: 'not-reported', tokens: 0, unit: 'total' };
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('[data-role=quota-home-usage]').nth(1)).toContainText('Not reported');
+  await page.locator('[data-role=te-subscription]').first().press('Enter');
+  const detail = page.locator('[data-role=quota-home-single-usage]');
+  await expect(detail).toContainText('100% of 1 subscription');
+  await expect(detail).not.toContainText('100% of 2 subscriptions');
+
+  other.recent7d.state = 'measured';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(detail).toContainText('100% of 2 subscriptions');
+});
 
 test('Signed Deck redesign: overview usage follows the range and distinguishes zero from no record', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });

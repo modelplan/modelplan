@@ -124,11 +124,6 @@ extension CommunityCockpitEntryTests {
             let widget = entry.composition.dock.menu()
             let menus: [(String, NSMenu)] = [("cockpit", cockpitMenu), ("status", status), ("widget", widget)]
             for (name, menu) in menus {
-                if name == "status", entry.usesPackagedTEDeck {
-                    // D831 / parity2-N-10: skip the reset step until the TE status menu gets Reset Position.
-                    XCTAssertNotNil(menu.items.firstIndex { $0.title == "Open Full Panel" }, "the packaged TE Deck shows the TE status menu")
-                    continue
-                }
                 try dragAway(window)
                 XCTAssertGreaterThan(hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y), 20, "\(name): the cockpit was dragged away")
                 let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "Reset Position" }, "\(name) menu has Reset Position")

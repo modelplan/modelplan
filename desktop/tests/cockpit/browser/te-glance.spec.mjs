@@ -40,14 +40,14 @@ function readings() {
 }
 
 
-async function open(page, theme = 'day', locale = 'en') {
+async function open(page, theme = 'day', locale = 'en', form = 'glance') {
   await page.setViewportSize({ width: 352, height: 396 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
+  await page.goto('/?skin=te&form=' + form + '&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme, locale }, shell })).toBe(true);
@@ -55,7 +55,42 @@ async function open(page, theme = 'day', locale = 'en') {
   expect(await receive('display', { data: readings() })).toBe(true);
   return { receive, send };
 }
-const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(message => message.action));
+const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action' && message.action !== 'teReminderUnread').map(message => message.action));
+
+test('D667: the visible non-key Deck reports both reminder transitions', async ({ page }) => {
+  const { receive } = await open(page, 'day', 'en', 'deck');
+  const reports = () => page.evaluate(() => window.sent
+    .filter(message => message.action === 'teReminderUnread').map(message => message.key));
+  const clearQuota = readings();
+  for (const row of clearQuota.projection.rows)
+    for (const account of row.accounts)
+      for (const window of account.windows) window.remainingPercent = 95;
+  expect(await receive('display', { data: clearQuota })).toBe(true);
+  await expect.poll(async () => (await reports()).at(-1)).toBe('no');
+
+  expect(await receive('shell', { ...shell, attached: false })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await expect.poll(async () => (await reports()).at(-1)).toBe('yes');
+  expect(await receive('display', { data: clearQuota })).toBe(true);
+  await expect.poll(async () => (await reports()).at(-1)).toBe('no');
+
+  expect(await receive('visibility', { visible: false, occluded: true, key: false })).toBe(true);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  expect((await reports()).at(-1)).toBe('no');
+});
+
+test('Glance reports the unread lamp and clears it on the second Alerts press', async ({ page }) => {
+  await open(page);
+  const reports = () => page.evaluate(() => window.sent
+    .filter(message => message.action === 'teReminderUnread').map(message => message.key));
+  await expect.poll(async () => (await reports()).at(-1)).toBe('yes');
+  const alerts = page.locator('[data-role=te-alert]');
+  await alerts.press('Enter');
+  expect((await reports()).at(-1)).toBe('yes');
+  await alerts.press('Enter');
+  await expect.poll(async () => (await reports()).at(-1)).toBe('no');
+});
 
 test('F06: Glance Alerts follows the shared news clock for a published reset', async ({ page }) => {
   const { receive } = await open(page);
@@ -85,7 +120,7 @@ test('D695: keys 1–4 select a subscription in Glance like on the Deck', async 
   await expect(rows.first()).toHaveCSS('height', '48px');
   await expect(rows.first().locator('.te-window-name')).toHaveText('5h');
   await expect(rows.first().locator('[data-role=glance-usage]')).toHaveText('No record');
-  const messages = () => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(({ action, key }) => ({ action, key })));
+  const messages = () => page.evaluate(() => window.sent.filter(message => message.type === 'action' && message.action !== 'teReminderUnread').map(({ action, key }) => ({ action, key })));
   const member = readings().subscriptions[0].subscriptionRef;
   const box = await rows.first().boundingBox();
   await page.mouse.click(box.x + 5, box.y + box.height / 2);
@@ -486,7 +521,7 @@ for (const theme of ['day', 'night']) {
     await page.keyboard.press('3');
     expect(await actions(page)).toEqual([]);
     await page.keyboard.press('2');
-    expect(await page.evaluate(() => window.sent.filter(m => m.type === 'action').map(({ action, key }) => ({ action, key })))).toEqual([
+    expect(await page.evaluate(() => window.sent.filter(m => m.type === 'action' && m.action !== 'teReminderUnread').map(({ action, key }) => ({ action, key })))).toEqual([
       { action: 'glanceOpenMember', key: '0000000000000011' },
     ]);
     await capture('2-of-2');
@@ -522,7 +557,7 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();
-  const sent = await page.evaluate(() => window.sent.filter(message => message.type === 'action').map(({ action, key }) => ({ action, key })));
+  const sent = await page.evaluate(() => window.sent.filter(message => message.type === 'action' && message.action !== 'teReminderUnread').map(({ action, key }) => ({ action, key })));
   expect(sent.length).toBeGreaterThanOrEqual(1);
   for (const message of sent) expect(message).toEqual({ action: 'glanceConsent', key: first.id });
 });

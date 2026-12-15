@@ -204,18 +204,16 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const { lastObservedAt, effort } = session;
     const model = observedID(session.model, session.modelDisplay);
     if (!model) continue;
-    // The ranked session describes the whole thread. Its representative configuration must not
-    // overwrite a matching model observation in the scoped range, even if the thread ended later.
-    // A verified scope that supplies scoped aggregates owns token ranking exclusively: its capped model list may omit a
-    // model that a listed (ranked) session names, and counting that session's whole total would double-count tokens the
-    // aggregates already hold. Live recent sessions carry no whole-thread total and are unaffected.
-    if ('tokens' in session && counted.get(position)) continue;
+    // Scoped aggregates own the ranking even when the model list is capped. Ranked sessions describe whole threads.
+    // Live observations can refine a listed model's effort without adding its thread total.
+    const scoped = counted.get(position);
+    if (scoped && ('tokens' in session || !scoped.has(model))) continue;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
     // Older deliveries can name a different model in Where and in live details for the same
     // thread. Remember both published observations, while the session join below assigns tokens once.
     addUsage(model, effort, at, 0, position);
-    if (duplicateBinding) continue;
+    if (scoped || duplicateBinding) continue;
     const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
     const id = position + ':' + threadID;
     const previous = sessions.get(id);
@@ -227,11 +225,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
         tokens: rangeTokens ?? tokens ?? same?.tokens ?? 0, position });
     }
   }
-  for (const session of sessions.values()) {
-    // Live rows may update the effort. Their tokens already occur in a matching scoped aggregate.
-    addUsage(session.model, session.effort, session.at,
-      counted.get(session.position)?.has(session.model) ? 0 : session.tokens, session.position);
-  }
+  for (const session of sessions.values()) addUsage(session.model, session.effort, session.at, session.tokens, session.position);
   return [...usages].map(([id, use]) => ({ model: byID.get(id)!, ...use })).sort((a, b) =>
     b.tokens - a.tokens || Number(b.current === b.model.recommended) - Number(a.current === a.model.recommended) || a.position - b.position);
 }

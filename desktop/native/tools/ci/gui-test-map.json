@@ -362,7 +362,7 @@
     {
       "area": "entry-community-cockpit-application-factory",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{CockpitConsoleRecovery,CommunityCockpitApplicationFactory}.swift"
       ],
       "classes": {
         "app-integration": [

@@ -14,7 +14,7 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML } from '../tape.js';
-import { subscriptionUsageTotals } from '../usage.js';
+import { sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = ''): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
@@ -190,9 +190,9 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   return `<div class="te-home-window-scroll" role="rowgroup" data-role="quota-home-window-scroll" data-scope="${html(row.id)}" aria-label="${html(words.windows)}"${rows.length > 3 ? ' tabindex="0"' : ''}>${rows.join('')}</div>`;
 }
 
-export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
-  const glanceUsage = c.glance ? subscriptionUsageTotals(c.model?.data, c.rows, c.range, now, c.appearance.locale) : undefined;
-  const usage = !c.glance ? renderHomeUsage(c, now) : undefined;
+export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number, currentDay: boolean) {
+  const glanceUsage = c.glance ? subscriptionUsageTotals(c.model?.data, c.rows, c.range, now, c.appearance.locale, currentDay) : undefined;
+  const usage = !c.glance ? renderHomeUsage(c, currentDay) : undefined;
   // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
   // OpenCode and ZCode), so a PAYG row shows its verified wallet and never a Today / 7 days spend it cannot attribute.
   const paygValue = (amount: string | null, label: string) => {
@@ -234,8 +234,10 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
 }
 
 export function createQuotaPage(): TEPage {
+  let deliveredAt = 0;
   return {
     id: 'quota',
+    onDelivery(now) { deliveredAt = now; },
     render(c, v) {
       const selected = !c.glance ? v.selected : undefined;
       const plan = selected ? observe(c, selected, v.now) || (selected.account?.plan.name ? c.local(selected.account.plan.name) : '') : '';
@@ -244,7 +246,7 @@ export function createQuotaPage(): TEPage {
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][v.range]}</small></div>` : '',
         header: plan ? () => `<small class="te-home-plan" title="${html(plan)}">${html(plan)}</small>` : undefined,
-        get top() { return quotaRowsHTML(c, v.selected, v.visible, v.now); },
+        get top() { return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(deliveredAt))); },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },
       };
     },

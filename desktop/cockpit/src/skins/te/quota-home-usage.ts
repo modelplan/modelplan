@@ -9,12 +9,12 @@ import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { quotaUsageView, usageNumber } from './usage-data.js';
 
-export function renderHomeUsage(c: TE, now: number) {
+export function renderHomeUsage(c: TE, currentDay: boolean) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
   const range = teRangeNames[locale][c.range];
   const page = tePageNames[locale][1];
-  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, now, c.range);
+  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range);
 
   function reading(row: QuotaRow, single: boolean) {
     const usage = values.get(row.id);
@@ -45,9 +45,8 @@ export function renderHomeUsage(c: TE, now: number) {
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
     const compatible = [...values.values()].filter(value => value.unit === usage.unit);
     const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
-    const subjects = c.rows.filter(candidate => !candidate.consent).length;
     const share = compatible.length === values.size ?
-      words.shareOf.replace('{n}', String(subjects)).replace('{percent}', String(Math.round(100 * usage.tokens / total))) : '';
+      words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
     return '<span class="te-home-usage-detail" role="cell">' +
       (model ? '<small class="te-home-line-one">' + words.mainModel + ' ' + html(model.model.name) + ' ' + star + html(effort) + '</small>' : '') +
       '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +

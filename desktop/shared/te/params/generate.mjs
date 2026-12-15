@@ -3,10 +3,11 @@
 // One parameter table for the TE shell (D833): params.json is the only place a timing, curve, threshold or shader constant is written.
 //   node desktop/shared/te/params/generate.mjs           write the generated files
 //   node desktop/shared/te/params/generate.mjs --check   fail when a generated file differs from the table
-// Generated: TypeScript (web skin), Swift (native shell) and scene-params.json (the hook the Metal scene files are generated from, P2-14).
+// Generated: TypeScript (web skin), Swift (native shell) and the Metal scene parameters and resources.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildMetalScenes, METAL_SCENE_OUTPUTS } from '../../../../scripts/generate-te-shell-scenes.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../../..');
@@ -15,6 +16,7 @@ export const OUTPUTS = {
   ts: resolve(here, 'generated/te-params.ts'),
   swift: resolve(repo, 'desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift'),
   scene: resolve(here, 'generated/scene-params.json'),
+  ...METAL_SCENE_OUTPUTS,
 };
 // Measured (themes, constants) and bookkeeping keys stay in the table only; every other top-level section is generated.
 const TABLE_ONLY = new Set(['note', 'source', 'props', 'themes', 'constants', 'declared']);
@@ -61,7 +63,8 @@ export function build(table) {
   const secs = sections(table);
   const ts = ['// SPDX-License-Identifier: MIT', '// ' + HEADER, '', 'export const teParams = {', ...secs.map(([k, v]) => '  ' + k + ': ' + tsValue(v, 1) + ','), '} as const;', ''].join('\n');
   const swift = ['// SPDX-License-Identifier: MIT', '// ' + HEADER, '', 'public enum TEDesignParams {', ...secs.flatMap(([k, v]) => ['  public enum ' + typeName(k) + ' {', ...swiftBody(v, 2), '  }']), '}', ''].join('\n');
-  return { ts, swift, scene: JSON.stringify(sceneParams(table), null, 1) + '\n' };
+  const shared = sceneParams(table);
+  return { ts, swift, scene: JSON.stringify(shared, null, 1) + '\n', ...buildMetalScenes(shared, table.source.sha256) };
 }
 
 /** Names of generated files that differ from the table (missing counts as differing). */

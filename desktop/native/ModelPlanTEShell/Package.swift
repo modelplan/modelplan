@@ -7,13 +7,15 @@ import PackageDescription
 let package = Package(
   name: "ModelPlanTEShell", platforms: [.macOS(.v14)],
   products: [
+    .library(name: "ModelPlanShellInterface", targets: ["ModelPlanShellInterface"]),
     .library(name: "ModelPlanTEShell", targets: ["ModelPlanTEShell"]),
     .executable(name: "te-shell-render", targets: ["te-shell-render"]),
   ],
   dependencies: [.package(path: "../../official-visuals/te-shell")],
   targets: [
-    .target(name: "ModelPlanTEShell", dependencies: [.product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
+    .target(name: "ModelPlanShellInterface"),
+    .target(name: "ModelPlanTEShell", dependencies: ["ModelPlanShellInterface", .product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
     .executableTarget(name: "te-shell-render", dependencies: ["ModelPlanTEShell"]),
-    .testTarget(name: "ModelPlanTEShellTests", dependencies: ["ModelPlanTEShell", .product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
+    .testTarget(name: "ModelPlanTEShellTests", dependencies: ["ModelPlanTEShell", "ModelPlanShellInterface", .product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
   ]
 )
