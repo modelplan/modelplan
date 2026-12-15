@@ -37,7 +37,7 @@ final class TEShellDynamicRenderTests: XCTestCase {
       XCTAssertTrue(changed(27, 155), "press depth")
       XCTAssertTrue(changed(512, 465), "knob needle")
       XCTAssertTrue(changed(408, 32), "range lever")
-      XCTAssertTrue(changed(58, 147.5), "focus outline")
+      XCTAssertTrue(changed(58, 149.5), "focus outline")
       XCTAssertEqual(pixel(image, -50, -50).a, 0)
     }
   }

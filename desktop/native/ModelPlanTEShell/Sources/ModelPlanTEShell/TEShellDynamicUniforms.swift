@@ -7,7 +7,7 @@ struct TEShellDynamicUniforms {
   var overrides: [String: [Double]] = [:]
   var overlay: [Float] = Array(repeating: 0, count: 8 + 8 * lampSlots)
 
-  init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?) {
+  init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?, dpr: Double) {
     if let angle = frame.knobAngle, angle.isFinite, var knob = scene.uniforms["uKnob"], knob.count == 4 {
       knob[2] = angle * .pi / 180
       overrides["uKnob"] = knob
@@ -38,7 +38,8 @@ struct TEShellDynamicUniforms {
       var moved = settled
       // The gaps are the same size as the leading and trailing inset in the frozen slider slot.
       let inset = (track.w - 3 * settled[2]) / 2
-      moved[0] = track.x + inset + min(2, max(0, position)) * settled[2]
+      let x = track.x + inset + min(2, max(0, position)) * settled[2]
+      moved[0] = (x * dpr).rounded() / dpr
       if var caps = overrides["uB"] ?? scene.uniforms["uB"],
          let offset = stride(from: 0, to: caps.count - 3, by: 4).first(where: { caps[$0..<$0+4].elementsEqual(settled) }) {
         caps.replaceSubrange(offset..<offset+4, with: moved)
@@ -48,7 +49,11 @@ struct TEShellDynamicUniforms {
     }
     if let id = frame.focus, let part = byID[id] {
       let r = part.rect
-      overlay[1] = 1
+      let inset: Float = part.kind == .knob ? 3 : part.kind == .slider ? 1 : 2
+      let darkFinish = scene.uniforms["uNight"]?.first == 1
+      let lightInk = part.kind == .lcd || part.section == "subscriptions" || part.section == "header"
+        || (darkFinish && part.kind != .key)
+      overlay[1] = lightInk ? -inset : inset
       overlay[3] = part.kind == .knob ? Float(r.w / 2) : 4
       overlay.replaceSubrange(4..<8, with: [r.x, r.y, r.w, r.h].map(Float.init))
     }

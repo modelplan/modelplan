@@ -76,7 +76,6 @@ public final class TEShellAnimator {
   private let clock: TEControlClock
   private var litLamps: [String: LampColor] = [:]
   private var glows: [String: Glow] = [:]
-  private var lastLampFrame: [String: LampFrame] = [:]
   private var lastFrame = Frame.rest
   private var pressed: [String: TEPressKind] = [:]
   private var strokes: [String: Stroke] = [:]
@@ -138,14 +137,6 @@ public final class TEShellAnimator {
     let nowMs = clock.nowMs
     return glows.values.contains { !$0.hasEnded(at: nowMs) }
         || strokes.values.contains { !$0.hasEnded(at: nowMs) }
-  }
-
-  /// Returns a new lamp frame only when it differs from the previous lamp sample.
-  public func nextLampFrame() -> [String: LampFrame]? {
-    let frame = sampleLamps(at: clock.nowMs)
-    guard frame != lastLampFrame else { return nil }
-    lastLampFrame = frame
-    return frame
   }
 
   /// A nil result leaves a paused drawable idle.

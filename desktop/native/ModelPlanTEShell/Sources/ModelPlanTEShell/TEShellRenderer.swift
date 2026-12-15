@@ -53,7 +53,7 @@ public final class TEShellRenderer {
   /// Uniform bytes for a scene at a device pixel ratio (the scene's own when nil).
   public func uniforms(_ scene: TEShellScene, dpr: Double? = nil,
                        frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil) throws -> [Float] {
-    var o = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout).overrides
+    var o = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr ?? scene.dpr).overrides
     if let dpr { o["uDpr"] = [dpr] }
     return try TEShellUniforms.pack(scene.uniforms, overrides: o)
   }
@@ -64,7 +64,7 @@ public final class TEShellRenderer {
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
-    var dynamic = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout)
+    var dynamic = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr)
     dynamic.overrides["uDpr"] = [dpr]
     var u = try TEShellUniforms.pack(scene.uniforms, overrides: dynamic.overrides)
     var k = try TEShellParams.pack(scene.params, overrides: parameterOverrides)

@@ -769,7 +769,7 @@ vertex TEVertexOut teShellVertex(uint vid [[vertex_id]]) {
 // y itself, so the port gets the GL value: rows and the per-pixel grain land where WebGL put them.
 // Optional control ink over the recorder material. The base render uses the same shader with an empty overlay.
 struct TEOverlay {
-  float4 flags; // lamp count, focus present, knob needle present, focus corner radius
+  float4 flags; // lamp count, signed focus inset (negative is light ink), knob needle present, focus radius
   float4 focus;
   float4 lamps[48]; // two float4s per lamp: centre and radius, then core, glow colour and glow opacity
 };
@@ -795,8 +795,15 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     }
     float3 lens = uNight ? float3(.20, .21, .23) : float3(.59, .60, .62);
     if (light.x > 0.) {
-      float highlight = 1. - smoothstep(.2, 1., length(local / geometry.z + .28));
-      lens = mix3(lampTint(light.x), float3(1., .96, .92), highlight);
+      float t = length(local / geometry.z + float2(.1, .16)) / 1.6;
+      if (light.x < 1.5) {
+        lens = mix3(float3(255., 244., 236.), float3(255., 154., 124.), clamp((t - .22) / .24, 0., 1.));
+        lens = mix3(lens, float3(232., 99., 76.), clamp((t - .46) / .32, 0., 1.));
+        lens = mix3(lens, float3(201., 80., 60.), clamp((t - .78) / .22, 0., 1.)) / 255.;
+      } else {
+        lens = mix3(float3(255.), float3(244., 243., 238.), clamp((t - .3) / .3, 0., 1.));
+        lens = mix3(lens, float3(217., 216., 210.), clamp((t - .6) / .4, 0., 1.)) / 255.;
+      }
     }
     rgb = mix3(rgb, lens * base.a, center);
   }
@@ -809,9 +816,9 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
   }
   if (O.flags.y != 0.) {
     float2 h = O.focus.zw * .5;
-    float d = rbox(p - O.focus.xy - h, h, min(O.flags.w, min(h.x, h.y)));
+    float d = rbox(p - O.focus.xy - h, h, min(O.flags.w, min(h.x, h.y))) + abs(O.flags.y);
     float coverage = cover89(C, 1. - d) * cover89(C, d);
-    float3 ink = uNight ? float3(220., 220., 216.) / 255. : float3(65., 66., 68.) / 255.;
+    float3 ink = (O.flags.y < 0. ? float3(255., 241., 222.) : float3(65., 66., 68.)) / 255.;
     rgb = mix3(rgb, ink * base.a, coverage);
   }
   return rgb;
