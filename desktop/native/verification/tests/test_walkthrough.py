@@ -1262,5 +1262,111 @@ class SlowAxReadTests(unittest.TestCase):
                 getattr(walk, "op_" + action["op"])(action)
 
 
+
+class NativePanelWalk(unittest.TestCase):
+    """The optional native walk: the same app and seed with -teNativeShell YES, its keys proven by part id."""
+    KEY = {"id": "key-all", "label": "All", "value": "1", "role": "AXButton", "frame": [20, 52, 76, 40]}
+
+    def walk(self, *children):
+        tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": list(children)}],
+                "extras": []}
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return walker(FakeHost(tree=tree), Path(directory.name), [])
+
+    def fails(self, walk, check, why):
+        with self.assertRaisesRegex(w.WalkthroughError, why):
+            walk.check({"parts": check}, walk.out, {})
+
+    def test_a_present_named_enabled_lit_key_passes(self):
+        walk = self.walk(self.KEY)
+        walk.check({"parts": {"ids": ["key-all"], "enabled": True, "on": True}}, walk.out, {})
+
+    def test_a_missing_hidden_unnamed_or_doubled_key_fails(self):
+        self.fails(self.walk(), {"ids": ["key-all"]}, "key-all: 0 on screen")
+        self.fails(self.walk({**self.KEY, "frame": [0, 0, 0, 0]}), {"ids": ["key-all"]}, "key-all: 0 on screen")
+        self.fails(self.walk({**self.KEY, "label": " "}), {"ids": ["key-all"], "enabled": True}, "key-all: no label")
+        self.fails(self.walk(self.KEY, self.KEY), {"ids": ["key-all"]}, "key-all: 2 on screen")
+
+    def test_the_web_panel_with_the_same_words_is_not_the_native_one(self):
+        web = {key: value for key, value in self.KEY.items() if key != "id"}
+        self.fails(self.walk(web), {"ids": ["key-all"]}, "key-all: 0 on screen")
+
+    def test_a_key_outside_the_deck_does_not_count(self):
+        walk = self.walk()
+        tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan Settings", "frame": [0, 0, 9, 9], "children": [self.KEY]}], "extras": []}
+        with mock.patch.object(walk, "tree", return_value=tree):
+            self.fails(walk, {"ids": ["key-all"]}, "key-all: 0 on screen")
+
+    def test_locked_and_enabled_are_told_apart_by_the_spoken_reason(self):
+        locked = {**self.KEY, "help": "Locked during the tour"}
+        self.fails(self.walk(locked), {"ids": ["key-all"], "enabled": True}, "key-all: disabled")
+        self.fails(self.walk(self.KEY), {"ids": ["key-all"], "enabled": False}, "key-all: not disabled")
+        walk = self.walk(locked)
+        walk.check({"parts": {"ids": ["key-all"], "enabled": False}}, walk.out, {})
+
+    def test_the_lamp_must_match(self):
+        self.fails(self.walk({**self.KEY, "value": "0"}), {"ids": ["key-all"], "on": True}, "key-all: value '0'")
+        self.fails(self.walk(self.KEY), {"ids": ["key-all"], "on": False}, "key-all: value '1'")
+        no_value = {key: value for key, value in self.KEY.items() if key != "value"}
+        self.fails(self.walk(no_value), {"ids": ["key-all"], "on": False}, "key-all: value None")
+
+    def test_a_truncated_tree_proves_no_part(self):
+        walk = self.walk(self.KEY)
+        with mock.patch.object(walk, "tree", return_value={"windows": [], "extras": [], "truncated": True}):
+            self.fails(walk, {"ids": ["key-all"]}, "incomplete tree")
+
+    def test_native_steps_reuse_the_shared_first_run_and_name_only_layout_parts(self):
+        shared = w.load_steps(ROOT / "steps.json")
+        self.assertEqual(shared, json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"])
+        steps = w.load_steps(ROOT / "steps-native.json")
+        by_id = {step["id"]: step for step in shared}
+        self.assertEqual(steps[:4], [by_id[i] for i in ("first-run-window", "first-run-done", "widget-found", "tour-invite-skipped")])
+        layout = ROOT.parents[2] / "shared/te/layout/deck.layout.json"
+        parts = {p["id"] for s in json.loads(layout.read_text(encoding="utf-8"))["surfaces"] if s["id"] == "range-lever"  # the one NativeDeckMount draws
+                 for p in s["parts"] if p["focusIndex"] is not None}
+        seen = set()
+        for step in steps[4:]:
+            for action in step["actions"]:
+                self.assertTrue(hasattr(w.Walkthrough, "op_" + action["op"]), action)
+                if action["op"] == "press":
+                    self.assertIn(action["value"], parts)
+            for check in step["checks"]:
+                if "parts" in check:
+                    self.assertLessEqual(set(check["parts"]["ids"]), parts)
+                    seen |= set(check["parts"]["ids"])
+        self.assertEqual(parts - seen, {p for p in parts if p.startswith("lcd")}, "every native control is checked")
+        self.assertEqual([s["id"] for s in steps if s.get("reportOnly")], ["native-click"])
+
+    def test_an_unknown_reused_step_stops_the_walk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "steps-x.json"
+            path.write_text(json.dumps({"reuse": ["gone"], "steps": []}), encoding="utf-8")
+            (Path(directory) / "steps.json").write_text(json.dumps({"steps": []}), encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "gone"):
+                w.load_steps(path)
+
+    def test_only_the_native_flag_adds_the_launch_argument(self):
+        self.assertEqual(w.launch_arguments("en", False), ())
+        self.assertEqual(w.launch_arguments("zh-Hans", False), ("-AppleLanguages", "(zh-Hans)"))
+        self.assertEqual(w.launch_arguments("en", True), ("-teNativeShell", "YES"))
+        self.assertEqual(w.launch_arguments("zh-Hans", True), ("-AppleLanguages", "(zh-Hans)", "-teNativeShell", "YES"))
+
+    def test_the_summary_names_the_native_panel_and_its_display_limit(self):
+        manifest = {"sourceSHA": "a", "steps": [], "checks": []}
+        self.assertNotIn("native", w.summary(manifest))
+        self.assertIn("1x display", w.summary({**manifest, "nativeShell": True}))
+
+    def test_the_workflow_walks_the_native_panel_only_when_asked(self):
+        text = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
+        declared = text.split("      native:\n", 1)[1].split("permissions:", 1)[0]
+        self.assertRegex(declared, r"type: boolean\n\s+required: false\n\s+default: false\n")
+        walks = text.split("      - name: Walk the native panel\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: ${{ !cancelled() && inputs.native && matrix.leg == 'synthetic' && env.APP != '' }}", walks)
+        self.assertIn("steps-native.json", walks)
+        self.assertIn("--native", walks)
+        self.assertEqual(text.count(" --native"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

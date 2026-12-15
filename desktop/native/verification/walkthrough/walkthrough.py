@@ -742,6 +742,8 @@ class Walkthrough:
                 raise WalkthroughError("tile measures %s, expected %s" % (frame[2:], value["size"]))
             if kind == "leftEdge" and abs(frame[0]) > 1:
                 raise WalkthroughError("the widget did not dock to the left edge: %s" % frame)
+        if kind == "parts":
+            self.check_parts(value, tree)
         if kind == "valueIs":
             node = resolve(tree, value["target"])
             if node is None or node.get("value") != value["value"]:
@@ -787,6 +789,25 @@ class Walkthrough:
                 if ink["colours"] < MIN_TEXT_COLOURS or ink["dominantShare"] > MAX_DOMINANT:
                     raise WalkthroughError("blank render: %d colours, %.2f dominant, and the empty state's text is not drawn (%d colours, %.2f dominant)"
                                            % (stats["colours"], stats["dominantShare"], ink["colours"], ink["dominantShare"]))
+
+    def check_parts(self, expected, tree):
+        """Native Deck controls by part id (deck.layout.json): each exactly once on screen inside the Deck. A disabled one
+        speaks its reason as accessibility help and an enabled one has none; a lit key reads 1 and a dark one 0."""
+        problems = []
+        for part in expected["ids"]:
+            found = [node for node in resolve_all(tree, {"within": DECK_WINDOW, "match": "ax:" + part}) if visible(node)]
+            if len(found) != 1:
+                problems.append("%s: %d on screen" % (part, len(found)))
+                continue
+            node = found[0]
+            if expected.get("enabled") is True and not str(node.get("label") or "").strip():
+                problems.append("%s: no label" % part)
+            if "enabled" in expected and bool(node.get("help")) == expected["enabled"]:
+                problems.append("%s: %s" % (part, "disabled (%s)" % node["help"] if expected["enabled"] else "not disabled"))
+            if "on" in expected and str(node.get("value")) != ("1" if expected["on"] else "0"):
+                problems.append("%s: value %r" % (part, node.get("value")))
+        if problems:
+            raise WalkthroughError("native parts: " + "; ".join(problems))
 
     def measure(self, shot_dir, frame):
         path = shot_dir / "measure.png"
@@ -1260,6 +1281,23 @@ def reader_rows(report):
     return {row.get("provider"): row for row in report.get("readers", [])}
 
 
+def load_steps(path):
+    """The steps of a file. "reuse" puts steps of the steps.json beside it first, by id, so a short walk shares its first run."""
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not document.get("reuse"):
+        return document["steps"]
+    shared = {step["id"]: step for step in load_steps(Path(path).with_name("steps.json"))}
+    missing = [step for step in document["reuse"] if step not in shared]
+    if missing:
+        raise SystemExit("steps.json has no step " + ", ".join(missing))
+    return [shared[step] for step in document["reuse"]] + document["steps"]
+
+
+def launch_arguments(language, native):
+    arguments = () if language == "en" else ("-AppleLanguages", "(%s)" % language)
+    return arguments + (("-teNativeShell", "YES") if native else ())
+
+
 def run(args, host):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("refusing to post input here: this tool is for GitHub-hosted runners only")
@@ -1274,7 +1312,7 @@ def run(args, host):
         raise SystemExit("; ".join(problems))
     seed = json.loads(Path(args.seed).read_text(encoding="utf-8"))
     walk_config = seed.get("walk", {})
-    steps = dogfood_seed.select_steps(json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"], seed, args.language)
+    steps = dogfood_seed.select_steps(load_steps(args.steps), seed, args.language)
     facts = set_display(host)
     frame = facts["screens"][0]["frame"]
     cli, exe = app / "Contents/Helpers/modelplan", app / "Contents/MacOS" / info["CFBundleExecutable"]
@@ -1283,8 +1321,7 @@ def run(args, host):
     walkthrough.home = home
     walkthrough.finish = args.finish
     walkthrough.targets = dogfood_seed.targets_for(seed, args.language)
-    if args.language != "en":
-        walkthrough.launch_args = ("-AppleLanguages", "(%s)" % args.language)
+    walkthrough.launch_args = launch_arguments(args.language, args.native)
     fresh = ({"check": "publication-fresh-profile", "status": "info", "detail": {"skipped": "walk.skipFreshProfile"}}
              if walk_config.get("skipFreshProfile") else fresh_profile_probe(host, walkthrough, exe, cli, Path(str(home) + "-fresh"), seed, out))
     # Public data only. Without it the cockpit has no faders, no HUD and no enlarged view.
@@ -1322,6 +1359,8 @@ def run(args, host):
     manifest = {"schemaVersion": 1, "profile": walk_config.get("profile", "synthetic"), "language": args.language,
                 "finish": args.finish or "default", "sourceSHA": info.get("ModelPlanPublicSource"),
                 "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
+    if args.native:
+        manifest["nativeShell"] = True
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (out / "SUMMARY.md").write_text(summary(manifest), encoding="utf-8")
     shutil.rmtree(home, ignore_errors=True)
@@ -1400,6 +1439,8 @@ def walk_app_logged(host, walkthrough, exe, cli, env, out):
 def summary(manifest):
     lines = ["# Test build walkthrough", "", "Source `%s`, %s profile, %s." % (manifest["sourceSHA"], manifest.get("profile", "synthetic"), manifest.get("language", "en")), "",
              "| Step | Status | Reason |", "|---|---|---|"]
+    if manifest.get("nativeShell"):
+        lines[3:3] = ["", "Native panel (`-teNativeShell YES`) on a 1x display: no evidence for Retina rendering, haptics or a real hand."]
     lines += ["| %s | %s | %s |" % (r["step"], r["status"] + (" (report-only, D681)" if r.get("reportOnly") else ""), (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
     lines += ["", "| Check | Status | Detail |", "|---|---|---|"]
     lines += ["| %s | %s | `%s` |" % (c["check"], c["status"], json.dumps(c["detail"], sort_keys=True)[:300]) for c in manifest["checks"]]
@@ -1414,6 +1455,7 @@ def main():
     parser.add_argument("--artifact")
     parser.add_argument("--language", default="en", choices=("en", "zh-Hans"))
     parser.add_argument("--finish", choices=("silver", "black"))
+    parser.add_argument("--native", action="store_true", help="open the native panel (-teNativeShell YES)")
     args = parser.parse_args()
     sys.exit(run(args, Host(args.helper)))
 

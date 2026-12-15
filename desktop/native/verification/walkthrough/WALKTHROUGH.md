@@ -189,3 +189,21 @@ Models also needs the other bodies' headings absent. Quota's body under the righ
 `nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
 a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
+
+## Native panel (optional)
+
+The workflow input `native` (off by default, never on a schedule) adds one more walk to the synthetic leg, after the normal
+one. It starts the same app with `-teNativeShell YES`, a second fresh profile and the same invented `seed.json`, and walks
+`steps-native.json`. That file takes its first-run steps from `steps.json` ("reuse"). The result is in the `native` folder of
+the synthetic artifact. A failure makes the run red. The normal legs run either way, so a native run never replaces them.
+
+The `parts` check finds each control by its accessibility id, which is the part id of `desktop/shared/te/layout/deck.layout.json`.
+The web panel has no such ids, so it cannot pass as the native one. A disabled control speaks its reason as accessibility
+help, and a lit key has the value 1. Keys are pressed through accessibility, as VoiceOver does.
+
+Limits:
+
+- The `ref` must contain the native shell and its input. On an older ref the argument does nothing and `native-open` fails.
+- Hosted displays are 1x. This walk proves nothing about Retina rendering, haptics, sound or a real hand.
+- A native key refuses a mouse-down without a window-server event number. The harness does not forge one, so
+  `native-click` only reports what the app did with a posted click.
