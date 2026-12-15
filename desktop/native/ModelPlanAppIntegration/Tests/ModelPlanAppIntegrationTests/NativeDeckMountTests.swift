@@ -96,11 +96,11 @@ extension NativeDeckMountTests {
                     .init(partId: "key-model-3", text: "GPT-6\nLuna", detail: "XH"),
                     .init(partId: "key-model-more", text: english ? "More" : "更多", detail: "+5")
                 ]
-                // The frozen English sample uses Page and Projects for the page-owned Next and Where.
-                var printed = actual.filter { !$0.partId.hasPrefix("key-model-") }.map { item -> HardwareLegend in
-                    guard english, let word = ["key-next": "Page", "key-page-where": "Projects"][item.partId] else { return item }
-                    return .init(partId: item.partId, text: word, icon: item.icon)
-                } + legends
+                if english {
+                    XCTAssertEqual(actual.first { $0.partId == "key-next" }?.text, "Page")
+                    XCTAssertEqual(actual.first { $0.partId == "key-page-where" }?.text, "Projects")
+                }
+                var printed = actual.filter { !$0.partId.hasPrefix("key-model-") } + legends
                 let lamps = frame.lamps.filter { recommendation == nil || $0.partId != "key-sub-4-lamp" }.map { lamp in
                     guard lamp.partId.hasPrefix("key-model-") else { return lamp }
                     return HardwareLamp(partId: lamp.partId, state: lamp.partId == "key-model-2-lamp" ? .orange : .off)
