@@ -672,6 +672,19 @@ class RecordedPageTrees(unittest.TestCase):
                 self.assertTrue(any(word in str(raised.exception) for word in ("not on screen", "alternatives", "holds content", "still on screen")),
                                 str(raised.exception))
 
+    def test_the_knob_step_runs_only_where_the_seed_has_a_model_ladder(self):
+        """Connector thread on 0214cd7df: the synthetic leg has no model ladder, so its knob would stay disabled. The step is
+        profile-gated: the synthetic seed never selects it, every dogfood variant does (and it passed there in 49513172435)."""
+        steps = list(self.STEPS.values())
+        synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+        dogfood = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.STEPS["deck-knob"]["profiles"], ["dogfood"])
+        for language in ("en", "zh-Hans"):
+            self.assertNotIn("deck-knob", [s["id"] for s in d.select_steps(steps, synthetic, language)])
+            chosen = [s["id"] for s in d.select_steps(steps, dogfood, language)]
+            self.assertIn("deck-knob", chosen)
+            self.assertLess(chosen.index("j-page-effort"), chosen.index("deck-knob"))
+
     def test_a_selected_key_with_no_page_fails(self):
         for page, step in PAGE_STEPS.items():
             tree = recorded("en", page)
