@@ -68,8 +68,8 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		values := observer.Observe(ctx, logs, bindings, now)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
-			if v.Source == "zcode" && v.StartedAt.Before(zcodeSince) {
-				// ZC-5: a turn started before the current sign-in or endpoint cutoff may be another
+			if v.Source == "zcode" && (v.StartedAt.IsZero() || v.StartedAt.Before(zcodeSince)) {
+				// ZC-5: a turn whose start is unknown or before the current sign-in or endpoint cutoff may be another
 				// account's or another provider's; a per-session ledger reference does not carry it.
 				v.SubscriptionRef = ""
 			} else if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {

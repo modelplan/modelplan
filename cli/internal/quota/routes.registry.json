@@ -184,12 +184,12 @@
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "372",
+            "lines": "387",
             "covers": "ZCode tail"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "501-539",
+            "lines": "516-551",
             "covers": "per-turn verdict keyed by turn id alone, with the turn's start (ZC-6)"
           },
           {
@@ -404,12 +404,12 @@
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "372",
+            "lines": "387",
             "covers": "ZCode tail"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "501-539",
+            "lines": "516-551",
             "covers": "per-turn verdict keyed by turn id alone, with the turn's start (ZC-6)"
           },
           {
@@ -884,7 +884,7 @@
         "ours": [
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "300-316",
+            "lines": "315-331",
             "covers": "Codex rollout verdict"
           }
         ],

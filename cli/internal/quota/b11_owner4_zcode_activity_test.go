@@ -158,7 +158,7 @@ func zcodeActivityRow(t *testing.T, o *speed.ActivityObserver, cache string, now
 		scopeAt := a.State().Scopes[consent.ScopeZaiLocalHistory].At
 		for _, v := range o.Observe(context.Background(), speed.ActivityLogs("", "", root, now), nil, now) {
 			// As app_activity.go: only a turn started since the binding began is the account's.
-			if v.Source != "zcode" || v.RecordAt.Before(scopeAt) || v.StartedAt.Before(since) {
+			if v.Source != "zcode" || v.RecordAt.Before(scopeAt) || v.StartedAt.IsZero() || v.StartedAt.Before(since) {
 				continue
 			}
 			in = append(in, rows.ActivityInput{ToolID: "zai", SubscriptionRef: ref, SessionRef: v.SessionRef, BindingVerified: true,

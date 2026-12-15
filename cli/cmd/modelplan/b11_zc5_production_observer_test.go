@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,5 +205,33 @@ func TestB11ZC5EndpointSwitchThroughTheProductionObserver(t *testing.T) {
 	logLine("turn.started", "sess_2", "turn_glm2", at(100*time.Second))
 	if !running(at(102 * time.Second)) {
 		t.Fatal("a turn started on GLM after the gate reopened does not light")
+	}
+	logLine("turn.completed", "sess_2", "turn_glm2", at(103*time.Second))
+	logLine("turn.completed", "sess_2", "turn_other2", at(104*time.Second))
+
+	// 3. The turn's start has left the 2 MiB tail behind a heartbeat flood (connector finding on 28450a67). Its later
+	// records are no start: unseen before the switch back, the turn stays unbound; seen when it started, it keeps lighting.
+	flood := func(when time.Time) {
+		t.Helper()
+		beat := fmt.Sprintf(`{"timestamp":%q,"event":"process.heartbeat","message":%q}`, when.Format(time.RFC3339Nano), strings.Repeat("x", 4000)) + "\n"
+		body += strings.Repeat(beat, (3<<20)/len(beat))
+	}
+	endpoint(other, at(110*time.Second))
+	logLine("turn.started", "sess_3", "turn_other3", at(112*time.Second))
+	flood(at(113 * time.Second))
+	endpoint(glm, at(120*time.Second))
+	logLine("tool.call.started", "sess_3", "turn_other3", at(125*time.Second))
+	if running(at(127 * time.Second)) {
+		t.Fatal("ZC-5: a later record of a turn started on another provider counts as its start and lights the GLM row")
+	}
+	logLine("turn.completed", "sess_3", "turn_other3", at(128*time.Second))
+	logLine("turn.started", "sess_4", "turn_glm4", at(130*time.Second))
+	if !running(at(131 * time.Second)) {
+		t.Fatal("setup: the GLM turn does not light")
+	}
+	flood(at(132 * time.Second))
+	logLine("tool.call.started", "sess_4", "turn_glm4", at(135*time.Second))
+	if !running(at(137 * time.Second)) {
+		t.Fatal("a long GLM turn goes dark once its start has left the tail, although this process saw it start")
 	}
 }

@@ -35,10 +35,13 @@ type ActivityBinding struct {
 type SessionActivity struct {
 	TurnActivity
 	Source, SessionKey, SessionRef, SubscriptionRef string
-	// StartedAt (ZCode only): when the deciding turn started, its turn.started record or, when that
-	// is beyond the tail, its oldest record in the tail. A binding that began later than this
-	// (an account or endpoint switch) never takes the turn (b11-owner-4 ZC-1, ZC-5).
+	// StartedAt (ZCode only): when the deciding turn started, from its turn.started record, in the tail
+	// or seen there by this observer before. Zero when neither: a later record of the turn is no start.
+	// A binding that began later than this, or an unknown start, never takes the turn (b11-owner-4
+	// ZC-1, ZC-5).
 	StartedAt time.Time
+	// turn is the hashed turn id (ZCode only), to remember the turn's start once it leaves the tail.
+	turn string
 }
 type activityCache struct {
 	modified time.Time
@@ -49,14 +52,16 @@ type ActivityObserver struct {
 	mu    sync.Mutex
 	cache map[string]activityCache
 	refs  map[string]string
+	// starts: hashed ZCode turn id -> its turn.started time, while the turn still decides a verdict.
+	starts map[string]time.Time
 }
 
 func NewActivityObserver() *ActivityObserver {
-	return &ActivityObserver{cache: map[string]activityCache{}, refs: map[string]string{}}
+	return &ActivityObserver{cache: map[string]activityCache{}, refs: map[string]string{}, starts: map[string]time.Time{}}
 }
 
 // Observe never overlaps a previous scan. Its cache retains verdicts, not tails,
-// content, configuration, turn IDs or credentials. Expiry is recomputed on hits.
+// content, configuration, turn IDs (a ZCode turn's is hashed) or credentials. Expiry is recomputed on hits.
 func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings []ActivityBinding, now time.Time) []SessionActivity {
 	if !o.mu.TryLock() {
 		return nil
@@ -86,6 +91,7 @@ func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings
 		owned[key] = b.SubscriptionRef
 	}
 	seen := map[string]bool{}
+	turns := map[string]time.Time{}
 	out := []SessionActivity{}
 	for i, log := range logs {
 		if i >= maxLive || ctx.Err() != nil {
@@ -107,6 +113,14 @@ func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings
 			o.cache[log.Path] = cached
 		}
 		for _, v := range cached.verdicts {
+			if v.turn != "" {
+				if v.StartedAt.IsZero() {
+					v.StartedAt = o.starts[v.turn]
+				}
+				if !v.StartedAt.IsZero() {
+					turns[v.turn] = v.StartedAt
+				}
+			}
 			key := v.Source + "\x00" + v.SessionKey
 			if !ambiguous[key] && !v.RecordAt.Before(starts[key]) {
 				v.SubscriptionRef = owned[key]
@@ -132,6 +146,7 @@ func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings
 			delete(o.cache, path)
 		}
 	}
+	o.starts = turns
 	active := map[string]bool{}
 	for _, v := range out {
 		active[v.Source+"\x00"+v.SessionKey] = true
@@ -501,16 +516,13 @@ type zcodeTailRecord struct {
 func zcodeVerdicts(records []zcodeTailRecord, sessions map[string]SessionActivity, now time.Time) {
 	session := map[string]string{}
 	start := map[string]time.Time{}
-	started := map[string]bool{}
 	for _, r := range records {
 		if session[r.turn] == "" && r.session != "" {
 			session[r.turn] = r.session
 		}
-		if started[r.turn] {
-			continue
+		if r.started {
+			start[r.turn] = r.at
 		}
-		// Walking back in time, the oldest record so far, until the turn's own start is found.
-		start[r.turn], started[r.turn] = r.at, r.started
 	}
 	decided := map[string]bool{}
 	for _, r := range records {
@@ -527,7 +539,7 @@ func zcodeVerdicts(records []zcodeTailRecord, sessions map[string]SessionActivit
 		if s := session[r.turn]; s != "" {
 			key = fileKey("zcode:" + s)
 		}
-		v := SessionActivity{TurnActivity: turnActivity(r.phase, r.at), Source: "zcode", SessionKey: key, StartedAt: start[r.turn]}
+		v := SessionActivity{TurnActivity: turnActivity(r.phase, r.at), Source: "zcode", SessionKey: key, StartedAt: start[r.turn], turn: fileKey("zcode-turn:" + r.turn)}
 		if !now.Before(v.ExpiresAt) {
 			v.Phase = "finished"
 		}
