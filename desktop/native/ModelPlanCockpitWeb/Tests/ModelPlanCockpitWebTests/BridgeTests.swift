@@ -605,6 +605,39 @@ final class BridgeTests: XCTestCase {
     XCTAssertNil(state.queryTicket)
   }
 
+  /// macrevb-1810-1 (F05): an old-revision dismissal is taken only from the exact pre-clear context and only while that
+  /// clear is pending; another context, an older revision and the pre-clear revision after either receipt (known or unknown
+  /// floor) are refused. On the unknown-floor waiting state a current-revision dismissal still closes.
+  func testF05AnOldRevisionDismissalIsTakenOnlyFromThePreClearContextWhileItsClearIsPending() throws {
+    for known in [false, true] {
+      let state = CockpitBridgeState(context: try context()), load = try ready(state)
+      _ = try state.setVisibility(.init(visible: true, occluded: false, key: true))
+      var sequence = 1
+      func close(_ from: String, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> String {
+        sequence += 1
+        var body = try object(reply(from, "action", sequence, extra: ["action": "close"]))
+        body["requestId"] = UUID().uuidString; change(&body); return try encode(body)
+      }
+      // An earlier clear (known floor, same context) makes revision 0 older than the pre-clear revision 1.
+      let first = try state.clear(adopting: state.context)
+      sequence += 1; _ = try state.accept(reply(first, "cleared", sequence), source: source)
+      let next = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "fixture-epoch-2", generation: 1)
+      let clear = try state.clear(adopting: known ? next : nil)
+      XCTAssertTrue(state.blocked)
+      XCTAssertThrowsError(try state.accept(close(load), source: source), "an older revision than the pre-clear one (known \(known))")
+      XCTAssertThrowsError(try state.accept(close(first) { $0["sessionId"] = UUID().uuidString }, source: source))
+      XCTAssertThrowsError(try state.accept(close(first) { $0["storeEpoch"] = "other-epoch" }, source: source))
+      XCTAssertThrowsError(try state.accept(close(first) { $0["generation"] = "2" }, source: source))
+      XCTAssertEqual(try state.accept(close(first), source: source), .action(.close), "the exact pre-clear context while pending")
+      sequence += 1; _ = try state.accept(reply(clear, "cleared", sequence), source: source)
+      XCTAssertThrowsError(try state.accept(close(first), source: source), "the pre-clear revision after the receipt (known \(known))")
+      if !known {
+        XCTAssertTrue(state.clearedAwaitingFloor)
+        XCTAssertEqual(try state.accept(close(clear), source: source), .action(.close), "the waiting state's own close")
+      }
+    }
+  }
+
   /// G3-56: the page reports acknowledged cautions as an `ids` string array; the flat parser must carry it to an intent.
   func testCautionAckCarriesTheIdsArrayAndKeepsItsBounds() throws {
     let state = CockpitBridgeState(context: try context())

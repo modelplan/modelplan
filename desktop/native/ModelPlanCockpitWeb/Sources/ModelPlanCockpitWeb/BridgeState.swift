@@ -420,6 +420,9 @@ public final class CockpitBridgeState {
   /// b15: the page acknowledged a clear to an unknown floor (the engine connection was lost). It holds no private view
   /// and stays blocked for data until a context is adopted, but it may show its waiting state and take shell state.
   public private(set) var clearedAwaitingFloor = false
+  /// macrevb-1810-1 (F05): the view a pending clear replaced (nil once its receipt arrives).
+  private struct PreClearView: Equatable { let sessionID: UUID, storeEpoch: String, generation: UInt64, revision: UInt64 }
+  private var preClear: PreClearView?
   public static let requiredCapabilities: Set<String> = ["appearanceUpdates", "shellState", "shellActions"]
   public private(set) var readyCapabilities: Set<String> = []
   public private(set) var appearanceVersion: Int?
@@ -777,6 +780,8 @@ public final class CockpitBridgeState {
       throw CockpitBridgeError.limit
     }
     authoritative = nextFloorKnown
+    // macrevb-1810-1: the view this clear replaces; until its receipt a dismissal from exactly this view is still taken.
+    preClear = PreClearView(sessionID: context.sessionID, storeEpoch: context.storeEpoch, generation: context.generation, revision: viewRevision)
     context = next
     viewRevision += 1
     blocked = true
@@ -795,6 +800,7 @@ public final class CockpitBridgeState {
   }
   public func dispose() {
     disposed = true
+    preClear = nil
     blocked = true
     clearedAwaitingFloor = false
     ready = false
@@ -836,7 +842,9 @@ public final class CockpitBridgeState {
     else { throw CockpitBridgeError.invalidMessage }
     let current = sessionID == context.sessionID && storeEpoch == context.storeEpoch && generation == context.generation
       && revision == viewRevision
-    guard current || (dismissal && revision < viewRevision) else { throw CockpitBridgeError.invalidMessage }
+    // macrevb-1810-1: an older view counts only while its clear is pending, and only the exact view that clear replaced.
+    let preClearView = blocked && preClear == PreClearView(sessionID: sessionID, storeEpoch: storeEpoch, generation: generation, revision: revision)
+    guard current || (dismissal && preClearView) else { throw CockpitBridgeError.invalidMessage }
     // The page emits rendered before its deadline report, but transport may
     // deliver the report and a later action first. Admit only the matching,
     // still-current rendered receipt in the proven gap; never roll back the
@@ -1043,6 +1051,7 @@ public final class CockpitBridgeState {
       blocked = false
       return .ready
     case "cleared":
+      preClear = nil
       blocked = !authoritative
       clearedAwaitingFloor = !authoritative
       return .cleared
