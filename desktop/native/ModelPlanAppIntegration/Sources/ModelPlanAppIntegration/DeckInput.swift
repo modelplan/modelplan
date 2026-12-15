@@ -142,10 +142,11 @@ struct DeckTierTarget {
     private var page: WKWebView? { deck.lcd.subviews.first as? WKWebView }
 
     init(deck: NativeDeckMount, clock: TEControlClock = TESystemClock(),
-         haptics: TEHapticPerforming = TEAppKitHaptics()) {
+         haptics: TEHapticPerforming = TEAppKitHaptics(), sound: TESoundPlaying = TEBundledSoundPlayer()) {
         self.deck = deck
         self.clock = clock
-        feedback = TEFeedbackCenter(haptics: haptics, sound: TEBundledSoundPlayer(), clock: clock)
+        feedback = TEFeedbackCenter(haptics: haptics, sound: sound, clock: clock)
+        feedback.soundEnabled = deck.controls.presentation?.teKeySounds == true
         targets = deck.surface.parts.compactMap { part in
             guard part.lampStyle == .tier,
                   let level = TEEffortLevel(code: part.id.dropFirst("tier-lamp-".count).uppercased()) else { return nil }
@@ -159,12 +160,15 @@ struct DeckTierTarget {
             parts[part.id] = view
             deck.controls.addSubview(view)
         }
+        keys.onRelease = { [weak feedback] id in feedback?.pressReleased(id) }
     }
     deinit {
         timer?.invalidate()
         if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
         for token in observers { NotificationCenter.default.removeObserver(token) }
     }
+
+    func setKeySounds(_ enabled: Bool) { feedback.soundEnabled = enabled }
 
     private func send(_ event: HardwareInputEvent) {
         guard let frame = deck.lastFrame else { return }
@@ -345,6 +349,7 @@ struct DeckTierTarget {
         case .slider: shift(lever.pointerDown(x: p.x, trackWidth: view.bounds.width, button: .primary, pointerId: gen))
         default:
             let events = keys.pointerDown(key(view.id), button: .primary, pointerId: gen, at: TEPoint(p.x, p.y))
+            feedback.handle(events)
             if events.contains(.activated(view.id)) {
                 refresh()
                 send(.commit(.init(partId: view.id, pointerGen: gen)))
@@ -416,7 +421,7 @@ struct DeckTierTarget {
         held = nil
         mode = nil
         heldTier = nil
-        keys.cancel(source)
+        feedback.handle(keys.cancel(source))
         shift(lever.cancel(source))
         turn(knob.cancel(source), .cancel)
         if let target, target.part.kind != .key || key(target.id).activation == .onRelease {
@@ -439,7 +444,9 @@ struct DeckTierTarget {
         guard view.enabled, deck.lastFrame != nil else { return false }
         if view.part.kind == .knob { return step(view, forward: true) }
         if view.part.kind == .slider { return false }
-        guard keys.keyActivate(key(view.id), isRepeat: false).contains(.activated(view.id)) else { return false }
+        let events = keys.keyActivate(key(view.id), isRepeat: false)
+        feedback.handle(events)
+        guard events.contains(.activated(view.id)) else { return false }
         send(.commit(.init(partId: view.id, pointerGen: deck.nextPointer())))
         refresh()
         return true

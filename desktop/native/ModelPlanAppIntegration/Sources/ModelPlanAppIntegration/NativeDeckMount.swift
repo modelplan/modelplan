@@ -79,6 +79,7 @@ import WebKit
         }
         presentation = appearance
         controls.presentation = appearance
+        input.setKeySounds(appearance.teKeySounds)
         input.knob.reduceMotion = appearance.reduceMotion || appearance.teMotionOff
         input.lever.reduceMotion = input.knob.reduceMotion
         if let lastFrame { paint(lastFrame) }

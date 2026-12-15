@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import WebKit
+import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
 import XCTest
@@ -209,5 +210,51 @@ extension NativeDeckInputTests {
         XCTAssertEqual(counter.events.count, 3)
         input.end(lever, at: CGPoint(x: 100, y: 12))
         XCTAssertEqual(counter.events, [.detent, .detent, .endStop, .leverSeat])
+    }
+}
+
+extension NativeDeckInputTests {
+    private final class SoundCounter: TESoundPlaying {
+        var cues: [TESoundCue] = []
+        func startLatencyMs(for cue: TESoundCue) -> Double? { 0 }
+        func play(_ cue: TESoundCue) { cues.append(cue) }
+    }
+
+    func testKeySoundFollowsLivePreferenceAndPhysicalRelease() throws {
+        func appearance(_ enabled: Bool) -> CockpitAppearance {
+            .init(theme: .day, locale: .en, profile: .full, skin: .teSilver, teKeySounds: enabled)
+        }
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let clock = TEManualClock(), sound = SoundCounter()
+        let input = DeckInput(deck: deck, clock: clock, sound: sound)
+        deck.input = input
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [],
+                         disabled: [.init(partId: "key-next", reason: "One page")], a11ySummary: ""))
+        let all = try XCTUnwrap(input.parts["key-all"])
+        let close = try XCTUnwrap(input.parts["key-close"])
+        input.begin(all, at: .zero)
+        clock.advance(50)
+        input.end(all, at: .zero)
+        XCTAssertTrue(sound.cues.isEmpty)
+        deck.update(appearance(true))
+        input.begin(try XCTUnwrap(input.parts["key-next"]), at: .zero)
+        XCTAssertTrue(sound.cues.isEmpty)
+        input.begin(all, at: .zero)
+        XCTAssertEqual(sound.cues, [.press(0)])
+        clock.advance(50)
+        input.end(all, at: .zero)
+        XCTAssertEqual(sound.cues, [.press(0), .release])
+        input.begin(close, at: .zero)
+        clock.advance(50)
+        input.move(close, to: CGPoint(x: -3, y: 0))
+        input.end(close, at: .zero)
+        XCTAssertEqual(sound.cues, [.press(0), .release, .press(1), .release])
+        XCTAssertTrue(input.activate(all))
+        XCTAssertEqual(sound.cues.last, .press(2))
+        input.begin(close, at: .zero)
+        clock.advance(50)
+        deck.update(appearance(false))
+        input.end(close, at: .zero)
+        XCTAssertEqual(sound.cues.last, .press(0))
     }
 }

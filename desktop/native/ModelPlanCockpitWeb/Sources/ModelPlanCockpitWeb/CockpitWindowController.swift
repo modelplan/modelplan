@@ -241,6 +241,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
   private var deck: (any CockpitDeckMount)?
+  public var hasNativeDeck: Bool { deck != nil }
   private var web: WKWebView?
   /// G3-55: set by the first main-frame navigation of this web view; later ones (Reload) are cancelled.
   private var pageLoadStarted = false

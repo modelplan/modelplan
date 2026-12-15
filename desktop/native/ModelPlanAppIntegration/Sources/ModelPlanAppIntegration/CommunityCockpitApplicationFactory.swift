@@ -809,7 +809,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .deckConsent(let tool, let sources):
             owner.deckConsent?(tool, sources)
         case .deckDetent:
-            if !owner.appearance.reduceMotion && owner.teFeel.haptics {
+            // A native drag already performed its feedback locally, including any late web settle.
+            if owner.currentPage?.hasNativeDeck != true && !owner.appearance.reduceMotion && owner.teFeel.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
         case .deckTape(let date):
