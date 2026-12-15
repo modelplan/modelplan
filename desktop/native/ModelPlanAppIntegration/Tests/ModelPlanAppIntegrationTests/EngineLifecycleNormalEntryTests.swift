@@ -266,6 +266,46 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(stops, 0)
     }
 
+    func testStartupRowsTimeoutThenBusyRecoversAtNormalEntry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-rows-timeout-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../clients/swift/tests/fixtures/rows-startup-timeout.py").standardizedFileURL
+        let configuration = EngineClientConfiguration(executableURL: script, applicationVersion: "synthetic",
+            allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
+        let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings,
+            createsNativePanels: false, activateSettings: {})
+        let release = root.appendingPathComponent("rows-release")
+        addTeardownBlock { @MainActor in
+            try? Data().write(to: release)
+            await app.stopLifecycle()
+        }
+
+        await app.prepare()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        let success = root.appendingPathComponent("rows-success-request")
+        let deadline = ContinuousClock.now + .seconds(45)
+        while !FileManager.default.fileExists(atPath: success.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: success.path), "the busy reply must lead to another subscription")
+        let session = try String(contentsOf: success, encoding: .utf8)
+        let sessions = try String(contentsOf: root.appendingPathComponent("rows-sessions"), encoding: .utf8)
+        XCTAssertEqual(sessions.split(separator: "\n").map(String.init), [session])
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, session)
+        XCTAssertNil(app.composition.store.snapshot.rows)
+        XCTAssertNotNil(app.composition.store.snapshot.acceptedConsent)
+        XCTAssertTrue(app.lifecyclePaused, "consent alone cannot release the startup pause")
+
+        try Data().write(to: release)
+        await until({ !app.lifecyclePaused }, "the app resumes when the original child delivers rows")
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, session)
+        XCTAssertNotNil(app.composition.store.snapshot.rows)
+    }
+
     /// Recovery step 6: the resume's own start failed (a child that crashed during its handshake), so the readings are
     /// withdrawn. The supervisor then brings a fresh session up by itself: the lifecycle adopts it and the readings come
     /// back without Refresh, without another start, and without showing the failed session's data.
