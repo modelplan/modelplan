@@ -44,9 +44,7 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'allow' });
   await clickControl(page, page.getByRole('button', { name: 'Remove', exact: true }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'remove' });
-  expect(await receive({ ...snapshot, subscriptionPending: { id: 'codex', action: 'remove' } })).toBe(true);
-  await clickControl(page, page.getByRole('button', { name: 'Confirm removal' }));
-  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'confirm' });
+  await expect(page.getByRole('button', { name: 'Confirm removal' })).toHaveCount(0);
 
   await clickControl(page, page.getByRole('button', { name: 'Add…' }));
   await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
@@ -333,4 +331,25 @@ test('D772 ports D24’s layered window and selects a subscription from its whol
   await expect(page.getByRole('heading', { name: 'Add a subscription' })).toBeVisible();
   await page.getByRole('button', { name: 'Back' }).press('Enter');
   await expect(page.getByRole('heading', { name: '1 subscription' })).toBeVisible();
+});
+
+test('P2-43: subscription handles send row identities in order and alias opens native entry', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  expect(await page.evaluate(() => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: ['codex', 'claude'].map(id => ({
+      id, name: id, plan: '', status: 'reading', attached: true, routes: [], location: '', last: '', actions: ['move', 'alias'],
+    })),
+  }))).toBe(true);
+  await page.getByRole('button', { name: 'Reorder codex' }).press('ArrowDown');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'codex', value: 'claude' });
+  await page.locator('button[data-sub-action=expand][data-sub-id=codex]').press('Enter');
+  await page.getByRole('button', { name: 'Edit alias…' }).press('Enter');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'alias' });
 });

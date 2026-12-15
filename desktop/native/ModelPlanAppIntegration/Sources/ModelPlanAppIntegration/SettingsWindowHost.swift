@@ -113,6 +113,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         guard canPresent() else { return }
         switch intent {
         case .link(let link): openTEPublicLink?(link.url)
+        case .move(let tool, let target):
+            if let window = teWindow?.window { teSubscriptions?.move(tool: tool, to: target, window: window) }
         case .manage(let tool, let action):
             if let window = teWindow?.window { teSubscriptions?.perform(tool: tool, action: action, window: window) }
         }

@@ -79,7 +79,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (dismissed) dismissed.open = dismissedOpen;
     const screen = root.querySelector<HTMLElement>('.te-sub-manage-screen');
     if (screen) screen.scrollTop = scrollTop;
-    if (focused?.setting && focused.choice) {
+    if (focused?.subMove) root.querySelector<HTMLButtonElement>(`[data-sub-move="${CSS.escape(focused.subMove)}"]`)?.focus({ preventScroll: true });
+    else if (focused?.setting && focused.choice) {
       root.querySelector<HTMLButtonElement>(`[data-setting="${CSS.escape(focused.setting)}"][data-choice="${CSS.escape(focused.choice)}"]`)?.focus();
     }
   };
@@ -87,6 +88,27 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   let pointerNavigated = false;
   // D24 subs25: primary mouse presses navigate. Native operations still require a button click.
   if (subscriptions) {
+    root.addEventListener('keydown', event => {
+      const handle = event.target instanceof HTMLElement ? event.target.dataset.subMove : undefined;
+      if (!event.isTrusted || !handle || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+      event.preventDefault();
+      subscriptions.keyMove(handle, event.key === 'ArrowUp' ? -1 : 1);
+    });
+    root.addEventListener('dragstart', event => {
+      const handle = event.target instanceof HTMLElement ? event.target.dataset.subMove : undefined;
+      if (event.isTrusted && handle && event.dataTransfer) subscriptions.startDrag(handle, event.dataTransfer);
+    });
+    root.addEventListener('dragend', () => subscriptions.cancelDrag());
+    root.addEventListener('dragover', event => {
+      if (event.isTrusted && subscriptions.canDrop()) event.preventDefault();
+    });
+    root.addEventListener('drop', event => {
+      if (!event.isTrusted || !subscriptions.canDrop()) return;
+      event.preventDefault();
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-sub-row]')?.dataset.subRow : undefined;
+      if (target) subscriptions.drop(target);
+      else subscriptions.cancelDrag();
+    });
     const navigation = new Set(['add', 'back', 'expand', 'pick', 'route']);
     root.addEventListener('pointerdown', event => {
       if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;

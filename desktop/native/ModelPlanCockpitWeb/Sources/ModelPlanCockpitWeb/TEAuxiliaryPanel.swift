@@ -30,7 +30,7 @@ import WebKit
         }
     }
     public enum Intent {
-        case link(Link), manage(tool: String, action: String)
+        case link(Link), manage(tool: String, action: String), move(tool: String, target: String)
     }
     private struct Request: Decodable {
         let action: String
@@ -142,7 +142,7 @@ import WebKit
               message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
               message.frameInfo.securityOrigin.host == "bundle", message.frameInfo.securityOrigin.port == 0,
               message.frameInfo.request.url == page, browser?.url == page,
-              let raw = message.body as? String, raw.utf8.count <= 256,
+              let raw = message.body as? String, raw.utf8.count <= 320,
               let request = try? JSONDecoder().decode(Request.self, from: Data(raw.utf8)) else { return }
         if message.name == "tePanelReady" {
             guard !loaded, request.action == "ready", request.key == nil, request.value == nil else { return }
@@ -155,6 +155,10 @@ import WebKit
         case "close" where request.key == nil && request.value == nil: close()
         case "link" where kind == .about && request.value == nil:
             if let key = request.key.flatMap(Link.init(rawValue:)) { onIntent?(.link(key)) }
+        case "move" where kind == .subscriptions:
+            if let tool = request.key, let target = request.value {
+                onIntent?(.move(tool: tool, target: target))
+            }
         case "manage" where kind == .subscriptions:
             if let tool = request.key, let action = request.value {
                 onIntent?(.manage(tool: tool, action: action))

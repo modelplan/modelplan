@@ -101,6 +101,7 @@ import ModelPlanWire
     private func rows() -> [Row] {
         let controller = entry.controller
         let members = editor.context.subscriptions
+        let rank = Dictionary(uniqueKeysWithValues: orderedIDs().enumerated().map { ($0.element, $0.offset) })
         let providers = Set(ReaderKeyProvider.allCases.map(\.rawValue))
         let byTool = Dictionary(grouping: members, by: \.tool)
         let tools = controller.settingsTools
@@ -123,7 +124,7 @@ import ModelPlanWire
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
                 let reading = found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
-                let attached = found != nil || reading || tool?.detected == true
+                let attached = found != nil || mayRead
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
                 var routes: [String] = []
@@ -141,6 +142,7 @@ import ModelPlanWire
                 else if found?.source == .denied || tool?.detected == true { status = "waiting" }
                 else { status = "not-found" }
                 var actions: [String] = []
+                if found?.isUnstable == false && !declared { actions += ["move", "alias"] }
                 if controller.canMutate {
                     if status == "waiting" && !mayRead && local { actions.append("allow") }
                     if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
@@ -167,7 +169,9 @@ import ModelPlanWire
                 formatter.dateFormat = "HH:mm"
                 let label = ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
-                return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String((found?.name.value(language) ?? toolTitle(toolID)).prefix(128)),
+                let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
+                let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
+                return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String(name.prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
                            status: status, location: declared ? text("Manual reading", "手动读数") : localSource(toolID, route: source),
                            last: observed.map(formatter.string(from:)) ?? "",
@@ -175,7 +179,63 @@ import ModelPlanWire
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, dismissed: isDismissed, isDeclared: declared, routes: routes, actions: actions)
             }
-        }.prefix(64))
+        }.enumerated().sorted {
+            let lhs = rank[$0.element.id, default: .max]
+            let rhs = rank[$1.element.id, default: .max]
+            return lhs == rhs ? $0.offset < $1.offset : lhs < rhs
+        }.prefix(64).map(\.element))
+    }
+
+    private func orderedIDs() -> [String] {
+        let catalogue = editor.context.subscriptions.map(\.id)
+        guard let preferences = editor.snapshot?.preferences else { return catalogue }
+        return (try? preferences.presentedSubscriptionIDs(catalogue, includingHidden: true)) ?? catalogue
+    }
+
+    func move(tool id: String, to target: String, window: NSWindow) {
+        let entries = rows()
+        guard id != target, window.attachedSheet == nil,
+              entries.contains(where: { $0.id == id && $0.actions.contains("move") }),
+              entries.contains(where: { $0.id == target && $0.actions.contains("move") }) else { return }
+        let order = orderedIDs()
+        guard let index = order.firstIndex(of: target) else { return }
+        commitPresentation(.moveSubscription(id, to: index, expectedOrder: order), window: window)
+    }
+
+    private func commitPresentation(_ edit: SettingsB21Edit, window: NSWindow) {
+        Task { [weak self, weak window] in
+            guard let self, let window, window.isVisible else { return }
+            do {
+                try await self.editor.commit(edit)
+                self.refresh?()
+            } catch {
+                guard window.isKeyWindow, window.attachedSheet == nil else { return }
+                let alert = NSAlert()
+                alert.messageText = self.text("Could not save the subscription change.", "无法保存订阅更改。")
+                _ = await alert.beginSheetModal(for: window)
+            }
+        }
+    }
+
+    private func editAlias(_ row: Row, window: NSWindow) {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = text("Edit alias", "编辑别名")
+        alert.informativeText = text("The alias changes only this Mac’s display name.", "别名只改这台 Mac 上的显示名。")
+        let alias = editor.snapshot?.preferences.subscriptionSettings[row.id]?.alias ?? ""
+        let field = NSTextField(string: alias)
+        field.frame.size.width = 260
+        alert.accessoryView = field
+        alert.addButton(withTitle: text("Save", "保存"))
+        alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+            guard reply == .alertFirstButtonReturn, let self, let window, window.isVisible,
+                  (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+            var draft = AliasDraft(subscriptionID: row.id, committed: alias)
+            draft.input(field.stringValue, composing: false)
+            self.commitPresentation(.alias(draft), window: window)
+        }
     }
 
     func snapshot() -> [String: Any] {
@@ -216,6 +276,7 @@ import ModelPlanWire
         guard row.actions.contains(action) else { return }
         cancel()
         switch action {
+        case "alias": editAlias(row, window: window)
         case "dismiss", "restore":
             Task { [weak self, weak window] in
                 guard let self, window?.isKeyWindow == true else { return }
@@ -268,9 +329,8 @@ import ModelPlanWire
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)
-            if all.count == 1, let confirmation = controller.requestForget(all[0].scope) {
-                pending = .init(id: id, action: action, confirmation: confirmation.id)
-            }
+            guard all.count == 1, window.attachedSheet == nil else { return }
+            showRemoval(row, scope: all[0].scope, window: window)
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
             showKeyEntry(provider, backend: backend, window: window)
@@ -281,6 +341,35 @@ import ModelPlanWire
         default: break
         }
         refresh?()
+    }
+
+    static func removalAlert(name: String, language: SettingsLanguage) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = SettingsText("Remove \(name)?", "移除 \(name)？").value(language)
+        alert.informativeText = SettingsText("This revokes consent and clears ModelPlan’s saved data for this subscription.",
+                                             "这会撤销同意，并清除 ModelPlan 为此订阅保存的数据。").value(language)
+        alert.addButton(withTitle: SettingsText("Remove", "移除").value(language)).keyEquivalent = ""
+        alert.addButton(withTitle: SettingsText("Cancel", "取消").value(language)).keyEquivalent = "\u{1b}"
+        alert.window.defaultButtonCell = nil
+        return alert
+    }
+
+    private func showRemoval(_ row: Row, scope: String, window: NSWindow) {
+        let alert = Self.removalAlert(name: row.name, language: language)
+        alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+            guard reply == .alertFirstButtonReturn, let self, let window, window.isVisible,
+                  let current = self.rows().first(where: { $0.id == row.id && $0.actions.contains("remove") }),
+                  self.scopes(current.tool).map(\.scope) == [scope] else { return }
+            let controller = self.entry.controller
+            guard let confirmation = controller.requestForget(scope) else { return }
+            Task { @MainActor [weak self, weak window] in
+                defer { controller.cancelConfirmation(id: confirmation.id) }
+                guard let self, window?.isVisible == true else { return }
+                _ = await controller.confirm(confirmation.id)
+                self.refresh?()
+            }
+        }
     }
 
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
