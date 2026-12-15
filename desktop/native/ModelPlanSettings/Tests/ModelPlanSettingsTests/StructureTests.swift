@@ -17,7 +17,7 @@ final class StructureTests: XCTestCase {
         let p = SettingsPreferences()
         var context = SettingsPageContext(); context.refreshHistory = [] // Include every connected row in this regrouping test.
         let original = try SettingsCatalogue.rows(preferences: p, context: context)
-        let keys = Array(SettingKey.allCases.reversed())
+        let keys = Array(original.map(\.key).reversed())
         let structure = try SettingsStructure(panes: [
             .init(id: "synthetic-first", title: .init("Synthetic first", "合成第一组"), groups: [
                 .init(id: "top", title: .init("Synthetic top", "合成上组"), keys: Array(keys.prefix(3))),
@@ -47,6 +47,9 @@ final class StructureTests: XCTestCase {
         XCTAssertThrowsError(try SettingsStructure(panes: [pane("a", [.init(id: "one", keys: all)]), pane("a", [.init(id: "two", keys: [.theme])])]))
         XCTAssertThrowsError(try SettingsStructure(panes: [pane("a", [.init(id: "one", keys: [.theme]), .init(id: "one", keys: Array(all.dropFirst()))])]))
         XCTAssertThrowsError(try SettingsStructure(panes: [pane("", [.init(id: "one", keys: all)])]))
+        // D376: a pane that draws only its own content (Plugins) has no groups; its keys are still all placed elsewhere.
+        XCTAssertNoThrow(try SettingsStructure(panes: [pane("a", [.init(id: "one", keys: all)]), pane("own", [])]))
+        XCTAssertThrowsError(try SettingsStructure(panes: [pane("own", [])]), "every key still needs a home")
     }
     func testOneStepFlowDerivesStartEndCompletionAndReplayFromItsDefinition() throws {
         let flow = try oneStep(); var state = OnboardingState(definition: flow)

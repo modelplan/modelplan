@@ -1,5 +1,5 @@
 {
-  "revision": "2026-10-12.2",
+  "revision": "2026-12-11.1",
   "reviewedAt": "2026-09-26",
   "curationReviewedAt": "2026-09-30",
   "basis": "Stable release IDs and exact AA configuration mappings are reviewed separately from the versioned default-lineage policy and per-plan access evidence.",
@@ -10,6 +10,7 @@
       "modelsdev": "openai/gpt-6-luna",
       "developerId": "openai",
       "role": "efficient",
+      "small": true,
       "lineageId": "openai:luna",
       "status": "stable",
       "aa": {
@@ -28,7 +29,9 @@
           "nativeEffort": "none"
         }
       },
-      "successorOf": "luna-5.6"
+      "successorOf": "luna-5.6",
+      "releasedAt": "2026-09-22",
+      "releaseEvidence": "https://models.dev/api.json"
     },
     {
       "id": "sonnet",
@@ -36,6 +39,9 @@
       "modelsdev": "anthropic/claude-sonnet-5",
       "developerId": "anthropic",
       "role": "efficient",
+      "releasedAt": "2026-06-29",
+      "releaseEvidence": "https://models.dev/api.json",
+      "small": false,
       "terminalbench": "Sonnet 5",
       "terminalbenchHarness": "Claude Code",
       "lineageId": "anthropic:sonnet",
@@ -63,6 +69,7 @@
       "modelsdev": "openai/gpt-6-sol",
       "developerId": "openai",
       "role": "balanced",
+      "small": false,
       "lineageId": "openai:sol",
       "status": "stable",
       "aa": {
@@ -81,7 +88,9 @@
           "nativeEffort": "none"
         }
       },
-      "successorOf": "sol-5.6"
+      "successorOf": "sol-5.6",
+      "releasedAt": "2026-09-22",
+      "releaseEvidence": "https://models.dev/api.json"
     },
     {
       "id": "opus",
@@ -89,6 +98,9 @@
       "modelsdev": "anthropic/claude-opus-5-5",
       "developerId": "anthropic",
       "role": "balanced",
+      "releasedAt": "2026-09-22",
+      "releaseEvidence": "https://models.dev/api.json",
+      "small": false,
       "lineageId": "anthropic:opus",
       "status": "stable",
       "aa": {
@@ -110,6 +122,9 @@
       "modelsdev": "openai/gpt-6-astra",
       "developerId": "openai",
       "role": "high-capability",
+      "releasedAt": "2026-09-04",
+      "releaseEvidence": "https://models.dev/api.json",
+      "small": false,
       "terminalbench": "GPT-6 Astra",
       "terminalbenchHarness": "Codex",
       "lineageId": "openai:astra",
@@ -132,6 +147,9 @@
       "modelsdev": "anthropic/claude-fable-5-1",
       "developerId": "anthropic",
       "role": "high-capability",
+      "releasedAt": "2026-09-01",
+      "releaseEvidence": "https://models.dev/api.json",
+      "small": false,
       "terminalbench": "Fable 5.1",
       "terminalbenchHarness": "Claude Code",
       "lineageId": "anthropic:fable",
@@ -150,11 +168,42 @@
       }
     },
     {
+      "id": "auto:anthropic:a24a93ceda35e3ae",
+      "displayName": "Claude Fable 5.2",
+      "modelsdev": "anthropic/claude-fable-5-2",
+      "developerId": "anthropic",
+      "lineageId": "anthropic:fable",
+      "status": "stable",
+      "role": "high-capability",
+      "small": false,
+      "successorOf": "fable",
+      "releasedAt": "2026-11-09",
+      "releaseEvidence": "https://platform.claude.com/docs/en/models/fable-5-2/overview",
+      "officialDefaultEffort": "high",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "claude-fable-5-2",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "adaptive",
+        "fallbackPolicy": "default",
+        "unsuffixedEffort": "max"
+      }
+    },
+    {
       "id": "glm",
       "displayName": "GLM-5.3",
       "modelsdev": "zhipuai/glm-5.3",
       "developerId": "zhipuai",
       "role": "balanced",
+      "releasedAt": "2026-08-14",
+      "releaseEvidence": "https://models.dev/api.json",
+      "small": false,
       "terminalbench": "GLM-5.3",
       "terminalbenchHarness": "Claude Code",
       "lineageId": "zhipuai:glm",
@@ -169,11 +218,73 @@
       }
     },
     {
+      "id": "glm-5.4",
+      "displayName": "GLM-5.4",
+      "modelsdev": "zhipuai/glm-5.4",
+      "developerId": "zhipuai",
+      "role": "balanced",
+      "releasedAt": "2026-11-23",
+      "releaseEvidence": "https://models.dev/api.json",
+      "small": false,
+      "lineageId": "zhipuai:glm",
+      "status": "stable",
+      "terminalbench": "GLM 5.4",
+      "terminalbenchHarness": "Claude Code",
+      "successorOf": "glm",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "glm-5-4",
+        "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      }
+    },
+    {
+      "id": "auto:minimax:9250ce592a868329",
+      "displayName": "MiniMax-M3",
+      "modelsdev": "minimax/MiniMax-M3",
+      "developerId": "minimax",
+      "lineageId": "minimax:minimax-m",
+      "status": "stable",
+      "role": "efficient",
+      "small": false,
+      "releasedAt": "2026-06-01",
+      "releaseEvidence": "https://github.com/anomalyco/models.dev",
+      "identityBasis": "reviewed"
+    },
+    {
+      "id": "auto:minimax:d2f9584a8f234dcd",
+      "displayName": "MiniMax-M4",
+      "modelsdev": "minimax/MiniMax-M4",
+      "developerId": "minimax",
+      "lineageId": "minimax:minimax-m",
+      "status": "stable",
+      "role": "efficient",
+      "small": false,
+      "successorOf": "auto:minimax:9250ce592a868329",
+      "releasedAt": "2026-12-03",
+      "releaseEvidence": "https://artificialanalysis.ai/models/minimax-m4",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "minimax-m4",
+        "efforts": [
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      }
+    },
+    {
       "id": "glm-5.3-flash",
       "displayName": "GLM-5.3-Flash",
       "modelsdev": "zhipuai/glm-5.3-flash",
       "developerId": "zhipuai",
       "role": "efficient",
+      "releasedAt": "2026-08-26",
+      "releaseEvidence": "https://models.dev/api.json",
+      "small": true,
       "officialDefaultEffort": "max",
       "lineageId": "zhipuai:glm-flash",
       "status": "stable",
@@ -196,6 +307,7 @@
       "releasedAt": "2026-09-28",
       "releaseEvidence": "https://www.anthropic.com/claude-sonnet-5-5",
       "role": "efficient",
+      "small": false,
       "aa": {
         "prefix": "claude-sonnet-5-5",
         "efforts": [
@@ -217,7 +329,9 @@
       "lineageId": "anthropic:haiku",
       "status": "stable",
       "role": "efficient",
-      "releaseEvidence": "https://platform.claude.com/docs/en/models/overview"
+      "releasedAt": "2025-10-15",
+      "releaseEvidence": "https://platform.claude.com/docs/en/models/overview",
+      "small": true
     },
     {
       "id": "terra-5.6",
@@ -227,7 +341,9 @@
       "lineageId": "openai:terra",
       "status": "stable",
       "role": "alternative",
+      "releasedAt": "2026-07-09",
       "releaseEvidence": "https://learn.chatgpt.com/docs/models",
+      "small": false,
       "aa": {
         "prefix": "gpt-5-6-terra",
         "efforts": [
@@ -246,6 +362,37 @@
       }
     },
     {
+      "id": "auto:openai:51617927bdb7d656",
+      "displayName": "GPT-6.1 Terra",
+      "modelsdev": "openai/gpt-6.1-terra",
+      "developerId": "openai",
+      "lineageId": "openai:terra",
+      "status": "stable",
+      "role": "alternative",
+      "small": false,
+      "successorOf": "terra-5.6",
+      "releasedAt": "2026-10-26",
+      "releaseEvidence": "https://learn.chatgpt.com/docs/models",
+      "officialDefaultEffort": "medium",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "gpt-6-1-terra",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "reasoning",
+        "nonReasoning": {
+          "slug": "gpt-6-1-terra-non-reasoning",
+          "effort": "none",
+          "nativeEffort": "none"
+        }
+      }
+    },
+    {
       "id": "sol-6.1",
       "displayName": "GPT-6.1 Sol",
       "modelsdev": "openai/gpt-6.1-sol",
@@ -253,6 +400,7 @@
       "lineageId": "openai:sol",
       "status": "stable",
       "role": "balanced",
+      "small": false,
       "releaseEvidence": "https://learn.chatgpt.com/docs/models",
       "aa": {
         "prefix": "gpt-6-1-sol",
@@ -269,6 +417,78 @@
       "releasedAt": "2026-09-29"
     },
     {
+      "id": "sol-6.2",
+      "displayName": "GPT-6.2 Sol",
+      "modelsdev": "openai/gpt-6.2-sol",
+      "developerId": "openai",
+      "lineageId": "openai:sol",
+      "status": "stable",
+      "role": "balanced",
+      "small": false,
+      "releaseEvidence": "https://learn.chatgpt.com/docs/whats-new/gpt-62-astra-sol",
+      "aa": {
+        "prefix": "gpt-6-2-sol",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      },
+      "successorOf": "sol-6.1",
+      "releasedAt": "2026-11-17"
+    },
+    {
+      "id": "astra-6.3",
+      "displayName": "GPT-6.3 Astra",
+      "modelsdev": "openai/gpt-6.3-astra",
+      "developerId": "openai",
+      "lineageId": "openai:astra",
+      "status": "stable",
+      "role": "high-capability",
+      "small": false,
+      "releaseEvidence": "https://learn.chatgpt.com/docs/whats-new/gpt-63-astra",
+      "aa": {
+        "prefix": "gpt-6-3-astra",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      },
+      "successorOf": "astra-6.2",
+      "releasedAt": "2026-12-11"
+    },
+    {
+      "id": "astra-6.2",
+      "displayName": "GPT-6.2 Astra",
+      "modelsdev": "openai/gpt-6.2-astra",
+      "developerId": "openai",
+      "lineageId": "openai:astra",
+      "status": "stable",
+      "role": "high-capability",
+      "small": false,
+      "releaseEvidence": "https://learn.chatgpt.com/docs/whats-new/gpt-62-astra-sol",
+      "aa": {
+        "prefix": "gpt-6-2-astra",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      },
+      "successorOf": "astra",
+      "releasedAt": "2026-11-17"
+    },
+    {
       "id": "sol-5.6",
       "displayName": "GPT-5.6 Sol",
       "modelsdev": "openai/gpt-5.6-sol",
@@ -276,7 +496,9 @@
       "lineageId": "openai:sol",
       "status": "stable",
       "role": "alternative",
+      "releasedAt": "2026-07-09",
       "releaseEvidence": "https://learn.chatgpt.com/docs/models",
+      "small": false,
       "aa": {
         "prefix": "gpt-5-6-sol",
         "efforts": [
@@ -302,7 +524,9 @@
       "lineageId": "openai:luna",
       "status": "stable",
       "role": "alternative",
+      "releasedAt": "2026-07-09",
       "releaseEvidence": "https://learn.chatgpt.com/docs/models",
+      "small": true,
       "aa": {
         "prefix": "gpt-5-6-luna",
         "efforts": [
@@ -328,7 +552,9 @@
       "lineageId": "openai:gpt-5.5",
       "status": "stable",
       "role": "alternative",
+      "releasedAt": "2026-04-23",
       "releaseEvidence": "https://learn.chatgpt.com/docs/models",
+      "small": false,
       "aa": {
         "prefix": "gpt-5-5",
         "efforts": [
@@ -354,6 +580,7 @@
       "lineageId": "anthropic:haiku",
       "status": "stable",
       "role": "efficient",
+      "small": true,
       "successorOf": "haiku-4.5",
       "releasedAt": "2026-10-07",
       "releaseEvidence": "https://www.anthropic.com/claude-haiku-5-5",

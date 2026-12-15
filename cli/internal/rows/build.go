@@ -177,7 +177,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	f.Retired = f.Retired || c.consent.State == ConsentRetired
 	if c.declared != "" {
 		row.Kind = KindDeclared
-		row.Name = Name{EN: c.declared, ZH: c.declared, UserAuthored: true}
+		row.Name = *declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared]).Name
 		row.VendorKey = nil
 		row.Order = 1000
 		f.Declared = true
@@ -301,7 +301,12 @@ func buildCandidate(in Input, c *candidate) Row {
 		f.Busy = true
 		f.Latest = AttemptResultNever
 	}
+	keepUnavailable := c.id == "zai" && in.ZaiSubscriptionEstablished && allow && !f.Outdated && !f.Retired &&
+		(f.Veto == "" || f.Veto == CodeKeyMissing)
 	outcome := classify(f)
+	if keepUnavailable {
+		outcome = establishedZaiOutcome(outcome)
+	}
 	applyOutcome(&row, in, c, outcome)
 	if offeredLater(c, f) {
 		// D238: a tool installed after the first run and not yet decided is offered in the menu
@@ -309,7 +314,10 @@ func buildCandidate(in Input, c *candidate) Row {
 		// exported; like every unreadable tool it has no Dock ring (G3-38, owner D76).
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
-	if row.Reason.Code == CodeNotSignedIn {
+	if keepUnavailable && unreadable(row) {
+		row.Accounts = []Account{establishedPlaceholder(in, c.id, row.Reason.Code)}
+	}
+	if row.Reason.Code == CodeNotSignedIn && !keepUnavailable {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
@@ -333,9 +341,14 @@ func buildCandidate(in Input, c *candidate) Row {
 		}
 		latchInput := in
 		latchInput.Now = *row.ExpiresAt
-		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: Reason{Code: latch.Code, Text: latch.Text}, NextStep: nextStep(latchInput, c, latch)}
+		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch), NextStep: nextStep(latchInput, c, latch)}
 	}
-	if row.Kind == KindTool && unreadable(row) {
+	if row.Kind == KindTool && freeGrok(row) {
+		// D322: a free Grok Build subscription ($0, no usage percentage) has no ring and no cockpit column
+		// (both follow the Dock surface). One line in Settings says why.
+		row.Surfaces = []Surface{SurfaceSettings}
+	}
+	if row.Kind == KindTool && unreadable(row) && !keepUnavailable {
 		// G3-38 (owner decision D76): a detected subscription with no reading and no way to get
 		// one from ModelPlan has no ring. Settings and the menu still list it with the reason.
 		surfaces := row.Surfaces[:0:0]
@@ -347,6 +360,29 @@ func buildCandidate(in Input, c *candidate) Row {
 		row.Surfaces = surfaces
 	}
 	return row
+}
+
+// establishedPlaceholder (b8-owner-61; Pulse UsageStore.start keeps an enabled account's slot as
+// .unavailable(reason)): the ring of an established subscription that has no reading now. It has no
+// measurements to borrow. It keeps the last verified subscription reference when one is known and
+// not proven to be another account's, so the cockpit and the widget keep the member they showed,
+// and it always carries a failure code, so the alert list gives it a grey line with the cause.
+func establishedPlaceholder(in Input, tool string, reason Code) Account {
+	a := Account{Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}}
+	if e, ok := in.Established[tool]; ok {
+		a.SubscriptionRef = safeRef(e.SubscriptionRef, in.IdentityOff)
+	}
+	code := reason
+	switch reason {
+	case "", CodeOK, CodeEstimated, CodeNotReadYet, CodeNoUsageWindows, CodeStaleReading, CodeUsageNotReported:
+		// Keep the member's unavailable alert. The row reason describes what
+		// happened on the selected route for the card and detail.
+		code = CodeOther
+	}
+	if validTime(&in.Now) {
+		a.LastFailure = &Failure{Code: code, At: in.Now}
+	}
+	return a
 }
 
 // unreadable: the row holds no value. G3-38 (D76): a subscription with no reading has no ring from
@@ -400,7 +436,7 @@ func earlier(a, b *time.Time) *time.Time {
 }
 func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	row.State = outcome.State
-	row.Reason = Reason{Code: outcome.Code, Text: outcome.Text}
+	row.Reason = reasonForTool(c.id, outcome)
 	row.NextStep = nextStep(in, c, outcome)
 	if outcome.Code == CodeNotSignedIn && row.NextStep != nil {
 		// One sentence pair across first run, Settings and the rows (G3-38): the Chinese line
@@ -408,6 +444,36 @@ func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 		row.NextStep.Text = NotSignedInText(row.Name.EN, row.Name.ZH)
 	}
 }
+
+// toolStepText: a tool's own next-step sentence for a reason. D369: ZCode's QR-code sign-in was
+// found but its own consent is off, or the sign-in has ended (ModelPlan never renews it).
+func toolStepText(tool string, code Code) (Text, bool) {
+	if tool != "zai" {
+		return Text{}, false
+	}
+	switch code {
+	case CodeConsentRequired:
+		return Text{EN: "ZCode sign-in found. Allow reading it in Settings to show its quota.", ZH: "已找到 ZCode 登录。在设置中允许读取后显示额度。"}, true
+	case CodeLoginExpired:
+		return Text{EN: "Sign in to ZCode again. ModelPlan reads it after you do.", ZH: "请重新登录 ZCode。登录后会自动读取。"}, true
+	case CodeKeychainUnset, CodeKeychainDenied, CodeKeychainCanceled, CodeKeychainConfirmationNeeded, CodeKeychainUnavailable:
+		// D380: ZCode 3.19+ keeps its sign-in key in the macOS Keychain.
+		return ZCodeKeychainText, true
+	case CodeUnsupportedLogin:
+		// Owner 11-22: a store ModelPlan cannot read automatically offers the pasted-key route.
+		return ZCodeUnreadableText, true
+	}
+	return Text{}, false
+}
+
+// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The
+// Swift copies in Settings, first run and the Dock card use the same words; a test pins them.
+var (
+	ZCodeKeychainText = Text{EN: "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+		ZH: "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"}
+	ZCodeUnreadableText = Text{EN: "Can't read the ZCode sign-in automatically · Paste a Zhipu / Z.ai API key to read the quota",
+		ZH: "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度"}
+)
 
 // NotSignedInText is the single not-signed-in sentence. The Swift copies in Settings and
 // first run (SettingsScopeConsentView.blockLine) use the same words; a test pins them.
@@ -435,6 +501,11 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 	}
 	if outcome.Code == CodeNoReader {
 		step.Text = Text{EN: "Reader support is not available yet", ZH: "暂不支持此读取器"}
+	}
+	if c != nil {
+		if text, ok := toolStepText(c.id, outcome.Code); ok {
+			step.Text = text
+		}
 	}
 	if outcome.Code == CodeNoManualReading {
 		step.Text = Text{EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"}
@@ -486,9 +557,8 @@ func summary(in Input, rows []Row, allowed, declared int) RowsSummary {
 	default:
 		usable := false
 		for _, row := range rows {
-			// Tool rows without a value have no Dock surface (G3-38), so only a value counts for a
-			// tool; a declared row may still carry a next step.
-			if hasSurface(row, SurfaceDock) && (hasValue(row.Accounts) || row.Kind != KindTool && row.NextStep != nil && row.NextStep.Action != ActionNone) {
+			if hasSurface(row, SurfaceDock) && (row.Kind == KindTool || hasValue(row.Accounts) ||
+				row.NextStep != nil && row.NextStep.Action != ActionNone) {
 				usable = true
 			}
 		}
@@ -521,7 +591,8 @@ func hasSurface(row Row, s Surface) bool {
 
 // summaryTool: an allowed tool that holds no value. These are the rows G3-38 keeps off the Dock.
 func summaryTool(row Row) bool {
-	return row.Kind == KindTool && permitted(row.Consent) && row.Reason.Code != CodeCleanupPending && !hasValue(row.Accounts)
+	return row.Kind == KindTool && !hasSurface(row, SurfaceDock) && permitted(row.Consent) &&
+		row.Reason.Code != CodeCleanupPending && !hasValue(row.Accounts)
 }
 
 // summaryReadingNames lists the allowed tools still waiting for their first read.
@@ -593,4 +664,28 @@ func hasValue(accounts []Account) bool {
 		}
 	}
 	return false
+}
+
+// freeGrok reports a Grok row whose every reading, current or retained, is a $0 balance with no usage
+// percentage. An expired reading is still the same free account, so it keeps the Settings-only surface.
+func freeGrok(row Row) bool {
+	if row.ID != "grok" || (row.State != StateFresh && row.State != StateStale) {
+		return false
+	}
+	seen := false
+	for _, a := range row.Accounts {
+		if a.ValueState != ValueStateCurrent && a.ValueState != ValueStateRetained {
+			continue
+		}
+		if a.Credits == nil || a.Credits.Balance == nil || *a.Credits.Balance != 0 {
+			return false
+		}
+		for _, w := range a.Windows {
+			if w.RemainingPercent != nil {
+				return false
+			}
+		}
+		seen = true
+	}
+	return seen
 }

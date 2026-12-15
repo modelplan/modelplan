@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
-/// D56 Find Quota Widget (owner 2026-11-08). The widget slides out if it is collapsed; the rest of
+/// D56 Find Quota Gauges (owner 2026-11-08). The widget slides out if it is collapsed; the rest of
 /// its display, menu bar included, dims to about 60 % within 0.2 s with a soft feathered clearing
 /// around the widget (no ring, no stroke); it holds about 1.5 s, then fades. Any click or key ends it at once. The overlay
 /// never takes mouse events. With Reduce Motion there is no slide or fade: dim, then restore.

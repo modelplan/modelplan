@@ -7,11 +7,15 @@ Copyright (c) 2026 ModelPlan. The owner chose the fourth, top-down throttle (D11
 | --- | --- | --- |
 | assets/plate-night.png | 76x268 | `11e38a42555b8f1f49e18f04dc777659b71f8d5336851e35a3813a95076bbc7e` |
 | assets/plate-day.png | 76x268 | `10503b396c830a707e8011d6901f92469de3b626e3adb74704f67df24980f70e` |
-| assets/lever-night.png | 128x8844 | `df31f5866e468e4b6466e309407110343a234b0c016e33d9301727efb9a49d2b` |
-| assets/lever-day.png | 128x8844 | `1f23270ee54b9b58a7933ea39f26aeb08116805c754fe0dcfbc3647a0f478290` |
-| assets/ghost-night.png | 104x42 | `54da2e0b674e068dc4a2b432b40b3a9d9063df6ee60c9049ae89cfc142506de2` |
-| assets/ghost-day.png | 104x41 | `8108eb3f55fb06bd69b768fb0b4902f3c5a0e83bcdb8a597279409d15db3b295` |
+| assets/lever-night.png | 128x8844 | `a865a4c4adc868aa3d8327245c86c40f1f01e8d57cb8d491c79175c9d9f334b3` |
+| assets/lever-day.png | 128x8844 | `ffa166ebc424e53d71144778a11647a193ae43def3a95c62b9d9f102565c2ba6` |
+| assets/ghost-night.png | 74x21 | `a0e86b76043968bf2764fe3a62384f1aec9bc863f0bd20a3d03814a15a3a1258` |
+| assets/ghost-day.png | 74x21 | `c597f54f9584ea9ee03b7fb2f87800a86bd8ab30cd740faf4d4fea1d88c1bdc3` |
 
-All rasters are 2 px per point. Plate: 38x134 pt, slot centre on the middle column, detents (Max..Low) 24.25 pt apart with Max 16.5 pt below the top. Lever: 33 frames of 64x134 pt stacked top to bottom, frame i = grip at -48.5 + 97 i / 32 pt from the High row (0 = Low, 8 = Med, 16 = High, 24 = XHigh, 32 = Max), lever centred horizontally. Ghost grip: 26 pt wide, tinted with the cockpit trial colour #9fd2ff. `throttle.css` is written for this page.
+All rasters are 2 px per point. Plate: 38x134 pt, slot centre on the middle column, detents (Max..Low) 24.25 pt apart with Max 16.5 pt below the top. Lever: 33 frames of 64x134 pt stacked top to bottom, frame i = grip at -48.5 + 97 i / 32 pt from the High row (0 = Low, 8 = Med, 16 = High, 24 = XHigh, 32 = Max), lever centred horizontally. Ghost grip: 37 pt wide (74x21 px, the W74 grip's size), tinted blue. `throttle.css` is written for this page.
 
 G3-92 (2026-11-12, owner): the lever sheets were re-baked so the arm is a real pivoting stick from the slot-centre pivot to the grip in every frame (the plate no longer hides the arm below the panel, the sliding cover is left out, and the arm metal is a little lighter so it reads in the dark slot); plates and ghosts are byte-identical to the earlier bake.
+
+Hi-res grip (owner-approved 2026-11-28, confirm item 2026-11-28/01-grip-hires-1229): the lever grip in both lever sheets is the owner-approved level T-grip (matte charcoal, ribbed band, thin metal end caps). It was generated in context by Codex from context-grip-1 and cut out in code (a transparent cut-out of the middle grip of the in-context deck render, enlarged, then area-averaged down to 74x21 px per frame, the size the owner picked among three, W74, confirm item 2026-11-28/01-grip-size-1313). Only the grip body changed: every frame keeps its size (128x268), grip centre rows, horizontal centring on the slot (x = 64), pivoting arm, and shadow (the arm's contact shadow is extended to meet the grip); the cut-out's own short stem and shadow layer were not used. The day sheet takes the same grip because the previous day and night grips differed only by a few grey levels of tone.
+
+Ghost lever (owner report b7-owner-7, 2026-11-29): the trial ghost grip is cut from frame 16 of lever-night.png (x 27..100, y 120..140 of the frame, the W74 grip), recoloured by luminance from #34629c to #c4e4ff and made translucent (alpha x 0.78 night, 0.92 day; the day sheet is darkened further by `throttle.css`), so it is the same size and shape as the real grip (37 x 10.5 u). It takes the cap's x translate and has no rod (owner chose option B, 2026-11-29). The real lever cap is sheared about its grip centre by the slot's slope (`--slot-slope`) in `throttle.css`, so the baked vertical arm follows the slanted slot line.

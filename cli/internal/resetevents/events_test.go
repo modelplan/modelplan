@@ -132,6 +132,7 @@ func TestPointDeadlineAndWindowBoundaries(t *testing.T) {
 		{"point deadline", "deadline", deadline, deadline, true},
 		{"reversed deadline", "deadline", deadline, deadline.Add(-time.Second), false},
 		{"point window", "window", deadline, deadline, false},
+		{"point approximate", "approximate", deadline, deadline, true},
 		{"reversed window", "window", deadline, deadline.Add(-time.Second), false},
 		{"bounded window", "window", deadline, deadline.Add(time.Hour), true},
 	} {

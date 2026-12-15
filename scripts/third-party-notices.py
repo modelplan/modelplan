@@ -225,9 +225,10 @@ def render(root, entries):
 
 Generated from [notices.json](notices.json), the canonical editable catalog.
 The full licence texts below are unmodified; the metadata and this index do not
-replace them. Licence paths in JSON are relative to this directory, so a future
-About renderer can load each text without a network request. About rendering
-and App resource integration are separate work; this change provides their data.
+replace them. Licence paths in JSON are relative to this directory, so the app's
+About page can show each text without a network request. The official ModelPlan
+visuals are not third-party material: their reserved licence ships as
+VISUAL-LICENSE.md in every app build and is listed first in About.
 
 Components are added with the PRs that ship them. The Go Kiro ACP adaptation and
 native Pulse shell port have separate entries pinned to their own source revisions.
@@ -239,9 +240,10 @@ its separate upstream binary retains its own bundled dependency notices.
 
 The Go list is the union of actual non-test CLI dependency graphs for all six
 release targets (CGO disabled), resolved from cli/go.mod. Test/tool-only modules
-are excluded. Native App Swift packages currently have only first-party local
-dependencies and no Package.resolved pins; CI discovers every committed Swift
-lockfile and checks evaluated manifests on macOS before accepting new dependencies.
+are excluded. The native App's only remote Swift package is Sparkle, pinned in
+ModelPlanAppIntegration's Package.resolved and compiled in only for updater builds
+(D531); CI discovers every committed Swift lockfile and checks evaluated manifests
+on macOS before accepting new dependencies.
 OS-provided Apple frameworks are not redistributed Swift package dependencies.
 
 The four unmodified font families retain OFL-1.1 and their Reserved Font Names.

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -68,7 +69,32 @@ func loadAntigravityState(cache string) antigravityState {
 	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return antigravityState{SchemaVersion: 1}
 	}
+	return clampAntigravityNotRunning(s)
+}
+
+// clampAntigravityNotRunning: "not running" is not a failure. A deadline from a build that backed it off
+// (up to an hour) counts as expired once antigravityRecheck has passed since the last check.
+func clampAntigravityNotRunning(s antigravityState) antigravityState {
+	if s.Availability == "not_detected" && !s.AttemptAt.IsZero() {
+		if c := s.AttemptAt.Add(antigravityRecheck); s.NextAt.After(c) {
+			s.NextAt = c
+		}
+		s.Failures = 0
+	}
 	return s
+}
+
+// antigravityClamp applies the same rule to the outer native reservation read for the provider.
+func antigravityClamp(cache, provider string, next time.Time) time.Time {
+	if provider != "antigravity" || next.IsZero() {
+		return next
+	}
+	if s := loadAntigravityState(cache); s.Availability == "not_detected" && !s.AttemptAt.IsZero() {
+		if c := s.AttemptAt.Add(antigravityRecheck); c.Before(next) {
+			return c
+		}
+	}
+	return next
 }
 func saveAntigravityState(cache string, s antigravityState) bool {
 	path := antigravityStatePath(cache)
@@ -89,7 +115,7 @@ func antigravityNext(state string) string {
 	case "expired_login":
 		return "Open Antigravity to refresh its sign-in"
 	case "not_supported_yet":
-		return "Report the Antigravity runtime version for reader support"
+		return "This Antigravity version (2.34 hub mode) cannot be read yet; report the runtime version if it is newer"
 	case "consent_required", "privacy_blocked", "off":
 		return "Review Antigravity consent and privacy settings"
 	case "stale", "rate_limited":
@@ -163,12 +189,8 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 	r.NextStep = antigravityNext(r.Availability)
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
-		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels}
-		for _, w := range s.Good.Windows {
-			if w.ResetsAt == nil || w.ResetsAt.After(now) {
-				a.Windows = append(a.Windows, w)
-			}
-		}
+		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels, sourceDetail: nativeSourceDetail("antigravity", *s.Good)}
+		a.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
 			r.Freshness = "stale"
@@ -204,18 +226,17 @@ func antigravityCachedEntry(s antigravityState, now time.Time, generation string
 		e.ErrorCode = s.ErrorCode
 		e.Error = antigravityNext(availability)
 	}
-	e.Windows = nil
-	for _, w := range s.Good.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			e.Windows = append(e.Windows, w)
-		}
-	}
+	// Disabled and unknown buckets are observations even without a meter.
+	e.Windows = visibleQuotaWindows(s.Good.Windows, s.Good.ObservedAt, now)
 	return e
 }
 
 // In-process time.Time values retain their monotonic component; persisted wall
 // gates cover restart and rollback. Never reset this gate on consent changes.
 var antigravityAttempts sync.Map
+
+// antigravityRecheck is how soon a "not running" result is looked at again.
+const antigravityRecheck = 45 * time.Second
 
 func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
 	access, blocked := antigravityAdmission(ctx)
@@ -235,10 +256,22 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	}
 	defer unlock()
 	s := loadAntigravityState(cache)
-	if last, ok := antigravityAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
+	// "Not running" is a normal state for a desktop app, not a failure: re-check quickly, with no
+	// backoff, and let a changed login generation (Settings Retry) skip the gate at once.
+	floor := 5 * time.Minute
+	retry := false
+	if s.Availability == "not_detected" {
+		floor = antigravityRecheck
+		retry = s.LoginGeneration != access.LoginGeneration
+	}
+	if last, ok := antigravityAttempts.Load(cache); ok && now.Sub(last.(time.Time)) < floor && !retry {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
-	if now.Before(s.NextAt) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
+	next := s.NextAt
+	if IsManualRefresh(ctx) {
+		next = runtimeRetryDeadline(next, s.AttemptAt, s.ErrorCode)
+	}
+	if !retry && (now.Before(next) || now.Before(s.AttemptAt.Add(floor))) {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
 	// A supplied generation permits an authentication hold until a proven tool
@@ -247,6 +280,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
+	if s.LoginGeneration != access.LoginGeneration {
+		s.Good, s.GoodGeneration = nil, ""
+	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.LoginGeneration = access.LoginGeneration
@@ -254,12 +290,24 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity attempt gate unavailable"}
 	}
 	antigravityAttempts.Store(cache, now)
-	e := fetchAntigravity(ctx, nil, "local", "", now)
+	keepGrouped := s.Good != nil && s.GoodGeneration == access.LoginGeneration &&
+		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
+		slices.ContainsFunc(s.Good.Windows, func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" })
+	e := fetchAntigravityQuota(ctx, nil, now, keepGrouped)
+	// D563/D628: the standalone agy CLI only when no language server produced figures. Its failure keeps the
+	// language server's reason (Pulse@7e248229 AntigravityCLIUsage.swift:weigh). Admission is checked again here
+	// (a revoke can commit during the language-server read) and again before each agy launch.
+	if _, blocked := antigravityAdmission(ctx); e.Status != "ok" && ctx.Err() == nil && blocked == "" {
+		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" {
+			e = got
+		}
+	}
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := antigravityAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	}
 	if e.Status == "ok" {
+		// The runtime does not verify account continuity across successful replies.
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
@@ -269,21 +317,43 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		s.NextAt = now.Add(10 * time.Minute).UTC()
 	} else {
 		s.ErrorCode = ReaderErrorCode(e.ErrorCode)
-		s.Failures = min(s.Failures+1, 4)
-		wait := time.Duration(10*(1<<(s.Failures-1))) * time.Minute
-		if s.Failures == 4 {
-			wait = time.Hour
+		if s.ErrorCode == "not_signed_in" {
+			s.Good, s.GoodGeneration = nil, ""
 		}
-		s.NextAt = now.Add(wait).UTC()
 		s.Availability = "upstream_changed"
 		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet"} {
 			if e.Error == antigravityNext(state) {
 				s.Availability = state
 			}
 		}
+		if s.Availability == "not_detected" {
+			s.Failures = 0
+			s.NextAt = now.Add(antigravityRecheck).UTC()
+		} else {
+			s.Failures = min(s.Failures+1, 4)
+			wait := time.Duration(10*(1<<(s.Failures-1))) * time.Minute
+			if s.Failures == 4 {
+				wait = time.Hour
+			}
+			s.NextAt = now.Add(wait).UTC()
+		}
 	}
 	if !publishReaderCache(access.Publish, func() bool { return saveAntigravityState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity result cache unavailable"}
 	}
 	return antigravityCachedEntry(s, now, access.LoginGeneration)
+}
+
+// antigravityRetryDue: the app was not running at the last look and the login generation has since
+// changed (Settings Retry or a new sign-in), so the next read must not wait for the re-check interval.
+func antigravityRetryDue(p Paths) bool {
+	if p.ReaderAccess == nil || p.Cache == "" {
+		return false
+	}
+	g, ok := p.ReaderAccess.Grants["antigravity"]
+	if !ok {
+		return false
+	}
+	s := loadAntigravityState(p.Cache)
+	return s.Availability == "not_detected" && s.LoginGeneration != readerGenerationID(g.Generation)
 }

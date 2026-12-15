@@ -181,21 +181,31 @@ do {
             try expect(shared.region(at:CGPoint(x:wake.midX,y:wake.midY)) == .outside,"shared edge cannot wake")
         }}
     }
-    try test("notice priority, distinct shapes, no low-quota-only event") {
+    try test("D466 one dot meaning: blue reset news only; no amber forecast, reserve-expiry or white credits dot") {
         var s=fresh("a",.critical)
         try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"low quota alone is not an event")
         s.drawingCredits=true;s.creditsKnown=true;s.exhaustedQuotaObserved=true
-        s.cards=[DockResetCardSignal(id:"card",expiresAt:now.addingTimeInterval(3600))];s.reset=reset()
+        s.cards=[DockResetCardSignal(id:"card",expiresAt:now.addingTimeInterval(3600))]
         s.forecast=DockForecastSignal(windowID:"5h",validUntil:now.addingTimeInterval(600))
-        try expect(DockNoticeProjection.candidates(for:s,at:now).map(\.key.kind)==[.forecast,.resetAnnounced,.cardsExpiring,.credits],"priority order")
-        s.forecast=nil;try expect(DockNoticeProjection.selected(for:s,at:now)?.key.kind == .cardsExpiring,"card expiry precedes announced reset")
-        let cards=s.cards;s.cards=[];let announced=DockNoticeProjection.selected(for:s,at:now)
-        try expect(announced?.shape == .hollow && announced?.tone == DockNotice.resetAnnouncedTone,"announced hollow, palette tone")
+        try expect(DockNoticeProjection.candidates(for:s,at:now).isEmpty,"forecast, reserve expiry and drawing credits draw no dot")
+        s.reset=reset()
+        let announced=DockNoticeProjection.selected(for:s,at:now)
+        try expect(DockNoticeProjection.candidates(for:s,at:now).count==1 && announced?.key.kind == .resetAnnounced,"only the reset news is a candidate")
+        try expect(announced?.shape == .hollow && announced?.tone == DockNotice.resetAnnouncedTone && announced?.tone == .blue,"announced = hollow blue")
         s.reset=reset(confirmed:true);let confirmed=DockNoticeProjection.selected(for:s,at:now)
-        try expect(confirmed?.tone == DockNotice.resetConfirmedTone && confirmed?.shape == .solid && confirmed?.tone != .white,"confirmed solid, palette tone, never credits white")
-        s.cards=cards;s.reset?.restartedReading=true;try expect(DockNoticeProjection.selected(for:s,at:now)?.key.kind == .cardsExpiring,"reading clears confirmed reset only")
-        s.cards=[];try expect(DockNoticeProjection.selected(for:s,at:now)?.tone == .white,"credits are white")
-        s.creditsKnown=false;try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"unknown credits not fabricated")
+        try expect(confirmed?.tone == .blue && confirmed?.shape == .solid,"confirmed = solid blue")
+        s.reset?.restartedReading=true;try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"a restarted reading clears a direct confirmed reset")
+        s.reset?.kind = .resetCredit;try expect(DockNoticeProjection.selected(for:s,at:now) != nil,"D466: a banked reset only adds to the reserve; a reading never clears it")
+        s.reset?.newsLive=false;try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"a retired news clock removes the dot")
+    }
+    try test("D428 only a reset credit is banked: direct and legacy no-kind announcements are not") {
+        var s=fresh("a",.critical)
+        var credit=reset();credit.kind = .resetCredit
+        s.reset=credit;try expect(DockNoticeProjection.selected(for:s,at:now)?.banked == true,"announced reset credit is banked")
+        var direct=reset();direct.kind = .directReset
+        s.reset=direct;try expect(DockNoticeProjection.selected(for:s,at:now)?.banked == false,"announced direct reset is not banked")
+        s.reset=reset();try expect(DockNoticeProjection.selected(for:s,at:now)?.banked == false,"legacy no-kind announcement defaults to direct, not banked")
+        s.reset=reset(confirmed:true);try expect(DockNoticeProjection.selected(for:s,at:now)?.banked == false,"a confirmed direct reset is not banked")
     }
     try test("notice UTC expiry boundaries and unknown/future readings") {
         var s=fresh("a");s.reset=reset()
@@ -207,10 +217,8 @@ do {
         s.reset?.confirmedDotUntil=now.addingTimeInterval(30*3600);try expect(DockNoticeProjection.selected(for:s,at:now.addingTimeInterval(24*3600-1)) != nil && DockNoticeProjection.selected(for:s,at:now.addingTimeInterval(24*3600))==nil,"D166: a later dot bound is capped at 24h")
         s.reset?.confirmedDotUntil=nil
         s.reset?.confirmedAt=now.addingTimeInterval(1);try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"future confirmation withheld")
-        s.reset=nil;s.cards=[DockResetCardSignal(id:"expired",expiresAt:now),DockResetCardSignal(id:"boundary",expiresAt:now.addingTimeInterval(48*3600)),DockResetCardSignal(id:"late",expiresAt:now.addingTimeInterval(48*3600+1))]
-        try expect(DockNoticeProjection.selected(for:s,at:now)?.key.sourceIDs == ["boundary"],"card 48h inclusive, zero excluded")
-        s.forecast=DockForecastSignal(windowID:"5h",validUntil:now.addingTimeInterval(100));s.dataState = .stale
-        try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"stale personal notices withheld")
+        s.reset=nil;s.dataState = .stale
+        try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"no personal notices without a reset event")
         s.reset=reset();try expect(DockNoticeProjection.selected(for:s,at:now)?.key.kind == .resetAnnounced,"dated public reset does not fabricate personal quota")
     }
     try test("sliver quota state persists independently of one-shot acknowledgements") {
@@ -257,13 +265,10 @@ do {
         try expect(!state.firstAppearance(of:key,on:.sliver) && state.firstAppearance(of:key,on:.menu),"once per surface")
         _=try state.project([],stationBySubscription:[:],at:now);try expect(state.retainedKeyCount==0 && !state.firstAppearance(of:key,on:.sliver),"removed IDs cannot leak pulse/ack memory")
         try rejects(.invalidCatalogue) { _=try state.project([s,s],stationBySubscription:[:],at:now) }
-        s.cards=[DockResetCardSignal(id:"b",expiresAt:now.addingTimeInterval(5)),DockResetCardSignal(id:"a",expiresAt:now.addingTimeInterval(6))];s.reset=nil
-        let one=DockNoticeProjection.selected(for:s,at:now);s.cards.reverse()
-        try expect(one==DockNoticeProjection.selected(for:s,at:now),"card order does not invent a new event")
     }
     try test("acknowledged personal notices do not replay after transient stale reads") {
         var state=DockAttentionState(), s=fresh("a")
-        s.forecast=DockForecastSignal(windowID:"weekly",validUntil:now.addingTimeInterval(600))
+        s.reset=DockResetSignal(id:"weekly",status:.announced,announcedAt:now.addingTimeInterval(-100),scheduledThrough:now.addingTimeInterval(600))
         let key=try state.project([s],stationBySubscription:["a":"one"],at:now).dots[0].notice.key
         try expect(state.firstAppearance(of:key,on:.sliver),"initial semantic appearance")
         try state.acknowledgeDockOpen([s],at:now)
@@ -278,9 +283,9 @@ do {
     }
     try test("acknowledgement is per selected event; lower-priority event is not pre-acknowledged") {
         var state=DockAttentionState(), s=fresh("a")
-        s.reset=reset();s.forecast=DockForecastSignal(windowID:"5h",validUntil:now.addingTimeInterval(60))
+        s.reset=reset("seen")
         try state.acknowledgeDockOpen([s],at:now)
-        s.forecast=nil
+        s.reset=reset()
         let projection=try state.project([s],stationBySubscription:["a":"one"],at:now)
         try expect(projection.dots.first?.notice.key.kind == .resetAnnounced,"unseen reset remains discoverable")
         for i in 0..<1000 {
@@ -307,24 +312,206 @@ do {
         let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:20,resetsAt:now.addingTimeInterval(302400),durationSeconds:604800)
         var input=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);input.dataState = .fresh
         var result=try DockInstrumentProjection.evaluate(input,now:now)
-        try expect(result.outer?.windowID=="5h" && result.inner?.windowID=="week","shortest outer, weekly inner")
+        try expect(result.outer?.windowID=="week" && result.inner?.windowID=="5h","D399: weekly outer, 5-hour inner")
         try expect(result.readout=="20%" && result.selectedWindowID=="week" && result.litTimePoints(positions:37)==19,"selected tightest quota, clock actual time")
         input.selectedWindowID="5h";input.showUsedPercent=true;result=try DockInstrumentProjection.evaluate(input,now:now)
         try expect(result.readout=="20%" && result.status == .normal && result.litTimePoints(positions:37)==23,"used display does not invert status; clock lights time elapsed (D129)")
-        try expect(result.outer?.windowID=="5h" && result.inner?.windowID=="week","pin never swaps quota rings")
+        try expect(result.outer?.windowID=="week" && result.inner?.windowID=="5h","pin never swaps quota rings")
         input.windows=[week]; result=try DockInstrumentProjection.evaluate(input,now:now)
         try expect(result.outer?.windowID=="week" && result.inner==nil,"one weekly window uses the outer ring only")
         let day=DockQuotaWindowInput(id:"day",period:.day,label:"Day",remainingPercent:50,resetsAt:nil,durationSeconds:nil)
         let month=DockQuotaWindowInput(id:"month",period:.month,label:"Month",remainingPercent:30,resetsAt:nil,durationSeconds:nil)
         input.windows=[month,day,five];result=try DockInstrumentProjection.evaluate(input,now:now)
-        try expect(result.outer?.windowID=="5h" && result.inner?.windowID=="month","when weekly is absent the inner ring uses the longest remaining window")
+        try expect(result.outer?.windowID=="month" && result.inner?.windowID=="5h","D399: when weekly is absent the outer ring uses the longest window and the inner ring the shortest")
+    }
+    try test("D661 the number follows the window that stops the user first (CodexBar order)") {
+        func win(_ id:String,_ period:DockQuotaPeriod,_ label:String,_ remaining:Double,reset:TimeInterval?,duration:TimeInterval,runOut:TimeInterval? = nil) -> DockQuotaWindowInput {
+            var w=DockQuotaWindowInput(id:id,period:period,label:label,remainingPercent:remaining,resetsAt:reset.map{now.addingTimeInterval($0)},durationSeconds:duration)
+            w.runOutAt=runOut.map{now.addingTimeInterval($0)};return w
+        }
+        func input(_ windows:[DockQuotaWindowInput]) -> DockInstrumentInput {
+            var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:windows);i.dataState = .fresh;i.bindingWindowSelection=true;return i
+        }
+        let day:TimeInterval=86400,hour:TimeInterval=3600
+        // Worked example 1: weekly 55% (runs out in 2d4h, before its reset in 5d4h) against 5h 46% resetting in 22 minutes (runs out after that).
+        let week=win("week",.week,"Weekly",55,reset:5*day+4*hour,duration:7*day,runOut:2*day+4*hour)
+        let five=win("5h",.fiveHour,"5h",46,reset:22*60,duration:5*hour,runOut:3.9*hour)
+        var r=try DockInstrumentProjection.evaluate(input([week,five]),now:now)
+        try expect(r.selectedWindowID=="week" && r.readout=="55%" && r.status == .warning,"example 1: the weekly window, amber from the forecast")
+        try expect(abs((r.timeLeftFraction ?? 0)-(5*day+4*hour)/(7*day))<0.0001,"example 1: the outer time dots follow the weekly window")
+        try expect(r.outer?.windowID=="week" && r.inner?.windowID=="5h","D399: the arcs stay weekly outer, 5h inner")
+        // Example 2: the 5h window resets and is full again: the number stays on the weekly window.
+        r=try DockInstrumentProjection.evaluate(input([week,win("5h",.fiveHour,"5h",100,reset:5*hour,duration:5*hour)]),now:now)
+        try expect(r.selectedWindowID=="week" && r.readout=="55%","example 2: a reset 5h window does not take the centre")
+        // Example 3: 5h 8% runs out in 40 minutes, before its reset in 2 hours and before the weekly run-out.
+        r=try DockInstrumentProjection.evaluate(input([week,win("5h",.fiveHour,"5h",8,reset:2*hour,duration:5*hour,runOut:40*60)]),now:now)
+        try expect(r.selectedWindowID=="5h" && r.readout=="8%" && r.status == .critical,"example 3: the 5h window, red")
+        try expect(abs((r.timeLeftFraction ?? 0)-2*hour/(5*hour))<0.0001,"example 3: the time dots follow the 5h window")
+        // Order: used up beats a forecast; the earliest run-out beats a lower number; no forecast falls back to least remaining.
+        r=try DockInstrumentProjection.evaluate(input([week,win("5h",.fiveHour,"5h",0,reset:hour,duration:5*hour)]),now:now)
+        try expect(r.selectedWindowID=="5h","a used-up window comes first")
+        var full=input([week,win("5h",.fiveHour,"5h",0,reset:hour,duration:5*hour)]);full.fullWindowIDs=["5h"]
+        try expect(try DockInstrumentProjection.evaluate(full,now:now).selectedWindowID=="week","a window that may run over is full, not used up (D507)")
+        let early=win("5h",.fiveHour,"5h",70,reset:4*hour,duration:5*hour,runOut:hour)
+        try expect(try DockInstrumentProjection.evaluate(input([week,early]),now:now).selectedWindowID=="5h","the earliest forecast run-out wins over a lower number")
+        let plainWeek=win("week",.week,"Weekly",30,reset:5*day,duration:7*day),plainFive=win("5h",.fiveHour,"5h",60,reset:hour,duration:5*hour)
+        try expect(try DockInstrumentProjection.evaluate(input([plainFive,plainWeek]),now:now).selectedWindowID=="week","no forecast: the least remaining")
+        try expect(DockBindingWindow.rule([.init(id:"a",remaining:50,resetsAt:nil,runOutAt:nil)],now:now)?.id=="a","single candidate")
+    }
+    try test("D661a hysteresis: switch on a changed run-out state or 10 points, hold 10 minutes, reset leaves at once, pin never moves") {
+        let hour:TimeInterval=3600
+        func cand(_ id:String,_ remaining:Double,reset:TimeInterval = 5*hour,runOut:TimeInterval? = nil) -> DockBindingWindow.Candidate {
+            .init(id:id,remaining:remaining,resetsAt:now.addingTimeInterval(reset),runOutAt:runOut.map{now.addingTimeInterval($0)})
+        }
+        func pick(_ list:[DockBindingWindow.Candidate],at offset:TimeInterval,_ memory:DockWindowSelectionMemory) -> String? {
+            DockBindingWindow.select(list,now:now.addingTimeInterval(offset),memory:memory)?.id
+        }
+        // Both plain: a lower number alone must be 10 points lower and held for 10 minutes.
+        var m=DockWindowSelectionMemory()
+        try expect(pick([cand("week",40),cand("5h",50)],at:0,m)=="week","first choice is the rule's")
+        try expect(pick([cand("week",40),cand("5h",31)],at:20*60,m)=="week","9 points lower does not switch")
+        try expect(pick([cand("week",40),cand("5h",30)],at:20*60,m)=="5h","10 points lower switches after the hold")
+        // The hold: a state change inside 10 minutes waits for the 10th.
+        m=DockWindowSelectionMemory()
+        try expect(pick([cand("week",40),cand("5h",50)],at:0,m)=="week","start")
+        try expect(pick([cand("week",40),cand("5h",50,runOut:1800)],at:9*60,m)=="week","the run-out state changed but the hold is not over")
+        try expect(pick([cand("week",40),cand("5h",50,runOut:1800)],at:10*60,m)=="5h","the run-out state changed and the hold is over")
+        try expect(pick([cand("week",40),cand("5h",50,runOut:1800)],at:11*60,m)=="5h","stays")
+        // A reset (the window drops out of the candidates) leaves at once, inside the hold.
+        m=DockWindowSelectionMemory()
+        try expect(pick([cand("week",40),cand("5h",20)],at:0,m)=="5h","5h chosen")
+        try expect(pick([cand("week",40)],at:60,m)=="week","a window that reset leaves at once")
+        try expect(pick([cand("week",40),cand("5h",100)],at:120,m)=="week","and a refilled 5h window does not pull the number back")
+        // No memory: no hysteresis. A pinned window never reaches the selector.
+        try expect(DockBindingWindow.select([cand("week",40),cand("5h",50)],now:now,memory:nil)?.id=="week","no memory, plain rule")
+        let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:40,resetsAt:now.addingTimeInterval(5*hour),durationSeconds:604800)
+        let five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:10,resetsAt:now.addingTimeInterval(hour),durationSeconds:18000)
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh;i.selectedWindowID="week";i.bindingWindowSelection=true
+        i.selectionMemory=DockWindowSelectionMemory()
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).selectedWindowID=="week","a pinned window never switches")
+        i.selectedWindowID=nil
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).selectedWindowID=="5h","unpinned follows the rule")
+        try expect(try DockInstrumentProjection.evaluate(i,now:now.addingTimeInterval(1)).selectedWindowID=="5h","and repeated evaluation is stable")
+    }
+    try test("D661-1 a used-up window beats a held forecast window even inside the 10-point gap") {
+        let hour:TimeInterval=3600
+        func cand(_ id:String,_ remaining:Double,runOut:TimeInterval? = nil) -> DockBindingWindow.Candidate {
+            .init(id:id,remaining:remaining,resetsAt:now.addingTimeInterval(5*hour),runOutAt:runOut.map{now.addingTimeInterval($0)})
+        }
+        let m=DockWindowSelectionMemory()
+        try expect(DockBindingWindow.select([cand("week",8,runOut:hour),cand("5h",60)],now:now,memory:m)?.id=="week","the forecast weekly window is held")
+        // 11 minutes later 5h is used up while weekly is still 8% with its forecast: eight points apart.
+        let later=now.addingTimeInterval(11*60)
+        try expect(DockBindingWindow.select([cand("week",8,runOut:hour),cand("5h",0)],now:later,memory:m)?.id=="5h","used up is a different state from forecast")
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[
+            DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:0,resetsAt:later.addingTimeInterval(hour),durationSeconds:18000),
+            {var w=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:8,resetsAt:later.addingTimeInterval(5*hour),durationSeconds:604800);w.runOutAt=later.addingTimeInterval(hour);return w}()])
+        i.dataState = .fresh;i.bindingWindowSelection=true;i.selectionMemory=DockWindowSelectionMemory()
+        let r=try DockInstrumentProjection.evaluate(i,now:later)
+        try expect(r.selectedWindowID=="5h" && r.readout=="0%" && r.status == .critical,"the centre shows the used-up 5h window in red")
+    }
+    try test("D661-2 a refilled window with the same ID is not held after its reset") {
+        func cand(_ id:String,_ remaining:Double,reset:TimeInterval,runOut:TimeInterval? = nil) -> DockBindingWindow.Candidate {
+            .init(id:id,remaining:remaining,resetsAt:now.addingTimeInterval(reset),runOutAt:runOut.map{now.addingTimeInterval($0)})
+        }
+        let m=DockWindowSelectionMemory()
+        // Five minutes before its reset 5h is forecast to run out first and is selected.
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600,runOut:3600),cand("5h",5,reset:300,runOut:200)],now:now,memory:m)?.id=="5h","5h selected before its reset")
+        // Just after the reset: same ID, new reset date, 100% remaining; no snapshot in between dropped it.
+        let after=now.addingTimeInterval(330)
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600,runOut:3600),cand("5h",100,reset:330+18000)],now:after,memory:m)?.id=="week","the refilled 5h window releases at once")
+        // Jitter in the reset date inside one cycle is not a reset.
+        let k=DockWindowSelectionMemory()
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600),cand("5h",20,reset:3600)],now:now,memory:k)?.id=="5h","start")
+        try expect(DockBindingWindow.select([cand("week",40,reset:5*3600),cand("5h",25,reset:3601)],now:now.addingTimeInterval(60),memory:k)?.id=="5h","a small date change before the reset keeps the hold")
+    }
+    try test("D661-3 only the widget opts into the binding-window choice; the menu readout keeps the least remaining") {
+        let hour:TimeInterval=3600,day:TimeInterval=86400
+        var week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:55,resetsAt:now.addingTimeInterval(5*day),durationSeconds:7*day)
+        week.runOutAt=now.addingTimeInterval(2*day)
+        var five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:46,resetsAt:now.addingTimeInterval(22*60),durationSeconds:5*hour)
+        five.runOutAt=now.addingTimeInterval(3.9*hour)
+        var menu=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);menu.dataState = .fresh
+        var widget=menu;widget.bindingWindowSelection=true;widget.selectionMemory=DockWindowSelectionMemory()
+        try expect(try DockInstrumentProjection.evaluate(widget,now:now).readout=="55%","the widget shows weekly")
+        try expect(try DockInstrumentProjection.evaluate(menu,now:now).readout=="46%","the menu input never opts in, so it keeps 46%")
+        try expect(try DockInstrumentProjection.evaluate(menu,now:now).selectedWindowID=="5h","and again after a widget evaluation")
+    }
+    try test("D661a A1 tag: only with two or more windows, localized, clear of the dot and the alias line") {
+        let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:20,resetsAt:nil,durationSeconds:nil)
+        let five=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:80,resetsAt:nil,durationSeconds:nil)
+        var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[week,five]);i.dataState = .fresh;i.bindingWindowSelection=true
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="周","weekly in Chinese")
+        i.englishLabels=true
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="wk","weekly in English")
+        i.selectedWindowID="5h"
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag=="5h","5h in both languages")
+        i.windows=[week]
+        try expect(try DockInstrumentProjection.evaluate(i,now:now).windowTag==nil,"a single window has no tag")
+        try expect(DockBindingWindow.tag(period:.day,english:false)=="日" && DockBindingWindow.tag(period:.month,english:true)=="mo" && DockBindingWindow.tag(period:.other,english:true)==nil,"other general windows")
+        // Geometry at the large size (u = 1): readout 56 x 16, alert dot at +22 (12 wide), alias line 56 x 12 at -12.
+        for (d,numberAdvance) in [(CGFloat(52),CGFloat(31.2)),(CGFloat(44),CGFloat(26.4))] {
+            let u=d/52
+            let readout=CGRect(x:-28*u,y:-8*u,width:56*u,height:16*u)
+            let dot=CGRect(x:16*u,y:-6*u,width:12*u,height:12*u),alias=CGRect(x:-28*u,y:-18*u,width:56*u,height:12*u)
+            let size=DockWindowTagGeometry.pointSize(diameter:d)
+            let rect=DockWindowTagGeometry.rect(readout:readout,numberAdvance:numberAdvance,tagAdvance:size*1.1,tagHeight:ceil(size*1.2),gap:2.6*u,avoiding:[dot,alias])
+            try expect(rect != nil,"the tag fits at d=\(d)")
+            if let rect {
+                try expect(rect.maxX<=readout.midX-numberAdvance/2,"the tag ends left of the number")
+                try expect(!rect.intersects(dot) && !rect.intersects(alias),"the tag never touches the dot or the alias line")
+                try expect(abs(rect.midY-readout.midY)<0.001,"the tag shares the number's centre line")
+            }
+        }
+        try expect(DockWindowTagGeometry.pointSize(diameter:52)==8.5 && DockWindowTagGeometry.pointSize(diameter:30)==6.5,"size 8.5 u with a 6.5 pt floor")
+        try expect(DockWindowTagGeometry.rect(readout:CGRect(x:0,y:0,width:56,height:16),numberAdvance:30,tagAdvance:8,tagHeight:10,gap:2,avoiding:[CGRect(x:0,y:0,width:20,height:16)])==nil,"a blocked tag is dropped, never overlapped")
+    }
+    try test("D399 urgency shows on the inner ring by colour and brightness, not by position") {
+        func reading(five:Double,week:Double) throws -> DockInstrumentReading {
+            let a=DockQuotaWindowInput(id:"5h",period:.fiveHour,label:"5h",remainingPercent:five,resetsAt:nil,durationSeconds:nil)
+            let b=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:week,resetsAt:nil,durationSeconds:nil)
+            var i=DockInstrumentInput(id:"s",name:"Synthetic",windows:[a,b]);i.dataState = .fresh
+            return try DockInstrumentProjection.evaluate(i,now:now)
+        }
+        let urgent=try reading(five:10,week:90), calm=try reading(five:90,week:90)
+        try expect(urgent.outer?.windowID=="week" && urgent.inner?.windowID=="5h","urgent 5 h keeps its inner position")
+        try expect(urgent.inner?.status == .critical && urgent.outer?.status == .normal,"urgent 5 h ring takes its own status colour")
+        try expect(urgent.readout=="10%" && urgent.selectedWindowID=="5h","the centre number stays the window with least remaining")
+        try expect(DockRingBrightness.arcOpacity(base:0.85,status:.critical,isInner:true)==1 && DockRingBrightness.arcOpacity(base:0.85,status:.warning,isInner:true)==1,"urgent inner arcs draw at full brightness")
+        try expect(DockRingBrightness.arcOpacity(base:0.85,status:.normal,isInner:true)==0.85 && DockRingBrightness.arcOpacity(base:0.85,status:.critical,isInner:false)==0.85,"calm inner and any outer arcs keep the recipe brightness")
+        try expect(calm.inner?.status == .normal,"a calm 5 h ring stays normal")
+        let low=try reading(five:90,week:10)
+        try expect(low.outer?.status == .critical && low.inner?.status == .normal && low.selectedWindowID=="week","a tight weekly shows on the outer ring and the centre")
+    }
+    try test("D399 a single-window subscription shows one ring") {
+        for period in [DockQuotaPeriod.fiveHour,.week] {
+            let w=DockQuotaWindowInput(id:"only",period:period,label:"Only",remainingPercent:40,resetsAt:nil,durationSeconds:nil)
+            var i=DockInstrumentInput(id:"s",name:"Synthetic",windows:[w]);i.dataState = .fresh
+            let r=try DockInstrumentProjection.evaluate(i,now:now)
+            try expect(r.outer?.windowID=="only" && r.inner==nil,"one window is the outer ring alone")
+        }
     }
     try test("B06 boundary status and unknown/stale/passed resets are not invented fuel") {
+        // D539: inclusive fixed thresholds, plus an independent run-out forecast.
         for (r,expected) in [(0.0,DockQuotaStatus.critical),(25.0,.critical),(25.01,.warning),(26.0,.warning),(50.0,.warning),(50.01,.normal),(51.0,.normal),(100.0,.normal)] {
             let w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:r,resetsAt:nil,durationSeconds:nil)
             var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[w]);i.dataState = .fresh
             let p=try DockInstrumentProjection.evaluate(i,now:now)
             try expect(p.status==expected && p.timeLeftFraction==nil,"quota threshold with unknown reset time")
+        }
+        // Above 50%, the estimate warns only while it still runs out before reset.
+        for (runOut,reset,expected) in [(3600.0,7200.0,DockQuotaStatus.warning),(7200.0,7200.0,.normal),(9000.0,7200.0,.normal),(-60.0,7200.0,.normal)] {
+            var w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:60,resetsAt:now.addingTimeInterval(reset),durationSeconds:18000)
+            w.runOutAt=now.addingTimeInterval(runOut)
+            var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[w]);i.dataState = .fresh
+            let p=try DockInstrumentProjection.evaluate(i,now:now)
+            try expect(p.status==expected && p.outer?.status==expected,"decision 2: amber = run-out before reset (\(runOut) vs \(reset))")
+        }
+        do {
+            var w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:20,resetsAt:now.addingTimeInterval(7200),durationSeconds:18000)
+            w.runOutAt=now.addingTimeInterval(600)
+            var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[w]);i.dataState = .fresh
+            try expect(try DockInstrumentProjection.evaluate(i,now:now).status == .critical,"red wins over amber at or under the red line")
         }
         var w=DockQuotaWindowInput(id:"month",period:.month,label:"Monthly",remainingPercent:30,resetsAt:now.addingTimeInterval(5000),durationSeconds:nil)
         var i=DockInstrumentInput(id:"sub",name:"Synthetic",windows:[w]);i.dataState = .fresh
@@ -335,6 +522,23 @@ do {
         try expect(old.dataState == .stale && old.readout=="--" && old.outer?.fraction==nil && old.litTimePoints(positions:37)==nil,"stale is neither zero nor full")
         i.dataState = .fresh;i.windows[0].resetsAt=now
         try expect(try DockInstrumentProjection.evaluate(i,now:now).readout=="--","passed reset retires quota")
+    }
+    try test("D539 owner weekly reading, settings changes and retained colour") {
+        var weekly = DockQuotaWindowInput(id: "weekly", period: .week, label: "Week", remainingPercent: 26,
+                                         resetsAt: now.addingTimeInterval(160 * 3600), durationSeconds: 168 * 3600)
+        var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [weekly])
+        input.dataState = .fresh
+        try expect(try DockInstrumentProjection.evaluate(input, now: now).outer?.status == .warning, "26% with 6d16h left is yellow")
+        try expect(DockCardAlertRule.alert(input: input, now: now)?.severity == .warning, "the card shares the threshold")
+        weekly.remainingPercent = 24; input.windows = [weekly]
+        try expect(try DockInstrumentProjection.evaluate(input, now: now).status == .critical, "24% is red")
+        weekly.remainingPercent = 45; input.windows = [weekly]
+        try expect(try DockInstrumentProjection.evaluate(input, now: now, yellowBelow: 40).status == .normal, "the selected warning threshold is used")
+        try expect(DockCardAlertRule.alert(input: input, yellowBelow: 40, now: now) == nil, "the card uses the changed threshold")
+        weekly.validity = .retained(observedAt: now.addingTimeInterval(-1800), until: now.addingTimeInterval(3600))
+        input.windows = [weekly]; input.dataState = .stale
+        let retained = try DockInstrumentProjection.evaluate(input, now: now)
+        try expect(retained.remainingPercent == 45 && retained.status == .unknown, "retained value has neutral colour")
     }
     try test("D129 clock dots follow the remaining/used choice") {
         func lit(_ left:Double,used:Bool)throws->Int?{
@@ -364,15 +568,15 @@ do {
             let rem=try reading(r,used:false),used=try reading(r,used:true)
             let remOuter:Double=rem.outer?.fraction ?? -1, remInner:Double=rem.inner?.fraction ?? -1
             let usedOuter:Double=used.outer?.fraction ?? -1, usedInner:Double=used.inner?.fraction ?? -1
-            let remTruth:Double=used.outer?.remainingFraction ?? -1
-            try expect(abs(remOuter-r/100)<1e-9 && abs(remInner-(100-r)/100)<1e-9,"remaining mode arcs = remaining")
-            try expect(abs(usedOuter-(1-r/100))<1e-9 && abs(usedInner-r/100)<1e-9,"used mode arcs = used")
+            let remTruth:Double=used.inner?.remainingFraction ?? -1
+            try expect(abs(remInner-r/100)<1e-9 && abs(remOuter-(100-r)/100)<1e-9,"remaining mode arcs = remaining")
+            try expect(abs(usedInner-(1-r/100))<1e-9 && abs(usedOuter-r/100)<1e-9,"used mode arcs = used")
             try expect(rem.outer?.status==used.outer?.status && rem.inner?.status==used.inner?.status && rem.status==used.status,"colours identical across modes")
-            try expect(rem.outer?.remainingFraction==used.outer?.remainingFraction && abs(remTruth-r/100)<1e-9,"remaining truth identical across modes")
+            try expect(rem.inner?.remainingFraction==used.inner?.remainingFraction && abs(remTruth-r/100)<1e-9,"remaining truth identical across modes")
         }
         let empty=try reading(0,used:true),full=try reading(100,used:true)
-        try expect(empty.outer?.fraction==1 && empty.outer?.status == .critical && empty.outer?.remainingFraction==0,"0% remaining: full used arc, still critical and used-up")
-        try expect(full.outer?.fraction==0 && full.outer?.status == .normal && full.outer?.remainingFraction==1,"100% remaining: empty used arc, still normal")
+        try expect(empty.inner?.fraction==1 && empty.inner?.status == .critical && empty.inner?.remainingFraction==0,"0% remaining: full used arc, still critical and used-up")
+        try expect(full.inner?.fraction==0 && full.inner?.status == .normal && full.inner?.remainingFraction==1,"100% remaining: empty used arc, still normal")
         let unknown=DockQuotaArc(windowID:"x",fraction:nil,status:.unknown)
         try expect(unknown.remainingFraction==nil,"unknown stays unknown")
     }
@@ -385,7 +589,7 @@ do {
                     input.showUsedPercent = used
                     let reading = try DockInstrumentProjection.evaluate(input,now:now,redBelow:threshold)
                     let expected:DockQuotaStatus = remaining <= threshold ? .critical:.warning
-                    try expect(reading.status == expected && reading.outer?.status == expected,"readout mode never changes inclusive remaining threshold on the five-hour outer ring")
+                    try expect(reading.status == expected && reading.outer?.status == expected,"readout mode never changes inclusive remaining threshold on a single-window ring")
                 }
             }
         }
@@ -624,6 +828,67 @@ do {
         input.dataState = .stale
         let stale=try DockCardProjection.content(input:input,at:now)
         try expect(stale.rows.allSatisfy{$0.value=="--" && $0.remainingFraction==nil},"stale data does not regain actionable quota")
+    }
+    try test("WP-15 DOCK-3.2-50 a kept reading has no status colour, dims after an hour, and lapses at reset"){
+        let reset=now.addingTimeInterval(7200)
+        func kept(observedAgo:TimeInterval,until:Date,state:DockDataState = .stale)->DockInstrumentInput{
+            var w=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:12,resetsAt:until,durationSeconds:18000)
+            w.validity = .retained(observedAt:now.addingTimeInterval(-observedAgo),until:until)
+            var i=DockInstrumentInput(id:"a",name:"Synthetic",windows:[w]);i.dataState=state;return i
+        }
+        let recent=try DockInstrumentProjection.evaluate(kept(observedAgo:30*60,until:reset),now:now)
+        try expect(recent.readout=="12%" && recent.status == .unknown && !recent.readoutDimmed && recent.outer?.status == .unknown,"D539: the number stays readable and the stale ring is neutral")
+        let old=try DockInstrumentProjection.evaluate(kept(observedAgo:3*3600,until:reset),now:now)
+        try expect(old.readout=="12%" && old.status == .unknown && old.readoutDimmed && old.outer?.status == .unknown && old.outer?.fraction==0.12,"after an hour the number stays and the ring dims")
+        let boundary=try DockInstrumentProjection.evaluate(kept(observedAgo:3600,until:reset),now:now)
+        try expect(boundary.readoutDimmed,"exactly one hour is dim")
+        let afterReset=try DockInstrumentProjection.evaluate(kept(observedAgo:30*60,until:now),now:now)
+        try expect(afterReset.readout=="--" && afterReset.remainingPercent==nil,"the window has reset: --")
+        let notStale=try DockInstrumentProjection.evaluate(kept(observedAgo:60,until:reset,state:.fresh),now:now)
+        try expect(notStale.readout=="--","a kept window is shown only for a stale member, never as current")
+        let unavailable=try DockInstrumentProjection.evaluate(kept(observedAgo:60,until:reset,state:.unavailable),now:now)
+        try expect(unavailable.readout=="--" && unavailable.status == .unknown,"unreadable keeps the ring with a dim --")
+        let future=try DockInstrumentProjection.evaluate(kept(observedAgo:-60,until:reset),now:now)
+        try expect(future.readout=="--","a reading from the future is not kept")
+        try expect(DockStaleRule.dimsAt(observedAt:now.addingTimeInterval(-600),now:now)==now.addingTimeInterval(3000) && DockStaleRule.dimsAt(observedAt:now.addingTimeInterval(-7200),now:now)==nil,"the dim boundary is a recompute time until it passes")
+        let card=try DockCardProjection.content(input:kept(observedAgo:3*3600,until:reset),selectedWindowID:"five",at:now)
+        try expect(card.rows[0].value=="12%" && card.rows[0].tone == .unknown && card.rows[0].emphasised,"the card keeps the dim number on the lit row")
+        let alert=DockCardAlertRule.alert(input:kept(observedAgo:60,until:reset),now:now)
+        try expect(alert==nil,"a kept reading never alerts (V1-FINAL §12)")
+    }
+    try test("WP-15 DOCK-3.8-51 today row halves and DOCK-3.8-52 alert choice"){
+        try expect(DockWidgetFigures.tokens(980)=="980" && DockWidgetFigures.tokens(1_200)=="1.2k" && DockWidgetFigures.tokens(33_900_000)=="33.9M" && DockWidgetFigures.tokens(212_000_000)=="212M" && DockWidgetFigures.tokens(1_500_000_000)=="1.5B" && DockWidgetFigures.tokens(999_960)=="1M" && DockWidgetFigures.tokens(2_000)=="2k","V1-FINAL §0 token figures, never truncated")
+        try expect(DockWidgetFigures.duration(minutes:40)=="40m" && DockWidgetFigures.duration(minutes:198)=="3h18" && DockWidgetFigures.duration(minutes:119.7)=="2h00" && DockWidgetFigures.duration(minutes:5*1440+18*60)=="5d18h","V1-FINAL §0 durations")
+        let both=DockTodayRow.make(label:"今日",cost:"≈$10.2",tokens:33_900_000,running:"1 个在跑",tokensPerSecond:65.6)
+        try expect(both?.value=="33.9M ≈$10.2" && both?.detail=="● 1 个在跑 · 66 t/s" && both?.kind == .statistic,"left amount, right now")
+        let noCost=DockTodayRow.make(label:"今日",cost:nil,tokens:33_900_000,running:nil,tokensPerSecond:nil)
+        try expect(noCost?.value=="33.9M" && noCost?.detail=="","until WP-06 there is no ≈$ and an absent half is left out")
+        let rightOnly=DockTodayRow.make(label:"Today",cost:nil,tokens:0,running:nil,tokensPerSecond:61)
+        try expect(rightOnly?.value=="" && rightOnly?.detail=="61 t/s","the right half alone stays on the right")
+        try expect(DockTodayRow.make(label:"Today",cost:nil,tokens:nil,running:nil,tokensPerSecond:nil)==nil,"no today row when both halves are absent, never -- · -- t/s")
+        var five=DockQuotaWindowInput(id:"five",period:.fiveHour,label:"5h",remainingPercent:40,resetsAt:now.addingTimeInterval(7200),durationSeconds:18000)
+        let week=DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:20,resetsAt:now.addingTimeInterval(86400),durationSeconds:604800)
+        var input=DockInstrumentInput(id:"a",name:"Claude",windows:[five,week]);input.dataState = .fresh
+        let red=DockCardAlertRule.alert(input:input,runOutTimes:["five":now.addingTimeInterval(2400)],redBelow:25,now:now)
+        try expect(red?.windowID=="week" && red?.severity == .critical,"red beats amber")
+        five.remainingPercent=60;input.windows=[five,DockQuotaWindowInput(id:"week",period:.week,label:"Weekly",remainingPercent:70,resetsAt:nil,durationSeconds:nil)]
+        let amber=DockCardAlertRule.alert(input:input,runOutTimes:["five":now.addingTimeInterval(2400)],redBelow:25,now:now)
+        try expect(amber?.windowID=="five" && amber?.severity == .warning && amber?.runOutAt==now.addingTimeInterval(2400),"amber: forecast to run out before the reset")
+        try expect(DockCardAlertRule.alert(input:input,runOutTimes:["five":now.addingTimeInterval(9000)],redBelow:25,now:now)==nil,"a run-out after the reset is not an alert")
+        try expect(DockCardAlertRule.alert(input:input,redBelow:25,now:now)==nil,"a healthy card has no footer")
+        input.dataState = .stale
+        try expect(DockCardAlertRule.alert(input:input,runOutTimes:["five":now.addingTimeInterval(2400)],redBelow:25,now:now)==nil,"stale never alerts")
+        // D507 step 3 / Pulse b22fcc3: a limit that may run over is full at 100%, never an alert; the same window without the flag is used up.
+        five.remainingPercent=0;input.windows=[five];input.dataState = .fresh
+        let spent=DockCardAlertRule.alert(input:input,redBelow:25,now:now)
+        try expect(spent?.usedUp == true && spent?.severity == .critical,"a spent window is a used-up red alert")
+        try expect(DockCardAlertRule.alert(input:input,fullWindowIDs:["five"],redBelow:25,now:now)==nil,"a full window (may run over) raises no used-up alert")
+        // The ring draws red only when the arc is used up; a full window projects a 100 % normal arc, a spent one a 0 % critical arc.
+        let spentRing=try DockInstrumentProjection.evaluate(input,now:now).outer
+        try expect(spentRing?.remainingFraction == 0 && spentRing?.status == .critical,"a spent window ring is used up (red)")
+        input.fullWindowIDs=["five"]
+        let fullRing=try DockInstrumentProjection.evaluate(input,now:now).outer
+        try expect(fullRing?.fraction == 1 && fullRing?.remainingFraction == 1 && fullRing?.status == .normal,"a full window ring is 100 % in the normal ink, not red")
     }
     try test("P04 cyclic interpolation keeps exact poses and bounded adjacent weights"){
         for index in 0..<9 {

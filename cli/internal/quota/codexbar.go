@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"math"
 	"net/http"
@@ -39,7 +40,7 @@ const (
 	// CodexBarEvery: how often a refresh may run CodexBar; when every provider failed, wait longer.
 	CodexBarEvery      = 10 * time.Minute
 	codexbarRetryAfter = 30 * time.Minute
-	codexbarKeep       = 6 * time.Hour
+	codexbarKeep       = QuotaWindowKeep
 	codexbarTimeout    = 60 * time.Second // per provider; Kiro alone may take 20 s
 	codexbarMaxOut     = 1 << 20
 	codexbarMaxArchive = 200 << 20
@@ -169,12 +170,14 @@ func CodexBarBin(cache, home string) string {
 	if p := filepath.Join(codexbarPinnedDir(cache), "CodexBarCLI"); executable(p) {
 		return p
 	}
+	// A copy that resolves inside CodexBar.app (a Homebrew cask link) is skipped: ModelPlan never
+	// runs a program inside another app's bundle (owner build-6 #14); the pinned copy serves.
 	for _, name := range []string{"codexbar", "CodexBarCLI"} {
-		if p, err := exec.LookPath(name); err == nil {
+		if p, err := exec.LookPath(name); err == nil && !toolcli.InsideOtherApp(p) {
 			return p
 		}
 		for _, d := range []string{"/opt/homebrew/bin", "/usr/local/bin", filepath.Join(home, ".local", "bin")} {
-			if p := filepath.Join(d, name); executable(p) {
+			if p := filepath.Join(d, name); executable(p) && !toolcli.InsideOtherApp(p) {
 				return p
 			}
 		}
@@ -373,19 +376,32 @@ func untar(archive []byte, dir string) error {
 // ---- The cached reading.
 
 type codexbarEntry struct {
-	Admission   *consent.CaptureStamp `json:"admission,omitempty"`
-	ErrorCode   string                `json:"errorCode,omitempty"`
-	CursorState string                `json:"cursorState,omitempty"`
-	Region      string                `json:"region,omitempty"`
-	KeyEnv      string                `json:"keyEnv,omitempty"`
-	Provider    string                `json:"provider"`
-	Source      string                `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
-	Status      string                `json:"status"`           // ok | estimated | error
-	Error       string                `json:"error,omitempty"`
-	Plan        string                `json:"plan,omitempty"`
+	// In memory only (ZCode sign-in route): the generation of the account the read opened, and
+	// whether that was another account than the read was admitted for (macrev2-1284-5).
+	zcodeGeneration string
+	zcodeMismatch   bool
+
+	Admission *consent.CaptureStamp `json:"admission,omitempty"`
+	// ReadingGeneration: keyed consent reading generation of a native reading (macrevb-1356-3).
+	ReadingGeneration string `json:"readingGeneration,omitempty"`
+	ErrorCode         string `json:"errorCode,omitempty"`
+	CursorState       string `json:"cursorState,omitempty"`
+	Region            string `json:"region,omitempty"`
+	KeyEnv            string `json:"keyEnv,omitempty"`
+	Provider          string `json:"provider"`
+	Source            string `json:"source,omitempty"` // CodexBar's: api | web | cli | oauth | local | …
+	Status            string `json:"status"`           // ok | estimated | error
+	Error             string `json:"error,omitempty"`
+	Plan              string `json:"plan,omitempty"`
 	// DetectedKeyRef (D90, owner 2026-11-14): the local reference (identity.go) of the GLM key detected on
 	// this Mac at this reading, "" when none. Compared with the entered key's reference; never a key.
 	DetectedKeyRef string `json:"detectedKeyRef,omitempty"`
+	// ManualKeyGeneration (sampling 11-21 S8): the pasted-key generation (manualKeyGenerations, at least 1 once a key
+	// is saved) this GLM entry was read with; 0 when it was not read with a pasted key. While a key is pasted, only an
+	// entry of the current generation is shown.
+	ManualKeyGeneration uint64 `json:"manualKeyGeneration,omitempty"`
+	// ZCodeLoginGeneration binds this capture to the scope watermark and provider file metadata.
+	ZCodeLoginGeneration string `json:"zcodeLoginGeneration,omitempty"`
 	// NativeNextAttemptAt preserves a legacy request deadline when a key change erases its reading.
 	NativeNextAttemptAt *time.Time `json:"nativeNextAttemptAt,omitempty"`
 	ObservedAt          time.Time  `json:"observedAt"`
@@ -395,6 +411,8 @@ type codexbarEntry struct {
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// ReportedModels (D99): model slugs the tool itself lists for the signed-in account; slugs only.
 	ReportedModels []string `json:"reportedModels,omitempty"`
+	// Cards: the account's reserve (extra resets) when the reader reads one (ZCode Coding Plan, zcode_reset.go).
+	Cards []Card `json:"cards,omitempty"`
 
 	identity string
 }
@@ -564,13 +582,16 @@ func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fen
 	if !consent.CurrentFence(fence) {
 		return nil, errors.New("consent changed; helper usage not started")
 	}
-	cmd := exec.CommandContext(ctx, bin, "--provider", provider, "--format", "json", "--json-only")
+	cmd, err := toolcli.Command(ctx, bin, "--provider", provider, "--format", "json", "--json-only")
+	if err != nil {
+		return nil, err
+	}
 	cmd.Env = codexBarConfigEnvironment(class, config)
 	cmd.Stdin = nil
 	cmd.Stderr = io.Discard
 	var out bytes.Buffer
 	cmd.Stdout = &limited{w: &out, n: codexbarMaxOut}
-	err = cmd.Run()
+	err = toolcli.Run(cmd)
 	if ctx.Err() != nil {
 		return out.Bytes(), errors.New("timed out")
 	}
@@ -785,6 +806,9 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 		if ok && e.Status == "ok" && !captureAllowed(p, prov, e.Admission, true) {
 			ok = false
 		}
+		if ok {
+			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
+		}
 		switch {
 		case s == nil:
 			st.Status, st.Reason = "missing", "no CodexBar reading yet"
@@ -792,8 +816,8 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason, st.ErrorCode = "unreadable", ReaderErrorCode(s.Error), ReaderErrorCode(s.Error)
 		case !ok:
 			st.Status, st.Reason = "missing", "not read yet"
-		case now.Sub(e.ObservedAt) > codexbarKeep || e.ObservedAt.After(now.Add(5*time.Minute)):
-			st.Status, st.Reason = "stale", "last reading older than 6 hours"
+		case !now.Before(e.ObservedAt.Add(codexbarKeep)) && len(e.Windows) == 0 || e.ObservedAt.After(now.Add(5*time.Minute)):
+			st.Status, st.Reason = "stale", quotaKeepReason()
 		case e.Status == "estimated":
 			st.Status, st.Reason = "estimated", "CodexBar only estimated from this machine's history; not shown as quota"
 		case e.Status != "ok":

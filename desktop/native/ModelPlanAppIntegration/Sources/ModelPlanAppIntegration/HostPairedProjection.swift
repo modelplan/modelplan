@@ -57,9 +57,13 @@ import ModelPlanDock
                 remainingPercent: fact.remainingPercent, resetsAt: fact.resetsAt,
                 issuedAt: fact.issuedAt, until: fact.until)
         }
+        let retained = pair.retainedWindows.map { fact in
+            HostRetainedWindowFact(memberID: fact.memberID, windowID: fact.windowID, remainingPercent: fact.remainingPercent,
+                resetsAt: fact.resetsAt, observedAt: fact.observedAt, until: fact.until)
+        }
         do {
             let result = try HostVerifiedWindowAdapter.candidate(.init(content: pair.content,
-                deadline: deadline, verifiedWindows: proofs, evaluatedAt: context.now,
+                deadline: deadline, verifiedWindows: proofs, retainedWindows: retained, evaluatedAt: context.now,
                 sourceToken: token, language: provider.language), sourceIsCurrent: isCurrent)
             guard isCurrent(token) else { throw HostVerifiedWindowError.staleSnapshot }
             evaluatedAt = context.now
@@ -77,12 +81,18 @@ import ModelPlanDock
     private var value: DockContent?
     private var evaluatedAt: Date?
     var isCurrent: (@MainActor () -> Bool)?
+    /// b8-owner-63: true while the engine reconnects under the same consent (`EngineDockMenuProvider.holdsLastReading`).
+    /// The admitted content then stays as it is, without the currency check that would drop it and blank the widget.
+    var isHeld: (@MainActor () -> Bool)?
     var onStale: (@MainActor () -> Void)?
     var fallbackText: (@MainActor () -> String?)?
     func install(_ value: DockContent, evaluatedAt: Date) {
         self.value = value; self.evaluatedAt = evaluatedAt
     }
     func clear() { value = nil; evaluatedAt = nil }
+    /// B9: whether a content is admitted now (false between a clear and the next install). No side effects: a
+    /// provider that wraps this cache asks it after `makeContent`, which already dropped a stale value.
+    var hasAdmittedContent: Bool { value != nil && evaluatedAt != nil }
     /// A presentation-only re-projection may retain the current card only
     /// while the same delivery and its original deadline remain valid.
     func isAdmissible(at now: Date) -> Bool {
@@ -96,6 +106,7 @@ import ModelPlanDock
     /// bar title tells this gap apart from an admitted content that has no number.
     func admittedContent(_ context: DockContentContext) -> DockContent? {
         guard let value, let evaluatedAt else { return nil }
+        if isHeld?() == true { return value }
         guard valid(value, evaluatedAt: evaluatedAt, now: context.now) else {
             clear(); onStale?()
             if let replacement = self.value, let at = self.evaluatedAt,

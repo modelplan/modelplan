@@ -8,8 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // D230 (owner 2026-11-13): OpenCode installed is not an OpenCode Go subscription. The subscription is
@@ -110,9 +113,17 @@ func TestD230OpenCodeGoSubscriptionIsFoundByEntryExistenceOnly(t *testing.T) {
 			if tool.Subscription != tc.want {
 				t.Fatalf("subscription %q, want %q", tool.Subscription, tc.want)
 			}
+			// D529: the OpenCode store path is detected only by a store entry; an OPENCODE_API_KEY alone is not one.
 			undetected := strings.Join(tool.UndetectedScopes(), ",")
-			if (tc.want == SubscriptionNotFound) != (undetected == OpenCodeGoScope) {
-				t.Fatalf("undetected scopes %q", undetected)
+			want := ""
+			switch {
+			case tc.want == SubscriptionNotFound:
+				want = OpenCodeGoScope + "," + OpenCodeGoStoreScope
+			case tc.name == "OPENCODE_API_KEY set":
+				want = OpenCodeGoStoreScope
+			}
+			if undetected != want {
+				t.Fatalf("undetected scopes %q, want %q", undetected, want)
 			}
 		})
 	}
@@ -122,11 +133,16 @@ func TestD230OpenCodeGoSubscriptionIsFoundByEntryExistenceOnly(t *testing.T) {
 	}
 }
 
-// OpenCode keeps its database in WAL mode while it runs: a credential committed by the open writer and
-// not yet checkpointed must still count (an immutable open would miss it).
-func TestD230OpenCodeGoEntryInLiveWALIsFound(t *testing.T) {
+// OpenCode keeps its database in WAL mode while it runs. Existence detection runs before any saved-key scope is
+// granted, so it opens OpenCode's file in place with immutable=1 and never copies it (macrevb-1388-9): a credential
+// committed by the open writer and not yet checkpointed is found once OpenCode checkpoints it (at the latest when it
+// closes the database). OpenCode's directory is never changed, and no file is created in the temporary directory.
+func TestD230OpenCodeGoEntryInLiveWALIsFoundOnceCheckpointed(t *testing.T) {
 	home := d230Home(t)
-	path := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	store := filepath.Join(home, ".local", "share", "opencode")
+	path := filepath.Join(store, "opencode.db")
 	w, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
 	if err != nil {
 		t.Fatal(err)
@@ -145,13 +161,93 @@ func TestD230OpenCodeGoEntryInLiveWALIsFound(t *testing.T) {
 	if fi, err := os.Stat(path + "-wal"); err != nil || fi.Size() == 0 {
 		t.Fatalf("precondition: the committed row must still be in the WAL (%v)", err)
 	}
-	tool := d230Tool(t, Env{Home: home, Path: t.TempDir(), OS: "darwin"})
-	if tool.Subscription != SubscriptionFound {
-		t.Fatalf("subscription %q with the credential in the live WAL", tool.Subscription)
+	files := func() map[string]string {
+		out := map[string]string{}
+		entries, _ := os.ReadDir(store)
+		for _, e := range entries {
+			b, _ := os.ReadFile(filepath.Join(store, e.Name()))
+			out[e.Name()] = string(b)
+		}
+		return out
+	}
+	OpenCodeDBCopyHook = func() { t.Fatal("existence detection copied OpenCode's database") }
+	defer func() { OpenCodeDBCopyHook = nil }()
+	before := files()
+	if tool := d230Tool(t, Env{Home: home, Path: t.TempDir(), OS: "darwin"}); tool.Subscription != SubscriptionNotFound {
+		t.Fatalf("subscription %q from a row only in the live WAL (immutable probe reads the database file only)", tool.Subscription)
+	}
+	if after := files(); !reflect.DeepEqual(before, after) {
+		t.Fatal("existence detection changed OpenCode's directory")
+	}
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Fatalf("existence detection created %d temporary entries", len(entries))
+	}
+	if _, err := w.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+		t.Fatal(err)
+	}
+	if tool := d230Tool(t, Env{Home: home, Path: t.TempDir(), OS: "darwin"}); tool.Subscription != SubscriptionFound {
+		t.Fatalf("subscription %q once OpenCode checkpointed the row", tool.Subscription)
 	}
 	var n int
 	if err := w.QueryRow(`SELECT count(*) FROM credential`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("source database changed: %d %v", n, err)
+	}
+}
+
+// Startup and every read remove private copies whose owner process is gone, whatever their age (macrevb-1388-9,
+// round 4): only ModelPlan's own prefix, only directories (never a symbolic link), never one whose owner lock is held
+// by a live reader, however old; a directory without its owner marker is an orphan and removed at any age.
+func TestRemoveStaleOpenCodeDBCopies(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("owner locks are read on macOS and Linux")
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	now := time.Now()
+	mk := func(name string, age time.Duration, owner bool) string {
+		p := filepath.Join(tmp, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "opencode.db"), []byte(d230Secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if owner {
+			if err := os.WriteFile(filepath.Join(p, openCodeDBCopyOwnerFile), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	orphanFresh := mk(openCodeDBCopyPrefix+"111-1-a", time.Second, true)
+	orphanOld := mk(openCodeDBCopyPrefix+"112-1-b", time.Hour, true)
+	unownedOld := mk(openCodeDBCopyPrefix+"113-1-c", time.Hour, false)
+	unownedFresh := mk(openCodeDBCopyPrefix+"114-1-d", time.Second, false)
+	live := mk(openCodeDBCopyPrefix+"115-1-e", time.Hour, false)
+	unlock, held, err := lockOpenCodeCopyOwner(filepath.Join(live, openCodeDBCopyOwnerFile), true)
+	if err != nil || !held {
+		t.Fatalf("live owner lock: %v %v", held, err)
+	}
+	defer unlock()
+	other := mk("someone-else-333", time.Hour, true)
+	target := mk("target", time.Hour, true)
+	link := filepath.Join(tmp, openCodeDBCopyPrefix+"link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	RemoveStaleOpenCodeDBCopies(now)
+	for _, p := range []string{orphanFresh, orphanOld, unownedOld, unownedFresh} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s: a copy whose owner is gone was kept", filepath.Base(p))
+		}
+	}
+	for _, p := range []string{filepath.Join(live, "opencode.db"), other, link, filepath.Join(target, "opencode.db")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("%s was removed: %v", p, err)
+		}
 	}
 }
 

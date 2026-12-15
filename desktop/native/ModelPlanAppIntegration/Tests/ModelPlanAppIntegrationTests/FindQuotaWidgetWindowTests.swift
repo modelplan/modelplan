@@ -3,7 +3,7 @@ import AppKit
 import XCTest
 @testable import ModelPlanAppIntegration
 
-/// D56 Find Quota Widget, the native overlay (GUI leg): one click-through window over the widget's
+/// D56 Find Quota Gauges, the native overlay (GUI leg): one click-through window over the widget's
 /// whole display, above the menu bar, on the current Space including a full-screen one; it never
 /// becomes key, never takes a mouse event, and leaves a feathered hole over the widget.
 @MainActor final class FindQuotaWidgetWindowTests: XCTestCase {
@@ -45,7 +45,8 @@ import XCTest
         let window = try XCTUnwrap(surface.window)
         XCTAssertTrue(window.isVisible)
         XCTAssertLessThan(window.alphaValue, 1, "starts transparent and fades in")
-        try await Task.sleep(for: .milliseconds(450))
+        let fadedIn = ContinuousClock.now + .seconds(3)  // wait for the fade, not a fixed delay: a loaded runner lags the animation
+        while abs(window.alphaValue - 1) > 0.01 && ContinuousClock.now < fadedIn { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(window.alphaValue, 1, accuracy: 0.01)
         surface.hide(fadeOut: 0.3)
         let end = ContinuousClock.now + .seconds(2)

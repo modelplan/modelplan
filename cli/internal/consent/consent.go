@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +62,11 @@ type State struct {
 	// Requests is keyed by (storeEpoch, requestId). Schema-1 receipts migrate
 	// from their reserved Hinted namespace without changing their hashes/results.
 	Requests map[string]Receipt `json:"requests,omitempty"`
+	// ReadingGeneration pins the reading key (ReadingKey) across commits that change only
+	// an extension scope (D232, sampling 11-21 S2). Zero means it follows Generation.
+	ReadingGeneration uint64 `json:"readingGeneration,omitempty"`
+	// extensionOnly marks the pending commit as touching only extension scopes; never stored.
+	extensionOnly bool
 }
 
 // Receipt is committed with permissions. Results contain only public consent
@@ -224,6 +230,9 @@ func Transaction(file string, change, finalize func(*State) error) error {
 }
 
 func transaction(file string, change, finalize func(*State) error, wait bool) error {
+	if err := writable(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return err
 	}
@@ -253,7 +262,17 @@ func transaction(file string, change, finalize func(*State) error, wait bool) er
 	if s.Generation == ^uint64(0) {
 		return errors.New("consent generation exhausted")
 	}
+	// A commit that changes only an extension scope keeps the reading key: the extension
+	// stores no reading, so it never invalidates the readings of the scope it extends.
+	// Every other commit moves the reading key with Generation.
+	reading := s.readingGeneration()
 	s.Generation++
+	if s.extensionOnly {
+		s.ReadingGeneration = reading
+	} else {
+		s.ReadingGeneration = 0
+	}
+	s.extensionOnly = false
 	if err = save(file, s); err != nil {
 		return err
 	}
@@ -278,6 +297,9 @@ func transaction(file string, change, finalize func(*State) error, wait bool) er
 }
 
 func save(file string, s State) error {
+	if err := writable(); err != nil {
+		return err
+	}
 	if err := storeReceipts(&s); err != nil {
 		return err
 	}
@@ -372,6 +394,19 @@ type Fence struct {
 func (s State) Fence() Fence    { return Fence{s.StoreEpoch, s.Generation} }
 func CurrentFence(f Fence) bool { s, err := Load(Path()); return err == nil && s.Fence() == f }
 
+func (s State) readingGeneration() uint64 {
+	if s.ReadingGeneration != 0 && s.ReadingGeneration <= s.Generation {
+		return s.ReadingGeneration
+	}
+	return s.Generation
+}
+
+// ReadingKey invalidates retained readings: it changes with every consent commit except one
+// that changes only extension scopes (sampling 11-21 S2). Writes stay fenced by Fence.
+func (s State) ReadingKey() string {
+	return s.StoreEpoch + ":" + strconv.FormatUint(s.readingGeneration(), 10)
+}
+
 // lockConsent takes the consent lock for something the user asked for. A background reader can
 // be saving a finished read, so a brief hold must not fail the request; it waits as publish does.
 func lockConsent(file string) (func(), error) {
@@ -389,6 +424,9 @@ func lockConsent(file string) (func(), error) {
 // revoked provider is reselected only after this lock, never from a stale list.
 func ReaderLock() (func(), error) {
 	file := Path() + ".readers.lock"
+	if err := writable(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return nil, err
 	}
@@ -432,6 +470,15 @@ func ReaderLockContext(ctx context.Context) (func(), error) {
 }
 
 func LocalWrite(tool string, write func() error) error {
+	return LocalWriteUnder(tool, Fence{}, write)
+}
+
+// LocalWriteUnder is LocalWrite for a pass that discovered its input under expect: a commit
+// under any other fence returns ErrChanged without calling write, so nothing found or bound
+// under an earlier admission is published under a later one; the caller's next pass starts
+// over. write runs inside Publish, so the fence cannot move while it binds and commits. A zero
+// expect checks only the current admission (LocalWrite).
+func LocalWriteUnder(tool string, expect Fence, write func() error) error {
 	unlock, err := ReaderLock()
 	if err != nil {
 		return err
@@ -440,6 +487,9 @@ func LocalWrite(tool string, write func() error) error {
 	s, mode := Current()
 	if !s.Allows(tool, Local, mode) {
 		return errors.New("local reader not permitted")
+	}
+	if expect != (Fence{}) && s.Fence() != expect {
+		return ErrChanged
 	}
 	return Publish(s.Fence(), write)
 }
@@ -466,8 +516,10 @@ func PublishContext(ctx context.Context, f Fence, write func() error) error {
 
 func publish(ctx context.Context, f Fence, write func() error, wait bool) error {
 	file := Path() + ".lock"
-	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-		return err
+	if !readOnlyProcess.Load() {
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			return err
+		}
 	}
 	var timer *time.Timer
 	if wait {
@@ -480,7 +532,7 @@ func publish(ctx context.Context, f Fence, write func() error, wait bool) error 
 			return err
 		}
 		var err error
-		unlock, err = lockFile(file)
+		unlock, err = lockPublication(file)
 		if err == nil {
 			break
 		}

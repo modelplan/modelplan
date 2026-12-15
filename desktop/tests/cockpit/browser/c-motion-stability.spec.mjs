@@ -31,9 +31,11 @@ test('MOT-2.3-09 state, input and appearance changes leave the frame and reading
  await page.locator('.eng-keys button').nth(1).hover();await held('hover on a key');
  await page.mouse.move(2,2);
  await page.keyboard.down('Alt');await held('help map down');await page.keyboard.up('Alt');await held('help map up');
- for(const name of ['Subscription','Models','Breakdown','Overview']){await page.getByRole('button',{name,exact:true}).click();await held(`page ${name}`);}
+ for(const name of ['Plans','Models','Breakdown','Overview']){await page.getByRole('button',{name,exact:true}).click();await held(`page ${name}`);}
  for(const change of [{reduceMotion:true},{reduceTransparency:true},{theme:'day'},{locale:'zh-CN'}]){
-  expect(await receive(send('appearance',{...appearance,...change}))).toBe(true);await held(JSON.stringify(change));
+  expect(await receive(send('appearance',{...appearance,...change}))).toBe(true);
+  // A language switch moves the cells by design: the label column is 42 pt in 中文 and 50 pt in English (D474 §6.1); rows keep their height and place.
+  if(change.locale)expect((await columns(page)).map(r=>[r[1],r[3]]),JSON.stringify(change)).toEqual(cells.map(r=>[r[1],r[3]]));else await held(JSON.stringify(change));
   expect(await receive(send('appearance',appearance))).toBe(true);await held('appearance restored');
  }
 });
@@ -41,13 +43,22 @@ test('MOT-2.3-09 state, input and appearance changes leave the frame and reading
 test('MOT-2.3-13 cockpit leg: no spring, bounce or liquid timing',async({page})=>{
  const fx=visualFixture();await open(page,fx.data);await renderVisualDeck(page,fx,'en');
  const timing=await page.evaluate(()=>{const found=[],walk=rules=>{for(const r of rules){if(r.cssRules)walk(r.cssRules);if(r.type===CSSRule.KEYFRAMES_RULE)found.push(...[...r.cssRules].map(k=>'keyframe '+r.name+' '+k.style.getPropertyValue('animation-timing-function')));
-   if(r.style)for(const n of ['transition','transition-timing-function','animation','animation-timing-function']){const v=r.style.getPropertyValue(n);if(v)found.push(r.selectorText+' '+v);}}};
+   if(r.style){
+     for(const n of ['transition','transition-timing-function','animation','animation-timing-function']){
+       const v=r.style.getPropertyValue(n);if(v)found.push(r.selectorText+' '+v);
+     }
+     for(const n of Array.from(r.style).filter(name=>name.startsWith('--'))){
+       const v=r.style.getPropertyValue(n).trim();if(v.includes('cubic-bezier('))found.push(r.selectorText+' '+n+' '+v);
+     }
+   }}};
   for(const sheet of document.styleSheets)walk(sheet.cssRules);
   for(const e of document.querySelectorAll('#cockpit, #cockpit *')){const s=getComputedStyle(e);found.push('live '+s.transitionTimingFunction+' '+s.animationTimingFunction);}
   return found;});
  expect(timing.length).toBeGreaterThan(20);
  expect(timing.filter(t=>t.includes('cubic-bezier')).length).toBeGreaterThan(0);
  const overshoot=timing.filter(t=>[...t.matchAll(/cubic-bezier\(([^)]*)\)/g)].some(m=>{const [,y1,,y2]=m[1].split(',').map(Number);return y1<0||y1>1||y2<0||y2>1;}));
- expect(overshoot).toEqual([]);
+ // D696 specifies this single overshooting settle for the TE dial pointer.
+ const detentTiming='cubic-bezier(0.3, 1.35, 0.5, 1)';
+ expect(overshoot).toEqual([`#cockpit.te-deck --te-knob-motion 140ms ${detentTiming}`]);
  expect(timing.filter(t=>/\bspring\b|\bbounce\b|\blinear\(/.test(t))).toEqual([]);
 });

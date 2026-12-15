@@ -25,14 +25,19 @@ type Stamp struct {
 type View struct {
 	QuotaReport               quota.Report
 	PublicModels              []digest.Model
+	PublicCheckedAt           time.Time                 // from the publication that supplied the models and prices
+	PublicMultipliers         []digest.MultiplierWindow // the same publication's multiplier windows (DeepSeek off-peak, D543)
+	PublicSpeedTiers          []digest.SpeedTier        // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
 	Projection                rows.Projection
+	ActivityObserved          bool // this view uses the engine activity observer for adapted tools
 	ResetEvents               *[]rows.ResetEvent
 	DroppedResetConfirmations int
 	Scopes                    []string
 	Consent                   wire.ConsentFacts
 	Diagnostics               []wire.ScopeDiag
 	Health                    wire.Health
+	accountTodayDeadline      time.Time // server scheduling only, outside the wire snapshot
 }
 
 type GrantResult struct {
@@ -46,6 +51,9 @@ type CredentialNeed struct {
 	Provider    string
 	Scope       string
 	Interactive bool
+
+	// The engine records the refresh trigger on the operation before opening it.
+	manualRefresh bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -71,6 +79,13 @@ type CredentialReceiver interface {
 type Capabilities interface{ Capabilities() []string }
 
 type ProtocolError struct{ Code int }
+
+// StampReader is a backend that can tell its current consent fence without building a view
+// (WP-17). Every committed consent change moves the fence, so a request that read under one
+// stamp can confirm it still holds without reading everything again.
+type StampReader interface {
+	CurrentStamp(context.Context) (Stamp, error)
+}
 
 func (e ProtocolError) Error() string { return wire.ErrorName(e.Code) }
 func errorCode(err error) int {
@@ -141,6 +156,11 @@ func ResetEventsEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityResetEventFallbackV1 opts into reset events reported by the AIhot API while the
+// publication is stale or failing (D559). Their source.kind is "aihot-fallback": a report that
+// ModelPlan has not confirmed. Without the capability such events are never sent.
+const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 
@@ -155,6 +175,16 @@ func ResetEventLinksEnabled(ctx context.Context) bool {
 const CapabilityCockpitDetailsV1 = "cockpitDetailsV1"
 
 const CapabilityAccountTodayV1 = "accountTodayV1"
+
+// CapabilityAPIAccountsV1 (D544) opts in to rows.Account.Kind "api" and rows.Credits.Baseline.
+const CapabilityAPIAccountsV1 = "apiAccountsV1"
+
+type apiAccountsContextKey struct{}
+
+func APIAccountsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
+	return enabled
+}
 
 type accountTodayContextKey struct{}
 
@@ -171,7 +201,7 @@ func CockpitDetailsEnabled(ctx context.Context) bool {
 }
 
 // CapabilityCockpitModelsV1 opts in to every published model's public data in the cockpit
-// details, for the launch field and the frontier. The three-model publication field is unchanged.
+// details, for the Model Map and the frontier. The three-model publication field is unchanged.
 const CapabilityCockpitModelsV1 = "cockpitModelsV1"
 
 type cockpitModelsContextKey struct{}
@@ -197,6 +227,15 @@ func CockpitSessionsEnabled(ctx context.Context) bool {
 const CapabilityCockpitPeaksV1 = "cockpitPeaksV1"
 
 type cockpitPeaksContextKey struct{}
+
+const CapabilityCockpitPeakCalendarV1 = "cockpitPeakCalendarV1"
+
+type cockpitPeakCalendarContextKey struct{}
+
+func CockpitPeakCalendarEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitPeakCalendarContextKey{}).(bool)
+	return enabled
+}
 
 func CockpitPeaksEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeaksContextKey{}).(bool)

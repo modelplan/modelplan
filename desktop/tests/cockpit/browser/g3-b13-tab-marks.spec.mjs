@@ -12,17 +12,17 @@ function data(vk={codex:'openai',claude:'claude',cursor:'cursor',gemini:'copilot
  return d;
 }
 async function open(page,d){
- await page.setViewportSize({width:636,height:939});
+ await page.setViewportSize({width:636,height:951});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  expect(await receive(send('load',{appearance:{...appearance,reduceMotion:true},shell}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:d}))).toBe(true);
- await page.waitForFunction(()=>document.querySelectorAll('.eng-keys .ek[data-sub]').length>=4);await page.waitForTimeout(200);
+ await page.waitForFunction(()=>document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]').length>=4);await page.waitForTimeout(200);
 }
 // The longest side of each mark's drawn glyph, in CSS px, from the file's own pixels and the box it is drawn in.
 function measure(){
- return Promise.all([...document.querySelectorAll('.eng-keys .ek[data-sub] img.lamp')].map(async img=>{
+ return Promise.all([...document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub] img.lamp')].map(async img=>{
   const probe=new Image();probe.src=img.currentSrc;await probe.decode();
   const S=256,c=document.createElement('canvas');c.width=c.height=S;const x=c.getContext('2d');
   const k=Math.min(S/probe.naturalWidth,S/probe.naturalHeight),w=probe.naturalWidth*k,h=probe.naturalHeight*k;

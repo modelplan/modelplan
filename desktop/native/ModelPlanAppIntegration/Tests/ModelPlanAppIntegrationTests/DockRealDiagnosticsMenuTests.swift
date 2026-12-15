@@ -96,6 +96,7 @@ import XCTest
             createsNativePanels: false, bundleURL: root.appendingPathComponent("Synthetic.app"), cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, makeSettingsSurface: { _ in surface }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        app.displayList = { [] } // D635: one display, so no Move to items
         await app.prepare()
         app.allowDockPresentation()
         let delivery = try await app.composition.client.start()
@@ -104,16 +105,17 @@ import XCTest
             app.composition.store.snapshot.rows?.projection.rows.first { $0.id == "codex" }
         }
         func items() throws -> [NSMenuItem] {
-            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }
+            // MENU-50: the range's total line appears only with cockpit figures; these checks are about the other rows.
+            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
         }
         XCTAssertEqual(row()?.state, .fresh)
         XCTAssertEqual(row()?.accounts.first?.windows.first?.remainingPercent, 75)
         let editor = app.settingsHost.application.editor
         let english = try items().map(\.title)
-        XCTAssertEqual(english, ["Refresh", "Show Quota Widget", "Find Quota Widget", "Open Cockpit", "Website", "Methodology", "Privacy", "Help…", "Settings…", "Reset Position", "About ModelPlan", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Time range", "Open Full Panel", "Bring Full Panel Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         let chinese = try items().map(\.title)
-        XCTAssertEqual(chinese, ["刷新", "显示额度挂件", "找到额度挂件", "打开驾驶舱", "网站", "方法论", "隐私", "说明…", "设置…", "重置位置", "关于 ModelPlan", "退出 ModelPlan"])
+        XCTAssertEqual(chinese, ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
 
         // Backdate the synthetic fixture and reservation to exercise a second
         // real reader call without changing the production refresh interval.
@@ -146,11 +148,11 @@ import XCTest
         XCTAssertEqual(try items().filter { $0.title != enProblem }.map(\.title), english)
         let menu = try XCTUnwrap(app.liveStatusMenu)
         let index = try XCTUnwrap(menu.items.firstIndex { $0.title == enProblem })
-        let shown = expectation(description: "The problem opens Settings Diagnostics")
+        let shown = expectation(description: "The problem opens Settings › Subscriptions")
         surface.onShow = { shown.fulfill() }
         menu.performActionForItem(at: index)
         await fulfillment(of: [shown], timeout: 2)
-        XCTAssertEqual(surface.shown, ["diagnostics"])
+        XCTAssertEqual(surface.shown, ["subscriptions"])
 
         try makeDue(failure, seconds: 3_600)
         try FileManager.default.removeItem(at: failed)

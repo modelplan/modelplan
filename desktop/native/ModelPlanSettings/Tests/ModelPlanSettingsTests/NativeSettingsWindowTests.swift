@@ -15,6 +15,16 @@ import XCTest
         controller.searchField.stringValue = text
         controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: controller.searchField))
     }
+    func testExplicitPaneNavigationClearsRetainedSearch() async throws {
+        let editor = SettingsEditor(store: try store())
+        let controller = SettingsWindowController(editor: editor, environmentProvider: { .init() })
+        await controller.prepare()
+        search("no-such-setting-123", in: controller)
+        controller.selectPane("subscriptions")
+        XCTAssertEqual(controller.searchField.stringValue, "", "a card's explicit pane target must not remain filtered out")
+        XCTAssertEqual(controller.selectedPaneID, "subscriptions")
+        controller.close()
+    }
     private func assertRetiredCannotCommit(_ popup: SettingsChoiceControl, target: AnyObject?, action: Selector,
                                           editor: SettingsEditor) async throws {
         let before = await editor.store.snapshot()
@@ -79,7 +89,11 @@ import XCTest
         controller.showFeedback(.requested)
         XCTAssertFalse(try statusField().isHidden)
         XCTAssertFalse(try statusField().stringValue.isEmpty, "the confirmation shows first")
-        try await Task.sleep(for: .milliseconds(400))
+        // Poll instead of one fixed sleep: on a loaded hosted runner the 60 ms timer can fire well after 400 ms (run 49018761425).
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(try statusField().stringValue.isEmpty), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertTrue(try statusField().stringValue.isEmpty, "and clears itself")
     }
 

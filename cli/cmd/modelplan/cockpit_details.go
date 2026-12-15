@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -16,14 +17,16 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
+	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 var cockpitSubscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
-func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, admission queries.CockpitAdmission, groups map[string][]wire.CockpitAccount) (wire.CockpitDetails, error) {
-	result := wire.CockpitDetails{Version: 1, Sources: []string{"quota-reserve", "quota-thresholds"}, Subscriptions: []wire.CockpitSubscriptionDetails{}, Sessions: []wire.CockpitSession{}, SessionCoverage: "unavailable", ResetEvents: []rows.ResetEvent{}, Alerts: []wire.CockpitAlert{}}
+func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, admission queries.CockpitAdmission, groups map[string][]wire.CockpitAccount) (result wire.CockpitDetails, readErr error) {
+	result = wire.CockpitDetails{Version: 1, Sources: []string{"quota-reserve", "quota-thresholds"}, Subscriptions: []wire.CockpitSubscriptionDetails{}, Sessions: []wire.CockpitSession{}, SessionCoverage: "unavailable", ResetEvents: []rows.ResetEvent{}, Alerts: []wire.CockpitAlert{}}
 	current := consent.Capture()
 	f := current.Fence()
 	if f.StoreEpoch != admission.Stamp.Epoch || f.Generation != admission.Stamp.Generation {
@@ -139,7 +142,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	}
 	if view.ResetEvents != nil {
 		result.Sources = append(result.Sources, "reset-events")
-		result.ResetEvents = append(result.ResetEvents, wire.ProjectResetEventLinks(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx))...)
+		result.ResetEvents = append(result.ResetEvents, wire.WithoutFallbackEvents(wire.ProjectResetEventLinks(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx)))...)
 		sort.Slice(result.ResetEvents, func(i, j int) bool { return result.ResetEvents[i].ID < result.ResetEvents[j].ID })
 		if len(result.ResetEvents) > 64 {
 			result.ResetEvents = result.ResetEvents[:64]
@@ -166,8 +169,12 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 			}
 		}
 	}
-	if appserver.CockpitPeaksEnabled(ctx) {
-		result.Peaks = cockpitPeaks(published, view, now)
+	if appserver.CockpitPeakCalendarEnabled(ctx) {
+		peaks := cockpitPeakCalendar(published, view, now)
+		result.Peaks = &peaks
+	} else if appserver.CockpitPeaksEnabled(ctx) {
+		peaks := cockpitPeaks(published, view, now)
+		result.Peaks = &peaks
 	}
 	if appserver.CockpitForecastEnabled(ctx) {
 		result.Forecasts = wire.ProjectForecasts(view.Projection, func(ref string) bool { return byRef[ref] != nil }, now)
@@ -185,10 +192,8 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	if len(result.Alerts) > 128 {
 		result.Alerts = result.Alerts[:128]
 	}
-	if s.cache == "" || speed.Off() {
-		if speed.Off() {
-			result.SessionCoverage = "recording-off"
-		}
+	if speed.Off() {
+		result.SessionCoverage = "recording-off"
 		return result, ctx.Err()
 	}
 	allowed := map[string]bool{}
@@ -203,6 +208,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	if !any {
 		return result, ctx.Err()
 	}
+	defer func() {
+		if readErr == nil {
+			applyCockpitActivity(&result, view, allowed, sourceScope, now)
+		}
+	}()
+	if s.cache == "" {
+		return result, ctx.Err()
+	}
 	ledger, ok := speed.LoadPerf(s.cache)
 	perf := (speed.PerfView{Ledger: ledger, OK: ok, Recording: true, Now: now}).Admitted(current)
 	if !ok || ledger.Since.IsZero() {
@@ -214,7 +227,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	for _, today := range appserver.CockpitTodayTotals(view.QuotaReport.Accounts, perf) {
 		out := byRef[today.SubscriptionRef]
 		if out != nil && allowed[sourceScope[today.Source]] && len(out.Today) < 4 {
-			out.Today = append(out.Today, wire.CockpitToday{Source: today.Source, ObservedOutputTokens: today.OutputTokens, GenerationTps: today.GenerationTPS, BindingBasis: today.BindingBasis})
+			out.Today = append(out.Today, wire.CockpitToday{Source: today.Source, ObservedTotalTokens: today.TotalTokens, ObservedOutputTokens: today.OutputTokens, GenerationTps: today.GenerationTPS, BindingBasis: today.BindingBasis})
 		}
 	}
 	labels := projectLabels()
@@ -245,17 +258,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 			}
 		}
 		// G3-100: a real project whose records hold no readable name is not "no project"; glm-909-1: neither is
-		// one whose name `project-labels off` withholds. The state says which, so the strip never guesses.
-		state := wire.ProjectNone
-		switch {
-		case session.ProjectRef == nil:
-		case !labels:
-			state = wire.ProjectHidden
-		case label != nil:
-			state = wire.ProjectNamed
-		default:
-			state, label = wire.ProjectUnnamed, unnamedProjectLabel(*session.ProjectRef)
-		}
+		// one whose name `project-labels off` withholds. The state says which, so the strip never guesses. D470:
+		// a bucket kind (independent chat, home, none) is "no project" whatever its reference.
+		title, kindName, _ := perf.SessionInfo(session.Ref, session.Source)
+		kind := usageKind(kindName)
+		state, label := cockpitProjectState(session.ProjectRef, label, kind, labels)
 		// The live record's account is the same evidence the working signal binds on. A reference
 		// outside this cockpit's subscriptions stays unbound; never substitute a source-wide one.
 		var subscription *string
@@ -268,10 +275,31 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 			v := true
 			fast = &v
 		}
-		result.Sessions = append(result.Sessions, wire.CockpitSession{SessionRef: session.Ref, Source: session.Source, SubscriptionRef: subscription, Model: model, Effort: effort, ProjectLabel: label, ProjectState: state, LastObservedAt: session.LastAt, State: session.Status, Rate: session.Rate.Value, Fast: fast})
+		// CKP-STRIP-16 (owner D277): the strip shows how long the session has run and what it has produced.
+		started, tokens := cockpitSessionExtent(session, perf.Ledger.Sessions)
+		result.Sessions = append(result.Sessions, wire.CockpitSession{SessionRef: session.Ref, Source: session.Source, SubscriptionRef: subscription, Model: model, Effort: effort, ProjectLabel: label, ProjectState: state, LastObservedAt: session.LastAt, State: session.Status, Rate: session.Rate.Value, Fast: fast, StartedAt: started, ObservedTotalTokens: tokens, ModelDisplay: cockpitUnlistedModelDisplay(model, session.Model), ProjectKind: kind})
+		if labels && safeCockpitTitle(title) {
+			result.Sessions[len(result.Sessions)-1].Title = &title
+		}
+	}
+	if appserver.CockpitModelsEnabled(ctx) {
+		// arch K2: the knob's comparison reads the same verified publication the public fields were converted from.
+		sources, verified := map[string]bool{}, map[string]bool{}
+		for source, scope := range sourceScope {
+			sources[source] = allowed[scope]
+		}
+		for ref := range byRef {
+			verified[ref] = true
+		}
+		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified)
 	}
 	if appserver.CockpitSessionsEnabled(ctx) {
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
+		var pricer speed.Pricer
+		if publishesPrices(view.PublicModels) {
+			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
+		}
+		enrichRecentSessions(result.RecentSessions, perf, pricer)
 	}
 	inUse := map[string]bool{}
 	for _, session := range result.Sessions {
@@ -281,6 +309,54 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		result.Publication = selectCockpitPublication(published, view.Projection, inUse)
 	}
 	return result, ctx.Err()
+}
+
+// cockpitUnlistedModelDisplay is the one place a raw model ID the publication does not list becomes a readable name
+// (G3-134). It applies only to a model that read as "unknown" and only when the raw ID is a readable model name.
+func cockpitUnlistedModelDisplay(id, raw string) *string {
+	if id != "unknown" {
+		return nil
+	}
+	if name, ok := modeldisplay.Display(raw); ok {
+		return &name
+	}
+	return nil
+}
+
+// cockpitSessionExtent returns a live session's start and its total tokens over the recorded days of the same
+// session. A start that is missing or later than the last reading is withheld; tokens are absent until the session
+// has a recorded turn with every part known, and a sum that would overflow is withheld rather than wrapped.
+func cockpitSessionExtent(session speed.LiveSession, recorded []speed.PerfSession) (*time.Time, *int64) {
+	var started *time.Time
+	if !session.StartedAt.IsZero() && !session.StartedAt.After(session.LastAt) {
+		v := session.StartedAt.UTC()
+		started = &v
+	}
+	// The ledger holds completed turns only (a turn's usage is recorded when it completes). While a turn is open
+	// (speed.LiveSession.InProgress, the live projection's own predicate, not the display status) a total would
+	// undercount, so none is shown until the turn is recorded (macrevb-1024-1).
+	if session.InProgress {
+		return started, nil
+	}
+	for _, saved := range recorded {
+		if saved.Ref != session.Ref || saved.Source != session.Source {
+			continue
+		}
+		if len(saved.Days) == 0 {
+			return started, nil
+		}
+		const maxInt64 = int64(^uint64(0) >> 1)
+		var sum int64
+		for _, day := range saved.Days {
+			total, ok := day.CompleteTotal()
+			if !ok || total > maxInt64-sum {
+				return started, nil
+			}
+			sum += total
+		}
+		return started, &sum
+	}
+	return started, nil
 }
 
 func safeCockpitLabel(s string) bool {
@@ -295,19 +371,35 @@ func safeCockpitLabel(s string) bool {
 	return true
 }
 
-// Only model IDs from the verified publication cross the cache boundary.
+// Only model IDs from the verified publication cross the cache boundary. Every raw id resolves through the one
+// identity layer (modelid, b8-owner-14/15/16); an id it cannot resolve is "unknown", never another model.
 func cockpitModelID(raw, source string, models []digest.Model) string {
-	for _, model := range models {
-		if raw == model.ID {
-			return model.ID
-		}
-		for _, alias := range model.HarnessIDs[source] {
-			if raw == alias {
-				return model.ID
-			}
-		}
+	if id, ok := modelIndex(models).Resolve(source, raw); ok {
+		return id
 	}
 	return "unknown"
+}
+
+// modelIndex keeps the index of the last publication model list it was asked for; the cockpit resolves many ids
+// against one list per refresh.
+var modelIndexCache struct {
+	sync.Mutex
+	first *digest.Model
+	n     int
+	index *modelid.Index
+}
+
+func modelIndex(models []digest.Model) *modelid.Index {
+	if len(models) == 0 {
+		return nil
+	}
+	c := &modelIndexCache
+	c.Lock()
+	defer c.Unlock()
+	if c.index == nil || c.first != &models[0] || c.n != len(models) {
+		c.first, c.n, c.index = &models[0], len(models), modelid.New(models)
+	}
+	return c.index
 }
 
 // unnamedProjectLabel: the label of a project that has a reference but no readable name. The page shows it

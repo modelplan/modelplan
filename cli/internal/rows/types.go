@@ -77,6 +77,8 @@ type ResetCardSourceKind string
 const (
 	ResetCardCodexAccount ResetCardSourceKind = "codex-account"
 	ResetCardCodexBar     ResetCardSourceKind = "codexbar"
+	// ResetCardZCodeAccount: ZCode's Coding Plan reset opportunities (zcode_reset.go).
+	ResetCardZCodeAccount ResetCardSourceKind = "zcode-account"
 )
 
 // ResetCards is a consent-fenced observation; count is nil when unknown.
@@ -98,11 +100,14 @@ type ResetCardSource struct {
 }
 
 type Account struct {
+	// Kind is "api" for a pay-as-you-go API account (D544); absent for a subscription.
+	Kind             AccountKind       `json:"kind,omitempty" null:"forbidden"`
 	Today            *AccountToday     `json:"today,omitempty" null:"forbidden"`
 	Activity         []AccountActivity `json:"activity,omitempty" null:"coalesced"`
 	ResetCards       *ResetCards       `json:"resetCards,omitempty" null:"forbidden"`
 	RefreshNotBefore **time.Time       `json:"refreshNotBefore,omitempty" null:"coalesced"`
 	Route            Route             `json:"route"`
+	SourceDetail     SourceDetail      `json:"sourceDetail,omitempty" null:"forbidden"`
 	SubscriptionRef  *string           `json:"subscriptionRef" null:"coalesced"`
 	AccountLocator   *string           `json:"accountLocator" null:"coalesced"`
 	Plan             Plan              `json:"plan"`
@@ -117,6 +122,7 @@ type Account struct {
 
 // AccountToday contains only observed values; omission means unknown.
 type AccountToday struct {
+	ObservedTotalTokens  *int64            `json:"observedTotalTokens,omitempty" null:"forbidden" schema:"minimum=0"`
 	ObservedOutputTokens *int64            `json:"observedOutputTokens,omitempty" null:"forbidden" schema:"minimum=1"`
 	GenerationTps        *float64          `json:"generationTps,omitempty" null:"forbidden" schema:"minimum=0"`
 	RunningSessions      *int              `json:"runningSessions,omitempty" null:"forbidden" schema:"minimum=1"`
@@ -145,6 +151,11 @@ type Credits struct {
 	Unit    string   `json:"unit"`
 	// Currency is the ISO 4217 code of a money balance, when the reader reports one.
 	Currency string `json:"currency,omitempty" null:"forbidden" schema:"pattern=^[A-Z]{3}$"`
+	// Baseline (D544, Pulse BalanceBasis.sinceTopUp): the highest balance this Mac has watched since the
+	// balance last rose, in the same currency; the ring's default denominator ("observed baseline").
+	// BaselineSince is when that peak was seen. Both absent when unknown or not positive; API accounts only.
+	Baseline      *float64   `json:"baseline,omitempty" null:"forbidden" schema:"minimum=0"`
+	BaselineSince *time.Time `json:"baselineSince,omitempty" null:"forbidden"`
 }
 
 type Failure struct {
@@ -171,15 +182,19 @@ type Window struct {
 	ObservedAt       *time.Time    `json:"observedAt" null:"coalesced"`
 	Current          bool          `json:"current"`
 	ValidUntil       *time.Time    `json:"validUntil" null:"coalesced"`
+	// Full marks a limit that may run over (Copilot overage): 100% used is full, not used up (D507). It rides on the window
+	// because an unbound reading has no subscription ref for the per-subscription forecast list to key on. Absent otherwise.
+	Full bool `json:"full,omitempty" null:"forbidden"`
 	// Forecast stays out of the rows contract; the cockpit details project it when negotiated.
 	Forecast *WindowForecast `json:"-"`
 }
 
 // WindowForecast is the quota engine's outlook for one window. RunsOutAt is set only
-// when the window is forecast to be used up before its reset.
+// when the window is forecast to be used up before its reset (or, with no reset time
+// known, from its recent burn rate).
 type WindowForecast struct {
 	RunsOutAt *time.Time `null:"coalesced"`
-	Pace      string     // tight | on_track | surplus | exhausted
+	Pace      string     // tight | on_track | surplus | exhausted | full
 	Basis     string     // recent-rate | cycle-average | none
 }
 

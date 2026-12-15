@@ -159,7 +159,9 @@ const (
 	DecisionAntigravity  RefreshDecisionScope = "antigravity.runtime_usage"
 	DecisionZai          RefreshDecisionScope = "zai.account_usage.api_key"
 	DecisionMiniMax      RefreshDecisionScope = "minimax.account_usage.api_key"
+	DecisionDeepSeek     RefreshDecisionScope = "deepseek.account_usage.api_key"
 	DecisionOpenCodeGo   RefreshDecisionScope = "opencodego.account_usage.api_key"
+	DecisionZaiLogin     RefreshDecisionScope = "zai.account_usage.saved_login"
 )
 
 type RefreshDecisionOutcome string
@@ -203,6 +205,13 @@ const (
 	MemberRefreshOffline    MemberRefreshReason = "offline"
 )
 
+type UnreadSeverity string
+
+const (
+	UnreadWarning  UnreadSeverity = "warning"
+	UnreadCritical UnreadSeverity = "critical"
+)
+
 type ForecastPace string
 
 const (
@@ -210,6 +219,7 @@ const (
 	ForecastOnTrack   ForecastPace = "on_track"
 	ForecastSurplus   ForecastPace = "surplus"
 	ForecastExhausted ForecastPace = "exhausted"
+	ForecastFull      ForecastPace = "full" // may run over: 100% is full, not spent (D507)
 )
 
 type ForecastBasis string
@@ -272,6 +282,28 @@ const (
 	ImportSourceNoConsent HistoryImportSourceStatus = "skipped_no_consent"
 	ImportSourceNothing   HistoryImportSourceStatus = "nothing_found"
 	ImportSourceOff       HistoryImportSourceStatus = "off"
+)
+
+// CockpitProjectKind is where a session's work lives (owner decision D470): a git repository (worktrees merged into
+// it), a workspace the tool names, an independent Codex chat, the home folder, or no project. The last three are
+// buckets with no label; the page words them.
+type CockpitProjectKind string
+
+const (
+	ProjectKindRepo        CockpitProjectKind = "repo"
+	ProjectKindWorkspace   CockpitProjectKind = "workspace"
+	ProjectKindIndependent CockpitProjectKind = "independent"
+	ProjectKindHome        CockpitProjectKind = "home"
+	ProjectKindNone        CockpitProjectKind = "none"
+)
+
+// CockpitCostState says whether a row's ≈cost covers all, some or none of its tokens (never $0 for none).
+type CockpitCostState string
+
+const (
+	CostStatePriced   CockpitCostState = "priced"
+	CostStatePartial  CockpitCostState = "partial"
+	CostStateUnpriced CockpitCostState = "unpriced"
 )
 
 // CockpitProjectState says whether a cockpit session has a project, apart from whether its name is shown:

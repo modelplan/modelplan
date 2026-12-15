@@ -9,19 +9,34 @@ runner; the owner's Macs keep the booked sequence in SKILL.md.
 import argparse
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import time
+import zlib
 
-APP_EXECUTABLE = "ModelPlanCommunity"
+import dogfood_seed
+from silhouette_gaps import check_window
+
+APP_EXECUTABLE = "ModelPlan"
+# D57: a ref from before the rename packages "ModelPlan Community.app" with this executable; the walkthrough
+# still launches it, so older test builds stay walkable.
+APP_EXECUTABLES = (APP_EXECUTABLE, "ModelPlanCommunity")
 DISPLAY_CANDIDATES = ((1920, 1200), (1920, 1080), (1680, 1050), (1600, 1200), (1440, 900), (1280, 1024))
 PARK = (0.42, 0.62)  # A screen fraction clear of the widget's edges, the menu bar and the Dock.
+TREE_TIMEOUT = 30  # The helper budgets a tree read at 20 s itself; this only catches a hung helper.
+WINDOW_ONLY_CHECKS = {"newWindow", "noNewWindow", "windowClosed", "noGaps"}  # Checks that read windows, not the tree.
+# D500: CockpitShellLayout.baseReserve (128) less bellRow (46), the flame-only strip under the body, and the page width.
+FLAME_ONLY = 82
+PAGE_WIDTH = 636
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
 QUIT_SECONDS = 15
@@ -156,6 +171,25 @@ def window_ids(windows):
     return {w["id"] for w in windows if w.get("onScreen")}
 
 
+def redact_sample(text, binary, limit=15):
+    """Top frames of our own binary from `sample` output: symbol and image only, no paths, offsets or headers."""
+    frames = []
+    for line in text.splitlines():
+        found = re.search(r"([^\s(][^(]*?)\s+\(in ([^)]+)\)", line)
+        if not found:
+            continue
+        symbol, image = re.sub(r"^[\s+!:|]*(\d+\s+)?", "", found.group(1)).strip(), os.path.basename(found.group(2))
+        if image.lower() == binary.lower() and symbol not in frames:
+            frames.append(symbol[:120])
+        if len(frames) >= limit:
+            break
+    return frames
+
+
+class HelperTimeout(WalkthroughError):
+    """The helper did not answer within its time limit."""
+
+
 class Host:
     """The real Mac. Tests replace it."""
 
@@ -163,7 +197,11 @@ class Host:
         self.helper_path = helper
 
     def helper(self, *arguments):
-        result = subprocess.run([self.helper_path, *map(str, arguments)], capture_output=True, text=True, timeout=60)
+        limit = TREE_TIMEOUT if arguments[0] == "tree" else 60
+        try:
+            result = subprocess.run([self.helper_path, *map(str, arguments)], capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            raise HelperTimeout("helper %s timed out after %ss" % (arguments[0], limit))
         if result.returncode != 0:
             raise WalkthroughError("helper %s failed: %s" % (arguments[0], result.stderr.strip()[:200]))
         return json.loads(result.stdout)
@@ -179,11 +217,40 @@ class Host:
         window shows as transparent and an opaque backing does not; the visual comparison lane reads this."""
         subprocess.run(["screencapture", "-x", "-o", "-l%d" % window_id, str(path)], check=True, timeout=30)
 
+    def sample(self, pid, path):
+        """`sample <pid> 3` into `path`; best effort, returns whether a file was written."""
+        try:
+            subprocess.run(["sample", str(pid), "3", "-file", str(path)], capture_output=True, timeout=30)
+        except (subprocess.SubprocessError, OSError):
+            return False
+        return Path(path).exists()
+
+    def web_content_pids(self, parent):
+        """WebContent processes that are children of `parent` (the app under test). Nothing else is ever sampled:
+        a process that cannot be attributed to the app by parent PID is left out."""
+        try:
+            found = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=10)
+        except (subprocess.SubprocessError, OSError):
+            return []
+        pids = []
+        for line in found.stdout.splitlines():
+            fields = line.split(None, 2)
+            if len(fields) == 3 and fields[0].isdigit() and fields[1] == str(parent) and "WebContent" in fields[2]:
+                pids.append(int(fields[0]))
+        return pids
+
     def run(self, command, env, stdin=None, timeout=120):
         return subprocess.run(command, env=env, input=stdin, capture_output=True, text=True, timeout=timeout)
 
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
+
+    def stream_log(self, command, log):
+        """Start a background log reader; a host without the tool (or a refusal) just has no log."""
+        try:
+            return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        except OSError:
+            return None
 
     @staticmethod
     def sleep(seconds):
@@ -202,21 +269,83 @@ class Walkthrough:
         self.remembered = None
         self.window_baseline = set()
         self.results, self.statuses = [], {}
+        # D681: ids of steps whose failure is reported, not counted (steps.json "reportOnly"; a step blocked only by such steps joins them).
+        self.report_only = {step["id"] for step in steps if step.get("reportOnly")}
         self.after_step = {}  # step id -> callable run once that step has been walked
         self.frames_mirrored = False
         self.mirror_evidence = {}
+        self.launch_args = ()  # e.g. -AppleLanguages (zh-Hans) for a zh-Hans walk
+        self.home = None
         self.crops = {}
         self.measures = {}
         self.expected_card = None
         self.facts = None
+        self.ax_events = []  # slow-read events of the step being walked
+        self.ax_event_count = 0
+        self.targets = {}  # the seed's target replacements for the walk's language (dogfood_seed.targets_for)
+
+    def sample_slow_read(self, why):
+        """The helper timed out or returned a truncated tree: sample the app and its WebContent process(es).
+        Raw samples hold host paths and headers, so they stay in a local temp dir outside the uploaded output folder
+        and are deleted here; the result gets only a redacted summary of the app's own top frames."""
+        self.ax_event_count += 1
+        event = {"event": why, "sampled": 0, "topFrames": []}
+        folder = None
+        try:
+            folder = Path(tempfile.mkdtemp(prefix="ax-sample-"))
+            if folder.resolve().is_relative_to(self.out.resolve()):
+                raise RuntimeError("sample dir would be uploaded")
+            targets = [("app", self.pid)] + [("webcontent", p) for p in self.host.web_content_pids(self.pid)]
+            for kind, pid in targets:
+                path = folder / ("%s-%s.txt" % (kind, pid))
+                if self.host.sample(pid, path):
+                    event["sampled"] += 1
+                    if kind == "app":
+                        event["topFrames"] = redact_sample(path.read_text(errors="replace"), self.app.stem)
+        except Exception as error:  # Evidence is best effort; it never fails the walk.
+            event["error"] = type(error).__name__
+        finally:
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+        self.ax_events.append(event)
+
+    def full_tree(self):
+        """A tree that proves things: absence, collapse and visibility are never concluded from an incomplete one."""
+        tree = self.tree()
+        if tree.get("truncated"):
+            raise WalkthroughError("incomplete tree proves nothing")
+        return tree
 
     def tree(self):
-        tree = self.host.helper("tree", self.pid)
+        try:
+            tree = self.host.helper("tree", self.pid)
+        except HelperTimeout as error:
+            self.sample_slow_read(str(error))
+            return {"windows": [], "extras": [], "truncated": True}
+        if tree.get("truncated"):
+            self.sample_slow_read("tree truncated at the time budget")
         self.frames_mirrored = unmirror_widget(tree) or self.frames_mirrored
         return tree
 
     def windows(self):
         return self.host.helper("windows", self.pid)
+
+    def is_absent(self, target, tree=None):
+        """True only when a complete tree lacks the target. A truncated or timed-out tree never proves absence."""
+        tree = self.tree() if tree is None else tree
+        return not tree.get("truncated") and resolve(tree, target) is None
+
+    def prove_absent(self, target, tree=None):
+        tree = self.tree() if tree is None else tree
+        if tree.get("truncated"):
+            raise WalkthroughError("cannot prove absent on an incomplete tree: " + target)
+        if resolve(tree, target) is not None:
+            raise WalkthroughError("still on screen: " + target)
+
+    def localized(self, target):
+        """A target the harness names itself (not one from steps.json, which select_steps already retargets) in the
+        walk's language: the zh-Hans app has no 'Porthole shutter' or 'Quit ModelPlan'."""
+        return self.targets.get(target, target)
 
     def need(self, target):
         node = resolve(self.tree(), target)
@@ -247,9 +376,26 @@ class Walkthrough:
     def op_awaitAbsent(self, action):
         """Wait until a target has left the screen, such as the first-run page still looking for tools."""
         deadline = self.host.now() + action.get("timeout", 15)
-        while resolve(self.tree(), action["target"]) is not None:
+        while not self.is_absent(action["target"]):
             if self.host.now() >= deadline:
                 raise WalkthroughError("still on screen after %ss: %s" % (action.get("timeout", 15), action["target"]))
+            self.host.sleep(0.5)
+
+    def op_awaitStable(self, action):
+        """Wait until every match of a target keeps the same title and frame for "quiet" seconds. A data refresh
+        (a seeded reading going stale) rebuilds the fader bank and would clear a view opened meanwhile."""
+        quiet, deadline = action.get("quiet", 3), self.host.now() + action.get("timeout", 30)
+        last, since = None, self.host.now()
+        while True:
+            now = self.host.now()
+            seen = [(n.get("title"), n.get("label"), n.get("value"), tuple(n.get("frame") or ()))
+                    for n in resolve_all(self.tree(), action["target"])]
+            if seen != last:
+                last, since = seen, now
+            elif now - since >= quiet:
+                return
+            if now >= deadline:
+                raise WalkthroughError("not stable after %ss: %s" % (action.get("timeout", 30), action["target"]))
             self.host.sleep(0.5)
 
     def op_when(self, action):
@@ -257,17 +403,40 @@ class Walkthrough:
         ("equals": {"target", "value"}), so one walk fits a build with the flow and a build without it (the
         first-run chooser, a widget that starts collapsed)."""
         if "equals" in action:
-            node = resolve(self.tree(), action["equals"]["target"])
+            node = resolve(self.full_tree(), action["equals"]["target"])
             hit = node is not None and str(node.get("value")) == action["equals"]["value"]
         else:
             target = action.get("present") or action.get("absent")
-            hit = (resolve(self.tree(), target) is not None) == ("present" in action)
+            tree = self.full_tree()
+            hit = (resolve(tree, target) is not None) == ("present" in action)
         if hit:
             for nested in action["then"]:
                 getattr(self, "op_" + nested["op"])(nested)
 
     def op_wait(self, action):
         self.host.sleep(action["seconds"])
+
+    def op_brightDesktop(self, _):
+        """Best effort: a light desktop picture, so a see-through pixel in a screenshot is as visible as the owner's.
+        The black CI desktop hid the closed-shutter hairline (the noGaps check reads the window's alpha instead)."""
+        picture = self.out / "bright-desktop.png"
+        width, height = 16, 16
+        row = b"\x00" + b"\xee\xee\xe6" * width
+        def chunk(kind, body):
+            return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+        picture.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                            + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
+        script = 'tell application "System Events" to tell every desktop to set picture to POSIX file "%s"' % picture
+        try:
+            done = subprocess.run(["osascript", "-e", script], capture_output=True, timeout=20)
+            self.measures["brightDesktop"] = done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            self.measures["brightDesktop"] = False
+
+    def op_freshenSessions(self, _):
+        """Rewrite the seed's live sessions to end minutesAgo before now (never after it), replacing their earlier rollouts:
+        the live strip counts only sessions active in the last 5 minutes and none whose last activity is in the future."""
+        self.measures["liveSessions"] = len(dogfood_seed.write_sessions(self.home, self.seed, datetime.datetime.now(datetime.timezone.utc), live_only=True))
 
     def op_park(self, _):
         self.host.helper("move", *self.point(PARK))
@@ -320,14 +489,15 @@ class Walkthrough:
         """Drag the cockpit by the middle of its title-strip drag region (G3-43).
 
         The region is the app's `titleDragFrame`: page x 24..240 and, from the top of the page, the strip top
-        (225 full open, 45 full closed, 57 short) minus 3 down to plus 29. It scales with the window, so the point
-        comes from the reported window frame (page width 636, root 877/691/627/609 plus the 34 px base reserve), never
-        from another control that merely shares a label.
+        (253 full, 65 short, from the top of the open canvas; CockpitShellLayout.stripTop) minus 3 down to plus 29. It
+        scales with the window, so the point comes from the reported window frame: page width 636 and a height of
+        939 (full open), 711 (full, shutter closed: the window drops the 228 px porthole band above the strip), 669
+        (short open) or 629 (short closed: 40 px dropped). Closed, the strip therefore sits 25 px from the window top.
         """
         window = self.need(action["window"])["frame"]
         scale = window[2] / 636.0
-        root = round(window[3] / scale) - 34
-        strip_top = {877: 225, 691: 45, 627: 57, 609: 45}.get(min((877, 691, 627, 609), key=lambda r: abs(r - root)), 225)
+        height = window[3] / scale
+        strip_top = {939: 253, 711: 25, 669: 65, 629: 25}[min((939, 711, 669, 629), key=lambda h: abs(h - height))]
         start = (window[0] + 132 * scale, window[1] + (strip_top + 13) * scale)
         self.host.helper("down", *start)
         self.host.helper("held", start[0] + action["by"][0], start[1] + action["by"][1], action.get("seconds", 1.0))
@@ -360,10 +530,10 @@ class Walkthrough:
         # cockpit is closed, and a page caught mid-prewarm once passed for an open cockpit, so the Air 1470x956 step
         # never clicked the icon and found nothing to measure (build 6a084a0e). "Open" must also hold a moment later.
         target = "window-of:label:ModelPlan Cockpit"
-        shown = resolve(self.tree(), target) is not None
+        shown = resolve(self.full_tree(), target) is not None
         if shown and action["want"] == "open":
             self.host.sleep(1.5)
-            shown = resolve(self.tree(), target) is not None
+            shown = resolve(self.full_tree(), target) is not None
         if shown == (action["want"] == "open"):
             return
         self.host.helper("click", *centre(self.need("status-item")["frame"]))
@@ -371,7 +541,7 @@ class Walkthrough:
             self.await_target(target, action.get("timeout", 25))
             return
         # The icon closing the cockpit is its own step (cockpit-toggle-close); here the Close button backs it up.
-        for fallback in (None, "label:Close"):
+        for fallback in (None, self.localized("label:Close")):
             if fallback is not None:
                 self.host.helper("key", "escape")
                 button = resolve(self.tree(), fallback)
@@ -379,14 +549,14 @@ class Walkthrough:
                     break
                 self.host.helper("click", *centre(button["frame"]))
             deadline = self.host.now() + action.get("timeout", 5)
-            while resolve(self.tree(), target) is not None and self.host.now() < deadline:
+            while not self.is_absent(target) and self.host.now() < deadline:
                 self.host.sleep(0.25)
-            if resolve(self.tree(), target) is None:
+            if self.is_absent(target):
                 return
         raise WalkthroughError("cockpit still open")
 
     def op_closeShutter(self, _):
-        shutter = self.need("label:Porthole shutter")
+        shutter = self.need(self.localized("label:Porthole shutter"))
         if str(shutter.get("value")) != "1":  # aria-pressed is true while closed.
             self.host.helper("click", *centre(shutter["frame"]))
 
@@ -405,8 +575,7 @@ class Walkthrough:
             self.host.sleep(0.25)
 
     def op_assertAbsent(self, action):
-        if resolve(self.tree(), action["target"]) is not None:
-            raise WalkthroughError("still on screen: " + action["target"])
+        self.prove_absent(action["target"])
 
     def card_at(self, point):
         self.host.helper("move", *point, 0.4)
@@ -469,7 +638,7 @@ class Walkthrough:
         self.host.helper("up")
 
     def op_openShutter(self, _):
-        shutter = self.need("label:Porthole shutter")
+        shutter = self.need(self.localized("label:Porthole shutter"))
         if str(shutter.get("value")) == "1":  # aria-pressed is true while closed.
             self.host.helper("click", *centre(shutter["frame"]))
 
@@ -503,7 +672,11 @@ class Walkthrough:
 
     def check(self, check, shot_dir, record):
         kind, value = next(iter(check.items()))
-        tree = self.tree()
+        tree = self.tree() if kind not in WINDOW_ONLY_CHECKS else None
+        if tree is not None and tree.get("truncated"):
+            # exists, opened, absent, checked, on, moved, changed, cardNamed, collapsed, allOnScreen, fits, nonblank,
+            # differsFrom and matches all read the tree: an incomplete one proves none of them.
+            raise WalkthroughError("incomplete tree proves nothing for check " + kind)
         if kind == "differsFrom" and self.compare(value["step"], record) < value["min"]:
             raise WalkthroughError("too close to " + value["step"])
         if kind == "matches" and self.compare(value["step"], record) > value["max"]:
@@ -512,8 +685,8 @@ class Walkthrough:
             raise WalkthroughError("missing " + value)
         if kind == "opened" and resolve(tree, value) is None:
             raise WalkthroughError("not on screen: " + value)
-        if kind == "absent" and resolve(tree, value) is not None:
-            raise WalkthroughError("still on screen: " + value)
+        if kind == "absent":
+            self.prove_absent(value, tree)
         if kind == "checked" and str((resolve(tree, value) or {}).get("value")) != "0":
             raise WalkthroughError("not open: " + value)
         if kind == "on" and str((resolve(tree, value) or {}).get("value")) != "1":
@@ -548,12 +721,34 @@ class Walkthrough:
             if node is None or not inside(node["frame"], area):
                 raise WalkthroughError("%s at %s is not inside the visible area %s" % (value, node and node["frame"], area))
             record.setdefault("measures", {})["frame:" + value] = node["frame"]
+        if kind == "bodyFits":
+            # D500 (2026-11-30): the cockpit window may run its flame-only part (page px FLAME_ONLY at the page scale) past
+            # the bottom of the visible area; the hull, the panels and the bell row stay inside it.
+            node = resolve(tree, value)
+            area = visible_area(self.facts or self.host.helper("host"))
+            if node is not None:
+                frame = node["frame"]
+                body = [frame[0], frame[1], frame[2], frame[3] - math.ceil(FLAME_ONLY * frame[2] / PAGE_WIDTH)]
+            if node is None or not inside(body, area):
+                raise WalkthroughError("%s at %s has its body (flame-only part left out) outside the visible area %s" % (value, node and node["frame"], area))
+            record.setdefault("measures", {})["frame:" + value] = node["frame"]
         if kind == "newWindow" and not window_ids(self.windows()) - self.window_baseline:
             raise WalkthroughError("no new window opened")
         if kind == "noNewWindow" and window_ids(self.windows()) - self.window_baseline:
             raise WalkthroughError("a new window opened")
         if kind == "windowClosed" and not self.window_baseline - window_ids(self.windows()):
             raise WalkthroughError("no window closed")
+        if kind == "noGaps":
+            # The step's window capture keeps its alpha, so a see-through hairline inside the silhouette shows even on a
+            # black desktop (owner test build 6: a 1 px line under the closed cockpit's cap).
+            window = (record.get("window") or {}).get("file")
+            if not window:
+                raise WalkthroughError("no window capture to scan for gaps")
+            gaps = check_window(shot_dir / window)
+            record.setdefault("measures", {})["silhouetteGapRows"] = [row for row, _ in gaps]
+            if gaps:
+                raise WalkthroughError("transparent hairline inside the window silhouette at row(s) %s of %s"
+                                       % (", ".join("%d (%d%% wide)" % (row, round(f * 100)) for row, f in gaps[:6]), window))
         if kind == "nonblank":
             node = resolve(tree, value)
             if node is None:
@@ -577,13 +772,19 @@ class Walkthrough:
         name = "%02d-%s" % (index, step["id"])
         record = {"step": step["id"], "title": step["title"], "expected": step["expected"],
                   "prototype": step.get("prototype"), "file": None, "crop": None, "tree": None}
+        report_only = getattr(self, "report_only", set())
         blocked = [need for need in step.get("requires", []) if self.statuses.get(need) != "pass"]
+        if blocked and all(need in report_only for need in blocked):
+            report_only.add(step["id"])
+        if step["id"] in report_only:
+            record["reportOnly"] = True
         if blocked:
             record.update(status="not-run", reason="needs " + ", ".join(blocked))
             return record
         started = self.host.now()
         reasons, skipped = [], None
         self.measures = {}
+        self.ax_events = []
         self.window_baseline = window_ids(self.windows())
         try:
             for action in step.get("actions", []):
@@ -597,14 +798,20 @@ class Walkthrough:
         if self.measures:
             record["measures"] = dict(self.measures)
         if skipped:
+            if self.ax_events:
+                record["axEvents"] = list(self.ax_events)
             record.update(status="skipped", reason=skipped, seconds=round(self.host.now() - started, 2))
             return record
         # A failed step is photographed too: the picture shows where it stopped.
         self.host.capture(self.out / (name + ".png"))
         record["file"] = name + ".png"
-        tree = self.tree()
-        (self.out / (name + ".tree.json")).write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
-        record["tree"] = name + ".tree.json"
+        # The full tree is read only when the shot or a check needs it: a slow read must not stall the others.
+        crop_or_window = step.get("shot", {}).get("crop") or step.get("shot", {}).get("window")
+        needs_tree = bool(crop_or_window) or any(next(iter(c)) not in WINDOW_ONLY_CHECKS for c in step.get("checks", []))
+        tree = self.tree() if needs_tree else {}
+        if needs_tree:
+            (self.out / (name + ".tree.json")).write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
+            record["tree"] = name + ".tree.json"
         crop = step.get("shot", {}).get("crop")
         if crop:
             # "remembered" crops the frame an action remembered, such as where a collapsed widget was.
@@ -629,6 +836,8 @@ class Walkthrough:
                     reasons.append(str(error))
                 except Exception as error:
                     reasons.append("harness error in check: %s: %s" % (type(error).__name__, error))
+        if self.ax_events:
+            record["axEvents"] = list(self.ax_events)
         record.update(status="fail" if reasons else "pass", reason="; ".join(reasons) or None,
                       seconds=round(self.host.now() - started, 2))
         return record
@@ -651,11 +860,15 @@ def stamp(moment):
 
 
 def declared_quota(seed, now):
+    """local.json: one five-hour window per plan, or (dogfood seed) a plan's own 'windows' list and 'resetCards'."""
     plans = seed["declared"]
-    return {"schemaVersion": 1, "plans": [{"planId": p["planId"]} for p in plans],
-            "windows": [{"planId": p["planId"], "kind": "five_hour", "remainingPercent": p["remainingPercent"], "resetMode": "rolling",
-                         "observedAt": stamp(now - datetime.timedelta(seconds=15)),
-                         "resetAt": stamp(now + datetime.timedelta(minutes=p["resetMinutes"]))} for p in plans]}
+    observed = stamp(now - datetime.timedelta(seconds=15))
+    quota = {"schemaVersion": 1, "plans": [{"planId": p["planId"]} for p in plans],
+             "windows": [w for p in plans for w in dogfood_seed.declared_windows(p, now, observed)]}
+    cards = dogfood_seed.declared_reset_cards(plans, now)
+    if cards:
+        quota["resetCards"] = cards
+    return quota
 
 
 def codex_reading(seed, now, consent):
@@ -666,7 +879,8 @@ def codex_reading(seed, now, consent):
             "admission": {"storeEpoch": consent["storeEpoch"], "generation": consent["generation"], "scope": "codex.runtime_usage"},
             "windows": [{"kind": w["kind"], "windowMinutes": w["windowMinutes"], "usedPercent": 100 - w["remainingPercent"],
                          "observedAt": observed, "resetsAt": stamp(now + datetime.timedelta(minutes=w["resetMinutes"])),
-                         "resetMode": "rolling", "limit": "main"} for w in codex["windows"]]}
+                         "resetMode": w.get("resetMode", "rolling"), "limit": "main"} for w in codex["windows"]],
+            **dogfood_seed.codex_extras(codex, now, observed)}
 
 
 def child_environment(home):
@@ -686,12 +900,14 @@ def seed_profile(host, cli, home, seed, now):
     (home / "tmp").mkdir(parents=True, exist_ok=True)
     (home / ".codex").mkdir(exist_ok=True)
     env = child_environment(home)
+    # The tool files first: the grant only accepts a scope whose tool the detector finds (unknown_tool otherwise).
+    dogfood_seed.write_files(home, seed.get("files", []), now)
     consent_call(host, cli, env, ["init"])
     before = consent_call(host, cli, env, [])
     consent_call(host, cli, env, ["grant"], {
         "requestId": "00000000-0000-4000-8000-000000000001", "expectStoreEpoch": before["storeEpoch"],
         "expectGeneration": before["generation"], "consentTextVersion": before["consentTextVersion"],
-        "allow": ["codex.runtime_usage"], "deny": []})
+        "allow": ["codex.runtime_usage"] + list(seed.get("consent", {}).get("allow", [])), "deny": []})
     after = consent_call(host, cli, env, [])
     config = home / ".config/modelplan"
     config.mkdir(parents=True, exist_ok=True)
@@ -699,6 +915,8 @@ def seed_profile(host, cli, home, seed, now):
     observed = home / "Library/Caches/modelplan/observed"
     observed.mkdir(parents=True, exist_ok=True)
     (observed / "codex-account.json").write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
+    # Dogfood seed (seed-dogfood.json): Codex sessions and a 30-day history (imported after the sync).
+    dogfood_seed.write_sessions(home, seed, now)
     return env
 
 
@@ -710,8 +928,8 @@ def read_bundle(app):
 def check_bundle(info, expected_sha):
     """Only an owner test package offers the steps this walkthrough walks."""
     problems = []
-    if info.get("CFBundleExecutable") != APP_EXECUTABLE:
-        problems.append("executable is not " + APP_EXECUTABLE)
+    if info.get("CFBundleExecutable") not in APP_EXECUTABLES:
+        problems.append("executable is not one of " + ", ".join(APP_EXECUTABLES))
     if info.get("ModelPlanCockpitEntryEnabled") is not True:
         problems.append("cockpit entry is closed: not an owner test package")
     if expected_sha and info.get("ModelPlanPublicSource") != expected_sha:
@@ -764,7 +982,7 @@ def await_reading(host, walkthrough, since, process=None, seconds=45):
 def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
     """Start the app and time the first status item and, unless a first run comes first, the first reading on the widget."""
     started = host.now()
-    process = host.launch([str(exe)], env, log)
+    process = host.launch([str(exe)] + list(walkthrough.launch_args), env, log)
     walkthrough.pid = process.pid
     first_window = first_reading = None
     deadline = started + 45
@@ -782,7 +1000,8 @@ def quit_app(host, walkthrough, process):
     try:
         walkthrough.op_click({"target": "status-item", "button": "right"})
         host.sleep(1)
-        walkthrough.op_press({"by": "title", "value": "Quit ModelPlan"})
+        by, value = walkthrough.localized("title:Quit ModelPlan").split(":", 1)
+        walkthrough.op_press({"by": by, "value": value})
     except WalkthroughError:
         pass
     code = wait_for_quit(host, process)
@@ -867,9 +1086,9 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
         host.capture(out / "fresh-profile-cockpit.png")
         tree = walkthrough.tree()
         detail = {"waitedSeconds": FRESH_SECONDS, "fetchedAfterSeconds": fetched_after, "firstReadingSeconds": reading,
-                  "stateKeys": sorted(publication_state(home)), "hud": resolve(tree, "label:Published models") is not None,
+                  "stateKeys": sorted(publication_state(home)), "hud": resolve(tree, walkthrough.localized("label:Published models")) is not None,
                   "cockpit": resolve(tree, "label:ModelPlan Cockpit") is not None,
-                  "unavailableAlert": resolve(tree, "value:Cockpit unavailable") is not None}
+                  "unavailableAlert": resolve(tree, walkthrough.localized("value:Cockpit unavailable")) is not None}
         (out / "fresh-profile.tree.json").write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
         process.terminate()
         if wait_for_quit(host, process, 5) is None:
@@ -992,18 +1211,35 @@ def run(args, host):
     problems = check_bundle(info, args.source_sha)
     if problems:
         raise SystemExit("; ".join(problems))
-    steps = json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"]
     seed = json.loads(Path(args.seed).read_text(encoding="utf-8"))
+    walk_config = seed.get("walk", {})
+    steps = dogfood_seed.select_steps(json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"], seed, args.language)
     facts = set_display(host)
     frame = facts["screens"][0]["frame"]
-    cli, exe = app / "Contents/Helpers/modelplan", app / "Contents/MacOS" / APP_EXECUTABLE
+    cli, exe = app / "Contents/Helpers/modelplan", app / "Contents/MacOS" / info["CFBundleExecutable"]
     walkthrough = Walkthrough(host, app, out, steps, seed, (frame[2], frame[3]))
     walkthrough.facts = facts
-    fresh = fresh_profile_probe(host, walkthrough, exe, cli, Path(str(home) + "-fresh"), seed, out)
+    walkthrough.home = home
+    walkthrough.targets = dogfood_seed.targets_for(seed, args.language)
+    if args.language != "en":
+        walkthrough.launch_args = ("-AppleLanguages", "(%s)" % args.language)
+    fresh = ({"check": "publication-fresh-profile", "status": "info", "detail": {"skipped": "walk.skipFreshProfile"}}
+             if walk_config.get("skipFreshProfile") else fresh_profile_probe(host, walkthrough, exe, cli, Path(str(home) + "-fresh"), seed, out))
     # Public data only. Without it the cockpit has no faders, no HUD and no enlarged view.
     env = seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
     synced = host.run([str(cli), "sync"], env, timeout=130)
     checks = [fresh, outcome("publication-sync", synced.returncode == 0, {"exit": synced.returncode})]
+    if seed.get("history"):
+        # The seeded 30-day history goes in the way the first run imports it (info: the pictures show the outcome).
+        imported = host.run([str(cli), "history", "--import", "--first-run", "--json", "--offline"], env, timeout=180)
+        checks.append({"check": "dogfood-history-import", "status": "info",
+                       "detail": {"exit": imported.returncode, "stderr": imported.stderr[-300:]}})
+    if seed.get("resetEvents"):
+        # Announced and confirmed reset news on top of the real public data (info: a changed publication format skips it).
+        detail = dogfood_seed.add_reset_events(home / "Library/Caches/modelplan", seed["resetEvents"], datetime.datetime.now(datetime.timezone.utc))
+        checks.append({"check": "dogfood-reset-events", "status": "info", "detail": detail})
+    if walk_config.get("brightDesktop"):
+        walkthrough.op_brightDesktop({})  # the whole walk on a light desktop, like the owner's
     try:
         checks.extend(walk_app(host, walkthrough, exe, cli, env, out))
     except Exception as error:  # Still write the manifest: the pictures so far are the evidence.
@@ -1013,7 +1249,7 @@ def run(args, host):
     keep_crash_reports(Path.home(), crashes, out)
     # The session user name stays out of a public artifact even when it is only "runner".
     host_facts = {k: v for k, v in facts.items() if k != "sessionUser"}
-    manifest = {"schemaVersion": 1, "profile": "synthetic", "sourceSHA": info.get("ModelPlanPublicSource"),
+    manifest = {"schemaVersion": 1, "profile": walk_config.get("profile", "synthetic"), "language": args.language, "sourceSHA": info.get("ModelPlanPublicSource"),
                 "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (out / "SUMMARY.md").write_text(summary(manifest), encoding="utf-8")
@@ -1021,16 +1257,46 @@ def run(args, host):
     shutil.rmtree(str(home) + "-fresh", ignore_errors=True)
     failed = failures(manifest)
     print("not passed: " + (", ".join(failed) or "none"), flush=True)
+    print("report-only, not passed (D681): " + (", ".join(report_only_failures(manifest)) or "none"), flush=True)
     return 1 if failed else 0
 
 
 def failures(manifest):
     """Steps that did not pass (a host that cannot walk a step skips it) and failed checks."""
-    return ([r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped")]
+    return ([r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and not r.get("reportOnly")]
             + [c["check"] for c in manifest["checks"] if c["status"] == "fail"])
 
 
+def report_only_failures(manifest):
+    """D681: rocket-only steps that did not pass. They are listed, never counted by failures()."""
+    return [r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and r.get("reportOnly")]
+
+
+# The first-run tour invite logs which gate input is false (D641); debug level is only kept while a stream reads it.
+TOUR_LOG_COMMAND = ["/usr/bin/log", "stream", "--style", "compact", "--level", "debug",
+                    "--predicate", 'subsystem == "org.modelplan.community" AND category == "tour"']
+
+
+def stop_stream(stream):
+    if stream is None:
+        return
+    stream.terminate()
+    try:
+        stream.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        stream.kill()
+
+
 def walk_app(host, walkthrough, exe, cli, env, out):
+    with (out / "tour.log").open("w", encoding="utf-8") as tour_log:
+        stream = host.stream_log(TOUR_LOG_COMMAND, tour_log)
+        try:
+            return walk_app_logged(host, walkthrough, exe, cli, env, out)
+        finally:
+            stop_stream(stream)
+
+
+def walk_app_logged(host, walkthrough, exe, cli, env, out):
     checks = []
     with (out / "app.log").open("w", encoding="utf-8") as log:
         # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first
@@ -1062,9 +1328,9 @@ def walk_app(host, walkthrough, exe, cli, env, out):
 
 
 def summary(manifest):
-    lines = ["# Test build walkthrough", "", "Source `%s`, synthetic profile." % manifest["sourceSHA"], "",
+    lines = ["# Test build walkthrough", "", "Source `%s`, %s profile, %s." % (manifest["sourceSHA"], manifest.get("profile", "synthetic"), manifest.get("language", "en")), "",
              "| Step | Status | Reason |", "|---|---|---|"]
-    lines += ["| %s | %s | %s |" % (r["step"], r["status"], (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
+    lines += ["| %s | %s | %s |" % (r["step"], r["status"] + (" (report-only, D681)" if r.get("reportOnly") else ""), (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
     lines += ["", "| Check | Status | Detail |", "|---|---|---|"]
     lines += ["| %s | %s | `%s` |" % (c["check"], c["status"], json.dumps(c["detail"], sort_keys=True)[:300]) for c in manifest["checks"]]
     return "\n".join(lines) + "\n"
@@ -1076,6 +1342,7 @@ def main():
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--source-sha")
     parser.add_argument("--artifact")
+    parser.add_argument("--language", default="en", choices=("en", "zh-Hans"))
     args = parser.parse_args()
     sys.exit(run(args, Host(args.helper)))
 

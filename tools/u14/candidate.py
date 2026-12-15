@@ -57,6 +57,13 @@ def artifact(path, allow_tree=False):
     return {'state': 'available', 'kind': 'tree', 'sha256': digest(encoded(records))}
 
 
+def dirty_paths(path, run_git=git):
+    """Porcelain lines that make a source checkout dirty.
+    Every clean-source check (U10 packaging, U14 runs and manifests) goes through this one function;
+    run_git lets a caller keep its own git seam."""
+    return run_git(path, 'status', '--porcelain', '--untracked-files=all').splitlines()
+
+
 def generate_bundle(spec, baseline, destination):
     validate(spec, 'candidate-input.schema.json')
     validate(baseline, 'baseline.schema.json')
@@ -66,8 +73,9 @@ def generate_bundle(spec, baseline, destination):
         if source['repository'] in seen:
             raise ValueError('duplicate source repository')
         seen.add(source['repository'])
-        if git(source['path'], 'status', '--porcelain', '--untracked-files=all'):
-            raise ValueError('source repository is dirty')
+        changed = dirty_paths(source['path'])
+        if changed:
+            raise ValueError('source repository is dirty: ' + '; '.join(changed[:20]))
         sources.append({'repository': source['repository'],
                         'sha': git(source['path'], 'rev-parse', '--verify', 'HEAD'), 'dirty': False})
     inputs = spec['artifacts']

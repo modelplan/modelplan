@@ -48,9 +48,9 @@ It marks no advice as told. A client keeps its own notified keys.
 | `recording` | Local quota history and speed measurement are on (`MODELPLAN_HISTORY` is not `off`) |
 | `note` | The data boundary, in English |
 | `dataRevision` | CLI 0.5.27+. A hash of what was observed: the accounts' readings (time, used share, reset, limit, window length, cards, the usage-credit balance and its reading time), the sessions' configuration, the readers' status, the rows of both speed ledgers and of the long-term daily ledger, the pace ledger's cycles, the publication id and `recording`. It leaves out `generatedAt` and everything the clock derives (`resetsInMinutes`, `elapsedPercent`, `projectedPercent`, `ageMinutes`, pace, staleness, events). The same revision means the same inputs, not the same document |
-| `validUntil` | CLI 0.5.27+. The next instant at which the clock alone changes a verdict: a window's reset or pace threshold, its recent rate lapsing, an account reading going stale (60 minutes) or out of use (6 hours, for cached CodexBar and Codex account readings), a card expiry or its 48-hour lead, an advice lead (a public reset, a rate boundary, a switch-back's or better model's time in the menu bar), the publication going stale, and local midnight while `measured[]`, the performance ledger or the long-term daily ledger has rows, a configuration's newest sample turning 24 hours and 7 days old, and a watched cycle closing at its reset. `null` when nothing is due. Read again at or after it even when `dataRevision` is unchanged; never reuse an expired event or the allowance of a passed reset. Shares that move every minute (elapsed, projected) have no boundary, so a client showing them refreshes on its own cadence too |
+| `validUntil` | CLI 0.5.27+. The next instant at which the clock alone changes a verdict: a window's reset or pace threshold, its recent rate lapsing, an account reading going stale (60 minutes) or out of use (24 hours after its observation or its own reset, whichever comes first), a card expiry or its 48-hour lead, an advice lead (a public reset, a rate boundary, a switch-back's or better model's time in the menu bar), the publication going stale, and local midnight while `measured[]`, the performance ledger or the long-term daily ledger has rows, a configuration's newest sample turning 24 hours and 7 days old, and a watched cycle closing at its reset. `null` when nothing is due. Read again at or after it even when `dataRevision` is unchanged; never reuse an expired event or the allowance of a passed reset. Shares that move every minute (elapsed, projected) have no boundary, so a client showing them refreshes on its own cadence too |
 
-A cached reading that ages out of use (a CodexBar or Codex account reading after 6 hours) changes the accounts, so it changes `dataRevision` too.
+A cached quota fact that reaches its 24-hour age limit or its own reset changes the accounts, so it changes `dataRevision` too.
 
 ## `sessions[]`
 
@@ -78,7 +78,7 @@ CLI 0.5.27+. From `observed/perf.json`, a ledger beside `speed.json` that is nev
 
 One entry per configuration with a row in the last 30 days:
 
-- `source`, `model`, `effortStatus`, `effort` (native key; `""` when unreported), `speed`, `parser` (`codex-rollout/1` | `claude-transcript/1` | `zcode-db/1` | `opencode-db/1`), `eligibility` (`gen-v1`). Rows of different parsers or eligibility rules never merge;
+- `source`, `model`, `effortStatus`, `effort` (native key; `""` when unreported), `speed`, `parser` (`codex-rollout/1` | `claude-transcript/1` | `zcode-db/2` | `opencode-db/2`, and `opencode-db/1` on rows saved before the unexplained part of a reported total was kept apart from output; they keep their stamp and never merge with `/2`), `eligibility` (`gen-v1`). Rows of different parsers or eligibility rules never merge;
 - `basis`: `tokenBasis: "harness-reported-output"` (believed to include hidden reasoning for both harnesses, not yet confirmed), `timing: {start, first, end, quality: "harness-log-proxy"}` and `quantile: "log1.1-centre-lower"`. Codex: the input logged, the item's `started_at_ms`, the usage record logged. Claude Code: the input logged, the thinking block's time minus its duration, the last block logged. They are the times the harness logged, a proxy for the model's own;
 - `attribution: "unattributed"`: the samples belong to the harness, not to a verified subscription;
 - `since`, `lastAt` (when the newest sample completed, to the minute) and `freshness`: `fresh` within 24 hours, `aging` within 7 days, else `stale`. A recent `lastAt` does not make the figures recent, and a completed request does not mean a session is working now;
@@ -221,6 +221,14 @@ ledger and does not discover or record new sessions.
 `perfStats[].windows.today` has the same `sums`, `hist` and `metrics` shape and sample gates as
 `recent7d`, restricted to the current local calendar day. It follows the existing performance
 ledger's **turn-start day** attribution; a turn spanning midnight remains assigned to its start day.
+Codex and Claude Code now use response timestamps for their usage sums in `todayTotals[]`
+and the 7/30-day source windows; configuration-level `perfStats[]` timing samples retain the
+turn-start rule above. `totalTokens` includes uncached input, cache read, cache write and output,
+with Codex reasoning counted once inside output. The shared optional `tokenAccounting` map
+exposes disjoint `tokenacct.Buckets` and local `today`, `last7Days`, `last30Days` windows per source;
+its ordinary output excludes the separately reported reasoning bucket. See
+[token accounting](readers/token-accounting.md) for the reference and validation.
+
 `todayTotals[]` supplies `{source, sums}` across configurations for that day. Generation speed is
 `sum(eligibleOutputTokens) / (sum(genMs) / 1000)`, never an average of configuration speeds. Preserve
 `eligibleRequests` and the normal five-sample display gate; zero eligible time does not mean 0 t/s.
@@ -292,7 +300,11 @@ unchanged. Merely reading live data never adds historical token counts.
 
 Normal `desktop --json` discovers the newest 64 regular JSONL files modified within five minutes
 under Claude's configured `projects/` and Codex's `sessions/`, without following symlinks. Discovery
-visits at most 20,000 entries per root and parsing reads at most a 256-KiB tail per file. This is a
+keeps at most 20,000 entries per root and parsing reads at most a 256-KiB tail per file. In the
+app-server one in-memory inventory per root serves activity, rollout selection and observation: it
+lists a directory again only when its metadata changed, stats the directories where logs appear
+every 6 s and reconciles the whole root by metadata every 30 s, so a new log in a hot directory is
+found within 6 s and an append to an older log (a resumed session) within 30 s. This is a
 bounded observation set, not a claim to inventory all running processes. A tail missing its model
 context cannot produce a fabricated configuration. Pending SQLite reads follow the existing batch
 and 30-second bounds. Live state is kept in perf.json for five minutes, with at most 64 entries and

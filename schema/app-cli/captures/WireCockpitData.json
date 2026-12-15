@@ -63,6 +63,7 @@
         },
         "today": [
           {
+            "observedTotalTokens": 1,
             "source": "synthetic",
             "observedOutputTokens": 1,
             "generationTps": 42.5,
@@ -86,7 +87,12 @@
         "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
         "state": "synthetic",
         "rate": 42.5,
-        "fast": false
+        "fast": false,
+        "startedAt": "2026-10-29T12:00:00.123456789Z",
+        "title": "synthetic",
+        "projectKind": "repo",
+        "observedTotalTokens": 1,
+        "modelDisplay": "synthetic"
       }
     ],
     "sessionCoverage": "synthetic",
@@ -210,7 +216,12 @@
         "effort": "synthetic",
         "projectLabel": "synthetic",
         "projectState": "named",
-        "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+        "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
+        "projectKind": "repo",
+        "title": "synthetic",
+        "totalTokens": 1,
+        "costUsd": 42.5,
+        "modelDisplay": "synthetic"
       }
     ],
     "peaks": [
@@ -220,7 +231,93 @@
         "endsAt": "2026-10-29T12:00:00.123456789Z",
         "status": "synthetic"
       }
-    ]
+    ],
+    "effortComparisons": {
+      "publicationId": "synthetic",
+      "today": [
+        {
+          "scope": "all",
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ],
+          "otherModels": 1
+        }
+      ],
+      "recent7d": [
+        {
+          "scope": "all",
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ],
+          "otherModels": 1
+        }
+      ],
+      "recent30d": [
+        {
+          "scope": "all",
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ],
+          "otherModels": 1
+        }
+      ],
+      "ladders": [
+        {
+          "model": "synthetic",
+          "current": "synthetic",
+          "efforts": [
+            "synthetic"
+          ],
+          "targets": [
+            {
+              "effort": "synthetic",
+              "abilityBaseline": 42.5,
+              "abilityTarget": 42.5,
+              "abilityDelta": 42.5,
+              "abilityRelative": 42.5,
+              "abilityPercent": 1,
+              "costCurrent": 42.5,
+              "costTarget": 42.5,
+              "costRatio": 42.5,
+              "timeCurrent": 42.5,
+              "timeTarget": 42.5,
+              "speedRatio": 42.5
+            }
+          ]
+        }
+      ],
+      "truncated": false
+    }
   },
   "history": {
     "version": 1,
@@ -237,6 +334,8 @@
             "source": "synthetic",
             "bindingBasis": "synthetic",
             "recent7d": {
+              "totalTokens": 1,
+              "reasoningTokens": 1,
               "inputTokens": 1,
               "outputTokens": 1,
               "cacheReadTokens": 1,
@@ -247,6 +346,8 @@
               "eligibleRequests": 1
             },
             "recent30d": {
+              "totalTokens": 1,
+              "reasoningTokens": 1,
               "inputTokens": 1,
               "outputTokens": 1,
               "cacheReadTokens": 1,
@@ -257,7 +358,27 @@
               "eligibleRequests": 1
             }
           }
-        ]
+        ],
+        "usage": {
+          "today": {
+            "state": "synthetic",
+            "tokens": 1,
+            "unit": "synthetic",
+            "estimatedUsd": 42.5
+          },
+          "recent7d": {
+            "state": "synthetic",
+            "tokens": 1,
+            "unit": "synthetic",
+            "estimatedUsd": 42.5
+          },
+          "recent30d": {
+            "state": "synthetic",
+            "tokens": 1,
+            "unit": "synthetic",
+            "estimatedUsd": 42.5
+          }
+        }
       }
     ],
     "models": {
@@ -377,7 +498,531 @@
           }
         ]
       }
-    ]
+    ],
+    "cost": {
+      "basis": "synthetic",
+      "currency": "USD",
+      "pricesAsOf": "synthetic",
+      "publicationStale": false,
+      "daily": [
+        {
+          "at": "synthetic",
+          "source": "synthetic",
+          "estimatedUsd": 42.5,
+          "pricedTokens": 1,
+          "unpricedTokens": 1
+        }
+      ],
+      "hourly": [
+        {
+          "at": "synthetic",
+          "source": "synthetic",
+          "estimatedUsd": 42.5,
+          "pricedTokens": 1,
+          "unpricedTokens": 1
+        }
+      ],
+      "models": {
+        "today": [
+          {
+            "trend": [
+              1
+            ],
+            "model": "synthetic",
+            "source": "synthetic",
+            "estimatedUsd": 42.5,
+            "pricedTokens": 1,
+            "unpricedTokens": 1
+          }
+        ],
+        "recent7d": [
+          {
+            "trend": [
+              1
+            ],
+            "model": "synthetic",
+            "source": "synthetic",
+            "estimatedUsd": 42.5,
+            "pricedTokens": 1,
+            "unpricedTokens": 1
+          }
+        ],
+        "recent30d": [
+          {
+            "trend": [
+              1
+            ],
+            "model": "synthetic",
+            "source": "synthetic",
+            "estimatedUsd": 42.5,
+            "pricedTokens": 1,
+            "unpricedTokens": 1
+          }
+        ]
+      }
+    },
+    "usage": {
+      "measure": "synthetic",
+      "today": {
+        "tokens": {
+          "total": 1,
+          "input": 1,
+          "output": 1,
+          "cacheRead": 1,
+          "cacheWrite": 1,
+          "complete": false
+        },
+        "costUsd": 42.5,
+        "costState": "priced",
+        "sessionCount": 1,
+        "projectCount": 1,
+        "projects": [
+          {
+            "ref": "synthetic",
+            "kind": "repo",
+            "label": "synthetic",
+            "sessions": 1,
+            "sources": [
+              "synthetic"
+            ],
+            "subscriptionRefs": [
+              "synthetic"
+            ],
+            "firstObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "running": false,
+            "tokens": {
+              "total": 1,
+              "input": 1,
+              "output": 1,
+              "cacheRead": 1,
+              "cacheWrite": 1,
+              "complete": false
+            },
+            "share": 0.425,
+            "costUsd": 42.5,
+            "costState": "priced",
+            "model": "synthetic",
+            "modelApprox": false,
+            "effort": "synthetic"
+          }
+        ],
+        "sessions": [
+          {
+            "sessionRef": "0123456789abcdef",
+            "source": "synthetic",
+            "subscriptionRef": "0123456789abcdef",
+            "projectRef": "synthetic",
+            "projectKind": "repo",
+            "projectLabel": "synthetic",
+            "projectState": "named",
+            "title": "synthetic",
+            "firstObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "running": false,
+            "tokens": {
+              "total": 1,
+              "input": 1,
+              "output": 1,
+              "cacheRead": 1,
+              "cacheWrite": 1,
+              "complete": false
+            },
+            "share": 0.425,
+            "costUsd": 42.5,
+            "costState": "priced",
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "modelApprox": false,
+            "effort": "synthetic"
+          }
+        ],
+        "otherProjects": {
+          "count": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced"
+        },
+        "otherSessions": {
+          "count": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced"
+        },
+        "backgroundReview": {
+          "runs": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced",
+          "model": "synthetic",
+          "modelApprox": false,
+          "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+        },
+        "subscriptionProjects": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "sessionCount": 1,
+            "projects": [
+              {
+                "kind": "repo",
+                "label": "synthetic",
+                "tokens": 1,
+                "sessions": 1
+              }
+            ],
+            "otherProjects": 1,
+            "models": [
+              {
+                "model": "synthetic",
+                "modelDisplay": "synthetic",
+                "tokens": 1,
+                "effort": "synthetic",
+                "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ]
+          }
+        ],
+        "unboundModels": [
+          {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "tokens": 1,
+            "effort": "synthetic",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        ]
+      },
+      "recent7d": {
+        "tokens": {
+          "total": 1,
+          "input": 1,
+          "output": 1,
+          "cacheRead": 1,
+          "cacheWrite": 1,
+          "complete": false
+        },
+        "costUsd": 42.5,
+        "costState": "priced",
+        "sessionCount": 1,
+        "projectCount": 1,
+        "projects": [
+          {
+            "ref": "synthetic",
+            "kind": "repo",
+            "label": "synthetic",
+            "sessions": 1,
+            "sources": [
+              "synthetic"
+            ],
+            "subscriptionRefs": [
+              "synthetic"
+            ],
+            "firstObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "running": false,
+            "tokens": {
+              "total": 1,
+              "input": 1,
+              "output": 1,
+              "cacheRead": 1,
+              "cacheWrite": 1,
+              "complete": false
+            },
+            "share": 0.425,
+            "costUsd": 42.5,
+            "costState": "priced",
+            "model": "synthetic",
+            "modelApprox": false,
+            "effort": "synthetic"
+          }
+        ],
+        "sessions": [
+          {
+            "sessionRef": "0123456789abcdef",
+            "source": "synthetic",
+            "subscriptionRef": "0123456789abcdef",
+            "projectRef": "synthetic",
+            "projectKind": "repo",
+            "projectLabel": "synthetic",
+            "projectState": "named",
+            "title": "synthetic",
+            "firstObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "running": false,
+            "tokens": {
+              "total": 1,
+              "input": 1,
+              "output": 1,
+              "cacheRead": 1,
+              "cacheWrite": 1,
+              "complete": false
+            },
+            "share": 0.425,
+            "costUsd": 42.5,
+            "costState": "priced",
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "modelApprox": false,
+            "effort": "synthetic"
+          }
+        ],
+        "otherProjects": {
+          "count": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced"
+        },
+        "otherSessions": {
+          "count": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced"
+        },
+        "backgroundReview": {
+          "runs": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced",
+          "model": "synthetic",
+          "modelApprox": false,
+          "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+        },
+        "subscriptionProjects": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "sessionCount": 1,
+            "projects": [
+              {
+                "kind": "repo",
+                "label": "synthetic",
+                "tokens": 1,
+                "sessions": 1
+              }
+            ],
+            "otherProjects": 1,
+            "models": [
+              {
+                "model": "synthetic",
+                "modelDisplay": "synthetic",
+                "tokens": 1,
+                "effort": "synthetic",
+                "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ]
+          }
+        ],
+        "unboundModels": [
+          {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "tokens": 1,
+            "effort": "synthetic",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        ]
+      },
+      "recent30d": {
+        "tokens": {
+          "total": 1,
+          "input": 1,
+          "output": 1,
+          "cacheRead": 1,
+          "cacheWrite": 1,
+          "complete": false
+        },
+        "costUsd": 42.5,
+        "costState": "priced",
+        "sessionCount": 1,
+        "projectCount": 1,
+        "projects": [
+          {
+            "ref": "synthetic",
+            "kind": "repo",
+            "label": "synthetic",
+            "sessions": 1,
+            "sources": [
+              "synthetic"
+            ],
+            "subscriptionRefs": [
+              "synthetic"
+            ],
+            "firstObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "running": false,
+            "tokens": {
+              "total": 1,
+              "input": 1,
+              "output": 1,
+              "cacheRead": 1,
+              "cacheWrite": 1,
+              "complete": false
+            },
+            "share": 0.425,
+            "costUsd": 42.5,
+            "costState": "priced",
+            "model": "synthetic",
+            "modelApprox": false,
+            "effort": "synthetic"
+          }
+        ],
+        "sessions": [
+          {
+            "sessionRef": "0123456789abcdef",
+            "source": "synthetic",
+            "subscriptionRef": "0123456789abcdef",
+            "projectRef": "synthetic",
+            "projectKind": "repo",
+            "projectLabel": "synthetic",
+            "projectState": "named",
+            "title": "synthetic",
+            "firstObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z",
+            "running": false,
+            "tokens": {
+              "total": 1,
+              "input": 1,
+              "output": 1,
+              "cacheRead": 1,
+              "cacheWrite": 1,
+              "complete": false
+            },
+            "share": 0.425,
+            "costUsd": 42.5,
+            "costState": "priced",
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "modelApprox": false,
+            "effort": "synthetic"
+          }
+        ],
+        "otherProjects": {
+          "count": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced"
+        },
+        "otherSessions": {
+          "count": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced"
+        },
+        "backgroundReview": {
+          "runs": 1,
+          "tokens": {
+            "total": 1,
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1,
+            "complete": false
+          },
+          "share": 0.425,
+          "costUsd": 42.5,
+          "costState": "priced",
+          "model": "synthetic",
+          "modelApprox": false,
+          "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+        },
+        "subscriptionProjects": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "sessionCount": 1,
+            "projects": [
+              {
+                "kind": "repo",
+                "label": "synthetic",
+                "tokens": 1,
+                "sessions": 1
+              }
+            ],
+            "otherProjects": 1,
+            "models": [
+              {
+                "model": "synthetic",
+                "modelDisplay": "synthetic",
+                "tokens": 1,
+                "effort": "synthetic",
+                "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ]
+          }
+        ],
+        "unboundModels": [
+          {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "tokens": 1,
+            "effort": "synthetic",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        ]
+      }
+    }
   },
   "projection": {
     "resetEvents": [
@@ -443,6 +1088,18 @@
         }
       }
     ],
+    "unread": {
+      "records": [
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "codex",
+          "subscriptionRef": "0123456789abcdef",
+          "windowId": "five_hour:18000:main:main",
+          "severity": "critical",
+          "expiresAt": "2026-10-29T12:01:00Z"
+        }
+      ]
+    },
     "forecasts": [
       {
         "source": "synthetic",
@@ -498,6 +1155,7 @@
         },
         "accounts": [
           {
+            "kind": "subscription",
             "today": {
               "observedOutputTokens": 12000,
               "generationTps": 42,
@@ -534,6 +1192,7 @@
             },
             "refreshNotBefore": "2026-10-29T12:00:00.123456789Z",
             "route": "saved_login_api",
+            "sourceDetail": "cli",
             "subscriptionRef": "0123456789abcdef",
             "accountLocator": "0123456789abcdef",
             "plan": {
@@ -547,7 +1206,9 @@
             "credits": {
               "balance": 42.5,
               "unit": "synthetic",
-              "currency": "USD"
+              "currency": "USD",
+              "baseline": 42.5,
+              "baselineSince": "2026-10-29T12:00:00.123456789Z"
             },
             "valueState": "current",
             "observedAt": "2026-10-29T12:00:00.123456789Z",
@@ -654,6 +1315,7 @@
         {
           "tool": "codex",
           "account": {
+            "kind": "subscription",
             "today": {
               "observedOutputTokens": 12000,
               "generationTps": 42,
@@ -690,6 +1352,7 @@
             },
             "refreshNotBefore": "2026-10-29T12:00:00.123456789Z",
             "route": "saved_login_api",
+            "sourceDetail": "cli",
             "subscriptionRef": "0123456789abcdef",
             "accountLocator": "0123456789abcdef",
             "plan": {
@@ -703,7 +1366,9 @@
             "credits": {
               "balance": 42.5,
               "unit": "synthetic",
-              "currency": "USD"
+              "currency": "USD",
+              "baseline": 42.5,
+              "baselineSince": "2026-10-29T12:00:00.123456789Z"
             },
             "valueState": "current",
             "observedAt": "2026-10-29T12:00:00.123456789Z",

@@ -22,6 +22,18 @@ const BindingSourceWideCurrent = "source-wide-current-binding"
 
 var subscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
+// LedgerSource maps a quota account's source name to the name the local ledgers record its
+// traffic under. Most names agree (codex, claude-code); ZCode's account is native:zai while its
+// ledger rows use zcode. OpenCode Go is deliberately not mapped: the generic opencode ledger also
+// holds requests OpenCode sent to other providers (Anthropic, ...), so it cannot be shown as the
+// Go subscription's usage until rows record their provider.
+func LedgerSource(accountSource string) string {
+	if accountSource == "native:zai" {
+		return "zcode"
+	}
+	return accountSource
+}
+
 // SourceBindings names, for every source with exactly one fresh verified binding, the
 // subscription its locally observed traffic may be shown under. A source missing from the map is
 // ambiguous or unverified: its figures then stay source-wide and are never copied to a
@@ -36,7 +48,8 @@ func SourceBindings(accounts []quota.Account, now time.Time) map[string]string {
 		if account.Source == "" {
 			continue
 		}
-		c := bySource[account.Source]
+		key := LedgerSource(account.Source)
+		c := bySource[key]
 		b := account.Subscription
 		if account.Stale || b == nil || b.Status != "verified" || !subscriptionRef.MatchString(b.Ref) || b.ObservedAt.IsZero() || b.ObservedAt.After(now) || now.Sub(b.ObservedAt) > time.Hour {
 			c.ambiguous = true
@@ -45,7 +58,7 @@ func SourceBindings(accounts []quota.Account, now time.Time) map[string]string {
 		} else {
 			c.ref = b.Ref
 		}
-		bySource[account.Source] = c
+		bySource[key] = c
 	}
 	out := map[string]string{}
 	for source, c := range bySource {
@@ -84,6 +97,8 @@ type PerfSourceHistory struct {
 // PerfWindowSums: observed token sums of one window. The nullable token kinds and derived
 // figures stay null when unknown, never zero.
 type PerfWindowSums struct {
+	TotalTokens      *int64   `json:"totalTokens,omitempty" null:"forbidden"`
+	ReasoningTokens  *int64   `json:"reasoningTokens,omitempty" null:"forbidden"`
 	InputTokens      *int64   `json:"inputTokens"`
 	OutputTokens     int64    `json:"outputTokens"`
 	CacheReadTokens  *int64   `json:"cacheReadTokens"`
@@ -100,7 +115,7 @@ type PerfWindowSums struct {
 func BuildPerfHistory(perf *speed.PerfView, accounts []quota.Account, allowed map[string]bool, now time.Time) *PerfHistory {
 	h := &PerfHistory{Coverage: "unavailable", Subscriptions: []PerfSubscriptionHistory{},
 		Models: speed.EntityRanking{Measure: "observed-output-tokens", Attribution: "unattributed", Recent7d: speed.EntityWindow{Top: []speed.RankedEntity{}}, Recent30d: speed.EntityWindow{Top: []speed.RankedEntity{}}},
-		Tools: speed.EntityRanking{Measure: "observed-output-tokens", Attribution: "unattributed", Recent7d: speed.EntityWindow{Top: []speed.RankedEntity{}}, Recent30d: speed.EntityWindow{Top: []speed.RankedEntity{}}}}
+		Tools:  speed.EntityRanking{Measure: "observed-output-tokens", Attribution: "unattributed", Recent7d: speed.EntityWindow{Top: []speed.RankedEntity{}}, Recent30d: speed.EntityWindow{Top: []speed.RankedEntity{}}}}
 	if perf == nil || !perf.OK || len(allowed) == 0 {
 		return h
 	}
@@ -149,7 +164,7 @@ func BuildPerfHistory(perf *speed.PerfView, accounts []quota.Account, allowed ma
 }
 
 func windowSums(s speed.PerfSums) PerfWindowSums {
-	out := PerfWindowSums{InputTokens: s.InputTokens, CacheReadTokens: s.CacheReadTokens, CacheWriteTokens: s.CacheWriteTokens,
+	out := PerfWindowSums{TotalTokens: s.TotalTokens, ReasoningTokens: s.ReasoningTokens, InputTokens: s.InputTokens, CacheReadTokens: s.CacheReadTokens, CacheWriteTokens: s.CacheWriteTokens,
 		OutputTokens: s.ObservedOutputTokens, ObservedRequests: s.ObservedRequests, EligibleRequests: s.EligibleRequests}
 	out.CacheHitRatio = cacheHitRatio(s.CacheReadTokens, s.InputTokens)
 	if s.EligibleRequests >= speed.MinSamples && s.GenMs > 0 && s.EligibleOutputTokens >= 0 {

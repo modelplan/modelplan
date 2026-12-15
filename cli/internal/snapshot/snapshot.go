@@ -10,7 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/modelplan/modelplan/cli/internal/localday"
+	"slices"
 	"sort"
 	"time"
 
@@ -19,6 +19,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/desktopcontract"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/localday"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/qwenusage"
@@ -26,6 +27,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 const (
@@ -33,11 +35,17 @@ const (
 	SchemaVersion = 1
 	// A publication not checked for this long is stale, as in the plugins.
 	publicationStale = 48 * time.Hour
-	// Cached CodexBar and Codex account readings are used for this long.
-	cachedKeep = 6 * time.Hour
+	// Match the expiration ceiling of the quota readers.
+	cachedKeep = quota.QuotaWindowKeep
 )
 
+// PublicationStaleAt reports the freshness of the publication supplying a value.
+func PublicationStaleAt(checkedAt, now time.Time) bool {
+	return checkedAt.IsZero() || now.Sub(checkedAt) > publicationStale
+}
+
 type Snapshot struct {
+	TokenAccounting map[string]tokenacct.Windows          `json:"tokenAccounting,omitempty"`
 	ContractVersion int                                   `json:"contractVersion"`
 	Capabilities    map[string]desktopcontract.Capability `json:"capabilities"`
 	QwenUsage       *qwenusage.Report                     `json:"qwenUsage,omitempty"`
@@ -251,7 +259,8 @@ func Build(in Input) Snapshot {
 		// names here; the report keeps the ids its history and advice are keyed on.
 		s.Accounts = append(make([]quota.Account, 0, len(s.Accounts)), s.Accounts...)
 		for i := range s.Accounts {
-			s.Accounts[i].Plan = rows.PlanLabel(s.Accounts[i].Source, s.Accounts[i].Plan)
+			a := &s.Accounts[i]
+			a.Plan = rows.PlanDisplayLabel(a.Source, a.Plan, a.DeclaredPlanName, true)
 		}
 	}
 	if s.Sources == nil {
@@ -269,6 +278,7 @@ func Build(in Input) Snapshot {
 	s.LiveSessions, s.TodayTotals, s.Hourly = []speed.LiveSession{}, []speed.TodayTotal{}, []speed.Hourly{}
 	if in.Perf != nil {
 		s.LiveSessions, s.TodayTotals, s.Hourly = in.Perf.LiveSessions(), in.Perf.TodayTotals(), in.Perf.Hourly()
+		s.TokenAccounting = in.Perf.AccountingWindows()
 		s.PerfStats, s.Daily, s.DailyCoverage = in.Perf.Stats(), in.Perf.Daily(), in.Perf.Coverage()
 		s.DailyLong, s.DailyLongCoverage = in.Perf.DailyLong(), in.Perf.LongCoverage()
 	}
@@ -291,7 +301,7 @@ func Build(in Input) Snapshot {
 	}
 	if in.Digest != nil && in.State.PublicationID != "" {
 		p := &Publication{PublicationID: in.State.PublicationID, PublishedAt: in.State.PublishedAt, LastError: in.State.LastError,
-			Stale: in.State.CheckedAt.IsZero() || in.Now.Sub(in.State.CheckedAt) > publicationStale}
+			Stale: PublicationStaleAt(in.State.CheckedAt, in.Now)}
 		if !in.State.CheckedAt.IsZero() {
 			t := in.State.CheckedAt.UTC()
 			p.CheckedAt = &t
@@ -337,6 +347,7 @@ func revision(in Input) string {
 		Kind, Limit, ResetMode  string
 		Used, UsedUSD, LimitUSD *float64
 		Minutes                 int
+		DurationUnreported      bool `json:"durationUnreported,omitempty"`
 		ResetsAt                *time.Time
 		ObservedAt              time.Time
 	}
@@ -385,15 +396,24 @@ func revision(in Input) string {
 		r.NextStep = ""
 		v.LocalHistory = append(v.LocalHistory, r)
 	}
-	for _, a := range in.Report.Accounts {
+	revisionAccounts := append([]quota.Account(nil), in.Report.Accounts...)
+	for _, preserved := range in.Report.RevisionAccounts {
+		revisionAccounts = slices.DeleteFunc(revisionAccounts, func(a quota.Account) bool { return a.Source == preserved.Source })
+		revisionAccounts = append(revisionAccounts, preserved)
+	}
+	for _, a := range revisionAccounts {
 		x := account{Source: a.Source, Plan: a.Plan, Generation: a.Generation, Via: a.Via, Pool: a.Pool, ObservedAt: a.ObservedAt.UTC(), Harness: a.Harness, Cards: a.Cards, Subscription: a.Subscription}
 		if c := a.Credits; c != nil {
 			x.Credits = &quota.Credits{Unlimited: c.Unlimited, Balance: c.Balance, ObservedAt: c.ObservedAt.UTC()} // not its age
 		}
-		for _, w := range a.Windows {
+		windows := a.Windows
+		if a.RevisionWindows != nil {
+			windows = a.RevisionWindows
+		}
+		for _, w := range windows {
 			used, usd := w.ObservedUsage()
 			x.Windows = append(x.Windows, window{Kind: w.Kind, Limit: w.Limit, ResetMode: w.ResetMode, Used: used, UsedUSD: usd, LimitUSD: w.LimitUSD,
-				Minutes: w.WindowMinutes, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
+				Minutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
 		}
 		v.Accounts = append(v.Accounts, x)
 	}
@@ -406,7 +426,18 @@ func revision(in Input) string {
 		v.QwenUsage = &q
 	}
 	v.EffortSuggestion = in.EffortSuggestionRevision
-	v.Sources, v.Ledger, v.Recording = in.Report.Sources, in.Ledger, in.Recording
+	v.Sources = in.Report.Sources
+	if len(in.Report.RevisionSources) > 0 {
+		v.Sources = append([]quota.SourceStatus(nil), in.Report.Sources...)
+		for _, revisionSource := range in.Report.RevisionSources {
+			for i := range v.Sources {
+				if v.Sources[i].Source == revisionSource.Source {
+					v.Sources[i].Status, v.Sources[i].Reason, v.Sources[i].ErrorCode = revisionSource.Status, revisionSource.Reason, revisionSource.ErrorCode
+				}
+			}
+		}
+	}
+	v.Ledger, v.Recording = in.Ledger, in.Recording
 	for _, c := range in.Connections {
 		if c.LocalUsage != nil {
 			u := *c.LocalUsage
@@ -429,8 +460,12 @@ func revision(in Input) string {
 	if in.Digest != nil {
 		v.Publication = in.State.PublicationID
 	}
-	for _, a := range in.Report.Accounts {
-		for _, w := range a.Windows {
+	for _, a := range revisionAccounts {
+		windows := a.Windows
+		if a.RevisionWindows != nil {
+			windows = a.RevisionWindows
+		}
+		for _, w := range windows {
 			if requests := w.ObservedRequests(); requests != nil {
 				v.RequestReadings = append(v.RequestReadings, struct {
 					Source, Kind, Limit string
@@ -461,7 +496,10 @@ func validUntil(in Input, s Snapshot) *time.Time {
 		a := &in.Report.Accounts[i]
 		ts = append(ts, quota.Boundaries(a)...)
 		if !a.ObservedAt.IsZero() {
-			ts = append(ts, a.ObservedAt.Add(cachedKeep)) // a CodexBar or Codex account reading this old is no longer used
+			ts = append(ts, a.ObservedAt.Add(cachedKeep))
+		}
+		if a.Credits != nil && !a.Credits.ObservedAt.IsZero() {
+			ts = append(ts, a.Credits.ObservedAt.Add(cachedKeep))
 		}
 	}
 	if s.Publication != nil && s.Publication.CheckedAt != nil {
@@ -539,8 +577,8 @@ func session(a *quota.Account, d *digest.Digest) (Session, bool) {
 	}
 	if cur != nil && rec != nil && cur != rec {
 		dl := &Delta{}
-		if cur.Ability != nil && rec.Ability != nil {
-			v := round1(*cur.Ability - *rec.Ability)
+		if g := digest.Gain(rec, cur); cur.Ability != nil && rec.Ability != nil && g != nil {
+			v := round1(*g) // the within-model step (client-v1.7: the published chain)
 			dl.AbilityDelta = &v
 		}
 		if cur.Cost != nil && rec.Cost != nil && *rec.Cost > 0 {

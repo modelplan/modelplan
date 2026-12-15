@@ -395,7 +395,7 @@ func parseGrokBilling(b grokBilling, now time.Time) (*Account, bool) {
 		a.SharedPool = unverifiedXSubscription()
 		a.Plan = "The X Subscription"
 	}
-	var reset *time.Time
+	var reset, periodStart *time.Time
 	kind, label, minutes := "unknown", "Included (other period)", 0
 	if cfg.Period != nil {
 		if cfg.Period.End != "" {
@@ -409,6 +409,7 @@ func parseGrokBilling(b grokBilling, now time.Time) (*Account, bool) {
 			if start == nil || (reset != nil && !reset.After(*start)) {
 				return nil, false
 			}
+			periodStart = start
 		}
 		switch cfg.Period.Type {
 		case "USAGE_PERIOD_TYPE_WEEKLY":
@@ -426,6 +427,11 @@ func parseGrokBilling(b grokBilling, now time.Time) (*Account, bool) {
 		if reset == nil || reset.After(now) {
 			a.Windows = append(a.Windows, Window{Kind: kind, Limit: label, UsedPercent: cfg.Percent, ResetsAt: reset, WindowMinutes: minutes, ResetMode: "fixed", ObservedAt: now.UTC()})
 		}
+	} else if cfg.Limit == nil && cfg.Used == nil && cfg.Period != nil && reset != nil && reset.After(now) && (periodStart == nil || !periodStart.After(now)) {
+		// Proto3 omits a zero: an absent creditUsagePercent inside a running period is 0% used
+		// (Pulse docs/providers/grok.md "Absent percentage is zero"; CodexBar ad0c5679b).
+		zero := 0.0
+		a.Windows = append(a.Windows, Window{Kind: kind, Limit: label, UsedPercent: &zero, ResetsAt: reset, WindowMinutes: minutes, ResetMode: "fixed", ObservedAt: now.UTC()})
 	} else if cfg.Limit != nil || cfg.Used != nil {
 		// Legacy monthly cents are never relabelled as a unified included pool.
 		if cfg.Unified != nil && *cfg.Unified {

@@ -10,5 +10,13 @@ __pycache__/
 # Disposable local run output
 /.tmp/
 
+# PR body drafted for scripts/check-pr-body.mjs (preflight checks it when present)
+/.pr-body.md
+
 # Cockpit manifest pins, generated at build time from desktop/cockpit/.tmp (check-bundle-pins.py --write)
 /desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitBundlePins.generated.swift
+/desktop/tests/cockpit/.tmp/
+
+# TE fidelity harness: the D26 prototype snapshot is an unreleased design (AGENTS.md); only snapshot/source.json is tracked
+/desktop/tests/cockpit/fidelity/snapshot/*
+!/desktop/tests/cockpit/fidelity/snapshot/source.json

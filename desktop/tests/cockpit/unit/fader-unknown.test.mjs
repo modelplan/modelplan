@@ -8,3 +8,12 @@ test('missing published ability stays unknown in trial comparisons',()=>{
  const channel=faderModel({faders:[f],accounts:[]},{bank:0,bankSize:3,selModel:'a',previews:{a:'High'},view:null}).channels[0];
  assert.equal(channel.trial.abl,null);assert.equal(channel.trial.cost,null);assert.equal(delta(channel.trial.abl),'--');
 });
+
+test('an unlisted model shows the observed effort with no comparison rows',()=>{
+ const f={id:'unlisted:Glm 5.4',unlisted:true,name:'Glm 5.4',short:'Glm 5.4',rec:'',e:[],current:'High',currentFast:false,tier:null,live:true,pinned:false,others:{},accounts:[],sessions:[]};
+ const channel=faderModel({faders:[f],accounts:[]},{bank:0,bankSize:3,selModel:null,previews:{},view:null}).channels[0];
+ assert.equal(channel.card.state,'unlisted');
+ assert.equal(channel.card.eff?.cur,'High');
+ assert.equal(channel.card.eff?.rec,'');
+ assert.deepEqual(channel.levels,[]);
+});

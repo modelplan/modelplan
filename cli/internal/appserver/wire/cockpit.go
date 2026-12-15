@@ -33,6 +33,8 @@ type CockpitAccount struct {
 
 // CockpitDetails is present only for a client that negotiated cockpitDetailsV1.
 // Performance and sessions describe observations on this device only.
+const CockpitPeakCalendarLimit = 256
+
 type CockpitDetails struct {
 	Publication     *CockpitPublication          `json:"publication,omitempty" null:"forbidden"`
 	Version         int                          `json:"version" schema:"minimum=1,maximum=1"`
@@ -52,12 +54,85 @@ type CockpitDetails struct {
 	Forecasts []CockpitForecast `json:"forecasts,omitempty" schema:"maxItems=128" null:"forbidden"`
 	// RecentSessions is present only for a client that negotiated cockpitSessionsV1: the sessions this
 	// device last observed within the past seven days, newest first. LastObservedAt is a last sighting,
-	// never an end time; there are no titles or token counts.
+	// never an end time. A title, total tokens and ≈cost appear when known (D470).
 	RecentSessions []CockpitRecentSession `json:"recentSessions,omitempty" schema:"maxItems=200" null:"forbidden"`
-	// Peaks is present only for a client that negotiated cockpitPeaksV1: for each declared plan row, its current
-	// or next published time-of-day window with a raised rate within 24 hours. EndsAt is null when the window does
-	// not end within the published horizon.
-	Peaks []CockpitPeak `json:"peaks,omitempty" schema:"maxItems=32" null:"forbidden"`
+	// The extended calendar requires cockpitPeakCalendarV1. Older clients get
+	// at most 32 windows. The pointer preserves an explicitly empty feed.
+	Peaks *[]CockpitPeak `json:"peaks,omitempty" schema:"maxItems=256" null:"forbidden"`
+	// EffortComparisons (arch K2) is present with PublishedModels when this device has local history: each range's
+	// personal model list with its current effort, and what every published effort of that model buys against it.
+	// Personal, so separate from the public publication fields above. Absent: the client shows no comparison.
+	EffortComparisons *CockpitEffortComparisons `json:"effortComparisons,omitempty" null:"forbidden"`
+}
+
+// CockpitEffortComparisons is the knob's comparison, computed once in Go (arch K2). Each range lists the "all" scope
+// first, then each verified subscription with local usage. A scope's models are ranked by total tokens over the range
+// (deduplicated per thread before ranking). A model's current effort comes only from live session records: the newest
+// one for that model in that range and scope, when it reported an effort the publication lists for the model;
+// otherwise null. Recorded history only ranks, and the ★ recommendation and approximate (dated fallback) models never
+// stand in. Ladders hold the values per model and current effort.
+type CockpitEffortComparisons struct {
+	PublicationID string                   `json:"publicationId" schema:"minLength=1,maxLength=128"`
+	Today         []CockpitComparisonScope `json:"today" schema:"maxItems=129"`
+	Recent7d      []CockpitComparisonScope `json:"recent7d" schema:"maxItems=129"`
+	Recent30d     []CockpitComparisonScope `json:"recent30d" schema:"maxItems=129"`
+	Ladders       []CockpitEffortLadder    `json:"ladders" schema:"maxItems=1024"`
+	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
+	// scope has no comparison; the client shows none for it.
+	Truncated bool `json:"truncated"`
+}
+
+// CockpitComparisonScope is one range's model list for "all" or one verified subscription. "all" holds the verified
+// subscriptions and the sessions bound to none; a session bound to an unverified subscription is in no scope.
+type CockpitComparisonScope struct {
+	Scope       string                   `json:"scope" schema:"pattern=^(all|[a-f0-9]{16})$,maxLength=16"`
+	Models      []CockpitComparisonModel `json:"models" schema:"maxItems=32"`
+	OtherModels int                      `json:"otherModels" schema:"minimum=0"`
+}
+
+// CockpitComparisonModel is a published model ID, or "unknown" with ModelDisplay for a model the publication does
+// not list. Current is null when no reliable current effort is known: the model is still listed, without a comparison.
+type CockpitComparisonModel struct {
+	Model        string                `json:"model" schema:"minLength=1,maxLength=128"`
+	ModelDisplay *string               `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
+	Tokens       int64                 `json:"tokens" schema:"minimum=0"`
+	Current      *CockpitCurrentEffort `json:"current" null:"coalesced"`
+}
+
+// CockpitCurrentEffort is the baseline's evidence: the effort, its basis (always "live": only a live session record
+// dates a configuration exactly; recorded history only ranks), which tool, and when.
+type CockpitCurrentEffort struct {
+	Effort     string    `json:"effort" schema:"minLength=1,maxLength=64"`
+	Basis      string    `json:"basis"` // live | history
+	Source     string    `json:"source" schema:"maxLength=32"`
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+// CockpitEffortLadder: Efforts is the model's published effort order (the knob's stops); Targets has one comparison
+// per effort in that order, each against Current.
+type CockpitEffortLadder struct {
+	Model   string                    `json:"model" schema:"minLength=1,maxLength=128"`
+	Current string                    `json:"current" schema:"minLength=1,maxLength=64"`
+	Efforts []string                  `json:"efforts" schema:"maxItems=32"`
+	Targets []CockpitEffortComparison `json:"targets" schema:"maxItems=32"`
+}
+
+// CockpitEffortComparison is digest.EffortComparison (arch K1) for one target effort. A value that cannot be stated
+// honestly is null, never zero: a missing bridge nulls the ability values, a zero denominator its ratio. The bar and
+// the number share AbilityBaseline/AbilityTarget, so they cannot disagree in direction.
+type CockpitEffortComparison struct {
+	Effort          string   `json:"effort" schema:"minLength=1,maxLength=64"`
+	AbilityBaseline *float64 `json:"abilityBaseline" null:"coalesced"`
+	AbilityTarget   *float64 `json:"abilityTarget" null:"coalesced"`
+	AbilityDelta    *float64 `json:"abilityDelta" null:"coalesced"`
+	AbilityRelative *float64 `json:"abilityRelative" null:"coalesced"`
+	AbilityPercent  *int     `json:"abilityPercent" null:"coalesced"`
+	CostCurrent     *float64 `json:"costCurrent" null:"coalesced"`
+	CostTarget      *float64 `json:"costTarget" null:"coalesced"`
+	CostRatio       *float64 `json:"costRatio" null:"coalesced"`
+	TimeCurrent     *float64 `json:"timeCurrent" null:"coalesced"`
+	TimeTarget      *float64 `json:"timeTarget" null:"coalesced"`
+	SpeedRatio      *float64 `json:"speedRatio" null:"coalesced"`
 }
 
 // CockpitPeak is one declared plan's peak-rate window from the publication's multiplier windows.
@@ -81,6 +156,16 @@ type CockpitRecentSession struct {
 	// sends it; a reader treats an absent state as before (a null label reads as no project).
 	ProjectState   CockpitProjectState `json:"projectState,omitempty" null:"forbidden"`
 	LastObservedAt time.Time           `json:"lastObservedAt"`
+	// ProjectKind is where the session's work lives (D470); absent for a session recorded before kinds were kept.
+	ProjectKind CockpitProjectKind `json:"projectKind,omitempty" null:"forbidden"`
+	// Title is the tool's own generated or user-set title (a Codex thread with no name: its first message, one bounded line), only while project labels are on.
+	Title *string `json:"title,omitempty" null:"forbidden" schema:"minLength=1,maxLength=96"`
+	// TotalTokens is the session's total tokens over its recorded days (input, output, cache; D470), and CostUsd its
+	// ≈cost. Both are absent while unknown, never zero. ModelApprox marks a dated fallback model.
+	TotalTokens  *int64   `json:"totalTokens,omitempty" null:"forbidden" schema:"minimum=0"`
+	CostUsd      *float64 `json:"costUsd,omitempty" null:"forbidden"`
+	ModelApprox  bool     `json:"modelApprox,omitempty" null:"forbidden"`
+	ModelDisplay *string  `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
 }
 
 // CockpitForecast is the engine's outlook for one current window. RunsOutAt is
@@ -193,6 +278,9 @@ type CockpitPublicationEffort struct {
 	Cost        *float64 `json:"cost" null:"coalesced"`
 	Time        *float64 `json:"time" null:"coalesced"`
 	Provisional bool     `json:"provisional,omitempty" null:"forbidden"`
+	// AAScore (D292, client-v1.5): the published AA Intelligence Index score, a reference beside Ability ("AA official"
+	// in a detail or tooltip). The effort page's ability share always reads Ability. Absent when unscored.
+	AAScore *float64 `json:"aaScore,omitempty" null:"forbidden"`
 }
 
 type CockpitSubscriptionDetails struct {
@@ -217,6 +305,7 @@ type CockpitCredits struct {
 	ObservedAt time.Time `json:"observedAt"`
 }
 type CockpitToday struct {
+	ObservedTotalTokens  *int64   `json:"observedTotalTokens,omitempty" null:"forbidden" schema:"minimum=0"`
 	Source               string   `json:"source"`
 	ObservedOutputTokens int64    `json:"observedOutputTokens"`
 	GenerationTps        *float64 `json:"generationTps" null:"coalesced"`
@@ -238,6 +327,20 @@ type CockpitSession struct {
 	// Fast is present (true) only for a session whose recorded speed mode is the harness's fast
 	// mode. Absent means the mode was not reported or was standard; the ledger cannot tell those apart.
 	Fast *bool `json:"fast,omitempty" null:"forbidden"`
+	// StartedAt is the start of the session's first recorded turn; the strip's elapsed time counts from it
+	// (CKP-STRIP-16, owner D277). Absent when the producer has no start for the session.
+	StartedAt *time.Time `json:"startedAt,omitempty" null:"forbidden"`
+	// Title is the tool's own generated or user-set title, only while project labels are on (D470).
+	Title *string `json:"title,omitempty" null:"forbidden" schema:"minLength=1,maxLength=96"`
+	// ProjectKind is where the session's work lives (D470); absent for a session recorded before kinds were kept.
+	ProjectKind CockpitProjectKind `json:"projectKind,omitempty" null:"forbidden"`
+	// ObservedTotalTokens is the session's total tokens over its recorded days: input, cache reads, cache writes and
+	// output, each counted once (CKP-STRIP-16, TOK-50). Absent while the session has no recorded turn or any part
+	// of a day is unknown; output alone is never sent in its place.
+	ObservedTotalTokens *int64 `json:"observedTotalTokens,omitempty" null:"forbidden" schema:"minimum=0"`
+	// ModelDisplay is the readable name of a model the publication does not list (G3-134), set only while Model is
+	// "unknown" and the raw ID was readable; the strip shows it with a dim "not listed" badge.
+	ModelDisplay *string `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
 }
 type CockpitAlert struct {
 	Source           string  `json:"source"`

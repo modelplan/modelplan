@@ -5,26 +5,27 @@ import {visualFixture} from '../visual-fixture.mjs';
 import {inflateSync} from 'node:zlib';
 
 // G3-82 (owner, build 14c): a raised light band stood on the top centre of the porthole and a bright line ran down its
-// sides. The owner-approved canopy (#801, 2026-11-09 v10: tall A3 as generated, compact A1, the current strip) has glass
+// sides. The owner-approved canopy (#801, 2026-11-09 v10: tall A3 as generated, the current strip; D444 retired compact A1) has glass
 // up to the top of its art box, but the porthole still stopped at the port's padding box (12 px lower, 26 px in), so
 // the desktop showed through the window there. This measures what the page actually paints (transparent screenshot,
 // alpha), at 1x and at the 2x the owner's Mac draws:
 // - nothing inside the silhouette is see-through (no desktop through the canopy, frame or walls);
 // - open shapes: the outline is within 1% of the 636 px hull (6.4 px) of the approved v10 render, row by row from the
-//   canopy's top (A3 tall, A1 compact; read from the owner-approved side-by-side images, 2x, in px from the first
+//   canopy's top (A3 tall; read from the owner-approved side-by-side images, 2x, in px from the first
 //   painted row);
 // - below the canopy the hull only widens.
 const TOL=6.4;
+// D451/D452, D479: the canopy art is now the owner's own dark-graphite set (the owner accepted it on the confirm page, D478). The reference is re-derived from its solid-outline-890-2x.png
+// alpha (>= 128), i.e. the approved D478 render, the same way the old table reproduces from the v10 art: the row width in CSS px (device width / 2) at
+// first-painted-row + y for each y below. (The old art's solid outline gives the previous 240.5 ... 392.5 ... 621 values
+// to within 1 px, which is how the method was checked.) Rows from 260 down are the walls, unchanged.
 const APPROVED={
- tall:[[4,240.5],[6,281.5],[8,316],[10,345.5],[14,392.5],[20,448.5],[30,516],[40,554.5],[60,586.5],[80,599],[100,605.5],[120,611],
-  [140,616],[160,621],[180,624.5],[200,621],[220,620],[240,620],[260,620.5],[300,620.5],[400,620.5],[560,636],[700,636]],
- compact:[[4,409.5],[6,482],[8,531.5],[10,559.5],[14,582.5],[20,595],[30,607],[40,615.5],[48,620],[100,620.5],[200,620.5],[400,636]],
+ tall:[[4,222.5],[6,269.5],[8,308],[10,340.5],[14,393],[20,451.5],[30,511],[40,539],[60,565],[80,578],[100,589],[120,598],
+  [140,605],[160,611],[180,616],[200,619],[220,620],[240,620],[260,620.5],[300,620.5],[400,620.5],[560,636],[700,636]],
 };
 const shapes=[
- {tier:'tall',closed:false,canvas:939,root:905,cap:244,approved:APPROVED.tall},
- {tier:'compact',closed:false,canvas:669,root:635,cap:56,approved:APPROVED.compact},
- {tier:'tall',closed:true,canvas:939,root:691,cap:30},
- {tier:'compact',closed:true,canvas:669,root:609,cap:30},
+ {tier:'tall',closed:false,canvas:951,root:905,cap:244,approved:APPROVED.tall},
+ {tier:'tall',closed:true,canvas:951,root:691,cap:30},
 ];
 async function open(page,s){
  await page.setViewportSize({width:636,height:s.canvas});
@@ -85,8 +86,13 @@ for(const scale of [1,2])test.describe(`@${scale}x`,()=>{
    const first=rows.findIndex(Boolean),off=[];
    // The approved render is 2x; at 1x a whole-pixel row cannot follow the arch's first rows (10-50 px per row), so 1x
    // starts where the arch is gentler.
-   for(const [y,want] of s.approved.filter(([y])=>scale>1||y>=14)){const r=rows[first+Math.round(y*scale)],got=r?r.r-r.l:0;
-    if(Math.abs(got-want)>TOL)off.push(`${y}: ${got} vs approved ${want}`);}
+   for(const [y,want] of s.approved.filter(([y])=>scale>1||y>=14)){const at=first+Math.round(y*scale),width=i=>{const r=rows[i];return r?r.r-r.l:0;},got=width(at);
+    // 1x only (owner-approved 2026-11-27, D478/D479 art): the first painted row is quantised to a whole pixel, so the
+    // arch (about 9.7 px of width per CSS px at y=14) can sit one device row off the 2x render it is compared with.
+    // A 1x row also passes when the painted row one device pixel above or below is within TOL; no row is skipped and
+    // TOL is unchanged. 2x compares the exact row.
+    const near=scale===1?[at-1,at+1]:[];
+    if(Math.abs(got-want)>TOL&&!near.some(i=>Math.abs(width(i)-want)<=TOL))off.push(`${y}: ${got} vs approved ${want}`);}
    expect(off,'outline vs the approved v10 A3/A1 render (1% of 636 px)').toEqual([]);
   }
  });

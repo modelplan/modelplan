@@ -89,6 +89,40 @@ Each red line is defined by an **observable forbidden event**, a **place where i
 
 Look at the official vendor source first. Then compare at least two of these projects that cover the tool, at a pinned commit.
 
+### Reference panel (D239, 2026-11-13)
+
+Reader, detection and metric work follows one of these apps. The per-tool winners, the pinned commits and the full rules are in the maintainers' reference-apps policy (D239); this is the short form.
+
+| App | Licence | We follow it for | Mode | Never take |
+|---|---|---|---|---|
+| CodexBar | MIT | Per-tool reader routes, detection signals, re-read timing, error causes and their sign-in remedy, actions | PORT or MATCH | Token refresh, CLI launches, browser cookies |
+| Pulse | Apache-2.0 | No-renew credential stance, existence-only detection, structured tool seams (Kiro ACP, app-server notifications); Dock shell | PORT or MATCH | Routes it only profiled from fixtures (trust its hand-written ones: Claude, Codex, Cursor, Kiro, GLM, Kimi, MiniMax, Copilot) |
+| TokenMonitor | MIT | Tie-breaker between CodexBar and Pulse; auto-detect of later installs | MATCH | Its key storage and token auto-import |
+| ccusage | MIT | Local usage logs: Claude and Codex JSONL, archived and compressed sessions, dedupe, periods; cost validation | PORT or MATCH | Nothing about quota (it reads local logs only) |
+| Tokei | No licence file | Metric definitions (speed, TTFT, cache hit) and local-file routes, as tie-breaker | MATCH only | Any code |
+
+**How we borrow.**
+
+1. Pick the panel app whose route for this tool wins, at a pinned commit or tag. Our privacy rules (section 2) beat parity whenever the panel disagrees with them.
+2. Choose the mode: **PORT** copies code under MIT or Apache-2.0, keeps the licence header, cites the upstream commit in the file header and records it in `docs/borrowed/` and `desktop/third-party/NOTICES.md`. **MATCH** writes our own code for the same behaviour and cites the source in a comment. **PATTERN** borrows an interface idea only.
+3. Copy no user-facing strings verbatim; match the meaning.
+4. Name the reference in the PR. For the reader group (`cli/internal/{quota,detect,localusage,speed,consent}` and the reader-cause tables) the merge gate enforces it (D507, 2026-12-02: port the reference, do not invent); the other areas stay advisory (D243: noted in the status description, never a failure). A PR that touches a mapped area needs a body line
+   `Reference: <app>@<commit-or-tag> <path>[; <app>@<commit-or-tag> <path>]` naming an app allowed for that area, or `Reference: none (<reason>)` with a reason of at least 20 characters. The areas and their allowed apps live in one file, `scripts/merge-gates/reference-map.json`: reader, detection and metric code (CodexBar, Pulse, TokenMonitor, ccusage, Tokei), widget and Dock interaction (Pulse; the widget copies Pulse first), and the menu bar and native shell (CodexBar, Stats, Maccy, Pulse). Adding an area is one entry in that file.
+
+   **Reader PRs (portGate) also need two blocks.** A `Ported from:` block, one line per ported behaviour, and a `Deviations:` block:
+
+   ```
+   Ported from:
+   - CodexBar@0827f30 Sources/CodexBarCore/Providers/Claude/ClaudeUsageFetcher.swift:fetch -> cli/internal/quota/claude.go:readClaude
+   Deviations: none
+   ```
+
+   The gate resolves every path of the `Reference:` line and every `Ported from:` line, and fails a PR with more than 40 distinct citations with a message that says so. Each deviation is one line with its reason (`... because ...`, `... - ...` or `reason: ...`), or write `Deviations: none`. The gate fails a PR with a missing or empty block or a malformed line. It also checks that every cited `<app>@<sha> <path>` exists in the app's repository (resolved through `reference-map.json`) at that sha, using the GitHub contents API; a missing file fails, and an unreachable API leaves the check pending, never passing. `Reference: none (<reason>)` in a reader PR passes only when the coordinator has applied the `reference-none-ok` label; the reason text alone is not enough. Check locally with `node scripts/merge-gates/check-reference.mjs --diff origin/main --body <file> --online`.
+5. Reviewers check that the change matches the cited reference's behaviour; a deviation needs a reason in the PR.
+6. **One primary per tool and part (owner 2026-12-02).** `reference-map.json` `tools` maps each tool's files to its parts (quota, credential and detection, local usage, reset, activity) and names one primary app and one secondary per part, with the 2026-12-02 pin. A reader PR that touches a mapped file must cite that part's primary in a `Ported from:` line that names the file as its destination (evidence is per changed file). Citing only the secondary needs a `Deviations:` line that names the primary and says why (privacy, a different route, the primary is wrong). A file shared by several tools (listed under `shared`) needs nothing extra unless you attribute it with a body line `Tool: <tool>/<part>`, for example `Tool: kimi/quota`, which then requires that part's primary with the file as destination. `Tool:` never rescues an unclassified file. A reader file that matches no tool entry, whatever `Tool:` says, fails with "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)".
+
+### Wider list
+
 | Project | Licence | Language | Notes for us |
 |---|---|---|---|
 | [CodexBar](https://github.com/steipete/CodexBar) | MIT | Swift | Widest provider coverage. In 0.81.0, some providers refresh tokens, launch CLIs or cache credentials, so never copy those paths |
@@ -102,6 +136,43 @@ Look at the official vendor source first. Then compare at least two of these pro
 | [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | MIT | Python | Claude windows and burn-rate prediction |
 
 The 10-23 coverage research found that 9 of 12 principal projects send borrowed credentials to account endpoints. That shows the practice is common. It does not show the practice is safe.
+
+### 3a. Adding a new tool
+
+Every new adapter picks its references by these rules, so nobody chooses the reference ad hoc.
+
+**Selection rules** (survey 2026-12-02; the tool table is in `reference-map.json` `tools`):
+
+1. Same data source first. The primary is the app that reads the same endpoint, RPC, file or database table we read. An app with a different route for the same tool is a field-semantics reference only.
+2. Choose per part, not per tool: quota, credential and detection, local usage and activity. The three parts often have different primaries (Claude: Pulse for quota, CodexBar for credentials, ccusage for local usage).
+3. Maintained: the app has commits touching that tool in the last 30 days. A stale app can still be the secondary.
+4. Licence: only MIT and Apache-2.0 apps may be ported from. Tokei has no licence file, so it is cited for definitions and behaviour (speed, cache hit) and is never a primary or secondary for code.
+5. Privacy wins over parity (section 2: no borrowed keys, no browser cookies, no Keychain without consent, no token refresh). A reference whose route breaks a red line is downgraded to field semantics for that part, and the PR says so.
+
+**Fallback order** when no panel app covers the tool or part: the vendor's own open-source client or SDK (for example the ZCode client, the Copilot SDK, gemini-cli); then a wider-search app from the Wider list. Only then write `Reference: none (...)`, with the list of apps and repositories you searched; the gate accepts it only with the `reference-none-ok` label.
+
+**Steps, in this order, as separate PRs:**
+
+1. **Survey.** Read the latest main of each candidate at a pinned commit. Per part, record the primary and secondary with a file and symbol, the licence and the last commit date.
+2. **Table entry (PR 1, docs and map only).** Add the tool to `scripts/merge-gates/reference-map.json` `tools`: `aspects` -> path regexes, `primary` and `secondary` (`app`, `sha`, `file`, `symbol`). If the tool needs a new reference app, add it to `repos`, to `REFERENCE_APPS` in `rules.mjs` and to the reader group's `apps`. Run `node scripts/merge-gates/reference-docs.mjs --write` to regenerate the per-directory `AGENTS.md`. This PR touches no reader code.
+3. **Reader PR (ported from the primary).** The body carries `Reference:`, a `Ported from:` block that cites the primary for every part the PR touches, and `Deviations:`. The gate checks this against the table entry from step 2.
+4. **Route registry.** Fill the tool's routes in `cli/internal/quota/routes.registry.json` with the primary as `authority` (full commit, licence, files), then migrate each route to a pilot entry with its replay when a defect or an upstream change touches it.
+
+### 3b. Pinned source selection (D507 amendment, owner 2026-12-04, row D563)
+
+b9-owner-105 showed that pinning a reference's transport and parser is not enough: our Codex reader asked only `codex app-server` while every reference that shows live Codex quota reads the saved sign-in first, and no check compared the two. So each shipped provider also pins the reference function that **chooses the source**: which routes are tried, in what order, and which failures move to the next route.
+
+- Where: `cli/internal/quota/routes.registry.json` `selections`, one entry per shipped provider (every native reader and Codex): `order` (our route ids), `fallbackOn` / `stopOn` (fixed failure classes), `ours` (our function), `guards` (the tests that exercise the order), `authority` and `alsoCovered` (each reference function pinned by repo, full commit, path, symbol, lines and the sha256 of its normalized body), and `deviations` (each way ours differs, with the decision row that allows it). `scripts/merge-gates/reference-map.json` names the authority's first function as each tool's `selection`.
+- Checks: `TestD507EveryShippedProviderHasAPinnedSelection` (Go) and `node scripts/route-selectors.mjs --check` run on every PR; a PR touching a pin or a privacy rule (registry, reference map, `docs/readers/`, `cli/internal/consent/`) also runs `--check --online`, which proves each stored body hash at its pinned commit and warns when the reference's default branch has changed the function.
+- Weekly: `node scripts/route-selectors.mjs --upstream` (Linux, no credentials) lists each pinned function as unchanged, changed, moved or missing at the reference's default branch, plus every recorded deviation; exit 10 means a selector changed. Review the upstream change against ours, then port it, record a deviation, or move the pin with `--pin <provider>`. Deviations never fail CI; the weekly report keeps them visible.
+- Replays: a selection change that the owner can see goes through `TestD507RouteReplays` at the displayed row (Codex: `testdata/replay/codex.oauth/`, including b9-owner-105).
+- Owner-Mac freshness: `scripts/freshness/install.sh --out <dir>` installs two launchd agents on the Mac it runs on (nightly, and after a vendor app or CLI changes); `node scripts/freshness/evaluate.mjs <dir>` (Linux) names every admitted reader whose reading is not fresh, tagged when a vendor upgrade preceded it. The agent records only `modelplan doctor readers --json`, vendor bundle versions and CLI size/mtime; it opens no credential file and starts no vendor tool itself.
+
+### 3c. Offline route contracts (D702)
+
+Each route in `cli/internal/quota/routes.registry.json` names an authority at a full commit, its function, the local samples, and the allowed differences. The test package, name and optional subtest tell the runner which replay must actually pass. An inline sample points to the Go test that constructs it.
+
+`node scripts/merge-gates/route-contracts.mjs --base origin/main` runs the same selection as local preflight and the required hosted CLI check. Shared reader, scheduling and projection paths select all applicable route contracts. The hosted check uses the queue's comparison base when it tests a combined tree. A reference citation alone supplies no replay result.
 
 ## 4. Decision procedure
 

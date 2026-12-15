@@ -7,11 +7,12 @@ import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixtur
 import {visualFixture} from '../visual-fixture.mjs';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
-const model=(id,developerId,rec='medium')=>({id,name:'Synthetic '+id,developerId,recommended:rec,efforts:[{effort:'low',label:'Low',star:rec==='low',ability:30,cost:1,time:null},{effort:'medium',label:'Med',star:rec==='medium',ability:40,cost:2,time:null},{effort:'high',label:'High',star:rec==='high',ability:50,cost:3,time:null}]});
+// C8 (owner 11-29): the order is 7-day tokens, then ability at ★; `shift` lifts a model's abilities so the order stays claude-a, gpt-a, gpt-b, then the rest.
+const model=(id,developerId,rec='medium',shift=0)=>({id,name:'Synthetic '+id,developerId,recommended:rec,efforts:[{effort:'low',label:'Low',star:rec==='low',ability:30+shift,cost:1,time:null},{effort:'medium',label:'Med',star:rec==='medium',ability:40+shift,cost:2,time:null},{effort:'high',label:'High',star:rec==='high',ability:50+shift,cost:3,time:null}]});
 const CODEX='0000000000000001',CLAUDE='0000000000000002',CURSOR='0000000000000003';
 function fixture(){
  const data=visualFixture().data;
- const publication=[model('gpt-a','openai'),model('claude-a','anthropic','high'),model('gpt-b','openai','low')];
+ const publication=[model('gpt-a','openai','medium',8),model('claude-a','anthropic','high'),model('gpt-b','openai','low',15)];
  data.details.publication={contractVersion:1,publicationId:'0123456789abcdef01234567',publishedAt:'2026-10-24T12:00:00Z',source:'client',truncated:true,models:publication};
  data.details.publishedModels=[...publication,model('claude-b','anthropic'),model('gemini-a','google'),model('gpt-c','openai'),model('gpt-d','openai')];
  data.details.sessions=[{sessionRef:'00000000000000a1',source:'claude',subscriptionRef:null,model:'claude-a',effort:'high',projectLabel:null,lastObservedAt:new Date().toISOString(),state:'running',rate:null}];
@@ -42,9 +43,10 @@ test('G3-110 a subscription scope shows only that subscription\'s models; All ke
  await expect(page.locator('.bank-lcd')).toHaveCount(0);
  expect(await names(page)).toEqual(['Synthetic claude-a','Synthetic claude-b']);
  await expect(page.locator('.fd-ch.empty')).toHaveCount(1);
- // A subscription whose developer is not known here cannot be matched: the D123 set stays rather than an empty bank.
+ // b8-owner-15 (supersedes "the D123 set stays"): a subscription with no roster, developer or own session shows
+ // nothing of another subscription's; its scope is empty.
  expect(await receive(send('shell',{...shell,scope:CURSOR}))).toBe(true);
- expect(await allNames(page)).toEqual(all);
+ expect(await allNames(page)).toEqual([]);
  expect(await receive(send('shell',{...shell,scope:'all'}))).toBe(true);
  expect(await allNames(page)).toEqual(all);
 });
@@ -82,4 +84,24 @@ test('G3-110 a model bound to the scoped subscription stays after six sessions o
  // The Codex scope keeps gpt-a through its developer as before.
  expect(await receive(send('shell',{...shell,scope:CODEX}))).toBe(true);
  expect(await allNames(page)).toContain('Synthetic gpt-a');
+});
+
+// macrevb-1352-2 / b8-owner-15: a verified own session that left the live list (recorded only) keeps its model in its
+// subscription's scope, without a live lamp and without adding unrelated models; a known roster adds its models.
+test('b8 a recorded own session and a known roster decide a scope with no developer',async({page})=>{
+ const data=fixture();
+ data.details.recentSessions=[{sessionRef:'00000000000000b1',source:'cursor',subscriptionRef:CURSOR,model:'gemini-a',effort:'medium',projectLabel:null,lastObservedAt:new Date(Date.now()-3_600_000).toISOString()}];
+ const {send,receive}=await open(page,data);
+ expect(await allNames(page)).toContain('Synthetic gemini-a');
+ expect(await receive(send('shell',{...shell,scope:CURSOR}))).toBe(true);
+ expect(await allNames(page)).toEqual(['Synthetic gemini-a']);
+ await expect(page.locator('.fd-ch:not(.empty) .fd-indicator[data-state="live"]')).toHaveCount(0);
+ // A roster the tool reports for the account adds exactly its models.
+ const withRoster=fixture();
+ withRoster.details.recentSessions=data.details.recentSessions;
+ withRoster.details.subscriptions.find(s=>s.subscriptionRef===CURSOR).reportedModels=['claude-b'];
+ expect(await receive(send('display',{data:withRoster}))).toBe(true);
+ expect([...await allNames(page)].sort()).toEqual(['Synthetic claude-b','Synthetic gemini-a']);
+ expect(await receive(send('shell',{...shell,scope:'all'}))).toBe(true);
+ expect(await allNames(page)).toContain('Synthetic gemini-a');
 });

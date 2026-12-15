@@ -32,7 +32,7 @@ var productionHistoryTests = map[string]productionHistoryFixture{
 
 func TestProductionHistoryInventory(t *testing.T) {
 	for _, tool := range HistoryProviders() {
-		if _, ok := productionHistoryTests[tool]; !ok {
+		if _, ok := productionHistoryTests[tool]; !ok && tool != antigravityTool { // SQLite source: TestAntigravityProduction*
 			t.Error("no production admission test for history adapter", tool)
 		}
 	}
@@ -48,9 +48,10 @@ func TestProductionHistoryAdmission(t *testing.T) {
 			t.Setenv("MODELPLAN_READERS", "")
 			t.Setenv("MODELPLAN_HISTORY", "")
 			t.Setenv("GROK_HOME", "")
+			t.Setenv("KIMI_DATA_DIR", "")
 			home, _ := os.UserHomeDir()
 			cache := t.TempDir()
-			root := productionHistoryRoot(home, tool)
+			root := historyRoots(tool, productionHistoryRoot(home, tool))[0]
 			fixtureFile(t, filepath.Join(root, fixture.rel), fixture.body)
 			if tool == "grok" {
 				fixtureFile(t, filepath.Join(filepath.Dir(filepath.Join(root, fixture.rel)), "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)

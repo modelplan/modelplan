@@ -8,7 +8,13 @@ public struct DockInteractionEnvironment:Sendable {
     public var pressedOutside:Bool=false
     /// A widget carry (ring or body press that has moved) is held: the card closes and nothing opens (Pulse, G3-114).
     public var carrying:Bool=false
+    public var hoverDelay: TimeInterval = 0
+    public var leaveDelay = DockCardInteraction.leaveSample
     public var edge:DockEdge,contents:[String:DockCardContent]
+    /// macrevb-1096-8: the ids the user's subscription order covers (Settings' catalogue). A plugin ring is in
+    /// `catalogue` (hover, focus, card) but not here, so a reorder never sends its id to Settings. nil = `catalogue`.
+    public var orderCatalogue:[String]?=nil
+    public var reorderCatalogue:[String]{orderCatalogue ?? catalogue}
     public init(catalogue:[String],preferences:DockSubscriptionPreferences,targets:[DockReorderTarget],overflowIDs:Set<String>=[],bindingRevision:UInt64=0,hoverEventRevision:UInt64=0,hoveredID:String?=nil,insideShared:Bool?=nil,parentOwnsHide:Bool=true,parentExpanded:Bool=true,menuActuallyOpen:Bool=false,active:Bool=true,reducedMotion:Bool=false,edge:DockEdge = .right,contents:[String:DockCardContent]=[:]){
         self.catalogue=catalogue;self.preferences=preferences;self.targets=targets;self.overflowIDs=overflowIDs;self.bindingRevision=bindingRevision;self.hoverEventRevision=hoverEventRevision
         self.hoveredID=hoveredID;self.insideShared=insideShared;self.parentOwnsHide=parentOwnsHide;self.parentExpanded=parentExpanded;self.menuActuallyOpen=menuActuallyOpen;self.active=active;self.reducedMotion=reducedMotion;self.edge=edge;self.contents=contents
@@ -16,6 +22,7 @@ public struct DockInteractionEnvironment:Sendable {
 }
 public struct DockInteractionPresentation:Equatable,Sendable {
     public let card:DockCardVisibility,content:DockCardContent?,reorder:DockReorderPreview?,overflowIDs:[String]
+    public var closedOnPointerLeave = false
 }
 @MainActor public final class DockInteractionController {
     public private(set) var presentation:DockInteractionPresentation?
@@ -72,14 +79,17 @@ public struct DockInteractionPresentation:Equatable,Sendable {
             if let retiredHover, env.hoveredID != retiredHover.id || env.hoverEventRevision != retiredHover.event { self.retiredHover = nil }
             let hover = retiredHover == nil && gesture.preview == nil ? env.hoveredID : nil
             let previousCard = cards.visibility.subscriptionID
-            try cards.step(catalogue:env.catalogue,hoveredID:hover,insideShared:env.insideShared,parentOwnsHide:env.parentOwnsHide,parentExpanded:env.parentExpanded,menuActuallyOpen:env.menuActuallyOpen,pressedOutside:env.pressedOutside,carrying:env.carrying,at:currentTime())
-            if previousCard != nil, cards.visibility.subscriptionID == nil, env.insideShared == false, let id = env.hoveredID {
+            try cards.step(catalogue:env.catalogue,hoveredID:hover,insideShared:env.insideShared,parentOwnsHide:env.parentOwnsHide,parentExpanded:env.parentExpanded,menuActuallyOpen:env.menuActuallyOpen,pressedOutside:env.pressedOutside,carrying:env.carrying,hoverDelay:env.hoverDelay,leaveDelay:env.leaveDelay,at:currentTime())
+            if previousCard != nil, cards.visibility.subscriptionID == nil, env.insideShared == false,
+               let id = env.hoveredID, cards.pendingHoverID != id {
                 retiredHover = (id, env.hoverEventRevision)
             }
             if !env.parentExpanded{gesture.cancel();gestureRevision=nil;overflowOpen=false}
             let id=cards.visibility.subscriptionID,content=id.flatMap{env.contents[$0]}
             if let content{guard content.subscriptionID==id else{throw DockLogicError.invalidCatalogue};try content.validate()}
-            publish(.init(card:cards.visibility,content:content,reorder:gesture.preview,overflowIDs:overflowOpen ? try env.preferences.orderedIDs(in:env.catalogue).filter{env.overflowIDs.contains($0)}:[]))
+            publish(.init(card:cards.visibility,content:content,reorder:gesture.preview,
+                overflowIDs:overflowOpen ? try env.preferences.orderedIDs(in:env.catalogue).filter{env.overflowIDs.contains($0)}:[],
+                closedOnPointerLeave:cards.closedOnPointerLeave))
             guard running,generation==token else{return}
             let due = cards.nextDeadline ?? (cards.visibility.subscriptionID != nil ? currentTime() + 0.15 : nil)
             if let due{scheduler.arm(at:due){[weak self] in guard let self,self.running,self.generation==token else{return};self.refresh()}}
@@ -128,7 +138,8 @@ public struct DockInteractionPresentation:Equatable,Sendable {
         guard running else{return}
         do{
             let token=generation,env=read();guard running,generation==token,env.active,env.parentExpanded,
-                let request=try DockNozzleInteraction.keyboardMove(id:id,delta:delta,catalogue:env.catalogue,preferences:env.preferences) else{return}
+                env.reorderCatalogue.contains(id),
+                let request=try DockNozzleInteraction.keyboardMove(id:id,delta:delta,catalogue:env.reorderCatalogue,preferences:env.preferences) else{return}
             cards.dismiss();gesture.cancel()
             if let current=presentation{publish(.init(card:.hidden,content:nil,reorder:nil,overflowIDs:current.overflowIDs))}
             guard running,generation==token else{return};submit(request,keyboard:true)

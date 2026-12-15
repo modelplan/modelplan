@@ -201,6 +201,16 @@
         "team_unsupported",
         "policy_pending",
         "no_plan",
+        "no_limits",
+        "unsupported_client",
+        "option_rejected",
+        "login_expired",
+        "consent_required",
+        "keychain_unset",
+        "keychain_denied",
+        "keychain_canceled",
+        "keychain_confirmation_needed",
+        "keychain_unavailable",
         "other"
       ]
     },

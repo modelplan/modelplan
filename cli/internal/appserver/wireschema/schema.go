@@ -71,8 +71,8 @@ func Generate(root string) ([]byte, error) {
 	// spelling of generic instantiations.
 	roots := map[string]reflect.Type{
 		"PluginInstallParams":      reflect.TypeFor[wire.PluginInstallParams](),
-		"ReaderKeyParams":         reflect.TypeFor[wire.ReaderKeyParams](),
-		"ReaderKeyResult":         reflect.TypeFor[wire.ReaderKeyResult](),
+		"ReaderKeyParams":          reflect.TypeFor[wire.ReaderKeyParams](),
+		"ReaderKeyResult":          reflect.TypeFor[wire.ReaderKeyResult](),
 		"HistoryImportStartParams": reflect.TypeFor[wire.HistoryImportStartParams](),
 		"HistoryImportStatus":      reflect.TypeFor[wire.HistoryImportStatus](),
 		"PublicationResult":        reflect.TypeFor[wire.PublicationResult](),
@@ -96,6 +96,7 @@ func Generate(root string) ([]byte, error) {
 		"RefreshRequestParams":     reflect.TypeFor[wire.RefreshRequestParams](),
 		"RefreshScheduled":         reflect.TypeFor[wire.RefreshScheduled](),
 		"CancelParams":             reflect.TypeFor[wire.CancelParams](),
+		"UnreadAcknowledgeParams":  reflect.TypeFor[wire.UnreadAcknowledgeParams](),
 		"Error":                    reflect.TypeFor[wire.Failure](),
 	}
 	for name, t := range roots {
@@ -128,7 +129,7 @@ func Generate(root string) ([]byte, error) {
 	schedule := overlay.Defs["ProposedResetSchedule"].(map[string]any)
 	schedule["properties"].(map[string]any)["precision"].(map[string]any)["type"] = "string"
 	source := overlay.Defs["ProposedResetSource"].(map[string]any)
-	source["properties"].(map[string]any)["kind"] = object{"type": "string", "enum": []string{"publication"}}
+	source["properties"].(map[string]any)["kind"] = object{"type": "string", "enum": []string{"publication", "aihot-fallback"}}
 	source["properties"].(map[string]any)["links"].(map[string]any)["description"] = "Present only when the client declares resetEventLinksV1; admitted links come from verified publication URL fields."
 	b.defs["ResetEvent"] = proposed
 	link := overlay.Defs["ProposedResetLink"].(map[string]any)
@@ -140,7 +141,7 @@ func Generate(root string) ([]byte, error) {
 	// Model scope is present only for a non-empty set of reviewed public IDs.
 	b.defs["Window"].(object)["properties"].(object)["modelScope"] = object{"$ref": "#/$defs/ModelScope"}
 	scope := b.defs["ModelScope"].(object)
-	scope["properties"].(object)["models"] = object{"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": object{"type": "string", "enum": []string{"gemini-2.5-flash", "gemini-2.5-pro", "opus", "sonnet", "unknown"}}}
+	scope["properties"].(object)["models"] = object{"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": object{"type": "string", "enum": []string{"gemini-2.5-flash", "gemini-2.5-pro", "fable", "opus", "sonnet", "unknown"}}}
 	b.defs["CockpitQueryParams"].(object)["properties"].(object)["redBelow"] = object{"type": "integer", "enum": []int{10, 15, 20, 25, 30, 40}}
 	// The optional session reference is null or a validated opaque reference.
 	b.defs["CockpitSession"].(object)["properties"].(object)["subscriptionRef"] = object{"anyOf": []any{object{"type": "string", "pattern": "^[a-f0-9]{16}$", "maxLength": 16}, object{"type": "null"}}}
@@ -166,12 +167,14 @@ func Generate(root string) ([]byte, error) {
 	grant["properties"].(object)["keychain"] = object{"type": "object", "additionalProperties": object{"type": "string", "enum": []string{"allow", "deny"}}}
 	b.defs["RequestID"] = object{"anyOf": []any{object{"type": "string"}, object{"type": "integer"}}}
 	b.defs["CancelParams"].(object)["properties"].(object)["id"] = object{"$ref": "#/$defs/RequestID"}
+	b.defs["UnreadAcknowledgeParams"].(object)["properties"].(object)["ids"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{32}$", "maxLength": 32}
 	errorProps := b.defs["Error"].(object)["properties"].(object)
 	errorProps["jsonrpc"] = object{"const": wire.JSONRPC}
 	errorProps["id"] = object{"anyOf": []any{object{"$ref": "#/$defs/RequestID"}, object{"type": "null"}}}
 
 	incoming := []any{}
 	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
+	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
 	for _, method := range sortedKeys(requestMethods) {
 		param := requestMethods[method]
 		props := object{"jsonrpc": object{"const": wire.JSONRPC}, "method": object{"const": method}, "id": object{"$ref": "#/$defs/RequestID"}}
@@ -267,6 +270,11 @@ func (b *builder) schema(t reflect.Type, ref bool) any {
 				name = field.Name
 			}
 			props[name] = b.schema(field.Type, true)
+			// null:"forbidden" means explicit null is invalid: the optional pointer is absent or a value, so the web
+			// reader and the Swift decoder refuse the same documents.
+			if field.Type.Kind() == reflect.Pointer && field.Tag.Get("null") == string(wire.NullForbidden) {
+				props[name] = b.schema(field.Type.Elem(), true)
+			}
 			for _, constraint := range strings.Split(field.Tag.Get("schema"), ",") {
 				key, value, ok := strings.Cut(constraint, "=")
 				if !ok {

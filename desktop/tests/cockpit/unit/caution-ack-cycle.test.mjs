@@ -15,7 +15,7 @@ const ref='0000000000000001',win='weekly:604800:main:main',key=JSON.stringify([r
 // One reading of the Codex weekly window: what caution.ts lights and which windows have a real reading.
 function reading({remaining,resetAt,forecast}){
  const items=[];
- if(remaining<=25)items.push({id:JSON.stringify([ref,win,new Date(resetAt).toISOString()]),stable:JSON.stringify([ref,win,'red']),level:'red',member:ref,text:{en:'',zh:`Codex 每周 剩 ${remaining}%`}});
+ if(remaining<=25)items.push({id:JSON.stringify([ref,win,new Date(resetAt).toISOString()]),stable:JSON.stringify([ref,win,'red']),level:'red',member:ref,cycle:resetAt,text:{en:'',zh:`Codex 每周 剩 ${remaining}%`}});
  else if(forecast)items.push({id:JSON.stringify([ref,win,new Date(resetAt).toISOString(),'forecast']),stable:JSON.stringify([ref,win,'amber']),level:'amber',member:ref,cycle:resetAt,text:{en:'',zh:`Codex 每周 ${remaining}% · 撑不到 5d2h 后重置`}});
  return {items,read:new Map([[key,{resetAt,span:WEEK}]])};
 }
@@ -56,16 +56,26 @@ test('G3-106 a new cycle seen only after a restart still blinks, because the cyc
  page=entry(host);assert.equal(show(page,reading({remaining:40,resetAt:reset+WEEK,forecast:true})),true);
 });
 
-test('G3-106 persisted ids: amber carries its cycle, red keeps the G3-56 form, all within the host bound',()=>{
+test('G3-106 persisted ids: both severities carry their cycle within the host bound',()=>{
  const host={ids:[]},reset=T0+5*D+2*H;
  const page=entry(host);show(page,reading({remaining:60,resetAt:reset,forecast:true}));page.acknowledge();
  show(page,reading({remaining:10,resetAt:reset,forecast:true}));page.acknowledge();
  for(const id of host.ids)assert.ok(new TextEncoder().encode(id).length<=200);
  const parsed=host.ids.map(id=>JSON.parse(id));
- assert.deepEqual(parsed.find(p=>p[2]==='red'),[ref,win,'red']);
+ assert.deepEqual(parsed.find(p=>p[2]==='red'),[ref,win,'red',new Date(reset).toISOString().replace('.000Z','Z')]);
  assert.deepEqual(parsed.find(p=>p[2]==='amber'),[ref,win,'amber',new Date(reset).toISOString().replace('.000Z','Z')]);
  // A red caution still clears on a real reading above the red line in the same cycle (G3-56), and returns blinking.
  assert.equal(show(page,reading({remaining:30,resetAt:reset,forecast:true})),false);
  assert.ok(!host.ids.some(id=>JSON.parse(id)[2]==='red'));
  assert.equal(show(page,reading({remaining:10,resetAt:reset,forecast:true})),true);
+});
+
+test('an exhausted weekly window stays acknowledged until the reset cycle changes',()=>{
+ const host={ids:[]},reset=T0+5*D;
+ const red=at=>reading({remaining:0,resetAt:at,forecast:false});
+ const first=entry(host);
+ assert.equal(show(first,red(reset)),true);
+ first.acknowledge();
+ assert.equal(show(entry(host),red(reset+60000)),false);
+ assert.equal(show(entry(host),red(reset+WEEK)),true);
 });

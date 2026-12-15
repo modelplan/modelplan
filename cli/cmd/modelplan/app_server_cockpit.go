@@ -31,19 +31,26 @@ func (s sharedCockpit) AdmitCockpit(ctx context.Context, stamp appserver.Stamp) 
 	}
 	scopes := append([]string{}, view.Scopes...)
 	sort.Strings(scopes)
-	return queries.CockpitAdmission{Stamp: stamp, Scopes: scopes}, nil
+	// WP-17: the view the admission was decided on is the one the read uses.
+	return queries.CockpitAdmission{Stamp: stamp, Scopes: scopes, View: &view}, nil
 }
 func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmission) (wire.CockpitData, error) {
-	view, err := s.backend.Get(ctx)
-	if err != nil {
-		return wire.CockpitData{}, err
+	var view appserver.View
+	if a.View != nil {
+		view = *a.View
+	} else {
+		v, err := s.backend.Get(ctx)
+		if err != nil {
+			return wire.CockpitData{}, err
+		}
+		view = v
 	}
 	scopes := append([]string{}, view.Scopes...)
 	sort.Strings(scopes)
 	if view.Stamp != a.Stamp || !slices.Equal(scopes, a.Scopes) {
 		return wire.CockpitData{}, appserver.ProtocolError{Code: wire.CodeConsentChanged}
 	}
-	data := wire.CockpitData{Projection: wire.ProjectWithEvents(view.Projection, view.ResetEvents, appserver.ResetEventsEnabled(ctx), appserver.WindowSourcesEnabled(ctx), appserver.MemberRefreshEnabled(ctx), appserver.ResetEventLinksEnabled(ctx), appserver.AccountTodayEnabled(ctx)), Subscriptions: []wire.CockpitSubscription{}}
+	data := wire.CockpitData{Projection: wire.ProjectWithEvents(view.Projection, view.ResetEvents, appserver.ResetEventsEnabled(ctx), appserver.WindowSourcesEnabled(ctx), appserver.MemberRefreshEnabled(ctx), appserver.ResetEventLinksEnabled(ctx), appserver.AccountTodayEnabled(ctx), false, appserver.APIAccountsEnabled(ctx)), Subscriptions: []wire.CockpitSubscription{}}
 	groups := map[string][]wire.CockpitAccount{}
 	for _, row := range data.Projection.Rows {
 		for _, account := range row.Accounts {

@@ -33,13 +33,24 @@ class PackageNeutralFixture:
         self.script = self.repo / 'desktop/native/tools/package-neutral.sh'
         self.script.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'desktop/native/tools/package-neutral.sh', self.script)
+        # The real release-names check runs inside packaging (D57).
+        (self.script.parent / 'distribution').mkdir()
+        shutil.copyfile(ROOT / 'desktop/native/tools/distribution/check_release_names.py',
+                        self.script.parent / 'distribution/check_release_names.py')
         (self.repo / 'LICENSE').write_text('Synthetic MIT fixture; no product or helper bytes.')
         visuals = self.repo / json.loads((ROOT / 'source-policy.json').read_text())['reservedVisuals']['prefix']
         visuals.mkdir(parents=True)
         (visuals / 'LICENSE.md').write_text('Synthetic visuals license')
         (visuals / 'icons').mkdir()
         (visuals / 'icons/AppIcon.icns').write_bytes(b'icns synthetic')
+        te = visuals / 'te'
+        te.mkdir()
+        for pixels in (16, 32):
+            (te / f'menubar-mark-v2-{pixels}.png').write_bytes(f'synthetic TE {pixels}'.encode())
         (self.repo / 'THIRD-PARTY-TRADEMARKS.md').write_text('Synthetic trademark notice')
+        # D531: a synthetic committed Sparkle public key (32 zero bytes), read only by MODELPLAN_SPARKLE=1 packages.
+        (self.repo / 'desktop/native/update').mkdir(parents=True)
+        (self.repo / 'desktop/native/update/sparkle-public-key.txt').write_text('A' * 43 + '=\n')
         self.archives = root / 'archives'
         self.archives.mkdir()
         sums = []
@@ -76,6 +87,9 @@ elif name == 'swift':
     resources = build / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle'
     resources.mkdir()
     (resources / 'fixture.txt').write_text('synthetic resource')
+    (resources / 'Resources').mkdir()
+    for tray in ('tray.png', 'tray@2x.png', 'NOTICE.md'):
+        (resources / 'Resources' / tray).write_text('synthetic reserved tray ' + tray)
     official = build / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle'
     official.mkdir()
     (official / 'fixture.txt').write_text('synthetic official resource')
@@ -90,6 +104,15 @@ elif name == 'swift':
         duplicate = dock / 'other' / 'zai-white.svg'
         duplicate.parent.mkdir(parents=True)
         duplicate.write_text('synthetic duplicate')
+    # SwiftPM copies the Sparkle binary framework next to the product (used only by MODELPLAN_SPARKLE=1 packages).
+    sparkle = build / 'Sparkle.framework/Versions/B'
+    (sparkle / 'Updater.app').mkdir(parents=True)
+    (sparkle / 'Autoupdate').write_bytes(b'synthetic Autoupdate')
+elif name == 'ditto':
+    import shutil
+    shutil.copytree(args[-2], args[-1], symlinks=True)
+elif name == 'install_name_tool':
+    pass
 elif name == 'xcrun':
     if args[:2] == ['lipo', '-archs']:
         print(os.environ.get('PACKAGING_ARCHS', 'arm64')); raise SystemExit(0)
@@ -103,7 +126,11 @@ elif name == 'npm':
     for edition in ('community', 'official'):
         out = cockpit / '.tmp' / edition
         out.mkdir(parents=True, exist_ok=True)
-        (out / 'index.html').write_text('synthetic ' + edition + ' cockpit')
+        page = ('synthetic ' + edition + ' cockpit').encode()
+        (out / 'index.html').write_bytes(page)
+        import hashlib
+        (out / 'bundle-manifest.json').write_text(json.dumps({'schemaVersion': 1, 'edition': edition, 'interfaceOnly': True,
+                                                             'files': {'index.html': hashlib.sha256(page).hexdigest()}}))
 elif name == 'python3':
     if args and args[0].endswith('/check-bundle-pins.py'):
         variable = 'PACKAGING_APP_PIN_EXIT' if '--app' in args else 'PACKAGING_PIN_EXIT'
@@ -120,7 +147,7 @@ elif name == 'python3':
 # assert the actual shell forwards pins and propagates verifier failures;
 # real universal/signature validation belongs to the canonical U7 tool tests.
 '''
-        for name in ['git', 'swift', 'xcrun', 'codesign', 'python3', 'npm']:
+        for name in ['git', 'swift', 'xcrun', 'codesign', 'python3', 'npm', 'ditto', 'install_name_tool']:
             command = self.bin / name
             command.write_text(stub)
             command.chmod(0o700)
@@ -179,7 +206,7 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertTrue(seals[0][1].endswith('/Contents/Helpers/modelplan'))
         self.assertLess(seals[0][0], identity)
         self.assertLess(identity, seals[1][0])
-        self.assertTrue(seals[1][1].endswith('/ModelPlan Community.app'))
+        self.assertTrue(seals[1][1].endswith('/ModelPlan.app'))
         embed = next(i for i, c in enumerate(commands) if c['command'] == 'python3' and c['args'][0].endswith('/embed_fixed_helper.py'))
         final = commands[-1]
         self.assertLess(embed, seals[1][0])
@@ -192,18 +219,54 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertTrue(all(not c['args'][0].endswith('/build_fixed_helper.py') for c in commands if c['command'] == 'python3'))
         self.assertTrue(all('credential-agent' not in target for _, target in seals))
         self.assertEqual(self.fixture.snapshot(inputs), before)
-        resources = self.fixture.output / 'ModelPlan Community.app' / 'Contents' / 'Resources'
-        self.assertTrue((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle' / 'fixture.txt').is_file())
+        resources = self.fixture.output / 'ModelPlan.app' / 'Contents' / 'Resources'
         self.assertFalse(list((resources / 'ModelPlanDockResources_ModelPlanDockResources.bundle').rglob('zai-white.svg')))
-        self.assertTrue((resources / 'VISUAL-LICENSE.md').is_file())
-        self.assertEqual((resources / 'AppIcon.icns').read_bytes(), b'icns synthetic')
-        self.assertIn('<key>CFBundleIconFile</key><string>AppIcon</string>', (resources.parent / 'Info.plist').read_text())
+        # D57/D321: a build from source is the neutral edition: no reserved artwork (official icon, Dock
+        # bundle, menu-bar template), but the reserved licence stays because the drawing code is linked.
+        self.assertFalse((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle').exists())
+        integration = resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle'
+        self.assertTrue((integration / 'fixture.txt').is_file())
+        self.assertEqual([p.name for p in integration.rglob('*') if p.is_file()], ['fixture.txt'])
+        self.assertEqual((resources / 'VISUAL-LICENSE.md').read_text(), 'Synthetic visuals license')
+        self.assertFalse((resources / 'AppIcon.icns').exists())
+        self.assertFalse((resources / 'TE').exists())
+        self.assertNotIn('CFBundleIconFile', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'THIRD-PARTY-TRADEMARKS.md').is_file())
+
+    def test_official_edition_adds_the_official_icon_and_visuals_licence(self):
+        result = self.fixture.run(environment={'MODELPLAN_EDITION': 'official'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        resources = self.fixture.output / 'ModelPlan.app' / 'Contents' / 'Resources'
+        self.assertEqual((resources / 'VISUAL-LICENSE.md').read_text(), 'Synthetic visuals license')
+        self.assertEqual((resources / 'AppIcon.icns').read_bytes(), b'icns synthetic')
+        for pixels in (16, 32):
+            self.assertEqual((resources / f'TE/menubar-mark-v2-{pixels}.png').read_bytes(), f'synthetic TE {pixels}'.encode())
+        self.assertIn('<key>CFBundleIconFile</key><string>AppIcon</string>', (resources.parent / 'Info.plist').read_text())
+        self.assertTrue((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle' / 'fixture.txt').is_file())
+        self.assertTrue((resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle/Resources/tray@2x.png').is_file())
+        self.assertFalse(list((resources / 'ModelPlanDockResources_ModelPlanDockResources.bundle').rglob('zai-white.svg')))
+
+    def test_packaging_refuses_a_neutral_bundle_that_still_carries_reserved_art(self):
+        # The packager runs the edition check before sealing: a reserved Dock bundle in a neutral app stops it.
+        script = self.fixture.script.read_text()
+        self.fixture.script.write_text(script.replace('if [ "$edition" = official ]; then\n    cp -R "$output_dir',
+                                                      'if true; then\n    cp -R "$output_dir', 1))
+        result = self.fixture.run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('neutral edition carries reserved artwork', result.stderr)
+        self.assertFalse(any(c['command'] == 'codesign' and '--force' in c['args'] and c['args'][-1].endswith('.app')
+                             for c in self.fixture.commands()))
+
+    def test_unknown_edition_fails_before_building(self):
+        result = self.fixture.run(environment={'MODELPLAN_EDITION': 'community'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('MODELPLAN_EDITION must be neutral (default) or official', result.stderr)
+        self.assertEqual(self.fixture.commands(), [])
 
     def test_flat_resource_bundle_excludes_beta_only_mark(self):
         result = self.fixture.run(environment={'PACKAGING_FLAT_BUNDLE': '1'})
         self.assertEqual(result.returncode, 0, result.stderr)
-        bundle = self.fixture.output / 'ModelPlan Community.app' / 'Contents' / 'Resources' / 'ModelPlanDockResources_ModelPlanDockResources.bundle'
+        bundle = self.fixture.output / 'ModelPlan.app' / 'Contents' / 'Resources' / 'ModelPlanDockResources_ModelPlanDockResources.bundle'
         self.assertFalse(list(bundle.rglob('zai-white.svg')))
 
     def test_absent_or_duplicate_beta_mark_fails_closed(self):
@@ -286,7 +349,8 @@ class AppleSiliconPackageTests(unittest.TestCase):
 
 
 class OwnerTestCockpitEntryTests(unittest.TestCase):
-    """Owner D39/D-E: only --owner-test opens the cockpit entry; preflight PF-08 checks the same flag."""
+    """Owner D39/D-E: only --owner-test opens the cockpit entry; preflight PF-08 checks the same flag. D770: the official
+    beta channel package (--beta-cockpit) opens it too; stable packages keep it closed."""
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -294,7 +358,7 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
 
     def info(self):
         import plistlib
-        return plistlib.loads((self.fixture.output / 'ModelPlan Community.app/Contents/Info.plist').read_bytes())
+        return plistlib.loads((self.fixture.output / 'ModelPlan.app/Contents/Info.plist').read_bytes())
 
     def test_release_and_unverified_packages_keep_the_cockpit_entry_closed(self):
         for arguments in ((), ('--unverified',)):
@@ -305,7 +369,7 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIs(self.info()['ModelPlanCockpitEntryEnabled'], False)
                     self.assertNotIn('ModelPlanOwnerTestBuild', self.info())
-                    resources = self.fixture.output / 'ModelPlan Community.app/Contents/Resources'
+                    resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
                     self.assertFalse((resources / 'Cockpit').exists())
                     self.assertFalse((resources / 'build-edition.json').exists())
                     self.assertFalse(any(c['command'] == 'npm' for c in self.fixture.commands()))
@@ -314,12 +378,19 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
                     self.assertFalse(any(c['command'] == 'python3' and c['args'][0].endswith('/check-bundle-pins.py')
                                          for c in self.fixture.commands()))
 
-    def test_owner_test_package_opens_the_entry_with_the_pinned_official_cockpit(self):
+    def test_neutral_owner_test_package_ships_the_community_cockpit_page(self):
         result = self.fixture.run(arguments=('--owner-test',))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
+        self.assertEqual((resources / 'Cockpit/index.html').read_text(), 'synthetic community cockpit')
+        self.assertEqual(json.loads((resources / 'build-edition.json').read_text())['edition'], 'community')
+
+    def test_owner_test_package_opens_the_entry_with_the_pinned_official_cockpit(self):
+        result = self.fixture.run(arguments=('--owner-test',), environment={'MODELPLAN_EDITION': 'official'})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIs(self.info()['ModelPlanCockpitEntryEnabled'], True)
         self.assertIs(self.info()['ModelPlanOwnerTestBuild'], True)
-        resources = self.fixture.output / 'ModelPlan Community.app/Contents/Resources'
+        resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
         self.assertEqual((resources / 'Cockpit/index.html').read_text(), 'synthetic official cockpit')
         self.assertEqual(json.loads((resources / 'build-edition.json').read_text())['edition'], 'official')
         commands = self.fixture.commands()
@@ -335,7 +406,7 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
         self.assertLess(pins, swift[0])
         # Then the finished App is checked to ship exactly that page and pin, before anything is signed.
         app_args = commands[shipped]['args']
-        self.assertEqual(app_args[app_args.index('--app') + 1], str(self.fixture.output / 'ModelPlan Community.app'))
+        self.assertEqual(app_args[app_args.index('--app') + 1], str(self.fixture.output / 'ModelPlan.app'))
         self.assertLess(max(swift), shipped)
         self.assertLess(shipped, next(i for i, c in enumerate(commands) if c['command'] == 'codesign'))
         identity = next(c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/write-consent-bundle-identity.py'))
@@ -351,6 +422,98 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(any(c['command'] == 'swift' for c in self.fixture.commands()))
         self.assertFalse(any(c['command'] == 'codesign' for c in self.fixture.commands()))
+
+    def test_owner_test_parts_compile_the_pin_in_but_keep_the_entry_closed_and_the_page_outside(self):
+        """D665: the build job's owner test parts are not a runnable owner test app; the page lies beside the app."""
+        result = self.fixture.run(arguments=('--owner-test-parts',), environment={'MODELPLAN_EDITION': 'official'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(self.info()['ModelPlanCockpitEntryEnabled'], False)
+        self.assertNotIn('ModelPlanOwnerTestBuild', self.info())
+        resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
+        self.assertFalse((resources / 'Cockpit').exists())
+        self.assertFalse((resources / 'build-edition.json').exists())
+        self.assertEqual((self.fixture.output / 'Cockpit/official/index.html').read_text(), 'synthetic official cockpit')
+        self.assertEqual(sorted(p.name for p in (self.fixture.output / 'Cockpit').iterdir()), ['official'])
+        commands = self.fixture.commands()
+        checks = [c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/check-bundle-pins.py')]
+        # The pins are generated from the fresh build before the App is compiled; the packaged-page check belongs to
+        # assembly (owner_test_parts.py), since this app ships no page.
+        self.assertEqual(len(checks), 1)
+        self.assertIn('--write', checks[0]['args'])
+        pins = commands.index(checks[0])
+        self.assertLess(pins, next(i for i, c in enumerate(commands) if c['command'] == 'swift'))
+        identity = next(c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/write-consent-bundle-identity.py'))
+        self.assertEqual(identity['args'][identity['args'].index('--mode') + 1], 'unverified')
+
+    BETA = {'MODELPLAN_EDITION': 'official', 'MODELPLAN_SPARKLE': '1', 'MODELPLAN_UPDATE_CHANNEL': 'beta',
+            'MODELPLAN_UPDATE_FEED_URL': 'https://updates.modelplan.ai/macos/appcast.xml'}
+
+    def test_d770_the_official_beta_package_opens_the_entry_with_the_release_identity(self):
+        """D770: the beta channel package opens the cockpit entry (pinned official page inside the app) but is not an
+        owner test build: no owner test marker, release consent identity, updater on the beta channel."""
+        result = self.fixture.run(arguments=('--beta-cockpit',), environment=self.BETA)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = self.info()
+        self.assertIs(info['ModelPlanCockpitEntryEnabled'], True)
+        self.assertNotIn('ModelPlanOwnerTestBuild', info)
+        self.assertEqual(info['ModelPlanUpdateChannel'], 'beta')
+        resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
+        self.assertEqual((resources / 'Cockpit/index.html').read_text(), 'synthetic official cockpit')
+        self.assertEqual(json.loads((resources / 'build-edition.json').read_text()), {'edition': 'official', 'stage': 'beta'})
+        self.assertFalse((self.fixture.output / 'Cockpit').exists())
+        commands = self.fixture.commands()
+        checks = [c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/check-bundle-pins.py')]
+        self.assertEqual([('--write' in c['args'], '--app' in c['args']) for c in checks], [(True, False), (False, True)])
+        identity = next(c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/write-consent-bundle-identity.py'))
+        self.assertEqual(identity['args'][identity['args'].index('--mode') + 1], 'release')
+
+    def test_d770_the_stable_package_keeps_the_entry_closed(self):
+        """The same official updater package on the stable channel, without --beta-cockpit, keeps the entry closed."""
+        result = self.fixture.run(environment=dict(self.BETA, MODELPLAN_UPDATE_CHANNEL='stable'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(self.info()['ModelPlanCockpitEntryEnabled'], False)
+        self.assertEqual(self.info()['ModelPlanUpdateChannel'], 'stable')
+        self.assertFalse((self.fixture.output / 'ModelPlan.app/Contents/Resources/Cockpit').exists())
+
+    def test_d770_beta_cockpit_is_refused_off_the_official_beta_updater_package(self):
+        for change in ({'MODELPLAN_UPDATE_CHANNEL': 'stable'}, {'MODELPLAN_SPARKLE': '0'}, {'MODELPLAN_EDITION': 'neutral'},
+                       {'MODELPLAN_EDITION': None}):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as folder:
+                fixture = PackageNeutralFixture(Path(folder))
+                result = fixture.run(arguments=('--beta-cockpit',), environment=dict(self.BETA, **change))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('D770', result.stderr)
+                self.assertFalse(any(c['command'] in ('npm', 'swift', 'codesign') for c in fixture.commands()))
+                self.assertFalse(fixture.output.exists())
+
+    def test_assembled_parts_equal_the_owner_test_package(self):
+        """D665: owner_test_parts.py assemble yields the same Info.plist and resources as package-neutral --owner-test."""
+        import importlib.util, plistlib
+        spec = importlib.util.spec_from_file_location('owner_test_parts', Path(__file__).with_name('owner_test_parts.py'))
+        parts_tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(parts_tool)
+        full = self.fixture.run(arguments=('--owner-test',), environment={'MODELPLAN_EDITION': 'official'})
+        self.assertEqual(full.returncode, 0, full.stderr)
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = PackageNeutralFixture(Path(folder))
+            result = fixture.run(arguments=('--owner-test-parts',), environment={'MODELPLAN_EDITION': 'official'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            parts = Path(folder) / 'parts'
+            parts.mkdir()
+            shutil.copytree(fixture.output / 'ModelPlan.app', parts / 'ModelPlan.app', symlinks=True)
+            shutil.copytree(fixture.output / 'Cockpit', parts / 'Cockpit', symlinks=True)
+            # The stubbed swift build cannot compile the generated pin in; append it as the real build would carry it.
+            manifest = (parts / 'Cockpit/official/bundle-manifest.json').read_bytes()
+            with (parts / 'ModelPlan.app/Contents/MacOS/ModelPlan').open('ab') as executable:
+                executable.write(hashlib.sha256(manifest).hexdigest().encode())
+            parts_tool.assemble(parts, Path(folder) / 'assembled')
+            assembled = Path(folder) / 'assembled/ModelPlan.app'
+            reference = self.fixture.output / 'ModelPlan.app'
+            self.assertEqual(plistlib.loads((assembled / 'Contents/Info.plist').read_bytes()),
+                             plistlib.loads((reference / 'Contents/Info.plist').read_bytes()))
+            def tree(app):
+                root = app / 'Contents/Resources'
+                return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            self.assertEqual(tree(assembled), tree(reference))
 
 
 if __name__ == '__main__':

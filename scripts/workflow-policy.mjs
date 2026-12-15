@@ -1,4 +1,16 @@
-export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (inputs.task == 'u11-native' && inputs.os == 'macos-15' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || github.event_name == 'merge_group') && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'native-headless') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+// D587 WP2: the main train (train.yml on main, push or dispatch) reaches the owner Macs through this first clause only:
+// non-GUI legs on modelplan-mac-nongui, the GUI share and the cockpit measurement on the GUI Mac while MAC_CI_GUI is on.
+// Main's own reviewed code is all it runs; no pull request or merge group matches github.workflow_ref below.
+export const TRAIN_MAC_CLAUSE = "(github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && inputs.os == 'macos-latest' && (inputs.task == 'native-headless' || inputs.task == 'u11-native' || ((inputs.task == 'native' || inputs.task == 'perf') && vars.MAC_CI_GUI == 'enabled'))) && fromJSON((inputs.task == 'native' || inputs.task == 'perf') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]')";
+const TRAIN_MAIN_SCOPE = "github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
+const TRAIN_FALLBACK_SCOPE = TRAIN_MAIN_SCOPE + " && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && inputs.fallback_attempt == github.run_attempt";
+export const TRAIN_FALLBACK_ROUTE = "runs-on: [\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]";
+export const TRAIN_FALLBACK_IF = "inputs.task == 'train-fallback' && " + TRAIN_FALLBACK_SCOPE + " && ("
+  + ["claude-code-macos", "dock-contracts", "geometry", "notices-macos", "u14-engine-drive", "swift-decoder", "fake-contract", "pointer-helper"].map((leg) => "inputs.fallback_leg == '" + leg + "'").join(" || ") + ")";
+export const TRAIN_U11_IF = "inputs.task == 'u11-native' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && ((inputs.fallback_leg == '' && !(github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && inputs.os == 'macos-latest')) || (" + TRAIN_FALLBACK_SCOPE + " && inputs.fallback_leg == 'u11-native' && inputs.os == 'macos-latest'))";
+export const TRUSTED_MAC_ROUTE = "runs-on: ${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.MAC_CI_RUNNER_V2 == 'self-hosted' && inputs.os == 'macos-latest' && (inputs.task == 'native-headless' || inputs.task == 'u11-native' || ((inputs.task == 'native' || inputs.task == 'perf') && vars.MAC_CI_GUI == 'enabled'))) && fromJSON((inputs.task == 'native' || inputs.task == 'perf') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.task == 'u11-native' && inputs.os == 'macos-15' && github.workflow_ref != 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && vars.MAC_CI_NONGUI == 'enabled' && (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/'))))) && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (((inputs.task != 'native' && inputs.task != 'native-owner-gui') || vars.MAC_CI_GUI == 'enabled') && inputs.os == 'macos-latest' && inputs.task != 'native-hosted-gui' && (inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && ((github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *' && (inputs.task == 'native' || inputs.task == 'native-owner-gui'))) && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft) || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || ((inputs.task == 'native' || inputs.task == 'native-owner-gui') && github.event_name == 'schedule' && github.ref == 'refs/heads/main'))) && (vars.MAC_CI_RUNNER_V2 == 'self-hosted' || ((inputs.task == 'probe' || inputs.task == 'gui-probe') && github.event_name == 'workflow_dispatch'))) && fromJSON((inputs.task == 'native' || inputs.task == 'native-owner-gui' || inputs.task == 'gui-probe') && '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac\",\"modelplan-mac-gui\"]' || '[\"self-hosted\",\"macOS\",\"ARM64\",\"modelplan-mac-nongui\"]') || (inputs.os == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.os == 'macos-14' && 'macos-14' || inputs.os == 'macos-15' && 'macos-15' || 'macos-latest') }}";
 // SPDX-License-Identifier: MIT
 // Runner and trigger rules for public workflows. Defence in depth only: the enforced boundaries
 // are the immutable reusable workflow selected by the runner group and the owner-only pre-job gate.
@@ -14,6 +26,194 @@ export const ALLOWED_ROUTES = new Set();
 // only modelplan/modelplan/.github/workflows/pr-review.yml@refs/heads/main, and the runner's job-started hook.
 export const PR_REVIEW_PATH = ".github/workflows/pr-review.yml";
 export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-review]";
+// The merge gate (owner 2026-12-02). Only merge-gates.yml may name the gates runner, with exactly this line: the owner's
+// Linux ARM64 runner by default, GitHub-hosted when vars.MERGE_GATES_RUNNER is "hosted" or the run is not on main's
+// definition; a workflow_dispatch with runner_probe=true (D547) takes the owner runner whatever the variable says. issue_comment and workflow_run use the default branch's definition; workflow_dispatch uses its selected ref.
+// The evaluator checks out the default branch. The enforced boundary is the runner group, which admits only
+// modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main.
+export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
+export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
+export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
+export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
+
+// The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
+export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
+export const GATES_APP_SECRETS = Object.freeze({ "app-id": "${{ secrets.GATES_APP_ID }}", "private-key": "${{ secrets.GATES_APP_PRIVATE_KEY }}" });
+const GATES_APP_SECRET_LINES = /^\s+(?:app-id: \$\{\{ secrets\.GATES_APP_ID \}\}|private-key: \$\{\{ secrets\.GATES_APP_PRIVATE_KEY \}\})\s*$/;
+
+export function mergeGatesProblems(text) {
+  const problems = [];
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) return ["merge-gates.yml requires a valid parsed YAML document"];
+  if (parsed.unavailable) {
+    // Non-authoritative local checks retain the existing text guards; repo-checks requires PyYAML.
+    const keys = onKeys(text);
+    if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
+    if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
+    if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
+    const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+    if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
+    if (!/^    environment: merge-gates$/m.test(text)) problems.push("merge-gates.yml runs in the merge-gates environment");
+    const appUses = text.split("\n").filter((l) => /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/.test(l));
+    if (appUses.some((l) => !/uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
+    if (text.split("\n").some((l) => GATES_APP_SECRET_LINES.test(l)) && !appUses.length) problems.push("merge-gates.yml may read the gates App secrets only in the pinned actions/create-github-app-token step");
+    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== "GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}")) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
+    return problems;
+  }
+  const doc = parsed.doc;
+  const on = doc?.on;
+  const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
+  if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
+  const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
+  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
+  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");
+  for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+    if (typeof step?.uses === "string" && /^actions\/checkout@/i.test(step.uses) && step.with?.["persist-credentials"] !== false)
+      problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");
+  }
+  // Examine decoded YAML values, including bracket and property expression forms. The job's github.token is not a secret context.
+  // Scan everything after each "${{" (braces can appear inside quoted format strings), so no brace parse can hide a secret.
+  const stepsOf = (job) => (Array.isArray(job?.steps) ? job.steps : []);
+  const mintJobs = jobs.filter((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses)));
+  if (!mintJobs.length || mintJobs.some((job) => job.environment !== "merge-gates")) problems.push("merge-gates.yml runs in the merge-gates environment");
+  if (mintJobs.some((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses) && !GATES_APP_ACTION.test(s.uses)))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
+  // The minted token (steps.gates_app.outputs) is consumed only as the evaluator step's GITHUB_TOKEN, never in a script or another step.
+  for (const job of jobs) for (const s of stepsOf(job)) {
+    const hits = strings(s).filter((v) => /gates_app\.outputs/.test(v));
+    const ok = s.run === "node scripts/merge-gates/evaluate.mjs" && s.env?.GITHUB_TOKEN === "${{ steps.gates_app.outputs.token || github.token }}" && hits.length === 1;
+    if (hits.length && !ok) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
+  }
+  // The App-token step's two inputs are exempt only when the step is the pinned action and the values are exactly the two secrets.
+  const exempt = new Set();
+  for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+    if (typeof step?.uses === "string" && GATES_APP_ACTION.test(step.uses) && step.with && typeof step.with === "object") {
+      for (const [k, v] of Object.entries(step.with)) if (GATES_APP_SECRETS[k] === v) exempt.add(step.with);
+    }
+  }
+  const strings2 = (v) => (v && typeof v === "object" && !Array.isArray(v) && exempt.has(v) ? Object.entries(v).filter(([k, x]) => GATES_APP_SECRETS[k] !== x).flatMap(([, x]) => strings(x)) : typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings2) : v && typeof v === "object" ? Object.values(v).flatMap(strings2) : []);
+  const usesSecrets = strings2(doc).some((value) => { const i = value.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(value.slice(i)); });
+  const inherits = jobs.some((job) => job && typeof job === "object" && Object.hasOwn(job, "secrets") && (typeof job.secrets === "string" || job.secrets !== null && typeof job.secrets === "object"));
+  if (usesSecrets || inherits) problems.push("merge-gates.yml may not use secrets");
+  return problems;
+}
+
+// WP5 auto-merge on approval (process review 2026-12-03). It writes merge state with the owner's token, so: it starts
+// only from events that run main's definition (workflow_run after merge-gates, schedule, workflow_dispatch), on a
+// GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
+// once, only in the step that runs scripts/auto-merge/arm.mjs.
+// Text-only reader of a job's own `if:` (no YAML parser): the key line at 4-space indent plus every deeper-indented
+// continuation line, so a folded or literal block (`if: >-`) or a plain multi-line scalar is read whole. Comments, steps
+// and other keys end the value; a blank line stays inside a block scalar.
+export function jobIfText(lines) {
+  const out = [];
+  let on = false;
+  for (const l of lines) {
+    if (/^ {4}if:/.test(l)) { on = true; out.push(l); continue; }
+    if (!on) continue;
+    if (l.trim() === "" || /^ {5,}\S/.test(l)) { if (!/^\s*#/.test(l)) out.push(l); continue; }
+    on = false;
+  }
+  return out.join("\n");
+}
+export const AUTO_MERGE_PATH = ".github/workflows/auto-merge-on-approval.yml";
+export const AUTO_MERGE_TRIGGERS = Object.freeze(["workflow_run", "schedule", "workflow_dispatch"]);
+export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
+export function autoMergeProblems(text) {
+  const problems = [];
+  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from workflow_run, schedule and workflow_dispatch");
+  if (!/^ {4}workflows: \[merge-gates\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("auto-merge-on-approval.yml's workflow_run follows only merge-gates");
+  if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
+  if (/self-hosted|pull_request_target|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
+  // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, after a
+  // successful non-queue gate run, and a manual run only by the owner account.
+  // Read the parsed job-level if: of the token-bearing job, never the job text (a comment or step name could hold the needles).
+  let cond;
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) problems.push("auto-merge-on-approval.yml requires a valid parsed YAML document");
+  if (parsed.unavailable || parsed.error) {
+    // Same scope as the parsed branch: only the token-bearing job's own job-level if:, never another job's condition.
+    const bearing = jobBlocks(text).filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && l.includes("secrets.")));
+    if (bearing.length !== 1) problems.push("auto-merge-on-approval.yml has exactly one token-bearing job");
+    cond = bearing.length === 1 ? jobIfText(bearing[0].lines) : "";
+  }
+  else {
+    const jobs = parsed.doc?.jobs && typeof parsed.doc.jobs === "object" && !Array.isArray(parsed.doc.jobs) ? Object.values(parsed.doc.jobs) : [];
+    const bearing = jobs.filter((job) => job && typeof job === "object" && strings(job).some((s) => s.includes("secrets.")));
+    if (bearing.length !== 1) problems.push("auto-merge-on-approval.yml has exactly one token-bearing job");
+    cond = bearing.length === 1 && typeof bearing[0].if === "string" ? bearing[0].if : "";
+  }
+  for (const needle of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'",
+    "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"])
+    if (!cond.includes(needle)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${needle}`);
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))
+    problems.push("auto-merge-on-approval.yml checks out main only, without credentials");
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  if (named.join(",") !== "PR_REVIEW_COMMENT_TOKEN") problems.push("auto-merge-on-approval.yml names only secrets.PR_REVIEW_COMMENT_TOKEN, once");
+  const holders = jobBlocks(text).flatMap((j) => stepBlocks(j.lines)).filter((s) => s.some((l) => l.includes("secrets.")));
+  if (holders.length !== 1 || holders[0].filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== AUTO_MERGE_RUN)
+    problems.push("the author token may be used only by the step that runs scripts/auto-merge/arm.mjs");
+  return problems;
+}
+
+// D587 WP2/WP3: train-ok.yml judges the main train and may open one revert PR. It starts only from events that run main's
+// definition, checks out the default branch without credentials, and names exactly one secret, TRAIN_REVERT_TOKEN, once,
+// in the one step that runs scripts/train/revert.mjs, in a job bound to the train-revert environment.
+export const TRAIN_OK_PATH = ".github/workflows/train-ok.yml";
+export const TRAIN_REVERT_RUN = "run: node scripts/train/revert.mjs";
+export const TRAIN_REQUEUE_RUN = "run: node scripts/train/requeue.mjs";
+export function trainOkProblems(text) {
+  const problems = [];
+  const keys = onKeys(text);
+  if (!keys.length || keys.some((k) => !["workflow_run", "workflow_dispatch"].includes(k))) problems.push("train-ok.yml may start only from workflow_run or workflow_dispatch");
+  if (/self-hosted|pull_request_target/.test(text)) problems.push("train-ok.yml runs only on GitHub-hosted runners");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: \$\{\{ github\.event\.repository\.default_branch \}\}$/gm) ?? []).length || /^\s+ref: (?!\$\{\{ github\.event\.repository\.default_branch \}\}$)/m.test(text))
+    problems.push("every train-ok.yml checkout is the default branch, without credentials");
+  // The gates App's two secrets belong to the publisher (trainOkAppProblems); every other secret is the author token, once.
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).filter((n) => !["GATES_APP_ID", "GATES_APP_PRIVATE_KEY"].includes(n));
+  if (named.join(",") !== "TRAIN_REVERT_TOKEN") problems.push("train-ok.yml names only secrets.TRAIN_REVERT_TOKEN besides the gates App's, once");
+  const jobs = jobBlocks(text);
+  const holders = jobs.flatMap((j) => stepBlocks(j.lines).map((s) => ({ job: j, s }))).filter(({ s }) => s.some((l) => /secrets\.(?!GATES_APP_)/.test(l)));
+  if (holders.length !== 1 || holders[0].s.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REVERT_RUN)
+    problems.push("the revert token may be used only by the step that runs scripts/train/revert.mjs");
+  else if (!holders[0].job.lines.includes("    environment: train-revert") || !holders[0].job.lines.some((l) => l.includes("vars.TRAIN_REVERT == 'on'")))
+    problems.push("the revert job is bound to the train-revert environment and the TRAIN_REVERT switch");
+  // D648: the workflow token may rerun train jobs (actions: write) only in red (WP3, behind TRAIN_RED_INCIDENT) and requeue
+  // (never-acquired hosted legs, scripts/train/requeue.mjs); requeue holds no secret and no environment.
+  const writers = jobs.filter((j) => j.lines.some((l) => /^\s+actions: write\s*$/.test(l))).map((j) => j.name);
+  if (writers.some((n) => !["red", "requeue"].includes(n))) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write");
+  const requeue = jobs.find((j) => j.name === "requeue");
+  if (requeue) {
+    const body = requeue.lines.join("\n");
+    if (/secrets\.|^\s+environment:/m.test(body)) problems.push("the requeue job holds no secret and no environment");
+    if (requeue.lines.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REQUEUE_RUN) problems.push("the requeue job only runs scripts/train/requeue.mjs");
+  }
+  // SOL-1628-1: the same rules on the parsed document (inherited and shorthand permissions, the real job condition; a comment
+  // counts for nothing). Without PyYAML the text rules above and below still apply.
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) problems.push("train-ok.yml must parse: " + parsed.error);
+  else if (parsed.doc) {
+    for (const [name, job] of Object.entries(parsed.doc.jobs ?? {})) {
+      const perms = job?.permissions ?? parsed.doc.permissions;
+      // An unset permissions key at both levels is the repository default token, which may write Actions.
+      const actionsWrite = perms === undefined || perms === "write-all" || (perms && typeof perms === "object" && perms.actions === "write");
+      if (actionsWrite && !["red", "requeue"].includes(name)) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write (effective permissions of " + name + ")");
+    }
+    // SOL-1628-2: the two Actions-write jobs run exactly their one approved command: every run: step, count and text.
+    for (const [name, cmd] of [["red", "node scripts/train/red.mjs"], ["requeue", "node scripts/train/requeue.mjs"]]) {
+      const job = parsed.doc.jobs?.[name];
+      if (!job) continue;
+      const runs = (Array.isArray(job.steps) ? job.steps : []).filter((s) => s && typeof s === "object" && "run" in s).map((s) => String(s.run).trim());
+      if (runs.length !== 1 || runs[0] !== cmd) problems.push("the " + name + " job of train-ok.yml runs exactly one shell step: " + cmd);
+    }
+    const cond = parsed.doc.jobs?.requeue?.if;
+    if (parsed.doc.jobs?.requeue && !(typeof cond === "string" && (topConjuncts(cond) ?? []).includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
+  } else if (requeue && !requeue.lines.some((l) => !/^\s*#/.test(l) && l.includes("vars.TRAIN_REQUEUE != 'off'"))) problems.push("the requeue job is behind the TRAIN_REQUEUE switch");
+  return problems;
+}
+
 export const PR_REVIEW_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
 
 export function prReviewProblems(text) {
@@ -27,6 +227,293 @@ export function prReviewProblems(text) {
   return problems;
 }
 
+// The Sol workflow reviewer (owner D352). Hosted runners only; it may start only from events that run main's
+// definition (workflow_run, workflow_dispatch). Every checkout is main's, without credentials. The model
+// credentials (OpenAI key, GLM key and base URL) appear once each, only in the review step, and the comment token only
+// in the post step; each step runs exactly the expected script and no other secret is named.
+export const PR_REVIEW_SOL_PATH = ".github/workflows/pr-review-sol.yml";
+export const PR_REVIEW_SOL_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
+// WP4 (D552): the reviewer App's mint step, pinned by commit SHA (a moved tag cannot swap the code that reads the key).
+export const APP_TOKEN_USES = "uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0";
+export const APP_REVIEW_RUN = "run: node scripts/pr-review/app-review.mjs";
+export const APP_REVIEW_IF = "if: steps.post.outputs.app_review == 'true'";
+// The mint step's inputs, exactly: the App ID from the environment's variable, the key from its secret, one repository,
+// and one permission. Nothing else (no skip-token-revoke, no wider permission, no other owner or repository).
+export const APP_TOKEN_WITH = Object.freeze([
+  "app-id: ${{ vars.REVIEWER_APP_ID }}",
+  "private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}",
+  "owner: modelplan",
+  "repositories: modelplan",
+  "permission-pull-requests: write",
+]);
+const SOL_SECRET_STEPS = Object.freeze({
+  OPENAI_API_KEY: "run: node scripts/pr-review/sol-call.mjs",
+  GLM_API_KEY: "run: node scripts/pr-review/sol-call.mjs",
+  GLM_BASE_URL: "run: node scripts/pr-review/sol-call.mjs",
+  PR_REVIEW_COMMENT_TOKEN: "run: node scripts/pr-review/sol-post.mjs",
+  REVIEWER_APP_PRIVATE_KEY: APP_TOKEN_USES,
+});
+// The pr-review environment (model keys, the owner's comment token, the reviewer App key; GitHub limits it to main) may
+// be named only by a job that runs main's own scripts: the workflow starts only from events that run the default branch's
+// definition (workflow_run, workflow_dispatch, schedule), the job (or the job it needs) is gated on refs/heads/main in this
+// repository, and every checkout in the file is main's, without persisted credentials. So no job holding these secrets
+// ever runs or checks out PR-branch code. The reviewer App's key, ID and mint action may appear only in pr-review-sol.yml.
+export const PR_REVIEW_ENV_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch", "schedule"]);
+const MAIN_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
+const PR_REVIEW_ENV_LINE = /^\s*(?:-\s*)?environment\s*:\s*["']?pr-review["']?\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/im;
+// The top-level && conjuncts of a job condition ("if: ..." text, a folded block joined), or null when it has a top-level ||
+// or cannot be split (unbalanced parentheses or quotes): such a condition never counts as requiring anything.
+export function topConjuncts(cond) {
+  let s = String(cond ?? "").replace(/^if:\s*/, "").replace(/^[>|][-+]?\s*/, "").trim();
+  const wrapped = /^\$\{\{([\s\S]*)\}\}$/.exec(s);
+  if (wrapped) s = wrapped[1].trim();
+  if (s.includes("${{")) return null;
+  const out = [];
+  let depth = 0, quote = false, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) { if (ch === "'") { if (s[i + 1] === "'") i++; else quote = false; } continue; }
+    if (ch === "'") quote = true;
+    else if (ch === "(") depth++;
+    else if (ch === ")") { if (--depth < 0) return null; }
+    else if (depth === 0 && s.startsWith("||", i)) return null;
+    else if (depth === 0 && s.startsWith("&&", i)) { out.push(s.slice(start, i).trim()); start = i + 2; i++; }
+  }
+  if (quote || depth !== 0) return null;
+  out.push(s.slice(start).trim());
+  return out.map((c) => c.replace(/\s+/g, " "));
+}
+export function requiresMainGate(cond) {
+  const c = topConjuncts(cond);
+  if (!c) return false;
+  if (c.length === 1 && c[0] === "false") return true;
+  return MAIN_GATE.split(" && ").every((part) => c.includes(part));
+}
+// D587 WP2: the train publisher's one App token. Every create-github-app-token use is the pinned action with exactly the
+// gates App's two secrets, in a job bound to the merge-gates environment (main only), and no other secret is named.
+export const TRAIN_OK_WORKFLOW_PATH = ".github/workflows/train-ok.yml";
+export function trainOkAppProblems(text) {
+  const problems = [];
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  // WP3: the revert job's author token is the one other secret (its own rules: trainOkProblems).
+  if (named.slice().sort().join(",") !== "GATES_APP_ID,GATES_APP_PRIVATE_KEY,TRAIN_REVERT_TOKEN") problems.push("train-ok.yml may name only the gates App's two secrets and TRAIN_REVERT_TOKEN, once each");
+  const uses = [...text.matchAll(/uses:\s*(\S*create-github-app-token\S*)/gi)].map((m) => m[1]);
+  if (uses.length !== 1 || !GATES_APP_ACTION.test(uses[0])) problems.push("train-ok.yml mints one gates App token with the pinned create-github-app-token");
+  const jobs = jobBlocks(text).filter((j) => j.lines.some((l) => /create-github-app-token|secrets\.GATES_/i.test(l)));
+  if (jobs.some((j) => !j.lines.includes("    environment: merge-gates"))) problems.push("train-ok.yml mints the gates App token only in the merge-gates environment");
+  return problems;
+}
+// WP4 arming (D711): codex-loop.yml's worker-on job is the only place besides pr-review-sol.yml that may name the reviewer App's
+// key. It runs only when vars.CODEX_LOOP_MODE is exactly "on" (and main-only, pr-review environment); plan and the shadow worker
+// hold no secret, no App and no environment. Inside worker-on: one SHA-pinned mint step (the same inputs as pr-review-sol.yml),
+// its token read once by the loop step, which also holds the comment token and runs only codex-loop-run.mjs.
+export const CODEX_LOOP_PATH = ".github/workflows/codex-loop.yml";
+export const CODEX_LOOP_ON_JOB = "worker-on";
+export const CODEX_LOOP_RUN = "run: node scripts/pr-review/codex-loop-run.mjs";
+function withoutJob(text, name) {
+  const lines = text.split("\n");
+  const i = lines.indexOf("  " + name + ":");
+  if (i < 0) return text;
+  let j = lines.findIndex((l, k) => k > i && /^\S|^ {2}\S/.test(l));
+  if (j < 0) j = lines.length;
+  return [...lines.slice(0, i), ...lines.slice(j)].join("\n");
+}
+export function codexLoopProblems(text) {
+  const problems = [];
+  const jobs = jobBlocks(text);
+  const on = jobs.filter((j) => j.name === CODEX_LOOP_ON_JOB);
+  if (on.length !== 1) return [`codex-loop.yml has exactly one ${CODEX_LOOP_ON_JOB} job`];
+  const j = on[0];
+  const ifOf = (job) => {
+    const i = job.lines.findIndex((l) => /^ {4}if:/.test(l));
+    if (i < 0) return "";
+    const out = [job.lines[i]];
+    for (const l of job.lines.slice(i + 1)) { if (/^ {0,4}\S/.test(l)) break; out.push(l); }
+    return out.map((l) => l.trim()).join(" ");
+  };
+  const has = (job, term) => (topConjuncts(ifOf(job)) ?? []).includes(term);
+  if (!has(j, "vars.CODEX_LOOP_MODE == 'on'")) problems.push(`the ${CODEX_LOOP_ON_JOB} job runs only when vars.CODEX_LOOP_MODE == 'on' (a top-level conjunct)`);
+  if (!requiresMainGate(ifOf(j))) problems.push(`the ${CODEX_LOOP_ON_JOB} job requires the main-only gate (${MAIN_GATE})`);
+  if (!j.lines.includes("    environment: pr-review")) problems.push(`the ${CODEX_LOOP_ON_JOB} job uses the pr-review environment`);
+  const worker = jobs.find((x) => x.name === "worker");
+  if (!worker || !has(worker, "vars.CODEX_LOOP_MODE == 'shadow'")) problems.push("the shadow worker runs only when vars.CODEX_LOOP_MODE == 'shadow'");
+  // Everything outside worker-on is credential-free.
+  const rest = withoutJob(text, CODEX_LOOP_ON_JOB);
+  if ([rest, decodedVariant(rest)].some((t) => /\bsecrets(?:\.|\s*\[)|REVIEWER_APP_|create-github-app-token|environment\s*:|steps\.reviewer-app|REVIEWER_APP_TOKEN/i.test(t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"))))
+    problems.push(`the reviewer App, secrets and environments appear only in the ${CODEX_LOOP_ON_JOB} job`);
+  const body = j.lines.join("\n");
+  const named = [...body.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).sort().join(",");
+  if (named !== "PR_REVIEW_COMMENT_TOKEN,REVIEWER_APP_PRIVATE_KEY") problems.push(`${CODEX_LOOP_ON_JOB} names exactly PR_REVIEW_COMMENT_TOKEN and REVIEWER_APP_PRIVATE_KEY, once each`);
+  const steps = stepBlocks(j.lines);
+  const mintAt = steps.findIndex((s2) => s2.some((l) => l.includes("create-github-app-token")));
+  if ((body.match(/create-github-app-token/g) ?? []).length !== 1 || mintAt < 0) return [...problems, `${CODEX_LOOP_ON_JOB} has exactly one reviewer App mint step`];
+  const mint = steps[mintAt];
+  const line = (st, re) => st.map((l) => l.trim().replace(/^-\s+/, "")).filter((l) => re.test(l));
+  if (line(mint, /^uses:/).join("\n") !== APP_TOKEN_USES) problems.push("the reviewer App mint step uses the pinned create-github-app-token");
+  if (line(mint, /^id:/).join("\n") !== "id: reviewer-app") problems.push("the reviewer App mint step has id reviewer-app");
+  if (line(mint, /^if:/).length) problems.push("the reviewer App mint step has no condition of its own (the job's gate decides)");
+  const withLines = mint.slice(mint.findIndex((l) => /^\s+with:\s*$/.test(l)) + 1).map((l) => l.trim()).filter(Boolean);
+  if (withLines.join("\n") !== APP_TOKEN_WITH.join("\n")) problems.push("the reviewer App mint step's inputs are exactly the App ID, key, one repository and pull_requests: write");
+  if ((body.match(/vars\.REVIEWER_APP_ID/g) ?? []).length !== 1) problems.push("vars.REVIEWER_APP_ID only in the mint step");
+  if (mint.filter((l) => /secrets\./.test(l)).join("\n").trim() !== "private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}") problems.push("secrets.REVIEWER_APP_PRIVATE_KEY only as the mint step's private-key");
+  const use = steps[mintAt + 1] ?? [];
+  const refs = (body.match(/steps\.reviewer-app\.outputs/g) ?? []).length;
+  if (refs !== 1 || !use.some((l) => l.trim() === "REVIEWER_APP_TOKEN: ${{ steps.reviewer-app.outputs.token }}")) problems.push("the reviewer App token is read once, by the step after the mint step");
+  if (line(use, /^(run|uses):/).join("\n") !== CODEX_LOOP_RUN) problems.push(`the reviewer App token step runs only ${CODEX_LOOP_RUN.slice(5)}`);
+  if (line(use, /^if:/).length) problems.push("the loop step has no condition of its own");
+  const holders = steps.filter((st) => st.some((l) => l.includes("secrets.PR_REVIEW_COMMENT_TOKEN")));
+  if (holders.length !== 1 || holders[0] !== use || !use.some((l) => l.trim() === "GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}")) problems.push("secrets.PR_REVIEW_COMMENT_TOKEN only as GH_TOKEN of the loop step");
+  if (/^ {4}outputs:/m.test(body)) problems.push(`${CODEX_LOOP_ON_JOB} exposes no job output`);
+  if (/upload-artifact|ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG|set -x|skip-token-revoke/i.test(text)) problems.push("codex-loop.yml uploads nothing and turns on no tracing or token keep-alive");
+  if (/\bsteps\s*\[|\bsecrets\s*\[|tojson\(\s*(?:steps|secrets)\b/i.test(text)) problems.push("codex-loop.yml reads steps and secrets only by name");
+  // The App mint input permission-pull-requests is the App token's scope; no job token gets any write.
+  if (/^\s+(?!permission-pull-requests:)[a-z-]+:\s*write\b/m.test(text)) problems.push("codex-loop.yml asks for no write permission (the comment token and the App token write)");
+  if (/self-hosted|pull_request_target/.test(text)) problems.push("codex-loop.yml runs only on GitHub-hosted runners");
+  return problems;
+}
+
+export function reviewerCredentialProblems(text, path = "") {
+  const problems = new Set();
+  const dec = decodedVariant(text);
+  // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.
+  // train-ok.yml (D587 WP2) mints the same gates App token to write the publisher-only branch green, under trainOkAppProblems.
+  const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  if (path === TRAIN_OK_WORKFLOW_PATH) for (const p of trainOkAppProblems(text)) problems.add(p);
+  if (path === CODEX_LOOP_PATH) for (const p of codexLoopProblems(text)) problems.add(p);
+  // pr-review-sol.yml and codex-loop.yml's worker-on job (checked above) are the only places the reviewer App is named.
+  const scan = path === CODEX_LOOP_PATH ? withoutJob(text, CODEX_LOOP_ON_JOB) : text;
+  if (path !== PR_REVIEW_SOL_PATH && [scan, decodedVariant(scan)].some((t) => credRe.test(t)))
+    problems.add(path === CODEX_LOOP_PATH ? "the reviewer App credentials outside the codex-loop worker-on job" : "the reviewer App credentials outside pr-review-sol.yml");
+  let names = [text, dec].some((t) => PR_REVIEW_ENV_LINE.test(t));
+  const parsed = /environment/i.test(dec) ? parseWorkflowYaml(text) : null;
+  if (parsed?.doc?.jobs && typeof parsed.doc.jobs === "object") for (const job of Object.values(parsed.doc.jobs)) {
+    const e = job?.environment;
+    const name = typeof e === "string" ? e : e && typeof e === "object" ? e.name : null;
+    if (typeof name === "string" && /pr-review/i.test(name)) names = true;
+    else if (typeof name === "string" && /\$\{\{/.test(name)) problems.add("an environment chosen at run time");
+  }
+  if (!names) return [...problems];
+  const keys = onKeys(text);
+  if (!keys.length || keys.some((k) => !PR_REVIEW_ENV_TRIGGERS.includes(k))) problems.add("a workflow naming the pr-review environment may start only from workflow_run, workflow_dispatch or schedule");
+  const envJobs = jobBlocks(text).filter((j) => j.lines.some((l) => /^ {4}environment: pr-review$/.test(l)));
+  // macrevb-1478-1: EVERY job naming the environment uses the plain form (so the gate checks below see it): no object form
+  // ({name: pr-review} or a name: line), no quoted spelling, in any job, beside a plain one or not.
+  const plain = "the pr-review environment is named only as a job's plain 'environment: pr-review'";
+  if (!envJobs.length) problems.add(plain);
+  for (const t of [text, dec]) if (/^\s*(?:-\s*)?environment\s*:\s*(?:\{|["'])|^\s*(?:-\s*)?environment\s*:\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/m.test(t)
+    && /pr-review/i.test(t)) {
+    // An environment written in any other form, in a file that names pr-review: refused unless the YAML view proves it is not pr-review.
+    const other = [...t.matchAll(/^ {4}environment:(.*)$/gm)].filter((m) => m[1].trim() !== "pr-review");
+    if (other.length || /^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/m.test(t)) problems.add(plain);
+  }
+  if (parsed?.doc?.jobs && typeof parsed.doc.jobs === "object") {
+    const want = Object.entries(parsed.doc.jobs).filter(([, job]) => {
+      const e = job?.environment;
+      const n = typeof e === "string" ? e : e && typeof e === "object" ? e.name : null;
+      return typeof n === "string" && /pr-review/i.test(n);
+    }).map(([k]) => k).sort().join(",");
+    if (want !== envJobs.map((j) => j.name).sort().join(",")) problems.add(plain);
+  }
+  // The job's if: with its continuation lines (a folded >- block), joined; a disabled job (if: ${{ false }}) never runs.
+  const ifText = (j) => {
+    const i = j.lines.findIndex((l) => /^ {4}if:/.test(l));
+    if (i < 0) return "";
+    const out = [j.lines[i]];
+    for (const l of j.lines.slice(i + 1)) { if (/^ {0,4}\S/.test(l)) break; out.push(l); }
+    return out.map((l) => l.trim()).join(" ");
+  };
+  // macrevb-1478-1: the gate must be REQUIRED, not merely mentioned: both of its comparisons are top-level conjuncts of the job's
+  // condition (no top-level ||), or the job is disabled (${{ false }}). A job that inherits the gate from the job it needs must not
+  // run when that job was skipped: no status function (always(), failure(), cancelled(), success() widening) in its own condition.
+  const gated = (j) => requiresMainGate(ifText(j));
+  // GitHub matches status-function names case-insensitively (always(), Always(), ALWAYS()), so this does too.
+  const STATUS_FN = /\b(?:always|failure|cancelled|success)\s*\(/i;
+  for (const j of envJobs) {
+    const need = /^ {4}needs: ([\w-]+)\s*$/.exec(j.lines.find((l) => /^ {4}needs:/.test(l)) ?? "")?.[1];
+    const parent = need ? jobBlocks(text).find((x) => x.name === need) : null;
+    if (!gated(j) && !(parent && gated(parent) && !STATUS_FN.test(ifText(j)))) problems.add(`job ${j.name} uses the pr-review environment without requiring the main-only gate (${MAIN_GATE})`);
+  }
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text)) problems.add("a workflow naming the pr-review environment checks out main only");
+  if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.add("a workflow naming the pr-review environment persists no checkout credentials");
+  return [...problems];
+}
+
+// Steps as blocks of lines, split at "- " list items at one indentation inside each job's steps.
+function stepBlocks(jobLines) {
+  const steps = [];
+  let cur = null, indent = null, inSteps = false;
+  for (const l of jobLines) {
+    if (/^ {4}steps:\s*$/.test(l)) { inSteps = true; continue; }
+    if (/^ {4}[A-Za-z_-]+:/.test(l)) { inSteps = false; cur = null; continue; }
+    if (!inSteps) continue;
+    const m = /^(\s*)- /.exec(l);
+    if (m && (indent === null || m[1].length === indent)) { indent = m[1].length; cur = [l]; steps.push(cur); continue; }
+    if (cur) cur.push(l);
+  }
+  return steps;
+}
+
+export function prReviewSolProblems(text) {
+  const problems = [];
+  const keys = onKeys(text);
+  if (!/^ {4}workflows: \[ci, mac-compile, review-label\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("pr-review-sol.yml's workflow_run follows only ci, mac-compile and review-label");
+  if (keys.join(",") !== PR_REVIEW_SOL_TRIGGERS.join(",")) problems.push("pr-review-sol.yml may start only from workflow_run and workflow_dispatch");
+  if (!/^permissions: \{\}$/m.test(text)) problems.push("pr-review-sol.yml needs top-level permissions: {}");
+  if (/self-hosted|pull_request_target/.test(text)) problems.push("pr-review-sol.yml runs only on GitHub-hosted runners");
+  // The App mint step's permission-pull-requests input is the App token's scope, not the job token's (checked below).
+  if (/^\s+(?!permission-pull-requests:)[a-z-]+:\s*write\b/m.test(text)) problems.push("pr-review-sol.yml asks for no write permission (the comment token posts)");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every pr-review-sol.yml checkout must set persist-credentials: false");
+  if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text)) problems.push("pr-review-sol.yml checks out main only");
+  const named = [...text.matchAll(/\bsecrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  if (named.length !== Object.keys(SOL_SECRET_STEPS).length || Object.keys(SOL_SECRET_STEPS).some((s) => named.filter((x) => x === s).length !== 1)) problems.push(`pr-review-sol.yml names exactly ${Object.keys(SOL_SECRET_STEPS).join(", ")}, once each`);
+  const steps = jobBlocks(text).flatMap((j) => stepBlocks(j.lines));
+  for (const [secret, run] of Object.entries(SOL_SECRET_STEPS)) {
+    const holders = steps.filter((s) => s.some((l) => l.includes(`secrets.${secret}`)));
+    if (holders.length !== 1 || holders[0].filter((l) => /^\s*(?:-\s+)?(?:run|uses):/.test(l)).map((l) => l.trim().replace(/^-\s+/, "")).join("\n") !== run)
+      problems.push(`secrets.${secret} must be used only by the step that runs ${run.replace(/^(run|uses): /, "")}`);
+  }
+  problems.push(...reviewerAppProblems(text, steps));
+  return problems;
+}
+
+// WP4 (D552): the reviewer App token's path through pr-review-sol.yml. One mint step (APP_TOKEN_USES, id reviewer-app,
+// exactly APP_TOKEN_WITH) after the model call and the post step; its token read exactly once, by the next step, which runs
+// only app-review.mjs; both behind the post step's app_review output (the vars.REVIEWER_APP_PRS switch). No job exposes
+// it as an output, nothing is uploaded and no step turns on shell tracing or step debug.
+function reviewerAppProblems(text, steps) {
+  const problems = [];
+  const at = (pred) => steps.findIndex((s) => s.some(pred));
+  const line = (s, re) => s.map((l) => l.trim().replace(/^-\s+/, "")).filter((l) => re.test(l));
+  const mintAt = at((l) => l.includes("create-github-app-token"));
+  const tokenRefs = [...text.matchAll(/steps\.reviewer-app\.outputs/g)].length;
+  if ((text.match(/create-github-app-token/g) ?? []).length !== 1 || mintAt < 0) return ["pr-review-sol.yml has exactly one reviewer App mint step"];
+  const mint = steps[mintAt];
+  if (line(mint, /^uses:/).join("\n") !== APP_TOKEN_USES) problems.push("the reviewer App mint step uses the pinned create-github-app-token");
+  if (line(mint, /^id:/).join("\n") !== "id: reviewer-app") problems.push("the reviewer App mint step has id reviewer-app");
+  if (line(mint, /^if:/).join("\n") !== APP_REVIEW_IF) problems.push("the reviewer App mint step runs only when the post step selected the App");
+  const withLines = mint.slice(mint.findIndex((l) => /^\s+with:\s*$/.test(l)) + 1).map((l) => l.trim()).filter(Boolean);
+  if (withLines.join("\n") !== APP_TOKEN_WITH.join("\n")) problems.push("the reviewer App mint step's inputs are exactly the App ID, key, one repository and pull_requests: write");
+  if ((text.match(/vars\.REVIEWER_APP_ID/g) ?? []).length !== 1) problems.push("vars.REVIEWER_APP_ID only in the mint step");
+  const callAt = at((l) => l.trim() === "run: node scripts/pr-review/sol-call.mjs");
+  const postAt = at((l) => l.trim() === "run: node scripts/pr-review/sol-post.mjs");
+  if (callAt < 0 || postAt < 0 || !(mintAt > callAt && mintAt > postAt)) problems.push("the reviewer App token is minted only after the model call and the VERDICT post");
+  if (!steps[postAt]?.some((l) => l.trim() === "id: post")) problems.push("the post step has id post");
+  const use = steps[mintAt + 1] ?? [];
+  if (tokenRefs !== 1 || !use.some((l) => l.trim() === "GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}")) problems.push("the reviewer App token is read once, by the step after the mint step");
+  if (line(use, /^(run|uses):/).join("\n") !== APP_REVIEW_RUN) problems.push(`the reviewer App token step runs only ${APP_REVIEW_RUN.slice(5)}`);
+  if (line(use, /^if:/).join("\n") !== APP_REVIEW_IF) problems.push("the reviewer App review step runs only when the post step selected the App");
+  if (use.some((l) => /secrets\./.test(l))) problems.push("the reviewer App review step names no secret");
+  if (/upload-artifact|ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG|set -x|skip-token-revoke/i.test(text)) problems.push("pr-review-sol.yml uploads nothing and turns on no tracing or token keep-alive");
+  // Indirect reads would escape the counts above: steps['reviewer-app'], toJSON(steps), secrets['X'], toJSON(secrets).
+  if (/\bsteps\s*\[|\bsecrets\s*\[|tojson\(\s*(?:steps|secrets)\b/i.test(text)) problems.push("pr-review-sol.yml reads steps and secrets only by name");
+  if (!text.includes("github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&")) problems.push("pr-review-sol.yml's resolve job runs only main's definition in this repository");
+  const envJobs = jobBlocks(text).filter((j) => j.lines.some((l) => /^ {4}environment: pr-review$/.test(l)));
+  if (envJobs.length !== 1 || !envJobs[0].lines.some((l) => l.trim() === "needs: resolve")) problems.push("only the review job, after resolve, uses the pr-review environment");
+  return problems;
+}
+
 // The Mac compile check (owner 2026-11-15). Only mac-compile.yml may name the compile runners, with exactly this line,
 // in one job whose condition is exactly MAC_COMPILE_IF. It may start only from workflow_run (after the trigger
 // workflow) or workflow_dispatch, which both run main's definition: a pull_request run would execute the PR's own
@@ -35,10 +522,51 @@ export function prReviewProblems(text) {
 // no checkout and no actions. The enforced boundary is the modelplan-compile runner group, restricted to
 // mac-compile.yml@refs/heads/main.
 export const MAC_COMPILE_PATH = ".github/workflows/mac-compile.yml";
+export const REVIEW_LABEL_PATH = ".github/workflows/review-label.yml";
 export const MAC_COMPILE_TRIGGER_PATH = ".github/workflows/mac-compile-trigger.yml";
 export const MAC_COMPILE_ROUTE = "runs-on: [self-hosted, macOS, ARM64, modelplan-compile]";
 export const MAC_COMPILE_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005'))";
-export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && ${MAC_COMPILE_GATE} }}`;
+export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_GATE} }}`;
+// D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
+// the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
+export const MAC_COMPILE_HOSTED_ROUTE = "runs-on: macos-15";
+export const MAC_COMPILE_HOSTED_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && ${MAC_COMPILE_GATE} }}`;
+
+// Runner acceptance smoke (owner D353, 2026-11-20). Only runner-smoke.yml may take a runner by its temporary smoke
+// label, with exactly this line, in one job gated to the owner on main's definition. It starts only from
+// workflow_dispatch, and the label choice may list only smoke-arm64-N names, so it can never name a production label.
+export const RUNNER_SMOKE_PATH = ".github/workflows/runner-smoke.yml";
+export const RUNNER_SMOKE_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, "${{ inputs.label }}"]';
+export const RUNNER_SMOKE_GATE = "github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.ref == 'main' || startsWith(inputs.ref, 'refs/tags/'))";
+export const RUNNER_SMOKE_IF = `if: \${{ ${RUNNER_SMOKE_GATE} }}`;
+
+export const RUNNER_SMOKE_CHECKOUT_REF = "        ref: ${{ startsWith(inputs.ref, 'refs/tags/') && inputs.ref || github.sha }}";
+export const RUNNER_SMOKE_ON = [
+  "on:", "  workflow_dispatch:", "    inputs:", "      label:",
+  '        description: "Temporary unique smoke label of the runner under test"',
+  "        type: choice", "        required: true", "        options:", "<choice>",
+  "      ref:", '        description: "What to build: main (default) or a tag as refs/tags/<name>"',
+  "        type: string", "        required: false", "        default: main",
+].join("\n");
+
+// First step of the smoke job (macrevc-1107-3, ruling R11): refuse any runner whose registered name is not the opaque
+// smoke-arm64-N. A host-identifying default name therefore never reaches a build, and after this step the name is safe to
+// print. This also keeps the V1 host and the GUI Macs out. The refusal message never repeats the name. (GitHub's own job metadata shows the name before any step runs, which
+// is why the owner registers the runner under this opaque name; see docs/mac-ci.md.)
+export const RUNNER_SMOKE_NAME_STEP = Object.freeze({
+  name: "Refuse a runner without an opaque name",
+  id: "guard",
+  shell: "bash",
+  run: [
+    "# The runner must be registered as smoke-arm64-N: any other name may identify the host, so it is refused unprinted.",
+    "case \"${RUNNER_NAME:-}\" in",
+    "  smoke-arm64-[0-9]|smoke-arm64-[0-9][0-9]) ;;",
+    "  *) echo \"::error::the runner must be registered under the opaque name smoke-arm64-N; refusing to run\"; exit 1;;",
+    "esac",
+    "echo \"HEADLESS_SCRATCH=$RUNNER_TEMP/headless-build\" >> \"$GITHUB_ENV\"",
+    "",
+  ].join("\n"),
+});
 
 const onKeys = (text) => {
   const on = topLevelBlock(text, "on");
@@ -64,6 +592,199 @@ export function macCompileProblems(text) {
   const routed = jobs.filter((j) => j.lines.some((l) => l.trim() === MAC_COMPILE_ROUTE));
   if (routed.length !== 1 || text.split("\n").filter((l) => l.trim() === MAC_COMPILE_ROUTE).length !== 1) problems.push("mac-compile.yml has exactly one compile-runner job");
   else if (routed[0].lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_IF) problems.push("the compile-runner job's condition must be exactly MAC_COMPILE_IF");
+  const hosted = jobs.filter((j) => j.name === "compile-hosted");
+  const otherMac = jobs.filter((j) => j.name !== "compile-hosted" && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
+  if (hosted.length !== 1 || otherMac.length) problems.push("mac-compile.yml has exactly one hosted compile job, compile-hosted");
+  else {
+    const h = hosted[0].lines;
+    if (h.filter((l) => /^    runs-on:/.test(l)).map((l) => l.trim()).join("\n") !== MAC_COMPILE_HOSTED_ROUTE) problems.push("compile-hosted runs exactly on " + MAC_COMPILE_HOSTED_ROUTE);
+    if (h.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_HOSTED_IF) problems.push("compile-hosted's condition must be exactly MAC_COMPILE_HOSTED_IF");
+    if (!h.some((l) => l === "    permissions:") || !h.some((l) => l === "      contents: read")) problems.push("compile-hosted needs job permissions: contents: read");
+  }
+  return problems;
+}
+
+export function runnerSmokeProblems(text) {
+  const problems = [];
+  if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("runner-smoke.yml may start only from workflow_dispatch");
+  if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push("runner-smoke.yml needs top-level permissions: contents: read");
+  // Effective (non-comment) lines only: no secrets context in any spelling (dot, index or bare), no write permission in
+  // any form (block, flow or write-all), and no job-level or step-level permissions block at all.
+  const effective = text.split("\n").filter((l) => !/^\s*#/.test(l));
+  if (effective.some((l) => /\bsecrets\b/i.test(l) || /:\s*write(?:-all)?\b/.test(l) || /\bwrite-all\b/.test(l))) problems.push("runner-smoke.yml may not use secrets or write permissions");
+  if (effective.filter((l) => /^\s*["']?permissions["']?\s*:/.test(l)).length !== 1) problems.push("runner-smoke.yml may have only the top-level permissions block, none in a job");
+  // Public logs and the job summary must not carry the runner's host name or the file owner: the runner name is only
+  // compared inside the refusal guard, never printed, and no long directory listing (owner and group columns) is run.
+  if (effective.some((l) => /\brunner\.name\b/.test(l) || /\bls\s+-\w*l/.test(l))) problems.push("runner-smoke.yml may not print the runner name or a long directory listing");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every runner-smoke.yml checkout must set persist-credentials: false");
+  // The whole on: block must equal the reviewed shape, with only the smoke choices free (`- smoke-arm64-N`, optionally
+  // followed by a comment). Any other line, including a multi-line or quoted list item, is a problem.
+  // Plain ASCII only (a non-breaking space would silently become part of a YAML scalar, e.g. the runner label).
+  if (/[^\x20-\x7e\n]/.test(text)) problems.push("runner-smoke.yml must be plain ASCII without tabs");
+  const onLines = significant(topLevelBlock(text, "on")).split("\n").map((l) => (/^ {10}- smoke-arm64-\d+(?: #[ -~]*)?$/.test(l) ? "<choice>" : l));
+  const choices = onLines.filter((l) => l === "<choice>").length;
+  const expectedOn = RUNNER_SMOKE_ON.replace("<choice>", Array(choices).fill("<choice>").join("\n"));
+  if (!choices || onLines.join("\n") !== expectedOn) problems.push("runner-smoke.yml's on: block must be the reviewed shape with only smoke-arm64-N label choices");
+  // The only checkout ref is the tag-or-own-commit expression, as an effective (non-comment) line of the checkout's with: block.
+  const refLines = text.split("\n").filter((l) => !/^\s*#/.test(l) && /^ {8}ref:/.test(l));
+  if (refLines.length !== 1 || refLines[0] !== RUNNER_SMOKE_CHECKOUT_REF) problems.push("runner-smoke.yml must check out a tag or its own commit, never a free-form branch (expressions compare case-insensitively)");
+  else {
+    const lines = text.split("\n");
+    const at = lines.indexOf(refLines[0]);
+    const before = lines.slice(0, at).filter((l) => !/^\s*#/.test(l));
+    const after = lines.slice(at + 1).find((l) => !/^\s*#/.test(l));
+    if (after === undefined || !/^ {0,8}\S/.test(after)) problems.push("the checkout ref must be a single-line value");
+    if (before.slice(-3).join("\n") !== "    - uses: actions/checkout@v4\n      with:\n        persist-credentials: false") problems.push("the checkout ref must belong to the actions/checkout step");
+  }
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) problems.push(`runner-smoke.yml must parse as YAML: ${parsed.error}`);
+  else if (!parsed.unavailable) for (const p of runnerSmokeYamlProblems(parsed.doc)) if (!problems.includes(p)) problems.push(p);
+  // The runner name appears only after the opaque-name guard has opened the job, so the report may name the runner.
+  const smokeSteps = (parsed.doc?.jobs && Object.values(parsed.doc.jobs)[0]?.steps) || [];
+  if (!parsed.unavailable && JSON.stringify(smokeSteps[0] ?? null) !== JSON.stringify(RUNNER_SMOKE_NAME_STEP)) problems.push("runner-smoke.yml must open with the exact opaque-runner-name guard step (smoke-arm64-N only)");
+  problems.push(...runnerSmokeNameLeakProblems(text));
+  const jobs = jobBlocks(text);
+  const routed = jobs.filter((j) => j.lines.some((l) => l.trim() === RUNNER_SMOKE_ROUTE));
+  if (jobs.length !== 1 || routed.length !== 1) problems.push("runner-smoke.yml has exactly one job, on the smoke route");
+  else {
+    if (routed[0].lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + RUNNER_SMOKE_IF) problems.push("the smoke job's condition must be exactly RUNNER_SMOKE_IF");
+    if (!routed[0].lines.some((l) => l === "    timeout-minutes: 40")) problems.push("the smoke job needs timeout-minutes: 40");
+  }
+  return problems;
+}
+
+// macrevc-1107-3: a rejected runner name never reaches a log or summary. After the guard fails no later step may run, so
+// the only step allowed to run on failure is the timing report, and only when the guard step succeeded; the runner name
+// is read nowhere but in the guard and that report. Text based, so it does not depend on a YAML parser.
+export const RUNNER_SMOKE_REPORT_IF = "      if: ${{ always() && steps.guard.outcome == 'success' }}";
+export function runnerSmokeNameLeakProblems(text) {
+  const problems = [];
+  const lines = text.split("\n");
+  const starts = lines.map((l, i) => (/^ {4}- /.test(l) ? i : -1)).filter((i) => i >= 0);
+  const steps = starts.map((s, k) => lines.slice(s, starts[k + 1] ?? lines.length).filter((l) => !/^\s*#/.test(l)));
+  steps.forEach((step, i) => {
+    const body = step.join("\n");
+    const isReport = step[0] === "    - name: Timings, runner name and smoke label";
+    if (i > 0 && /\b(?:always|failure|cancelled)\s*\(|\bsteps\.guard\b/.test(body)) {
+      const conds = step.filter((l) => /^ {6}if:/.test(l));
+      if (!(isReport && conds.length === 1 && conds[0] === RUNNER_SMOKE_REPORT_IF)) problems.push("runner-smoke.yml: only the timing report may run after the opaque-name guard failed, and only on steps.guard.outcome == 'success'");
+    }
+    if (i > 0 && !isReport && /RUNNER_NAME|runner\.name/.test(body)) problems.push("runner-smoke.yml: the runner name may be read only by the guard and the timing report");
+  });
+  if (!steps[0]?.includes("      id: guard")) problems.push("runner-smoke.yml: the opaque-name guard must be the first step and carry id: guard");
+  const report = steps.find((s) => s[0] === "    - name: Timings, runner name and smoke label");
+  if (!report || !report.includes(RUNNER_SMOKE_REPORT_IF)) problems.push("runner-smoke.yml: the timing report must run only when the opaque-name guard succeeded (if: always() && steps.guard.outcome == 'success')");
+  return problems;
+}
+
+// Structural YAML view (macrevc-1107-1/-2): text matching cannot see quoted keys, flow maps or matrix indirection, so the
+// runner and permission rules below read the parsed document. PyYAML is optional (see parseWorkflowYaml). A
+// duplicate key is an error (the last one would silently win), and anything that fails to parse is a policy problem.
+const YAML_TO_JSON = [
+  "import sys, json",
+  "try: import yaml",
+  "except ImportError: sys.exit(3)",
+  "class L(yaml.SafeLoader): pass",
+  "def mapping(loader, node):",
+  "    seen = set()",
+  "    for k, _ in node.value:",
+  "        key = loader.construct_object(k)",
+  "        if key in seen: raise yaml.YAMLError('duplicate key %r' % (key,))",
+  "        seen.add(key)",
+  "    return loader.construct_mapping(node)",
+  "L.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)",
+  "doc = yaml.load(sys.stdin.read(), Loader=L)",
+  "def norm(v):",
+  "    if isinstance(v, dict): return {('on' if k is True else str(k)): norm(x) for k, x in v.items()}",
+  "    if isinstance(v, list): return [norm(x) for x in v]",
+  "    return v if isinstance(v, (str, int, float, bool)) or v is None else str(v)",
+  "print(json.dumps(norm(doc)))",
+].join("\n");
+
+export function parseWorkflowYaml(text) {
+  const r = spawnSync("python3", ["-I", "-c", YAML_TO_JSON], { input: text, encoding: "utf8" });
+  // PyYAML is not installed on every runner (hosted images lack it). Without it the structural view is unavailable; the
+  // text rules still apply, and repo-checks installs PyYAML and sets MODELPLAN_REQUIRE_YAML=1 so the structural rules run there.
+  if (r.status === 3) return process.env.MODELPLAN_REQUIRE_YAML === "1" ? { error: "PyYAML is required here (MODELPLAN_REQUIRE_YAML=1) but not installed" } : { unavailable: true };
+  if (r.status !== 0) return { error: (r.stderr || r.error?.message || "python3 yaml unavailable").trim().split("\n").pop() };
+  try { return { doc: JSON.parse(r.stdout) }; } catch { return { error: "unreadable parser output" }; }
+}
+
+// Depth-first walk of every key/value pair of the parsed document.
+function walkYaml(node, visit, path = []) {
+  if (Array.isArray(node)) node.forEach((x, i) => walkYaml(x, visit, [...path, i]));
+  else if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { visit(k, v, path); walkYaml(v, visit, [...path, k]); }
+}
+
+const strings = (v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
+// A matrix value written as an expression is static when its only context is github.event_name and everything else is
+// string literals and the plain operators: then every label it can yield is one of the literals (the u14 pattern that
+// picks between two literal arrays by event). Returns those labels, or null when anything else appears.
+function staticExpressionLabels(value) {
+  const m = /^\$\{\{([^]*)\}\}$/.exec(value.trim());
+  if (!m) return null;
+  const literals = [];
+  const skeleton = m[1].replace(/'((?:[^']|'')*)'/g, (_, lit) => { literals.push(lit.replace(/''/g, "'")); return "L"; });
+  if (!/^(?:\s|L|!=|==|!|&&|\|\||\(|\)|,|fromJSON|contains|github\.event_name)*$/.test(skeleton)) return null;
+  const out = [];
+  for (const lit of literals) {
+    try {
+      const parsed = JSON.parse(lit);
+      out.push(...(Array.isArray(parsed) ? parsed : [parsed]));
+    } catch { out.push(lit); }
+  }
+  return out;
+}
+const SAFE_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// Every runner label that a job can resolve to must be statically known. A plain literal is checked by the line rules;
+// an expression is accepted only as `${{ matrix.<key> }}` over a strategy.matrix whose values are all literals (no
+// `${{`, no fromJSON): anything else (inputs, vars, fromJSON matrices, ternaries, needs/steps) fails closed.
+export function runsOnProblems(doc, path) {
+  const problems = [];
+  const jobs = doc && typeof doc.jobs === "object" && doc.jobs ? doc.jobs : {};
+  for (const [name, job] of Object.entries(jobs)) {
+    if (!job || typeof job !== "object" || !("runs-on" in job)) continue;
+    const labels = strings(job["runs-on"]);
+    for (const label of labels) {
+      if (path !== MERGE_GATES_PATH && /^modelplan-gates$/i.test(label.trim())) problems.push(`job ${name}: gates runner label outside merge-gates.yml`);
+      if (!label.includes("${{")) continue;
+      if (path === RUNNER_SMOKE_PATH && label === "${{ inputs.label }}") continue;   // the smoke route itself
+      if (path === MERGE_GATES_PATH && label === MERGE_GATES_EXPR) continue;          // the gates route itself
+      const m = /^\$\{\{\s*matrix\.([A-Za-z_][\w-]*)\s*\}\}$/.exec(label);
+      const matrix = job.strategy && typeof job.strategy === "object" ? job.strategy.matrix : undefined;
+      let values = null;
+      if (m && matrix && typeof matrix === "object" && !Array.isArray(matrix)) {
+        const key = m[1];
+        const raw = matrix[key];
+        const exprLabels = typeof raw === "string" && raw.includes("${{") ? staticExpressionLabels(raw) : undefined;
+        const listed = exprLabels !== undefined ? (exprLabels ?? [{}]) : Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+        const included = Array.isArray(matrix.include) ? matrix.include.filter((e) => e && typeof e === "object" && key in e).map((e) => e[key]) : [];
+        values = [...listed, ...included];
+        const flat = values.flatMap(strings);
+        if (path !== MERGE_GATES_PATH && flat.some((v) => /^modelplan-gates$/i.test(v.trim()))) problems.push(`job ${name}: gates runner label outside merge-gates.yml`);
+        if (!values.length || flat.length !== values.length || flat.some((v) => !SAFE_LABEL.test(v)) || typeof matrix.include === "string" || typeof matrix.exclude === "string") values = null;
+      }
+      if (!values) problems.push(`job ${name}: runner label expression ${label} cannot be resolved statically (only a literal strategy.matrix key is allowed)`);
+    }
+  }
+  return problems;
+}
+
+// The smoke workflow must keep a read-only token in every YAML spelling: exactly one permissions mapping (top level,
+// equal to {contents: read}), none inside a job or step, and no write level or write-all anywhere in the document.
+export function runnerSmokeYamlProblems(doc) {
+  const problems = [];
+  if (!doc || typeof doc !== "object") return ["runner-smoke.yml is not a YAML mapping"];
+  if (JSON.stringify(doc.permissions) !== JSON.stringify({ contents: "read" })) problems.push("runner-smoke.yml needs top-level permissions: contents: read");
+  walkYaml(doc, (k, v, path) => {
+    if (k === "permissions" && path.length) problems.push("runner-smoke.yml may have only the top-level permissions block, none in a job or step");
+  });
+  walkYaml({ permissions: doc.permissions, jobs: doc.jobs }, (k, v) => {
+    if (k === "permissions") for (const x of strings(v)) if (/write/i.test(x)) problems.push("runner-smoke.yml may not use write permissions");
+  });
+  if (JSON.stringify(doc).toLowerCase().includes("secrets")) problems.push("runner-smoke.yml may not use secrets");
   return problems;
 }
 
@@ -73,6 +794,237 @@ export function macCompileTriggerProblems(text) {
   if (!/^permissions: \{\}$/m.test(text)) problems.push("mac-compile-trigger.yml needs top-level permissions: {}");
   if (/^\s*(?:-\s*)?(?:uses|permissions):/m.test(text.replace(/^permissions: \{\}$/m, ""))) problems.push("mac-compile-trigger.yml may not use actions or ask for permissions");
   if (/\bsecrets\./.test(text)) problems.push("mac-compile-trigger.yml may not use secrets");
+  return problems;
+}
+
+// review-label.yml: the no-op trigger of pr-review-sol.yml for the review:gpt label (same shape as the compile trigger).
+export function reviewLabelProblems(text) {
+  const problems = [];
+  if (onKeys(text).join(",") !== "pull_request") problems.push("review-label.yml may start only from pull_request");
+  if (!/^permissions: \{\}$/m.test(text)) problems.push("review-label.yml needs top-level permissions: {}");
+  if (/^\s*(?:-\s*)?(?:uses|permissions):/m.test(text.replace(/^permissions: \{\}$/m, ""))) problems.push("review-label.yml may not use actions or ask for permissions");
+  if (/\bsecrets\./.test(text)) problems.push("review-label.yml may not use secrets");
+  return problems;
+}
+
+// D594: the macos-release environment holds the Developer ID certificate and the notary key; D531: the macos-update
+// environment holds the Sparkle EdDSA key (feed job). Only the listed jobs of
+// macos-release.yml may request them, that workflow starts only from workflow_dispatch, and the protected keys are read only
+// in step-level env bindings of that job (never job-wide, never in `with`, never as a whole secrets object). The enforced
+// boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
+// the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
+export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
+export const RELEASE_ENVIRONMENTS = {
+  // D665: OWNER_TEST_RELEASE_TOKEN writes the owner test draft release to the private repository; only the delivery step
+  // of the sign job reads it (ownerTestHandoffProblems).
+  "macos-release": { jobs: ["sign"], secrets: ["MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD", "MACOS_TEAM_ID", "APPLE_NOTARY_KEY_P8_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID", "OWNER_TEST_RELEASE_TOKEN"] },
+  // D531: the feed job signs the appcast entry with the Sparkle key only.
+  "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY"] },
+};
+// R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
+// #1393 pre-review P1-3: a reusable workflow outside this gate can request a release environment itself, so other
+// workflows may neither hand a called workflow inherited secrets nor name a release secret (secrets match case-insensitively).
+const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")})\\b`, "i");
+const INHERIT_SECRETS = /(?:^|[\s{,"'])secrets["']?\s*:\s*["']?inherit\b/im;
+const SECRET_REF = /\bsecrets\b/;
+const SECRET_NAMES = /\bsecrets\s*(?:\.\s*([A-Za-z0-9_]+)|\[\s*'([^']+)'\s*\])/g;
+const environmentName = (env) => (typeof env === "string" ? env : env && typeof env === "object" && typeof env.name === "string" ? env.name : env == null ? null : String(JSON.stringify(env)));
+function secretUses(node, path = [], out = []) {
+  if (typeof node === "string") { if (SECRET_REF.test(node)) out.push({ path, value: node }); }
+  else if (Array.isArray(node)) node.forEach((x, i) => secretUses(x, [...path, i], out));
+  else if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { if (SECRET_REF.test(k)) out.push({ path: [...path, k], value: k }); secretUses(v, [...path, k], out); }
+  return out;
+}
+export function macosReleaseProblems(text, path = "") {
+  const problems = [];
+  // P2-6: NFKC folds compatibility spellings (U+017F long s and the like) before the case-insensitive match.
+  const live = [text, decodedVariant(text)].flatMap((t) => [t, t.normalize("NFKC")]).flatMap((t) => t.split("\n")).filter((l) => !/^\s*#/.test(l)).join("\n");
+  const mentioned = RELEASE_ENV_WORD().test(live);
+  if (path !== MACOS_RELEASE_PATH) {
+    // Any other workflow that so much as names a release environment is refused, whatever YAML form it uses.
+    if (mentioned) problems.push("only macos-release.yml may use the release environments");
+    if (INHERIT_SECRETS.test(live)) problems.push("secrets: inherit is refused (a called workflow could request a release environment)");
+    if (RELEASE_SECRET_WORD().test(live)) problems.push("only macos-release.yml may name a release secret");
+    return problems;
+  }
+  if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("macos-release.yml may start only from workflow_dispatch");
+  if (/self-hosted/.test(text)) problems.push("macos-release.yml runs on GitHub-hosted runners only");
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) { problems.push(`macos-release.yml must parse as YAML: ${parsed.error}`); return problems; }
+  if (parsed.doc) {
+    const doc = parsed.doc, jobs = doc.jobs && typeof doc.jobs === "object" ? doc.jobs : {};
+    for (const [key, value] of Object.entries(doc)) if (key !== "jobs" && secretUses(value).length) problems.push(`macos-release.yml reads secrets outside a job (${key})`);
+    const holders = {};
+    for (const [id, job] of Object.entries(jobs)) {
+      const env = environmentName(job?.environment);
+      const key = env === null ? null : env.normalize("NFKC").toLowerCase();
+      const rule = key !== null && Object.hasOwn(RELEASE_ENVIRONMENTS, key) ? RELEASE_ENVIRONMENTS[key] : null;
+      if (env !== null) {
+        if (!rule?.jobs.includes(id)) problems.push(`macos-release.yml: job ${id} may not use environment ${env}`);
+        else (holders[key] ??= []).push(id);
+      }
+      const allowed = rule?.jobs.includes(id) ? new Set(rule.secrets) : new Set();
+      for (const use of secretUses(job)) {
+        const stepEnv = use.path.length === 4 && use.path[0] === "steps" && typeof use.path[1] === "number" && use.path[2] === "env";
+        const names = [...use.value.matchAll(SECRET_NAMES)].map((m) => m[1] ?? m[2]);
+        const whole = use.value.replace(SECRET_NAMES, "").match(SECRET_REF);
+        if (!stepEnv || whole || !names.length) problems.push(`macos-release.yml: job ${id} reads secrets outside a step env binding`);
+        for (const n of names) if (!allowed.has(n)) problems.push(`macos-release.yml: job ${id} may not read secret ${n}`);
+      }
+    }
+    for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
+      if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+    problems.push(...ownerTestHandoffProblems(doc, jobs));
+    return [...new Set(problems)];
+  }
+  // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
+  const jobs = jobBlocks(text);
+  for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS)) {
+    const envJobs = jobs.filter((j) => j.lines.some((l) => new RegExp(`^ {4}environment: ${env}$`, "i").test(l)));
+    if (envJobs.length !== rule.jobs.length) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
+  }
+  const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: /.test(l)));
+  const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && SECRET_REF.test(l)));
+  if (holders.some((j) => !envJobs.includes(j))) problems.push("macos-release.yml reads secrets only in its release environment jobs");
+  return problems;
+}
+
+// D665 (R1393-6b, SOL-1393-12, sealed-owner-test), on the parsed macos-release.yml (repo-checks requires PyYAML; the
+// Python WorkflowShape tests check the same shape as text):
+// (1) dependency installs and app builds (npm ci and the lockfile's code, SwiftPM, pip, go) run only in a job with no
+//     environment, no secret and no write permission;
+// (2) every Actions artifact (readable by any signed-in reader of this public repository) is release-only (owner_test
+//     off), except the owner test PARTS: exactly `modelplan-macos-owner-test-parts`, uploaded only when owner_test is on, by
+//     a job with no environment and no secret, after an owner_test step of that job ran owner_test_parts.py check-parts
+//     (a closed app plus its page, never a runnable owner test app);
+// (3) the runnable owner test app is never packaged in this workflow (package-neutral.sh --owner-test); it is assembled
+//     (owner_test_parts.py assemble) only in the macos-release environment job, which runs no dependency code;
+// (4) OWNER_TEST_RELEASE_TOKEN is read only in the step env of one owner_test step of that job that creates a --draft
+//     release in "$OWNER_TEST_RELEASE_REPO", and that step reads no other secret;
+// (5) the feed job never runs for owner_test and downloads only artifacts that exist only when owner_test is off, so an
+//     owner test receipt cannot reach it.
+const DEPENDENCY_RUN = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add|exec|run|x|dlx)\b|\bnpx\b|\bpnpx\b|\bcorepack\b|package-neutral\.sh|\bswift\s+(?:build|test|run|package)\b|\bxcodebuild\s+(?!-version\b)\S|\bpip3?\s+install\b|-m\s+pip\b|\bgo\s+(?:run|build|get|install|generate|mod)\b|\bbrew\s+install\b|\bgem\s+install\b/;
+const DEPENDENCY_USES = /^(?:actions\/(?:setup-node|setup-go|cache)|pnpm\/action-setup|oven-sh\/setup-bun)@/;
+// A conjunction (no ||) that requires owner_test off.
+const OWNER_TEST_OFF = /^\$\{\{\s*(?:[^|]*&&\s*)?!\s*inputs\.owner_test(?![\w-])\s*(?:&&[^|]*)?\}\}$/;
+// Exactly owner_test on.
+const OWNER_TEST_ON = /^\$\{\{\s*inputs\.owner_test\s*\}\}$/;
+const OWNER_TEST_PARTS = "modelplan-macos-owner-test-parts";
+const OWNER_TEST_TOKEN = "OWNER_TEST_RELEASE_TOKEN";
+const ownerTestOff = (cond) => typeof cond === "string" && !cond.includes("||") && OWNER_TEST_OFF.test(cond.trim());
+const ownerTestOn = (cond) => typeof cond === "string" && OWNER_TEST_ON.test(cond.trim());
+const stepList = (job) => (Array.isArray(job?.steps) ? job.steps.filter((s) => s && typeof s === "object") : []);
+function ownerTestHandoffProblems(doc, jobs) {
+  const problems = [];
+  const writes = (p) => (p === "write-all" ? true : p && typeof p === "object" ? Object.values(p).some((v) => v === "write") : false);
+  const releaseOnlyArtifacts = new Set();
+  const tokenWord = new RegExp(`\\b${OWNER_TEST_TOKEN}\\b`, "i");
+  for (const [id, job] of Object.entries(jobs)) {
+    const steps = stepList(job);
+    const env = environmentName(job?.environment);
+    const releaseEnv = env !== null && env.normalize("NFKC").toLowerCase() === "macos-release";
+    const installs = steps.filter((s) => (typeof s.uses === "string" && DEPENDENCY_USES.test(s.uses)) || (typeof s.run === "string" && DEPENDENCY_RUN.test(s.run)));
+    if (installs.length && (job?.environment != null || secretUses(job).length || writes(job?.permissions) || (job?.permissions === undefined && writes(doc.permissions))))
+      problems.push(`macos-release.yml: job ${id} installs or builds dependencies, so it may hold no environment, secret or write permission (D665)`);
+    steps.forEach((s, i) => {
+      const run = typeof s.run === "string" ? s.run : "";
+      if (/package-neutral\.sh/.test(run) && /--owner-test(?![\w-])/.test(run))
+        problems.push(`macos-release.yml: job ${id} packages the runnable owner test app; package only its parts (--owner-test-parts, D665)`);
+      if (/owner_test_parts\.py\s+assemble\b/.test(run) && !(releaseEnv && ownerTestOn(s.if)))
+        problems.push(`macos-release.yml: job ${id} assembles the owner test app outside the macos-release job's owner_test steps (D665)`);
+      if (typeof s.uses !== "string" || !/^actions\/upload-artifact@/.test(s.uses)) return;
+      const releaseOnly = ownerTestOff(s.if) || ownerTestOff(job?.if);
+      if (releaseOnly) { if (typeof s.with?.name === "string") releaseOnlyArtifacts.add(s.with.name); return; }
+      const checked = steps.slice(0, i).some((p) => ownerTestOn(p.if) && p["continue-on-error"] == null && typeof p.run === "string" && /owner_test_parts\.py\s+check-parts\b/.test(p.run));
+      const parts = s.with?.name === OWNER_TEST_PARTS && ownerTestOn(s.if) && job?.environment == null && !secretUses(job).length && checked;
+      if (!parts) problems.push(`macos-release.yml: job ${id} uploads an artifact during an owner test run other than the checked owner test parts (D665)`);
+    });
+    // (4) The private repository's token: one owner_test delivery step's env, nothing else in the job.
+    for (const use of secretUses(job)) {
+      if (!tokenWord.test(use.value)) continue;
+      const step = use.path[0] === "steps" && typeof use.path[1] === "number" ? job.steps[use.path[1]] : null;
+      const others = step ? secretUses(step).filter((u) => !tokenWord.test(u.value) || u.value.replace(new RegExp(tokenWord.source, "gi"), "").match(/\bsecrets\s*\.\s*\w/)) : [];
+      const run = typeof step?.run === "string" ? step.run : "";
+      const ok = releaseEnv && step && use.path.length === 4 && use.path[2] === "env" && ownerTestOn(step.if) && !others.length
+        && /\bgh\s+release\s+create\b/.test(run) && /\s--draft\b/.test(run) && /-R\s+"\$OWNER_TEST_RELEASE_REPO"/.test(run) && !/--draft=false/.test(run);
+      if (!ok) problems.push(`macos-release.yml: job ${id} may read ${OWNER_TEST_TOKEN} only in the env of the owner_test step that creates the private draft release (D665)`);
+    }
+  }
+  for (const [id, job] of Object.entries(jobs)) {
+    const env = environmentName(job?.environment);
+    if (env === null || env.normalize("NFKC").toLowerCase() !== "macos-update") continue;
+    if (!ownerTestOff(job?.if)) problems.push(`macos-release.yml: the feed job ${id} must not run for owner_test (D665)`);
+    for (const s of stepList(job)) {
+      if (typeof s.uses !== "string" || !/^actions\/download-artifact@/.test(s.uses)) continue;
+      if (!releaseOnlyArtifacts.has(s.with?.name)) problems.push(`macos-release.yml: the feed job ${id} may download only release-only artifacts (D665)`);
+    }
+  }
+  return problems;
+}
+
+// #1594 / D665: desktop.yml's owner test package (cockpit entry open, unsigned) is never an Actions artifact of this
+// public repository: every upload of a packaged native app there is guarded off for owner_test.
+export const DESKTOP_PATH = ".github/workflows/desktop.yml";
+export function desktopOwnerTestProblems(text) {
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error || !parsed.doc) return parsed.error ? [`desktop.yml must parse as YAML: ${parsed.error}`] : [];
+  const problems = [];
+  const jobs = parsed.doc.jobs && typeof parsed.doc.jobs === "object" ? parsed.doc.jobs : {};
+  for (const [id, job] of Object.entries(jobs)) {
+    const steps = stepList(job);
+    if (!steps.some((s) => typeof s.run === "string" && /package-neutral\.sh/.test(s.run) || Object.values(s.env ?? {}).some((v) => /--owner-test/.test(String(v))))) continue;
+    for (const s of steps) {
+      if (typeof s.uses !== "string" || !/^actions\/upload-artifact@/.test(s.uses)) continue;
+      const name = String(s.with?.name ?? ""), path = String(s.with?.path ?? "");
+      if (!/native-app|\.app\b|ModelPlan/i.test(name + " " + path)) continue;
+      if (!ownerTestOff(s.if) && !ownerTestOff(job?.if)) problems.push(`desktop.yml: job ${id} uploads the packaged app during an owner_test run (#1594, D665)`);
+    }
+  }
+  return problems;
+}
+
+// D715: the pinned trusted-mac.yml archives the Dock visual probes for every task (owner-gui included) and fetches origin/main
+// before the partition reads rocket-frozen.json, so the train and merge queue read exclusions from main, never from the PR.
+export const TRUSTED_MAC_PATH = ".github/workflows/trusted-mac.yml";
+export function trustedMacCaptureProblems(text) {
+  const parsed = parseWorkflowYaml(text);
+  if (parsed.error) return [`trusted-mac.yml must parse as YAML: ${parsed.error}`];
+  if (!parsed.doc) return [];
+  const problems = [];
+  const jobs = parsed.doc.jobs && typeof parsed.doc.jobs === "object" ? parsed.doc.jobs : {};
+  const native = jobs.native;
+  const probe = stepList(native).find((s) => s.uses && /^actions\/upload-artifact@/.test(s.uses) && /^dock-visual-/.test(String(s.with?.name ?? "")));
+  if (!probe) problems.push("trusted-mac.yml: the native job has no dock-visual upload");
+  else {
+    const cond = String(probe.if ?? "");
+    if (/native-owner-gui/.test(cond) || !/\balways\(\)/.test(cond)) problems.push("trusted-mac.yml: the dock-visual upload must run always(), owner-gui task included");
+    if (!/dock-instrument-checks\/dock-visual\//.test(String(probe.with?.path ?? ""))) problems.push("trusted-mac.yml: the dock-visual upload must read dock-instrument-checks/dock-visual/");
+    if (String(probe.with?.["retention-days"]) !== "3") problems.push("trusted-mac.yml: the dock-visual upload keeps 3 days");
+  }
+  for (const [id, job] of Object.entries(jobs)) {
+    const steps = stepList(job);
+    const first = steps.findIndex((s) => typeof s.run === "string" && /native_test_partition\.py/.test(s.run));
+    if (first === -1) continue;
+    const fetched = steps.findIndex((s) => typeof s.run === "string" && /git[^\n]*\bfetch\b[^\n]*--no-tags[^\n]*--depth=1[^\n]*\borigin main\b/.test(s.run));
+    if (fetched === -1 || fetched > first) problems.push(`trusted-mac.yml: job ${id} must fetch origin main before it runs native_test_partition.py`);
+  }
+  return problems;
+}
+
+// Every caller pins trusted-mac.yml to one and the same full commit SHA. files: { path: text } of the workflows.
+export function trustedMacPinProblems(files) {
+  const pins = new Map();
+  for (const [p, text] of Object.entries(files)) {
+    if (p === TRUSTED_MAC_PATH) continue;
+    for (const m of text.matchAll(/uses:\s*modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@(\S+)/g)) {
+      if (!pins.has(m[1])) pins.set(m[1], []);
+      pins.get(m[1]).push(p);
+    }
+  }
+  const problems = [];
+  for (const [ref, paths] of pins) if (!/^[0-9a-f]{40}$/.test(ref)) problems.push(`trusted-mac.yml is pinned to ${ref} (not a full commit SHA) in ${[...new Set(paths)].join(", ")}`);
+  if (pins.size > 1) problems.push(`callers pin trusted-mac.yml to ${pins.size} different refs: ${[...pins.keys()].join(", ")}`);
   return problems;
 }
 
@@ -93,29 +1045,81 @@ function decodedVariant(text) {
 
 function lineProblems(raw, problems, path = "") {
   const line = raw.trim();
-  if (/modelplans-(publish|ci)/.test(line)) problems.add("private runner label");
-  if (path !== PR_REVIEW_PATH && /modelplan-review/.test(line)) problems.add("review runner label outside pr-review.yml");
-  if (path !== MAC_COMPILE_PATH && /modelplan-compile\b/.test(line)) problems.add("compile runner label outside mac-compile.yml");
+  if (/modelplans-(publish|ci)/i.test(line)) problems.add("private runner label");
+  if (path !== PR_REVIEW_PATH && /modelplan-review(?!er\b)/i.test(line)) problems.add("review runner label outside pr-review.yml");
+  // Runner labels match case-insensitively on GitHub, so every label guard does too.
+  if (path !== RUNNER_SMOKE_PATH && /\bsmoke-arm64-\d+\b/i.test(line)) problems.add("smoke runner label outside runner-smoke.yml");
+  if (path !== MAC_COMPILE_PATH && /modelplan-compile\b/i.test(line)) problems.add("compile runner label outside mac-compile.yml");
+  if (path !== MERGE_GATES_PATH && !/^#/.test(line) && /^(?:runs-on:|-)\s*.*\bmodelplan-gates\b/i.test(line)) problems.add("gates runner label outside merge-gates.yml");
   if (/^runs-on:.*\b(format|join)\(/.test(line)) problems.add("dynamically constructed runner label");
   if ((line.includes("self-hosted") || line.includes("pull_request_target")) && !ALLOWED_ROUTES.has(line))
     problems.add("non-canonical self-hosted route or pull_request_target");
 }
 
+// Every runs-on key with its continuation lines (a flow list or a block list), joined into one string.
+function runsOnBlocks(text) {
+  const lines = text.split("\n"), out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)runs-on:/.exec(lines[i]);
+    if (!m || /^\s*#/.test(lines[i])) continue;
+    let block = lines[i].trim();
+    for (let j = i + 1; j < lines.length && (lines[j].trim() === "" || lines[j].search(/\S/) > m[1].length); j++) block += "\n" + lines[j].trim();
+    out.push(block.trim());
+  }
+  return out;
+}
+
 export function workflowProblems(text, path = "") {
   const problems = new Set();
   const check = (raw) => {
-    if (path === ".github/workflows/trusted-mac.yml" && raw.trim() === TRUSTED_MAC_ROUTE) return;
+    if (path === TRUSTED_MAC_PATH && [TRUSTED_MAC_ROUTE, TRAIN_FALLBACK_ROUTE,
+      "if: ${{ " + TRAIN_FALLBACK_IF + " }}", "if: ${{ " + TRAIN_U11_IF + " }}"].includes(raw.trim())) return;
     if (path === PR_REVIEW_PATH && raw.trim() === PR_REVIEW_ROUTE) return;
+    if (path === MERGE_GATES_PATH && raw.trim() === MERGE_GATES_ROUTE) return;
     if (path === MAC_COMPILE_PATH && raw.trim() === MAC_COMPILE_ROUTE) return;
+    if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
   };
   if (path === PR_REVIEW_PATH) for (const p of prReviewProblems(text)) problems.add(p);
+  if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
+  if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
+  for (const p of reviewerCredentialProblems(text, path)) problems.add(p);
   if (path === MAC_COMPILE_PATH) for (const p of macCompileProblems(text)) problems.add(p);
+  if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
+  if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
+  if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
+  if (path === DESKTOP_PATH) for (const p of desktopOwnerTestProblems(text)) problems.add(p);  for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
+  // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
+  if (path !== ".github/workflows/trusted-mac.yml") for (const route of runsOnBlocks(text)) {
+    if (path === RUNNER_SMOKE_PATH && route === RUNNER_SMOKE_ROUTE) continue;
+    if (path === MERGE_GATES_PATH && route === MERGE_GATES_ROUTE) continue;
+    if (/\$\{\{[^}]*\b(?:inputs|github\.event\.inputs|vars|secrets|env|needs|steps)\b/.test(route)) problems.add("runner label chosen from an input or variable outside runner-smoke.yml");
+  }
+  // Structural check (macrevc-1107-1): the runner label of every job must resolve statically, whatever the YAML spelling.
+  if (path !== ".github/workflows/trusted-mac.yml" && (text.includes("runs-on") || decodedVariant(text).includes("runs-on"))) {
+    const parsed = parseWorkflowYaml(text);
+    if (parsed.error) problems.add(`workflow does not parse as YAML: ${parsed.error}`);
+    else if (!parsed.unavailable) for (const p of runsOnProblems(parsed.doc, path)) problems.add(p);
+  }
   if (text.includes("\\")) for (const raw of decodedVariant(text).split("\n")) check(raw);
   return [...problems];
+}
+
+// D857: the fixed fallback runner may be named only by its guarded job in the pinned workflow.
+export function trainFallbackProblems(text) {
+  const jobs = jobBlocks(text);
+  const checks = [["train-fallback", TRAIN_FALLBACK_IF], ["u11-native", TRAIN_U11_IF]];
+  const problems = [];
+  for (const [name, expr] of checks) {
+    const lines = jobs.find((job) => job.name === name)?.lines ?? [];
+    if (!lines.includes("    if: ${{ " + expr + " }}")) problems.push(name + " requires the canonical train fallback admission");
+  }
+  const routed = jobs.filter((job) => job.lines.includes("    " + TRAIN_FALLBACK_ROUTE));
+  if (routed.length !== 1 || routed[0].name !== "train-fallback") problems.push("the fixed train fallback runner is allowed only in its admitted job");
+  return problems;
 }
 
 // GUI lending (owner D94, 2026-11-09). Every non-GUI job of trusted-mac.yml starts with exactly this
@@ -124,7 +1128,7 @@ export function workflowProblems(text, path = "") {
 // modelplan-mac-nongui to it only then). The V1 verification host modelplan-mac-arm64-1 is refused by
 // name, whatever the switch says. The step is compared line for line, so a looser pattern (a wildcard
 // exception, a default value, a missing V1 refusal, a switch read from anywhere but vars) fails.
-export const NONGUI_JOBS = ["native-headless", "transport", "sequences", "u11-native", "probe"];
+export const NONGUI_JOBS = ["native-headless", "transport", "sequences", "u11-native", "probe", "train-fallback"];
 export const GUI_LEND_GUARD = [
   "    - name: Refuse the GUI Mac",
   "      shell: bash",
@@ -210,11 +1214,22 @@ function runsMacos(text) {
   return /macos/i.test(text);
 }
 
+// D587 WP2: the main train (train.yml) coalesces on purpose: one group, never cancelled, so GitHub keeps one pending run
+// and replaces it with the newest push. Allowed only in exactly this form and only for a workflow started by a push to main
+// or a dispatch (no pull_request, no other branch), whose replaced runs are the commits the next train covers.
+// Only main's own (protected) ref joins the coalescing group: a dispatch from any other ref, or a case variant of main,
+// gets a group of its own and cannot replace the pending main train (macrevb-1543-5); its plan job then refuses it.
+export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  cancel-in-progress: false";
+export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
 export function macConcurrencyProblems(text) {
   const problems = [];
   const on = topLevelBlock(text, "on");
   if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   const conc = topLevelBlock(text, "concurrency");
+  if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {
+    if (conc.trimEnd() !== TRAIN_CONCURRENCY || on.trimEnd() !== TRAIN_ON) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
+    return problems;
+  }
   if (!conc || !/^\s+group:/m.test(conc)) {
     problems.push('macOS workflow has no concurrency group (group: <workflow>-${{ github.event.pull_request.number && format(\'pr-{0}\', github.event.pull_request.number) || github.run_id }})');
     return problems;
@@ -263,7 +1278,10 @@ function jobRunsMacos(lines) {
   return lines.some((l) => /^\s*runs-on:[^\n]*macos/i.test(l))
     || lines.some((l) => /^\s*(?:os|platform):[^\n]*macos/i.test(l))
     || lines.some((l) => /^\s*(?:os|platform|matrix):\s*\$\{/i.test(l))
-    || lines.some((l) => /uses:[^\n]*workflows\/trusted-mac\.yml/.test(l));
+    || (lines.some((l) => /uses:[^\n]*workflows\/trusted-mac\.yml/.test(l))
+      // D547: a caller whose only runner input is the literal ubuntu-latest (the Linux half of a split job) never reaches a Mac;
+      // any other form, expression or matrix value stays a macOS job.
+      && !lines.some((l) => /^\s+os: ubuntu-latest\s*$/.test(l)));
 }
 
 function jobDraftGuarded(lines) {
@@ -292,4 +1310,118 @@ export function draftGuardProblems(text) {
     }
   }
   return problems;
+}
+
+// D254 (2026-11-14): hosted macOS gives 5 concurrent jobs, so a pull_request must start macOS jobs only when it
+// changes something they test, and a newer push must cancel the older run of the same PR. Nothing else is ever
+// filtered or cancelled: merge_group, push, schedule and workflow_dispatch keep the full suite. Required checks
+// need no stub: merge-gates counts only the newest run per workflow that exists, plus ci.yml as the anchor, and
+// a skipped job is green (OK_CONCLUSIONS), so a workflow or job a PR does not trigger never blocks it.
+function onEvent(text, event) {
+  const on = topLevelBlock(text, "on");
+  if (!on) return null;
+  const lines = on.split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^  ["']?${event}["']?:`).test(l));
+  if (start === -1) return null;
+  const end = lines.findIndex((l, i) => i > start && /^  \S/.test(l));
+  return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+}
+
+// A job-level scope gate: the job's own `if:` reads a scope job's output (mac / run / notices-mac style),
+// is dispatch-only, or is opt-in by label.
+const JOB_SCOPE_GATE = /needs\.[\w-]+\.outputs\.[\w-]*(?:mac|run)\b|github\.event_name\s*==\s*'workflow_dispatch'|labels\.\*\.name,\s*'gui-ci'/;
+
+function jobIf(lines) {
+  const i = lines.findIndex((l) => /^    if:/.test(l));
+  return i === -1 ? "" : lines[i];
+}
+
+export function macPathGateProblems(text, path = "") {
+  const problems = [];
+  if (path.endsWith("/trusted-mac.yml")) return problems;
+  const pr = onEvent(text, "pull_request");
+  if (pr === null || !runsMacos(text)) return problems;
+  const wfFilter = /^    paths:/m.test(pr) && /!\*\*\/\*\.md/.test(pr);
+  const macJobs = jobBlocks(text).filter((j) => jobRunsMacos(j.lines));
+  if (!wfFilter) {
+    for (const job of macJobs) {
+      if (!JOB_SCOPE_GATE.test(jobIf(job.lines)))
+        problems.push(`macOS job ${job.name} has no path gate on pull_request (a workflow-level pull_request paths list excluding !**/*.md, or an if: reading a scope job's output)`);
+    }
+  } else if (/^  pull_request:/m.test(text) && macJobs.some((j) => /needs\.pr-scope\./.test(jobIf(j.lines)) === false && /workflows\/desktop\.yml/.test(path))) {
+    // desktop.yml keeps a broad workflow-level list for its Linux jobs; its Mac jobs narrow it with pr-scope.
+    for (const job of macJobs) {
+      if (!JOB_SCOPE_GATE.test(jobIf(job.lines)))
+        problems.push(`macOS job ${job.name} has no path gate on pull_request (needs pr-scope)`);
+    }
+  }
+  return problems;
+}
+
+// merge_group, schedule and workflow_dispatch are never path-filtered; the markdown exclusion belongs to
+// pull_request only (push keeps whatever list it had); a PR cancel is pull_request-only wherever a
+// workflow can run for a PR.
+export function nonPrFilterProblems(text) {
+  const problems = [];
+  for (const ev of ["merge_group", "schedule", "workflow_dispatch"]) {
+    const b = onEvent(text, ev);
+    if (b !== null && /^    (paths|paths-ignore|branches|branches-ignore):/m.test(b) && ev !== "schedule")
+      problems.push(`${ev} must not be path- or branch-filtered`);
+  }
+  const push = onEvent(text, "push");
+  if (push !== null && /!\*\*\/\*\.md/.test(push)) problems.push("the markdown exclusion is for pull_request only, never push");
+  return problems;
+}
+
+export function prCancelProblems(text) {
+  const problems = [];
+  const on = topLevelBlock(text, "on");
+  if (!on || onEvent(text, "pull_request") === null) return problems;
+  // A workflow whose only event is pull_request has no other run to cancel.
+  if (on.split("\n").filter((l) => /^  \S/.test(l)).length === 1) return problems;
+  const conc = topLevelBlock(text, "concurrency");
+  if (!conc) return problems;
+  const groupLine = conc.split("\n").find((l) => /^\s+group:/.test(l)) ?? "";
+  const cancelLine = conc.split("\n").find((l) => /^\s+cancel-in-progress:/.test(l)) ?? "";
+  if (/cancel-in-progress:\s*true\s*$/.test(cancelLine)) problems.push("cancel-in-progress: true would also cancel merge_group, push and schedule runs");
+  if (/cancel-in-progress/.test(cancelLine) && !/github\.event_name\s*==\s*'pull_request'/.test(cancelLine) && !/cancel-in-progress:\s*false/.test(cancelLine))
+    problems.push("cancel-in-progress must be pull_request-only");
+  if (/cancel-in-progress:\s*\$\{\{/.test(cancelLine) && /github\.sha/.test(groupLine) )
+    problems.push("a non-PR run must not share a group by commit sha (a merge_group and the push to main carry the same sha)");
+  return problems;
+}
+
+// Step timeouts (CI hang review 2026-12-04: the hosted GUI leg hung 15 to 66 min with no step limit). In a macOS job
+// every step that runs `swift test` or `xcodebuild ... test` carries its own `timeout-minutes`, so a hung XCTest run
+// fails fast and the retry-once path can take it. The rule applies to new or changed steps only: a step without a
+// timeout is accepted while its run text still hashes to the entry in scripts/step-timeout-baseline.json, keyed by
+// "<workflow path>::<job>::<step name>" (a second step of one name in the same job gets "#2", "#3"), so an exact copy in a
+// new job, or a second copy in the same job, is a new step and needs its own timeout. Shell line continuations are
+// joined before matching, so `xcodebuild ... \\\n test` is seen.
+const TEST_RUN = /\bswift\s+test\b(?!\s+list\b)|\bxcodebuild\b[^\n]*\btest\b/;
+const MACOS_JOB = /macos|ARM64|modelplan-mac/i;
+export function stepRunHash(run) {
+  return createHash("sha256").update(String(run).trim()).digest("hex").slice(0, 16);
+}
+const joinContinuations = (run) => String(run).replace(/\\\r?\n\s*/g, " ");
+export function stepsNeedingTimeout(doc, path) {
+  const found = [];
+  for (const [jobName, job] of Object.entries(doc?.jobs ?? {})) {
+    if (!job || typeof job !== "object" || !MACOS_JOB.test(JSON.stringify([job["runs-on"], job.strategy]))) continue;
+    const seen = new Map();
+    for (const [i, step] of (Array.isArray(job.steps) ? job.steps : []).entries()) {
+      const name = step?.name ?? `#${i + 1}`;
+      const nth = (seen.get(name) ?? 0) + 1;
+      seen.set(name, nth);
+      const run = typeof step?.run === "string" ? step.run : "";
+      if (!TEST_RUN.test(joinContinuations(run)) || step["timeout-minutes"] !== undefined) continue;
+      found.push({ key: `${path}::${jobName}::${name}${nth > 1 ? `#${nth}` : ""}`, job: jobName, name, hash: stepRunHash(run) });
+    }
+  }
+  return found;
+}
+export function stepTimeoutProblems(doc, path, baseline = {}) {
+  return stepsNeedingTimeout(doc, path)
+    .filter((s) => baseline[s.key] !== s.hash)
+    .map((s) => `${path} job ${s.job}: step "${s.name}" runs swift test / xcodebuild test in a macOS job without timeout-minutes`);
 }

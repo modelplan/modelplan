@@ -51,6 +51,46 @@ struct CommunityMenuBarProjector: CommunityMenuBarProviding {
         let resources = main.resourceURL ?? main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
         return resources.appendingPathComponent(bundleName)
     }
+    /// D57: the menu-bar image. The reserved tray template when the package carries it (official edition);
+    /// otherwise a plain system symbol, so a neutral package never shows an empty status item.
+    static func statusImage(appURL: URL? = nil) -> NSImage? {
+        if let image = templateImage(appURL: appURL) { return image }
+        let image = NSImage(systemSymbolName: "gauge.with.dots.needle.33percent", accessibilityDescription: "ModelPlan")
+        image?.isTemplate = true
+        image?.size = NSSize(width: 16, height: 16)
+        return image
+    }
+    static func teTemplateImage(in directory: URL) -> NSImage? {
+        let logical = NSSize(width: 16, height: 16)
+        let image = NSImage(size: logical)
+        for pixels in [16, 32] {
+            let url = directory.appendingPathComponent("menubar-mark-v2-\(pixels).png")
+            guard let data = try? Data(contentsOf: url), let rep = NSBitmapImageRep(data: data),
+                  rep.pixelsWide == pixels, rep.pixelsHigh == pixels else { return nil }
+            rep.size = logical
+            image.addRepresentation(rep)
+        }
+        image.isTemplate = true
+        return image
+    }
+    static let teStatusWidth: CGFloat = 20
+
+    static func teStatusTemplate(mark: NSImage, barHeight: CGFloat, unread: Bool) -> NSImage {
+        let size = NSSize(width: teStatusWidth, height: barHeight)
+        let image = NSImage(size: size, flipped: true) { bounds in
+            let markSide = min(16, bounds.height)
+            mark.draw(in: CGRect(x: 0, y: (bounds.height - markSide) / 2, width: markSide, height: markSide),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            if unread {
+                NSColor.black.setFill()
+                NSBezierPath(ovalIn: CGRect(x: 14, y: 1.5, width: 4, height: 4)).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     static func templateImage(appURL: URL? = nil) -> NSImage? {
         let root = packagedBundleURL(appURL: appURL) ?? Bundle.module.bundleURL
         // The packaged bundle is a flat SwiftPM directory with no Info.plist: read the files by path

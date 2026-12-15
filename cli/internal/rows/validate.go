@@ -49,6 +49,11 @@ func Validate(in Input, out Projection) error {
 			refs[*p.AccountLocator] = true
 		}
 	}
+	for _, e := range in.Established {
+		if e.SubscriptionRef != nil && refPattern.MatchString(*e.SubscriptionRef) {
+			refs[*e.SubscriptionRef] = true
+		}
+	}
 	seen := map[string]bool{}
 	for _, row := range out.Rows {
 		if seen[row.ID] {
@@ -71,7 +76,7 @@ func Validate(in Input, out Projection) error {
 				return fail("declared id provenance")
 			}
 			declaredPlan = plan
-			if row.Name != (Name{EN: plan, ZH: plan, UserAuthored: true}) || row.VendorKey != nil || row.Consent != ConsentNotRequired {
+			if row.Name != *declaredPlanValue(plan, in.DeclaredPlanNames[plan]).Name || row.VendorKey != nil || row.Consent != ConsentNotRequired {
 				return fail("declared name/consent")
 			}
 		default:
@@ -97,7 +102,8 @@ func Validate(in Input, out Projection) error {
 				return fail("unpermitted values")
 			}
 		}
-		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
+		establishedZai := row.ID == "zai" && in.ZaiSubscriptionEstablished && row.State == StateFailed
+		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now, establishedZai); err != nil {
 			return err
 		}
 		var expiry *time.Time
@@ -125,7 +131,7 @@ func Validate(in Input, out Projection) error {
 			if row.StateAfterExpiry == nil || row.StateAfterExpiry.State == StateFresh {
 				return fail("missing/conservative latch")
 			}
-			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
+			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now, false); err != nil {
 				return err
 			}
 		}
@@ -156,9 +162,12 @@ func Validate(in Input, out Projection) error {
 
 // name: the row's name, whose not-signed-in sentence names the tool (G3-38); nil for the expiry
 // latch, which keeps the generic action text.
-func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
+func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time, establishedZai bool) error {
 	expected, ok := outcomes[reason.Code]
-	if !ok || expected.State != state || expected.Text != reason.Text {
+	if establishedZai {
+		expected = establishedZaiOutcome(expected)
+	}
+	if !ok || expected.State != state || reasonForTool(tool, expected) != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
 	if step == nil {
@@ -179,6 +188,9 @@ func validateOutcome(tool string, name *Name, state State, reason Reason, step *
 	}
 	if reason.Code == CodeNotSignedIn && name != nil {
 		text = NotSignedInText(name.EN, name.ZH)
+	}
+	if own, ok := toolStepText(tool, reason.Code); ok {
+		text = own
 	}
 	if step.Text != text {
 		return fmt.Errorf("invalid rows field: action message table")
@@ -221,6 +233,9 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 		seenActivity[v.SessionRef] = true
 	}
+	if safeSourceDetail(a.SourceDetail) != a.SourceDetail {
+		return fail("account source detail")
+	}
 	if a.Route == "" || safeRoute(a.Route) != a.Route {
 		return fail("account route")
 	}
@@ -233,11 +248,11 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 	}
 	if declared != "" {
-		if !reflect.DeepEqual(a.Plan, planValue("", "", declared)) {
+		if !reflect.DeepEqual(a.Plan, declaredPlanValue(declared, in.DeclaredPlanNames[declared])) {
 			return fail("declared plan")
 		}
 	} else if a.Plan.ID == "unknown" {
-		if a.Plan.Name != nil {
+		if a.Plan.Name != nil && *a.Plan.Name != unknownPlanName {
 			return fail("unknown plan name")
 		}
 	} else {
@@ -315,9 +330,24 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if !limitKeys[w.LimitKey] || !poolKeys[w.PoolKey] {
 			return fail("window key allow-lists")
 		}
-		_, expectedLabel := role(string(w.Role))
-		if w.LimitKey == "other" {
-			expectedLabel = Text{EN: "Other limit", ZH: "其他限额"}
+		expectedLabel := windowLabel(w.Role, w.LimitKey, w.ModelScope, "")
+		if expectedLabel != w.Label && w.ModelScope != nil {
+			// A named unknown scope: the label must be the safe form of a name some input window carried.
+			for _, account := range in.Accounts {
+				for _, raw := range account.Windows {
+					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
+						expectedLabel = w.Label
+					}
+				}
+				// G8: an unreviewed per-model quota carries the compiled "Other model" label, numbered within its account.
+				if n := otherModelCount(account.Windows); n > 0 {
+					for i := 1; i <= n; i++ {
+						if otherModelLabel(i, n) == w.Label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
+							expectedLabel = w.Label
+						}
+					}
+				}
+			}
 		}
 		switch w.Role {
 		case RoleSession, RoleDaily, RoleWeekly, RoleMonthly, RoleOther:
@@ -395,6 +425,14 @@ func validActivityWindow(phase ActivityPhase, at, until, now time.Time) bool {
 	}
 	return until.Equal(at.Add(grace))
 }
+
+// WorkingAt uses the Dock's two-second hold across adjacent turns. The
+// timestamp still describes the original log record and is never extended.
+func (a AccountActivity) WorkingAt(now time.Time) bool {
+	return validActivityWindow(a.Phase, a.RecordAt, a.ExpiresAt, now) &&
+		(a.Phase != ActivityPhaseFinished || now.Before(a.RecordAt.Add(2*time.Second)))
+}
+
 func validTime(value *time.Time) bool {
 	return value != nil && !value.IsZero() && value.Year() > 1 && value.Year() <= 9999
 }

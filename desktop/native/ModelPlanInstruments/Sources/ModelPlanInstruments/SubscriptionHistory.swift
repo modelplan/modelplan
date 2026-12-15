@@ -88,9 +88,9 @@ public struct SubscriptionHistorySnapshot: Equatable,Sendable {
         func provenance(_ value:ResetProvenance)->String {
             switch value {
             case .natural:return zh ? "自然到期":"Window end"
-            case .publicAnnouncement:return zh ? "官方预告":"Official announcement"
+            case .publicAnnouncement:return zh ? "官方公告":"Official announcement"
             case .confirmedAwaitingReading:return zh ? "已确认 · 等新读数":"Confirmed · next read"
-            case .resetAllowance:return zh ? "重置次数":"Reset use"
+            case .resetAllowance:return zh ? "额外重置":"Banked reset use"
             case .correction:return zh ? "修正":"Correction"
             case .unknown:return "--"
             }
@@ -112,12 +112,12 @@ public struct SubscriptionHistorySnapshot: Equatable,Sendable {
                 let p=SubscriptionPresentation(id:input.id,windows:.init(windows:[],now:now),reserve:nil,credits:nil,statistics:.unavailable,
                     cycles:window.cycles ?? [],peak:input.peak,observedAt:input.evidence.observedAt,historyAttributed:attributed,now:now,language:language)
                 var rows:[SubscriptionNowRow]=[],events:[SubscriptionResetDisplay]=[]
-                if !attributed {rows.append(row(prefix+".unavailable",zh ? "记录":"History",zh ? "暂无可归属到此订阅的历史":"No history attributed to this subscription yet"))}
+                if !attributed {rows.append(row(prefix+".unavailable",zh ? "记录":"History",zh ? "还没有可归属到此订阅的历史":"No history attributed to this subscription yet"))}
                 else if let supplied=window.resets {
                     let active=supplied.filter{$0.evidence.usable(at:now)}.prefix(4)
                     events=active.map { event in
                         let date=event.at.flatMap{$0.timeIntervalSinceReferenceDate.isFinite && $0<=now ? $0:nil}
-                        let state=(event.pending ? (zh ? " · 已预告":" · Announced"):"")+(event.waiting ? (zh ? " · 等新读数":" · next read"):"")
+                        let state=(event.pending ? (zh ? " · 已公告":" · Announced"):"")+(event.waiting ? (zh ? " · 等新读数":" · next read"):"")
                         let item=row(prefix+".reset."+event.id,provenance(event.provenance),when(date)+state)
                         return .init(at:date,provenance:event.provenance,pending:event.pending,waiting:event.waiting,row:item)
                     }
@@ -138,7 +138,7 @@ public struct SubscriptionHistorySnapshot: Equatable,Sendable {
                     return .init(id:prefix+".cycle."+cycle.id,endedAt:date,used:cycle.used,hadDrop:cycle.hadDrop,provenance:cycle.provenance,segments:segments,
                         title:zh ? "周期历史":"Cycles",value:value,help:help)
                 }
-                if cycles.isEmpty {rows.append(row(prefix+".cycles.empty",zh ? "周期历史":"Cycles",attributed && window.cycles?.isEmpty == true ? (zh ? "暂无周期记录":"No cycles yet"):"--"))}
+                if cycles.isEmpty {rows.append(row(prefix+".cycles.empty",zh ? "周期历史":"Cycles",attributed && window.cycles?.isEmpty == true ? (zh ? "还没有周期记录":"No cycles yet"):"--"))}
                 let label=window.period == .fiveHours ? format.rowName(.fiveHours):window.period == .weekly ? format.rowName(.weekly):format.period(window.period)
                 return .init(id:window.id,label:label,rows:rows,cycles:cycles,events:events)
             }

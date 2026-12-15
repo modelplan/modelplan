@@ -13,7 +13,9 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"strings"
 	"time"
@@ -28,6 +30,8 @@ type ReaderGrant struct {
 	CaptureAllowed     func(*consent.CaptureStamp) bool
 	Generation         string
 	SavedLogin         bool
+	TokenRefresh       bool   // D232: the opt-in Gemini token-refresh scope is also allowed
+	TokenGeneration    string // S2: keys refreshed in-memory tokens to the full consent fence
 	Keychain           bool
 	KeychainConsent    string // preserves unset versus denied for an actionable reader notice
 	KeychainPriorGrant bool
@@ -57,9 +61,10 @@ type readerMetadata struct {
 
 // Stable metadata is projected explicitly, never a persisted raw vendor payload.
 type readerPlanDetails struct {
-	Minutes int        `json:"minutes"`
-	ResetAt *time.Time `json:"resetAt,omitempty"`
-	Unified bool       `json:"unified"`
+	MeasuredMinutes int        `json:"measuredMinutes,omitempty"`
+	Minutes         int        `json:"minutes"`
+	ResetAt         *time.Time `json:"resetAt,omitempty"`
+	Unified         bool       `json:"unified"`
 }
 
 // readerFailure retains only a bounded reader code and the per-profile attempt
@@ -144,6 +149,15 @@ func readerHash(cache, domain, value string) string {
 	if cache == "" || value == "" {
 		return ""
 	}
+	// The installation key never changes once written (identity cleanup keeps it) and
+	// writers replace the map atomically, so an existing key is read without the lock.
+	// Taking the lock for a read created and removed a file in the observed directory,
+	// which woke the app-server's own change watcher into another read (G3-147).
+	if m, ok := readSubscriptionMap(cache); ok {
+		if key := m.installationKey(); key != nil {
+			return keyedReaderHash(key, domain, value)
+		}
+	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), time.Now(), 10*time.Second)
 	if !ok {
 		return ""
@@ -173,6 +187,10 @@ func readerHash(cache, domain, value string) string {
 			return ""
 		}
 	}
+	return keyedReaderHash(key, domain, value)
+}
+
+func keyedReaderHash(key []byte, domain, value string) string {
 	h := hmac.New(sha256.New, key)
 	_, _ = h.Write([]byte("reader:" + domain + "\x00" + value))
 	return hex.EncodeToString(h.Sum(nil))
@@ -260,6 +278,19 @@ func (s *readerState) earlyNext(cache, provider string) (time.Time, bool) {
 	return next.UTC(), true
 }
 
+// manualRetryAt advances a recorded Claude failure to the existing floor
+// and any provider Retry-After.
+func (s *readerState) manualRetryAt(cache, provider string) (time.Time, bool) {
+	if provider == "claude" && s.Failures > 0 {
+		for _, entry := range s.Entries {
+			if entry.AttemptedAt.Equal(s.AttemptedAt) && entry.LastFailure != nil && localReaderFailure(entry.LastFailure.Code) {
+				return s.earlyNext(cache, provider)
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
 // earlyEligible is retryEarly without the five-minute floor, so the desktop scheduler can plan
 // the read at the floor instead of at the failure deadline (G3-103, #911).
 func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) bool {
@@ -297,7 +328,7 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 // signInFailure: failures a new sign-in can fix.
 func signInFailure(code string) bool {
 	switch code {
-	case "expired", "expired_login", "login_expired", "denied", "file_missing", "file_unreadable", "parse_error", "unsupported_login", "not_signed_in", "http_401", "http_403":
+	case "expired", "expired_login", "login_expired", "denied", "file_missing", "file_unreadable", "parse_error", "unsupported_login", "unsupported_client", "not_signed_in", "http_401", "http_403":
 		return true
 	}
 	return false
@@ -359,8 +390,20 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if !allowed {
 		return errors.New("saved-login consent required")
 	}
+	var round *blackbox.Round
+	if adapter := readerAdapters[provider]; adapter != nil {
+		ctx, round = blackbox.Begin(ctx, p.Cache, provider, blackboxTrigger(ctx))
+		round.Route(adapter.DiagnosticRoute())
+		defer func() {
+			if !round.Committed() && g.StillValid != nil && !g.StillValid() {
+				round.Discard("consent")
+			}
+			round.Finish()
+		}()
+	}
 	unlock, ok := lockFile(readerPath(p.Cache, provider)+".lock", now, time.Minute)
 	if !ok {
+		round.Skip("busy")
 		return fmt.Errorf("another provider read is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
@@ -370,7 +413,13 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	due := !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	if !due && !early && IsManualRefresh(ctx) {
+		at, ok := s.manualRetryAt(p.Cache, provider)
+		early = ok && !at.After(now)
+	}
 	if !due && !early && !localBackoffSpent {
+		round.Skip("not_due")
+		round.Cache("unchanged", "")
 		return nil
 	}
 	n := nativeReaders[provider]
@@ -456,12 +505,46 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	call, cancel := context.WithTimeout(ctx, nativeTimeout)
 	defer cancel()
+	// Every credentialed dispatch of this read rechecks the live grant (review 11-24 #3).
+	call = readers.WithLiveAdmission(call, g.StillValid)
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
 	if g.StillValid != nil && !g.StillValid() {
 		return errors.New("reader consent changed")
 	}
 	e := out.Entry
+	if round != nil {
+		var windows int
+		if e.Account != nil {
+			windows = len(e.Account.Windows)
+		}
+		code := ""
+		if e.Status != "ok" {
+			code = e.ErrorCode
+			if code == "" {
+				code = readerAttemptCode(e)
+			}
+			code = ReaderErrorCode(code)
+		}
+		round.Result(code, e.Status == "ok" && windows == 0, windows)
+	}
+	sameClaudeSubscription := provider == "claude" &&
+		e.Metadata.AccountKey != "" && e.Metadata.AccountKey == previous.Metadata.AccountKey &&
+		e.Metadata.OrganizationKey == previous.Metadata.OrganizationKey
+	sameGrokSubscription := provider == "grok" && e.Account != nil && previous.Account != nil &&
+		e.Account.Subscription != nil && previous.Account.Subscription != nil &&
+		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
+		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
+	if (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
+		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
+		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
+		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
+		reading := decideDisplay(old, attempt, now, displayBoundary{})
+		e.Account.Windows = reading.windows
+		if !reading.lastGoodAt.IsZero() {
+			e.Account.ObservedAt = reading.lastGoodAt
+		}
+	}
 	if e.Status == "ok" && e.Account != nil {
 		e.Admission = admitted
 	}
@@ -490,7 +573,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	s.clearPending(profileKey)
 	s.LocalBackoff = e.Status != "ok" && credentialStageFailure(e)
 	if e.Status != "ok" {
-		if !out.Invalidate {
+		if !out.Invalidate && e.Account == nil && e.ErrorCode != "not_signed_in" {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
 		}
 		s.Failures++
@@ -551,10 +634,65 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if g.StillValid != nil && !g.StillValid() {
 		return errors.New("reader consent changed")
 	}
-	if g.Publish != nil {
-		return g.Publish(func() error { return saveReaderState(p.Cache, s) })
+	publish := func() error {
+		if err := saveReaderState(p.Cache, s); err != nil {
+			return err
+		}
+		round.Commit()
+		return nil
 	}
-	return saveReaderState(p.Cache, s)
+	if g.Publish != nil {
+		err = g.Publish(publish)
+	} else {
+		err = publish()
+	}
+	if err == nil && round != nil {
+		managedBlackboxCache(round, previous, e, now)
+		round.Card(managedProjectedCard(p, provider, now))
+	}
+	return err
+}
+
+// managedBlackboxCache describes the committed entry, including amount-only facts.
+func managedBlackboxCache(round *blackbox.Round, previous, published readerEntry, now time.Time) {
+	if published.Account != nil {
+		windows := visibleQuotaWindows(published.Account.Windows, published.Account.ObservedAt, now)
+		if len(windows) > 0 {
+			if !managedReadingRetained(published) {
+				round.Cache("replaced", "fresh_read")
+			} else {
+				round.Cache("kept_last_good", "failure_kept")
+			}
+			return
+		}
+	}
+	if published.LoginChanged || published.GenerationChanged {
+		round.Cache("dropped", "key_changed")
+	} else if previous.Account != nil && len(previous.Account.Windows) > 0 {
+		round.Cache("cleared", "reset")
+	} else {
+		round.Cache("none", "no_previous")
+	}
+}
+
+// managedProjectedCard uses the same consent-checked saved-login projection as
+// the reader report. Local statusline readings belong to their own scope.
+func managedProjectedCard(p Paths, provider string, now time.Time) (string, int) {
+	var r Report
+	applyManaged(&r, p, provider, now)
+	for _, a := range r.Accounts {
+		if len(a.Windows) == 0 {
+			continue
+		}
+		if a.retained || now.Sub(a.ObservedAt) > staleAfter {
+			return "stale", len(a.Windows)
+		}
+		return "fresh", len(a.Windows)
+	}
+	if len(r.Accounts) > 0 {
+		return "no_usage_windows", 0
+	}
+	return "unreadable", 0
 }
 
 // readerAttemptCode is a bounded input code, not the rows classifier. Preserve
@@ -728,8 +866,8 @@ func readerGatesNext(cache, provider string, next time.Time, attempt bool) (time
 		if status != "" || json.Unmarshal(b, &gate) != nil || gate.SchemaVersion != 1 {
 			return time.Time{}, false
 		}
-		if gate.NextAttemptAt.After(next) {
-			next = gate.NextAttemptAt
+		if at := antigravityClamp(cache, provider, gate.NextAttemptAt); at.After(next) {
+			next = at
 		}
 	}
 	return next, true
@@ -771,6 +909,7 @@ func readerString(s string) *string {
 func managedRowsAccount(provider, key string, a *Account, cache string, now time.Time, identityOff bool) rows.AccountInput {
 	// Evaluate only the freshly decoded cache copy, never the legacy Report or
 	// a persisted file. This reuses the quota window arithmetic/reset handling.
+	a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 	Evaluate(a, now)
 	out := rows.AccountInput{ToolID: provider, ProfileKey: key, Source: a.Source, Route: rows.RouteSavedLoginAPI, PlanID: a.Plan, Beta: true}
 	if !identityOff {
@@ -778,14 +917,17 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 	}
 	out.ResetCards = a.ResetCards
 	if c := a.Credits; c != nil {
-		out.Credits = &rows.CreditsInput{Balance: c.Balance, Unit: c.Unit, Currency: c.Currency}
+		out.Credits = &rows.CreditsInput{Balance: c.Balance, Unit: c.Unit, Currency: c.Currency, Peak: c.Peak, PeakSince: c.PeakSince}
 	}
 	for _, w := range a.Windows {
 		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, Pool: a.Pool, ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
-		if w.WindowMinutes > 0 {
+		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
+			continue
+		}
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w.Limit), ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast()}
+		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
 			v.DurationSeconds = &seconds
 		}
@@ -825,17 +967,13 @@ func sameReaderValues(a, b *Account) bool {
 	return string(xb) == string(yb)
 }
 
-func pruneReaderWindows(a *Account, now time.Time) {
-	if a == nil {
-		return
+// managedReadingRetained covers failed attempts and successful responses that
+// contain no new facts. AttemptedAt advances without renewing the account.
+func managedReadingRetained(e readerEntry) bool {
+	if e.Status == "ok" {
+		return e.Account != nil && e.AttemptedAt.After(e.Account.ObservedAt)
 	}
-	ws := make([]Window, 0, len(a.Windows))
-	for _, w := range a.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			ws = append(ws, w)
-		}
-	}
-	a.Windows = ws
+	return e.Status != "busy"
 }
 
 // applyManaged loads only ModelPlan's sanitized cache. It never calls collectors,
@@ -884,6 +1022,8 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
 			a := *e.Account
 			a.Beta = true
+			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
+			a.retained = managedReadingRetained(e)
 			a.ReportedModels = append([]string(nil), e.ReportedModels...)
 			a.Windows = append([]Window(nil), a.Windows...)
 			// Old cached records do not say whether a window was scoped. Preserve
@@ -895,7 +1035,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 					}
 				}
 			}
-			pruneReaderWindows(&a, now)
+			a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 			key := e.ProfileKey
 			if a.Subscription != nil && a.Subscription.Ref != "" {
 				key = a.Subscription.Ref

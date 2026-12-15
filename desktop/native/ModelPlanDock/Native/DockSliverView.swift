@@ -177,13 +177,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
             let center = horizontal ? CGPoint(x: bounds.width * mark.position, y: bounds.midY) : CGPoint(x: bounds.midX, y: bounds.height * mark.position)
             let diameter = mark.diameter
             let rect = CGRect(x: center.x-diameter/2, y: center.y-diameter/2, width: diameter, height: diameter)
-            let components: [CGFloat]
-            switch mark.notice.tone {
-            case .amber: components = [234.0/255,193.0/255,123.0/255,1]
-            case .blue: components = [159.0/255,210.0/255,1,1]
-            case .green: components = [52.0/255,199.0/255,89.0/255,1]
-            case .white: components = [1,1,1,1]
-            }
+            let components = Self.noticeComponents(mark.notice.tone) + [1]
             let c = graphics.cgContext, color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: components)!
             c.saveGState(); c.setAlpha(DockSliverNoticeMark.opacity)
             if mark.notice.shape == .hollow {
@@ -192,6 +186,22 @@ public struct DockSliverResolvedColorSegment: Equatable {
             } else { c.setFillColor(color); c.fillEllipse(in: rect) }
             c.restoreGState()
         }
+    }
+    /// D516: a notice dot takes its blue, amber and green from the generated UIToken table (the widget is always dark), never
+    /// from literals. White stays the neutral mark.
+    static func noticeComponents(_ tone: DockNotice.Tone) -> [CGFloat] {
+        let token: NSColor
+        switch tone {
+        case .amber: token = UIToken.warn
+        case .blue: token = UIToken.info
+        case .green: token = UIToken.ok
+        case .white: return [1, 1, 1]
+        }
+        var rgb: [CGFloat] = [1, 1, 1]
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            if let c = token.usingColorSpace(.sRGB) { rgb = [c.redComponent, c.greenComponent, c.blueComponent] }
+        }
+        return rgb
     }
     /// The prototype's segment gradient: transparent 0 %, ink 40 %, ink 60 %, transparent 100 %.
     static func alertGlow(_ ink: DockInk) -> CGGradient? {
@@ -207,13 +217,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         let center = horizontal ? CGPoint(x: bounds.width * mark.position, y: bounds.midY) : CGPoint(x: bounds.midX, y: bounds.height * mark.position)
         let diameter = mark.diameter
         let dot = CGRect(x: center.x-diameter/2, y: center.y-diameter/2, width: diameter, height: diameter)
-        let components: [CGFloat]
-        switch mark.notice.tone {
-        case .amber: components = [234.0/255, 193.0/255, 123.0/255]
-        case .blue: components = [159.0/255, 210.0/255, 1]
-        case .green: components = [52.0/255, 199.0/255, 89.0/255]
-        case .white: components = [1, 1, 1]
-        }
+        let components = Self.noticeComponents(mark.notice.tone)
         let bright = components.map { min(1, $0 * 2.2) } + [CGFloat(1)]
         let color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: bright)!
         let overlay = CAShapeLayer(); overlay.frame = bounds

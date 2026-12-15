@@ -122,20 +122,47 @@ func TestGeminiJSONJSONLDeduplicationAndPrivacy(t *testing.T) {
 }
 
 func TestGeminiModelDayHistoryAndUnknownFields(t *testing.T) {
-	home, root := setup(t)
-	second := `{"id":"m2","type":"gemini","timestamp":"2026-10-22T23:00:00Z","model":"gemini-test-flash","tokens":{"input":200,"output":50,"cached":40,"total":250}}`
-	third := `{"id":"m3","type":"gemini","timestamp":"2026-10-23T11:00:00Z","model":"gemini-test-pro"}`
-	user := `{"id":"u1","type":"user","timestamp":"2026-10-23T11:00:00Z","model":"gemini-test-pro","tokens":{"output":99999}}`
-	fixtureFile(t, filepath.Join(root, "tmp", "p", "chats", "session-one.json"), sessionJSON(strings.Join([]string{messageOne, second, third, user}, ",")))
-	r := ReadGemini(home, testNow)
-	if len(r.Rows) != 2 || len(r.Sessions) != 1 || r.Sessions[0].Messages != 3 || r.Sessions[0].Output != nil || r.Coverage.MessagesWithoutTokens != 1 {
-		t.Fatalf("%+v", r)
+	// Rows are bucketed by the machine's local day, so the expectation is stated per zone and the
+	// test pins time.Local instead of inheriting the host's (owner 57).
+	cases := []struct {
+		zone    string
+		proDay  string
+		flashDy string
+	}{
+		{"UTC", "2026-10-23", "2026-10-22"},
+		{"Asia/Shanghai", "2026-10-23", "2026-10-23"},
+		{"America/Los_Angeles", "2026-10-23", "2026-10-22"},
 	}
-	if row := r.Rows[0]; row.Model != "gemini-test-pro" || row.Output != nil || row.Messages != 2 {
-		t.Fatalf("%+v", row)
-	}
-	if row := r.Rows[1]; row.Model != "gemini-test-flash" || *row.Output != 50 || row.Thoughts != nil || row.Tool != nil {
-		t.Fatalf("%+v", row)
+	for _, c := range cases {
+		t.Run(c.zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(c.zone)
+			if err != nil {
+				t.Skipf("zone data unavailable: %v", err)
+			}
+			saved := time.Local
+			time.Local = loc
+			t.Cleanup(func() { time.Local = saved })
+			home, root := setup(t)
+			second := `{"id":"m2","type":"gemini","timestamp":"2026-10-22T23:00:00Z","model":"gemini-test-flash","tokens":{"input":200,"output":50,"cached":40,"total":250}}`
+			third := `{"id":"m3","type":"gemini","timestamp":"2026-10-23T11:00:00Z","model":"gemini-test-pro"}`
+			user := `{"id":"u1","type":"user","timestamp":"2026-10-23T11:00:00Z","model":"gemini-test-pro","tokens":{"output":99999}}`
+			fixtureFile(t, filepath.Join(root, "tmp", "p", "chats", "session-one.json"), sessionJSON(strings.Join([]string{messageOne, second, third, user}, ",")))
+			r := ReadGemini(home, testNow)
+			if len(r.Rows) != 2 || len(r.Sessions) != 1 || r.Sessions[0].Messages != 3 || r.Sessions[0].Output != nil || r.Coverage.MessagesWithoutTokens != 1 {
+				t.Fatalf("%+v", r)
+			}
+			byModel := map[string]Row{}
+			for _, row := range r.Rows {
+				byModel[row.Model] = row
+			}
+			pro, flash := byModel["gemini-test-pro"], byModel["gemini-test-flash"]
+			if pro.Output != nil || pro.Messages != 2 || pro.Day != c.proDay {
+				t.Fatalf("pro %+v want day %s", pro, c.proDay)
+			}
+			if flash.Model == "" || *flash.Output != 50 || flash.Thoughts != nil || flash.Tool != nil || flash.Day != c.flashDy {
+				t.Fatalf("flash %+v want day %s", flash, c.flashDy)
+			}
+		})
 	}
 }
 

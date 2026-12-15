@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -13,6 +14,7 @@ import (
 type CockpitToday struct {
 	SubscriptionRef string
 	Source          string
+	TotalTokens     *int64
 	OutputTokens    int64
 	GenerationTPS   *float64
 	BindingBasis    string
@@ -38,7 +40,8 @@ func CockpitTodayTotals(accounts []quota.Account, view speed.PerfView) []Cockpit
 		if account.Source == "" {
 			continue
 		}
-		c := bySource[account.Source]
+		key := snapshot.LedgerSource(account.Source)
+		c := bySource[key]
 		b := account.Subscription
 		if account.Stale || b == nil || b.Status != "verified" || !cockpitSubscriptionRef.MatchString(b.Ref) || b.ObservedAt.IsZero() || b.ObservedAt.After(view.Now) || view.Now.Sub(b.ObservedAt) > quota.ObservationFreshness {
 			c.ambiguous = true
@@ -47,14 +50,14 @@ func CockpitTodayTotals(accounts []quota.Account, view speed.PerfView) []Cockpit
 		} else {
 			c.ref = b.Ref
 		}
-		bySource[account.Source] = c
+		bySource[key] = c
 	}
 	for _, total := range view.TodayTotals() {
 		c := bySource[total.Source]
 		if c.ambiguous || c.ref == "" || total.Sums.ObservedRequests <= 0 || total.Sums.ObservedOutputTokens < 0 {
 			continue
 		}
-		item := CockpitToday{SubscriptionRef: c.ref, Source: total.Source, OutputTokens: total.Sums.ObservedOutputTokens, BindingBasis: "source-wide-current-binding"}
+		item := CockpitToday{SubscriptionRef: c.ref, Source: total.Source, TotalTokens: total.Sums.TotalTokens, OutputTokens: total.Sums.ObservedOutputTokens, BindingBasis: "source-wide-current-binding"}
 		if total.Sums.EligibleRequests >= speed.MinSamples && total.Sums.GenMs > 0 && total.Sums.EligibleOutputTokens >= 0 {
 			rate := float64(total.Sums.EligibleOutputTokens) * 1000 / float64(total.Sums.GenMs)
 			item.GenerationTPS = &rate

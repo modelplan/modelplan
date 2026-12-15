@@ -28,18 +28,21 @@ function fixture(){
    {subscriptionRef:ref,kind:'weekly',attribution:'unattributed',cycles:[{startedAt:at(9),resetsAt:at(2),points:70,hadDrop:false,spent:[]},{startedAt:at(16),resetsAt:at(9),points:55,hadDrop:false,spent:[]}]}]};
  return data;
 }
-const subscription=async page=>{await page.keyboard.press('1');await page.getByRole('button',{name:'Subscription',exact:true}).click();};
+const subscription=async page=>{await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
 
-test('D59 the 7 | 30 key switches the usage block between the 7- and 30-day records',async({page})=>{
+// D667: the range key is now the strip's (the big screen no longer repeats it).
+test('D59 / CKP-SHELL-50 the range key switches the usage block between the 7- and 30-day records',async({page})=>{
  await open(page,fixture());await subscription(page);
- const stats=page.locator('.sp-stats'),key=page.locator('[data-opt="usage"]');
+ const stats=page.locator('.sp-stats'),lit=page.locator('[data-role=range-key][data-range-key][aria-checked="true"]');
+ await expect(page.locator('[data-opt="range"]')).toHaveCount(0);// D667: no second range key on the big screen
  await expect(stats).toHaveAttribute('data-days','7');await expect(stats).toContainText('1k');await expect(stats).toContainText('40 t/s');
- await expect(key.locator('b.on')).toHaveText('7');
- await key.locator('b',{hasText:/^30$/}).click();
+ await expect(lit).toHaveAttribute('data-range-key','7d');
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  await expect(stats).toHaveAttribute('data-days','30');await expect(stats).toContainText('48k');await expect(stats).toContainText('35 t/s');
- await expect(key.locator('b.on')).toHaveText('30');
- // A press on the key itself flips it back.
- await key.click({position:{x:2,y:2}});await expect(stats).toHaveAttribute('data-days','7');
+ await expect(lit).toHaveAttribute('data-range-key','30d');
+ // Today has no statistics yet and says so (never another range's numbers).
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();await expect(stats).toHaveAttribute('data-days','today');
+ await expect(stats).toContainText('No usage statistics for today yet');
 });
 
 test('D59 the cycle key switches the history between the 5h and weekly windows',async({page})=>{
@@ -58,11 +61,11 @@ test('D59 the cycle key switches the history between the 5h and weekly windows',
  await key.locator('b').nth(0).click();await expect(page.locator('.cy')).toHaveCount(1);
 });
 
-test('D59 the 30-day credits total stays unknown without a daily credits history',async({page})=>{
+test('D59 / b7-owner-4 without a daily credits history there is no 30-day credits line at all (never "30 d --")',async({page})=>{
  const data=fixture();data.details.subscriptions[0].credits={balance:1200,observedAt:new Date(NOW-6e4).toISOString()};
  await open(page,data);await subscription(page);
  await expect(page.locator('.mfd-page .cr-bal')).toHaveText('1,200');
- await expect(page.locator('.mfd-page .cr-30-unknown')).toHaveText('30 d --');
+ await expect(page.locator('.mfd-page .cr-30-unknown')).toHaveCount(0);await expect(page.locator('.mfd-page')).not.toContainText('30 d --');
  await expect(page.locator('.mfd-page svg.cr-30')).toHaveCount(0);
  // Credits belong to Now; the History tab shows resets and cycles only.
  await page.locator('[data-opt="tab"] b').nth(1).click();

@@ -20,6 +20,8 @@ public struct DiagnosticsBundleInputs: Sendable {
     public var crashReportMaxAge: TimeInterval = 14 * 24 * 3600
     public var maxCrashReports = 10
     public var doctorTimeout: TimeInterval = 20
+    /// b8-owner-13: the cockpit size line for versions.txt (`CockpitShellLayout.diagnosticLine`), empty when unknown.
+    public var cockpitLine = ""
 
     public init(logFiles: [URL], crashReports: URL, helper: URL?, helperEnvironment: [String: String], summary: String, now: Date = Date()) {
         self.logFiles = logFiles; self.crashReports = crashReports; self.helper = helper
@@ -27,10 +29,12 @@ public struct DiagnosticsBundleInputs: Sendable {
     }
 
     /// The running app's inputs: its log files (flushed), the user's crash report folder and the bundled engine.
-    public static func live(helper: URL?, helperEnvironment: [String: String], summary: String) -> DiagnosticsBundleInputs {
+    public static func live(helper: URL?, helperEnvironment: [String: String], summary: String, cockpitLine: String = "") -> DiagnosticsBundleInputs {
         let logs = [DiagnosticsLog.shared.app, DiagnosticsLog.shared.engine].compactMap { $0 }.flatMap(\.existingFiles)
         let reports = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
-        return .init(logFiles: logs, crashReports: reports, helper: helper, helperEnvironment: helperEnvironment, summary: summary)
+        var inputs = DiagnosticsBundleInputs(logFiles: logs, crashReports: reports, helper: helper, helperEnvironment: helperEnvironment, summary: summary)
+        inputs.cockpitLine = cockpitLine
+        return inputs
     }
 }
 
@@ -39,8 +43,8 @@ public struct DiagnosticsBundleInputs: Sendable {
 public enum DiagnosticsBundle {
     public static let title = SettingsText("Export diagnostics", "导出诊断包")
     public static let disclosure = SettingsText(
-        "The diagnostics file contains:\n• ModelPlan app and engine logs\n• ModelPlan crash reports from the last 14 days\n• Reader status reported by the engine (states and error codes only)\n• App, engine and macOS versions\n\nIt never contains API keys, tokens, sign-in cookies, prompts or replies, or account emails and ids. Text in a log that looks like a key or token is replaced before saving.\n\nNothing is uploaded: you choose where to save the file and whom to send it to.",
-        "诊断包包含：\n• ModelPlan 应用日志与引擎日志\n• 最近 14 天的 ModelPlan 崩溃报告\n• 引擎报告的读取状态（只有状态和错误代码）\n• 应用、引擎与 macOS 版本\n\n其中不会包含 API 密钥、token、登录凭据、提示词或回复、账户邮箱或账户标识。日志里看起来像密钥或 token 的文字会在保存前被替换。\n\n不会上传：由你选择保存位置，也由你决定发给谁。")
+        "Includes app and engine logs, crash reports from the last 14 days, reader states and error codes, and app, engine and macOS versions.\nExcludes API keys, tokens, account names and project names.\n\nThe file is saved where you choose. Nothing is uploaded automatically.",
+        "包里有：应用和引擎日志、最近 14 天的崩溃报告、各家的读取状态和错误代码、应用、引擎和 macOS 版本号。\n没有：API 密钥、令牌、账户名、项目名。\n\n只存到你选的位置，不会自动发送，不会上传。")
     public static let chooseLocation = SettingsText("Choose Location…", "选择保存位置…")
     public static let cancel = SettingsText("Cancel", "取消")
     public static let failed = SettingsText("Could not export diagnostics. Nothing was saved.", "无法导出诊断包，未保存任何文件。")
@@ -92,7 +96,7 @@ public enum DiagnosticsBundle {
         #else
         let architecture = "x86_64"
         #endif
-        try put(DiagnosticsBundleFilter.versions("generated=\(stamp)\nappBundle=\(bundleVersion.isEmpty ? "unknown" : bundleVersion)\n\(inputs.summary)\nmacOSBuild=\(osBuild)\narch=\(architecture)\n"), versionsName)
+        try put(DiagnosticsBundleFilter.versions("generated=\(stamp)\nappBundle=\(bundleVersion.isEmpty ? "unknown" : bundleVersion)\n\(inputs.summary)\n\(inputs.cockpitLine.isEmpty ? "" : "cockpit=\(inputs.cockpitLine)\n")macOSBuild=\(osBuild)\narch=\(architecture)\n"), versionsName)
 
         var seen = Set<String>()
         for url in inputs.logFiles where seen.insert(url.lastPathComponent).inserted {
@@ -231,11 +235,12 @@ public enum DiagnosticsBundle {
 }
 
 /// Settings → Diagnostics → Export diagnostics…: say what is included, let the user pick where to save, then
-/// write the file off the main thread and show it in the Finder.
+/// write the file off the main thread and offer to show it in Finder.
 @MainActor public enum DiagnosticsExportFlow {
     public static func present(language: SettingsLanguage, inputs: @escaping @Sendable () -> DiagnosticsBundleInputs) {
         NSApplication.shared.activate()
         let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
         alert.messageText = DiagnosticsBundle.title.value(language)
         alert.informativeText = DiagnosticsBundle.disclosure.value(language)
         alert.addButton(withTitle: DiagnosticsBundle.chooseLocation.value(language))
@@ -259,7 +264,7 @@ public enum DiagnosticsBundle {
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 await MainActor.run {
                     DiagnosticsLog.shared.notice("settings", "diagnostics export finished files=\(files.count) ms=\(ms)")
-                    NSWorkspace.shared.activateFileViewerSelecting([destination])
+                    presentCompletion(destination: destination, language: language)
                 }
             } catch {
                 await MainActor.run {
@@ -272,4 +277,21 @@ public enum DiagnosticsBundle {
             }
         }
     }
+
+    private static func presentCompletion(destination: URL, language: SettingsLanguage) {
+        let english = language == .english
+        let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
+        alert.messageText = english ? "Diagnostics file saved" : "诊断包已存好"
+        let folder = destination.deletingLastPathComponent()
+        let folderName = (try? folder.resourceValues(forKeys: [.localizedNameKey]))?.localizedName ?? folder.lastPathComponent
+        alert.informativeText = destination.lastPathComponent + "\n" +
+            (english ? "In the “\(folderName)” folder" : "在“\(folderName)”文件夹")
+        alert.addButton(withTitle: english ? "OK" : "好")
+        alert.addButton(withTitle: english ? "Show in Finder" : "在访达中显示")
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting([destination])
+        }
+    }
+
 }

@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io"
 	"math"
 	"os"
@@ -33,6 +34,7 @@ type Ledger struct {
 	Files         map[string]Cursor `json:"files,omitempty"` // by a hash of the log's path
 	Counted       []CountedRequest  `json:"counted,omitempty"`
 
+	Newer   bool    `json:"-"` // the file on disk is of a newer schema: read as empty, never written over
 	cleared Cleared // while observing: the clear boundaries (cleared.go)
 }
 
@@ -116,10 +118,13 @@ type config struct{ model, effort, speed string }
 
 type request struct {
 	TokenKinds
-	out       int64
-	gen, ttft time.Duration // 0 when unknown
-	cfg       config        // Claude Code: the request's own; Codex: the turn's
-	end       time.Time     // when its last output was logged
+	out           int64
+	gen, ttft     time.Duration // 0 when unknown
+	e2e           time.Duration // start to end with the first-token wait included; set only without gen
+	cfg           config        // Claude Code: the request's own; Codex: the turn's
+	end           time.Time     // when its last output was logged
+	slot          bool          // a database source whose price depends on the request's time: the row keeps it in a CostSlot
+	priceProvider string        // verified request-time endpoint used by the published price
 }
 
 type turn struct {
@@ -132,14 +137,17 @@ type turn struct {
 	// cfg (Claude Code can change model within a turn).
 	all   []request
 	mixed bool
-	cwd   string // the working directory its log records, "" when none
+	cwd   string        // the working directory its log records, "" when none
 	np    nativeProject // the tool's own project, when its store names one
 }
 
 const (
 	Keep       = 28 * 24 * time.Hour
 	maxRows    = 3000
-	maxFile    = 2 << 20
+	maxFile    = 2 << 20  // the loader refuses a file above this
+	fileMargin = 64 << 10 // the writer stays this far under maxFile, so a write is never one byte from being unreadable
+	writeLimit = maxFile - fileMargin
+	recoverMax = 16 << 20         // an over-limit perf.json up to this size is still read by the writer, which then shrinks it
 	maxScan    = 8 << 20          // bytes read from one log per run
 	maxLine    = 4 << 20          // longer lines (huge tool output) are skipped unread
 	statusGap  = 15 * time.Second // the status line refreshes often; read at most this often from it
@@ -168,12 +176,19 @@ func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 func Load(cache string) Ledger {
 	l := Ledger{SchemaVersion: 1}
 	b, err := os.ReadFile(Path(cache))
+	if err == nil {
+		idlework.Open()
+		idlework.Read(len(b))
+	}
 	if err != nil || len(b) > maxFile {
 		return l
 	}
+	idlework.Decode()
 	var on Ledger
 	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
 		l.Rows, l.Files, l.Counted = on.Rows, on.Files, on.Counted
+	} else if on.SchemaVersion > 1 {
+		l.Newer = true
 	}
 	return l
 }
@@ -189,15 +204,16 @@ func ObserveClaude(cache, transcript string, often bool, in Ingest, now time.Tim
 			return nil
 		}
 	}
+	accountingErr := observeAccounting(cache, "claude-code", []string{transcript}, now)
 	err := observe(cache, now, func(l *Ledger) bool {
 		p := claudeObserver(now, l.Counted, transcript, l.cleared)
 		changed := l.scan(transcript, "claude-code", p, now)
 		l.Counted = addCounted(l.Counted, p, transcript)
 		return changed
 	})
-	return errors.Join(err, observePerf(cache, now, in, func(l *PerfLedger) bool {
+	return errors.Join(accountingErr, err, observePerf(cache, now, in, func(l *PerfLedger) bool {
 		p := claudeObserver(now, l.Counted, transcript, l.cleared)
-		changed := l.scan(transcript, "claude-code", ParserClaude, p, now)
+		changed := l.scanFresh(transcript, "claude-code", ParserClaude, p, newClaude(now), now)
 		l.Counted = addCounted(l.Counted, p, transcript)
 		return changed
 	}))
@@ -208,11 +224,14 @@ func ObserveCodex(cache string, rollouts []string, background func(string) bool,
 	if len(rollouts) == 0 {
 		return nil
 	}
+	accountingErr := observeAccounting(cache, "codex", rollouts, now)
 	err := observe(cache, now, func(l *Ledger) bool {
 		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scan(p, "codex", newCodex(), now) })
 	})
-	return errors.Join(err, observePerf(cache, now, in, func(l *PerfLedger) bool {
-		return scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scan(p, "codex", ParserCodex, newCodex(), now) })
+	return errors.Join(accountingErr, err, observePerf(cache, now, in, func(l *PerfLedger) bool {
+		changed := scanCodex(l.Files, rollouts, background, now, func(p string) bool { return l.scanFresh(p, "codex", ParserCodex, newCodex(), newCodex(), now) })
+		// b11-owner-16: sessions of older or out-of-list rollouts get their title and project from the thread store.
+		return l.backfillCodex() || changed
 	}))
 }
 
@@ -246,6 +265,9 @@ func observe(cache string, now time.Time, f func(*Ledger) bool) error {
 	}
 	defer unlock()
 	l := Load(cache)
+	if l.Newer {
+		return nil // a newer build's ledger: not ours to overwrite
+	}
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}
@@ -284,11 +306,12 @@ func (l *Ledger) scan(path, source string, p parser, now time.Time) bool {
 // scanLog reads one log from its cursor in files and returns its finished turns. A log seen for
 // the first time is read from its last maxScan bytes; a log that shrank (rewritten) starts over.
 func scanLog(files map[string]Cursor, path, source string, p parser, now time.Time) ([]turn, bool) {
-	fh, err := os.Open(path)
+	fh, err := openLog(path)
 	if err != nil {
 		return nil, false
 	}
 	defer fh.Close()
+	idlework.Open()
 	fi, err := fh.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, false
@@ -321,7 +344,8 @@ func scanLog(files map[string]Cursor, path, source string, p parser, now time.Ti
 	if carries {
 		cr.resume(base)
 	}
-	r := bufio.NewReaderSize(io.LimitReader(fh, maxScan), 256<<10)
+	idlework.Decode()
+	r := bufio.NewReaderSize(idlework.Reader(io.LimitReader(fh, maxScan)), 256<<10)
 	off := start
 	if partial { // starting inside a line: skip to the next one
 		_, n, err := readLine(r)
@@ -363,8 +387,13 @@ func scanLog(files map[string]Cursor, path, source string, p parser, now time.Ti
 
 // readLine reads one line through its newline and returns its length, with its bytes unless it is
 // longer than maxLine; an unfinished last line is an error.
-func readLine(r *bufio.Reader) ([]byte, int64, error) {
-	var buf []byte
+func readLine(r *bufio.Reader) ([]byte, int64, error) { return readLineInto(r, nil) }
+
+// readLineInto is readLine reusing buf's storage: the line is valid until the next call with the same
+// buf. For readers that copy what they keep (json.Unmarshal does).
+func readLineInto(r *bufio.Reader, buf []byte) ([]byte, int64, error) {
+	buf = buf[:0]
+	long := false
 	var n int64
 	for {
 		chunk, err := r.ReadSlice('\n')
@@ -372,10 +401,13 @@ func readLine(r *bufio.Reader) ([]byte, int64, error) {
 		if n <= maxLine {
 			buf = append(buf, chunk...)
 		} else {
-			buf = nil
+			long = true
 		}
 		switch err {
 		case nil:
+			if long {
+				return nil, n, nil
+			}
 			return buf, n, nil
 		case bufio.ErrBufferFull:
 			continue
@@ -414,6 +446,11 @@ func (q request) eligible() bool {
 	return q.out >= minOutput && q.gen >= minGen && q.gen <= maxGen && float64(q.out)/q.gen.Seconds() <= maxRate
 }
 
+// e2eEligible: a valid end-to-end sample (no first token known), same bounds as eligible.
+func (q request) e2eEligible() bool {
+	return q.gen == 0 && q.out >= minOutput && q.e2e >= minGen && q.e2e <= maxGen && float64(q.out)/q.e2e.Seconds() <= maxRate
+}
+
 func (l *Ledger) row(d, source string, c config) *Row {
 	for i := range l.Rows {
 		r := &l.Rows[i]
@@ -445,7 +482,7 @@ func (l *Ledger) prune(now time.Time) {
 	}
 }
 
-func day(t time.Time) string { return t.Local().Format("2006-01-02") }
+func day(t time.Time) string { return localDayName(t) }
 
 // fileKey: the cursor's key, so the ledger holds no paths.
 func fileKey(p string) string {
@@ -527,9 +564,17 @@ func LockLedgersForCleanup(cache string) (func(), bool) {
 }
 
 func write(p string, b []byte) error {
+	_, err := writeInfo(p, b)
+	return err
+}
+
+// writeInfo is write that also returns the written file's metadata, taken from the temporary
+// file before the rename (the rename keeps its inode, size and time), so it describes this
+// content even if another process replaces the file right after.
+func writeInfo(p string, b []byte) (os.FileInfo, error) {
 	f, err := os.CreateTemp(filepath.Dir(p), ".speed-*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = f.Write(b)
 	if cerr := f.Close(); err == nil {
@@ -538,11 +583,16 @@ func write(p string, b []byte) error {
 	if err == nil {
 		err = os.Chmod(f.Name(), 0o600)
 	}
+	var info os.FileInfo
+	if err == nil {
+		info, err = os.Stat(f.Name())
+	}
 	if err == nil {
 		err = os.Rename(f.Name(), p)
 	}
 	if err != nil {
 		os.Remove(f.Name())
+		return nil, err
 	}
-	return err
+	return info, nil
 }

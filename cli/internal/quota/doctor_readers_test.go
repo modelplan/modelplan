@@ -86,7 +86,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 			}
 			before := diagnosticFiles(t, cache)
 			r := diagnosticRow(t, ReaderDiagnostics(paths(), at), id)
-			if r.State != "ok" || r.Last != "0s" || r.Windows == 0 {
+			if r.State != "ok" || r.Last != "0s" || (r.Windows == 0 && id != "deepseek") { // deepseek reports a balance and no windows
 				t.Fatal("missing cache result", r)
 			}
 			if !reflect.DeepEqual(before, diagnosticFiles(t, cache)) || hits() != called {
@@ -174,11 +174,20 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, row := range wire {
-					want := 8 // cause and failures are present only when there is something to report
+					want := 8
 					if _, ok := row["cause"]; ok {
 						want++
 					}
 					if _, ok := row["failures"]; ok {
+						want++
+					}
+					if _, ok := row["codexCli"]; ok {
+						want++
+					}
+					if _, ok := row["zcodeLogin"]; ok {
+						want++
+					}
+					if _, ok := row["refresh"]; ok {
 						want++
 					}
 					if len(row) != want {
@@ -208,13 +217,46 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 								t.Fatal(row)
 							}
 						case "state":
-							if !regexp.MustCompile(`^(ok|stale|not_supported_yet|unavailable:(policy_pending|denied|consent_required|privacy_blocked|not_detected|rate_limited|login_expired|confirmation_needed|partial|not_read|reader_error|no_key|no_provider_file|update_required|catalogue_off|not_admitted|config_unavailable|cache_unavailable)(:(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|other))?)$`).MatchString(value.(string)) {
+							state := value.(string)
+							if !regexp.MustCompile(`^(ok|stale|not_supported_yet|unavailable:[a-z0-9_:]+)$`).MatchString(state) {
 								t.Fatal("unreviewed state", row)
 							}
+							if strings.HasPrefix(state, "unavailable:") && row["cause"] == nil {
+								t.Fatal("unavailable state has no cause", row)
+							}
 						case "cause":
-							// A fixed reader code or empty; never text.
-							if !regexp.MustCompile(`^(|file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|other)$`).MatchString(value.(string)) {
+							// Fixed diagnostic reasons and the reviewed reader codes.
+							cause := value.(string)
+							if cause == "" || ReaderErrorCode(cause) != cause && diagnosticCause("unavailable:"+cause) != cause {
 								t.Fatal("unreviewed cause", row)
+							}
+						case "refresh":
+							fact, ok := value.(map[string]any)
+							if !ok || len(fact) != 3 || row["provider"] != "zai" {
+								t.Fatal("unreviewed refresh fields", row)
+							}
+							switch fact["source"] {
+							case "detected-key", "pasted-key", "saved-login", "provider-file":
+							default:
+								t.Fatal("unreviewed refresh source", row)
+							}
+							if _, ok := fact["dispatched"].(bool); !ok && fact["dispatched"] != nil {
+								t.Fatal("unreviewed dispatch state", row)
+							}
+							result, ok := fact["result"].(string)
+							if !ok || result == "" || result != "ok" && result != "unknown" &&
+								ReaderErrorCode(result) != result && diagnosticCause("unavailable:"+result) != result {
+								t.Fatal("unreviewed refresh result", row)
+							}
+						case "zcodeLogin":
+							// b8-owner-61: a fixed branch name of ZCode's sign-in route, GLM only; never a path or text.
+							if row["provider"] != "zai" || !regexp.MustCompile(`^(configured_source|no_home|not_automatic|no_login|login_file_missing:(setting|config|credentials)\.json|provider_key_route|configured_key_route|glm_decision|env_or_pasted_key|login_dir_not_local|consent_denied|consent_undecided|keychain_[a-z_]+|login_stamp_unkeyed|selected|selected_unresolved)$`).MatchString(value.(string)) {
+								t.Fatal("unreviewed zcode login note", row)
+							}
+						case "codexCli":
+							// The Codex CLI a read ran: a source word and a version only, never a path.
+							if row["provider"] != "codex" || !regexp.MustCompile(`^(override|app|homebrew|npm|path)( [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)?$`).MatchString(value.(string)) {
+								t.Fatal("unreviewed codex cli note", row)
 							}
 						case "failures":
 							// Codex's recent failures: a fixed code, a UTC time and a streak length; nothing else.
@@ -228,7 +270,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 									t.Fatal("new failure field needs privacy review", row)
 								}
 								code, _ := entry["code"].(string)
-								if !regexp.MustCompile(`^(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|other)$`).MatchString(code) {
+								if !regexp.MustCompile(`^(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|unsupported_client|option_rejected|other)$`).MatchString(code) {
 									t.Fatal("unreviewed failure code", row)
 								}
 								at, _ := entry["at"].(string)

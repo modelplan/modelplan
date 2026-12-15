@@ -24,7 +24,7 @@ import ModelPlanShell
         let app = EngineRowsEntry.make(configuration: config,
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"]),
             createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
-        app.loginServiceAdapter = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service))
+        app.loginServiceAdapter = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service, location: .elsewhere))
         return app
     }
     private func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }

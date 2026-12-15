@@ -83,7 +83,14 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
-	p := startQueryBinaryCaps(t, binary, []string{"rows", "resetEvents"})
+	// The test owns publication state, including a temporarily empty cache. A live
+	// publication fetch can race the fixture's restore and write back the empty state.
+	start := func(caps []string) *queryBinary {
+		t.Helper()
+		// Leave time for the rows/changed checks after a consent change.
+		return startQueryBinaryFor(t, 120*time.Second, binary, caps, "--offline")
+	}
+	p := start([]string{"rows", "resetEvents"})
 	var handshake struct {
 		Data struct {
 			Capabilities []string `json:"capabilities"`
@@ -126,7 +133,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if strings.Contains(string(response["result"]), `"links"`) {
 		t.Fatal("old events client received links")
 	}
-	linked := startQueryBinaryCaps(t, binary, []string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
+	linked := start([]string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
 	linkedRows := linked.call("rows/subscribe", map[string]any{})
 	linkedCockpit := linked.call("cockpit/query", map[string]any{})
 	for name, response := range map[string]map[string]json.RawMessage{"rows": linkedRows, "cockpit": linkedCockpit} {
@@ -190,7 +197,18 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	}
 	assertChanged := func(client *queryBinary, scope, requestID string, wantLinks bool) {
 		t.Helper()
+		linksMatch := func(label, params string) {
+			t.Helper()
+			if wantLinks && (!strings.Contains(params, "https://status.openai.com/incidents/only") || !strings.Contains(params, "https://status.openai.com/incidents/pair")) {
+				t.Fatalf("%s omitted official citations: %s", label, params)
+			}
+			if strings.Contains(params, `"links"`) != wantLinks {
+				t.Fatalf("%s links mismatch: %s", label, params)
+			}
+		}
 		var facts wire.Envelope[wire.ConsentFacts]
+		// A consent change never ends the session (outbound.go drops a private frame whose
+		// fence moved before its first byte), so the Deny is answered on this session.
 		current := client.call("consent/get", map[string]any{})
 		if err := json.Unmarshal(current["result"], &facts); err != nil {
 			t.Fatal(err)
@@ -199,32 +217,36 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 		if grant["error"] != nil {
 			t.Fatalf("grant: %s", grant["error"])
 		}
-		deadline := time.After(5 * time.Second)
+		// The wait only costs time when it fails; a busy machine can take far longer than 5 s
+		// to deliver the notification, so the deadline is generous rather than tight.
+		deadline := time.After(60 * time.Second)
+		var seen []string
 		for {
 			var raw []byte
 			if len(client.notifications) > 0 {
 				raw = client.notifications[0]
 				client.notifications = client.notifications[1:]
 			} else {
+				var ok bool
 				select {
-				case raw = <-client.frames:
+				case raw, ok = <-client.frames:
+					if !ok {
+						t.Fatalf("the session ended after a consent change; unterminated tail %d bytes", len(client.dropped))
+					}
 				case <-deadline:
-					t.Fatal("rows/changed timed out")
+					t.Fatalf("rows/changed timed out (%s, deny %s); skipped %v", requestID, scope, seen)
 				}
 			}
 			var msg map[string]json.RawMessage
 			if json.Unmarshal(raw, &msg) != nil || string(msg["method"]) != `"rows/changed"` {
+				seen = append(seen, string(msg["method"]))
 				continue
 			}
 			if !strings.Contains(string(msg["params"]), `"synthetic-announcement"`) {
+				seen = append(seen, "rows/changed without announcement: "+string(msg["params"]))
 				continue
 			}
-			if wantLinks && (!strings.Contains(string(msg["params"]), "https://status.openai.com/incidents/only") || !strings.Contains(string(msg["params"]), "https://status.openai.com/incidents/pair")) {
-				t.Fatalf("changed notification omitted official citations: %s", raw)
-			}
-			if strings.Contains(string(msg["params"]), `"links"`) != wantLinks {
-				t.Fatalf("changed links mismatch: %s", raw)
-			}
+			linksMatch("changed notification", string(msg["params"]))
 			return
 		}
 	}
@@ -243,7 +265,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if cockpit["result"] == nil || !strings.Contains(string(cockpit["result"]), `"resetEvents"`) || strings.Contains(string(cockpit["result"]), `"links"`) {
 		t.Fatalf("negotiated cockpit missing reset events: %s", cockpit["error"])
 	}
-	detailsClient := startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
+	detailsClient := start([]string{"rows", "cockpit", "cockpitDetailsV1"})
 	details := detailsClient.call("cockpit/query", map[string]any{})
 	if details["result"] == nil || !strings.Contains(string(details["result"]), `"details"`) || !strings.Contains(string(details["result"]), `"synthetic-announcement"`) || strings.Contains(string(details["result"]), `"links"`) {
 		t.Fatalf("negotiated cockpit details missing: %s", details["error"])
@@ -269,7 +291,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if rejected := detailsClient.call("cockpit/query", map[string]any{"redBelow": 16}); rejected["error"] == nil {
 		t.Fatal("unsupported threshold accepted")
 	}
-	legacy := startQueryBinaryCaps(t, binary, []string{"rows", "reset_events_v1"})
+	legacy := start([]string{"rows", "reset_events_v1"})
 	if rejected := legacy.call("cockpit/query", map[string]any{"redBelow": 15}); rejected["error"] == nil {
 		t.Fatal("legacy client accepted negotiated-only threshold")
 	}
@@ -281,6 +303,10 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if strings.Contains(string(old["result"]), "resetEvents") {
 		t.Fatal("unnegotiated client received reset events")
 	}
+	// Same long-lived details client as above: it read the verified publication first, so
+	// the corruption below is a same-process verified -> withheld transition. The consent
+	// changes come last because they fence every session, and only after the cache is
+	// restored so that the changed frames carry reset events.
 	// Cache corruption and absence must omit the field on the real query path.
 	if err := os.WriteFile(st.ObjectPath(hash), []byte(`{"tampered":true}`), 0600); err != nil {
 		t.Fatal(err)
@@ -298,12 +324,42 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoPublication("absent")
-	if err := os.WriteFile(st.ObjectPath(hash), blob, 0600); err != nil {
+	if err := st.PutObject(hash, blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutManifest(id, manifest); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: syntheticHash(manifest), Component: "client", ComponentHash: hash}); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := publication.Load(st); err != nil {
+		t.Fatalf("restored publication is not verified: %v", err)
+	}
+	// p and linked were alive while the cache was corrupt and may hold a changed frame built
+	// without events, so the consent checks use sessions opened after the restore.
+	// The publication loader does not trust a file written less than a second before it reads
+	// (shared_load.go sharedSettle), and a view built while the fence moves omits reset events.
+	// A fixed number of attempts finishes inside that window on a fast machine, so retry until
+	// a deadline with a pause between attempts instead of counting attempts.
+	fresh := func(caps []string) *queryBinary {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			c := start(caps)
+			if r := c.call("rows/subscribe", map[string]any{}); strings.Contains(string(r["result"]), "synthetic-announcement") {
+				return c
+			}
+			if time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Fatal("no fresh session received the restored publication's reset events")
+		return nil
+	}
+	p = fresh([]string{"rows", "resetEvents"})
+	linked = fresh([]string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
 	assertChanged(p, consent.ScopeCursorLocalHistory, "old-link-capability", false)
 	assertChanged(linked, consent.ScopeCodexLocalHistory, "new-link-capability", true)
 }

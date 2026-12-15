@@ -13,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1] / "walkthrough"
 sys.path.insert(0, str(ROOT))
 import walkthrough as w  # noqa: E402
+import dogfood_seed as d  # noqa: E402
 
 
 def ring(name, y):
@@ -37,12 +38,68 @@ class DragStripTests(unittest.TestCase):
         return next(call for call in host.calls if call[0] == "down")[1:]
 
     def test_point_is_inside_the_drag_region_at_any_scale(self):
-        for scale, root in ((1.0, 877), (0.85, 877), (0.75, 877), (1.0, 691), (1.0, 627), (1.0, 609), (0.8, 609)):
+        # Real CockpitShellLayout windows (page 636 wide): window height in page px -> strip top inside the window.
+        # open full 905+34, closed full 939-(253-25), open short 635+34, closed short 669-(65-25); the title drag region
+        # spans strip top - 3 .. strip top + 29 from the window top.
+        for scale, height, strip_top in ((1.0, 939, 253), (0.85, 939, 253), (0.75, 939, 253), (1.0, 711, 25),
+                                         (1.0, 669, 65), (0.85, 669, 65), (1.0, 629, 25), (0.8, 629, 25)):
             x0, y0 = 300.0, 120.0
-            x, y = self.start([x0, y0, 636 * scale, (root + 34) * scale])
-            strip_top = {877: 225, 691: 45, 627: 57, 609: 45}[root]  # 609 is the compact shutter-closed root: strip top 45
+            x, y = self.start([x0, y0, 636 * scale, height * scale])
             self.assertGreaterEqual((x - x0) / scale, 24); self.assertLessEqual((x - x0) / scale, 24 + 216)
             self.assertGreaterEqual((y - y0) / scale, strip_top - 3); self.assertLessEqual((y - y0) / scale, strip_top + 29)
+
+    def test_detached_full_cockpit_at_100_percent_hits_the_drag_region(self):
+        x, y = self.start([0.0, 0.0, 636.0, 939.0])
+        self.assertEqual((x, y), (132.0, 266.0))  # region is y 250..282 from the window top, not the old 238
+
+
+class TourLogTests(unittest.TestCase):
+    """D641: a walk that misses the tour invite must say which gate input was false, so the tour log is a walk artifact."""
+    def test_d641_walk_app_streams_the_tour_log_into_the_artifacts_and_stops_it(self):
+        streams = []
+
+        class Stream:
+            stopped = False
+            def terminate(self): self.stopped = True
+            def wait(self, timeout=None): return 0
+
+        class Host(FakeHost):
+            def stream_log(self, command, log):
+                streams.append((command, Stream()))
+                log.write("invite inputs: entry=true\n")
+                return streams[-1][1]
+
+        with tempfile.TemporaryDirectory() as out:
+            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
+                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
+            self.assertIn("invite inputs", (Path(out) / "tour.log").read_text(encoding="utf-8"))
+        command, stream = streams[0]
+        self.assertIn('subsystem == "org.modelplan.community" AND category == "tour"', command)
+        self.assertIn("debug", command)
+        self.assertTrue(stream.stopped)
+
+    def test_d641_a_host_that_cannot_stream_still_walks(self):
+        class Host(FakeHost):
+            def stream_log(self, command, log):
+                return None
+        with tempfile.TemporaryDirectory() as out:
+            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
+                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
+
+
+class TourInviteKeyTests(unittest.TestCase):
+    """D641: Esc is the invite's Skip tour key, so no step may press it between the first widget and the invite step."""
+    def test_d641_no_escape_key_between_first_run_done_and_the_invite_step(self):
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        ids = [s["id"] for s in steps]
+        window = steps[ids.index("first-run-done") + 1:ids.index("tour-invite-skipped")]
+        self.assertIn("widget-found", [s["id"] for s in window])
+        for step in window:
+            keys = [a for a in step["actions"] if a.get("op") == "key"]
+            self.assertEqual(keys, [], step["id"])
+        invite = steps[ids.index("tour-invite-skipped")]
+        self.assertIn({"absent": "ax:tour.skipInvite"}, invite["checks"])
+        self.assertTrue(any(a.get("op") == "await" and a.get("target") == "ax:tour.skipInvite" for a in invite["actions"]))
 
 
 class FakeHost:
@@ -147,6 +204,9 @@ class Bundle(unittest.TestCase):
 
     def test_release_package_and_wrong_source_are_refused(self):
         self.assertTrue(w.check_bundle({**self.INFO, "ModelPlanCockpitEntryEnabled": False}, None))
+        # D57: a pre-rename owner test build is still walkable; any other executable is refused.
+        self.assertEqual(w.check_bundle({**self.INFO, "CFBundleExecutable": "ModelPlanCommunity"}, "a" * 40), [])
+        self.assertTrue(w.check_bundle({**self.INFO, "CFBundleExecutable": "Other"}, "a" * 40))
         self.assertTrue(w.check_bundle(self.INFO, "b" * 40))
 
 
@@ -169,6 +229,258 @@ class Seed(unittest.TestCase):
         env = w.child_environment(Path("profile"))
         self.assertEqual(set(env), {"HOME", "CFFIXED_USER_HOME", "TMPDIR", "PATH", "LANG"})
         self.assertEqual(env["HOME"], env["CFFIXED_USER_HOME"])
+
+
+class DogfoodSeed(unittest.TestCase):
+    """seed-dogfood.json (owner build 6, 2026-11-27): realistic data, a step subset in zh-Hans and en."""
+    NOW = datetime.datetime(2026, 11, 27, 9, 0, tzinfo=datetime.timezone.utc)
+    SEED = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+    STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+    STRINGS = ROOT.parents[2] / "cockpit/study/rocket-r1/strings"
+
+    def test_realistic_shape(self):
+        codex = w.codex_reading(self.SEED, self.NOW, {"storeEpoch": "e", "generation": 3})
+        self.assertEqual(codex["plan"], "prolite")  # Pro 100
+        self.assertEqual(codex["credits"]["count"], len(codex["credits"]["items"]))
+        self.assertTrue(codex["credits"]["identityObserved"] and all(re.fullmatch("[0-9a-f]{64}", i["id"]) for i in codex["credits"]["items"]))
+        self.assertEqual(codex["usageCredits"]["balance"], 1865)
+        self.assertEqual({x["resetMode"] for x in codex["windows"]}, {"fixed"})
+        quota = w.declared_quota(self.SEED, self.NOW)
+        self.assertEqual({x["kind"] for x in quota["windows"]}, {"five_hour", "weekly", "monthly"})
+        self.assertEqual(quota["resetCards"][0]["expiresAt"], "2026-11-28T15:00:00Z")
+        models = {s["model"] for s in self.SEED["sessions"]} | {m["model"] for m in self.SEED["history"]["models"]}
+        self.assertGreaterEqual(len(models - {"codex-auto-review"}), 4)
+        self.assertIn("codex-auto-review", models)
+
+    def test_seed_files_exist_before_the_consent_grant(self):
+        """1298-1: the grant answers unknown_tool for a scope whose tool the detector cannot find yet."""
+        home = Path(tempfile.mkdtemp())
+        seen = {}
+
+        class Recording(FakeHost):
+            def run(self, command, env=None, stdin=None, timeout=None):
+                args = command[2:]
+                if args[:1] == ["grant"]:
+                    seen["grant"] = {f["path"]: (home / f["path"]).exists() for f in self.SEED_FILES}
+                    seen["allow"] = json.loads(stdin)["allow"]
+                return argparse.Namespace(returncode=0, stdout=json.dumps(
+                    {"storeEpoch": "e", "generation": 1, "consentTextVersion": "v"}), stderr="")
+        Recording.SEED_FILES = self.SEED["files"]
+        w.seed_profile(Recording(), "cli", home, self.SEED, self.NOW)
+        self.assertTrue(seen["grant"] and all(seen["grant"].values()), seen)
+        self.assertIn("antigravity.runtime_usage", seen["allow"])
+        self.assertTrue((home / ".gemini/antigravity").is_dir())  # the detector's Antigravity signal
+
+    def test_old_seed_shape_is_unchanged(self):
+        seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+        self.assertNotIn("resetCards", w.declared_quota(seed, self.NOW))
+        self.assertNotIn("credits", w.codex_reading(seed, self.NOW, {"storeEpoch": "e", "generation": 1}))
+        self.assertEqual([s["id"] for s in d.select_steps(self.STEPS, seed, "en")], [s["id"] for s in self.STEPS if not s.get("profiles")])
+
+    def test_step_subset_keeps_its_requirements_and_order(self):
+        chosen = d.select_steps(self.STEPS, self.SEED, "zh-Hans")
+        ids = [s["id"] for s in chosen]
+        self.assertEqual(set(ids), set(self.SEED["walk"]["only"]))
+        for index, step in enumerate(chosen):
+            self.assertTrue(set(step.get("requires", [])) <= set(ids[:index]), step["id"])
+        self.assertLess(ids.index("d-freshen"), ids.index("cockpit-open"))
+
+    def test_zh_targets_are_the_cockpit_strings(self):
+        pairs = set()
+        for f in self.STRINGS.glob("*.js"):
+            pairs.update(re.findall(r"\[\s*'[a-z]+'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\]", f.read_text(encoding="utf-8")))
+        zh_of = {}
+        for zh, en in pairs:
+            zh_of.setdefault(en, set()).add(zh)
+        for english, chinese in self.SEED["walk"]["targets"]["zh-Hans"].items():
+            kind_en, text_en = english.split(":", 1)
+            kind_zh, text_zh = chinese.split(":", 1)
+            if "Shortcut key" in text_en or "unread alerts" in text_en or kind_en in ("value", "title") or kind_zh != kind_en:
+                continue  # templates, native alerts and native menu titles: covered below
+            with self.subTest(english=english):
+                self.assertIn(text_zh.rstrip(" ·"), zh_of.get(text_en.rstrip(" ·"), set()) | {z for e, zs in zh_of.items() if e.startswith(text_en.rstrip(" ·")) for z in zs})
+        self.assertIn(("快捷键 ⌥{digit}", "Shortcut key ⌥{digit}"), pairs)  # D667: the cockpit label carries the ⌥ key
+
+    def test_shortcut_targets_name_the_option_key(self):
+        """Invariant: a walkthrough target for a subscription shortcut label is the label the cockpit renders (D667: ⌥1–⌥5)."""
+        for name in ("walkthrough/steps.json", "walkthrough/seed-dogfood.json"):
+            text = (ROOT / name.split("/", 1)[1]).read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r"Shortcut key (?!⌥)\d", text), [], name)
+            self.assertEqual(re.findall(r"快捷键 (?!⌥)\d", text), [], name)
+
+    def test_alert_lamp_target_is_the_lit_lamp_label(self):
+        """Invariant: the ALERT lamp journey presses the lamp by the label the cockpit renders while alerts are unread (D667: "{n} unread alerts"; dark lamp: "Alert inactive")."""
+        host = (self.STRINGS / "host.js").read_text(encoding="utf-8")
+        zh, en = re.search(r"alertUnread: \['aria', '([^']*)', '([^']*)'\]", host).groups()
+        for language, template in (("en", en), ("zh-Hans", zh)):
+            step = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, language)}["j-alert-open"]
+            target = next(a["target"] for a in step["actions"] if a["op"] == "click")
+            lamp = {"label": template.replace("{n}", "3"), "frame": [0.0, 0.0, 30.0, 30.0]}
+            with self.subTest(language=language):
+                self.assertIs(w.resolve({"windows": [{"children": [lamp]}]}, target), lamp)
+
+    def test_retarget_reaches_actions_and_checks(self):
+        chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        text = json.dumps(chosen["j-tab-second"], ensure_ascii=False)
+        self.assertIn("label~: · 快捷键 ⌥1", text)
+        self.assertNotIn("Shortcut key", text)
+        self.assertIn("label:总览", text)
+        for step in ("shutter-closed", "porthole-open"):
+            self.assertIn("label:舷窗快门", json.dumps(chosen[step], ensure_ascii=False))
+
+    def test_zh_quit_title_is_the_apps_menu_item(self):
+        """ghglm-1298-1: the zh-Hans status menu says 退出 ModelPlan (EngineRowsText.quit)."""
+        swift = (ROOT.parents[1] / "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsText.swift").read_text(encoding="utf-8")
+        english, chinese = re.search(r'static let quit = SettingsText\("([^"]+)", "([^"]+)"\)', swift).groups()
+        self.assertEqual(self.SEED["walk"]["targets"]["zh-Hans"]["title:" + english], "title:" + chinese)
+
+    def zh_walker(self, tree, out):
+        walk = walker(FakeHost(tree), out, [])
+        walk.targets = d.targets_for(self.SEED, "zh-Hans")
+        return walk
+
+    def test_zh_shutter_actions_use_the_localized_label(self):
+        """sol-1298-3: closeShutter/openShutter name the shutter themselves; in zh-Hans it is 舷窗快门."""
+        def tree(label, value):
+            return {"windows": [{"role": "AXWindow", "frame": [0, 0, 900, 600], "children": [
+                {"id": "s", "role": "AXButton", "label": label, "value": value, "frame": [100, 100, 40, 40]}]}]}
+        with tempfile.TemporaryDirectory() as out:
+            walk = self.zh_walker(tree("舷窗快门", "0"), out)
+            walk.op_closeShutter({})
+            self.assertEqual(walk.host.calls[-1], ("click", 120.0, 120.0))
+            walk = self.zh_walker(tree("舷窗快门", "1"), out)
+            walk.op_openShutter({})
+            self.assertEqual(walk.host.calls[-1], ("click", 120.0, 120.0))
+            # The English walk is unchanged: no mapping, the English label.
+            english = walker(FakeHost(tree("Porthole shutter", "0")), out, [])
+            english.op_closeShutter({})
+            self.assertEqual(english.host.calls[-1], ("click", 120.0, 120.0))
+            with self.assertRaises(w.WalkthroughError):
+                self.zh_walker(tree("Porthole shutter", "0"), out).op_closeShutter({})
+
+    def test_zh_quit_presses_the_localized_menu_item(self):
+        """ghglm-1298-1: quit (and the restart's quit) press 退出 ModelPlan in zh-Hans, so the app is not signalled."""
+        class Process:
+            def poll(self):
+                return 0
+        tree = {"windows": [], "extras": {"children": [{"id": "status-item", "frame": [800, 0, 20, 20]}]}}
+        with tempfile.TemporaryDirectory() as out:
+            walk = self.zh_walker(tree, out)
+            self.assertEqual(w.quit_app(walk.host, walk, Process()), (0, False))
+            presses = [c for c in walk.host.calls if c[0] == "press"]
+            self.assertEqual(presses, [("press", 42, "title", "退出 ModelPlan")])
+            english = walker(FakeHost(tree), out, [])
+            w.quit_app(english.host, english, Process())
+            self.assertEqual([c for c in english.host.calls if c[0] == "press"], [("press", 42, "title", "Quit ModelPlan")])
+
+    def test_both_legs_walk_the_card_steps(self):
+        """sol-1298-2: the critical-ring pixel probe needs the synthetic seed's red ring; a dogfood leg skips that probe
+        (not the step), so widget-rest passes and popup-card and the other card steps run."""
+        synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+        rest = {seed_name: next(s for s in d.select_steps(self.STEPS, seed, "en") if s["id"] == "widget-rest")
+                for seed_name, seed in (("synthetic", synthetic), ("dogfood", self.SEED))}
+        self.assertIn("mirrorPixels", [a["op"] for a in rest["synthetic"]["actions"]])
+        self.assertNotIn("mirrorPixels", [a["op"] for a in rest["dogfood"]["actions"]])
+        for language in ("en", "zh-Hans"):
+            ids = [s["id"] for s in d.select_steps(self.STEPS, self.SEED, language)]
+            self.assertTrue({"widget-rest", "popup-card", "d-card-second", "card-third-ring", "card-pointer-away"} <= set(ids))
+        # A dogfood widget (GLM Max, Codex; no synthetic-critical ring) walks widget-rest to a pass.
+        tree = {"windows": [widget(300.0, [120.0, 170.0, 220.0])]}
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(walker(FakeHost(tree), Path(out), [rest["dogfood"]]).walk_steps()[0]["status"], "pass")
+            self.assertEqual(walker(FakeHost(tree), Path(out), [rest["synthetic"]]).walk_steps()[0]["status"], "fail")
+
+    def test_profile_actions_filter_nested_actions(self):
+        actions = [{"op": "a"}, {"op": "when", "then": [{"op": "b", "profiles": ["dogfood"]}, {"op": "c"}]}, {"op": "d", "profiles": ["synthetic"]}]
+        self.assertEqual(d.profile_actions(actions, "synthetic"), [{"op": "a"}, {"op": "when", "then": [{"op": "c"}]}, {"op": "d", "profiles": ["synthetic"]}])
+        self.assertEqual(d.profile_actions(actions, "dogfood"), [{"op": "a"}, {"op": "when", "then": [{"op": "b", "profiles": ["dogfood"]}, {"op": "c"}]}])
+
+    def test_refreshed_live_sessions_end_by_the_refresh_once_each(self):
+        """macrevc-1298-3, with a controlled clock: seed, let the original samples expire, refresh, and read the rollouts
+        the way the live reader does (live.go setLive: last activity within 5 minutes and not after now)."""
+        live_seed = [s for s in self.SEED["sessions"] if s.get("live")]
+        window = datetime.timedelta(minutes=5)
+
+        def rollouts(home):
+            out = {}
+            for path in (Path(home) / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"):
+                stamps = [datetime.datetime.strptime(json.loads(l)["timestamp"], "%Y-%m-%dT%H:%M:%S.000Z").replace(tzinfo=datetime.timezone.utc)
+                          for l in path.read_text(encoding="utf-8").splitlines()]
+                out[path] = max(stamps)
+            return out
+
+        def live(found, now):
+            return [p for p, last in found.items() if now - window < last <= now]
+
+        with tempfile.TemporaryDirectory() as home:
+            d.write_sessions(home, self.SEED, self.NOW)
+            first = rollouts(home)
+            self.assertEqual(len(live(first, self.NOW)), len(live_seed))      # live at the seeding too
+            self.assertFalse([p for p, last in first.items() if last > self.NOW])
+            later = self.NOW + datetime.timedelta(minutes=30)
+            self.assertEqual(live(first, later), [])                          # the original samples expired
+            refreshed = d.write_sessions(home, self.SEED, later, live_only=True)
+            found = rollouts(home)
+            self.assertEqual(len(refreshed), len(live_seed))
+            self.assertEqual(sorted(live(found, later)), sorted(refreshed))   # all of them, read immediately
+            self.assertFalse([p for p, last in found.items() if last > later])
+            for path in refreshed:
+                self.assertGreaterEqual(found[path], later - window)
+            # Each seed session is on disk exactly once: the refresh replaced its earlier rollout.
+            self.assertEqual(len(found), len(first))
+            cwds = [json.loads(p.read_text(encoding="utf-8").splitlines()[0])["payload"]["cwd"] for p in refreshed]
+            self.assertEqual(len(cwds), len(set(zip(cwds, [s["model"] for s in live_seed]))))
+            # Refreshing again at the same instant is idempotent.
+            self.assertEqual(sorted(d.write_sessions(home, self.SEED, later, live_only=True)), sorted(refreshed))
+            self.assertEqual(len(rollouts(home)), len(first))
+
+    def test_times_and_sessions(self):
+        self.assertEqual(d.resolve_times({"a": ["@now-2m", "@now+1d", "x"]}, self.NOW), {"a": ["2026-11-27T08:58:00Z", "2026-11-28T09:00:00Z", "x"]})
+        with tempfile.TemporaryDirectory() as home:
+            live = d.write_sessions(home, self.SEED, self.NOW, live_only=True)
+            self.assertEqual(len(live), sum(1 for s in self.SEED["sessions"] if s.get("live")))
+            every = d.write_sessions(home, self.SEED, self.NOW)
+            self.assertGreater(len(every), 60)  # sessions plus about four sessions a day for 30 days
+            lines = [json.loads(l) for l in live[0].read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(lines[0]["type"], "session_meta")
+            self.assertTrue(lines[0]["payload"]["cwd"].startswith(home))
+            self.assertTrue(all(re.search(r"/\.codex/sessions/\d{4}/\d\d/\d\d/rollout-.*\.jsonl$", str(p)) for p in every))
+            d.write_files(home, self.SEED["files"], self.NOW)
+            kiro = Path(home) / ".local/bin/kiro-cli"
+            self.assertTrue(os.access(kiro, os.X_OK))
+            state = json.loads((Path(home) / "Library/Caches/modelplan/observed/antigravity-v1.json").read_text())
+            self.assertEqual(state["nextAt"], "2026-11-27T09:30:00Z")
+            with self.assertRaises(ValueError):
+                d.write_files(home, [{"path": "../x", "text": ""}], self.NOW)
+
+    def test_reset_events_readdress_the_publication_or_change_nothing(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as cache:
+            cache = Path(cache)
+            client = json.dumps({"schemaVersion": 1, "kind": "client", "data": {"resets": []}}, separators=(",", ":")).encode()
+            h = hashlib.sha256(client).hexdigest()
+            manifest = {"schemaVersion": 1, "comparisonVersion": "c", "methods": {"index": "i"}, "components": {"client": {"schemaVersion": 1, "hash": h, "bytes": len(client)}}}
+            pid = d.identity(manifest)
+            manifest["publicationId"] = pid
+            (cache / "objects").mkdir()
+            (cache / "objects" / (h + ".json")).write_bytes(client)
+            (cache / "releases" / pid).mkdir(parents=True)
+            (cache / "releases" / pid / "manifest.json").write_text(json.dumps(manifest))
+            (cache / "state.json").write_text(json.dumps({"publicationId": pid, "componentHash": h}))
+            result = d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)
+            self.assertTrue(result["patched"], result)
+            state = json.loads((cache / "state.json").read_text())
+            new = json.loads((cache / "releases" / state["publicationId"] / "manifest.json").read_text())
+            self.assertEqual(d.identity(new), state["publicationId"])
+            body = (cache / "objects" / (state["componentHash"] + ".json")).read_bytes()
+            self.assertEqual(hashlib.sha256(body).hexdigest(), new["components"]["client"]["hash"])
+            self.assertEqual(len(json.loads(body)["data"]["resets"]), 2)
+            self.assertEqual(hashlib.sha256((cache / "releases" / state["publicationId"] / "manifest.json").read_bytes()).hexdigest(), state["manifestHash"])
+            # a manifest whose identity this code cannot reproduce is left alone
+            (cache / "releases" / state["publicationId"] / "manifest.json").write_text(json.dumps(dict(new, comparisonVersion="other")))
+            before = (cache / "state.json").read_text()
+            self.assertFalse(d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)["patched"])
+            self.assertEqual((cache / "state.json").read_text(), before)
 
 
 class Script(unittest.TestCase):
@@ -203,7 +515,7 @@ class Script(unittest.TestCase):
 
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
-                 "collapsed", "allOnScreen", "fits", "newWindow", "noNewWindow", "windowClosed", "nonblank"}
+                 "collapsed", "allOnScreen", "fits", "bodyFits", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps"}
         for step in self.STEPS:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
@@ -234,6 +546,48 @@ class Steps(unittest.TestCase):
         self.assertEqual(record["window"]["bounds"], [100, 100, 300, 300])
         self.assertTrue((self.out / record["window"]["file"]).exists())
 
+    def window_png(self, hairline_row=None, height=60, width=100):
+        """A window capture: opaque with a clear 6 px margin, optionally one fully clear row (the owner's hairline)."""
+        import struct
+        import zlib
+        rows = b""
+        for y in range(height):
+            clear = hairline_row == y
+            rows += b"\x00" + b"".join(b"\x00\x00\x00\x00" if clear or x < 6 or x >= width - 6 else b"\x20\x22\x24\xff" for x in range(width))
+        def chunk(kind, body):
+            return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+    def gap_step(self, png):
+        class Host(FakeHost):
+            def capture_window(self, path, window_id):
+                Path(path).write_bytes(png)
+        host = Host({"windows": [{"frame": [0, 0, 100, 60], "children": [{"id": "x", "frame": [10, 10, 20, 20]}]}]},
+                    windows=[{"id": 9, "onScreen": True, "bounds": [0, 0, 100, 60]}])
+        step = {"id": "s", "title": "t", "expected": "e", "shot": {"window": "ax:x"}, "checks": [{"noGaps": "window"}]}
+        return walker(host, self.out, [step]).walk_steps()[0]
+
+    def test_no_gaps_passes_a_solid_window_silhouette(self):
+        self.assertEqual(self.gap_step(self.window_png())["status"], "pass")
+
+    def test_no_gaps_fails_a_one_pixel_transparent_row_inside_the_silhouette(self):
+        record = self.gap_step(self.window_png(hairline_row=16))
+        self.assertEqual(record["status"], "fail")
+        self.assertIn("row(s) 16", record["reason"])
+        self.assertEqual(record["measures"]["silhouetteGapRows"], [16])
+
+    def test_no_gaps_without_a_window_capture_fails(self):
+        host = FakeHost({"windows": [{"frame": [0, 0, 9, 9], "children": []}]})
+        step = {"id": "s", "title": "t", "expected": "e", "checks": [{"noGaps": "window"}]}
+        self.assertEqual(walker(host, self.out, [step]).walk_steps()[0]["status"], "fail")
+
+    def test_the_shutter_step_sets_a_bright_desktop_and_scans_for_gaps(self):
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        step = next(s for s in steps if s["id"] == "shutter-closed")
+        self.assertEqual(step["actions"][0]["op"], "brightDesktop")
+        self.assertIn({"noGaps": "window"}, step["checks"])
+
     def test_press_passes_the_scope_to_the_helper(self):
         host = FakeHost()
         walker(host, self.out, []).op_press({"by": "subrole", "value": "AXCloseButton", "within": "settings.sidebar"})
@@ -248,14 +602,14 @@ class Steps(unittest.TestCase):
         self.assertNotIn({"op": "click", "target": "subrole:AXCloseButton"}, step["actions"])
 
     def test_the_3d_field_label_is_the_one_the_cockpit_sets(self):
-        source = (ROOT.parents[2] / "cockpit/src/porthole-still.ts")
+        source = (ROOT.parents[2] / "cockpit/src/skins/rocket/porthole-still.ts")
         if not source.exists():
             self.skipTest("cockpit sources not in this checkout")
         strings = ROOT.parents[2] / "cockpit/study/rocket-r1/strings/host.js"
         entry = re.search(r"^\s*portBig:\s*\['aria',\s*'[^']*',\s*'([^']*)'\]", strings.read_text(encoding="utf-8"), re.MULTILINE)
         self.assertIsNotNone(entry, "the field opener's accessibility label exists in the host string table")
         label = entry.group(1)
-        self.assertEqual(label, "Open the 3D launch field \u00b7 Or click anywhere on the field")
+        self.assertEqual(label, "Open the Model Fleet \u00b7 Or click anywhere on the view")
         self.assertRegex(source.read_text(encoding="utf-8"), r"setAttribute\('aria-label',\s*ht\([^;\n]*'host\.portBig'\)\)")
         text = json.dumps(self.STEPS, ensure_ascii=False)
         self.assertIn("label:" + label, text)
@@ -269,11 +623,21 @@ class Steps(unittest.TestCase):
 
     def test_the_hud_row_is_clicked_by_its_title_not_inside_the_field_key(self):
         step = next(s for s in self.STEPS if s["id"] == "hud-select")
-        self.assertEqual(step["actions"][0], {"op": "click", "target": "title^:1 "})
-        row = {"title": "1 Astra \u2605Med", "frame": [1372, 142, 168, 12]}
-        key = {"title": "Open the 3D launch field \u00b7 Or click anywhere on the field", "frame": [1834, 97, 22, 22]}
-        tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, row]}]}
-        self.assertIs(w.resolve(tree, "title^:1 "), row)
+        # Test build 10 (run 47962558746): since D474/#1291 each row is titled by its model first, then its facts (D637: no rank any more).
+        self.assertEqual(step["actions"][0], {"op": "click", "target": "label~:GPT-6.2 Astra · ★Med · ability"})
+        row = {"label": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier",
+               "title": "GPT-6.2 Astra · ★Med · ability 39.8 · $0.25/task · ability–cost frontier", "frame": [1372, 142, 168, 12]}
+        second = {"label": "GPT-6.2 Sol · ★Med · ability 39.1 · $0.24/task · ability–cost frontier", "frame": [1372, 154, 168, 12]}
+        key = {"title": "Open the Model Fleet · Or click anywhere on the view", "frame": [1834, 97, 22, 22]}
+        tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [key, second, row]}]}
+        self.assertIs(w.resolve(tree, "label~:GPT-6.2 Astra · ★Med · ability"), row)
+
+    def test_the_effort_page_is_recognised_by_its_chart_label(self):
+        # Test build 10: the chart reads "<model>: ability (left axis) and cost per task (right axis) by effort: ..." (D515 effort screen v2).
+        step = next(s for s in self.STEPS if s["id"] == "j-press-strip")
+        exists = [c["exists"] for c in step["checks"] if "exists" in c]
+        self.assertIn("label~:ability (left axis) and cost per task (right axis) by effort", exists)
+        self.assertNotIn("label~:ability, cost and time for the published efforts", exists)
 
     def test_the_first_reading_is_timed_from_the_hook_not_from_launch(self):
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "dock.subscription.0", "frame": [1, 1, 2, 2]}]}]}
@@ -330,6 +694,21 @@ class Steps(unittest.TestCase):
         with self.assertRaises(w.WalkthroughError):
             walk.op_awaitAbsent({"target": "ax:looking", "timeout": 2})
 
+    def test_await_stable_waits_for_the_fader_bank_and_fails_while_it_keeps_changing(self):
+        host = FakeHost({"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "bank", "title": "Astra", "frame": [1, 1, 2, 2]}]}]})
+        walk = walker(host, self.out, [])
+        walk.op_awaitStable({"target": "ax:bank", "quiet": 1})
+        counter = iter(range(10 ** 6))
+        walk.tree = lambda: {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "bank", "title": str(next(counter)), "frame": [1, 1, 2, 2]}]}]}
+        with self.assertRaises(w.WalkthroughError):
+            walk.op_awaitStable({"target": "ax:bank", "quiet": 1, "timeout": 2})
+
+    def test_press_strip_waits_for_a_stable_bank_and_pages_use_the_models_label(self):
+        steps = {s["id"]: s for s in json.loads((ROOT / "steps.json").read_text())["steps"]}
+        ops = [a["op"] for a in steps["j-press-strip"]["actions"]]
+        self.assertLess(ops.index("awaitStable"), ops.index("click", ops.index("awaitStable")))
+        self.assertNotIn("label:Effort", json.dumps([steps["hud-select"], steps["j-page-effort"]]))
+
     def test_blank_render_fails(self):
         host = FakeHost({"windows": [{"frame": [0, 0, 9, 9], "id": "x"}]}, stats={"colours": 2, "dominantShare": 0.99})
         step = {"id": "s", "title": "t", "expected": "e", "checks": [{"nonblank": "ax:x"}]}
@@ -365,6 +744,46 @@ class Steps(unittest.TestCase):
                 "checks": [{"matches": {"step": "nothing", "max": 1}}]}
         host = FakeHost({"windows": [{"frame": [0, 0, 9, 9], "id": "x"}]})
         self.assertEqual(walker(host, self.out, [step]).walk_steps()[0]["status"], "fail")
+
+
+class RocketReportOnly(unittest.TestCase):
+    """D681 (owner 2026-12-10; D674, D670): steps that only exercise the rocket cockpit keep walking and reporting but
+    never make the walkthrough fail. A step is marked by "reportOnly" in steps.json."""
+    ROCKET = json.loads((ROOT.parents[2] / "tests/cockpit/rocket-frozen.json").read_text(
+        encoding="utf-8"))["walkthroughSteps"]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.out = Path(directory.name)
+
+    def test_the_rocket_only_steps_are_marked_and_nothing_else_is(self):
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        self.assertEqual({s["id"] for s in steps if s.get("reportOnly")}, set(self.ROCKET))
+        for step in steps:
+            if step.get("reportOnly"):
+                self.assertIn(step["reportOnly"], {"D681", "D700"}, step["id"])
+
+    def test_a_failed_report_only_step_does_not_fail_the_walk_but_is_reported(self):
+        steps = [{"id": "faders", "title": "t", "expected": "e", "reportOnly": "D681", "actions": [{"op": "click", "target": "ax:none"}]},
+                 {"id": "plain", "title": "t", "expected": "e", "actions": [{"op": "click", "target": "ax:none"}]}]
+        records = walker(FakeHost({"windows": []}), self.out, steps).walk_steps()
+        self.assertEqual([r["status"] for r in records], ["fail", "fail"])
+        self.assertTrue(records[0]["reportOnly"])
+        self.assertNotIn("reportOnly", records[1])
+        manifest = {"steps": records, "checks": []}
+        self.assertEqual(w.failures(manifest), ["plain"])
+        self.assertEqual(w.report_only_failures(manifest), ["faders"])
+        self.assertIn("report-only", w.summary({"sourceSHA": "x", "steps": records, "checks": []}))
+
+    def test_a_step_blocked_only_by_report_only_steps_is_report_only_too(self):
+        steps = [{"id": "tour-4", "title": "t", "expected": "e", "reportOnly": "D681", "actions": [{"op": "click", "target": "ax:none"}]},
+                 {"id": "tour-done", "title": "t", "expected": "e", "requires": ["tour-4"]},
+                 {"id": "other", "title": "t", "expected": "e", "requires": ["missing"]}]
+        records = walker(FakeHost({"windows": []}), self.out, steps).walk_steps()
+        self.assertEqual([r["status"] for r in records], ["fail", "not-run", "not-run"])
+        self.assertEqual(w.failures({"steps": records, "checks": []}), ["other"])
+        self.assertEqual(w.report_only_failures({"steps": records, "checks": []}), ["tour-4", "tour-done"])
 
 
 class NewChecks(unittest.TestCase):
@@ -441,6 +860,28 @@ class NewChecks(unittest.TestCase):
         walk.facts = facts
         with self.assertRaises(w.WalkthroughError):
             walk.check({"fits": "label:ModelPlan Cockpit"}, self.out, {})
+
+    STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+
+    def test_the_air_steps_let_only_the_flame_hang_below_the_visible_area(self):
+        # D500 (2026-11-30): the window may run its flame-only part (page px 128 - 46) past the Dock; the body stays inside.
+        # Test build 10: 1600x900 gave [1070, 35, 530, 861] in visible [0, 25, 1600, 802], 1280x960 [710, 35, 570, 926] in [0, 25, 1280, 862].
+        for step_id in ("air-1440x900", "air-1470x956"):
+            step = next(s for s in self.STEPS if s["id"] == step_id)
+            self.assertIn({"bodyFits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
+            self.assertNotIn({"fits": "window-of:label:ModelPlan Cockpit"}, step["checks"], step_id)
+        for window, visible in (([1070, 35, 530, 861], [0, 25, 1600, 802]), ([710, 35, 570, 926], [0, 25, 1280, 862])):
+            facts = {"screens": [{"frame": [0, 0, visible[2], visible[3] + 98], "visible": [0, 73, visible[2], visible[3]]}]}
+            self.assertEqual(w.visible_area(facts), visible)
+            walk = walker(FakeHost({"windows": [{"frame": window, "label": "ModelPlan Cockpit"}]}), self.out, [])
+            walk.facts = facts
+            walk.check({"bodyFits": "label:ModelPlan Cockpit"}, self.out, {})
+            # The body past the Dock, or the whole window shifted down, still fails.
+            for bad in ([window[0], window[1], window[2], window[3] + 40], [window[0], window[1] + 40, window[2], window[3]]):
+                walk = walker(FakeHost({"windows": [{"frame": bad, "label": "ModelPlan Cockpit"}]}), self.out, [])
+                walk.facts = facts
+                with self.assertRaises(w.WalkthroughError):
+                    walk.check({"bodyFits": "label:ModelPlan Cockpit"}, self.out, {})
 
     def test_a_harness_fault_fails_the_step_and_the_walk_goes_on(self):
         class Broken(FakeHost):
@@ -523,6 +964,128 @@ class CrashReportRedactionTests(unittest.TestCase):
 
     def test_unparseable_report_leaves_no_raw_text(self):
         self.assertIsNone(w.redact_crash_report("not json /Users/alice"))
+
+
+class SlowAxReadTests(unittest.TestCase):
+    """The walkthrough never stalls on a slow AX read: a slow read yields a truncated tree plus samples."""
+    def walk(self, host, step):
+        out = Path(tempfile.mkdtemp())
+        walk = w.Walkthrough.__new__(w.Walkthrough)
+        walk.host, walk.out, walk.pid = host, out, 77
+        walk.app = Path("/x/ModelPlan.app")
+        walk.steps, walk.seed, walk.screen = [step], {}, (1000, 800)
+        walk.remembered, walk.results, walk.statuses, walk.after_step = None, [], {}, {}
+        walk.frames_mirrored, walk.mirror_evidence, walk.crops, walk.measures = False, {}, {}, {}
+        walk.expected_card = walk.facts = None
+        walk.ax_events, walk.ax_event_count, walk.window_baseline = [], 0, set()
+        return walk, out
+
+    def host(self, tree_error=None, tree=None):
+        class Slow(FakeHost):
+            samples = []
+            def helper(self, *arguments):
+                if arguments[0] == "tree" and tree_error:
+                    self.calls.append(arguments)
+                    raise w.HelperTimeout("helper tree timed out after 30s")
+                if arguments[0] == "tree" and tree is not None:
+                    self.calls.append(arguments)
+                    return dict(tree)
+                return super().helper(*arguments)
+            def sample(self, pid, path):
+                self.samples.append(pid)
+                Path(path).write_text("Call graph:\n    3 Thread_1  DispatchQueue_1: main\n    + 3 handle  (in ModelPlan) + 12  [0x1] /Users/alice/secret/App.swift:9\n    + 3 read  (in libsystem.dylib) + 4  [0x2]\n")
+                return True
+            def web_content_pids(self, parent):
+                return [901]
+        host = Slow(windows=[{"id": 5}])
+        host.samples = []
+        return host
+
+    def test_timeout_returns_a_truncated_tree_and_saves_samples(self):
+        host = self.host(tree_error=True)
+        walk, out = self.walk(host, {})
+        tree = walk.tree()
+        self.assertTrue(tree["truncated"])
+        self.assertEqual(host.samples, [77, 901])
+        self.assertEqual(walk.ax_events[0]["sampled"], 2)
+        self.assertFalse(list(out.rglob("*")), "no raw sample may land in the uploaded folder")
+        text = json.dumps(walk.ax_events)
+        for leak in ("alice", "/Users", "Thread_1", "0x1"):
+            self.assertNotIn(leak, text)
+        self.assertEqual(walk.ax_events[0]["topFrames"], ["handle"])
+        self.assertEqual(walk.ax_events[0]["event"], "helper tree timed out after 30s")
+
+    def test_truncated_tree_from_the_helper_is_sampled_too(self):
+        host = self.host(tree={"windows": [], "extras": [], "truncated": True})
+        walk, _ = self.walk(host, {})
+        walk.tree()
+        self.assertEqual(host.samples, [77, 901])
+
+    def test_step_that_needs_only_windows_skips_the_tree_and_passes(self):
+        step = {"id": "s", "title": "t", "expected": "e", "shot": {}, "checks": [{"newWindow": True}]}
+        host = self.host(tree_error=True)
+        host.windows = [{"id": 5}]
+        walk, _ = self.walk(host, step)
+        walk.window_baseline = set()
+        with mock.patch.object(w, "window_ids", side_effect=[set(), {5}]):
+            record = walk.run_step(1, step)
+        self.assertEqual(record["status"], "pass")
+        self.assertIsNone(record["tree"])
+        self.assertFalse([c for c in host.calls if c[0] == "tree"])
+
+    def test_step_that_reads_the_tree_fails_on_truncation_and_records_the_event(self):
+        step = {"id": "s", "title": "t", "expected": "e", "shot": {}, "checks": [{"opened": "ax:x"}]}
+        host = self.host(tree_error=True)
+        walk, _ = self.walk(host, step)
+        with mock.patch.object(w, "window_ids", return_value=set()):
+            record = walk.run_step(1, step)
+        self.assertEqual(record["status"], "fail")
+        self.assertTrue(record["axEvents"])
+
+    def test_absent_check_fails_on_a_truncated_or_timed_out_tree(self):
+        # 1252-2 invariant: absence is never proven by incomplete evidence.
+        for host in (self.host(tree_error=True), self.host(tree={"windows": [], "extras": [], "truncated": True})):
+            walk, _ = self.walk(host, {})
+            with self.assertRaises(w.WalkthroughError):
+                walk.check({"absent": "ax:x"}, walk.out, {})
+            with self.assertRaises(w.WalkthroughError):
+                walk.op_assertAbsent({"target": "ax:x"})
+            self.assertFalse(walk.is_absent("ax:x"))
+
+    def test_absent_check_passes_on_a_complete_tree(self):
+        walk, _ = self.walk(self.host(tree={"windows": [], "extras": []}), {})
+        walk.check({"absent": "ax:x"}, walk.out, {})
+        walk.op_assertAbsent({"target": "ax:x"})
+
+    def test_await_absent_does_not_pass_on_an_incomplete_tree(self):
+        walk, _ = self.walk(self.host(tree_error=True), {})
+        clock = iter(range(0, 100, 10))
+        walk.host.now = lambda: next(clock)
+        walk.host.sleep = lambda s: None
+        with self.assertRaises(w.WalkthroughError):
+            walk.op_awaitAbsent({"target": "ax:x", "timeout": 15})
+
+    def test_only_children_of_the_app_are_sampled(self):
+        # 1252-1 invariant: only processes belonging to the app under test are sampled.
+        ps = "10 1 /usr/bin/other\n20 77 /x/com.apple.WebKit.WebContent\n30 1 /y/com.apple.WebKit.WebContent\n"
+        with mock.patch.object(w.subprocess, "run", return_value=mock.Mock(stdout=ps)):
+            self.assertEqual(w.Host("h").web_content_pids(77), [20])
+
+    def test_every_tree_predicate_fails_on_an_incomplete_tree(self):
+        # 1252-2 invariant: an incomplete tree proves nothing (absence, collapse, visibility).
+        walk, _ = self.walk(self.host(tree={"windows": [], "extras": [], "truncated": True}), {})
+        walk.remembered = [0, 0, 100, 100]
+        checks = [{"exists": "ax:x"}, {"opened": "ax:x"}, {"absent": "ax:x"}, {"checked": "ax:x"}, {"on": "ax:x"},
+                  {"moved": "ax:x"}, {"changed": "ax:x"}, {"cardNamed": True}, {"collapsed": "ax:x"},
+                  {"allOnScreen": "ax:x"}, {"fits": "ax:x"}, {"nonblank": "ax:x"}]
+        for check in checks:
+            with self.assertRaises(w.WalkthroughError, msg=str(check)):
+                walk.check(check, walk.out, {})
+        for action in ({"op": "toggleCockpit", "want": "open"}, {"op": "toggleCockpit", "want": "closed"},
+                       {"op": "when", "absent": "ax:x", "then": []}, {"op": "when", "present": "ax:x", "then": []},
+                       {"op": "when", "equals": {"target": "ax:x", "value": "1"}, "then": []}):
+            with self.assertRaises(w.WalkthroughError, msg=str(action)):
+                getattr(walk, "op_" + action["op"])(action)
 
 
 if __name__ == "__main__":

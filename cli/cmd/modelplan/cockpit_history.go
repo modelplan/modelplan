@@ -59,11 +59,14 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	now := cockpitHistoryNow()
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
+	coverage := map[string]string{}
+	var impLedger speed.ImportLedger
 	if s.cache != "" && len(allowed) != 0 {
 		ledger, ok := speed.LoadPerf(s.cache)
 		// Imported history (observed/imported.json) counts only for admitted sources, only before a
 		// source's first live day, and only while the file is readable.
-		impLedger, impOK := speed.LoadImported(s.cache)
+		var impOK bool
+		impLedger, impOK = speed.LoadImported(s.cache)
 		var impRows []speed.PerfRow
 		if impOK && !speed.Off() {
 			for _, r := range impLedger.Rows {
@@ -99,7 +102,19 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 		out.Sources = append(out.Sources, "local-history")
 		if perf != nil {
 			out.DailyFrom, out.Daily, out.Hourly = cockpitBuckets(*live, imported, allowed, now)
+			cleared := speed.LoadCleared(s.cache)
+			for source := range allowed {
+				if from := speed.SourceCoverageFrom(*live, impLedger, current, cleared, source); from != "" {
+					coverage[source] = from
+				}
+			}
 			out.Projects = cockpitProjects(perf.Projects(), projectLabels(), view.PublicModels)
+			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
+			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
+			if out.Cost != nil {
+				stale := snapshot.PublicationStaleAt(view.PublicCheckedAt, now)
+				out.Cost.PublicationStale = &stale
+			}
 			if ledger, ok := history.LoadPace(s.cache); ok {
 				pace := history.PaceView{Ledger: ledger, OK: true, Recording: !history.Off(), Now: now}
 				out.Cycles = cockpitCycles(pace.GroupsShowing(cockpitCycleScan), snapshot.SourceBindings(view.QuotaReport.Accounts, now), allowed, groups, view.PublicModels)
@@ -120,6 +135,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			}
 			out.Subscriptions = append(out.Subscriptions, entry)
 		}
+		cockpitSubscriptionUsage(&out, coverage, now)
 	}
 	return out, ctx.Err()
 }
@@ -127,6 +143,8 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 const (
 	cockpitHistoryDays = 182
 	cockpitOriginLive  = "live"
+	// cockpitHourlyLimit: 30 local days of 24 hours for each of the four sources, plus a repeated daylight-saving hour.
+	cockpitHourlyLimit = speed.HourlyKeepDays*24*4 + 4
 )
 
 // cockpitBuckets sums the ledgers across models. Only admitted sources count, and the days are
@@ -148,7 +166,7 @@ func cockpitBuckets(perf speed.PerfView, imported []speed.PerfRow, allowed map[s
 			days[[3]string{d.Day, d.Source, speed.OriginImport}] += d.ObservedOutputTokens
 		}
 	}
-	for _, h := range perf.Hourly() {
+	for _, h := range perf.HourlyDays(speed.HourlyKeepDays) {
 		if allowed[h.Source] {
 			hours[[3]string{h.Hour, h.Source, cockpitOriginLive}] += h.ObservedOutputTokens
 		}
@@ -179,7 +197,7 @@ func cockpitBuckets(perf speed.PerfView, imported []speed.PerfRow, allowed map[s
 	if from != nil && *from < first {
 		from = &first
 	}
-	return from, bucket(days, 728), bucket(hours, 192)
+	return from, bucket(days, 728), bucket(hours, cockpitHourlyLimit)
 }
 
 const (
@@ -312,12 +330,11 @@ func cockpitPublishedModels(r wire.CockpitEntityRanking, models []digest.Model) 
 	filter := func(w wire.CockpitEntityWindow) wire.CockpitEntityWindow {
 		top := []wire.CockpitRankedEntity{}
 		for _, e := range w.Top {
-			for source := range cockpitSourceScopes {
-				if id := cockpitModelID(e.Name, source, models); id != "unknown" {
-					e.Name = id
-					top = append(top, e)
-					break
-				}
+			// The ranking carries no tool: resolve once, unattributed, so harness aliases that disagree leave the
+			// row unknown instead of picking one by map order (macrevb-1352-3).
+			if id := cockpitModelID(e.Name, "", models); id != "unknown" {
+				e.Name = id
+				top = append(top, e)
 			}
 		}
 		w.Top = top
@@ -337,6 +354,6 @@ func cockpitEntityWindow(w speed.EntityWindow) wire.CockpitEntityWindow {
 }
 
 func cockpitHistorySums(s snapshot.PerfWindowSums) wire.CockpitHistorySums {
-	return wire.CockpitHistorySums{InputTokens: s.InputTokens, OutputTokens: s.OutputTokens, CacheReadTokens: s.CacheReadTokens, CacheWriteTokens: s.CacheWriteTokens,
+	return wire.CockpitHistorySums{TotalTokens: s.TotalTokens, ReasoningTokens: s.ReasoningTokens, InputTokens: s.InputTokens, OutputTokens: s.OutputTokens, CacheReadTokens: s.CacheReadTokens, CacheWriteTokens: s.CacheWriteTokens,
 		CacheHitRatio: s.CacheHitRatio, GenerationTps: s.GenerationTps, ObservedRequests: s.ObservedRequests, EligibleRequests: s.EligibleRequests}
 }

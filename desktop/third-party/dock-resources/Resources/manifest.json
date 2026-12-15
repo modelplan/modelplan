@@ -116,6 +116,13 @@
       "rights": "Vendor trademark; identification only; not covered by the ModelPlan visual license",
       "betaOnly": false
     },
+    "logo-opencode-outline": {
+      "path": "Marks/opencode-outline.svg",
+      "sha256": "bbb5a11eba17f4ccd96dd9f11c752548e56f93b257e4a98bef2db85daaf8f267",
+      "bytes": 179,
+      "rights": "Vendor trademark; identification only; not covered by the ModelPlan visual license",
+      "betaOnly": false
+    },
     "logo-qwen": {
       "path": "Marks/qwen.svg",
       "sha256": "3e999ddc896eccb1e978b1127fb1a83f05787379d1f8434907516c62806010f3",
@@ -165,8 +172,8 @@
     },
     "notice-vendors": {
       "path": "Marks/SOURCES.md",
-      "sha256": "3cb46555e5efea4fb2fe35b89ba1b45614a7f74163f32f5d1e80fdf4bb8d1159",
-      "bytes": 4077,
+      "sha256": "2175ba43d5d8fc489331aff78b7afa22c8daaff4159fe5dc1bcbe161550bab4f",
+      "bytes": 4231,
       "rights": "Source attribution; original third-party rights retained"
     }
   }

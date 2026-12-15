@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanSettings
+import ModelPlanCockpitWeb
 import ModelPlanShell
 
 public enum SettingsPresentationOrigin: Sendable { case userInitiated, restoration, programmatic }
@@ -12,17 +13,22 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     func hide()
 }
 
+/// A Settings surface whose Plugins pane can be redrawn when the plugin choices change outside it.
+@MainActor public protocol SettingsPluginsRefreshing: AnyObject { func refreshPlugins() }
+
 /// While Settings is open the app is a regular app (Dock icon, standard main menu, so Command-comma, -W and -Q
 /// work). Native-shell spec item 4: the app's one `PulseDockPresence` decides, so closing Settings while a detached
 /// cockpit is open keeps the Dock icon (the old Settings-only presence dropped it).
-@MainActor final class NativeSettingsWindowSurface: SettingsWindowSurface {
+@MainActor final class NativeSettingsWindowSurface: SettingsWindowSurface, SettingsPluginsRefreshing {
     private let presence: PulseDockPresence
     private var closeObserver: NSObjectProtocol?
-    private let controller: SettingsWindowController
+    let controller: SettingsWindowController
     init(editor: SettingsEditor, environment: @escaping @MainActor () -> SettingsEnvironment, scopeConsentEntry: ScopeConsentEntry?,
          presence: PulseDockPresence) {
         controller = SettingsWindowController(editor: editor, environmentProvider: environment, scopeConsentEntry: scopeConsentEntry)
         self.presence = presence
+        // G3-161: an engine update does not rebuild Settings while its window is closed; showing it refreshes once.
+        controller.defersContextRefreshWhileHidden = true
     }
     func prepare() async { await controller.prepare() }
     func show(paneID: String?) {
@@ -41,6 +47,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         controller.window?.makeKeyAndOrderFront(nil)
     }
     func hide() { controller.window?.orderOut(nil); presence.apply(closing: controller.window) }
+    func refreshPlugins() { controller.refreshCockpitPlugins() }
+    func attachCockpitPlugins(_ model: CockpitPluginSettingsModel) { controller.attachCockpitPlugins(model) }
+    /// The Plugins pane's rows as installed (for checks).
+    var cockpitPluginsViewForChecks: SettingsCockpitPluginsView? { controller.cockpitPluginsView }
 }
 
 /// Retain one per app. All Settings entry points share the existing application editor and one lazy window.
@@ -53,8 +63,64 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     private let activate: @MainActor () -> Void
     private let environment: @MainActor () -> SettingsEnvironment
     private let makeSurface: @MainActor (SettingsEditor) -> any SettingsWindowSurface
-    private var surface: (any SettingsWindowSurface)?
+    var surface: (any SettingsWindowSurface)? {
+        didSet { attachPlugins() }
+    }
+    /// Settings › Plugins (switch, interval, pin to page 1) edits this model.
+    public var cockpitPlugins: CockpitPluginSettingsModel? { didSet { attachPlugins() } }
+    private func attachPlugins() {
+        guard let cockpitPlugins, let native = surface as? NativeSettingsWindowSurface else { return }
+        native.attachCockpitPlugins(cockpitPlugins)
+    }
+    /// D376: a plugin turned off from the widget (or any edit that does not go through the Settings window) leaves an open
+    /// Plugins pane stale. Observes the bridge's choices (the model has one onChange, owned by the bridge) and redraws the
+    /// pane on the main actor.
+    public func attachCockpitPlugins(_ bridge: CockpitPluginBridge) {
+        cockpitPlugins = bridge.model
+        bridge.observeChoices { [weak self] _ in Task { @MainActor [weak self] in self?.refreshPlugins() } }
+    }
+    func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
+    private let presence: PulseDockPresence
+    var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
+    var checkTEUpdates: (() -> Void)?
+    var openTEPublicLink: ((URL) -> Void)?
+    private var teWindow: TEAuxiliaryPanel?
+    private var teObserver: UUID?
+    private var teConsentObserver: UUID?
+    private var teSubscriptions: TEManagedSubscriptions?
+
+    private func teSnapshot() -> [String: Any]? {
+        let editor = application.editor
+        guard let snapshot = editor.snapshot else { return nil }
+        let p = snapshot.preferences
+        let current = environment()
+        let dark = p.te.appearance == .night || (p.te.appearance == .system && current.darkAppearance)
+        var result: [String: Any] = ["version": 1, "locale": p.language.rawValue, "theme": dark ? "night" : "day",
+                "reduceMotion": p.motion == .on || (p.motion == .system && current.reduceMotion),
+                "appearance": p.te.appearance.rawValue, "motion": p.motion.rawValue, "contrast": p.te.contrast || current.increaseContrast,
+                "channel": p.updateChannel.rawValue, "canUpdate": editor.context.capabilities.updateServiceAvailable,
+                "keySounds": p.te.keySounds, "haptics": p.te.haptics, "selfTest": p.te.selfTest,
+                "appVersion": editor.context.about.version]
+        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+           build.count <= 32, build.range(of: #"^\d+(?:\.\d+){0,2}$"#, options: .regularExpression) != nil {
+            result["appBuild"] = build
+        }
+        if let teSubscriptions { result.merge(teSubscriptions.snapshot()) { _, value in value } }
+        return result
+    }
+
+    private func updateTE(_ intent: TEAuxiliaryPanel.Intent) {
+        guard canPresent() else { return }
+        switch intent {
+        case .link(let link): openTEPublicLink?(link.url)
+        case .manage(let tool, let action):
+            if let window = teWindow?.window { teSubscriptions?.perform(tool: tool, action: action, window: window) }
+        }
+    }
+
     private var request: UInt64 = 0
+    /// The native window's Plugins pane, when the native surface is in use (for checks).
+    var cockpitPluginsViewForChecks: SettingsCockpitPluginsView? { (surface as? NativeSettingsWindowSurface)?.cockpitPluginsViewForChecks }
 
     public init(application: SettingsApplicationCoordinator,
                 canPresent: @escaping @MainActor () -> Bool,
@@ -78,6 +144,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         }
         self.application = application; self.scopeConsentEntry = scopeConsentEntry; self.canPresent = canPresent; self.environment = resolveEnvironment
         self.activate = activate
+        self.presence = presence
         self.makeSurface = makeSurface ?? { NativeSettingsWindowSurface(editor: $0, environment: resolveEnvironment, scopeConsentEntry: scopeConsentEntry, presence: presence) }
         super.init()
     }
@@ -100,15 +167,72 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         }
     }
 
-    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic) async {
+    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic, teAbout: Bool = false,
+                        teSubscriptionsAllowed: Bool = true, subscriptionFocus: String? = nil) async {
         request &+= 1
         let current = request
         guard canPresent() else { return }
         application.update(environment: environment())
         await application.reload()
         guard current == request, canPresent() else { return }
+        let showsSubscriptions = paneID == "subscriptions" && teSubscriptionsAllowed && scopeConsentEntry != nil
+        if (teAbout || showsSubscriptions), let makeTEWindow {
+            let panel: TEAuxiliaryPanel?
+            if let teWindow { panel = teWindow } else { panel = await makeTEWindow() }
+            guard current == request, canPresent() else { return }
+            if let panel {
+                let pane: TEAuxiliaryPanel.Kind = showsSubscriptions ? .subscriptions : .about
+                if panel.kind != pane { panel.close() }
+                teWindow = panel
+                panel.onIntent = { [weak self] in self?.updateTE($0) }
+                panel.onClose = { [weak self] window in
+                    self?.teSubscriptions?.cancel()
+                    self?.teSubscriptions = nil
+                    self?.presence.apply(closing: window)
+                }
+                if showsSubscriptions, let entry = scopeConsentEntry {
+                    teSubscriptions?.cancel()
+                    let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: subscriptionFocus)
+                    management.refresh = { [weak self] in
+                        if let self, let state = self.teSnapshot() { self.teWindow?.update(state) }
+                    }
+                    management.openOriginal = { [weak self] tool in
+                        Task { await self?.present(paneID: "subscriptions", origin: .userInitiated,
+                                                   teSubscriptionsAllowed: false, subscriptionFocus: tool) }
+                    }
+                    management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
+                    teSubscriptions = management
+                    if teConsentObserver == nil {
+                        teConsentObserver = entry.controller.observe { [weak self] in self?.teSubscriptions?.factsChanged() }
+                    }
+                } else {
+                    teSubscriptions?.cancel()
+                    teSubscriptions = nil
+                }
+                if teObserver == nil {
+                    teObserver = application.editor.observeChanges { [weak self] in
+                        if let self, let state = self.teSnapshot() { self.teWindow?.update(state) }
+                    }
+                }
+                surface?.hide()
+                if case .userInitiated = origin { activate() }
+                panel.show(pane, state: teSnapshot() ?? [:])
+                if let window = panel.window { presence.track(window); presence.apply() }
+                return
+            }
+        }
+        teWindow?.close()
         if surface == nil { surface = makeSurface(application.editor) }
         guard let surface else { return }
+        if let native = surface as? NativeSettingsWindowSurface {
+            native.controller.showsTESurfaceControls = makeTEWindow != nil
+            native.controller.usesTESettingsContent = makeTEWindow != nil
+            if makeTEWindow != nil, scopeConsentEntry != nil {
+                native.controller.openSubscriptionManager = { [weak self] in
+                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+                }
+            }
+        }
         await surface.prepare()
         guard current == request, canPresent() else { return }
         // The surface may reload its shared editor while preparing; forward that committed truth too.
@@ -117,6 +241,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         if case .userInitiated = origin { activate() }
         guard current == request, canPresent() else { return }
         surface.show(paneID: paneID)
+        if let subscriptionFocus {
+            scopeConsentEntry?.view.revealConnectTarget(subscriptionFocus)
+        }
         // The first activation ran while the app was still an accessory; once Settings has made it a regular app
         // (menu bar, Dock icon) activate again on the next turn so the menu bar and window really come forward.
         if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
@@ -126,5 +253,6 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     public func suspend() {
         request &+= 1
         surface?.hide()
+        teWindow?.close()
     }
 }

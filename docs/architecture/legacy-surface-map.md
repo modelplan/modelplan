@@ -2,6 +2,8 @@
 
 Inventory date: 2026-10-29. Evidence is pinned to public main at [`d223cca6a4d6`](https://github.com/modelplan/modelplan/commit/d223cca6a4d6d695141e3a2b66739c3acc10ad48). This is a read-only migration inventory, not approval to remove a command, package, fixture, test or asset. No runtime behavior is changed by this document.
 
+D682 (2026-12-10): the Tauri app (`desktop/app`, `desktop/src-tauri`) was removed. Rows below that name Tauri as a consumer are historical; the Go commands and goldens they list stay until a separate change retires them.
+
 The retirement unit is the old app adapter and its consumers, not everything with “desktop” or “contract” in its name. The packaged native constructor still builds `BundledCLI` and `ConsentGatedDesktopTransport`; the Tauri shell separately executes `desktop --json`. Public plugins and the Skill use several of the same CLI commands. The new server itself uses the consent, quota, publication, history, store and rows implementation.
 
 [native composition](https://github.com/modelplan/modelplan/blob/d223cca6a4d6d695141e3a2b66739c3acc10ad48/desktop/native/ModelPlanAppIntegration/Sources/ModelPlanCommunityApp/CommunityApp.swift#L18); [Tauri invocation](https://github.com/modelplan/modelplan/blob/d223cca6a4d6d695141e3a2b66739c3acc10ad48/desktop/src-tauri/src/lib.rs#L156); [production app-server constructor](https://github.com/modelplan/modelplan/blob/d223cca6a4d6d695141e3a2b66739c3acc10ad48/cli/cmd/modelplan/app_server.go#L61).

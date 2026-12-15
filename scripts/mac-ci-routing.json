@@ -1,0 +1,80 @@
+{
+  "_doc": "D512 (2026-11-30): per-job Mac CI routing. Checked by scripts/tests/mac-ci-routing.test.mjs against the workflows and docs/mac-ci.md. route self-hosted = keeps exactly the if/os/task lines in snapshot (refresh with node scripts/mac-ci-routing.mjs --write after a deliberate decision); hosted = must not name a self-hosted label.",
+  "jobs": [
+    {
+      "workflow": "desktop.yml",
+      "job": "native",
+      "route": "self-hosted",
+      "via": "trusted-mac",
+      "os": "macos-latest",
+      "reason": "GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted",
+      "snapshot": "0468d4e956a80603"
+    },
+    {
+      "workflow": "desktop.yml",
+      "job": "native-owner-gui",
+      "route": "self-hosted",
+      "via": "trusted-mac",
+      "os": "macos-latest",
+      "reason": "ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts)",
+      "snapshot": "fa13148164c3b9da"
+    },
+    {
+      "workflow": "desktop.yml",
+      "job": "runner-probe",
+      "route": "self-hosted",
+      "via": "trusted-mac",
+      "os": "macos-latest",
+      "reason": "probes the owner runners themselves",
+      "snapshot": "1b5e75dc2cf77396"
+    },
+    {
+      "workflow": "mac-compile.yml",
+      "job": "compile",
+      "route": "self-hosted",
+      "via": "runs-on",
+      "reason": "owner compile pool (D486); hosted overflow is the separate compile-hosted job",
+      "snapshot": "d04586c6a7223af3"
+    },
+    {
+      "workflow": "desktop.yml",
+      "job": "native-headless",
+      "route": "hosted",
+      "via": "trusted-mac",
+      "os": "macos-latest",
+      "reason": "D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head"
+    },
+    {
+      "workflow": "desktop.yml",
+      "job": "native-hosted",
+      "route": "hosted",
+      "via": "trusted-mac",
+      "os": "matrix",
+      "reason": "D62 hosted GUI pool (macos-15 has a window server)"
+    },
+    {
+      "workflow": "u11-native.yml",
+      "job": "native",
+      "route": "hosted",
+      "via": "trusted-mac",
+      "os": "macos-15",
+      "reason": "13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error)"
+    },
+    {
+      "workflow": "u4b-engine-client.yml",
+      "job": "transport",
+      "route": "hosted",
+      "via": "trusted-mac",
+      "os": "macos-15",
+      "reason": "D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min"
+    },
+    {
+      "workflow": "u6-engine-store-core.yml",
+      "job": "sequences",
+      "route": "hosted",
+      "via": "trusted-mac",
+      "os": "macos-15",
+      "reason": "D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min"
+    }
+  ]
+}

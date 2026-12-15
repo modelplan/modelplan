@@ -432,6 +432,7 @@ func openCodeSavedLogin(t *testing.T) func() map[string]string {
 
 // D90 + D230 (owner 2026-11-14): the key the user entered first, then OPENCODE_API_KEY. OpenCode's own saved login is never read,
 // copied or sent (detection only checks that it exists), whatever else is or is not set (macrev2-795-10).
+// Its own opt-in scope (owner 2026-12-01) is undecided here; with it allowed see d529_opencode_store_test.go.
 func TestOpenCodeGoSourceOrder(t *testing.T) {
 	for _, c := range []struct {
 		name        string
@@ -876,6 +877,52 @@ func TestRefreshBeginningInTheMiddleOfAKeyChangeDoesNotWriteTheOldReadingBack(t 
 	}
 }
 
+// After a key replace or remove the reference-only entry has no observation time and no reading: it is "not read yet",
+// never "stale" (an age check on a zero ObservedAt), and it keeps its request deadline.
+func TestGLMReferenceOnlyEntryIsNotReadYetNotStale(t *testing.T) {
+	for _, change := range []string{"replace", "remove"} {
+		t.Run(change, func(t *testing.T) {
+			isolateHome(t)
+			ks := &keyServer{body: zaiOKBody}
+			useClient(t, ks.serve(t), "api.z.ai")
+			p := nativePaths(t)
+			t.Setenv("Z_AI_API_KEY", fakeOtherKey)
+			if err := SetManualKey(p.Cache, "zai", fakeZaiKey, "global"); err != nil {
+				t.Fatal(err)
+			}
+			refreshWith(t, p, "zai")
+			var err error
+			if change == "replace" {
+				err = SetManualKey(p.Cache, "zai", "replacement-key", "global")
+			} else {
+				err = RemoveManualKey(p.Cache, "zai")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := loadNative(p.Cache).Providers[0]
+			if !entry.ObservedAt.IsZero() || entry.NativeNextAttemptAt == nil {
+				t.Fatalf("fixture is not a reference-only entry with a deadline: %+v", entry)
+			}
+			var r Report
+			applyNative(&r, p, entry.NativeNextAttemptAt.Add(-time.Minute))
+			for _, s := range r.Sources {
+				if s.Source != "native:zai" {
+					continue
+				}
+				if s.Status == "stale" || s.ErrorCode == "stale_reading" || s.Status != "missing" || s.Reason != "not read yet" {
+					t.Fatalf("reference-only entry reported as %+v", s)
+				}
+				if loadNative(p.Cache).Providers[0].NativeNextAttemptAt == nil {
+					t.Fatal("request deadline lost")
+				}
+				return
+			}
+			t.Fatalf("no native:zai source in %+v", r.Sources)
+		})
+	}
+}
+
 func TestGLMKeyChangeClearsReadingKeepsDetectedReference(t *testing.T) {
 	for _, change := range []string{"replace", "remove"} {
 		t.Run(change, func(t *testing.T) {
@@ -1056,7 +1103,7 @@ func TestGLMKeyChangeCacheFailureKeepsCredential(t *testing.T) {
 			}
 			used := 61.0
 			at := time.Now().UTC()
-			seed := nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{{Provider: "zai", Source: "api", Plan: "Synthetic old account", Status: "ok", ObservedAt: at, DetectedKeyRef: "detected-ref", SubscriptionRef: "0123456789abcdef", Windows: []Window{{Kind: "five_hour", UsedPercent: &used, ObservedAt: at}}}}}
+			seed := nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{{Provider: "zai", Source: "api", Plan: "Synthetic old account", Status: "ok", ObservedAt: at, DetectedKeyRef: "detected-ref", SubscriptionRef: "0123456789abcdef", ManualKeyGeneration: manualKeyGenerations(p.Cache)["zai"], Windows: []Window{{Kind: "five_hour", UsedPercent: &used, ObservedAt: at}}}}}
 			b, _ := json.Marshal(seed)
 			if err := writeAtomic(nativePath(p.Cache), b); err != nil {
 				t.Fatal(err)

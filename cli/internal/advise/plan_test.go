@@ -61,7 +61,8 @@ func glmDigest(flashInClaudeCode bool) *digest.Digest {
 // glmSession: Claude Code on GLM through Z.ai; Z.ai passes no usage windows to the status line.
 func glmSession(effort, endpoint string) quota.Account {
 	return quota.Account{Source: "claude-code", ObservedAt: now.Add(-time.Minute), Windows: []quota.Window{},
-		Harness: &quota.Harness{Model: "glm-5.3[1m]", Effort: effort, Endpoint: endpoint}}
+		Subscription: &quota.Binding{Ref: "fixture-subscription", Status: "verified"},
+		Harness:      &quota.Harness{Model: "glm-5.3[1m]", Effort: effort, Endpoint: endpoint}}
 }
 
 // session: the events about the Claude Code session; a declared plan's own rate hints (off-peak
@@ -83,7 +84,8 @@ func declared(plan, gen string) quota.Account {
 // zaiReading: the Z.ai plan's five-hour window as CodexBar read it.
 func zaiReading(used float64, resetIn time.Duration) quota.Account {
 	a := quota.Account{Source: "codexbar:zai", ObservedAt: now.Add(-time.Minute), Via: "codexbar",
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: at(resetIn), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}}}
+		Subscription: &quota.Binding{Ref: "fixture-subscription", Status: "verified"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: at(resetIn), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}}}
 	quota.Evaluate(&a, now)
 	return a
 }
@@ -208,5 +210,29 @@ func TestUndeclaredListsThePlansThatMeterTheModel(t *testing.T) {
 	claude := claude("medium", 30, time.Hour, 300)
 	if m, _ := Undeclared(&claude, quota.Report{}, d); m != nil {
 		t.Fatal("Claude on Claude's plan is not another vendor's model")
+	}
+}
+
+func TestLinkBorrowsOnlyTheMatchedSubscription(t *testing.T) {
+	d := glmDigest(false)
+	a := glmSession("max", zai)
+	a.Subscription = nil
+	plan := declared("zhipu-global-pro", "legacy-v2")
+	first, second := zaiReading(25, time.Hour), zaiReading(88, time.Hour)
+	first.Subscription = &quota.Binding{Status: "verified", Ref: "sub_a"}
+	second.Subscription = &quota.Binding{Status: "verified", Ref: "sub_b"}
+	for _, accounts := range [][]quota.Account{{plan, first, second}, {plan, second, first}} {
+		report := quota.Report{Accounts: accounts}
+		effective, linked := Link(&a, report, d)
+		if linked == nil || len(effective.Windows) != 0 {
+			t.Errorf("unbound session borrowed %+v (linked plan %v)", effective.Windows, linked != nil)
+		}
+
+		bound := a
+		bound.Subscription = first.Subscription
+		effective, linked = Link(&bound, report, d)
+		if linked == nil || len(effective.Windows) != 1 || *effective.Windows[0].UsedPercent != 25 {
+			t.Errorf("bound session borrowed %+v, want subscription A (25%% used)", effective.Windows)
+		}
 	}
 }

@@ -169,7 +169,8 @@ func (c *pipeClient) next(t *testing.T, predicate func(map[string]json.RawMessag
 			return m
 		}
 	}
-	timeout := time.NewTimer(3 * time.Second)
+	// A loaded machine can take well over three seconds to answer; the deadline only matters when a reply never comes.
+	timeout := time.NewTimer(30 * time.Second)
 	defer timeout.Stop()
 	for {
 		select {

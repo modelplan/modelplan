@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: MIT
+// Local push preflight (D481): runs only the cheap checks that matter for the diff against origin/main, one at a time,
+// and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
+//   node scripts/preflight.mjs [--strict] [--pr-body <file>] [--te-proto-diff[=strict]]
+// Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
+// third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
+// never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
+// Selected by the diff alone: skill copies (package-skill --check), related WebKit specs (at most 8, one file at a time;
+// the rest are printed as "CI will run"), the GUI-map script tests, and go test -short for the changed Go packages plus their importers (all packages when cli/go.mod or go.sum change; CI runs the long tests). Without Playwright WebKit the specs print SKIP and
+// the stamp records it; --strict refuses the stamp instead.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, posix, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { findRouteContracts } from "./merge-gates/route-contracts.mjs";
+import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
+import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
+
+export const STAMP_HEADER = "preflight v1";
+const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
+const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
+const BROWSER = "desktop/tests/cockpit/browser/";
+export const WEBKIT_CAP = 8;
+const SKILL_PATHS = ["skills/model-plan/", "claude-code/skills/", "codex/skills/", "scripts/package-skill.mjs"];
+const GUI_MAP_PATHS = [/^desktop\/native\/.*\.swift$/, /^desktop\/native\/tools\/ci\/gui-test-map\.json$/, /^scripts\/merge-gates\//];
+const GENERIC_NAMES = new Set(["index.html", "main.ts", "package.json"]);
+// Inputs of scripts/third-party-notices.py; the same list repo-checks.yml scopes its notices step by.
+export const NOTICE_INPUTS = /^(desktop|cli|clients|LICENSES)\/|^go\.work(\.sum)?$|(^|\/)Package\.(swift|resolved)$|^\.github\/workflows\/(release|repo-checks)\.yml$|^scripts\/third-party-notices\.py$|^scripts\/tests\/test_third_party_notices\.py$/;
+const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
+
+// Which WebKit specs relate to the changed files, best first. Score 3: the spec itself changed. 2: it imports a changed
+// module (or a file below a changed directory). 1: it names a changed file (e.g. cockpit.css, a string-table file) in its
+// text, or shares its stem with a changed cockpit file. Returns [{spec, score}] sorted by score, then path.
+// The notices script reports a failed `go list` as "notice check failed: Command '['go', ...". With GOPROXY=off that is a missing module cache, not a notice problem.
+export const NOTICE_GO_FAILURE = /notice check failed: Command '\['go',/;
+export const NOTICE_CACHE_SKIP = "pr-format: third-party notices: Go module cache missing; CI runs this check";
+// A failed run step whose output matches c.skipWhen is a SKIP (returns c.skipNote); any other failure stays a failure (null).
+export function stepSkip(c, output) {
+  return c.skipWhen && c.skipWhen.test(output) ? (c.skipNote ?? c.name) : null;
+}
+
+export function relatedWebkitSpecs(changed, browserSpecs) {
+  const changedSet = new Set(changed);
+  const watched = changed.filter((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f));
+  const mentionable = watched.map((f) => basename(f)).filter((n) => n.length >= 8 && !GENERIC_NAMES.has(n));
+  const out = [];
+  for (const [spec, text] of Object.entries(browserSpecs)) {
+    let score = 0;
+    if (changedSet.has(spec)) score = 3;
+    else {
+      const imports = importedPaths(spec, text).flatMap((p) => [p, ...changed.filter((c) => c.startsWith(`${p}/`))]);
+      if (imports.some((p) => changedSet.has(p))) score = 2;
+      else if (mentionable.some((n) => text.includes(n)) || watched.some((c) => stem(c) === stem(spec).replace(/\.spec$/, ""))) score = 1;
+    }
+    if (score) out.push({ spec, score });
+  }
+  return out.sort((a, b) => b.score - a.score || a.spec.localeCompare(b.spec));
+}
+
+// Relative module paths a test file mentions: import/export-from, dynamic import and new URL('...', import.meta.url).
+export function importedPaths(testPath, text) {
+  const found = new Set();
+  const re = /(?:from\s*|import\s*\(?\s*|new\s+URL\(\s*)['"`](\.{1,2}\/[^'"`]+)['"`]/g;
+  for (const m of text.matchAll(re)) {
+    const p = posix.normalize(posix.join(posix.dirname(testPath), m[1]));
+    found.add(p);
+    // The cockpit compiles to <cockpit>/.tmp/compiled/<src path>.js (tsconfig rootDir "."): map back to the TypeScript source.
+    const c = p.match(/^(.*?)\/\.tmp\/compiled\/(.+)\.js$/);
+    if (c) found.add(`${c[1]}/${c[2]}.ts`);
+  }
+  return [...found];
+}
+
+// Local go test runs -short (the fsync-heavy tests skip themselves; CI's full Check runs without -short) with a per-package
+// timeout, so one slow package fails by name instead of consuming the whole step. The step itself gets room for many packages.
+export const GO_TEST_FLAGS = ["-short", "-timeout", "600s"];
+export const GO_STEP_TIMEOUT_MS = 3600000;
+
+// The changed Go directories plus every directory that imports one of them, directly or through other packages (closure over
+// goImporters {dir: [imported dirs]}). Deleted directories stay in the result; the caller drops those that no longer exist.
+export function goAffectedDirs(changedDirs, goImporters = {}) {
+  const affected = new Set(changedDirs);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [dir, imps] of Object.entries(goImporters)) {
+      if (!affected.has(dir) && imps.some((i) => affected.has(i))) { affected.add(dir); grew = true; }
+    }
+  }
+  return [...affected];
+}
+
+// Per-package result lines of a go test run ("ok  pkg 12.3s", "FAIL pkg 600.0s", timeouts), for the preflight log.
+export function goPackageLines(output) {
+  return output.split("\n").filter((l) => /^(ok|FAIL|\?)\s/.test(l) || /^--- FAIL/.test(l) || /panic: test timed out after/.test(l)).map((l) => l.trimEnd());
+}
+
+// Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
+// scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, teProtoDiff = false, teProtoDiffOut = null }) {
+  const checks = [
+    { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
+    { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
+  ];
+  const changedSet = new Set(changed);
+  const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
+
+  if (changed.some((f) => f.startsWith("desktop/cockpit/") || f.startsWith(COCKPIT_UNIT))) {
+    // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
+    // build cannot fail and a stale ignored build cannot pass.
+    const cockpit = "desktop/cockpit";
+    if (!cockpitDepsInstalled) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
+    checks.push({ name: "cockpit wire check", kind: "run", cmd: "node", args: ["generate-wire.mjs", "--check"], cwd: cockpit });
+    checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
+    checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
+    checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
+    const related = Object.keys(cockpitTests)
+      .filter((t) => t !== LANGUAGE_AUDIT)
+      .filter((t) => {
+        if (changedSet.has(t)) return true;
+        const imports = cockpitTests[t].flatMap((p) => [p, ...changed.filter((c) => c.startsWith(`${p}/`))]);
+        return imports.some((p) => changedSet.has(p)) || changed.some((c) => c.startsWith("desktop/cockpit/") && stem(c) === stem(t));
+      })
+      .sort();
+    nodeTest("cockpit unit tests for changed files", related);
+  }
+  if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
+    checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
+  }
+  if (changed.some((f) => NOTICE_INPUTS.test(f))) {
+    // pr-format (D664): the third-party notices check repo-checks runs; it reads Go module metadata, so it needs go.
+    if (goAvailable && pythonAvailable) checks.push({ name: "pr-format: third-party notices", kind: "run", cmd: "python3", args: ["scripts/third-party-notices.py"], env: { GOPROXY: "off" }, skipWhen: NOTICE_GO_FAILURE, skipNote: NOTICE_CACHE_SKIP });
+    else checks.push({ name: "pr-format: third-party notices", kind: "note", skipped: true, note: "files covered by third-party notices changed; scripts/third-party-notices.py needs go and python3 (not both on PATH), so CI will run it" });
+  }
+  if (changed.some((f) => SKILL_PATHS.some((p) => f.startsWith(p)))) {
+    checks.push({ name: "skill copies", kind: "run", cmd: "node", args: ["scripts/package-skill.mjs", "--check"] });
+  }
+  let scriptRelated = [];
+  if (changed.some((f) => f.startsWith("scripts/") || f.startsWith(".github/"))) {
+    const names = changed.filter((f) => f.startsWith("scripts/") || f.startsWith(".github/")).map((f) => basename(f));
+    scriptRelated = Object.keys(scriptTests)
+      .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
+      .sort();
+    nodeTest("script tests for changed files", scriptRelated);
+  }
+  if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
+    // The GUI map test plus every script test that reads the map; tests the check above already runs are not run twice.
+    const guiTests = Object.keys(scriptTests)
+      .filter((t) => t === "scripts/tests/gui-test-map.test.mjs" || scriptTests[t].includes("gui-test-map"))
+      .filter((t) => !scriptRelated.includes(t))
+      .sort();
+    nodeTest("GUI map tests", guiTests);
+  }
+  if (changed.some((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f) || f.startsWith(BROWSER))) {
+    const related = relatedWebkitSpecs(changed, browserSpecs)
+      .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
+    const run = related.slice(0, WEBKIT_CAP).map((r) => r.spec);
+    const rest = related.slice(WEBKIT_CAP).map((r) => r.spec);
+    if (!related.length) checks.push({ name: "webkit", kind: "note", note: "no WebKit spec relates to the changed cockpit files (CI runs the full WebKit suite)" });
+    else if (!webkitAvailable) checks.push({ name: "webkit", kind: "note", skipped: true, note: `Playwright WebKit is not installed; ${related.length} related spec(s) were not run locally (${related.map((r) => basename(r.spec)).join(", ")}). Install with: npx playwright install webkit (in desktop/cockpit)` });
+    else {
+      const cockpit = "desktop/cockpit";
+      if (!cockpitDepsInstalled && !checks.some((c) => c.name === "cockpit dependencies")) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
+      checks.push({ name: "cockpit official build", kind: "run", cmd: "node", args: ["build.mjs", "--official"], cwd: cockpit });
+      for (const spec of run) {
+        checks.push({ name: "webkit spec", kind: "run", cmd: "node", args: ["node_modules/@playwright/test/cli.js", "test", "--config", "../tests/cockpit/playwright.config.mjs", `browser/${basename(spec).replace(/\./g, "\\.")}$`], cwd: cockpit });
+      }
+      if (rest.length) checks.push({ name: "webkit", kind: "note", note: `CI will run ${rest.length} more related spec(s) not run here (cap ${WEBKIT_CAP}): ${rest.map((r) => basename(r)).join(", ")}` });
+    }
+  }
+  if (findRouteContracts(changed).length) {
+    if (goAvailable) checks.push({ name: "reader route contracts", kind: "run", cmd: "node",
+      args: ["scripts/merge-gates/route-contracts.mjs", ...changed], timeoutMs: GO_STEP_TIMEOUT_MS });
+    else checks.push({ name: "reader route contracts", kind: "note", skipped: true, note: "Go is unavailable; hosted CI runs the affected reader route tests" });
+  }
+  const goFiles = changed.filter((f) => f.startsWith("cli/") && f.endsWith(".go"));
+  const goModChanged = changed.some((f) => f === "cli/go.mod" || f === "cli/go.sum");
+  if (goModChanged) {
+    // A dependency change can break any package: test them all (still -short; CI runs the long tests).
+    if (goAvailable) {
+      checks.push({ name: "go vet (all packages)", kind: "run", cmd: "go", args: ["vet", "./..."], cwd: "cli" });
+      checks.push({ name: "go test (all packages)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, "./..."], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
+    } else checks.push({ name: "go", kind: "note", note: "cli/go.mod or go.sum changed; Go tests run in CI (go is not on PATH)" });
+  } else if (goFiles.length) {
+    if (goAvailable) {
+      const dirOf = (f) => posix.relative("cli", posix.dirname(f)) || ".";
+      const changedDirs = new Set(goFiles.map(dirOf));
+      const exists = (d) => (goExistingDirs ? goExistingDirs.has(d) : true);
+      const gone = [...changedDirs].filter((d) => !exists(d));
+      // Surviving packages that import a deleted package must still build.
+      const pkgs = goAffectedDirs([...changedDirs], goImporters).filter(exists).sort().map((d) => (d === "." ? "." : `./${d}`));
+      if (pkgs.length) {
+        checks.push({ name: "go vet (changed packages and importers)", kind: "run", cmd: "go", args: ["vet", ...pkgs], cwd: "cli" });
+        checks.push({ name: "go test (changed packages and importers)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, ...pkgs], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
+      } else checks.push({ name: "go", kind: "note", note: "only deleted Go packages changed and nothing imports them" });
+    } else checks.push({ name: "go", kind: "note", note: "cli/** Go files changed; Go tests run in CI (go is not on PATH)" });
+  }
+  if (teProtoDiff) {
+    // Opt-in (--te-proto-diff[=strict] or TE_PROTO_DIFF=1|strict): renders the D24 prototype and the built TE cockpit side by side and writes
+    // a report. A missing prototype page is a recorded SKIP; strict also fails on unexplained differences. docs: desktop/cockpit/README.md.
+    const cockpit = "desktop/cockpit";
+    if (!cockpitDepsInstalled && !checks.some((c) => c.name === "cockpit dependencies")) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
+    checks.push({ name: "te-proto-diff", kind: "run", cmd: "node", args: [`${cockpit}/tools/te-proto-diff.mjs`, ...(teProtoDiff === "strict" ? ["--strict"] : []), ...(teProtoDiffOut ? ["--out", teProtoDiffOut] : [])],
+      timeoutMs: 1800000, skipWhen: /te-proto-diff: SKIP/, skipNote: "te-proto-diff: prototype page not found (set TE_PROTO_HTML or pass --proto); step skipped" });
+  }
+  checks.push({ name: "swift", kind: "note", note: "Swift is never checked here (not available on Linux); it runs in Mac CI" });
+  return checks;
+}
+
+// Opt-in TE prototype diff: --te-proto-diff, --te-proto-diff=strict, or TE_PROTO_DIFF=1|strict. Returns false | "report" | "strict".
+export function teProtoDiffMode(argv = [], env = {}) {
+  const flag = argv.find((a) => a === "--te-proto-diff" || a.startsWith("--te-proto-diff="));
+  const v = flag ? (flag.split("=")[1] ?? "1") : env.TE_PROTO_DIFF;
+  return v === "strict" ? "strict" : v && v !== "0" ? "report" : false;
+}
+
+// A free loopback port for this run's cockpit WebKit server (passed to the specs as COCKPIT_TEST_PORT), so parallel
+// preflights never collide on the fixed CI port.
+export function freePort() {
+  return new Promise((ok, no) => {
+    const s = createServer();
+    s.once("error", no);
+    s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); });
+  });
+}
+
+// Runs a command in its own process group so a timeout, a signal or our own exit kills the whole tree (playwright's web
+// server is a grandchild). Resolves {status, stdout, stderr, error, timedOut}; never rejects.
+const groups = new Set();
+const killGroup = (pid) => { try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ } };
+const sweepGroups = () => { for (const pid of groups) killGroup(pid); groups.clear(); };
+process.on("exit", sweepGroups);
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { sweepGroups(); process.exit(130); });
+export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
+  return new Promise((ok) => {
+    const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let error = null;
+    let timedOut = false;
+    groups.add(child.pid);
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.once("error", (e) => { error = e; });
+    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
+    child.once("close", (status) => {
+      clearTimeout(timer);
+      killGroup(child.pid); // sweep stragglers the command left in its group
+      groups.delete(child.pid);
+      ok({ status: timedOut ? null : status, stdout, stderr, error, timedOut });
+    });
+  });
+}
+
+// The PR body draft to check: --pr-body <path>, else PR_BODY_FILE, else .pr-body.md in the worktree root (gitignored), else
+// PR_BODY.md in the git common dir (.git/PR_BODY.md), else null.
+export function prBodyFile(root, env = process.env, exists = existsSync, argv = [], common = null) {
+  const i = argv.indexOf("--pr-body");
+  if (i >= 0 && argv[i + 1]) return resolve(root, argv[i + 1]);
+  if (env.PR_BODY_FILE) return resolve(root, env.PR_BODY_FILE);
+  for (const p of [resolve(root, ".pr-body.md"), ...(common ? [resolve(common, "PR_BODY.md")] : [])]) if (exists(p)) return p;
+  return null;
+}
+
+// pr-format (D664): the body rules that scripts/check-pr-body.mjs does not cover, from the gate's own code, plus what a body
+// must contain for this diff. Reference:/Ported from:/Deviations: (D239, D507) and Decisions: test titles (D493) are checked by
+// check-pr-body.mjs (bodyVerdict). paths: changed repo-relative paths. body: the draft text, or null when there is no draft.
+// Returns {fails: [string], needs: [string]}; needs is what the body must contain, printed when there is no draft.
+export function prFormatReport(body, paths) {
+  const fails = [];
+  const needs = [];
+  const groups = referenceGroups(paths);
+  if (groups.length) {
+    needs.push(`Reference: <app>@<sha> <path>  (areas: ${groups.map((g) => g.name).join(", ")}), or Reference: none (<reason of 20+ characters>)`);
+    if (portTouch(paths)) needs.push("Ported from: (one '- <app>@<sha> <their path>:<fn> -> <our path>:<fn>' line per behaviour) and Deviations: none, or one line per deviation with its reason");
+  }
+  if (visualPathsChanged(paths)) {
+    needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
+    if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
+  }
+  needs.push("Decisions: D<n> ... (if you cite decisions): each D<n> needs an added test whose title names it as a delimited token, or write 'D<n> (no-build)'");
+  return { fails, needs };
+}
+
+const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+// Go directories (relative to cli/) present in the tree, and for each the cli packages it imports.
+function goInfo(root) {
+  const files = git(["ls-files", "cli"], root).split("\n").filter((f) => f.endsWith(".go"));
+  const mod = (readFileSync(resolve(root, "cli/go.mod"), "utf8").match(/^module\s+(\S+)/m) || [])[1];
+  const goExistingDirs = new Set();
+  const goImporters = {};
+  for (const f of files) {
+    const d = posix.relative("cli", posix.dirname(f)) || ".";
+    goExistingDirs.add(d);
+    if (!mod) continue;
+    const text = readFileSync(resolve(root, f), "utf8");
+    const set = (goImporters[d] ??= []);
+    for (const m of text.matchAll(new RegExp(`"${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:/([^"]+))?"`, "g"))) set.push(m[1] ?? ".");
+  }
+  return { goExistingDirs, goImporters };
+}
+
+// Runs fn(snapshotDir) inside a temporary detached worktree of exactly `sha`, and always removes it. Checks read this
+// snapshot, never the user's worktree, so the user can switch branches mid-run and the receipt still describes `sha`.
+export function withSnapshot(root, sha, fn) {
+  const { snap, cleanup } = openSnapshot(root, sha);
+  try {
+    return fn(snap);
+  } finally {
+    cleanup();
+  }
+}
+
+// Same, for an async fn (the checks run in process groups and are awaited).
+export async function withSnapshotAsync(root, sha, fn) {
+  const { snap, cleanup } = openSnapshot(root, sha);
+  try {
+    return await fn(snap);
+  } finally {
+    cleanup();
+  }
+}
+
+function openSnapshot(root, sha) {
+  const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
+  const snap = resolve(common, "preflight", `snap-${sha.slice(0, 12)}-${process.pid}`);
+  mkdirSync(dirname(snap), { recursive: true });
+  git(["worktree", "add", "--detach", "--force", snap, sha], root);
+  const cleanup = () => {
+    try { git(["worktree", "remove", "--force", snap], root); } catch { /* fall through */ }
+    rmSync(snap, { recursive: true, force: true });
+    try { git(["worktree", "prune"], root); } catch { /* best effort */ }
+  };
+  return { snap, cleanup };
+}
+
+const webkitInstalled = () => {
+  const dir = process.env.PLAYWRIGHT_BROWSERS_PATH || resolve(process.env.HOME ?? "", ".cache/ms-playwright");
+  return existsSync(dir) && readdirSync(dir).some((d) => /^webkit-\d+$/.test(d));
+};
+
+async function main() {
+  const strict = process.argv.includes("--strict");
+  const root = git(["rev-parse", "--show-toplevel"], process.cwd());
+  if (git(["status", "--porcelain"], root)) {
+    console.error("preflight: refusing to run with uncommitted changes. Commit (or move them out) first; the stamp must describe a commit.");
+    return 2;
+  }
+  const head = git(["rev-parse", "HEAD"], root);
+  const teProtoDiff = teProtoDiffMode(process.argv, process.env);
+  const base = git(["merge-base", "origin/main", head], root);
+  const changed = git(["diff", "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
+  const goAvailable = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0;
+  const userModules = resolve(root, "desktop/cockpit/node_modules");
+  const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
+  const ran = [];
+  const skipped = [];
+  let failed = 0;
+  const port = String(await freePort());
+  // One source of truth for PR-body rules: the gate's own code (scripts/check-pr-body.mjs). It reads the body file and the diff
+  // against origin/main, so it runs in the worktree (clean, HEAD committed) rather than the snapshot.
+  const bodyFile = prBodyFile(root, process.env, existsSync, process.argv, common);
+  const format = prFormatReport(bodyFile ? readFileSync(bodyFile, "utf8") : null, changed);
+  if (!bodyFile) {
+    console.log("NOTE  pr-format: no PR body draft (--pr-body <file>, PR_BODY_FILE, .pr-body.md or .git/PR_BODY.md); not checked. For this diff the PR body must contain:");
+    for (const n of format.needs) console.log(`        - ${n}`);
+  } else {
+    for (const f of format.fails) { failed++; console.log(`FAIL  pr-format: ${f}`); }
+    if (!format.fails.length) { console.log("PASS  pr-format: Visual-change line"); ran.push("pr-format: Visual-change line"); }
+    const args = ["scripts/check-pr-body.mjs", "--body-file", bodyFile, "--base", "origin/main"];
+    const r = await runGrouped("node", args, { cwd: root, env: process.env });
+    const label = `pr body: node ${args.join(" ")}`;
+    if (r.status === 0) { console.log(`PASS  ${label}`); ran.push(label); }
+    else if (r.status === 3) {   // citations unverified: the gate would hold the PR pending, so this is a skip, never a pass
+      const note = "PR body citations could not be verified (offline or GitHub unreachable); re-run with network access, or the gate will hold the PR pending";
+      console.log(`SKIP  pr body: ${note}`);
+      process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}`);
+      skipped.push(note);
+    } else { failed++; console.log(`FAIL  ${label}`); process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`); }
+  }
+  await withSnapshotAsync(root, head, async (snap) => {
+    // Reuse the user's installed cockpit dependencies read-only through a symlink; never mutate the user's tree.
+    const snapModules = resolve(snap, "desktop/cockpit/node_modules");
+    if (existsSync(resolve(userModules, "typescript")) && !existsSync(snapModules)) symlinkSync(userModules, snapModules);
+    const list = (dir, ok) => (existsSync(resolve(snap, dir)) ? readdirSync(resolve(snap, dir)).filter(ok).map((f) => `${dir}${f}`) : []);
+    const cockpitTests = Object.fromEntries(
+      list(COCKPIT_UNIT, (f) => f.endsWith(".test.mjs")).map((t) => [t, importedPaths(t, readFileSync(resolve(snap, t), "utf8"))]),
+    );
+    const scriptTests = Object.fromEntries(
+      [...list("scripts/tests/", (f) => f.endsWith(".test.mjs")), ...list("scripts/", (f) => f.endsWith(".test.mjs"))].map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
+    );
+    const browserSpecs = Object.fromEntries(
+      list(BROWSER, (f) => f.endsWith(".spec.mjs")).map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
+    );
+    const frozen = resolve(snap, "desktop/tests/cockpit/rocket-frozen.json");
+    const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
+    const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
+    const { goExistingDirs, goImporters } = goInfo(snap);
+    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
+    console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
+    for (const c of checks) {
+      if (c.kind === "note") {
+        console.log(`${c.skipped ? "SKIP" : "NOTE"}  ${c.name}: ${c.note}`);
+        if (c.skipped) skipped.push(c.note);
+        continue;
+      }
+      if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
+      if (c.name === "cockpit compile") {
+        // Compiled modules also import the checked-in study JavaScript, which tsc does not emit.
+        const compiled = resolve(snap, c.clean);
+        mkdirSync(compiled, { recursive: true });
+        symlinkSync(resolve(snap, c.cwd, "study"), resolve(compiled, "study"), "dir");
+      }
+      const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
+      const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
+      const started = Date.now();
+      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port, ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
+      const took = `${Math.round((Date.now() - started) / 1000)}s`;
+      const perPackage = c.perPackage ? goPackageLines(`${r.stdout ?? ""}\n${r.stderr ?? ""}`) : [];
+      if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
+      if (r.timedOut) { failed++; console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`); continue; }
+      if (r.status === 0) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
+      else if (stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`)) {
+        const note = stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`);
+        console.log(`SKIP  ${label}: ${note}`);
+        skipped.push(note);
+      } else {
+        failed++;
+        console.log(`FAIL  ${label} (${took})`);
+        process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`.split("\n").slice(-40).join("\n"));
+      }
+    }
+  });
+  if (failed) {
+    rmSync(resolve(common, "preflight", `${head}.ok`), { force: true });   // an earlier passing stamp for this head no longer attests
+    console.error(`preflight: ${failed} check(s) failed; no stamp written`);
+    return 1;
+  }
+  if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped; no stamp written`); return 1; }
+  const dir = resolve(common, "preflight");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(resolve(dir, `${head}.ok`), `${STAMP_HEADER}\n${ran.join("\n")}\n${skipped.map((n) => `skipped: ${n}`).join("\n")}${skipped.length ? "\n" : ""}`);
+  console.log(`preflight: all ${ran.length} check(s) passed; stamp ${resolve(dir, `${head}.ok`)}`);
+  return 0;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(await main());

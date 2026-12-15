@@ -1,0 +1,62 @@
+{
+  "basis": "synthetic",
+  "currency": "USD",
+  "pricesAsOf": "synthetic",
+  "publicationStale": false,
+  "daily": [
+    {
+      "at": "synthetic",
+      "source": "synthetic",
+      "estimatedUsd": 42.5,
+      "pricedTokens": 1,
+      "unpricedTokens": 1
+    }
+  ],
+  "hourly": [
+    {
+      "at": "synthetic",
+      "source": "synthetic",
+      "estimatedUsd": 42.5,
+      "pricedTokens": 1,
+      "unpricedTokens": 1
+    }
+  ],
+  "models": {
+    "today": [
+      {
+        "trend": [
+          1
+        ],
+        "model": "synthetic",
+        "source": "synthetic",
+        "estimatedUsd": 42.5,
+        "pricedTokens": 1,
+        "unpricedTokens": 1
+      }
+    ],
+    "recent7d": [
+      {
+        "trend": [
+          1
+        ],
+        "model": "synthetic",
+        "source": "synthetic",
+        "estimatedUsd": 42.5,
+        "pricedTokens": 1,
+        "unpricedTokens": 1
+      }
+    ],
+    "recent30d": [
+      {
+        "trend": [
+          1
+        ],
+        "model": "synthetic",
+        "source": "synthetic",
+        "estimatedUsd": 42.5,
+        "pricedTokens": 1,
+        "unpricedTokens": 1
+      }
+    ]
+  }
+}

@@ -36,7 +36,7 @@ Plan label, billing-cycle reset date and bounded credit/resource pools. Native `
 
 ### Fixed request set and runtime side-effect review
 
-Executable selection: absolute `MODELPLAN_KIRO`, PATH, then supported install locations. Invocation is `kiro-cli acp --agent-engine v3 --auth-method cli` on private stdio.
+Executable selection: absolute `MODELPLAN_KIRO`, PATH, then supported install locations. Invocation is `kiro-cli acp --agent-engine v3 --auth-method cli` on private stdio. If the CLI rejects an option, or exits before answering `initialize`, the same two RPCs are tried once more with `kiro-cli acp` and no options (the vendor's V3 guide defaults to a CLI login; CodexBar f20961a91 retries without its harness option the same way). A CLI that answered `initialize` is never retried. The ACP reply may also carry overage (`currentOveragesWithPrecision`, `overageCapWithPrecision`, `overageConfiguration`) and `bonuses[]`; they become their own windows.
 
 | Call | Parameters / purpose | Refresh, writes or paid/state effects |
 | --- | --- | --- |

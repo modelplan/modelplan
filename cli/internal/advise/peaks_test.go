@@ -1,9 +1,11 @@
 package advise
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -31,5 +33,35 @@ func TestPeaksFindTheCurrentOrNextRaisedRateWindow(t *testing.T) {
 	}
 	if got := Peaks(nil, report, at, 24*time.Hour); len(got) != 0 {
 		t.Fatalf("no publication: %+v", got)
+	}
+}
+
+func TestCalendarPeaksKeepsConfirmedDuplicateRegardlessOfOrder(t *testing.T) {
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	rate := 1.0
+	confirmed := digest.MultiplierWindow{
+		Kind: "peak", PlanIDs: []string{"pro"}, Multiplier: &rate, Status: "CONFIRMED",
+		StartsAt: at.Add(time.Hour).Format(time.RFC3339), EndsAt: at.Add(2 * time.Hour).Format(time.RFC3339),
+	}
+	tentative := confirmed
+	tentative.Status = "TENTATIVE"
+	report := quota.Report{Accounts: []quota.Account{{Source: "user", Plan: "pro"}}}
+	for _, source := range []string{"calendar", "short horizon"} {
+		t.Run(source, func(t *testing.T) {
+			windows := []digest.MultiplierWindow{tentative, confirmed}
+			for range 2 {
+				d := &digest.Digest{}
+				if source == "calendar" {
+					d.CalendarIntervals = windows
+				} else {
+					d.Multipliers = windows
+				}
+				got := CalendarPeaks(d, report, at, 24*time.Hour)
+				if len(got) != 1 || got[0].Status != "CONFIRMED" {
+					t.Fatalf("one confirmed window should survive %s duplicates: %+v", windows[0].Status, got)
+				}
+				slices.Reverse(windows)
+			}
+		})
 	}
 }

@@ -15,6 +15,14 @@ import XCTest
     func unregister() throws { unregisters += 1; if fail { throw Failure.rejected }; value = .off }
     enum Failure: Error { case rejected }
 }
+/// SMAppService.mainApp before its first register(): `.notFound`. `registeredStatus` is what the system reports afterwards.
+@MainActor private final class NotFoundLoginService: PulseLoginService {
+    var value: PulseLoginState = .unavailable, registers = 0, throwOnRegister = false, registeredStatus: PulseLoginState = .on
+    var state: PulseLoginState { value }
+    var isNotFound: Bool { value == .unavailable }
+    func register() throws { registers += 1; if throwOnRegister { throw NSError(domain: "SMAppServiceErrorDomain", code: 1, userInfo: [NSLocalizedDescriptionKey: "Operation not permitted"]) }; value = registeredStatus }
+    func unregister() throws { value = .unavailable }
+}
 @MainActor final class PulseAppServicesTests: XCTestCase {
     func testPresenceTracksAllVisibleAndMinimizedWindowsAndExcludesClosingOne() {
         var policy: NSApplication.ActivationPolicy = .accessory, changes = 0, activations = 0
@@ -82,6 +90,64 @@ import XCTest
         let app = PulseLoginItem(isAppBundle: true, service: service)
         XCTAssertEqual(app.request(enabled: false, origin: .explicitUserChoice), .unsupported)
         XCTAssertEqual(service.unregisters, 0)
+    }
+    /// b8-owner-19 / LaunchAtLogin pattern: .notFound in a real Applications folder means "not registered yet".
+    func testNotFoundInApplicationsIsSwitchableAndRegisters() {
+        for location in [BundleLocation.applications, .userApplications] {
+            let service = NotFoundLoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: location)
+            XCTAssertEqual(item.state, .off, "\(location): toggle must be enabled"); XCTAssertFalse(item.isNotFound)
+            XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .performed(.on))
+            XCTAssertEqual(service.registers, 1); XCTAssertNil(item.failureReason)
+        }
+    }
+    /// macrev2-1361-1: an Applications subfolder merely named AppTranslocation is an ordinary install.
+    func testApplicationsSubfolderNamedAppTranslocationIsInstalledAndRegisters() {
+        let path = "/Applications/AppTranslocation/ModelPlan.app"
+        let service = NotFoundLoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: .classify(path: path))
+        XCTAssertEqual(item.location, .applications); XCTAssertFalse(item.isTranslocated); XCTAssertFalse(item.isNotFound)
+        XCTAssertEqual(item.state, .off)
+        XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .performed(.on))
+        XCTAssertEqual(service.registers, 1)
+        let moved = PulseLoginItem(isAppBundle: true, service: NotFoundLoginService(),
+            location: .classify(path: "/private/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/ModelPlan.app"))
+        XCTAssertTrue(moved.isTranslocated); XCTAssertEqual(moved.state, .unavailable)
+    }
+    func testRegisterThrowingOrStatusNotEnabledReportsSystemReason() {
+        let service = NotFoundLoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: .applications)
+        service.throwOnRegister = true
+        XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .failed(.off))
+        XCTAssertEqual(item.failureReason, "Operation not permitted")
+        service.throwOnRegister = false; service.registeredStatus = .unavailable
+        XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .failed(.off))
+        XCTAssertEqual(service.registers, 2); XCTAssertNotNil(item.failureReason, "status still not enabled")
+        service.registeredStatus = .on
+        XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .performed(.on)); XCTAssertNil(item.failureReason)
+    }
+    func testNotFoundOutsideApplicationsStaysUnavailableAndNeverRegisters() {
+        for location in [BundleLocation.translocated, .elsewhere, .unknown] {
+            let service = NotFoundLoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: location)
+            XCTAssertEqual(item.state, .unavailable, "\(location)")
+            XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .unsupported)
+            XCTAssertEqual(service.registers, 0)
+            XCTAssertEqual(item.isNotFound, location == .elsewhere); XCTAssertEqual(item.isTranslocated, location == .translocated)
+        }
+    }
+    /// macrevc-1361-1: the system reporting .notRegistered must not make an outside copy registerable.
+    func testNotRegisteredOutsideApplicationsNeverRegisters() {
+        for location in [BundleLocation.elsewhere, .translocated] {
+            let service = LoginService(), item = PulseLoginItem(isAppBundle: true, service: service, location: location)
+            XCTAssertEqual(service.value, .off)
+            XCTAssertEqual(item.state, .unavailable, "\(location)")
+            XCTAssertEqual(item.isNotFound, location == .elsewhere); XCTAssertEqual(item.isTranslocated, location == .translocated)
+            XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .unsupported)
+            XCTAssertEqual(item.request(enabled: true, origin: .firstRunCompletion), .unsupported)
+            XCTAssertEqual(service.registers, 0)
+            service.value = .on
+            XCTAssertEqual(item.state, .on)
+            // Switched off, an outside copy reads as unavailable again (not switchable back on).
+            XCTAssertEqual(item.request(enabled: false, origin: .explicitUserChoice), .performed(.unavailable))
+            XCTAssertEqual(service.unregisters, 1); XCTAssertEqual(service.registers, 0)
+        }
     }
     func testLoginFailureReportsObservedStateAndOnStateIsNotRegisteredAgain() {
         let service = LoginService(), item = PulseLoginItem(isAppBundle: true, service: service)

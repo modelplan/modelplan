@@ -67,9 +67,34 @@
           "beta": {
             "type": "boolean"
           },
+          "nextRetry": {
+            "type": "string",
+            "description": "Machine value: seconds until the next automatic read of a reader waiting out a failure backoff or a deferred refresh; absent otherwise.",
+            "pattern": "^[0-9]+s$"
+          },
           "cause": {
             "type": "string",
-            "description": "Fixed failure code behind a failed state (reader_error:<code> or runtime_missing); absent otherwise."
+            "pattern": "^[a-z0-9_]+$",
+            "description": "Fixed cause of an unavailable state. A not_read cause means no result has been recorded."
+          },
+          "refresh": {
+            "type": "object",
+            "description": "Z.ai only. Selected quota source and the outcome of its latest observed refresh.",
+            "properties": {
+              "source": { "enum": ["detected-key", "pasted-key", "provider-file", "saved-login"] },
+              "dispatched": { "type": ["boolean", "null"], "description": "Null means dispatch is unknown." },
+              "result": {
+                "anyOf": [
+                  { "$ref": "common.json#/$defs/readerErrorCode" },
+                  { "enum": ["ok", "unknown", "reading_lost", "refresh_deferred", "not_read", "denied", "privacy_blocked",
+                    "not_detected", "rate_limited", "confirmation_needed", "partial", "update_required",
+                    "catalogue_off", "not_admitted", "config_unavailable", "no_provider_file", "cache_unavailable",
+                    "scope_not_decided"] }
+                ]
+              }
+            },
+            "required": ["source", "dispatched", "result"],
+            "additionalProperties": false
           },
           "failures": {
             "type": "array",
@@ -97,6 +122,8 @@
           "last",
           "beta"
         ],
+        "if": { "properties": { "state": { "pattern": "^unavailable:" } } },
+        "then": { "required": ["cause"] },
         "additionalProperties": true
       }
     },

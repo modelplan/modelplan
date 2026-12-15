@@ -32,11 +32,12 @@ func fakeCodex(t *testing.T, result string) (bin, log string) {
 	bin, log = filepath.Join(dir, "codex"), filepath.Join(dir, "calls")
 	script := `#!/bin/sh
 [ "$1" = app-server ] || exit 2
+email=${MODELPLAN_TEST_CODEX_EMAIL:-Someone@Example.com}
 while IFS= read -r line; do
   m=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p'); echo "$m" >> "` + log + `"
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{"userAgent":"x"}}' ;;
-    *'"method":"account/read"'*) echo '{"id":3,"result":{"account":{"type":"chatgpt","email":"Someone@Example.com","planType":"pro"},"requiresOpenaiAuth":true}}' ;;
+    *'"method":"account/read"'*) printf '{"id":3,"result":{"account":{"type":"chatgpt","email":"%s","planType":"pro"},"requiresOpenaiAuth":true}}\n' "$email" ;;
     *'"method":"model/list"'*)
       case "$line" in
         *'"cursor"'*) echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/{"id":\1,"result":{"data":[{"id":"p3","model":"native-c","hidden":false}],"nextCursor":null}}/p' ;;
@@ -156,11 +157,16 @@ func TestAccountReadingMergesWithLogsAndAddsCredits(t *testing.T) {
 	if len(alone.Accounts) != 1 || alone.Sources[0].Status != "ok" || len(alone.Accounts[0].Windows) != 2 {
 		t.Fatalf("alone = %+v", alone)
 	}
-	// Too old: ignored.
+	// D692: the age alone cannot erase a still-current weekly window.
 	stale := Report{}
-	applyAccount(&stale, cache, acctNow.Add(7*time.Hour))
-	if len(stale.Accounts) != 0 {
-		t.Fatal("a reading older than 6h is ignored")
+	at := acctNow.Add(7 * time.Hour)
+	applyAccount(&stale, cache, at)
+	if len(stale.Accounts) != 1 || len(stale.Accounts[0].Windows) != 1 || stale.Accounts[0].Windows[0].Kind != "weekly" {
+		t.Fatalf("expected only the unexpired weekly reading: %+v", stale.Accounts)
+	}
+	Evaluate(&stale.Accounts[0], at)
+	if !stale.Accounts[0].Stale {
+		t.Fatal("the weekly reading appeared fresh")
 	}
 }
 
@@ -225,7 +231,7 @@ func TestUsageCreditsFromAccountAndLogs(t *testing.T) {
 	}
 	_ = os.WriteFile(p, []byte(line("2026-10-16T07:00:00Z", `{"has_credits":true,"unlimited":false,"balance":"900"}`)+
 		line("2026-10-16T07:30:00Z", `{"has_credits":true,"unlimited":false,"balance":"880.25"}`)), 0o600)
-	if got := scanRollout(p).credits; got == nil || *got.Balance != 880.25 {
+	if got := scanRollout(p, codexRolloutFence()).credits; got == nil || *got.Balance != 880.25 {
 		t.Fatalf("log credits = %+v", got)
 	}
 	for credits, want := range map[string]string{
@@ -235,7 +241,7 @@ func TestUsageCreditsFromAccountAndLogs(t *testing.T) {
 		`{"has_credits":true,"unlimited":false,"balance":12.5}`:  "12.5",
 	} {
 		_ = os.WriteFile(p, []byte(line("2026-10-16T07:00:00Z", credits)), 0o600)
-		got, c := "none", scanRollout(p).credits
+		got, c := "none", scanRollout(p, codexRolloutFence()).credits
 		switch {
 		case c != nil && c.Unlimited:
 			got = "unlimited"

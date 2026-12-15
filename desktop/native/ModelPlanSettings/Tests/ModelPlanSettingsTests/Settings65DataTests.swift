@@ -14,8 +14,13 @@ final class Settings65DataTests: XCTestCase {
     }
     func testDiagnosticsPaneAndKnownHomesStayDataDriven() {
         XCTAssertFalse(Settings65Homes.paneCountPending)
-        XCTAssertEqual(SettingsStructure.task65.panes.map(\.id), ["general","dock","cockpit","appearance","subscriptions","notifications","privacy","diagnostics","about"])
-        XCTAssertEqual(SettingsStructure.task65.panes.count, 9)
+        // D376: Plugins is its own pane right after Subscriptions.
+        XCTAssertEqual(SettingsStructure.task65.panes.map(\.id), ["general","dock","cockpit","appearance","subscriptions","plugins","notifications","privacy","diagnostics","about"])
+        XCTAssertEqual(SettingsStructure.task65.panes.map(\.title.chinese), ["通用","额度条","完整面板","外观","订阅","插件","通知","数据与隐私","诊断","关于"])
+        XCTAssertEqual(SettingsStructure.task65.panes.first { $0.id == "plugins" }?.title.english, "Plugins")
+        XCTAssertEqual(SettingsStructure.task65.panes.first { $0.id == "plugins" }?.groups.isEmpty, true, "the plugin rows are the pane's own view, not catalogue rows")
+        XCTAssertEqual(SettingsPane(rawValue: "plugins")?.title.chinese, "插件")
+        XCTAssertEqual(SettingsStructure.task65.panes.count, 10)
         XCTAssertEqual(SettingsStructure.task65.panes.last?.id, "about")
         XCTAssertEqual(Settings65Homes.dock.map(\.id), ["display","numbers","location"])
         XCTAssertFalse(Settings65Homes.dock.flatMap(\.keys).contains(.order))
@@ -28,8 +33,8 @@ final class Settings65DataTests: XCTestCase {
         XCTAssertNoThrow(try SettingsStructure(panes: SettingsStructure.task65.panes))
         var context = SettingsPageContext(); context.refreshHistory = []
         let p = SettingsPreferences(), rows = try SettingsCatalogue.rows(preferences: p, context: context)
-        XCTAssertEqual(Set(rows.map(\.key)), Set(SettingKey.allCases))
-        XCTAssertEqual(rows.count, SettingKey.allCases.count)
+        XCTAssertEqual(Set(rows.map(\.key)), Set(SettingKey.allCases).subtracting([.skin, .teRunLamp]))
+        XCTAssertEqual(rows.count, SettingKey.allCases.count - 2)
         let size = try XCTUnwrap(rows.first { $0.key == .size }); XCTAssertEqual(size.paneID, "dock"); XCTAssertEqual(size.groupID, "display")
         let opening = try XCTUnwrap(rows.first { $0.key == .opening }); XCTAssertEqual(opening.paneID, "cockpit")
         let login = try XCTUnwrap(rows.first { $0.key == .login }); XCTAssertEqual(login.paneID, "general")

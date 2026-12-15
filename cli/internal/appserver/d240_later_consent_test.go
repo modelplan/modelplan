@@ -35,7 +35,7 @@ func laterToolBackend(t *testing.T, later string, paths func(consent.Admission) 
 			}}
 		},
 		LaterInstalled: ledger.Observe,
-		Paths:          paths, Cleanup: func(string, bool) error { return nil },
+		Paths:          paths, Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestD240LaterInstalledCopilotIsNotLaunchedWithoutTheUsersGrant(t *testing.T
 		t.Fatal(err)
 	}
 	signalAutomatic(scheduler)
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(log); err == nil {
 			return

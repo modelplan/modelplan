@@ -1,0 +1,373 @@
+{
+ "source": "modelplan.ai publication 6e14985c10283ef7c19f4142 client component (models: id, name, developerId, harnessIds), 2026-11-30",
+ "models": [
+  {
+   "id": "astra",
+   "name": "GPT-6 Astra",
+   "developerId": "openai",
+   "harnessIds": {
+    "api": [
+     "gpt-6-astra"
+    ],
+    "codex": [
+     "gpt-6-astra"
+    ],
+    "copilot": [
+     "gpt-6-astra"
+    ]
+   }
+  },
+  {
+   "id": "astra-6.2",
+   "name": "GPT-6.2 Astra",
+   "developerId": "openai",
+   "harnessIds": {
+    "api": [
+     "gpt-6.2-astra"
+    ],
+    "codex": [
+     "gpt-6.2-astra"
+    ]
+   }
+  },
+  {
+   "id": "auto:alibaba:2f22e488216b7356",
+   "name": "Qwen4 Max",
+   "developerId": "alibaba",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:alibaba:8d7f55b4269a5396",
+   "name": "Qwen3.6 35B A3B",
+   "developerId": "alibaba",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:alibaba:b6b89c36a7e23db5",
+   "name": "Qwen3.8 Max (0902)",
+   "developerId": "alibaba",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:alibaba:d3a69ebbb2a99c05",
+   "name": "Qwen3.8-Flash-Next",
+   "developerId": "alibaba",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:anthropic:2a365f1cb3bef456",
+   "name": "Claude Opus 5",
+   "developerId": "anthropic",
+   "harnessIds": {
+    "api": [
+     "claude-opus-5"
+    ],
+    "claude-code": [
+     "claude-opus-5"
+    ]
+   }
+  },
+  {
+   "id": "auto:anthropic:a24a93ceda35e3ae",
+   "name": "Claude Fable 5.2",
+   "developerId": "anthropic",
+   "harnessIds": {
+    "api": [
+     "claude-fable-5-2"
+    ],
+    "claude-code": [
+     "claude-fable-5-2"
+    ]
+   }
+  },
+  {
+   "id": "auto:anthropic:ccb37fec2677f068",
+   "name": "Claude Haiku 5.5",
+   "developerId": "anthropic",
+   "harnessIds": {
+    "api": [
+     "claude-haiku-5-5"
+    ],
+    "claude-code": [
+     "claude-haiku-5-5"
+    ],
+    "copilot": [
+     "claude-haiku-5.5"
+    ]
+   }
+  },
+  {
+   "id": "auto:deepseek:1c2f02f74d295fa3",
+   "name": "DeepSeek V4 Flash 0731",
+   "developerId": "deepseek",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:deepseek:6fce99c1f52e55db",
+   "name": "DeepSeek V4.1 Flash 1017",
+   "developerId": "deepseek",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:deepseek:88d0e920aac0ddac",
+   "name": "DeepSeek V4 Pro 0813",
+   "developerId": "deepseek",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:deepseek:b75e488c1a8d0e9d",
+   "name": "DeepSeek V4.1 Flash",
+   "developerId": "deepseek",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:google:0bb591b009df2469",
+   "name": "Gemini 3.8 Flash",
+   "developerId": "google",
+   "harnessIds": {
+    "gemini": [
+     "gemini-3.8-flash"
+    ],
+    "copilot": [
+     "gemini-3.8-flash"
+    ]
+   }
+  },
+  {
+   "id": "auto:google:523efdf07e580697",
+   "name": "Gemini 4 Neon",
+   "developerId": "google",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:google:735e7f7bbe790ec7",
+   "name": "Gemini 4 Hydrogen",
+   "developerId": "google",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:google:eee037cc2e2fa0ba",
+   "name": "Gemini 4 Carbon",
+   "developerId": "google",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:google:f83b6872695c3bdd",
+   "name": "Gemini 4 Argon",
+   "developerId": "google",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:kimi:d59a3fc7d1ed2d19",
+   "name": "Kimi K3",
+   "developerId": "kimi",
+   "harnessIds": {
+    "kimi": [
+     "k3"
+    ]
+   }
+  },
+  {
+   "id": "auto:kimi:fc39b0c41b4c29e2",
+   "name": "Kimi K3.1 Pro",
+   "developerId": "kimi",
+   "harnessIds": {
+    "kimi": [
+     "k3.1-pro"
+    ]
+   }
+  },
+  {
+   "id": "auto:meta:beb11fe7850d6b1b",
+   "name": "Muse Wonder",
+   "developerId": "meta",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:meta:c7096c64c713bcea",
+   "name": "Muse Ember",
+   "developerId": "meta",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:meta:ec63fa545cd577ee",
+   "name": "Muse Spark 1.3",
+   "developerId": "meta",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:minimax:9250ce592a868329",
+   "name": "MiniMax-M3",
+   "developerId": "minimax",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:openai:51617927bdb7d656",
+   "name": "GPT-6.1 Terra",
+   "developerId": "openai",
+   "harnessIds": {
+    "codex": [
+     "gpt-6.1-terra"
+    ],
+    "copilot": [
+     "gpt-6.1-terra"
+    ]
+   }
+  },
+  {
+   "id": "auto:tencent:f1330786ec5f15d5",
+   "name": "Hy3",
+   "developerId": "tencent",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:xai:208666a1a50e881a",
+   "name": "Grok 4.7",
+   "developerId": "xai",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:xai:a58a94661bb3544a",
+   "name": "Grok 4.6",
+   "developerId": "xai",
+   "harnessIds": {
+    "grok": [
+     "grok-4.6"
+    ]
+   }
+  },
+  {
+   "id": "auto:xiaomi:5606e136097c03fb",
+   "name": "MiMo-V2.6-Pro",
+   "developerId": "xiaomi",
+   "harnessIds": {}
+  },
+  {
+   "id": "auto:xiaomi:c0e177b6ccb12bee",
+   "name": "MiMo-V2.6-Flash",
+   "developerId": "xiaomi",
+   "harnessIds": {}
+  },
+  {
+   "id": "fable",
+   "name": "Claude Fable 5.1",
+   "developerId": "anthropic",
+   "harnessIds": {
+    "api": [
+     "claude-fable-5-1"
+    ],
+    "claude-code": [
+     "claude-fable-5-1"
+    ]
+   }
+  },
+  {
+   "id": "glm",
+   "name": "GLM-5.3",
+   "developerId": "zhipuai",
+   "harnessIds": {
+    "api": [
+     "glm-5.3"
+    ],
+    "claude-code": [
+     "glm-5.3[1m]"
+    ]
+   }
+  },
+  {
+   "id": "glm-5.3-flash",
+   "name": "GLM-5.3-Flash",
+   "developerId": "zhipuai",
+   "harnessIds": {}
+  },
+  {
+   "id": "luna",
+   "name": "GPT-6 Luna",
+   "developerId": "openai",
+   "harnessIds": {
+    "api": [
+     "gpt-6-luna"
+    ],
+    "codex": [
+     "gpt-6-luna"
+    ],
+    "copilot": [
+     "gpt-6-luna"
+    ]
+   }
+  },
+  {
+   "id": "opus",
+   "name": "Claude Opus 5.5",
+   "developerId": "anthropic",
+   "harnessIds": {
+    "api": [
+     "claude-opus-5-5"
+    ],
+    "claude-code": [
+     "claude-opus-5-5"
+    ],
+    "copilot": [
+     "claude-opus-5.5"
+    ]
+   }
+  },
+  {
+   "id": "sol-5.6",
+   "name": "GPT-5.6 Sol",
+   "developerId": "openai",
+   "harnessIds": {}
+  },
+  {
+   "id": "sol-6.1",
+   "name": "GPT-6.1 Sol",
+   "developerId": "openai",
+   "harnessIds": {
+    "api": [
+     "gpt-6.1-sol"
+    ],
+    "codex": [
+     "gpt-6.1-sol"
+    ],
+    "copilot": [
+     "gpt-6.1-sol"
+    ]
+   }
+  },
+  {
+   "id": "sol-6.2",
+   "name": "GPT-6.2 Sol",
+   "developerId": "openai",
+   "harnessIds": {
+    "api": [
+     "gpt-6.2-sol"
+    ],
+    "codex": [
+     "gpt-6.2-sol"
+    ]
+   }
+  },
+  {
+   "id": "sonnet-5.5",
+   "name": "Claude Sonnet 5.5",
+   "developerId": "anthropic",
+   "harnessIds": {
+    "api": [
+     "claude-sonnet-5-5"
+    ],
+    "claude-code": [
+     "claude-sonnet-5-5"
+    ],
+    "copilot": [
+     "claude-sonnet-5.5"
+    ]
+   }
+  },
+  {
+   "id": "terra-5.6",
+   "name": "GPT-5.6 Terra",
+   "developerId": "openai",
+   "harnessIds": {}
+  }
+ ]
+}

@@ -120,6 +120,18 @@ def terminate(process):
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        # Darwin returns EPERM for a group whose only members are dead/zombies.
+        # That happens when TERM lands before the worker installed its TERM
+        # handler (it then dies before spawning anything). Reap the leader, then
+        # require positive proof that the group is empty; never assume it.
+        process.wait(timeout=3)
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            process.stdin.close()
+            return
+        raise
     process.wait(timeout=3)
     process.stdin.close()
 
@@ -190,6 +202,8 @@ def run_scenarios(args, output, scratch, manifest, binary, old, deadline):
             elif result_path.exists() and entry['outcome'] != 'timeout':
                 result = load_json(result_path)
                 entry.update(outcome=result['outcome'], reason=result['reason'])
+                if result.get('checkCode'):
+                    entry['checkCode'] = result['checkCode']  # the specific require() code; reason stays generic
                 evidence_name = scenario + '.json'
                 atomic(output / evidence_name, result)
                 entry['evidence'] = dict(path=evidence_name, sha256=sha(regular(output / evidence_name)))
@@ -199,8 +213,10 @@ def run_scenarios(args, output, scratch, manifest, binary, old, deadline):
             # Outcome is durable BEFORE termination/removal. Cleanup has its own
             # receipt and never replaces scenario results.
             entry['durationSeconds'] = round(time.monotonic() - began, 3)
-            print(json.dumps(dict(scenario=scenario, outcome=entry['outcome'], reason=entry['reason'])),
-                  file=sys.stderr, flush=True)
+            line = dict(scenario=scenario, outcome=entry['outcome'], reason=entry['reason'])
+            if entry.get('checkCode'):
+                line['checkCode'] = entry['checkCode']
+            print(json.dumps(line), file=sys.stderr, flush=True)
             try:
                 atomic(output / 'manifest.json', manifest)
             finally:

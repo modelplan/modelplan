@@ -8,7 +8,7 @@ import {positionalRemap,refreshComparison,comparisonInput} from '../../../cockpi
 import {fieldModel} from '../../../cockpit/.tmp/compiled/src/field-model.js';
 import {frontierPoints,frontierSvg} from '../../../cockpit/study/rocket-r1/mfd-pages/frontier.js';
 import {comparison} from '../../../cockpit/study/rocket-r1/mfd-pages/views.js';
-import {overviewBars,heatCells} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
+import {overviewBars} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {md} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
@@ -18,7 +18,8 @@ const e=[['Low',42.38,0.073,0.123],['Med',52.6,0.2,0.2],['High',57.6,0.35,0.3],[
 const fader=(over={})=>({id:'model0',sourceId:'gpt-6.1-terra',name:'GPT-6.1 Terra',short:'Terra 6.1',rec:'High',e,current:'Med',currentFast:false,...over});
 const ui={lang:'en',scope:null,fill:{cmp:{w:300,h:60}}};
 const cmpOf=(f,open)=>{const {model,args}=comparisonInput(f,open,null);return comparison({models:[model],speedTiers:{},sessionRanking:[],accounts:[],now:0},ui,args);};
-const head=(html,role)=>html.match(new RegExp(`<th scope="col" data-role="${role}"[^>]*>.*?<b[^>]*>(.*?)</b></th>`))?.[1];
+// The v8 comparison is share bars and a chart (CKP-MFD-33), not a table: the current and trial columns are bands keyed by effort.
+const head=(html,role)=>role==='current'?html.match(/<span class="er-now[^"]*">(.*?)<\/span>/)?.[1].replace(/<[^>]*>/g,'')??'--':'--';
 
 test('audit F 1: positional fader ids follow the published model across a reordering delivery, and drop when it is gone',()=>{
  // A,B,C,D,E with D in a trial at model3; D's session ends and E's stays, so the adapter reorders to A,B,C,E,D.
@@ -32,14 +33,14 @@ test('audit F 1: positional fader ids follow the published model across a reorde
 test('audit F 2: the comparison measures against the session effort reported now, not the one when it opened',()=>{
  setLanguage('en');
  const open={modelId:'model0',trial:'XHigh'};
- assert.equal(head(cmpOf(fader({current:'Med'}),open),'current'),'Med');
+ assert.equal(head(cmpOf(fader({current:'Med'}),open),'current'),'Now Med');
  // Same comparison, a later delivery: the session reports High.
  const later=cmpOf(fader({current:'High'}),open);
- assert.equal(head(later,'current'),'High');
- // Trial XHigh against current High: ability +3.5 (61.1 − 57.6), not +8.5 against the old Med.
- assert.match(later,/<td data-role="trial"[^>]*><span class="cmp-value"[^>]*>\+3\.5</);
- // The session ended: current is unreported again, table dashes (CKP-MFD-19).
- assert.equal(head(cmpOf(fader({current:null}),open),'current'),'--');
+ assert.equal(head(later,'current'),'Now ★High · Rec'); // b10-owner-166: current = ★ is a reported current
+ // The ability gauge's current number is High's share of the top effort (57.6 / 70.3 = 82%), not the old Med's (52.6 / 70.3 = 75%).
+ assert.equal(later.match(/<div class="er-c er-c-abl">.*?<b class="ev ev-cur"[^>]*>(\d+)%</)?.[1],'82');
+ // The session ended: current is unreported again, compared with ★ and said so (CKP-MFD-19, b7-owner-11e).
+ assert.equal(head(cmpOf(fader({current:null}),open),'current'),'Ref ★High');
  assert.equal(comparisonInput(fader({currentFast:true}),open,null).args.currentFast,true);
  // The deck's held state: a real trial survives a new reading; an LCD-opened card (trial = the old current) follows it.
  assert.deepEqual(refreshComparison({modelId:'model0',current:'Med',currentFast:false,trial:'XHigh'},{current:'High',currentFast:true}),
@@ -88,11 +89,9 @@ test('audit F 6: daily bars and heatmap cells keep their calendar dates across t
  const values=Array(182).fill(null);values[181]=1e6;values[180]=2e6;values[179]=3e6; // 2 Nov, 1 Nov, 31 Oct
  const a={id:'member0',short:'Pro',name:'Pro',colour:'#6aa8ff',vendor:'openai'};
  const d={now,accounts:[a],daily:[{accountId:a.id,values,imported:[],coverageStart:new Date(2026,9,1).getTime()}]};
- const view={lang:'en',days:7,stack:true,scope:null,fill:{}},list=[{a,daily:d.daily[0]}];
+ const view={lang:'en',days:7,stack:true,scope:a.id,fill:{}},list=[{a,daily:d.daily[0]}]; // a subscription tab: ≈$ bars (D656)
  const label=day=>md(new Date(2026,day[0],day[1],12).getTime(),view);
  const svg=overviewBars(d,view,list),tipOf=total=>svg.match(new RegExp(`data-total="${total}"[^>]*data-tip="([^"\\n&]*)`))?.[1];
  assert.ok(tipOf(3000000).startsWith(label([9,31])),tipOf(3000000));
  assert.ok(tipOf(2000000).startsWith(label([10,1])),tipOf(2000000));
- const {cells}=heatCells(d,view,list),dateOf=total=>md(cells.find(c=>c.total===total).at,view);
- assert.equal(dateOf(3e6),label([9,31]));assert.equal(dateOf(2e6),label([10,1]));assert.equal(dateOf(1e6),label([10,2]));
 });

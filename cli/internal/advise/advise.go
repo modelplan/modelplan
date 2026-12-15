@@ -2,7 +2,7 @@
 // of things worth telling the user now: a window that resets soon with allowance left, a
 // window running tight or used up, a reset that has passed since we suggested stepping up or
 // down, an announced provider reset that would void what is left, a quota-rate change for a
-// plan coming up, reset cards about to expire, and a public reset for a harness the user has. It only advises; it never changes a model, effort, fast
+// plan coming up, banked resets about to expire, and a public reset for a harness the user has. It only advises; it never changes a model, effort, fast
 // mode or setting.
 //
 // Derive is pure. The status line and the Claude Code hook keep a small State next to the
@@ -44,7 +44,7 @@ const (
 var rank = map[string]int{WindowExhausted: 0, WindowPace: 1, WindowTight: 2, SwitchBack: 2, BetterModel: 3, ResetSoonSurplus: 4, AnnouncedSurplus: 5, PeakStartsSoon: 6, OffpeakStartsSoon: 7, CardsExpiring: 8, PublicReset: 9}
 
 const (
-	// A surplus counts as "reset soon" in the last quarter of the window, as in quota's pace rule.
+	// The status line's horizon also wakes at the start of a window's last quarter.
 	soonShare = 0.25
 	// Rate changes and card expiries are announced this far ahead.
 	rateLead = 60 * time.Minute
@@ -125,6 +125,7 @@ type Event struct {
 	Severity         string     `json:"severity"` // warn | info
 	Source           string     `json:"source"`   // claude-code | codex | user | public
 	Plan             string     `json:"plan,omitempty"`
+	DeclaredPlanName string     `json:"-"`
 	Basis            string     `json:"basis,omitempty"` // the declared plan's billing basis, for a session linked to it
 	Window           string     `json:"window,omitempty"`
 	Limit            string     `json:"limit,omitempty"` // the window's allowance when not the main one (Codex: reserve)
@@ -135,7 +136,7 @@ type Event struct {
 	RunsOutInMinutes *int   `json:"runsOutInMinutes,omitempty"`
 	Model            string `json:"model,omitempty"`  // harness model id as reported
 	Effort           string `json:"effort,omitempty"` // harness effort as reported
-	Count            *int   `json:"count,omitempty"`  // reset cards
+	Count            *int   `json:"count,omitempty"`  // banked resets
 	// Credits: window_exhausted only; the account's usage credits, which the harness draws on now.
 	Credits *quota.Credits `json:"credits,omitempty"`
 	Suggest *Step          `json:"suggest,omitempty"`
@@ -211,6 +212,7 @@ func Derive(in Input) []Event {
 		if in.State != nil {
 			in.State.arm(es)
 		}
+		start := len(out)
 		out = append(out, es...)
 		if plan == nil && harnessOf(a.Source) != "" {
 			out = append(out, betterEvents(a, in.Digest, now)...)
@@ -218,6 +220,9 @@ func Derive(in Input) []Event {
 		out = append(out, cardEvents(a, now)...)
 		if a.Source == "user" && a.Plan != "" && in.Digest != nil {
 			out = append(out, rateEvents(a, in.Digest, now)...)
+		}
+		for i := start; i < len(out); i++ {
+			out[i].DeclaredPlanName = a.DeclaredPlanName
 		}
 	}
 	if in.State != nil {
@@ -307,10 +312,10 @@ func windowKey(prefix string, a *quota.Account, w *quota.Window) string {
 	return strings.Join([]string{prefix, a.Source, a.Plan, w.Kind, a.SafeLimit(w.Limit), at}, "|")
 }
 
-// resetSoonSurplus: a window of the account's pool in its last quarter with a surplus.
-func resetSoonSurplus(a *quota.Account, w *quota.Window) bool {
-	return a.InPool(w) && w.Pace == "surplus" && w.ResetsInMinutes != nil && w.WindowMinutes > 0 &&
-		float64(*w.ResetsInMinutes) <= float64(w.WindowMinutes)*soonShare
+// spendSurplus: a window of the account's pool that runs slower than time (pace "surplus"),
+// wherever it is in its cycle; the pace rule already decides how much room that takes.
+func spendSurplus(a *quota.Account, w *quota.Window) bool {
+	return a.InPool(w) && w.Pace == "surplus" && w.ResetsInMinutes != nil
 }
 
 func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan) []Event {
@@ -320,7 +325,7 @@ func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan
 		w = nil
 		for i := range a.Windows {
 			x := &a.Windows[i]
-			if resetSoonSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
+			if spendSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
 				w = x
 			}
 		}
@@ -427,26 +432,40 @@ func index(m *digest.Model, e *digest.Effort) int {
 	return -1
 }
 
-func ratio(hi, lo *digest.Effort) (*float64, *float64) {
+// ratio: ability points and cost multiple of hi against lo. Two efforts of one model (same) differ by
+// digest.Gain, the published within-model step, which can be unknown while the cost ratio is known.
+func ratio(hi, lo *digest.Effort, same bool) (*float64, *float64) {
 	if hi == nil || lo == nil || hi.Ability == nil || lo.Ability == nil || hi.Cost == nil || lo.Cost == nil || *lo.Cost <= 0 || hi.CostBasisID != lo.CostBasisID {
 		return nil, nil
 	}
-	a := math.Round((*hi.Ability-*lo.Ability)*10) / 10
 	r := math.Round(*hi.Cost / *lo.Cost * 100) / 100
-	return &a, &r
+	return delta(hi, lo, same), &r
+}
+
+// delta: hi minus lo in points, rounded to one decimal; the within-model step when same.
+func delta(hi, lo *digest.Effort, same bool) *float64 {
+	var d *float64
+	if same {
+		d = digest.Gain(lo, hi)
+	} else if hi.Ability != nil && lo.Ability != nil {
+		v := *hi.Ability - *lo.Ability
+		d = &v
+	}
+	if d == nil {
+		return nil
+	}
+	v := math.Round(*d*10) / 10
+	return &v
 }
 
 // ratioTo: ability and cost of (m, e) against the current configuration; the cost in the
 // declared plan's units when the session is linked to one (nil where the plan gives no number).
 func (c config) ratioTo(m *digest.Model, e *digest.Effort) (*float64, *float64) {
+	same := c.model != nil && m.ID == c.model.ID
 	if c.plan == nil {
-		return ratio(e, c.cur)
+		return ratio(e, c.cur, same)
 	}
-	var a *float64
-	if e.Ability != nil && c.cur.Ability != nil {
-		x := math.Round((*e.Ability-*c.cur.Ability)*10) / 10
-		a = &x
-	}
+	a := delta(e, c.cur, same)
 	hi, lo := c.plan.cost(m, e, c.now, m.ID != c.model.ID), c.plan.cost(c.model, c.cur, c.now, false)
 	if hi == nil || lo == nil || *lo <= 0 {
 		return a, nil
@@ -469,7 +488,7 @@ func (c config) up(d *digest.Digest) *Step {
 	i := index(c.model, c.cur)
 	for j := i + 1; i >= 0 && j < len(c.model.Efforts); j++ {
 		e := &c.model.Efforts[j]
-		if e.Ability != nil && c.cur.Ability != nil && *e.Ability > *c.cur.Ability {
+		if g := digest.Gain(c.cur, e); e.Ability != nil && g != nil && *g > 0 {
 			return c.step("step_up", e)
 		}
 	}
@@ -534,7 +553,7 @@ func (c config) better(d *digest.Digest, harness string) *Step {
 		return nil
 	}
 	s := &Step{Action: "better_model", Model: m.ID, ModelName: m.Name, Effort: best.Effort, Label: best.Label, Recommended: best == m.Rec(), Kind: kindOf(*best.Ability-*c.cur.Ability, t)}
-	s.AbilityDelta, s.CostRatio = ratio(best, c.cur)
+	s.AbilityDelta, s.CostRatio = ratio(best, c.cur, false)
 	return s
 }
 
@@ -585,7 +604,7 @@ func (c config) cheaper(d *digest.Digest, harness string) *Step {
 		return nil
 	}
 	s := &Step{Action: "cheaper_model", Model: bestModel.ID, ModelName: bestModel.Name, Effort: best.Effort, Label: best.Label, Recommended: best == bestModel.Rec(), Kind: kindOf(*best.Ability-*c.cur.Ability, tie(l))}
-	s.AbilityDelta, s.CostRatio = ratio(best, c.cur)
+	s.AbilityDelta, s.CostRatio = ratio(best, c.cur, false)
 	return s
 }
 
@@ -937,7 +956,7 @@ func contains(xs []string, v string) bool {
 	return false
 }
 
-// cardEvents: reset cards about to expire unused.
+// cardEvents: banked resets about to expire unused.
 func cardEvents(a *quota.Account, now time.Time) []Event {
 	var out []Event
 	for _, c := range a.Cards {

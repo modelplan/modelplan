@@ -62,7 +62,7 @@ import XCTest
     let home = try XCTUnwrap(fixture.home)
     XCTAssertTrue(fixture.page.isAttached)
     XCTAssertEqual(window.frame, home)
-    XCTAssertEqual(titles(fixture.page), ["Detach"])
+    XCTAssertEqual(titles(fixture.page), ["Float as window"])
     let anchor = try XCTUnwrap(fixture.page.attachmentHintAnchor, "the detach key anchors the one-time hint")
     XCTAssertTrue(anchor.attached); XCTAssertTrue(window.frame.contains(anchor.frame))
     fixture.page.outsidePress(outside(fixture), eventType: .leftMouseDown)
@@ -90,7 +90,7 @@ import XCTest
     fixture.page.titleDrag(.ended, point: to)
     XCTAssertFalse(fixture.page.isAttached)
     XCTAssertEqual(changes, 1, "the drop reports the detach once")
-    XCTAssertEqual(titles(fixture.page), ["Put back"])
+    XCTAssertEqual(titles(fixture.page), ["Attach to menu bar"])
     XCTAssertEqual(fixture.page.attachmentHintAnchor?.attached, false, "the put-back key anchors its hint")
     XCTAssertEqual(failures, [])
   }
@@ -105,15 +105,15 @@ import XCTest
     fixture.page.setAttached(false) // the detach key's intent
     XCTAssertFalse(fixture.page.isAttached)
     XCTAssertGreaterThan(hypot(window.frame.minX - start.minX, window.frame.maxY - start.maxY), 40, "out of the catch zone")
-    XCTAssertTrue(fixture.usable.contains(window.frame), "fully on screen")
-    XCTAssertEqual(titles(fixture.page), ["Put back"])
+    XCTAssertTrue(CockpitShellLayout.bodyContained(window.frame, in: fixture.usable), "on screen (only the flame may hang below, D500)")
+    XCTAssertEqual(titles(fixture.page), ["Attach to menu bar"])
     window.setFrame(start.offsetBy(dx: 0, dy: -100), display: true)
     fixture.page.outsidePress(outside(fixture), eventType: .leftMouseDown)
     XCTAssertNotNil(fixture.page.window, "a detached cockpit stays open on an outside click")
     fixture.page.setAttached(true) // the put-back key's intent
     XCTAssertTrue(fixture.page.isAttached, "the put-back key re-attaches")
     XCTAssertEqual(window.frame, home, "back under the icon")
-    XCTAssertEqual(titles(fixture.page), ["Detach"])
+    XCTAssertEqual(titles(fixture.page), ["Float as window"])
     // CI 11-10: the item's action resolved to NSObject's performSelector: and AppKit sent the item as a selector.
     let detach = try XCTUnwrap(fixture.page.contextMenu())
     XCTAssertEqual(detach.items.first?.action.map(NSStringFromSelector), "cockpitAttachmentItemChosen:")

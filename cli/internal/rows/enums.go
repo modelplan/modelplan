@@ -172,6 +172,8 @@ const (
 	CodeCodexCustomProvider           Code = "codex_custom_provider" // D232: Codex uses Bedrock or a custom provider
 	CodeTeamUnsupported               Code = "team_unsupported"      // D232: team/enterprise usage not on this endpoint
 	CodeNoPlan                        Code = "no_plan"
+	CodeUnsupportedClient             Code = "unsupported_client" // owner 50: the provider retired this tool for the account (Gemini CLI consumer tiers)
+	CodeOptionRejected                Code = "option_rejected"    // A24: the installed tool rejected an option the reader passes (Kiro --agent-engine)
 	CodeOther                         Code = "other"
 	CodeReadersOff                    Code = "readers_off"
 	CodeNoConsent                     Code = "no_consent"
@@ -202,6 +204,23 @@ const (
 	RouteUnknown        Route = "unknown"
 )
 
+// SourceDetail is the finer lane inside a route, for the label only (Token Monitor@9c63e554
+// connectionPresentation.js:sourceForReading: `source` plus `sourceDetail`). It never takes part in an
+// account's identity: members stay keyed by row and route.
+type SourceDetail string
+
+const (
+	// SourceDetailCLI: the tool's own command-line program answered (Antigravity: `agy usage --json`, D563).
+	SourceDetailCLI SourceDetail = "cli"
+)
+
+func safeSourceDetail(detail SourceDetail) SourceDetail {
+	if detail == SourceDetailCLI {
+		return detail
+	}
+	return ""
+}
+
 func safeRoute(route Route) Route {
 	switch route {
 	case RouteSavedLoginAPI, RouteRuntimeRPC, RouteLocalLog, RouteAPIKeyAPI,
@@ -211,6 +230,17 @@ func safeRoute(route Route) Route {
 		return RouteUnknown
 	}
 }
+
+// AccountKind (D544) says how an account is paid for. Absent (the engine omits it) or "subscription"
+// means a subscription with quota windows (every account before D544); "api" is a prepaid pay-as-you-go API account (DeepSeek, D543):
+// money only, never a quota window, a reset or reset cards. Sent only to clients that declare
+// apiAccountsV1, so an older app keeps reading the account as a plain balance.
+type AccountKind string
+
+const (
+	AccountKindSubscription AccountKind = "subscription"
+	AccountKindAPI          AccountKind = "api"
+)
 
 type WindowSource string
 

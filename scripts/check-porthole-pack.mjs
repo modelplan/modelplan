@@ -41,7 +41,9 @@ export function verifyPortholePack(root = fileURLToPath(new URL('..', import.met
     'defaultProjectionId', 'files', 'sprites', 'backgrounds', 'projections', 'animation']);
   assert.equal(m.schemaVersion, 1); assert.equal(m['SPDX-License-Identifier'], license);
   assert.match(m.copyright, /Copyright.*2026.*ModelPlan/); assert.match(m.trademarkNotice, /ModelPlan.*trademark/i);
-  assert.equal(m.fileCount, 980); assert.equal(m.files.length, 980);
+  // D508: the count is the manifest's own file list (the per-file hashes and the unreferenced-PNG check below pin the content);
+  // a regenerated pack changes the manifest only, not this checker.
+  assert.equal(m.fileCount, m.files.length);
   const files = new Map(), descriptors = [], pngs = {};
   let bytes = 0;
   for (const f of m.files) {

@@ -11,6 +11,27 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 )
 
+type refreshScopeKey struct{}
+
+func zaiAccountScope(scope string) bool {
+	return scope == consent.ScopeZaiAccountUsageSavedLogin || scope == consent.ScopeZaiAccountUsageAPIKey
+}
+
+// Z.ai has two account scopes but one selected native provider. Scope-specific refreshes
+// must use the selected route, not merely the shared provider ID.
+func zaiScopeMatches(p Paths, scope string) bool {
+	return !zaiAccountScope(scope) || scope == SelectedZaiAccountScope(p)
+}
+
+// SelectedZaiAccountScope identifies the planned route. The planner and reader
+// still check live consent, availability and the shared attempt budget.
+func SelectedZaiAccountScope(p Paths) string {
+	if zcodeLoginRoute(p, "zai") {
+		return consent.ScopeZaiAccountUsageSavedLogin
+	}
+	return consent.ScopeZaiAccountUsageAPIKey
+}
+
 // ExecuteScopeRefresh narrows existing production collectors, never duplicates
 // their request implementation or bypasses their locked admission/budget gates.
 func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Time) error {
@@ -18,9 +39,15 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 	if !known {
 		return errors.New("scope unavailable")
 	}
+	if adapter := readerAdapters[definition.Tool]; adapter != nil && definition.Class != consent.Local && scope != adapter.ConsentScope() {
+		return errors.New("reader scope does not match selected adapter")
+	}
 	admission := admissionFor(p)
 	if !admission.State().AllowsScope(scope, admission.Mode()) || !consent.CurrentFence(admission.Fence()) {
 		return errors.New("reader not permitted")
+	}
+	if !zaiScopeMatches(p, scope) {
+		return errors.New("reader scope does not match selected route")
 	}
 	if id, pending := PolicyPending(definition.Tool); pending && id == scope {
 		return nil
@@ -58,7 +85,7 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 	}
 	if scope == consent.ScopeCodexRuntimeUsage {
 		home, _ := os.UserHomeDir()
-		return RefreshCodexAccount(ctx, p.Cache, CodexBin(home), now)
+		return refreshCodexAccount(ctx, p, codexDiscover(p.Cache, home), now)
 	}
-	return RefreshNativeProviders(ctx, p, now, []string{definition.Tool})
+	return RefreshNativeProviders(context.WithValue(ctx, refreshScopeKey{}, scope), p, now, []string{definition.Tool})
 }

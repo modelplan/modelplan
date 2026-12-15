@@ -1,0 +1,2 @@
+Official beta and owner-test builds open Glance from the menu bar. The TE widget gains the D24 drag strip, ringless rocket key and sliding quota card. Deck subscription keys use a single breathing activity and selection lamp.
+Glance shows each subscription’s tightest quota window and usage for the Deck’s range, followed by the next quota event and a compact time strip. Click a row or press 1–4 to open its subscription in the Deck. Activity indicators stay in phase across Deck, Glance and the widget.

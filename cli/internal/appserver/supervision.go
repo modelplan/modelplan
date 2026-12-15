@@ -40,7 +40,7 @@ func RestartDelay(crashes []time.Time, now time.Time, protocolMismatch bool) (ti
 // The one exception is MODELPLAN_PROFILE_ROOT (D164): it names no binary and only
 // moves ModelPlan's own config and cache under a test build's fresh-profile folder.
 func ChildEnvironmentKeys() []string {
-	return []string{"HOME", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY"}
+	return []string{"DEEPSEEK_API_KEY", "HOME", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY"}
 }
 
 // ChildEnvironment creates an allow-listed copy without inspecting the host

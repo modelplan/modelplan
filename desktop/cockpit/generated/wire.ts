@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 242b8f3117d6ff5a2972d4e91b18f4b01479bf273ddec229a089acf1dd03169e
+// Schema SHA-256: f0cf1e079c75c01f2495e456ff597d1156ee684ff88bbc4ddabdc4f3a86a4373
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -9,14 +9,16 @@ export type WireAccount = {
   readonly "beta": boolean;
   readonly "credits": WireCredits | null;
   readonly "freshUntil": string | null;
+  readonly "kind"?: "subscription" | "api";
   readonly "lastFailure": WireFailure | null;
   readonly "observedAt": string | null;
   readonly "plan": WirePlan;
   readonly "refreshNotBefore"?: string | null | null;
-  readonly "resetCards"?: WireResetCards | null;
+  readonly "resetCards"?: WireResetCards;
   readonly "route": "saved_login_api" | "runtime_rpc" | "local_log" | "api_key_api" | "local_sqlite" | "status_line" | "browser_session" | "manual" | "unknown";
+  readonly "sourceDetail"?: "cli";
   readonly "subscriptionRef": string | null;
-  readonly "today"?: WireAccountToday | null;
+  readonly "today"?: WireAccountToday;
   readonly "valueState": "current" | "retained" | "none";
   readonly "windows": ReadonlyArray<WireWindow>;
 };
@@ -32,9 +34,10 @@ export type WireAccountActivity = {
 
 export type WireAccountToday = {
   readonly "bindingBasis": "source-wide-current-binding" | "session-binding";
-  readonly "generationTps"?: number | null;
-  readonly "observedOutputTokens"?: number | null;
-  readonly "runningSessions"?: number | null;
+  readonly "generationTps"?: number;
+  readonly "observedOutputTokens"?: number;
+  readonly "observedTotalTokens"?: number;
+  readonly "runningSessions"?: number;
 };
 
 export type WireCockpitAccount = {
@@ -50,9 +53,65 @@ export type WireCockpitAlert = {
   readonly "windowId": string;
 };
 
+export type WireCockpitBackgroundReview = {
+  readonly "costState": "priced" | "partial" | "unpriced";
+  readonly "costUsd": number | null;
+  readonly "lastObservedAt": string;
+  readonly "model": string | null;
+  readonly "modelApprox": boolean;
+  readonly "runs": number;
+  readonly "share": number;
+  readonly "tokens": WireCockpitUsageTokens;
+};
+
+export type WireCockpitComparisonModel = {
+  readonly "current": WireCockpitCurrentEffort | null;
+  readonly "model": string;
+  readonly "modelDisplay"?: string;
+  readonly "tokens": number;
+};
+
+export type WireCockpitComparisonScope = {
+  readonly "models": ReadonlyArray<WireCockpitComparisonModel>;
+  readonly "otherModels": number;
+  readonly "scope": string;
+};
+
+export type WireCockpitCost = {
+  readonly "basis": string;
+  readonly "currency": string;
+  readonly "daily": ReadonlyArray<WireCockpitCostBucket>;
+  readonly "hourly": ReadonlyArray<WireCockpitCostBucket>;
+  readonly "models": WireCockpitCostModels;
+  readonly "pricesAsOf": string | null;
+  readonly "publicationStale"?: boolean;
+};
+
+export type WireCockpitCostBucket = {
+  readonly "approximate"?: boolean;
+  readonly "at": string;
+  readonly "estimatedUsd": number;
+  readonly "pricedTokens": number;
+  readonly "source": string;
+  readonly "unpricedTokens": number;
+};
+
+export type WireCockpitCostModels = {
+  readonly "recent30d": ReadonlyArray<WireCockpitModelCost>;
+  readonly "recent7d": ReadonlyArray<WireCockpitModelCost>;
+  readonly "today": ReadonlyArray<WireCockpitModelCost>;
+};
+
 export type WireCockpitCredits = {
   readonly "balance": number | null;
   readonly "observedAt": string;
+};
+
+export type WireCockpitCurrentEffort = {
+  readonly "basis": string;
+  readonly "effort": string;
+  readonly "observedAt": string;
+  readonly "source": string;
 };
 
 export type WireCockpitCycle = {
@@ -86,10 +145,11 @@ export type WireCockpitData = {
 
 export type WireCockpitDetails = {
   readonly "alerts": ReadonlyArray<WireCockpitAlert>;
+  readonly "effortComparisons"?: WireCockpitEffortComparisons;
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
   readonly "peaks"?: ReadonlyArray<WireCockpitPeak>;
   readonly "planModels"?: ReadonlyArray<WireCockpitPlanModels>;
-  readonly "publication"?: WireCockpitPublication | null;
+  readonly "publication"?: WireCockpitPublication;
   readonly "publishedModels"?: ReadonlyArray<WireCockpitPublicationModel>;
   readonly "recentSessions"?: ReadonlyArray<WireCockpitRecentSession>;
   readonly "resetEvents": ReadonlyArray<WireResetEvent>;
@@ -98,6 +158,37 @@ export type WireCockpitDetails = {
   readonly "sources": ReadonlyArray<string>;
   readonly "subscriptions": ReadonlyArray<WireCockpitSubscriptionDetails>;
   readonly "version": number;
+};
+
+export type WireCockpitEffortComparison = {
+  readonly "abilityBaseline": number | null;
+  readonly "abilityDelta": number | null;
+  readonly "abilityPercent": number | null;
+  readonly "abilityRelative": number | null;
+  readonly "abilityTarget": number | null;
+  readonly "costCurrent": number | null;
+  readonly "costRatio": number | null;
+  readonly "costTarget": number | null;
+  readonly "effort": string;
+  readonly "speedRatio": number | null;
+  readonly "timeCurrent": number | null;
+  readonly "timeTarget": number | null;
+};
+
+export type WireCockpitEffortComparisons = {
+  readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
+  readonly "publicationId": string;
+  readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
+  readonly "recent7d": ReadonlyArray<WireCockpitComparisonScope>;
+  readonly "today": ReadonlyArray<WireCockpitComparisonScope>;
+  readonly "truncated": boolean;
+};
+
+export type WireCockpitEffortLadder = {
+  readonly "current": string;
+  readonly "efforts": ReadonlyArray<string>;
+  readonly "model": string;
+  readonly "targets": ReadonlyArray<WireCockpitEffortComparison>;
 };
 
 export type WireCockpitEntityRanking = {
@@ -116,7 +207,7 @@ export type WireCockpitEntityWindow = {
 export type WireCockpitForecast = {
   readonly "basis": "recent-rate" | "cycle-average" | "none";
   readonly "observedAt": string;
-  readonly "pace": "tight" | "on_track" | "surplus" | "exhausted";
+  readonly "pace": "tight" | "on_track" | "surplus" | "exhausted" | "full";
   readonly "runsOutAt": string | null;
   readonly "source": string;
   readonly "subscriptionRef": string;
@@ -124,6 +215,7 @@ export type WireCockpitForecast = {
 };
 
 export type WireCockpitHistory = {
+  readonly "cost"?: WireCockpitCost;
   readonly "coverage": string;
   readonly "cycles": ReadonlyArray<WireCockpitCycleGroup>;
   readonly "daily": ReadonlyArray<WireCockpitSourceBucket>;
@@ -135,6 +227,7 @@ export type WireCockpitHistory = {
   readonly "sources": ReadonlyArray<string>;
   readonly "subscriptions": ReadonlyArray<WireCockpitSubscriptionHistory>;
   readonly "tools": WireCockpitEntityRanking;
+  readonly "usage"?: WireCockpitUsage;
   readonly "version": number;
 };
 
@@ -147,6 +240,18 @@ export type WireCockpitHistorySums = {
   readonly "inputTokens": number | null;
   readonly "observedRequests": number;
   readonly "outputTokens": number;
+  readonly "reasoningTokens"?: number;
+  readonly "totalTokens"?: number;
+};
+
+export type WireCockpitModelCost = {
+  readonly "approximate"?: boolean;
+  readonly "estimatedUsd": number | null;
+  readonly "model": string;
+  readonly "pricedTokens": number;
+  readonly "source": string;
+  readonly "trend"?: ReadonlyArray<number>;
+  readonly "unpricedTokens": number;
 };
 
 export type WireCockpitPeak = {
@@ -179,11 +284,12 @@ export type WireCockpitPublication = {
 };
 
 export type WireCockpitPublicationEffort = {
+  readonly "aaScore"?: number;
   readonly "ability": number | null;
   readonly "cost": number | null;
   readonly "effort": string;
   readonly "label": string;
-  readonly "multiplier"?: number | null;
+  readonly "multiplier"?: number;
   readonly "provisional"?: boolean;
   readonly "star": boolean;
   readonly "time": number | null;
@@ -199,6 +305,13 @@ export type WireCockpitPublicationModel = {
 
 export type WireCockpitQueryParams = {
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
+};
+
+export type WireCockpitRangeUsage = {
+  readonly "estimatedUsd"?: number;
+  readonly "state": string;
+  readonly "tokens": number;
+  readonly "unit": string;
 };
 
 export type WireCockpitRankedEntity = {
@@ -218,14 +331,20 @@ export type WireCockpitRankedProject = {
 };
 
 export type WireCockpitRecentSession = {
+  readonly "costUsd"?: number;
   readonly "effort": string | null;
   readonly "lastObservedAt": string;
   readonly "model": string;
+  readonly "modelApprox"?: boolean;
+  readonly "modelDisplay"?: string;
+  readonly "projectKind"?: "repo" | "workspace" | "independent" | "home" | "none";
   readonly "projectLabel": string | null;
   readonly "projectState"?: "named" | "unnamed" | "hidden" | "none";
   readonly "sessionRef": string;
   readonly "source": string;
   readonly "subscriptionRef": string | null;
+  readonly "title"?: string;
+  readonly "totalTokens"?: number;
 };
 
 export type WireCockpitResetCount = {
@@ -236,16 +355,21 @@ export type WireCockpitResetCount = {
 
 export type WireCockpitSession = {
   readonly "effort": string | null;
-  readonly "fast"?: boolean | null;
+  readonly "fast"?: boolean;
   readonly "lastObservedAt": string;
   readonly "model": string;
+  readonly "modelDisplay"?: string;
+  readonly "observedTotalTokens"?: number;
+  readonly "projectKind"?: "repo" | "workspace" | "independent" | "home" | "none";
   readonly "projectLabel": string | null;
   readonly "projectState"?: "named" | "unnamed" | "hidden" | "none";
   readonly "rate": number | null;
   readonly "sessionRef": string;
   readonly "source": string;
+  readonly "startedAt"?: string;
   readonly "state": string;
   readonly "subscriptionRef": string | null;
+  readonly "title"?: string;
 };
 
 export type WireCockpitSourceBucket = {
@@ -306,7 +430,7 @@ export type WireCockpitSubscription = {
 export type WireCockpitSubscriptionDetails = {
   readonly "credits": WireCockpitCredits | null;
   readonly "reportedModels"?: ReadonlyArray<string>;
-  readonly "resetCards"?: WireResetCards | null;
+  readonly "resetCards"?: WireResetCards;
   readonly "resetCounts": ReadonlyArray<WireCockpitResetCount>;
   readonly "resetCountsTruncated"?: boolean;
   readonly "subscriptionRef": string;
@@ -316,17 +440,130 @@ export type WireCockpitSubscriptionDetails = {
 export type WireCockpitSubscriptionHistory = {
   readonly "sources": ReadonlyArray<WireCockpitSourceHistory>;
   readonly "subscriptionRef": string;
+  readonly "usage"?: WireCockpitSubscriptionUsage;
+};
+
+export type WireCockpitSubscriptionUsage = {
+  readonly "recent30d": WireCockpitRangeUsage;
+  readonly "recent7d": WireCockpitRangeUsage;
+  readonly "today": WireCockpitRangeUsage;
 };
 
 export type WireCockpitToday = {
   readonly "bindingBasis": string;
   readonly "generationTps": number | null;
   readonly "observedOutputTokens": number;
+  readonly "observedTotalTokens"?: number;
   readonly "source": string;
+};
+
+export type WireCockpitUsage = {
+  readonly "measure": string;
+  readonly "recent30d": WireCockpitUsageWindow;
+  readonly "recent7d": WireCockpitUsageWindow;
+  readonly "today": WireCockpitUsageWindow;
+};
+
+export type WireCockpitUsageOther = {
+  readonly "costState": "priced" | "partial" | "unpriced";
+  readonly "costUsd": number | null;
+  readonly "count": number;
+  readonly "share": number;
+  readonly "tokens": WireCockpitUsageTokens;
+};
+
+export type WireCockpitUsageProject = {
+  readonly "costState": "priced" | "partial" | "unpriced";
+  readonly "costUsd": number | null;
+  readonly "effort": string | null;
+  readonly "firstObservedAt": string;
+  readonly "kind": "repo" | "workspace" | "independent" | "home" | "none";
+  readonly "label": string | null;
+  readonly "lastObservedAt": string;
+  readonly "model": string | null;
+  readonly "modelApprox": boolean;
+  readonly "ref": string;
+  readonly "running": boolean;
+  readonly "sessions": number;
+  readonly "share": number;
+  readonly "sources": ReadonlyArray<string>;
+  readonly "subscriptionRefs": ReadonlyArray<string>;
+  readonly "tokens": WireCockpitUsageTokens;
+};
+
+export type WireCockpitUsageProjectScope = {
+  readonly "models"?: ReadonlyArray<WireCockpitUsageScopedModel>;
+  readonly "otherProjects": number;
+  readonly "projects": ReadonlyArray<WireCockpitUsageScopedProject>;
+  readonly "sessionCount": number;
+  readonly "subscriptionRef": string;
+};
+
+export type WireCockpitUsageScopedModel = {
+  readonly "effort": string | null;
+  readonly "lastObservedAt": string;
+  readonly "model": string;
+  readonly "modelDisplay"?: string;
+  readonly "tokens": number;
+};
+
+export type WireCockpitUsageScopedProject = {
+  readonly "kind": "repo" | "workspace" | "independent" | "home" | "none";
+  readonly "label": string | null;
+  readonly "sessions": number;
+  readonly "tokens": number;
+};
+
+export type WireCockpitUsageSession = {
+  readonly "costState": "priced" | "partial" | "unpriced";
+  readonly "costUsd": number | null;
+  readonly "effort": string | null;
+  readonly "firstObservedAt": string;
+  readonly "lastObservedAt": string;
+  readonly "model": string | null;
+  readonly "modelApprox": boolean;
+  readonly "modelDisplay"?: string;
+  readonly "projectKind": "repo" | "workspace" | "independent" | "home" | "none";
+  readonly "projectLabel": string | null;
+  readonly "projectRef": string | null;
+  readonly "projectState": "named" | "unnamed" | "hidden" | "none";
+  readonly "running": boolean;
+  readonly "sessionRef": string;
+  readonly "share": number;
+  readonly "source": string;
+  readonly "subscriptionRef": string | null;
+  readonly "title": string | null;
+  readonly "tokens": WireCockpitUsageTokens;
+};
+
+export type WireCockpitUsageTokens = {
+  readonly "cacheRead": number;
+  readonly "cacheWrite": number;
+  readonly "complete": boolean;
+  readonly "input": number;
+  readonly "output": number;
+  readonly "total": number;
+};
+
+export type WireCockpitUsageWindow = {
+  readonly "backgroundReview": WireCockpitBackgroundReview | null;
+  readonly "costState": "priced" | "partial" | "unpriced";
+  readonly "costUsd": number | null;
+  readonly "otherProjects": WireCockpitUsageOther;
+  readonly "otherSessions": WireCockpitUsageOther;
+  readonly "projectCount": number;
+  readonly "projects": ReadonlyArray<WireCockpitUsageProject>;
+  readonly "sessionCount": number;
+  readonly "sessions": ReadonlyArray<WireCockpitUsageSession>;
+  readonly "subscriptionProjects"?: ReadonlyArray<WireCockpitUsageProjectScope>;
+  readonly "tokens": WireCockpitUsageTokens;
+  readonly "unboundModels"?: ReadonlyArray<WireCockpitUsageScopedModel>;
 };
 
 export type WireCredits = {
   readonly "balance": number | null;
+  readonly "baseline"?: number;
+  readonly "baselineSince"?: string;
   readonly "currency"?: string;
   readonly "unit": string;
 };
@@ -339,7 +576,7 @@ export type WireExpiryState = {
 
 export type WireFailure = {
   readonly "at": string;
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
 };
 
 export type WireHint = {
@@ -350,7 +587,7 @@ export type WireHint = {
 };
 
 export type WireModelScope = {
-  readonly "models": ReadonlyArray<"gemini-2.5-flash" | "gemini-2.5-pro" | "opus" | "sonnet" | "unknown">;
+  readonly "models": ReadonlyArray<"gemini-2.5-flash" | "gemini-2.5-pro" | "fable" | "opus" | "sonnet" | "unknown">;
 };
 
 export type WireName = {
@@ -363,7 +600,7 @@ export type WireNextStep = {
   readonly "action": "open_settings_consent" | "open_settings_keychain" | "open_tool" | "install_runtime" | "refresh" | "update_cli" | "none";
   readonly "availableAt"?: string | null;
   readonly "disabledReason"?: "cooldown" | "read_only" | "offline" | null;
-  readonly "hint"?: WireHint | null;
+  readonly "hint"?: WireHint;
   readonly "text": WireText;
 };
 
@@ -384,14 +621,14 @@ export type WireProposedResetSchedule = {
 };
 
 export type WireProposedResetSource = {
-  readonly "kind": "publication";
+  readonly "kind": "publication" | "aihot-fallback";
   readonly "links"?: ReadonlyArray<WireProposedResetLink>;
   readonly "publicationId": string;
   readonly "url"?: string;
 };
 
 export type WireReason = {
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
   readonly "text": WireText;
 };
 
@@ -407,7 +644,7 @@ export type WireResetCardSource = {
 
 export type WireResetCards = {
   readonly "count": number | null;
-  readonly "earliestExpiresAt"?: string | null;
+  readonly "earliestExpiresAt"?: string;
   readonly "items"?: ReadonlyArray<WireResetCardItem>;
   readonly "sources": ReadonlyArray<WireResetCardSource>;
   readonly "state": string;
@@ -449,11 +686,12 @@ export type WireRow = {
 };
 
 export type WireRowsProjection = {
-  readonly "forecasts"?: ReadonlyArray<WireCockpitForecast> | null;
+  readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
   readonly "resetEvents"?: ReadonlyArray<WireResetEvent>;
   readonly "rows": ReadonlyArray<WireRow>;
   readonly "rowsSummary": WireRowsSummary;
   readonly "rowsVersion": number;
+  readonly "unread"?: WireUnreadState;
 };
 
 export type WireRowsSummary = {
@@ -468,9 +706,23 @@ export type WireText = {
   readonly "zh": string;
 };
 
+export type WireUnreadRecord = {
+  readonly "expiresAt": string;
+  readonly "id": string;
+  readonly "severity": "warning" | "critical";
+  readonly "source": string;
+  readonly "subscriptionRef": string;
+  readonly "windowId": string;
+};
+
+export type WireUnreadState = {
+  readonly "records": ReadonlyArray<WireUnreadRecord>;
+};
+
 export type WireWindow = {
   readonly "current": boolean;
   readonly "durationSeconds": number | null;
+  readonly "full"?: boolean;
   readonly "id": string;
   readonly "label": WireText;
   readonly "limitKey": string;
@@ -481,7 +733,7 @@ export type WireWindow = {
   readonly "resetMode": "fixed" | "rolling" | "unknown";
   readonly "resetsAt": string | null;
   readonly "role": "session" | "daily" | "weekly" | "monthly" | "other";
-  readonly "source"?: "local_history" | "runtime" | "saved_login" | "api_key" | "other" | null;
+  readonly "source"?: "local_history" | "runtime" | "saved_login" | "api_key" | "other";
   readonly "validUntil": string | null;
 };
 
@@ -529,6 +781,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "kind": {
+        "enum": [
+          "subscription",
+          "api"
+        ],
+        "type": "string"
+      },
       "lastFailure": {
         "anyOf": [
           {
@@ -572,14 +831,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         ]
       },
       "resetCards": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ResetCards"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/ResetCards"
       },
       "route": {
         "enum": [
@@ -595,6 +847,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
         ],
         "type": "string"
       },
+      "sourceDetail": {
+        "enum": [
+          "cli"
+        ],
+        "type": "string"
+      },
       "subscriptionRef": {
         "anyOf": [
           {
@@ -606,14 +864,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         ]
       },
       "today": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/AccountToday"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/AccountToday"
       },
       "valueState": {
         "enum": [
@@ -696,37 +947,20 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "generationTps": {
-        "anyOf": [
-          {
-            "type": "number"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "minimum": 0
+        "minimum": 0,
+        "type": "number"
       },
       "observedOutputTokens": {
-        "anyOf": [
-          {
-            "type": "integer"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "minimum": 1
+        "minimum": 1,
+        "type": "integer"
+      },
+      "observedTotalTokens": {
+        "minimum": 0,
+        "type": "integer"
       },
       "runningSessions": {
-        "anyOf": [
-          {
-            "type": "integer"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "minimum": 1
+        "minimum": 1,
+        "type": "integer"
       }
     },
     "required": [
@@ -780,6 +1014,248 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitBackgroundReview": {
+    "additionalProperties": false,
+    "properties": {
+      "costState": {
+        "enum": [
+          "priced",
+          "partial",
+          "unpriced"
+        ],
+        "type": "string"
+      },
+      "costUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "lastObservedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "model": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "modelApprox": {
+        "type": "boolean"
+      },
+      "runs": {
+        "type": "integer"
+      },
+      "share": {
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "tokens": {
+        "$ref": "#/$defs/CockpitUsageTokens"
+      }
+    },
+    "required": [
+      "runs",
+      "tokens",
+      "share",
+      "costUsd",
+      "costState",
+      "model",
+      "modelApprox",
+      "lastObservedAt"
+    ],
+    "type": "object"
+  },
+  "CockpitComparisonModel": {
+    "additionalProperties": false,
+    "properties": {
+      "current": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CockpitCurrentEffort"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "tokens",
+      "current"
+    ],
+    "type": "object"
+  },
+  "CockpitComparisonScope": {
+    "additionalProperties": false,
+    "properties": {
+      "models": {
+        "items": {
+          "$ref": "#/$defs/CockpitComparisonModel"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
+      "otherModels": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "scope": {
+        "maxLength": 16,
+        "pattern": "^(all|[a-f0-9]{16})$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "scope",
+      "models",
+      "otherModels"
+    ],
+    "type": "object"
+  },
+  "CockpitCost": {
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "type": "string"
+      },
+      "currency": {
+        "type": "string"
+      },
+      "daily": {
+        "items": {
+          "$ref": "#/$defs/CockpitCostBucket"
+        },
+        "maxItems": 480,
+        "type": "array"
+      },
+      "hourly": {
+        "items": {
+          "$ref": "#/$defs/CockpitCostBucket"
+        },
+        "maxItems": 384,
+        "type": "array"
+      },
+      "models": {
+        "$ref": "#/$defs/CockpitCostModels"
+      },
+      "pricesAsOf": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 10
+      },
+      "publicationStale": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "basis",
+      "currency",
+      "pricesAsOf",
+      "daily",
+      "hourly",
+      "models"
+    ],
+    "type": "object"
+  },
+  "CockpitCostBucket": {
+    "additionalProperties": false,
+    "properties": {
+      "approximate": {
+        "type": "boolean"
+      },
+      "at": {
+        "maxLength": 32,
+        "type": "string"
+      },
+      "estimatedUsd": {
+        "minimum": 0,
+        "type": "number"
+      },
+      "pricedTokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "source": {
+        "type": "string"
+      },
+      "unpricedTokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "at",
+      "source",
+      "estimatedUsd",
+      "pricedTokens",
+      "unpricedTokens"
+    ],
+    "type": "object"
+  },
+  "CockpitCostModels": {
+    "additionalProperties": false,
+    "properties": {
+      "recent30d": {
+        "items": {
+          "$ref": "#/$defs/CockpitModelCost"
+        },
+        "maxItems": 64,
+        "type": "array"
+      },
+      "recent7d": {
+        "items": {
+          "$ref": "#/$defs/CockpitModelCost"
+        },
+        "maxItems": 64,
+        "type": "array"
+      },
+      "today": {
+        "items": {
+          "$ref": "#/$defs/CockpitModelCost"
+        },
+        "maxItems": 64,
+        "type": "array"
+      }
+    },
+    "required": [
+      "today",
+      "recent7d",
+      "recent30d"
+    ],
+    "type": "object"
+  },
   "CockpitCredits": {
     "additionalProperties": false,
     "properties": {
@@ -800,6 +1276,34 @@ export const definitions: Readonly<Record<string, Schema>> = {
     },
     "required": [
       "balance",
+      "observedAt"
+    ],
+    "type": "object"
+  },
+  "CockpitCurrentEffort": {
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "type": "string"
+      },
+      "effort": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "observedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "source": {
+        "maxLength": 32,
+        "type": "string"
+      }
+    },
+    "required": [
+      "effort",
+      "basis",
+      "source",
       "observedAt"
     ],
     "type": "object"
@@ -955,6 +1459,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 128,
         "type": "array"
       },
+      "effortComparisons": {
+        "$ref": "#/$defs/CockpitEffortComparisons"
+      },
       "forecasts": {
         "items": {
           "$ref": "#/$defs/CockpitForecast"
@@ -966,7 +1473,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "items": {
           "$ref": "#/$defs/CockpitPeak"
         },
-        "maxItems": 32,
+        "maxItems": 256,
         "type": "array"
       },
       "planModels": {
@@ -977,14 +1484,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "array"
       },
       "publication": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/CockpitPublication"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/CockpitPublication"
       },
       "publishedModels": {
         "items": {
@@ -1046,6 +1546,227 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "sessionCoverage",
       "resetEvents",
       "alerts"
+    ],
+    "type": "object"
+  },
+  "CockpitEffortComparison": {
+    "additionalProperties": false,
+    "properties": {
+      "abilityBaseline": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "abilityDelta": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "abilityPercent": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "abilityRelative": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "abilityTarget": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "costCurrent": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "costRatio": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "costTarget": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "effort": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "speedRatio": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "timeCurrent": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "timeTarget": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "effort",
+      "abilityBaseline",
+      "abilityTarget",
+      "abilityDelta",
+      "abilityRelative",
+      "abilityPercent",
+      "costCurrent",
+      "costTarget",
+      "costRatio",
+      "timeCurrent",
+      "timeTarget",
+      "speedRatio"
+    ],
+    "type": "object"
+  },
+  "CockpitEffortComparisons": {
+    "additionalProperties": false,
+    "properties": {
+      "ladders": {
+        "items": {
+          "$ref": "#/$defs/CockpitEffortLadder"
+        },
+        "maxItems": 1024,
+        "type": "array"
+      },
+      "publicationId": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "recent30d": {
+        "items": {
+          "$ref": "#/$defs/CockpitComparisonScope"
+        },
+        "maxItems": 129,
+        "type": "array"
+      },
+      "recent7d": {
+        "items": {
+          "$ref": "#/$defs/CockpitComparisonScope"
+        },
+        "maxItems": 129,
+        "type": "array"
+      },
+      "today": {
+        "items": {
+          "$ref": "#/$defs/CockpitComparisonScope"
+        },
+        "maxItems": 129,
+        "type": "array"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "publicationId",
+      "today",
+      "recent7d",
+      "recent30d",
+      "ladders",
+      "truncated"
+    ],
+    "type": "object"
+  },
+  "CockpitEffortLadder": {
+    "additionalProperties": false,
+    "properties": {
+      "current": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "efforts": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "targets": {
+        "items": {
+          "$ref": "#/$defs/CockpitEffortComparison"
+        },
+        "maxItems": 32,
+        "type": "array"
+      }
+    },
+    "required": [
+      "model",
+      "current",
+      "efforts",
+      "targets"
     ],
     "type": "object"
   },
@@ -1117,7 +1838,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "tight",
           "on_track",
           "surplus",
-          "exhausted"
+          "exhausted",
+          "full"
         ],
         "type": "string"
       },
@@ -1158,6 +1880,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitHistory": {
     "additionalProperties": false,
     "properties": {
+      "cost": {
+        "$ref": "#/$defs/CockpitCost"
+      },
       "coverage": {
         "type": "string"
       },
@@ -1189,7 +1914,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "items": {
           "$ref": "#/$defs/CockpitSourceBucket"
         },
-        "maxItems": 192,
+        "maxItems": 2884,
         "type": "array"
       },
       "models": {
@@ -1226,6 +1951,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "tools": {
         "$ref": "#/$defs/CockpitEntityRanking"
+      },
+      "usage": {
+        "$ref": "#/$defs/CockpitUsage"
       },
       "version": {
         "maximum": 1,
@@ -1310,6 +2038,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "outputTokens": {
         "type": "integer"
+      },
+      "reasoningTokens": {
+        "type": "integer"
+      },
+      "totalTokens": {
+        "type": "integer"
       }
     },
     "required": [
@@ -1321,6 +2055,56 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "generationTps",
       "observedRequests",
       "eligibleRequests"
+    ],
+    "type": "object"
+  },
+  "CockpitModelCost": {
+    "additionalProperties": false,
+    "properties": {
+      "approximate": {
+        "type": "boolean"
+      },
+      "estimatedUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "minimum": 0
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "pricedTokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "source": {
+        "type": "string"
+      },
+      "trend": {
+        "items": {
+          "type": "integer"
+        },
+        "maxItems": 30,
+        "type": "array"
+      },
+      "unpricedTokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "source",
+      "estimatedUsd",
+      "pricedTokens",
+      "unpricedTokens"
     ],
     "type": "object"
   },
@@ -1468,6 +2252,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitPublicationEffort": {
     "additionalProperties": false,
     "properties": {
+      "aaScore": {
+        "type": "number"
+      },
       "ability": {
         "anyOf": [
           {
@@ -1498,14 +2285,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "multiplier": {
-        "anyOf": [
-          {
-            "type": "number"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "type": "number"
       },
       "provisional": {
         "type": "boolean"
@@ -1591,6 +2371,30 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [],
     "type": "object"
   },
+  "CockpitRangeUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "estimatedUsd": {
+        "type": "number"
+      },
+      "state": {
+        "type": "string"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "unit": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "tokens",
+      "unit"
+    ],
+    "type": "object"
+  },
   "CockpitRankedEntity": {
     "additionalProperties": false,
     "properties": {
@@ -1672,6 +2476,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitRecentSession": {
     "additionalProperties": false,
     "properties": {
+      "costUsd": {
+        "type": "number"
+      },
       "effort": {
         "anyOf": [
           {
@@ -1687,6 +2494,24 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "model": {
+        "type": "string"
+      },
+      "modelApprox": {
+        "type": "boolean"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
+      "projectKind": {
+        "enum": [
+          "repo",
+          "workspace",
+          "independent",
+          "home",
+          "none"
+        ],
         "type": "string"
       },
       "projectLabel": {
@@ -1727,6 +2552,15 @@ export const definitions: Readonly<Record<string, Schema>> = {
         ],
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$"
+      },
+      "title": {
+        "maxLength": 96,
+        "minLength": 1,
+        "type": "string"
+      },
+      "totalTokens": {
+        "minimum": 0,
+        "type": "integer"
       }
     },
     "required": [
@@ -1789,20 +2623,32 @@ export const definitions: Readonly<Record<string, Schema>> = {
         ]
       },
       "fast": {
-        "anyOf": [
-          {
-            "type": "boolean"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "type": "boolean"
       },
       "lastObservedAt": {
         "format": "date-time",
         "type": "string"
       },
       "model": {
+        "type": "string"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
+      "observedTotalTokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "projectKind": {
+        "enum": [
+          "repo",
+          "workspace",
+          "independent",
+          "home",
+          "none"
+        ],
         "type": "string"
       },
       "projectLabel": {
@@ -1842,6 +2688,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "source": {
         "type": "string"
       },
+      "startedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
       "state": {
         "type": "string"
       },
@@ -1856,6 +2706,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "title": {
+        "maxLength": 96,
+        "minLength": 1,
+        "type": "string"
       }
     },
     "required": [
@@ -2132,14 +2987,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "array"
       },
       "resetCards": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ResetCards"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/ResetCards"
       },
       "resetCounts": {
         "items": {
@@ -2186,11 +3034,34 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$",
         "type": "string"
+      },
+      "usage": {
+        "$ref": "#/$defs/CockpitSubscriptionUsage"
       }
     },
     "required": [
       "subscriptionRef",
       "sources"
+    ],
+    "type": "object"
+  },
+  "CockpitSubscriptionUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "recent30d": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      },
+      "recent7d": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      },
+      "today": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      }
+    },
+    "required": [
+      "today",
+      "recent7d",
+      "recent30d"
     ],
     "type": "object"
   },
@@ -2213,6 +3084,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "observedOutputTokens": {
         "type": "integer"
       },
+      "observedTotalTokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
       "source": {
         "type": "string"
       }
@@ -2222,6 +3097,603 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "observedOutputTokens",
       "generationTps",
       "bindingBasis"
+    ],
+    "type": "object"
+  },
+  "CockpitUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "measure": {
+        "type": "string"
+      },
+      "recent30d": {
+        "$ref": "#/$defs/CockpitUsageWindow"
+      },
+      "recent7d": {
+        "$ref": "#/$defs/CockpitUsageWindow"
+      },
+      "today": {
+        "$ref": "#/$defs/CockpitUsageWindow"
+      }
+    },
+    "required": [
+      "measure",
+      "today",
+      "recent7d",
+      "recent30d"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageOther": {
+    "additionalProperties": false,
+    "properties": {
+      "costState": {
+        "enum": [
+          "priced",
+          "partial",
+          "unpriced"
+        ],
+        "type": "string"
+      },
+      "costUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "count": {
+        "type": "integer"
+      },
+      "share": {
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "tokens": {
+        "$ref": "#/$defs/CockpitUsageTokens"
+      }
+    },
+    "required": [
+      "count",
+      "tokens",
+      "share",
+      "costUsd",
+      "costState"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageProject": {
+    "additionalProperties": false,
+    "properties": {
+      "costState": {
+        "enum": [
+          "priced",
+          "partial",
+          "unpriced"
+        ],
+        "type": "string"
+      },
+      "costUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "firstObservedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "repo",
+          "workspace",
+          "independent",
+          "home",
+          "none"
+        ],
+        "type": "string"
+      },
+      "label": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "lastObservedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "model": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "modelApprox": {
+        "type": "boolean"
+      },
+      "ref": {
+        "maxLength": 64,
+        "type": "string"
+      },
+      "running": {
+        "type": "boolean"
+      },
+      "sessions": {
+        "type": "integer"
+      },
+      "share": {
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "sources": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 16,
+        "type": "array"
+      },
+      "subscriptionRefs": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 16,
+        "type": "array"
+      },
+      "tokens": {
+        "$ref": "#/$defs/CockpitUsageTokens"
+      }
+    },
+    "required": [
+      "ref",
+      "kind",
+      "label",
+      "sessions",
+      "sources",
+      "subscriptionRefs",
+      "firstObservedAt",
+      "lastObservedAt",
+      "running",
+      "tokens",
+      "share",
+      "costUsd",
+      "costState",
+      "model",
+      "modelApprox",
+      "effort"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageProjectScope": {
+    "additionalProperties": false,
+    "properties": {
+      "models": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedModel"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
+      "otherProjects": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "projects": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedProject"
+        },
+        "maxItems": 200,
+        "type": "array"
+      },
+      "sessionCount": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "subscriptionRef",
+      "sessionCount",
+      "projects",
+      "otherProjects"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageScopedModel": {
+    "additionalProperties": false,
+    "properties": {
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "lastObservedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "tokens",
+      "effort",
+      "lastObservedAt"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageScopedProject": {
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "enum": [
+          "repo",
+          "workspace",
+          "independent",
+          "home",
+          "none"
+        ],
+        "type": "string"
+      },
+      "label": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "sessions": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "kind",
+      "label",
+      "tokens",
+      "sessions"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageSession": {
+    "additionalProperties": false,
+    "properties": {
+      "costState": {
+        "enum": [
+          "priced",
+          "partial",
+          "unpriced"
+        ],
+        "type": "string"
+      },
+      "costUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "firstObservedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "lastObservedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "model": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "modelApprox": {
+        "type": "boolean"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
+      "projectKind": {
+        "enum": [
+          "repo",
+          "workspace",
+          "independent",
+          "home",
+          "none"
+        ],
+        "type": "string"
+      },
+      "projectLabel": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "projectRef": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 64
+      },
+      "projectState": {
+        "enum": [
+          "named",
+          "unnamed",
+          "hidden",
+          "none"
+        ],
+        "type": "string"
+      },
+      "running": {
+        "type": "boolean"
+      },
+      "sessionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "share": {
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "source": {
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$"
+      },
+      "title": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "tokens": {
+        "$ref": "#/$defs/CockpitUsageTokens"
+      }
+    },
+    "required": [
+      "sessionRef",
+      "source",
+      "subscriptionRef",
+      "projectRef",
+      "projectKind",
+      "projectLabel",
+      "projectState",
+      "title",
+      "firstObservedAt",
+      "lastObservedAt",
+      "running",
+      "tokens",
+      "share",
+      "costUsd",
+      "costState",
+      "model",
+      "modelApprox",
+      "effort"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageTokens": {
+    "additionalProperties": false,
+    "properties": {
+      "cacheRead": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "cacheWrite": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "complete": {
+        "type": "boolean"
+      },
+      "input": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "output": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "total": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "total",
+      "input",
+      "output",
+      "cacheRead",
+      "cacheWrite",
+      "complete"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageWindow": {
+    "additionalProperties": false,
+    "properties": {
+      "backgroundReview": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CockpitBackgroundReview"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "costState": {
+        "enum": [
+          "priced",
+          "partial",
+          "unpriced"
+        ],
+        "type": "string"
+      },
+      "costUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "otherProjects": {
+        "$ref": "#/$defs/CockpitUsageOther"
+      },
+      "otherSessions": {
+        "$ref": "#/$defs/CockpitUsageOther"
+      },
+      "projectCount": {
+        "type": "integer"
+      },
+      "projects": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageProject"
+        },
+        "maxItems": 200,
+        "type": "array"
+      },
+      "sessionCount": {
+        "type": "integer"
+      },
+      "sessions": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageSession"
+        },
+        "maxItems": 200,
+        "type": "array"
+      },
+      "subscriptionProjects": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageProjectScope"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
+      "tokens": {
+        "$ref": "#/$defs/CockpitUsageTokens"
+      },
+      "unboundModels": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedModel"
+        },
+        "maxItems": 128,
+        "type": "array"
+      }
+    },
+    "required": [
+      "tokens",
+      "costUsd",
+      "costState",
+      "sessionCount",
+      "projectCount",
+      "projects",
+      "sessions",
+      "otherProjects",
+      "otherSessions",
+      "backgroundReview"
     ],
     "type": "object"
   },
@@ -2237,6 +3709,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "baseline": {
+        "minimum": 0,
+        "type": "number"
+      },
+      "baselineSince": {
+        "format": "date-time",
+        "type": "string"
       },
       "currency": {
         "pattern": "^[A-Z]{3}$",
@@ -2354,6 +3834,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "codex_custom_provider",
           "team_unsupported",
           "no_plan",
+          "unsupported_client",
+          "option_rejected",
           "other",
           "readers_off",
           "no_consent",
@@ -2401,6 +3883,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "enum": [
             "gemini-2.5-flash",
             "gemini-2.5-pro",
+            "fable",
             "opus",
             "sonnet",
             "unknown"
@@ -2479,14 +3962,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
         ]
       },
       "hint": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/Hint"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/Hint"
       },
       "text": {
         "$ref": "#/$defs/Text"
@@ -2576,7 +4052,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "properties": {
       "kind": {
         "enum": [
-          "publication"
+          "publication",
+          "aihot-fallback"
         ],
         "type": "string"
       },
@@ -2664,6 +4141,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "codex_custom_provider",
           "team_unsupported",
           "no_plan",
+          "unsupported_client",
+          "option_rejected",
           "other",
           "readers_off",
           "no_consent",
@@ -2740,15 +4219,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "minimum": 0
       },
       "earliestExpiresAt": {
-        "anyOf": [
-          {
-            "format": "date-time",
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "format": "date-time",
+        "type": "string"
       },
       "items": {
         "items": {
@@ -3015,18 +4487,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "additionalProperties": false,
     "properties": {
       "forecasts": {
-        "anyOf": [
-          {
-            "items": {
-              "$ref": "#/$defs/CockpitForecast"
-            },
-            "type": "array"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "maxItems": 128
+        "items": {
+          "$ref": "#/$defs/CockpitForecast"
+        },
+        "maxItems": 128,
+        "type": "array"
       },
       "resetEvents": {
         "items": {
@@ -3047,6 +4512,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "rowsVersion": {
         "type": "integer"
+      },
+      "unread": {
+        "$ref": "#/$defs/UnreadState"
       }
     },
     "required": [
@@ -3110,6 +4578,67 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "UnreadRecord": {
+    "additionalProperties": false,
+    "properties": {
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "id": {
+        "maxLength": 32,
+        "pattern": "^[a-f0-9]{32}$",
+        "type": "string"
+      },
+      "severity": {
+        "enum": [
+          "warning",
+          "critical"
+        ],
+        "type": "string"
+      },
+      "source": {
+        "maxLength": 32,
+        "minLength": 1,
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "windowId": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "source",
+      "subscriptionRef",
+      "windowId",
+      "severity",
+      "expiresAt"
+    ],
+    "type": "object"
+  },
+  "UnreadState": {
+    "additionalProperties": false,
+    "properties": {
+      "records": {
+        "items": {
+          "$ref": "#/$defs/UnreadRecord"
+        },
+        "maxItems": 128,
+        "type": "array"
+      }
+    },
+    "required": [
+      "records"
+    ],
+    "type": "object"
+  },
   "Window": {
     "additionalProperties": false,
     "properties": {
@@ -3125,6 +4654,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "full": {
+        "type": "boolean"
       },
       "id": {
         "type": "string"
@@ -3192,21 +4724,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "source": {
-        "anyOf": [
-          {
-            "enum": [
-              "local_history",
-              "runtime",
-              "saved_login",
-              "api_key",
-              "other"
-            ],
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "enum": [
+          "local_history",
+          "runtime",
+          "saved_login",
+          "api_key",
+          "other"
+        ],
+        "type": "string"
       },
       "validUntil": {
         "anyOf": [

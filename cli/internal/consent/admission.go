@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 package consent
 
+import "time"
+
 // Admission is the immutable permission input for one snapshot attempt. Copies
 // share no mutable permission state with callers. Live generation checks remain
 // separate: this value never makes a revoked reader or publication valid.
@@ -49,8 +51,12 @@ func (a Admission) KeychainStatus(tool string) string {
 	return a.state.KeychainStatus(tool, a.Mode())
 }
 
+func (a Admission) ScopeKeychainStatus(scope string) string {
+	return a.state.ScopeKeychainStatus(scope, a.Mode())
+}
+
 func permissionCopy(state State) State {
-	copy := State{SchemaVersion: state.SchemaVersion, Generation: state.Generation, StoreEpoch: state.StoreEpoch, RequireConsent: state.RequireConsent, Revoked: map[string]uint64{}, Scopes: make(map[string]Record, len(state.Scopes)), Privacy: state.Privacy, Tools: make(map[string]Record, len(state.Tools))}
+	copy := State{SchemaVersion: state.SchemaVersion, Generation: state.Generation, ReadingGeneration: state.ReadingGeneration, StoreEpoch: state.StoreEpoch, RequireConsent: state.RequireConsent, Revoked: map[string]uint64{}, Scopes: make(map[string]Record, len(state.Scopes)), Privacy: state.Privacy, Tools: make(map[string]Record, len(state.Tools))}
 	for scope, generation := range state.Revoked {
 		copy.Revoked[scope] = generation
 	}
@@ -89,4 +95,14 @@ func cloneRecord(record Record) Record {
 		record.DeniedSources = m
 	}
 	return record
+}
+
+// AnyCleanupPending is true while some committed Deny or Forget still owes erasure.
+func (a Admission) AnyCleanupPending() bool { return len(a.cleanup) > 0 }
+
+// ScopeGrant reads one scope's admission facts without copying the state: whether the scope is
+// allowed in this mode, the store epoch, the scope's revoke watermark and when it was allowed.
+// It is State().AllowsScope and friends for a per-row caller (speed's grant epoch).
+func (a Admission) ScopeGrant(scope string) (allowed bool, storeEpoch string, revoked uint64, at time.Time) {
+	return a.state.AllowsScope(scope, a.Mode()), a.state.StoreEpoch, a.state.Revoked[scope], a.state.Scopes[scope].At
 }

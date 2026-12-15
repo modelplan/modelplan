@@ -21,12 +21,13 @@ The selection is conservative. Any path it cannot place is a reason to run the f
          it, tests of other targets and the verification/tooling scripts (they run in their own
          steps, whole, on every leg)
 
-Usage: gui_test_selection.py select --changed <file with one path per line> [--root <repo>]
+Usage: gui_test_selection.py select --changed <file with one path per line, or NUL-separated with --nul> [--root <repo>]
 prints one line: "full", "none" or a comma-separated class list, and the reasons on stderr.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -75,8 +76,29 @@ def package_graph(root: Path, start: str = GRAPH_ROOT) -> list[str]:
             if path:
                 todo.append((directory / path.group(1)).resolve())
             elif "url:" in call.group(1):
-                raise partition.PartitionError(f"{manifest}: remote package dependency; extend the selector")
+                # #1393: a remote package pinned in the committed Package.resolved next to its manifest (Sparkle) has
+                # no sources in this repository; a change to either file selects the full suite (FULL_PATTERNS).
+                url = re.search(r'url:\s*"([^"]+)"', call.group(1))
+                if not url or normalized_url(url.group(1)) not in resolved_locations(directory):
+                    raise partition.PartitionError(f"{manifest}: remote package dependency; extend the selector")
     return sorted(str(d.relative_to(root.resolve())) for d in seen)
+
+
+def normalized_url(url: str) -> str:
+    return url.rstrip("/").removesuffix(".git").lower()
+
+
+def resolved_locations(directory: Path) -> set[str]:
+    """Remote locations pinned (with a revision) in the Package.resolved beside a manifest; none without one."""
+    lock = directory / "Package.resolved"
+    if not lock.is_file():
+        return set()
+    try:
+        data = json.loads(lock.read_text())
+        pins = data["object"]["pins"] if data.get("version") == 1 else data["pins"]
+        return {normalized_url(pin.get("location") or pin["repositoryURL"]) for pin in pins if pin["state"].get("revision")}
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise partition.PartitionError(f"{lock}: unreadable Package.resolved ({type(error).__name__})") from None
 
 
 def in_graph(path: str, graph: list[str]) -> bool:
@@ -167,7 +189,13 @@ def select(changed: list[str], root: Path = ROOT, manifest: dict | None = None) 
         print(f"gui-selection: full suite: {why}", file=sys.stderr)
         return "full", []
 
-    paths = sorted({p.strip() for p in changed if p.strip()})
+    # Any control character (CR, LF, tab, ...) in a path means the list cannot be trusted to split the way Git meant.
+    if any(any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in p) for p in changed):
+        return full("a changed path contains a control character")
+    # Paths are compared byte-exact: one with leading or trailing whitespace is an odd name, never trimmed into another.
+    if any(p != p.strip() for p in changed if p):
+        return full("a changed path has leading or trailing whitespace")
+    paths = sorted({p for p in changed if p})
     if not paths:
         return full("no changed path to select from")
     if len(paths) > MAX_CHANGED:
@@ -227,11 +255,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("select")
-    s.add_argument("--changed", required=True, type=Path, help="changed paths, one per line")
+    s.add_argument("--changed", required=True, type=Path, help="changed paths, NUL-separated with --nul, else one per line")
+    s.add_argument("--nul", action="store_true", help="the --changed file is `git diff --name-only -z` output")
     s.add_argument("--root", type=Path, default=ROOT)
     ns = parser.parse_args(argv)
     try:
-        mode, classes = select(ns.changed.read_text().splitlines(), ns.root.resolve())
+        if ns.nul:
+            raw = ns.changed.read_bytes().decode("utf-8", "surrogateescape")
+            listed = [p for p in raw.split("\0") if p]
+        else:
+            listed = ns.changed.read_text().splitlines()
+        mode, classes = select(listed, ns.root.resolve())
     except partition.PartitionError as error:
         print(f"gui-selection: full suite: {error}", file=sys.stderr)
         mode, classes = "full", []

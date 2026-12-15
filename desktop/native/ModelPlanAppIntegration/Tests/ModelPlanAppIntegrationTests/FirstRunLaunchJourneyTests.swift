@@ -54,7 +54,7 @@ private actor LaunchEngine: EngineClient {
 }
 
 /// First run v1 (owner OK 2026-11-12, D216; FR-9-09/10/11/12): the guide window comes first, the reader fills it in,
-/// Done is the one consent, and the Quota Widget, the cockpit prewarm and the menu bar follow the setup state.
+/// Done is the one consent, and the Quota Gauges, the cockpit prewarm and the menu bar follow the setup state.
 /// Every test goes through the normal entry (`EngineRowsEntry.make`, `beginSetupAtLaunch`, the real first-run window).
 @MainActor final class FirstRunLaunchJourneyTests: XCTestCase {
     private func captures() -> URL {
@@ -83,7 +83,8 @@ private actor LaunchEngine: EngineClient {
     }
     private struct Launch { let app: EngineDockMenuApplication; let engine: LaunchEngine; let profile: URL }
     private func make(profile: URL? = nil, tools: Bool = true, holdRows: Bool = false, failStart: Bool = false, emptyRows: Bool = false,
-                      present: Set<String> = ["/h/.codex"], locale: String = "en-US") async throws -> Launch {
+                      present: Set<String> = ["/h/.codex"], locale: String = "en-US",
+                      recoveryNotices: (@MainActor (SettingsRecoveryNotice.Message) -> Void)? = nil) async throws -> Launch {
         let profile = profile ?? FileManager.default.temporaryDirectory.appendingPathComponent("first-run-launch-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
@@ -97,6 +98,7 @@ private actor LaunchEngine: EngineClient {
                 holder.engine = value; return value
             }, activateSettings: {})
         app.firstRunPresence = FirstRunPresenceDetector(home: "/h", searchDirectories: []) { present.contains($0) }
+        if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
         await app.prepare()
         addTeardownBlock { @MainActor in
             for window in self.firstRunWindows() { window.close() }
@@ -143,13 +145,13 @@ private actor LaunchEngine: EngineClient {
         // The reader starts behind the window; the window and the page stay as they are, and the widget stays away.
         startLifecycle(app)
         XCTAssertEqual(firstRunWindows().count, 1, "the launch's own withdrawal does not hide the guide")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no Quota Widget before Done")
+        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no Quota Gauges before Done")
         await launch.engine.release()
         try await wait { !app.lifecyclePaused && app.scopeConsentEntry.controller.facts != nil }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(firstRunWindows().count, 1, "the reader's arrival does not re-prepare the page")
         XCTAssertTrue(done.isEnabled, "Done opens at the handshake")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "still no Quota Widget: it waits for Done")
+        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "still no Quota Gauges: it waits for Done")
         // Done saves the one consent, closes the window and brings the widget, with data.
         done.performClick(nil)
         try await wait { !app.setupActive }
@@ -157,6 +159,28 @@ private actor LaunchEngine: EngineClient {
         XCTAssertNil(app.pendingFirstWidget)
         let grants = await launch.engine.recordedGrants()
         XCTAssertEqual(grants.count, 1, "Done is the one consent request")
+    }
+
+    /// SWIFT-03 (invariant: an unreadable settings document never puts an existing installation back into first run).
+    /// The launch restores defaults, shows one notice naming the kept original, and neither the guide nor the
+    /// setting-up state comes back, so the Quota Gauges and the cockpit are not held.
+    func testDamagedSettingsShowOneRecoveryNoticeAndNoFirstRun() async throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-damaged-" + UUID().uuidString)
+        let folder = profile.appendingPathComponent("ModelPlan", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let damaged = Data(#"{"schemaVersion":99,"settings":{},"core":{}}"#.utf8)
+        try damaged.write(to: folder.appendingPathComponent("settings.json"))
+        final class Notices { var shown: [SettingsRecoveryNotice.Message] = [] }
+        let notices = Notices()
+        let launch = try await make(profile: profile, recoveryNotices: { notices.shown.append($0) })
+        let app = launch.app
+        await app.beginSetupAtLaunch()
+        XCTAssertFalse(app.setupActive, "an existing profile is not set up again")
+        XCTAssertTrue(firstRunWindows().isEmpty, "no first-run guide")
+        XCTAssertEqual(notices.shown.count, 1, "the reset is shown once")
+        let reveal = try XCTUnwrap(notices.shown.first?.reveal)
+        XCTAssertEqual(reveal.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertEqual(try Data(contentsOf: reveal), damaged, "the notice points at the kept original")
     }
 
     func testReaderThatNeverStartsKeepsTheWindowWithReasonAndRetry() async throws {
@@ -269,17 +293,32 @@ private actor LaunchEngine: EngineClient {
     func testCockpitPrewarmWaitsUntilEveryRowHasAnAnswer() async throws {
         let launch = try await make(holdRows: true)
         let app = launch.app
+        let controller = app.scopeConsentEntry.controller
+        // The row's seconds come from the scan's injectable clock. Frozen here, so a slow runner cannot turn the
+        // first snapshot into reading(1) (gui-2 merge groups pr-1015 and pr-1008); the test moves time itself.
+        var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        controller.clock = { now }
         var released = 0
         app.releaseCockpitPrewarm = { released += 1 }
         await app.beginSetupAtLaunch()
         await launch.engine.release()
         await app.composition.start()
-        try await wait { app.scopeConsentEntry.controller.facts != nil }
-        XCTAssertEqual(app.scopeConsentEntry.controller.firstRunToolStatus("codex"), .reading(0), "listed, still being read")
+        try await wait { controller.facts != nil }
+        XCTAssertEqual(controller.firstRunToolStatus("codex"), .reading(0), "listed, still being read")
         XCTAssertEqual(released, 0, "E4: the prewarm does not compete with the reader while the scan runs")
+        // The reader stays held (the engine holds its rows): the second a slow runner took, then the slow-tool mark,
+        // pass and the row is still being read, so the prewarm keeps waiting. Only an answer (or the 15 s timeout) ends it.
+        now += 1; controller.firstRunTick()
+        XCTAssertEqual(controller.firstRunToolStatus("codex"), .reading(1), "one second later the row is still being read")
+        XCTAssertFalse(controller.firstRunScanSettled)
+        XCTAssertEqual(released, 0, "E4: a row still being read holds the prewarm")
+        now += TimeInterval(ScopeConsentController.firstRunSlowTool); controller.firstRunTick()
+        XCTAssertEqual(controller.firstRunToolStatus("codex"), .slowReading(1 + ScopeConsentController.firstRunSlowTool))
+        XCTAssertFalse(controller.firstRunScanSettled)
+        XCTAssertEqual(released, 0, "E4: a slow row is not an answer either")
         try await launch.engine.deliverRows()
         try await wait { released == 1 }
-        XCTAssertTrue(app.scopeConsentEntry.controller.firstRunScanSettled)
+        XCTAssertTrue(controller.firstRunScanSettled)
     }
 
     func testReturningUserSeesNoFirstRunAndNormalMenu() async throws {
@@ -292,6 +331,6 @@ private actor LaunchEngine: EngineClient {
         await again.app.beginSetupAtLaunch()
         XCTAssertTrue(firstRunWindows().isEmpty, "a returning user never sees first run")
         XCTAssertFalse(again.app.setupActive)
-        XCTAssertTrue(try menuTitles(again.app).contains("Refresh"), "the normal menu")
+        XCTAssertTrue(try menuTitles(again.app).contains("Time range"), "the normal menu (MENU-50)")
     }
 }

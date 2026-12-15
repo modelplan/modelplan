@@ -85,7 +85,7 @@ actor SettingsJourneyClient: EngineClient {
         // Fresh profile: the tightest number.
         var store = try open()
         var shown = await store.snapshot().preferences.menuDisplay
-        XCTAssertEqual(shown, .tightest, "a fresh profile shows the percentage")
+        XCTAssertEqual(shown, .automatic, "a fresh profile follows the automatic display (D377)")
         try FileManager.default.removeItem(at: profile)
         // An old profile: every key written, menuDisplay "icon" only because it was the default then.
         var old = SettingsPreferences(); old.menuDisplay = .icon; old.theme = .night
@@ -96,7 +96,7 @@ actor SettingsJourneyClient: EngineClient {
         try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "settings": values, "core": core]).write(to: location.target)
         store = try open()
         shown = await store.snapshot().preferences.menuDisplay
-        XCTAssertEqual(shown, .tightest, "the auto-written icon is dropped by the one-time migration")
+        XCTAssertEqual(shown, .automatic, "the auto-written icon is dropped by the one-time migration")
         let theme = await store.snapshot().preferences.theme
         XCTAssertEqual(theme, .night, "every other stored value is kept")
         // The user chooses icon after the change: it is written and stays, and untouched keys are not written.
@@ -109,7 +109,7 @@ actor SettingsJourneyClient: EngineClient {
         XCTAssertEqual(settings["menuDisplay"] as? String, "icon")
         XCTAssertNil(settings["automaticUpdates"], "an untouched key is not written")
         // Choosing the default again stops pinning it.
-        _ = try await store.update { $0.menuDisplay = .tightest }
+        _ = try await store.update { $0.menuDisplay = .automatic }
         let again = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: location.target)) as? [String: Any])
         XCTAssertNil((again["settings"] as? [String: Any])?["menuDisplay"])
     }
@@ -118,7 +118,7 @@ actor SettingsJourneyClient: EngineClient {
     /// legacy file keeps its explicit icon and its other values; an unmarked one loses only the auto-written icon.
     /// The published file carries the marker so the rule does not run a second time on the next open.
     func testSET_9_43LegacyImportKeepsAMarkedIconAndDropsAnUnmarkedOne() async throws {
-        for (marked, expected) in [(true, MenuDisplay.icon), (false, .tightest)] {
+        for (marked, expected) in [(true, MenuDisplay.icon), (false, .automatic)] {
             let profile = FileManager.default.temporaryDirectory.appendingPathComponent("g393-import-" + UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: profile) }
             let location = try FoundationPreferenceLocation(applicationSupport: profile, product: .community)
@@ -150,8 +150,8 @@ actor SettingsJourneyClient: EngineClient {
         await app.prepare()
         defer { app.composition.dock.close() }
         let editor = app.settingsHost.application.editor
-        XCTAssertEqual(try XCTUnwrap(editor.snapshot).preferences.menuDisplay, .tightest,
-                       "A fresh normal entry must select the tightest reading")
+        XCTAssertEqual(try XCTUnwrap(editor.snapshot).preferences.menuDisplay, .automatic,
+                       "A fresh normal entry follows the automatic display (D377)")
         for choice in [MenuDisplay.icon, .twoWindows, .tightest] {
             _ = try await store.update { $0.menuDisplay = choice }
             let reopened = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -204,7 +204,7 @@ actor SettingsJourneyClient: EngineClient {
             try await waitForSettings(editor) { editor.snapshot?.preferences.showDock == shown && !editor.isSaving }
         }
         func showFromStatusMenu(_ app: EngineDockMenuApplication) async throws {
-            try select("Show Quota Widget", in: XCTUnwrap(app.liveStatusMenu))
+            try select("Show Quota Bar", in: XCTUnwrap(app.liveStatusMenu))
         }
         let first = try makeApp(); defer { first.composition.dock.close() }
         await first.prepare(); first.allowDockPresentation()
@@ -240,15 +240,22 @@ actor SettingsJourneyClient: EngineClient {
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
-        rows[0]["surfaces"] = ["dock", "menu"]; rows[0]["expiresAt"] = "2027-01-01T00:00:00Z"
+        rows[0]["state"] = "fresh"
+        rows[0]["surfaces"] = ["dock", "menu"]; rows[0]["expiresAt"] = "2099-01-01T00:00:00Z"
         projection["rows"] = rows; root["projection"] = projection
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        let observed = try XCTUnwrap(fixture.projection.rows.first?.accounts.first?.observedAt?.rawValue)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let wall = try XCTUnwrap(formatter.date(from: observed)).addingTimeInterval(5 * 60)
         let configuration = EngineClientConfiguration(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true)
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900), visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
         var pointer = CGPoint(x: 700, y: 450), elapsed = 0.0
         let app = EngineRowsEntry.make(configuration: configuration,
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["zh-CN"]),
-            createsNativePanels: false, dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: pointer) }, deadlineElapsed:{elapsed}, makeClient: { _, store in SettingsJourneyClient(store: store, rows: fixture) }, activateSettings: {})
+            createsNativePanels: false, dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: pointer) },
+            deadlineNow: { wall }, deadlineElapsed: { elapsed },
+            makeClient: { _, store in SettingsJourneyClient(store: store, rows: fixture) }, activateSettings: {})
         await app.prepare()
         // Preserve the fresh Chinese language while opening the real interactive surface.
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.autoHide(false))
@@ -274,18 +281,18 @@ actor SettingsJourneyClient: EngineClient {
         pointer = CGPoint(x: placement.frame.minX + anchor.midX - dock.dockView.bounds.minX,
             y: placement.frame.maxY - anchor.midY + dock.dockView.bounds.minY)
         nozzle.hoverNozzle("0123456789abcdef")
-        elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+        elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
         func field(_ view: NSView) -> NSTextField? {
             if let value = view as? NSTextField, value.accessibilityIdentifier() == "dock.card.text.source" { return value }
             return view.subviews.lazy.compactMap(field).first
         }
         let age = try XCTUnwrap(field(dock.card)?.stringValue)
-        XCTAssertTrue(age.contains("读数时间未知") || age.contains("刚刚") || age.contains("分钟前") || age.contains("小时前"), "Fresh Chinese entry must render the actual card age in Chinese: \(age)")
+        XCTAssertEqual(age, "5 分钟前更新", "Fresh Chinese entry must render the actual card age in Chinese")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         XCTAssertFalse(dock.card.isHidden, "The hovered card must survive the language change")
         let englishAge = try XCTUnwrap(field(dock.card)?.stringValue)
-        XCTAssertTrue(englishAge.contains("Reading time unknown") || englishAge.contains("just now") || englishAge.contains(" ago"), "The same card must follow an explicit English choice: \(englishAge)")
+        XCTAssertEqual(englishAge, "Updated 5 min ago", "The same reading age must follow an explicit English choice")
         await app.composition.stop()
     }
 
