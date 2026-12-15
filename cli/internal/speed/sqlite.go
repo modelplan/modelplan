@@ -88,7 +88,8 @@ type dbRow struct {
 	timed                  bool
 	durMs, ttftMs, firstAt int64
 	// linked: the request also sits in a Claude Code transcript (an OpenCode claude-agent row naming its session), which
-	// counts it: this source leaves it out, or takes it out when it was counted before its link was written.
+	// counts it while the Claude history is admitted: this source then leaves it out, or takes it out when it was
+	// counted before its link was written.
 	linked bool
 }
 

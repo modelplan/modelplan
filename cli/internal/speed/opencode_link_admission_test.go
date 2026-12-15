@@ -128,3 +128,21 @@ func TestOpenCodeLateLinkIsKeptWhileClaudeHistoryIsDenied(t *testing.T) {
 		t.Fatalf("Claude denied: %d requests %d output, want the linked one kept (2, 90)", reqs, out)
 	}
 }
+
+// A profile without a consent store: the Claude reader is on there by default, so the linked request is its.
+func TestOpenCodeLinkedRequestIsLeftOutWithoutAConsentStore(t *testing.T) {
+	utc(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv(profile.RootEnv, t.TempDir())
+	if !consent.Allowed("claude", consent.Local) {
+		t.Fatal("setup: the Claude reader is off")
+	}
+	f := newLinkFixture(t)
+	f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+	f.observe(t, time.Minute)
+	if reqs, out := f.totals(t, time.Minute); reqs != 1 || out != 80 {
+		t.Fatalf("no consent store: %d requests %d output, want the linked one left to Claude (1, 80)", reqs, out)
+	}
+}

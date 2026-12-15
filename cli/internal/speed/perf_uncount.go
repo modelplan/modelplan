@@ -121,9 +121,10 @@ func subKind(dst **int64, src *int64) {
 	*dst = &x
 }
 
-// claudeCounts: the linked request r is in the admitted Claude Code view, so the Claude ledger counts it and OpenCode
+// claudeCounts: the Claude Code reader may read the linked request r, so the Claude ledger counts it and OpenCode
 // must not (MP-03). With the Claude history denied (or the request older than its grant or last clear) nothing else
 // counts it and the OpenCode read the user allowed keeps it. Only consent is asked, never a Claude transcript.
 func (l *PerfLedger) claudeCounts(r dbRow) bool {
-	return currentEpoch(l.admission, "claude-code") != nil && !time.UnixMilli(r.start).Before(l.start("claude-code"))
+	_, _, admitted := sourceAdmitted(l.admission, "claude-code")
+	return admitted && !time.UnixMilli(r.start).Before(l.start("claude-code"))
 }
