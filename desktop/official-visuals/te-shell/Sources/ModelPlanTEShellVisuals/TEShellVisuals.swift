@@ -4,8 +4,13 @@
 // files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
+import ModelPlanTEMarks
 
 public enum TEShellVisuals {
+  public static func ringMarkURL(finish: String, points: Int) -> URL? {
+    TEBrandMarks.ringURL(finish: finish, points: points)
+  }
+
   public static let vertexFunction = "teShellVertex"
   public static let fragmentFunction = "teShellFragment"
   public static let themes = ["silver", "black"]
