@@ -122,7 +122,8 @@ import ModelPlanTEShell
                       controls: [version]),
             ]),
             .init(id: "update", title: t("更新", "UPDATES"), rows: [
-                .init(id: "update", title: t("更新", "Updates"), note: updateNote, controls: updateKeys),
+                .init(id: "update", title: t("更新", "Updates"), note: updateNote, controls: updateKeys,
+                      enabled: update != .checking && update != .unavailable),
                 .init(id: "channel", title: t("通道", "Channel"), note: t("在 通用 › 更新通道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
             .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", controls: [cli])]),
@@ -158,7 +159,7 @@ import ModelPlanTEShell
         let body = editor.context.licenseNotices.map { "\($0.component) — \($0.license)\n\($0.text)" }.joined(separator: "\n\n")
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 240))
         let view = NSTextView(frame: scroll.bounds)
-        view.string = body
+        view.textStorage?.setAttributedString(TEWindowFrame.noticeText(body))
         view.isEditable = false
         scroll.documentView = view
         scroll.hasVerticalScroller = true

@@ -119,6 +119,11 @@ extension SettingsFrameWindowServerTests {
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        for (pane, key) in [("about", "section-about"), ("diagnostics", "section-diag")] {
+            await host.present(paneID: pane, origin: .userInitiated)
+            XCTAssertTrue(window.isVisible)
+            XCTAssertEqual(frame.selectedSection, key)
+        }
         let top = window.frame.maxY
         for id in ["models", "privacy", "appearance", "widget", "general"] {
             let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-" + id })
