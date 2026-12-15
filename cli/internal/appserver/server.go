@@ -69,6 +69,8 @@ type Server struct {
 	rowsPending                                     bool
 	session                                         string
 	view                                            View
+	unread                                          unreadLedger
+	unreadTimer                                     *time.Timer
 	viewToken                                       any // what view was built from, for a ViewReuse backend (WP-17)
 	sequence                                        uint64
 	active                                          map[string]activeRequest
@@ -123,6 +125,13 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 	s.ctx, s.stop = context.WithCancel(ctx)
 	s.started = time.Now()
 	defer s.stop()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.unreadTimer != nil {
+			s.unreadTimer.Stop()
+		}
+	}()
 	s.out = newOutbound(s.ctx, s.stop, out, s.config.WriteTimeout, s.mayEmit)
 	s.out.commit = s.commitPrivate
 	writerDone := make(chan struct{})
@@ -404,6 +413,9 @@ func (s *Server) dispatch(r wire.Request) {
 		return
 	}
 	switch r.Method {
+	case "unread/acknowledge":
+		s.dispatchUnreadAcknowledgement(r)
+		return
 	case "rows/subscribe":
 		if _, err := params[wire.Empty](r.Params); err != nil {
 			s.sendError(r.ID, wire.CodeInvalidParams)
@@ -601,8 +613,15 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 				if reply.subscribe {
 					s.subscribed = true
 					s.armAccountTodayDeadline(s.view)
+					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
-					reply.Data = wire.RowsSnapshot{Sequence: s.sequence, Projection: wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1])}
+					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1])
+					projection.Unread = s.unreadSnapshotLocked(time.Now())
+					reply.Data = wire.RowsSnapshot{Sequence: s.sequence, Projection: projection}
+				}
+				if cockpit, ok := reply.Data.(wire.CockpitData); ok {
+					cockpit.Projection.Unread = s.unreadSnapshotLocked(time.Now())
+					reply.Data = cockpit
 				}
 				s.out.dataMessage(success(session, r.ID, reply.Stamp, reply.Scopes, reply.Data), reply.Stamp, true, func(err error) { s.sendError(r.ID, errorCode(err)) })
 				return nil
@@ -663,6 +682,7 @@ func (s *Server) initialize(r wire.Request) {
 		s.mu.Lock()
 		s.initializing = false
 		if err == nil && validView(v) {
+			s.updateUnreadLocked(v, time.Now())
 			s.view = v
 			s.viewToken = token
 			s.sequence = 1
@@ -702,6 +722,9 @@ func (s *Server) capabilities() []string {
 	supported := []string{"rows", "consent", "credentials", "diagnostics"}
 	if c, ok := s.backend.(Capabilities); ok {
 		supported = c.Capabilities()
+	}
+	if s.clientCapabilities[CapabilityUnreadRecordsV1] {
+		supported = append(supported, CapabilityUnreadRecordsV1)
 	}
 	for _, handler := range s.config.Handlers {
 		if handler.Capability != "" {
@@ -865,11 +888,14 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	}
 	// Scheduling metadata does not constitute a new wire projection.
 	old.accountTodayDeadline = v.accountTodayDeadline
-	changed := !reflect.DeepEqual(old, v)
+	now := time.Now()
+	unreadChanged := s.updateUnreadLocked(v, now)
+	changed := unreadChanged || !reflect.DeepEqual(old, v)
 	if !changed && !s.rowsPending {
 		s.view.accountTodayDeadline = v.accountTodayDeadline
 		if s.subscribed {
 			s.armAccountTodayDeadline(v)
+			s.armUnreadDeadlineLocked(now)
 		}
 		s.mu.Unlock()
 		return nil
@@ -888,6 +914,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	forecastEnabled := s.clientCapabilities[CapabilityCockpitForecastV1]
 	fallbackEnabled := s.clientCapabilities[CapabilityResetEventFallbackV1]
 	apiEnabled := s.clientCapabilities[CapabilityAPIAccountsV1]
+	unread := s.unreadSnapshotLocked(now)
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
 			op.timer.Stop()
@@ -908,9 +935,12 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			if s.sequence == seq {
 				s.rowsPending = false
 				s.armAccountTodayDeadline(v)
+				s.armUnreadDeadlineLocked(time.Now())
 			}
 			s.mu.Unlock()
-			s.out.rowsMessage(notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled)}), v.Stamp, func(error) {
+			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled)
+			projection.Unread = unread
+			s.out.rowsMessage(notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: projection}), v.Stamp, func(error) {
 				s.mu.Lock()
 				if s.sequence == seq {
 					s.rowsPending = true
