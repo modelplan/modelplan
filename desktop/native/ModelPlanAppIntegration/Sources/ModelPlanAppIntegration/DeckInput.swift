@@ -4,6 +4,29 @@ import ModelPlanShellInterface
 import ModelPlanTEShell
 import WebKit
 
+/// The printed tier and its lamp form a release target separate from the knob's rim.
+struct DeckTierTarget {
+    let level: TEEffortLevel
+    private let bounds: CGRect
+
+    init(level: TEEffortLevel, lamp: CGRect) {
+        typealias Print = TEDesignParams.DeckPrint
+        let size = (level.code as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: Print.tierSize, weight: .medium)
+        ])
+        let label = CGRect(x: lamp.midX + Print.tierDX[level.rawValue] - size.width / 2,
+                           y: lamp.midY + Print.tierDY[level.rawValue] - size.height / 2,
+                           width: size.width, height: size.height)
+        let pad = TEDesignParams.KnobAddendum.Values.hitPadPt
+        self.level = level
+        bounds = lamp.union(label).insetBy(dx: -pad, dy: -pad)
+    }
+
+    func contains(_ point: CGPoint, center: CGPoint) -> Bool {
+        bounds.contains(point) && hypot(point.x - center.x, point.y - center.y) >= TEDesignParams.KnobAddendum.Values.hitInnerPt
+    }
+}
+
 @MainActor final class DeckPartView: NSView {
     let part: ShellLayout.Part
     unowned let input: DeckInput
@@ -23,6 +46,11 @@ import WebKit
         setAccessibilityRole(part.kind == .knob ? .incrementor : (part.kind == .slider ? .slider : .button))
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if part.kind == .knob, enabled, !isHiddenOrHasHiddenAncestor, input.tier(at: point) != nil { return self }
+        return super.hitTest(point)
+    }
 
     private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -93,6 +121,16 @@ import WebKit
     private var held: DeckPartView?
     private var gen = 0
     private var mode: TEKnobDragMode?
+    private var heldTier: TEEffortLevel?
+    private let targets: [DeckTierTarget]
+
+    func tier(at point: CGPoint) -> TEEffortLevel? {
+        guard let knob = parts["knob"] else { return nil }
+        let center = CGPoint(x: knob.frame.midX, y: knob.frame.midY)
+        guard let level = targets.first(where: { $0.contains(point, center: center) })?.level,
+              !disabled.contains("knob-tier-" + level.code.lowercased()) else { return nil }
+        return level
+    }
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var sleepObserver: NSObjectProtocol?
@@ -102,6 +140,12 @@ import WebKit
 
     init(deck: NativeDeckMount) {
         self.deck = deck
+        targets = deck.surface.parts.compactMap { part in
+            guard part.lampStyle == .tier,
+                  let level = TEEffortLevel(code: part.id.dropFirst("tier-lamp-".count).uppercased()) else { return nil }
+            let r = part.rect
+            return DeckTierTarget(level: level, lamp: CGRect(x: r.x, y: r.y, width: r.w, height: r.h))
+        }
         for part in deck.surface.parts.filter({ $0.focusIndex != nil }).sorted(by: { $0.focusIndex! < $1.focusIndex! }) {
             order.append(part.id)
             if part.kind == .lcd { continue }
@@ -173,6 +217,7 @@ import WebKit
             turn(knob.resetSubject(real: real, enabled: enabled), .frame)
         }
         if let index = frame.sliderPosition, !lever.isDragging, lever.selected != index { lever.setSelected(index) }
+        if let heldTier, disabled.contains("knob-tier-" + heldTier.code.lowercased()) { cancel(.controlDisabled) }
         if let held, disabled.contains(held.id) { cancel(.controlDisabled) }
         for (id, view) in parts {
             let legend = deck.controls.legends.first { $0.partId == id }
@@ -272,7 +317,15 @@ import WebKit
     func begin(_ view: DeckPartView, at p: CGPoint) {
         guard deck.lastFrame != nil, view.enabled else { return }
         if held != nil { cancel(.lostCapture) }
-        if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt { return }
+        if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
+            guard let level = tier(at: view.convert(p, to: deck.controls)) else { return }
+            gen = deck.nextPointer()
+            let batch = knob.labelDown(level, button: .primary, pointerId: gen)
+            guard batch.isEmpty else { return }
+            held = view
+            heldTier = level
+            return
+        }
         gen = deck.nextPointer()
         held = view
         switch view.part.kind {
@@ -283,7 +336,7 @@ import WebKit
         refresh()
     }
     func move(_ view: DeckPartView, to p: CGPoint) {
-        guard held === view else { return }
+        guard held === view, heldTier == nil else { return }
         switch view.part.kind {
         case .knob:
             let events = knob.pointerMove(to: point(p, in: view), pointerId: gen)
@@ -304,6 +357,13 @@ import WebKit
     func end(_ view: DeckPartView, at p: CGPoint) {
         guard held === view else { return }
         held = nil
+        if let level = heldTier {
+            heldTier = nil
+            let same = tier(at: view.convert(p, to: deck.controls)) == level
+            turn(knob.labelUp(pointerId: gen, insideSameLabel: same))
+            refresh()
+            return
+        }
         switch view.part.kind {
         case .knob:
             let events = knob.pointerUp(pointerId: gen, insideTarget: view.bounds.contains(p))
@@ -325,6 +385,7 @@ import WebKit
         let target = held
         held = nil
         mode = nil
+        heldTier = nil
         keys.cancel(source)
         shift(lever.cancel(source))
         turn(knob.cancel(source), .cancel)
