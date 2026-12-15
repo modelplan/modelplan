@@ -8,7 +8,7 @@ enum CockpitPlacementText {
     static func zoom(_ english: Bool) -> String { english ? "Zoom" : "缩放" }
     static func fill(_ english: Bool) -> String { english ? "Fill" : "填充" }
     static func bringAllToFront(_ english: Bool) -> String { english ? "Bring All to Front" : "全部置于前面" }
-    static func bringBack(_ english: Bool) -> String { english ? "Bring Cockpit Back" : "找回驾驶舱" }
+    static func bringBack(_ english: Bool) -> String { english ? "Bring Full Panel Back" : "找回完整面板" }
     static func center(_ english: Bool) -> String { english ? "Center" : "居中" }
     static func moveTo(_ english: Bool, _ display: String) -> String { english ? "Move to \(display)" : "移到 \(display)" }
 }

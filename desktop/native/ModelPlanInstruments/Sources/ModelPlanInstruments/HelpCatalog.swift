@@ -54,13 +54,13 @@ public struct HelpCatalog: Sendable {
             basis = copy("这里只练习本地操作，不会改变真实会话。", "This is a local practice preview that leaves real sessions unchanged.")
         case .ignition:
             title = copy("启动键", "Launch button")
-            basis = copy("点按打开驾驶舱。", "Tap to open the Cockpit.") // C03, D59: in v1 a hold opens it the same way; hold-to-ignite is v1.1
+            basis = copy("点按打开完整面板。", "Tap to open the Full Panel.") // C03, D59: in v1 a hold opens it the same way; hold-to-ignite is v1.1
         case .sliver:
             title = copy("细条", "Sliver")
-            basis = copy("靠近这里稍停可显示额度仪表，右键可打开菜单。", "Rest near this edge to reveal the Quota Gauges or right-click for its menu.")
+            basis = copy("靠近这里稍停可显示额度条，右键可打开菜单。", "Rest near this edge to reveal the Quota Bar or right-click for its menu.")
         case .dockMove:
-            title = copy("移动额度仪表", "Move the Quota Gauges")
-            basis = copy("拖动背景或端部握柄可移动整个额度仪表，松手即贴到所在显示器的左、右、上或下边缘。", "Drag the background or end grips to move the whole Quota Gauges, then release it on the left, right, top or bottom edge of any display.")
+            title = copy("移动额度条", "Move the Quota Bar")
+            basis = copy("拖动背景或端部握柄可移动整个额度条，松手即贴到所在显示器的左、右、上或下边缘。", "Drag the background or end grips to move the whole Quota Bar, then release it on the left, right, top or bottom edge of any display.")
         case .pinned:
             title = copy("已钉住", "Pinned")
             basis = copy("按 Esc 或点别处取消，卡片不会随指针移动而关闭。", "Press Esc or click elsewhere to release the card.")
@@ -71,11 +71,11 @@ public struct HelpCatalog: Sendable {
             title = copy("舷窗开关", "Porthole shutter")
             basis = copy("拖到另一端或按一下，收起或展开舷窗。", "Drag to the other end or press to fold or expand the Porthole.")
         case .pin:
-            title = copy("驾驶舱钉住", "Pin the Cockpit")
-            basis = copy("钉住后，点别处也会保持驾驶舱打开。", "When pinned, the Cockpit stays open when you click elsewhere.")
+            title = copy("完整面板钉住", "Pin the Full Panel")
+            basis = copy("钉住后，点别处也会保持完整面板打开。", "When pinned, the Full Panel stays open when you click elsewhere.")
         case .close:
-            title = copy("关闭驾驶舱", "Close the Cockpit")
-            basis = copy("关闭驾驶舱，并结束当前的本地试档。", "Closes the Cockpit and ends its local Try.")
+            title = copy("关闭完整面板", "Close the Full Panel")
+            basis = copy("关闭完整面板，并结束当前的本地试档。", "Closes the Full Panel and ends its local Try.")
         case .settings:
             title = copy("设置", "Settings")
             basis = copy("选项会保存在这台设备上。", "Choices are saved on this device.")
@@ -132,10 +132,10 @@ public struct HelpCatalog: Sendable {
             title = copy("额度 · 剩余", "Quota · left")
             basis = copy("数字是这个喷口选定周期的剩余额度，圈也表示剩余。", "This number is quota left in the nozzle's selected window, and the rings also show quota left.")
         case .nozzle:
-            title = copy("额度仪表喷口 · 订阅", "Quota Gauges nozzle · subscription")
+            title = copy("额度条喷口 · 订阅", "Quota Bar nozzle · subscription")
             basis = context.nozzleLocation == .overflow
                 ? copy("悬停查看额度卡片，点按刷新；更多订阅暂不支持拖动排序，可用 ⌥ 加方向键移动一位。", "Hover for the quota card or click to refresh; overflow items cannot be dragged in v1; use Option arrows to move one place.")
-                : copy("悬停查看额度卡片，点按刷新，拖动喷口可移动整个额度仪表；也可用 ⌥ 加方向键移动一位。", "Hover for the quota card, click to refresh, or drag to move the whole Quota Gauges; Option arrows move one place.")
+                : copy("悬停查看额度卡片，点按刷新，拖动喷口可移动整个额度条；也可用 ⌥ 加方向键移动一位。", "Hover for the quota card, click to refresh, or drag to move the whole Quota Bar; Option arrows move one place.")
         case .page:
             title = copy("订阅页", "Subscription page")
             basis = copy("翻页不会改变已选订阅。", "Changing pages keeps your subscription selection.")
@@ -216,7 +216,7 @@ public struct HelpCatalog: Sendable {
         guard request.valid else { return nil }
         switch request.hint {
         case .trial: return copy("这只是本地比较，不会改你的会话", "Just a local comparison; your session is unchanged")
-        case .ignition: return copy("点按打开驾驶舱", "Tap to open the Cockpit")
+        case .ignition: return copy("点按打开完整面板", "Tap to open the Full Panel")
         case .pinned: return copy("已钉住，按 Esc 或点别处取消", "Pinned · Esc or click elsewhere to release")
         case .page: return copy("还有订阅在第 \(request.pageNumber!) 页", "More subscriptions on page \(request.pageNumber!)")
         case .cockpit: return copy("按住 ⌥ 查看说明", "Hold ⌥ for help")

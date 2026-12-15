@@ -51,7 +51,7 @@ func reportBudget(_ name: String, elapsed: Duration, budget: Duration) {
 /// The status menu's checkable Show Quota Gauges item (owner decision 11-06, G3-18): waits until
 /// the item is actionable with its checkmark showing `checked`, chooses it, then waits until the
 /// stored switch and the checkmark both show the opposite. Titles never change while toggling.
-@MainActor func chooseShowQuotaWidget(_ app: EngineDockMenuApplication, checked: Bool, title: String = "Show Quota Gauges",
+@MainActor func chooseShowQuotaWidget(_ app: EngineDockMenuApplication, checked: Bool, title: String = "Show Quota Bar",
                                       file: StaticString = #filePath, line: UInt = #line) async throws {
     func item() -> NSMenuItem? { app.liveStatusMenu?.items.first { $0.title == title } }
     func ready(_ state: Bool) -> Bool {

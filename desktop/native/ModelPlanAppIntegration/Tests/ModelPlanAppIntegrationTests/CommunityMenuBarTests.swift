@@ -109,7 +109,7 @@ import ModelPlanSettings
         menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english, deck: {},
             glance: nil, close: nil, settings: {}, about: {}))
         let commands = menu.menu.items.filter { !$0.isSeparatorItem }
-        XCTAssertEqual(commands.map(\.title), ["Open Deck", "Open Glance", "Close", "Settings…", "About ModelPlan", "Quit ModelPlan"])
+        XCTAssertEqual(commands.map(\.title), ["Open Full Panel", "Open Glance", "Close", "Settings…", "About ModelPlan", "Quit ModelPlan"])
         XCTAssertEqual(commands.map(\.keyEquivalent), ["", "\r", "w", ",", "", "q"])
         XCTAssertFalse(commands[1].isEnabled)
         XCTAssertFalse(commands[2].isEnabled)

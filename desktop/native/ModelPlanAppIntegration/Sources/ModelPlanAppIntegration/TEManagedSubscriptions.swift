@@ -158,7 +158,7 @@ import ModelPlanWire
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                     } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
                 }
-                let isDismissed = !declared && status != "reading" && dismissed.contains(dismissalKey)
+                let isDismissed = !declared && dismissed.contains(dismissalKey)
                 if declared { actions = [] }
                 else if isDismissed { actions = ["restore"] }
                 else if attached && status != "reading" { actions.append("dismiss") }
@@ -217,27 +217,15 @@ import ModelPlanWire
         cancel()
         switch action {
         case "dismiss", "restore":
-            Task { [weak self, weak window] in
-                guard let self, window?.isKeyWindow == true else { return }
-                do {
-                    try await self.editor.commit(TESurfaceEdit.dismissSubscription(row.dismissalKey, action == "dismiss"))
-                    self.refresh?()
-                } catch {
-                    guard let window, window.isKeyWindow else { return }
-                    let alert = NSAlert()
-                    alert.messageText = self.text("Could not save subscription visibility.", "无法保存订阅显示设置。")
-                    _ = await alert.beginSheetModal(for: window)
-                }
-            }
+            setDismissed(action == "dismiss", row: row, window: window)
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else { openOriginal?(tool); return }
             guard window.attachedSheet == nil,
                   let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: eligible) else { return }
             let prompt = NSAlert()
-            prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
-            let disclosure = text("Quota windows, remaining amounts, and reset times stay on this Mac.",
-                                  "只在这台 Mac 上保留额度窗口、余量和重置时间")
+            prompt.icon = NSApplication.shared.applicationIconImage
+            prompt.messageText = text("Allow ModelPlan to read \(row.name) quota?", "允许读取 \(row.name) 的额度？")
             let sources = eligible.sorted().map { source in
                 let location = quotaSourceLabel(source, for: tool)
                 guard language == .english else { return location }
@@ -247,10 +235,12 @@ import ModelPlanWire
                 default: return location
                 }
             }
-            prompt.informativeText = (sources + [disclosure]).joined(separator: "\n")
-            prompt.addButton(withTitle: text("Allow and read", "同意并读取")).keyEquivalent = ""
-            prompt.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
-            prompt.window.defaultButtonCell = nil
+            let locations = sources.joined(separator: " · ")
+            prompt.informativeText = text(
+                "ModelPlan found \(row.name) sign-in on this Mac.\n\nReads: \(locations)\nKeeps: quota windows, remaining amounts and reset times with identifying details removed\nNever: uploads data or changes \(row.name) settings",
+                "刚在这台 Mac 上找到 \(row.name) 的登录。\n\n要读：\(locations)\n保存：窗口、余量、重置时间，去掉身份信息\n不做：不上传，不改 \(row.name) 的设置")
+            prompt.addButton(withTitle: text("Allow Reading", "允许读取"))
+            prompt.addButton(withTitle: text("Later", "以后再说")).keyEquivalent = "\u{1b}"
             prompt.beginSheetModal(for: window) { [weak window] reply in
                 Task { @MainActor in
                     defer { controller.cancelConfirmation(id: confirmation.id) }
@@ -268,8 +258,29 @@ import ModelPlanWire
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)
-            if all.count == 1, let confirmation = controller.requestForget(all[0].scope) {
-                pending = .init(id: id, action: action, confirmation: confirmation.id)
+            guard window.attachedSheet == nil, all.count == 1,
+                  let confirmation = controller.requestForget(all[0].scope) else { return }
+            let alert = NSAlert()
+            alert.icon = NSApplication.shared.applicationIconImage
+            alert.messageText = text("Remove \(row.name)?", "移除 \(row.name)？")
+            alert.informativeText = text(
+                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nYou can hide it if you just want it out of view.",
+                "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n只是暂时不想看，可以改成隐藏。")
+            alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = ""
+            alert.addButton(withTitle: text("Hide Instead", "改成隐藏")).keyEquivalent = ""
+            alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
+            alert.window.defaultButtonCell = nil
+            alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+                Task { @MainActor in
+                    defer { controller.cancelConfirmation(id: confirmation.id) }
+                    guard let self, let window, window.isVisible else { return }
+                    if reply == .alertFirstButtonReturn {
+                        await controller.confirm(confirmation.id)
+                    } else if reply == .alertSecondButtonReturn {
+                        self.setDismissed(true, row: row, window: window)
+                    }
+                    self.refresh?()
+                }
             }
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
@@ -281,6 +292,21 @@ import ModelPlanWire
         default: break
         }
         refresh?()
+    }
+
+    private func setDismissed(_ dismissed: Bool, row: Row, window: NSWindow) {
+        Task { [weak self, weak window] in
+            guard let self, let window, window.isVisible else { return }
+            do {
+                try await self.editor.commit(TESurfaceEdit.dismissSubscription(row.dismissalKey, dismissed))
+                self.refresh?()
+            } catch {
+                guard window.isKeyWindow, window.attachedSheet == nil else { return }
+                let alert = NSAlert()
+                alert.messageText = self.text("Could not save subscription visibility.", "无法保存订阅显示设置。")
+                _ = await alert.beginSheetModal(for: window)
+            }
+        }
     }
 
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {

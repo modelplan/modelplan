@@ -95,7 +95,7 @@ struct StatusNoticePresentation {
     }()
     private let applicationCloseItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
-    private let applicationMinimizeItem = NSMenuItem(title: "Close cockpit", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    private let applicationMinimizeItem = NSMenuItem(title: "Close Full Panel", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
     /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
@@ -187,7 +187,7 @@ struct StatusNoticePresentation {
         }
         return items
     }
-    /// 找回驾驶舱: an open cockpit comes to the front (a mostly off-screen detached one is pulled back); a closed one opens.
+    /// 找回完整面板: an open cockpit comes to the front (a mostly off-screen detached one is pulled back); a closed one opens.
     func bringCockpitBack() {
         guard !terminating, !lifecyclePaused else { return }
         if let console, console.isShowing { console.bringCockpitBack() } else { showConsole() }
@@ -346,6 +346,19 @@ struct StatusNoticePresentation {
     public var openPublicURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Injection point for the cache action; the normal entry clears the app's own folder.
     public var clearAppCache: () -> Void = { EngineAppCache.clearCurrentApp() }
+    var confirmClearAppCache: @MainActor (SettingsLanguage) -> Bool = { language in
+        let english = language == .english
+        let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
+        alert.messageText = english ? "Clear app cache?" : "清除应用缓存？"
+        alert.informativeText = english
+            ? "Cached readings and icons will be deleted and rebuilt the next time ModelPlan reads them. Subscriptions, permissions, settings and CLI data are kept."
+            : "删掉读数缓存和图标，下次读取时重建。订阅、同意、设置和 CLI 的数据都不动。"
+        alert.addButton(withTitle: english ? "Clear" : "清除")
+        alert.addButton(withTitle: english ? "Cancel" : "取消").keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     /// Settings → Diagnostics → Export diagnostics…. The normal entry (a real .app) shows what is included, a save
     /// panel, and writes the zip; nil hides the row (v1 shows no dead control). Tests inject a recorder.
     public var exportDiagnostics: (@MainActor (SettingsLanguage, SettingsAbout) -> Void)?
@@ -981,7 +994,7 @@ struct StatusNoticePresentation {
             context.unavailableControls.removeValue(forKey: .dockShortcut)
             // A build without the cockpit entry has nothing for this shortcut to open.
             if cockpitEntryEnabled { context.unavailableControls.removeValue(forKey: .openShortcut) }
-            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the cockpit.", "此版本可打开驾驶舱前不可用。") }
+            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the full panel.", "此版本可打开完整面板前不可用。") }
         }
         // Project names reach the cockpit through `applySettings`, so the row is a real control.
         context.unavailableControls.removeValue(forKey: .projectNames)
@@ -1202,7 +1215,8 @@ struct StatusNoticePresentation {
             }
         case .openPublicLink(let link): if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
-        case .action(.clearAppCache): clearAppCache()
+        case .action(.clearAppCache):
+            if confirmClearAppCache(current.preferences.language), !terminating { clearAppCache() }
         case .checkForUpdates: updateService?.checkNow()
         case .exportDiagnostics:
             guard let exportDiagnostics, let preferences = settings.editor.snapshot?.preferences else { return }
@@ -1807,7 +1821,7 @@ struct StatusNoticePresentation {
                              close: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void) -> [DockMenuPresentationItem] {
         func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
         return [
-            .init(title: label("Open Deck", "打开操控台"), accessibilityID: "status.openDeck", action: deck),
+            .init(title: label("Open Full Panel", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
             .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
             .init(title: label("Close", "收起"), accessibilityID: "status.close", keyEquivalent: "w", action: close),
             .init(title: nil),
@@ -1853,7 +1867,7 @@ struct StatusNoticePresentation {
         MainThreadActivityBreadcrumb.push("renderMenu"); defer { MainThreadActivityBreadcrumb.pop() }
         let menu = component.menu
         let canRetry = lifecyclePaused && (lifecycleController?.canRetry ?? false)
-        let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Gauges are visible.", "说明暂不可用，请在额度仪表可见时重试。").value(language) : nil
+        let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Bar are visible.", "说明暂不可用，请在额度条可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         if composition.provider.dockContent.status == .cleared { LivePrivateMenus.scrub(menu) }
@@ -1944,7 +1958,7 @@ struct StatusNoticePresentation {
         menuItems += [
             .init(title: nil),
             // WP-17: the item stays enabled during the launch pause; the open is kept until the engine is ready.
-            .init(title: cockpitEntryEnabled ? label("Open Cockpit", "打开驾驶舱") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
+            .init(title: cockpitEntryEnabled ? label("Open Full Panel", "打开完整面板") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
         ]
         // b8-owner-27: while the cockpit is open, one checkable item switches it between attached and detached, like the
         // strip's detach / put-back key. A constant title; the checkmark is the state.
@@ -2250,13 +2264,13 @@ struct StatusNoticePresentation {
     func showFeedbackText(_ language: SettingsLanguage) -> String? {
         if autoCollapseFailed { return SettingsText("Could not change Auto-Collapse. Check Settings and try again.", "无法更改自动收起，请检查设置后重试。").value(language) }
         switch hideFeedback {
-        case .changed: return SettingsText("Settings changed. Hide Quota Gauges again if you still want it hidden.", "设置已更改；如仍要隐藏额度仪表，请再次选择隐藏。").value(language)
-        case .failed, .unavailable: return SettingsText("Could not hide Quota Gauges. Check Settings and try again.", "无法隐藏额度仪表，请检查设置后重试。").value(language)
+        case .changed: return SettingsText("Settings changed. Hide Quota Bar again if you still want it hidden.", "设置已更改；如仍要隐藏额度条，请再次选择隐藏。").value(language)
+        case .failed, .unavailable: return SettingsText("Could not hide Quota Bar. Check Settings and try again.", "无法隐藏额度条，请检查设置后重试。").value(language)
         case .ready, nil: break
         }
         switch showFeedback {
-        case .changed: return SettingsText("Settings changed. Choose Show Quota Gauges again.", "设置已更改，请再次选择「显示额度仪表」。").value(language)
-        case .failed, .unavailable: return SettingsText("Could not change Show Quota Gauges. Check Settings and try again.", "无法更改「显示额度仪表」，请检查设置后重试。").value(language)
+        case .changed: return SettingsText("Settings changed. Choose Show Quota Bar again.", "设置已更改，请再次选择「显示额度条」。").value(language)
+        case .failed, .unavailable: return SettingsText("Could not change Show Quota Bar. Check Settings and try again.", "无法更改「显示额度条」，请检查设置后重试。").value(language)
         case .ready, nil: return nil
         }
     }

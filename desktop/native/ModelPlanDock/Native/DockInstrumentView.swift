@@ -1070,7 +1070,7 @@ enum DockGripInk {
             node.setAccessibilityRole(.group)
             node.setAccessibilityParent(self)
             node.setAccessibilityIdentifier("dock." + key)
-            node.setAccessibilityLabel(locale.hasPrefix("zh") ? "移动额度仪表" : "Move Quota Gauges")
+            node.setAccessibilityLabel(locale.hasPrefix("zh") ? "移动额度条" : "Move Quota Bar")
             node.setAccessibilityFrameInParentSpace(accessibilityParentRect(rect))
             node.focus = { [weak self, weak node] focused in
                 guard let self, let node, self.nodes[key] === node else { return }

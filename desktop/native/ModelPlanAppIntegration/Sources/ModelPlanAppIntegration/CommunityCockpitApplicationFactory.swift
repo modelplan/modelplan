@@ -198,14 +198,15 @@ import ModelPlanResources
                     ? (english ? "Local runtime interface" : "本机运行时接口")
                     : (english ? "The tool’s status-line readings" : "该工具的状态栏读数")
             }
-            let disclosure = english
-                ? "ModelPlan reads quota windows, remaining amounts and reset times. These readings stay on this Mac."
-                : "ModelPlan 读取额度窗口、余量和重置时间。这些读数只保存在这台 Mac 上。"
+            let locations = paths.joined(separator: " · ")
             let alert = NSAlert()
-            alert.messageText = (english ? "Allow quota reading for " : "允许读取额度 · ") + name
-            alert.informativeText = (paths + [disclosure]).joined(separator: "\n")
-            alert.addButton(withTitle: english ? "Allow and read" : "同意并读取").keyEquivalent = ""
-            alert.addButton(withTitle: english ? "Cancel" : "取消").keyEquivalent = "\u{1b}"
+            alert.icon = NSApplication.shared.applicationIconImage
+            alert.messageText = english ? "Allow ModelPlan to read \(name) quota?" : "允许读取 \(name) 的额度？"
+            alert.informativeText = english
+                ? "ModelPlan found \(name) sign-in on this Mac.\n\nReads: \(locations)\nKeeps: quota windows, remaining amounts and reset times with identifying details removed\nNever: uploads data or changes \(name) settings"
+                : "刚在这台 Mac 上找到 \(name) 的登录。\n\n要读：\(locations)\n保存：窗口、余量、重置时间，去掉身份信息\n不做：不上传，不改 \(name) 的设置"
+            alert.addButton(withTitle: english ? "Allow Reading" : "允许读取").keyEquivalent = ""
+            alert.addButton(withTitle: english ? "Later" : "以后再说").keyEquivalent = "\u{1b}"
             alert.window.defaultButtonCell = nil
             Task { @MainActor [weak owner, weak page, weak window] in
                 guard let page, let window, owner?.currentPage === page, page.isInFront,
@@ -228,6 +229,7 @@ import ModelPlanResources
             }
         }
         owner.retryReadings = { [weak application] in application?.refreshRows() }
+        owner.feedback = { [weak application] in application?.openFeedback() }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -266,7 +268,7 @@ import ModelPlanResources
             if let presenter = verificationClosePresenter { closer.presenter = presenter }
             bridge.closer = closer
             application.cockpitPlugins = bridge
-            // D371 B4e: a subscription card's footer row ("在驾驶舱查看 <name> ›") opens the cockpit on that subscription:
+            // D371 B4e: a subscription card's footer row ("在完整面板查看 <name> ›") opens the cockpit on that subscription:
             // select its scope, then show the cockpit (an already open one only switches).
             application.composition.dock.subscriptionCockpitRequested = { [weak owner, weak application] dockID in
                 owner?.coordinator?.selectScope(dockID)
@@ -335,6 +337,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var canCheckTEUpdates: (() -> Bool)?
     var finishTETour: (() -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
+    var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
@@ -1119,16 +1122,26 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         Task { @MainActor [weak self] in
             guard let self,initiatedInForeground else { return }
             let english=await owner.settingsStore.snapshot().preferences.language == .english
-            let alert=NSAlert();alert.messageText=english ? "Cockpit unavailable" : "驾驶舱暂不可用"
-            // b8-owner-63: the copy names the cause it has. Nothing here is a tool-authorization failure, so none sends the
-            // user to check tool access.
-            alert.informativeText=history
-                ? (english ? "History is unavailable in this candidate. Open Settings to check connected tools." : "当前候选版尚无历史窗口，请打开设置查看已连接工具。")
-                : notice.bundleProblem
-                ? (english ? "Bundled cockpit content is missing or damaged. Reinstall this candidate." : "驾驶舱随附内容缺失或损坏，请重新安装候选版。")
-                : notice.slow
-                ? (english ? "The reading service has not answered for a minute; your Mac may be busy. The cockpit keeps trying on its own." : "读取服务一分钟没有回应，电脑可能较忙。驾驶舱会继续自动重试。")
-                : (english ? "The cockpit could not open just now. Try again in a moment." : "驾驶舱刚才没能打开，请稍后再试。")
+            let alert = NSAlert()
+            alert.icon = NSApplication.shared.applicationIconImage
+            if !history {
+                alert.messageText = english ? "The Full Panel can’t open right now" : "完整面板暂时打不开"
+                alert.informativeText = english
+                    ? "The interface did not load. Glance and the Quota Bar still work.\nReopening ModelPlan usually helps. If it still won’t open, please send feedback."
+                    : "界面没有加载成功。速览和额度条照常工作。\n重新打开 ModelPlan 通常能解决；还不行请发送反馈。"
+                alert.addButton(withTitle: english ? "OK" : "好")
+                if let feedback = owner.feedback {
+                    alert.addButton(withTitle: FeedbackCopy.menuItem.value(english ? .english : .chinese))
+                    if alert.runModal() == .alertSecondButtonReturn { feedback() }
+                } else {
+                    alert.runModal()
+                }
+                return
+            }
+            alert.messageText = english ? "History unavailable" : "历史暂不可用"
+            alert.informativeText = english
+                ? "History is unavailable in this candidate. Open Settings to check connected tools."
+                : "当前候选版尚无历史窗口，请打开设置查看已连接工具。"
             for action in notice.actions {
                 switch action {
                 case .settings:alert.addButton(withTitle:english ? "Open Settings" : "打开设置")

@@ -736,7 +736,7 @@ private actor G1RowsClient: EngineClient {
         defer { app.composition.dock.close() }
         let dock = app.composition.dock, view = dock.dockView
         // Master spec §7.4 / C28 (D473) replaced DOCK-3.6-18's "no native tooltip" for the ignition key only: the key's
-        // tooltip says what a press does now ("Open cockpit"), the same words as its accessibility label.
+        // tooltip says what a press does now ("Open full panel"), the same words as its accessibility label.
         let ignition = dock.ignitionLabelForChecks
         let ignitionWords = [IgnitionCockpitState.closed, .dockedOpen, .detachedOpen].flatMap { [$0.text.value(.english), $0.text.value(.chinese)] }
         func inspect(_ node: NSView) {
