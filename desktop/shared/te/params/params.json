@@ -3535,8 +3535,8 @@
   "modelSize": 10,
   "tierSize": 10,
   "tierDX": [
+   -9,
    -9.5,
-   -10,
    0.5,
    12,
    18
@@ -3561,7 +3561,7 @@
   "rangeSize": 12,
   "rangeFirst": 230,
   "rangePitch": 80,
-  "rangeBaseline": 36.1,
+  "rangeBaseline": 35.6,
   "white": [
    255,
    255,
@@ -3569,9 +3569,9 @@
   ],
   "keyTracking": 0.22,
   "pageTrackingEN": -0.11,
-  "keyBaseline": 3.75,
+  "keyBaseline": 3.25,
   "numberLeft": 9,
-  "numberBaseline": 25.4,
+  "numberBaseline": 25.9,
   "markLeft": 49,
   "markTop": 13,
   "markSize": 16,
@@ -3599,8 +3599,8 @@
   "starRatio": 0.382,
   "tierTracking": 0.4,
   "tierX": [
-   458,
-   458,
+   458.5,
+   458.5,
    500.5,
    542,
    542
@@ -3720,10 +3720,10 @@
   },
   "marks": {
    "openai": [
-    0.8,
-    0.7,
-    14.4,
-    14.5
+    0.5,
+    0.5,
+    15,
+    15
    ],
    "zai": [
     1.5,
@@ -3875,7 +3875,8 @@
    "thin": 1.2,
    "normal": 1.4,
    "heavy": 1.6,
-   "outline": 1
+   "outline": 1,
+   "smallCenterOffset": 0.5
   },
   "modelInheritedTracking": 0.22,
   "starEdge": 0.25

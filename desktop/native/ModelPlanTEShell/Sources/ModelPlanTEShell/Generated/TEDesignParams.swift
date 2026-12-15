@@ -411,7 +411,7 @@ public enum TEDesignParams {
     public static let numberSize: Double = 20
     public static let modelSize: Double = 10
     public static let tierSize: Double = 10
-    public static let tierDX: [Double] = [-9.5, -10, 0.5, 12, 18]
+    public static let tierDX: [Double] = [-9, -9.5, 0.5, 12, 18]
     public static let tierDY: [Double] = [0.1, 0.1, -10, 0.1, 0.1]
     public static let exhaustedBrandOpacity: Double = 0.52
     public static let emptyNumberOpacity: Double = 0.35
@@ -426,13 +426,13 @@ public enum TEDesignParams {
     public static let rangeSize: Double = 12
     public static let rangeFirst: Double = 230
     public static let rangePitch: Double = 80
-    public static let rangeBaseline: Double = 36.1
+    public static let rangeBaseline: Double = 35.6
     public static let white: [Double] = [255, 255, 255]
     public static let keyTracking: Double = 0.22
     public static let pageTrackingEN: Double = -0.11
-    public static let keyBaseline: Double = 3.75
+    public static let keyBaseline: Double = 3.25
     public static let numberLeft: Double = 9
-    public static let numberBaseline: Double = 25.4
+    public static let numberBaseline: Double = 25.9
     public static let markLeft: Double = 49
     public static let markTop: Double = 13
     public static let markSize: Double = 16
@@ -451,7 +451,7 @@ public enum TEDesignParams {
     public static let modelStarY: Double = 26.8
     public static let starRatio: Double = 0.382
     public static let tierTracking: Double = 0.4
-    public static let tierX: [Double] = [458, 458, 500.5, 542, 542]
+    public static let tierX: [Double] = [458.5, 458.5, 500.5, 542, 542]
     public static let tierBaseline: [Double] = [496.1, 455.1, 424.5, 455.1, 496.1]
     public static let tierAlign: [Double] = [1, 1, 0.5, 0, 0]
     public static let tierStarX: [Double] = [446, 443, 510, 562, 553.5]
@@ -478,7 +478,7 @@ public enum TEDesignParams {
       public static let current: [Double] = [185, 187, 190]
     }
     public enum Marks {
-      public static let openai: [Double] = [0.8, 0.7, 14.4, 14.5]
+      public static let openai: [Double] = [0.5, 0.5, 15, 15]
       public static let zai: [Double] = [1.5, 2.4, 13, 11.1]
       public static let antigravity: [Double] = [0.4, 1.1, 15.1, 13.9]
       public static let claude: [Double] = [1.1, 1.1, 13.9, 13.9]
@@ -514,6 +514,7 @@ public enum TEDesignParams {
       public static let normal: Double = 1.4
       public static let heavy: Double = 1.6
       public static let outline: Double = 1
+      public static let smallCenterOffset: Double = 0.5
     }
     public static let modelInheritedTracking: Double = 0.22
     public static let starEdge: Double = 0.25
