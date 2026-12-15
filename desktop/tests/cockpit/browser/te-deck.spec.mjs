@@ -168,6 +168,17 @@ test.describe('Quota ranges in local time', () => {
   });
 });
 
+test('AUD-05: a hidden subscription never supplies the Deck model keys through the engine all-scope ranking', async ({ page }) => {
+  const hidden = readings().subscriptions[0].subscriptionRef;
+  const keys = page.locator('[data-role=te-model-key]:enabled');
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  await expect(keys).toHaveCount(1);
+  expect(await receive('appearance', { ...appearance, theme: 'day', hiddenMembers: [hidden] })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  await expect(keys).toHaveCount(0);
+});
+
 test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
