@@ -61,4 +61,6 @@ jobs:
           set -eu
           swift build --package-path desktop/native/ModelPlanAppIntegration --product ModelPlanCommunityApp \
             --triple arm64-apple-macosx14.0 --scratch-path "$RUNNER_TEMP/sparkle-build"
-          test -d "$RUNNER_TEMP/sparkle-build/arm64-apple-macosx/debug/Sparkle.framework"
+          bin=$(swift build --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/sparkle-build" \
+            --triple arm64-apple-macosx14.0 --show-bin-path)
+          test -d "$bin/Sparkle.framework"

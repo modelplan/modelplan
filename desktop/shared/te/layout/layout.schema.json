@@ -32,6 +32,7 @@
         "focusIndex": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
         "a11yKey": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
         "parent": { "$ref": "#/$defs/id" },
+        "lampStyle": { "const": "tier" },
         "bezel": { "$ref": "#/$defs/rect" },
         "inkRect": { "$ref": "#/$defs/rect" }
       },
@@ -43,6 +44,10 @@
         {
           "if": { "required": ["bezel"] },
           "then": { "properties": { "kind": { "const": "lcd" } } }
+        },
+        {
+          "if": { "required": ["lampStyle"] },
+          "then": { "properties": { "kind": { "const": "lamp" } } }
         },
         {
           "if": { "required": ["inkRect"] },

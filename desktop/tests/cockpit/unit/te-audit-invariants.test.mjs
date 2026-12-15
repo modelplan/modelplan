@@ -44,6 +44,10 @@ test('D863: ids, references, legends, clipping, logos, errors and bad text', () 
     images: [{ path: '/assets/brands/codex.svg', loaded: true }, { path: '/elsewhere/x.png', loaded: true }, { path: '/assets/brands/codex.svg', loaded: false }], backgrounds: ['x.png'] };
   assert.deepEqual(ids(judge(s, ctx({ errors: ['console: boom'] }))), ['ids-unique', 'refs-resolve', 'legend-drawn', 'no-clipped-text', 'logos-library-only', 'no-console-errors', 'no-bad-text']);
   assert.deepEqual(judge({ ...clean(), legend: ['L'], points: 3 }, ctx()), []);
+  // D878: the library's ringed mark as a header background is allowed; any other background image is not.
+  const ring = { ...clean(), backgrounds: ['http://x/assets/te/logo/ring-silver-ink-32.svg', 'http://x/assets/te/logo/ring-black-ink-24.svg'] };
+  assert.deepEqual(judge(ring, ctx()), []);
+  assert.deepEqual(ids(judge({ ...clean(), backgrounds: ['http://x/assets/te/logo/other.svg'] }, ctx())), ['logos-library-only']);
 });
 test('D863: a peak band needs a confirmed peak, and a confirmed one inside the range must be drawn', () => {
   const lanes = [{ label: 'A', classes: ['te-tape-peak'] }];
