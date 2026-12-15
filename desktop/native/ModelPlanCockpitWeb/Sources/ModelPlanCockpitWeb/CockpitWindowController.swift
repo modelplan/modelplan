@@ -1012,6 +1012,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     panel.delegate = self
     // D510: Minimize / Command-M is the close control's gesture, never a miniaturize.
     panel.onHideRequest = { [weak self] in self?.requestClose() }
+    // F05: Command-W is the page's close gesture; a page that cannot take keys (loading, or blocked by a clear while the
+    // engine restarts) never sees it, so the window closes it then.
+    panel.onCloseKey = { [weak self] in
+      guard let self, self.shown, !self.ending, self.bridge.blocked else { return false }
+      self.requestClose(); return true
+    }
     panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
     let root = NSView(frame: .zero)
     root.addSubview(view)
@@ -1247,6 +1253,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         onReady?()
         if !shown { warmPaint() }
       case .cleared:
+        waitingVisibility = nil
         let waiter = delivery.finishClear()
         if shown, bridge.queryTicket != nil {
           publishAppearance()
@@ -1269,7 +1276,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         case .putBack: setAttached(true)
         case .shutterToggle:
           toggleShutter()
-        case .close: closeAnimated()
+        // F05: a close taken from a blocked page (a clear pending, or the restart waiting state) closes only a shown window.
+        case .close: if shown || !bridge.blocked { closeAnimated() }
         case .pluginsEdit(let state):
           // The page already shows this state; the host's echo of it is not sent back. A save that fails sends the
           // committed state again (CockpitPluginBridge), which differs from this one and so reaches the page.
@@ -1489,7 +1497,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       health.resume()
       if shown, !bridge.ready, bootstrapCheck == nil, !health.isWaiting { armBootstrapCheck() }
     }
-    guard bridge.queryTicket != nil else { return }
+    guard bridge.queryTicket != nil else { publishWaitingVisibility(value); return }
     guard value != lastVisibility else { return }
     lastVisibility = value
     let retainVisibleSchedule = visible && freshnessDriver.isVisible
@@ -1839,6 +1847,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     publishBusyShell()
     // b15: on a page cleared to an unknown floor, busy decides whether its waiting state is shown or withdrawn.
     if shown, bridge.clearedAwaitingFloor { visibilityChanged() }
+  }
+  /// F05: the visibility last sent to the restart waiting state (reset by each clear receipt).
+  private var waitingVisibility: CockpitVisibility?
+  /// F05: the restart waiting state holds no private view, so it is told the window's visibility and key state as it
+  /// changes. A window that lost key during the clear gets its keys (Close among them) back when it is key again, instead
+  /// of an inert page until the engine returns. Nothing else (appearance, freshness, data) follows from this receipt.
+  private func publishWaitingVisibility(_ value: CockpitVisibility) {
+    guard shown, restartWaitShown, value != waitingVisibility, let raw = try? bridge.setVisibility(value) else { return }
+    waitingVisibility = value
+    delivery.send(raw, coalesce: "visibility")
   }
   /// b15: the engine restarts and this shown page was cleared to an unknown floor: it shows its waiting state.
   private var restartWaitShown: Bool { engineBusy && bridge.ready && !bridge.disposed && bridge.clearedAwaitingFloor }
@@ -3057,11 +3075,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
     item.action == #selector(NSWindow.performMiniaturize(_:)) ? onHideRequest != nil : super.validateUserInterfaceItem(item)
   }
+  /// F05: Command-W while the page cannot take it; returns whether the window closed for it.
+  var onCloseKey: (() -> Bool)?
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
        event.charactersIgnoringModifiers?.lowercased() == "m", onHideRequest != nil {
       onHideRequest?(); return true
     }
+    if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+       event.charactersIgnoringModifiers?.lowercased() == "w", onCloseKey?() == true { return true }
     return super.performKeyEquivalent(with: event)
   }
   /// G3-159: the transparent reserve under the hull; AppKit's constraint judges the window without it, so the hull

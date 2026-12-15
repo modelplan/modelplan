@@ -1,0 +1,19 @@
+// swift-tools-version: 5.9
+// SPDX-License-Identifier: MIT
+// TE Deck hardware shell in Metal (D822): the renderer, MTKView, CLI and tests. The official material itself (shader
+// source and scene files) is a reserved visual in desktop/official-visuals/te-shell.
+import PackageDescription
+
+let package = Package(
+  name: "ModelPlanTEShell", platforms: [.macOS(.v14)],
+  products: [
+    .library(name: "ModelPlanTEShell", targets: ["ModelPlanTEShell"]),
+    .executable(name: "te-shell-render", targets: ["te-shell-render"]),
+  ],
+  dependencies: [.package(path: "../../official-visuals/te-shell")],
+  targets: [
+    .target(name: "ModelPlanTEShell", dependencies: [.product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
+    .executableTarget(name: "te-shell-render", dependencies: ["ModelPlanTEShell"]),
+    .testTarget(name: "ModelPlanTEShellTests", dependencies: ["ModelPlanTEShell", .product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
+  ]
+)

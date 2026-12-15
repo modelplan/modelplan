@@ -27,7 +27,7 @@ enum UIToken {
     static let markNow: NSColor = dynamic(dark: (0.498039, 0.941176, 0.839216), day: (0.058824, 0.611765, 0.501961)) // mark.now #7ff0d6 / #0f9c80
     /// D753: the wordmark and monochrome mark share the surface's TE finish ink.
     static func teWordmark(black: Bool) -> NSColor {
-        let rgb: (CGFloat, CGFloat, CGFloat) = black ? (0.72549, 0.733333, 0.745098) : (0.168627, 0.172549, 0.176471)
+        let rgb: (CGFloat, CGFloat, CGFloat) = black ? (0.72549, 0.733333, 0.745098) : (0.254902, 0.258824, 0.266667)
         return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
     }
     /// Hint level normal: value ink.

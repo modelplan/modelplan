@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Darwin
 import XCTest
 @testable import ModelPlanSettings
 
@@ -86,19 +87,130 @@ import XCTest
         XCTAssertEqual(opened.document.settings.theme, .night)
         XCTAssertEqual(try Data(contentsOf: f.location.target), bytes); try f.unchanged()
     }
-    func testInvalidNewTargetUsesReadOnlyRightDefaultsWithoutLegacyReadsOrReplacement() async throws {
-        for bytes in [Data("bad-json".utf8), Data(#"{"schemaVersion":99,"settings":{},"core":{}}"#.utf8), Data(repeating: 32, count: File.maximumBytes + 1)] {
+    private static let damagedDocuments: [(String, Data, FoundationSettingsMigration.Failure)] = [
+        ("truncated", Data(#"{"schemaVersion":1,"settings":{"theme":"ni"#.utf8), .invalidJSON),
+        ("unknown schema", Data(#"{"schemaVersion":99,"settings":{},"core":{}}"#.utf8), .unsupportedSchema),
+        ("invalid value", Data(#"{"schemaVersion":1,"settings":{"redBelow":17},"core":{"favouriteModelIDs":[]}}"#.utf8), .invalidPreferences),
+        ("oversized", Data(repeating: 32, count: File.maximumBytes + 1), .tooLarge),
+    ]
+    /// SWIFT-03 (invariant: an unreadable settings document never puts an existing installation back into first run,
+    /// and its bytes are never lost). The original is moved aside byte for byte, defaults are restored and saved,
+    /// onboarding counts as finished, no legacy file is re-imported, and the restored document accepts saves.
+    func testDamagedTargetIsBackedUpAndRestoredToSavedDefaultsPastFirstRun() async throws {
+        for (name, bytes, failure) in Self.damagedDocuments {
             let f = try Fixture(); try f.legacy("Beta07/settings-v1.json", #"{"schemaVersion":1,"preferences":{"dockEdge":"left"}}"#)
             try bytes.write(to: f.location.target)
             var reads = 0
             let opened = try File.open(f.location, hooks: .init(onLegacyRead: { _ in reads += 1 }))
-            XCTAssertEqual(reads, 0); XCTAssertTrue(opened.status.readOnlyRecovery)
+            XCTAssertEqual(reads, 0, name); XCTAssertFalse(opened.status.readOnlyRecovery, name); XCTAssertFalse(opened.writeBlocked, name)
+            let recovery = try XCTUnwrap(opened.status.recovery, name)
+            XCTAssertEqual(recovery.failure, failure, name)
+            let backup = try XCTUnwrap(recovery.backup, name)
+            XCTAssertEqual(backup.deletingLastPathComponent().standardizedFileURL.path, f.location.directory.standardizedFileURL.path, name)
+            XCTAssertEqual(try Data(contentsOf: backup), bytes, "\(name): the original is kept byte for byte")
+            XCTAssertTrue(opened.document.settings.onboarding.completed, "\(name): an existing installation skips first run")
+            XCTAssertEqual(opened.document.settings.dockEdge, .right, "\(name): defaults, not the legacy file")
+            XCTAssertEqual(try File.Document.decode(Data(contentsOf: f.location.target)).settings.onboarding.completed, true,
+                           "\(name): the restored document is on disk, so the next launch skips first run too")
             let store = try SettingsStore(foundationAt: f.root, product: .official)
-            let snapshot = await store.snapshot(); XCTAssertEqual(snapshot.preferences.dockEdge, .right)
-            do { try await store.update { $0.theme = .day }; XCTFail("corrupt target must stay read-only") }
-            catch { XCTAssertEqual(error as? FoundationPreferenceError, .recoveryRequired) }
-            XCTAssertEqual(try Data(contentsOf: f.location.target), bytes); try f.unchanged()
+            let status = await store.foundationStatus()
+            XCTAssertNil(status?.recovery, "\(name): the restore happens once")
+            let snapshot = await store.snapshot(); XCTAssertTrue(snapshot.preferences.onboarding.completed, name)
+            try await store.update { $0.theme = .day }
+            XCTAssertEqual(try Data(contentsOf: backup), bytes, name); try f.unchanged(); try f.noStages()
         }
+    }
+    /// SWIFT-03 through the store the app opens: the launch sees the restore once, with onboarding finished.
+    func testStoreReportsTheRestoreToTheLaunchWithFirstRunFinished() async throws {
+        let f = try Fixture(.community)
+        try FileManager.default.createDirectory(at: f.location.directory, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: f.location.target)
+        let store = try SettingsStore(foundationAt: f.root, product: .community, defaultLanguage: .chinese, defaultOpenAtLogin: false)
+        let status = await store.foundationStatus()
+        XCTAssertEqual(status?.readOnlyRecovery, false)
+        XCTAssertEqual(status?.recovery?.failure, .invalidJSON)
+        XCTAssertNotNil(status?.recovery?.backup)
+        let snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.preferences.onboarding.completed)
+        XCTAssertEqual(snapshot.preferences.language, .chinese, "restored defaults follow the system language like a new profile")
+        XCTAssertFalse(snapshot.preferences.openAtLogin)
+    }
+    /// SWIFT-03: a target that cannot be moved (here a folder where the file belongs) stays untouched and read-only,
+    /// but still does not trap the launch in first run.
+    func testUnmovableTargetStaysReadOnlyButSkipsFirstRun() async throws {
+        let f = try Fixture()
+        try FileManager.default.createDirectory(at: f.location.target, withIntermediateDirectories: true)
+        let store = try SettingsStore(foundationAt: f.root, product: .official)
+        let status = await store.foundationStatus()
+        XCTAssertEqual(status?.readOnlyRecovery, true)
+        XCTAssertEqual(status?.recovery, FoundationPreferenceRecovery(backup: nil, failure: .unreadable))
+        let snapshot = await store.snapshot(); XCTAssertTrue(snapshot.preferences.onboarding.completed)
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: f.location.target.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        do { try await store.update { $0.theme = .day }; XCTFail("an unmovable target stays read-only") }
+        catch { XCTAssertEqual(error as? FoundationPreferenceError, .recoveryRequired) }
+    }
+    /// macrevb-1811-2: a restore stopped before the defaults are published (here: at the pre-publish hook, with the
+    /// folder captured as a crash would leave it) never leaves `settings.json` absent, so the next launch restores again
+    /// past first run, reads no legacy file, and names a backup that holds the original bytes.
+    func testInterruptedRestoreIsFinishedByTheNextLaunch() throws {
+        enum Stop: Error { case here }
+        let f = try Fixture(); try f.legacy("Beta07/settings-v1.json", #"{"schemaVersion":1,"preferences":{"dockEdge":"left"}}"#)
+        let bytes = Data(#"{"schemaVersion":1,"settings":{"#.utf8); try bytes.write(to: f.location.target)
+        let crashed = try Fixture()
+        let opened = try File.open(f.location, hooks: .init(beforePublish: {
+            XCTAssertEqual(try Data(contentsOf: f.location.target), bytes, "the original keeps its name until the defaults replace it")
+            try FileManager.default.copyItem(at: f.location.directory, to: crashed.location.directory)
+            throw Stop.here
+        }))
+        XCTAssertTrue(opened.status.readOnlyRecovery, "a failed restore runs this launch read-only")
+        XCTAssertTrue(opened.document.settings.onboarding.completed)
+        XCTAssertEqual(try Data(contentsOf: f.location.target), bytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: f.location.directory.path).filter { $0.hasPrefix("settings.damaged") }, [],
+                       "a failed restore removes its backup name")
+        // The next launch on the interrupted folder.
+        XCTAssertEqual(try Data(contentsOf: crashed.location.target), bytes, "settings.json is never absent")
+        var reads = 0
+        let relaunched = try File.open(crashed.location, hooks: .init(onLegacyRead: { _ in reads += 1 }))
+        XCTAssertEqual(reads, 0, "no legacy import for an existing profile")
+        XCTAssertFalse(relaunched.status.readOnlyRecovery)
+        XCTAssertTrue(relaunched.document.settings.onboarding.completed)
+        let backup = try XCTUnwrap(relaunched.status.recovery?.backup)
+        XCTAssertEqual(try Data(contentsOf: backup), bytes)
+    }
+    /// macrevb-1811-1: when the lock cannot be opened (no permission for the folder, or for an existing lock file), a
+    /// damaged document runs this launch read-only, past first run and untouched, instead of failing the launch.
+    func testDamagedTargetWithoutLockPermissionRunsReadOnlyPastFirstRun() async throws {
+        try XCTSkipIf(geteuid() == 0, "permission fixtures need an unprivileged user")
+        for readOnlyFolder in [true, false] {
+            let f = try Fixture(); try FileManager.default.createDirectory(at: f.location.directory, withIntermediateDirectories: true)
+            let bytes = Data("bad-json".utf8); try bytes.write(to: f.location.target)
+            if readOnlyFolder {
+                try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: f.location.directory.path)
+            } else {
+                let lock = f.location.directory.appendingPathComponent(".settings.lock")
+                XCTAssertTrue(FileManager.default.createFile(atPath: lock.path, contents: nil, attributes: [.posixPermissions: 0o400]))
+            }
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.location.directory.path) }
+            let store = try SettingsStore(foundationAt: f.root, product: .official)
+            let status = await store.foundationStatus()
+            XCTAssertEqual(status?.readOnlyRecovery, true, "folder read-only: \(readOnlyFolder)")
+            XCTAssertEqual(status?.recovery, FoundationPreferenceRecovery(backup: nil, failure: .invalidJSON))
+            let snapshot = await store.snapshot(); XCTAssertTrue(snapshot.preferences.onboarding.completed)
+            XCTAssertEqual(try Data(contentsOf: f.location.target), bytes)
+        }
+    }
+    /// SWIFT-03/04: the restore runs inside the writer lock. While another copy holds it, open reports busy (the launch
+    /// retries) and the damaged document is left exactly as it was.
+    func testDamagedTargetIsNotRestoredBesideAnotherLockHolder() throws {
+        let f = try Fixture(); try FileManager.default.createDirectory(at: f.location.directory, withIntermediateDirectories: true)
+        let bytes = Data("bad-json".utf8); try bytes.write(to: f.location.target)
+        let lock = Darwin.open(f.location.directory.appendingPathComponent(".settings.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        XCTAssertGreaterThanOrEqual(lock, 0); defer { Darwin.close(lock) }
+        XCTAssertEqual(flock(lock, LOCK_EX | LOCK_NB), 0)
+        XCTAssertThrowsError(try File.open(f.location)) { XCTAssertEqual($0 as? FoundationPreferenceError, .busy) }
+        XCTAssertEqual(try Data(contentsOf: f.location.target), bytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: f.location.directory.path).filter { $0.hasPrefix("settings.damaged") }, [])
     }
     func testPublicationRaceKeepsWinnerWithoutPartialOrOverwrite() throws {
         let f = try Fixture(); try f.legacy("Beta07/settings-v1.json", #"{"schemaVersion":1,"preferences":{"theme":"day"}}"#)

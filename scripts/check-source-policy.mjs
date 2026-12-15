@@ -122,6 +122,13 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     assert.ok(code.includes('.package(path: "../../official-visuals/dock")'), "exact native Dock package reference");
     continue;
   }
+  // D842 (owner 12-14): the TE Deck shell renderer (MIT) links the reserved TE shell material package (shader source
+  // and scene files) and nothing else from the reserved prefix.
+  if (p === "desktop/native/ModelPlanTEShell/Package.swift") {
+    assert.equal(code.split("official-visuals").length, 2, "one native TE shell material package reference");
+    assert.ok(code.includes('.package(path: "../../official-visuals/te-shell")'), "exact native TE shell material package reference");
+    continue;
+  }
   if (p === "desktop/native/tools/package-neutral.sh") {
     assert.equal(code.split("official-visuals").length, 4, "one native visual license, app icon and TE template reference");
     const officialIconBlock = [

@@ -1,0 +1,373 @@
+{
+  "frameTimes": [
+    0,
+    40,
+    80,
+    160
+  ],
+  "scenarios": [
+    {
+      "id": "press-release",
+      "fixture": "normal",
+      "title": "press and release a subscription key",
+      "frameCrop": "key-sub-2",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "down",
+          "part": "key-sub-2",
+          "frame": true
+        },
+        {
+          "op": "trace",
+          "label": "down"
+        },
+        {
+          "op": "advance",
+          "ms": 40
+        },
+        {
+          "op": "up"
+        },
+        {
+          "op": "trace",
+          "label": "up"
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "settled"
+        }
+      ]
+    },
+    {
+      "id": "press-cancel",
+      "fixture": "normal",
+      "title": "press a key, then the pointer is cancelled",
+      "frameCrop": "key-sub-2",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "down",
+          "part": "key-sub-2",
+          "frame": true
+        },
+        {
+          "op": "trace",
+          "label": "down"
+        },
+        {
+          "op": "cancel"
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "after-cancel"
+        }
+      ]
+    },
+    {
+      "id": "right-click",
+      "fixture": "normal",
+      "title": "right-click a subscription key",
+      "frameCrop": "key-sub-2",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "click",
+          "part": "key-sub-2",
+          "button": "right",
+          "frame": true
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "after-right-click"
+        }
+      ]
+    },
+    {
+      "id": "page-turn",
+      "fixture": "multi-page",
+      "title": "turn the subscription key page",
+      "frameCrop": "key-next",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "click",
+          "part": "key-next",
+          "frame": true
+        },
+        {
+          "op": "advance",
+          "ms": 300
+        },
+        {
+          "op": "trace",
+          "label": "page-2"
+        },
+        {
+          "op": "click",
+          "part": "key-next"
+        },
+        {
+          "op": "advance",
+          "ms": 300
+        },
+        {
+          "op": "trace",
+          "label": "page-1-again"
+        }
+      ]
+    },
+    {
+      "id": "knob-drag-hold",
+      "fixture": "normal",
+      "title": "drag the knob across two detents, hold to compare, release",
+      "frameCrop": "knob",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "down",
+          "part": "knob",
+          "frame": true
+        },
+        {
+          "op": "moveBy",
+          "dy": -30
+        },
+        {
+          "op": "trace",
+          "label": "one-detent"
+        },
+        {
+          "op": "moveBy",
+          "dy": -30
+        },
+        {
+          "op": "trace",
+          "label": "two-detents"
+        },
+        {
+          "op": "up"
+        },
+        {
+          "op": "advance",
+          "ms": 300
+        },
+        {
+          "op": "trace",
+          "label": "released"
+        },
+        {
+          "op": "down",
+          "part": "knob"
+        },
+        {
+          "op": "advance",
+          "ms": 400
+        },
+        {
+          "op": "trace",
+          "label": "held"
+        },
+        {
+          "op": "up"
+        },
+        {
+          "op": "advance",
+          "ms": 300
+        },
+        {
+          "op": "trace",
+          "label": "hold-released"
+        }
+      ]
+    },
+    {
+      "id": "time-slider",
+      "fixture": "normal",
+      "title": "drag the time slider to half a detent and release",
+      "frameCrop": "time-slider",
+      "range": "7d",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "tapeDown",
+          "at": 0.1,
+          "frame": true
+        },
+        {
+          "op": "tapeTo",
+          "at": 0.36607142857142855
+        },
+        {
+          "op": "trace",
+          "label": "dragging"
+        },
+        {
+          "op": "up"
+        },
+        {
+          "op": "trace",
+          "label": "released"
+        },
+        {
+          "op": "advance",
+          "ms": 500
+        },
+        {
+          "op": "trace",
+          "label": "settled"
+        }
+      ]
+    },
+    {
+      "id": "state-pending-consent",
+      "fixture": "pending-consent",
+      "restIsResult": true,
+      "title": "the pending-consent state: lamps at rest, then select the first plan",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "click",
+          "part": "key-sub-1"
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "selected"
+        }
+      ]
+    },
+    {
+      "id": "state-read-failed",
+      "fixture": "read-failed",
+      "restIsResult": true,
+      "title": "the read-failed state: lamps at rest, then select the first plan",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "click",
+          "part": "key-sub-1"
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "selected"
+        }
+      ]
+    },
+    {
+      "id": "state-stale",
+      "fixture": "stale",
+      "restIsResult": true,
+      "title": "the stale state: lamps at rest, then select the first plan",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "click",
+          "part": "key-sub-1"
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "selected"
+        }
+      ]
+    },
+    {
+      "id": "state-warning",
+      "fixture": "warning",
+      "restIsResult": true,
+      "title": "the warning state: lamps at rest, then select the first plan",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "click",
+          "part": "key-sub-1"
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "selected"
+        }
+      ]
+    },
+    {
+      "id": "state-exhausted",
+      "fixture": "exhausted",
+      "restIsResult": true,
+      "title": "the exhausted state: lamps at rest, then select the first plan",
+      "steps": [
+        {
+          "op": "trace",
+          "label": "rest"
+        },
+        {
+          "op": "click",
+          "part": "key-sub-1"
+        },
+        {
+          "op": "advance",
+          "ms": 200
+        },
+        {
+          "op": "trace",
+          "label": "selected"
+        }
+      ]
+    }
+  ]
+}
