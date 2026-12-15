@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 # D314 item 2 (owner 2026-11-19): GitHub-hosted macOS legs (scripts/merge-gates/hosted.mjs) no longer gate merges.
-# They keep running on main through each workflow's own main trigger; whenever one of those workflows finishes on a
-# main commit, this job rereads the newest main run of every such workflow and keeps ONE issue labelled
+# The main train runs them after the merge (#1477: no longer each workflow's own push run as well); whenever a train
+# finishes, this job rereads the newest train runs and keeps ONE issue labelled
 # `post-merge-red` current (commit, job, first failing test, run link), closing it when all hosted legs are green.
 # It posts no commit status and never fails because a leg is red, so it never stops the merge line; the coordinator
 # turns the issue into a fix-main task. workflow_run and workflow_dispatch both run the default branch's copy of this
-# file and of the script. Names below must match each workflow's `name:` (tests/merge-gates-hosted.test.mjs).
+# file and of the script. With vars.MAIN_TRAIN not 'on' the legs are back on the push runs of the workflows below, and
+# those runs wake and feed the report instead. Names below must match each workflow's `name:` (tests/merge-gates-hosted.test.mjs).
 name: post-merge hosted legs
 on:
   workflow_run:
@@ -24,6 +25,7 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
+      - main train
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -37,7 +39,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   report:
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.head_branch == 'main' && ((vars.MAIN_TRAIN == 'on' && startsWith(github.event.workflow_run.path, '.github/workflows/train.yml')) || (vars.MAIN_TRAIN != 'on' && !startsWith(github.event.workflow_run.path, '.github/workflows/train.yml') && github.event.workflow_run.event == 'push')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -45,7 +47,10 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-          sparse-checkout: scripts/merge-gates
+          sparse-checkout: |
+            scripts/merge-gates
+            scripts/train
       - run: node scripts/merge-gates/post-merge.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          MAIN_TRAIN: ${{ vars.MAIN_TRAIN }}
