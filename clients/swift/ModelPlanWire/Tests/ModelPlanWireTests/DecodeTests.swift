@@ -639,13 +639,13 @@ extension DecodeTests {
         XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine"])
         for scene in scenes {
             for surface in [scene.surfaces.glance, scene.surfaces.widget] {
-                XCTAssertNotEqual(surface.state, .unknown, scene.name)
+                XCTAssertTrue(surface.state.isKnown, scene.name)
                 XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)
                 for row in surface.rows + surface.restRows {
                     XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)
-                    XCTAssertNotEqual(row.kind, .unknown, scene.name)
-                    XCTAssertNotEqual(row.mark, .unknown, scene.name)
-                    XCTAssertNotEqual(row.emphasis, .unknown, scene.name)
+                    XCTAssertTrue(row.kind.isKnown, scene.name)
+                    XCTAssertTrue(row.mark.isKnown, scene.name)
+                    XCTAssertTrue(row.emphasis.isKnown, scene.name)
                 }
             }
         }
