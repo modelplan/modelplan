@@ -217,6 +217,84 @@ test('a page key held across a repaint still acts', async ({ page }) => {
   expect((await lastFrame(page)).lamps).toEqual(lamps);
 });
 
+// The web body used to rewrite its page, model and range keys on every repaint; a press held across one ended on a node that was
+// gone, so it never clicked.
+test('web body: a key held across a repaint still acts', async ({ page }) => {
+  const { receive, do: t } = await open(page, { native: false, name: 'multi-page' });
+  const repaint = () => receive('appearance', { ...appearance, theme: 'night' });
+  const usage = page.locator('[data-role=te-page-key]').nth(1);
+  await t.press('key-page-usage'); await repaint(); await t.release();
+  await expect(usage).toHaveAttribute('aria-pressed', 'true');
+  const before = await trace(page);
+  await t.press('key-next'); await repaint(); await t.release();
+  expect((await trace(page)).top).not.toBe(before.top);
+  const models = page.locator('[data-role=te-model-key]');
+  await t.press('key-model-2'); await repaint(); await t.release();
+  await expect(models.nth(1)).toHaveAttribute('aria-pressed', 'true');
+});
+
+// The page turn wiped the whole screen, black glass and frame included, and the aluminium plate flashed behind it.
+test('web body: a page turn wipes what is drawn on the glass, not the glass', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.animated = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      if (keyframes.some?.(frame => 'clipPath' in frame)) window.animated.push(this.dataset.role ?? this.className);
+      return animate.call(this, keyframes, options);
+    };
+  });
+  const { do: t } = await open(page, { native: false });
+  await t.press('key-page-usage'); await t.release();
+  await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  const wiped = await page.evaluate(() => window.animated);
+  expect(wiped.length).toBeGreaterThan(0);
+  expect(wiped).not.toContain('te-screen');
+  expect(await page.evaluate(() => document.querySelector('[data-role=te-screen]').getAnimations().length)).toBe(0);
+});
+
+// Each piece is clipped to its own box, but the title's white bar stands 7 px outside it: it flashed for the whole wipe.
+test('web body: halfway through a page turn the bar left of the title is not clipped', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.frozen = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (keyframes.some?.(frame => 'clipPath' in frame)) { animation.pause(); animation.currentTime = 80; window.frozen.push(animation); }
+      return animation;
+    };
+  });
+  const { do: t } = await open(page, { native: false });
+  await t.press('key-page-usage'); await t.release();
+  await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  const clip = await page.evaluate(() => {
+    const title = document.querySelector('.te-screen-title');
+    const bar = getComputedStyle(title, '::before');
+    return { clip: getComputedStyle(title).clipPath, barLeft: bar.left, frozen: window.frozen.length };
+  });
+  expect(clip.frozen).toBeGreaterThan(0);
+  expect(clip.barLeft).toBe('-7px');
+  // The box reaches 30 px past each side, so a bar 7 px outside is inside it.
+  expect(clip.clip).toMatch(/^inset\(0px -30px/);
+});
+
+// The drag compared only the model, so another subscription that shows the same model let it carry on with the old ladder.
+test('web body: a knob drag ends when the subscription changes, though the model is the same', async ({ page }) => {
+  await open(page, { native: false });
+  const shown = () => page.evaluate(() => document.querySelector('[data-role=te-detent].current')?.textContent);
+  const observed = () => page.evaluate(() => document.querySelector('[data-role=te-detent].observed')?.textContent);
+  const box = await page.locator('[data-role=te-dial]').boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x, y - 26, { steps: 3 });
+  expect(await shown()).not.toBe(await observed());
+  await page.keyboard.press('2');
+  expect(await shown()).toBe(await observed());
+  await page.mouse.move(x, y - 52, { steps: 3 });
+  expect(await shown()).toBe(await observed());
+  await page.mouse.up();
+  expect(await shown()).toBe(await observed());
+});
+
 test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
   const { input } = await open(page, { native: true, name: 'multi-page' });
   const sequence = [
