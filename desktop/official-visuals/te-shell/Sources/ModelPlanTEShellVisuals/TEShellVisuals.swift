@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
 // Copyright (c) 2026 ModelPlan. All rights reserved.
-// The official TE Deck shell material (D822): the Metal port of the frozen D26 prototype shader (D837) and its scene
+// The official TE Deck shell material (D822): the Metal port of the frozen D26 v2 prototype shader (D845) and its scene
 // files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
@@ -207,8 +207,8 @@ public enum TEShellVisuals {
   public static let shaderSource = #"""
 // SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
 // Copyright (c) 2026 ModelPlan. Portions derived from oyn remain MIT (desktop/native/ModelPlanTEShell/LICENSE-oyn.txt).
-// TE Deck shell material: Metal port of the FROZEN D26 prototype shader (d26-final.html, md5 eff28214, D837), the
-// recorderScene path with Astra's unified light (light89) and LCD edge option B. Ported line by line; every light,
+// TE Deck shell material: Metal port of the frozen D26 v2 prototype shader (d26-final-v2.html, D845), the
+// recorderScene path with light89 and the section 16 LCD edge. Ported line by line; every light,
 // shadow and material constant is a parameter (P[i], see TEShellParams.swift and the scene file's "params"), so tuning
 // never edits this file (D833). Geometry constants (knob radii, tick layout, world scale) stay in the source.
 // Lighting math originally ported from oyn (MIT, Copyright (c) 2026 govizlora, github.com/govizlora/oyn); see LICENSE-oyn.txt.
