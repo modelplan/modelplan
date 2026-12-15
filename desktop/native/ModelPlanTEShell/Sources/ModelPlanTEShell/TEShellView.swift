@@ -118,6 +118,9 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsDisplay = true }
 
+  /// Re-grab from the last presentation. A detached view has only its sampled frame.
+  private var presentation: (time: Double, angle: Double)?
+  public var displayedKnobAngle: Double? { presentation?.angle ?? frameState.knobAngle }
   public private(set) var drawCount = 0
   public func draw(in view: MTKView) {
     guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
@@ -126,6 +129,15 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface) }
     catch { assertionFailure(String(describing: error)); return }
     drawCount += 1
+    let angle = frameState.knobAngle ?? 0
+    drawable.addPresentedHandler { [weak self] shown in
+      let time = shown.presentedTime
+      guard time > 0 else { return }
+      Task { @MainActor [weak self] in
+        guard let self, time > (self.presentation?.time ?? 0) else { return }
+        self.presentation = (time, angle)
+      }
+    }
     cb.present(drawable)
     cb.commit()
   }

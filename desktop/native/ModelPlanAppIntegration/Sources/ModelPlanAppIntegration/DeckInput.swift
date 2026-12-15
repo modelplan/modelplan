@@ -30,7 +30,7 @@ struct DeckTierTarget {
 @MainActor final class DeckPartView: NSView {
     let part: ShellLayout.Part
     unowned let input: DeckInput
-    var enabled = true
+    var enabled = false
     var id: String { part.id }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { enabled }
@@ -42,6 +42,7 @@ struct DeckTierTarget {
         let r = part.rect
         super.init(frame: CGRect(x: r.x, y: r.y, width: r.w, height: r.h))
         setAccessibilityElement(true)
+        setAccessibilityEnabled(false)
         setAccessibilityIdentifier(id)
         setAccessibilityRole(part.kind == .knob ? .incrementor : (part.kind == .slider ? .slider : .button))
     }
@@ -123,7 +124,8 @@ struct DeckTierTarget {
     private var focused: String?
     // AppKit can assign a first responder when a panel opens. Keep that focus for
     // routing and accessibility, but wait for navigation before drawing its ring.
-    private var keyboardNavigation = false
+    private enum FocusMode { case opening, keyboard, pointer }
+    private var focusMode = FocusMode.opening
     var fullKeyboardAccess: () -> Bool = { NSApp?.isFullKeyboardAccessEnabled == true }
     private var held: DeckPartView?
     private var gen = 0
@@ -202,7 +204,7 @@ struct DeckTierTarget {
         timer = nil
         if deck.window?.firstResponder is DeckPartView { deck.window?.makeFirstResponder(nil) }
         focused = nil
-        keyboardNavigation = false
+        focusMode = .opening
         for view in parts.values {
             view.enabled = false
             view.setAccessibilityEnabled(false)
@@ -262,7 +264,7 @@ struct DeckTierTarget {
         deck.lcd.setAccessibilityLabel(frame.a11ySummary)
         switch frame.focus {
         case .focusExit(let exit):
-            keyboardNavigation = true
+            focusMode = .keyboard
             advance(from: exit.partId, backwards: exit.direction == .prev)
         case .focusRequest(let request): choose(request.partId)
         case nil:
@@ -302,12 +304,14 @@ struct DeckTierTarget {
     private func refresh() {
         guard let frame = deck.lastFrame else { return }
         deck.paint(frame)
-        guard timer == nil else { return }
+        // A new gesture can replace a long preview timeout with a short settling animation.
+        timer?.invalidate()
+        timer = nil
         let deadlines = [keys.nextDeadlineMs, lever.nextDeadlineMs, knob.nextDeadlineMs].compactMap { $0 }
         guard let next = deadlines.min() else { return }
         let tick = 1.0 / Double(max(1, deck.window?.screen?.maximumFramesPerSecond ?? 60))
         let remaining = max(0, next - clock.nowMs) / 1000
-        let moving = lever.nextDeadlineMs != nil || remaining <= Self.params.knob.settleMs / 1000
+        let moving = lever.nextDeadlineMs != nil || remaining <= max(Self.params.knob.settleMs, Self.params.knob.endStopMs) / 1000
         let delay = moving ? min(tick, remaining) : remaining
         let nextTick = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -329,11 +333,17 @@ struct DeckTierTarget {
         if knob.capPressed { values["knob"] = .knob }
         return values
     }
-    var focusRing: String? { keyboardNavigation || fullKeyboardAccess() ? focused : nil }
+    var focusRing: String? {
+        switch focusMode {
+        case .opening: return fullKeyboardAccess() ? focused : nil
+        case .keyboard: return focused
+        case .pointer: return nil
+        }
+    }
 
-    private func setKeyboardNavigation(_ enabled: Bool) {
-        guard keyboardNavigation != enabled else { return }
-        keyboardNavigation = enabled
+    func pointerPressed() {
+        guard focusMode != .pointer else { return }
+        focusMode = .pointer
         refresh()
     }
 
@@ -344,7 +354,7 @@ struct DeckTierTarget {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
-        setKeyboardNavigation(false)
+        pointerPressed()
         guard deck.lastFrame != nil, view.enabled else { return }
         if held != nil { cancel(.lostCapture) }
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
@@ -360,7 +370,13 @@ struct DeckTierTarget {
         forceTouchSequence = forceTouch
         held = view
         switch view.part.kind {
-        case .knob: turn(knob.pointerDown(at: point(p, in: view), button: .primary, pointerId: gen))
+        case .knob:
+            let frame = deck.lastFrame
+            let tier = (frame?.previewTier ?? frame?.currentTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+            let animating = knob.nextDeadlineMs != nil
+            turn(knob.pointerDown(at: point(p, in: view), button: .primary, pointerId: gen,
+                                  displayedAngle: deck.metal.displayedKnobAngle,
+                                  displayedTier: animating ? nil : tier))
         case .slider: shift(lever.pointerDown(x: p.x, trackWidth: view.bounds.width, button: .primary, pointerId: gen))
         default:
             let events = keys.pointerDown(key(view.id), button: .primary, pointerId: gen, at: TEPoint(p.x, p.y))
@@ -446,7 +462,7 @@ struct DeckTierTarget {
         refresh()
     }
     func scroll(_ event: NSEvent) {
-        setKeyboardNavigation(false)
+        pointerPressed()
         if event.hasPreciseScrollingDeltas {
             let phase: TEScrollPhase = !event.momentumPhase.isEmpty ? .momentum :
                 event.phase.contains(.began) ? .began : event.phase.contains(.ended) ? .ended :
@@ -493,16 +509,19 @@ struct DeckTierTarget {
         let names: [UInt16: String] = [53:"Escape", 36:"Enter", 76:"Enter", 49:" ", 48:"Tab",
                                       123:"ArrowLeft", 124:"ArrowRight", 125:"ArrowDown", 126:"ArrowUp", 115:"Home", 119:"End"]
         guard let key = names[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased() else { return false }
-        if down, flags.intersection([.command, .control, .option]).isEmpty,
-           key == "Tab" || key.hasPrefix("Arrow") {
-            setKeyboardNavigation(true)
-        }
         if down, key == "Escape", held != nil { cancel(.escape); return true }
-        if !command && inLCD && key != "Escape" { return false }
+        if !command && inLCD && key != "Escape" && !(key == "Tab" && focused != "lcd-main") { return false }
         if flags.contains(.control) || flags.contains(.function) && key.count == 1 { return false }
-        if !command && key == "Tab" && down {
-            advance(from: target?.id, backwards: flags.contains(.shift))
+        if down, flags.intersection([.command, .option]).isEmpty, key == "Tab" {
+            let start = focusMode == .keyboard ? target?.id : nil
+            focusMode = .keyboard
+            advance(from: start, backwards: flags.contains(.shift))
+            refresh()
             return true
+        }
+        if down, !command, !flags.contains(.option), key.hasPrefix("Arrow"), focusMode != .keyboard {
+            focusMode = .keyboard
+            refresh()
         }
         if !command, let target, target.enabled {
             let dial: [String: TEKnobKey] = ["ArrowUp":.up,"ArrowDown":.down,"ArrowLeft":.left,"ArrowRight":.right,

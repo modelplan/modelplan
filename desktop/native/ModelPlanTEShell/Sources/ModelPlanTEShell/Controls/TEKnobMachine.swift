@@ -304,7 +304,8 @@ public final class TEKnobMachine {
 
   /// Primary press on the knob (cap or ring). The line does not jump to the pointer.
   @discardableResult
-  public func pointerDown(at p: TEPoint, button: TEPointerButton, pointerId: Int) -> [TEKnobEvent] {
+  public func pointerDown(at p: TEPoint, button: TEPointerButton, pointerId: Int,
+                          displayedAngle: Double? = nil, displayedTier: TEEffortLevel? = nil) -> [TEKnobEvent] {
     begin()
     guard enabled else { return finish(.ignored(.locked)) }
     guard button == .primary else { return finish(.ignored(.notPrimaryButton)) }
@@ -312,7 +313,11 @@ public final class TEKnobMachine {
     guard p.length <= k.rimOuterRadiusPt else { return finish(.ignored(.outside)) }
     let now = clock.nowMs
     // grabbing mid-animation takes over from the line's actual angle and keeps the selected level until the next boundary
-    let a = needleAngle
+    if let displayedTier {
+      shown = displayedTier
+      previewActive = shown != real
+    }
+    let a = displayedAngle.flatMap { $0.isFinite ? $0 : nil } ?? needleAngle
     needle = .fixed(a)
     bounce = nil
     mechanical = a

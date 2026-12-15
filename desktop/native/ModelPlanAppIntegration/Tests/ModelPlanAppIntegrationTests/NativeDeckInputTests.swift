@@ -81,6 +81,33 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testControlsStayQuietUntilTheFirstFrameAndAfterClear() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        var messages = [HardwareInputEvent]()
+        deck.onInput = { messages.append($0.event) }
+        let key = try XCTUnwrap(deck.input.parts["key-all"])
+        func checkQuiet() {
+            XCTAssertTrue(deck.input.parts.values.allSatisfy { !$0.enabled && !$0.isAccessibilityEnabled() })
+            XCTAssertNil(deck.controls.range)
+            XCTAssertNil(deck.controls.currentTier)
+            XCTAssertNil(deck.controls.recommendedTier)
+            XCTAssertTrue(deck.controls.legends.isEmpty)
+            deck.input.begin(key, at: .zero)
+            deck.input.end(key, at: .zero)
+            XCTAssertFalse(key.accessibilityPerformPress())
+            XCTAssertTrue(deck.input.pressed.isEmpty)
+            XCTAssertTrue(messages.isEmpty)
+        }
+        checkQuiet()
+        deck.apply(.init(context: "first", viewRevision: 1, lamps: [.init(partId: "key-all-lamp", state: .orange)],
+                         disabled: [], legends: [.init(partId: "key-all", text: "All")], currentTier: .h,
+                         sliderPosition: 2, a11ySummary: "All"))
+        XCTAssertTrue(key.enabled)
+        deck.clear()
+        checkQuiet()
+    }
+
     func testFocusRingFollowsNavigationRatherThanInitialResponderOrShortcuts() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
@@ -110,11 +137,20 @@ extension NativeDeckInputTests {
         try press(124, "\u{F703}")
         XCTAssertEqual(deck.input.focusRing, "range-lever")
         let point = CGPoint(x: lever.bounds.midX, y: lever.bounds.midY)
+        deck.input.fullKeyboardAccess = { true }
         deck.input.begin(lever, at: point)
         deck.input.end(lever, at: point)
         XCTAssertNil(deck.input.focusRing)
         try press(48, "\t")
-        XCTAssertNotNil(deck.input.focusRing)
+        XCTAssertEqual(deck.input.focusRing, "key-close")
+        try press(48, "\t")
+        XCTAssertEqual(deck.input.focusRing, "key-all")
+        deck.input.begin(lever, at: point)
+        deck.input.end(lever, at: point)
+        XCTAssertNil(deck.input.focusRing)
+        try press(48, "\t", flags: .shift)
+        XCTAssertEqual(deck.input.focusRing, "range-lever")
+        deck.input.fullKeyboardAccess = { false }
         deck.clear()
         deck.apply(frame)
         XCTAssertTrue(window.makeFirstResponder(lever))
@@ -205,6 +241,41 @@ extension NativeDeckInputTests {
     private final class Counter: TEHapticPerforming {
         var events: [TEHapticKind] = []
         func perform(_ kind: TEHapticKind) { events.append(kind) }
+    }
+
+    func testNeedleTracksAtThresholdAndRegrabsTheLastPaintedAngle() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let clock = TEManualClock()
+        let input = DeckInput(deck: deck, clock: clock)
+        deck.input = input
+        let knob = try XCTUnwrap(input.parts["knob"])
+        let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+        let frame = HardwareFrame(context: "deck", viewRevision: 1, lamps: [], disabled: [],
+                                  currentTier: .h, sliderPosition: 1, a11ySummary: "")
+        deck.apply(frame)
+        func up(_ delta: CGFloat) -> CGPoint { CGPoint(x: center.x, y: center.y - delta) }
+        input.begin(knob, at: center)
+        input.move(knob, to: up(3))
+        XCTAssertEqual(input.knob.needleAngle, 0)
+        input.move(knob, to: up(4))
+        XCTAssertEqual(input.knob.needleAngle, 4 * 60.0 / 26, accuracy: 0.001)
+        XCTAssertEqual(input.knob.shown, .high)
+        input.move(knob, to: up(16))
+        let selected = input.knob.shown
+        XCTAssertNotEqual(selected, .high)
+        input.end(knob, at: up(16))
+        let painted = input.knob.needleAngle
+        clock.advance(40)
+        XCTAssertGreaterThan(input.knob.needleAngle, painted)
+        input.begin(knob, at: center)
+        XCTAssertEqual(input.knob.needleAngle, painted, accuracy: 0.001)
+        XCTAssertEqual(input.knob.shown, selected)
+        input.move(knob, to: up(4))
+        XCTAssertEqual(input.knob.needleAngle, painted + 4 * 60.0 / 26, accuracy: 0.001)
+        input.end(knob, at: up(4))
+        clock.advance(116)
+        XCTAssertEqual(input.knob.needleAngle, 60, accuracy: 0.001)
     }
 
     func testForceTouchDragFeedbackIsLocalAndCorrectionsAreSilent() throws {

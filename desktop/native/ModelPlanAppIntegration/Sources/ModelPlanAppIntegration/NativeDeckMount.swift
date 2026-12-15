@@ -17,6 +17,7 @@ import WebKit
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
     func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
+    func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window { input.attach(to: window) }
@@ -101,6 +102,7 @@ import WebKit
         input.clear()
         lastFrame = nil
         controls.legends = []
+        controls.range = nil
         controls.currentTier = nil
         controls.recommendedTier = nil
         controls.disabled = []
@@ -116,7 +118,7 @@ import WebKit
         lastFrame = frame
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
-        controls.recommendedTier = frame.recommendedTier
+        controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         input.update(frame, previous: previous)
     }
@@ -126,15 +128,17 @@ import WebKit
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = frame.previewTier?.rawValue == code
+            let preview = frame.currentTier != nil && frame.previewTier?.rawValue == code
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
-        let level = (frame.previewTier ?? frame.currentTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+        let level = frame.currentTier.flatMap { TEEffortLevel(code: (frame.previewTier ?? $0).rawValue) }
+        let local = input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil
+        let angle = level.map { local ? input.knob.needleAngle : TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: input.knob.dragging || input.knob.nextDeadlineMs != nil ? input.knob.needleAngle : level.map(TEControlParameters.d26.knob.angle),
+        metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
                     reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
     }

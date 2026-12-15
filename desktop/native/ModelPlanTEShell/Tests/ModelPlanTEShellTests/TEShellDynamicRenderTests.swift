@@ -5,6 +5,21 @@ import XCTest
 @testable import ModelPlanTEShell
 
 final class TEShellDynamicRenderTests: XCTestCase {
+  func testIdleDeckKeepsTheNeedleAtNoonWithoutATier() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let idle = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(idle.overlay[2], 1)
+      XCTAssertEqual(idle.overrides["uKnob"]?[2], 0)
+      for index in 0..<Int(idle.overlay[0]) {
+        let lamp = 8 + index * 8
+        XCTAssertEqual(idle.overlay[lamp + 4], 0, "no core")
+        XCTAssertEqual(idle.overlay[lamp + 6], 0, "no glow")
+      }
+    }
+  }
+
   func testD833MetalDrawsPressureNeedleLeverFocusAndSeparateLampLayers() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
     let renderer = try TEShellRenderer(device: device)

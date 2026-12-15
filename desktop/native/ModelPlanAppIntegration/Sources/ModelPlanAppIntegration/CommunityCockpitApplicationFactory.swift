@@ -186,6 +186,12 @@ import ModelPlanResources
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
+        owner.hasSubscriptions = { [weak application] in
+            guard let application else { return false }
+            if application.hasReadings { return true }
+            let consent = application.scopeConsentEntry.controller
+            return consent.settingsTools.contains { consent.isToolReading($0.tool) }
+        }
         application.settingsHost.checkTEUpdates = owner.checkTEUpdates
         owner.settings = { [weak application] in application?.settingsHost.action() }
         owner.settingsSubscriptions = { [weak application] in
@@ -342,6 +348,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var refreshMember: ((String) -> Void)?
     var checkTEUpdates: (() -> Void)?
     var canCheckTEUpdates: (() -> Bool)?
+    var hasSubscriptions: () -> Bool = { false }
     var finishTETour: (() -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
     var feedback: (() -> Void)?
@@ -520,6 +527,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
         if UserDefaults.standard.bool(forKey: "teNativeShell") {
+            page.hasSubscriptions = hasSubscriptions
             page.makeNativeDeck = { [weak self] appearance in
                 guard let deck = NativeDeckMount.make(appearance: appearance, bundle: verified) else { return nil }
                 deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }

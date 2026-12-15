@@ -10,6 +10,7 @@ import WebKit
   func update(_ appearance: CockpitAppearance)
   var nextPointer: () -> Int { get set }
   func routeKey(_ event: NSEvent) -> Bool
+  func pointerPressed()
   func clear()
 }
 

@@ -561,6 +561,7 @@ import ModelPlanWire
     func update(_ appearance: CockpitAppearance) {}
     func routeKey(_ event: NSEvent) -> Bool { false }
     func apply(_ frame: HardwareFrame) { shown = frame }
+    func pointerPressed() {}
     func clear() {
       if holdsAKey, let shown {
         onInput?(.init(context: shown.context, viewRevision: shown.viewRevision,

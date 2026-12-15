@@ -21,7 +21,10 @@ struct TEShellDynamicUniforms {
   var overlay: [Float] = Array(repeating: 0, count: 8 + 8 * lampSlots)
 
   init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?, dpr: Double) {
-    if let angle = frame.knobAngle, angle.isFinite, var knob = scene.uniforms["uKnob"], knob.count == 4 {
+    // The white line belongs to the physical knob, even before the page has a model.
+    let angle = frame.knobAngle ?? 0
+    if (frame.knobAngle != nil || layout?.parts.contains(where: { $0.kind == .knob }) == true),
+       angle.isFinite, var knob = scene.uniforms["uKnob"], knob.count == 4 {
       knob[2] = angle * .pi / 180
       overrides["uKnob"] = knob
       overlay[2] = 1
