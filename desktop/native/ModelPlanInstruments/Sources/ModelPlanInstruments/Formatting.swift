@@ -83,8 +83,8 @@ public struct InstrumentFormat: Sendable {
         case (.fiveHours, .english): return "5h"
         case (.weekly, .chinese): return "每周"
         case (.weekly, .english): return "Weekly"
-        case (.other, .chinese): return "其他"
-        case (.other, .english): return "Other"
+        case (.other, .chinese): return "额外"
+        case (.other, .english): return "Extra"
         }
     }
 

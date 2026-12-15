@@ -290,7 +290,7 @@ final class SubscriptionNowTests:XCTestCase {
         XCTAssertEqual(view.presentation,before)
         try update(view,SubFixture.snapshot([SubFixture.input()],language:.chinese))
         XCTAssertTrue(view.control(for:"subscription.a.source")!.accessibilityLabel()!.contains("读取来源与时间"))
-        XCTAssertTrue(view.control(for:"subscription.a.usage.7.basis")!.accessibilityLabel()!.contains("7日用量"))
+        XCTAssertTrue(view.control(for:"subscription.a.usage.7.basis")!.accessibilityLabel()!.contains("7天用量"))
         view.dispose()
     }
     func testClosingCachedViewReleasesDetachedRowControls() async throws {

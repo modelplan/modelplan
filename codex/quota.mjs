@@ -99,9 +99,20 @@ export async function readAdvice({ exec = run, cli = findCli() } = {}) {
 }
 
 // The CLI first, then the Skill's standard-library reader. `reader` names the one that answered.
+// PRIV-04: the CLI is the consent authority. When it is installed but fails, times out or answers
+// with something unreadable, the user's reader choices cannot be applied, so nothing else reads:
+// the Python reader runs only when there is no CLI at all, and then applies its own fail-closed
+// gate (no consent store, no MODELPLAN_READERS / MODELPLAN_HISTORY off).
 export async function readQuota({ exec = run, cli = findCli() } = {}) {
   const tried = cli ? [] : ['modelplan missing'];
-  for (const [reader, cmd, args] of [...(cli ? [['cli', cli, ['quota', '--json']]] : []), ['python', 'python3', [READER]], ['python', 'python', [READER]]]) {
+  if (cli) {
+    try { return { ...pickCodex(JSON.parse(await exec(cli, ['quota', '--json']))), reader: 'cli' }; }
+    catch (e) {
+      if (!missing(e)) return { status: 'unavailable', reader: null, others: [], reason: 'modelplan failed; the fallback reader does not run without it', account: null };
+      tried.push(cli + ' missing');
+    }
+  }
+  for (const [reader, cmd, args] of [['python', 'python3', [READER]], ['python', 'python', [READER]]]) {
     try { return { ...pickCodex(JSON.parse(await exec(cmd, args))), reader }; }
     catch (e) { tried.push(cmd + (missing(e) ? ' missing' : ' failed')); }
   }

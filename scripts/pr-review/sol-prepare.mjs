@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
 import { feed, parseGlmTiers } from "../merge-gates/rules.mjs";
+import { coordinatorRulings } from "./rulings.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, compileRunProblem, compileStatus, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
 const env = process.env;
@@ -29,7 +30,9 @@ const repo = env.GITHUB_REPOSITORY;
 const gh = client({ token: env.GITHUB_TOKEN, repo });
 const pr = await gh.get(`/pulls/${n}`);
 const files = await gh.all(`/pulls/${n}/files`);
-const items = feed(await gh.all(`/issues/${n}/comments`), await gh.all(`/pulls/${n}/reviews`));
+const comments = await gh.all(`/issues/${n}/comments`);
+const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
+const rulings = coordinatorRulings(items);
 const head = String(pr.head?.sha ?? "");
 
 // Both readiness checks are read fresh for the exact head, whichever event started the run.
@@ -45,7 +48,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
     if (problem) console.log(`pr-review-sol: mac-compile status not trusted: ${problem}`);
   }
 }
-let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS) });
+let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: env.CODEX_REVIEW_MODE === "on", dispatched: env.EVENT === "workflow_dispatch", comments });
 if (!d.review) stop(n, d.why);
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");
@@ -83,7 +86,7 @@ try {
   for (const st of await gh.get(`/commits/${d.head}/statuses?per_page=100`)) if (!seen.has(st.context)) { seen.add(st.context); ciLines.push(`status ${st.context}: ${st.state}${st.description ? ` (${st.description})` : ""}`); }
 } catch (e) { ciLines.push(`CI results could not be read (${e.message.slice(0, 80)})`); }
 ciLines.sort();
-const fixed = buildSolPrompt({ pr, d, lane, stat, diff, delta, checks: ciLines }).length;
+const fixed = buildSolPrompt({ pr, d, lane, stat, diff, delta, checks: ciLines, rulings }).length;
 if (fixed > MAX_PROMPT_CHARS) {
   // Not a silent skip (D428): the post step leaves one advisory "oversize" note for the head, and the coordinator routes the head
   // to an interactive Codex lane (its review-order row, land-loop.sh glm_grace_sweep).
@@ -109,7 +112,7 @@ for (const b of [...blobs].sort((a, b) => a.text.length - b.text.length)) {
   else { contents.push(b); room -= cost; }
 }
 contents.sort((a, b) => (a.path < b.path ? -1 : 1));
-writeFileSync(join(dir, "request.md"), buildSolPrompt({ pr, d, lane, stat, diff, delta, contents, omitted, checks: ciLines }));
+writeFileSync(join(dir, "request.md"), buildSolPrompt({ pr, d, lane, stat, diff, delta, contents, omitted, checks: ciLines, rulings }));
 
 console.log(`pr-review-sol: review #${n} @ ${d.head} tier ${d.tier} ${mode} from ${base} as (${lane}); ${contents.length} files inline, ${omitted.length} omitted`);
 summary(`Reviewing #${n} @ \`${d.head}\` — tier ${d.tier}, ${mode} review from \`${base.slice(0, 12)}\`, lane (${lane})${d.record ? `, carrying the record at \`${d.record.sha.slice(0, 12)}\`` : ""}`);
@@ -117,6 +120,7 @@ writeFileSync(join(dir, "prior-blockers"), (d.replace?.ids ?? []).join("\n"));
 output("review", "true");
 output("head", d.head);
 output("tier", String(d.tier));
+output("cls", d.cls);
 output("mode", mode);
 output("base", base);
 output("providers", d.providers.join(","));

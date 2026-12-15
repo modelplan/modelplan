@@ -3,6 +3,7 @@ package main
 
 import (
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 const cockpitPeakHorizon = 24 * time.Hour
+
+const cockpitPeakCalendarHorizon = 31 * cockpitPeakHorizon
 
 // cockpitPeaks passes the advice's time-of-day windows to the cockpit: for each declared plan that has a row in
 // this projection, its current or next raised-rate window within 24 hours. Only the verified client publication
@@ -49,6 +52,47 @@ func cockpitPeaks(published *digest.Digest, view appserver.View, now time.Time) 
 			out = append(out, wire.CockpitPeak{RowID: "zai", StartsAt: peak.StartsAt, EndsAt: peak.EndsAt, Status: "tentative"})
 		}
 		break
+	}
+	return out
+}
+
+// The calendar uses the verified publication's expanded windows. The original
+// capability above still uses the 32-entry contract for older desktop builds.
+func cockpitPeakCalendar(published *digest.Digest, view appserver.View, now time.Time) []wire.CockpitPeak {
+	out := []wire.CockpitPeak{}
+	if published == nil || published.Source != digest.ComponentClient {
+		return out
+	}
+	rowIDs := map[string]bool{}
+	for _, row := range view.Projection.Rows {
+		rowIDs[row.ID] = true
+	}
+	appendPeak := func(id string, peak advise.Peak) {
+		if rowIDs[id] {
+			out = append(out, wire.CockpitPeak{RowID: id, StartsAt: peak.StartsAt, EndsAt: peak.EndsAt, Status: strings.ToLower(peak.Status)})
+		}
+	}
+	for _, peak := range advise.CalendarPeaks(published, view.QuotaReport, now, cockpitPeakCalendarHorizon) {
+		appendPeak("declared:"+url.PathEscape(peak.Plan), peak)
+	}
+	if rowIDs["zai"] {
+		for _, account := range view.QuotaReport.Accounts {
+			if account.Source != "user" && rows.CanonicalTool(account.Source) == "zai" {
+				for _, peak := range advise.ProviderCalendarPeaks(published, "zai", now, cockpitPeakCalendarHorizon) {
+					appendPeak("zai", peak)
+				}
+				break
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].StartsAt.Equal(out[j].StartsAt) {
+			return out[i].StartsAt.Before(out[j].StartsAt)
+		}
+		return out[i].RowID < out[j].RowID
+	})
+	if len(out) > wire.CockpitPeakCalendarLimit {
+		out = out[:wire.CockpitPeakCalendarLimit]
 	}
 	return out
 }

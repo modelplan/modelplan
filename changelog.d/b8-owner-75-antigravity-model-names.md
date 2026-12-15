@@ -1,1 +1,0 @@
-Antigravity: a Flash picker label such as "Gemini 3.8 Flash (High)" now also reports its effort variant, and the model aliases the app logs (gemini-pro-default, gemini-3-flash-agent, gemini-3.1-pro-high and similar) resolve to the models they name, as ccusage reads them.

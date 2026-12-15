@@ -22,8 +22,8 @@ import ModelPlanWire
         XCTAssertEqual(quota(.weekly, "gemini_argon", false, "Argon", true), "Argon")
         XCTAssertEqual(quota(.weekly, "main", false, "Weekly", false), "每周", "Antigravity's Gemini pool is the general weekly window")
         XCTAssertEqual(quota(.session, "five_hour", false, "会话", true), "5h")
-        XCTAssertEqual(quota(.other, "other", false, "其他限额", false), "其他", "only a truly unknown window stays generic")
-        XCTAssertEqual(quota(.other, "other", false, "Other limit", true), "Other")
+        XCTAssertEqual(quota(.other, "other", false, "其他限额", false), "额外", "only a truly unknown window stays generic")
+        XCTAssertEqual(quota(.other, "other", false, "Other limit", true), "Extra")
     }
 
     private func fields(in view: NSView) -> [NSTextField] {

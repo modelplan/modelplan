@@ -2,6 +2,7 @@
   "$comment": "SPDX-License-Identifier: MIT. Generated from appserver.ChildEnvironmentKeys; run go run ./internal/swiftwire/cmd --write from cli/.",
   "version": 1,
   "allowedKeys": [
+    "DEEPSEEK_API_KEY",
     "HOME",
     "KIMI_CODE_API_KEY",
     "LANG",

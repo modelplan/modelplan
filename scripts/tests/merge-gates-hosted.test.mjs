@@ -181,10 +181,8 @@ test("every workflow triggers only on events GitHub Actions supports (no webhook
 
 test("hosted legs never start on pull_request (D508: they run in merge groups), so no PR run waits for a hosted Mac", () => {
   // Any run the gate reads then completes when its required jobs do, and its workflow_run re-evaluates the gate.
-  // Callers of trusted-mac.yml keep a pre-merge macOS leg only where the owner's variable routes it to a self-hosted Mac.
-  const routed = {
-    "u11-native": `(github.event_name != 'push' && (github.event_name != 'pull_request' || vars.MAC_CI_NONGUI == 'enabled'))`,
-  };
+  // D587 WP5: no table leg keeps a pull_request route, not even u11-native on MAC_CI_NONGUI (no PR code on owner Macs).
+  const routed = {};
   // D508: they join merge groups now (queue-scope); trusted-mac.yml routes a group run to a hosted Mac.
   for (const f of ["u4b-engine-client.yml", "u6-engine-store-core.yml"])
     assert.ok(onEvents(wfText(`.github/workflows/${f}`)).includes("merge_group"), `${f}: joins merge groups`);
@@ -197,13 +195,16 @@ test("hosted legs never start on pull_request (D508: they run in merge groups), 
     const want = routed[leg.key === "native" ? "u11-native" : leg.key];
     if (want) { assert.ok((ifLine + osLine).includes(want), `${leg.workflow} ${leg.key}: routed guard`); continue; }
     if (osLine) {
-      assert.ok(osLine.includes(`${Hs.PRE_MERGE_SKIP} && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]'`), `${leg.workflow} ${leg.key}: macOS matrix leg is main-only`);
+      // D547: in a merge group the macOS leg also follows mac-tail's decision (the last entry that needs it runs it).
+      const mainOnly = [`${Hs.PRE_MERGE_SKIP} && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]'`,
+        `${Hs.PRE_MERGE_SKIP} && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]'`];
+      assert.ok(mainOnly.some((s) => osLine.includes(s)), `${leg.workflow} ${leg.key}: macOS matrix leg is main-only`);
       continue;
     }
     assert.match(ifLine, /^    if: \$\{\{ .* \}\}$/, `${leg.workflow} ${leg.key}: if is an expression`);
-    assert.ok(ifLine.endsWith(` && ${Hs.PRE_MERGE_SKIP} }}`), `${leg.workflow} ${leg.key}: if ends with the pre-merge skip`);
+    assert.ok(ifLine.endsWith(` && ${Hs.legSkip(leg)} }}`), `${leg.workflow} ${leg.key}: if ends with the pre-merge skip`);
     // A top-level || would let a pre-merge event through the guard: the guard is the last &&-term of the whole expression.
-    const body = ifLine.replace(/^    if: \$\{\{ /, "").replace(` && ${Hs.PRE_MERGE_SKIP} }}`, "");
+    const body = ifLine.replace(/^    if: \$\{\{ /, "").replace(` && ${Hs.legSkip(leg)} }}`, "");
     let depth = 0, topOr = false;
     for (let k = 0; k < body.length; k++) { const c = body[k]; if (c === "(") depth++; else if (c === ")") depth--; else if (!depth && body.startsWith("||", k)) topOr = true; }
     assert.equal(topOr, false, `${leg.workflow} ${leg.key}: no top-level || before the guard`);
@@ -212,7 +213,7 @@ test("hosted legs never start on pull_request (D508: they run in merge groups), 
   for (const p of [...Hs.HOSTED_WORKFLOWS, ".github/workflows/merge-gates.yml"]) assert.deepEqual(workflowProblems(wfText(p), p), [], p);
   // merge-gates.yml re-evaluates on workflow_run only; nothing job-level.
   const gates = wfText(".github/workflows/merge-gates.yml");
-  assert.deepEqual(onEvents(gates), ["issue_comment", "workflow_run", "workflow_dispatch"]);
+  assert.deepEqual(onEvents(gates), ["issue_comment", "workflow_run", "schedule", "workflow_dispatch"]); // schedule: the queue-head catch-up sweep
   assert.doesNotMatch(gates, /github\.event\.workflow_job/);
 });
 
@@ -259,11 +260,17 @@ test("post-merge workflow: valid shape, follows exactly the workflows that hold 
   assert.deepEqual(workflowProblems(text, path), []);
   assert.doesNotMatch(text, /\t/, "YAML has no tabs");
   const on = text.slice(text.indexOf("\non:"), text.indexOf("\npermissions:"));
-  assert.deepEqual([...on.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ["workflow_dispatch"], "manual only: hosted legs no longer run on push (WP2), so no workflow completion can change its report");
+  assert.deepEqual([...on.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ["workflow_run", "workflow_dispatch"], "runs main's copy only");
+  assert.match(on, /^ {4}branches: \[main\]$/m);
+  const names = [...on.matchAll(/^ {6}- (.+)$/gm)].map((m) => m[1]).sort();
+  const want = [...Hs.HOSTED_WORKFLOWS, P.TRAIN_WORKFLOW].map((p) => /^name: (.+)$/m.exec(wfText(p))[1].trim()).sort();
+  assert.deepEqual(names, want, "workflow_run names match each workflow's name:");
   const perms = text.slice(text.indexOf("\npermissions:"), text.indexOf("\nconcurrency:"));
   assert.deepEqual(perms.split("\n").filter((l) => /write/.test(l)).map((l) => l.trim()), ["issues: write"], "no statuses or checks write");
   assert.match(text, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
-  assert.match(text, /github\.event\.workflow_run\.event == 'push' && github\.event\.workflow_run\.head_branch == 'main'/);
+  // #1477: exactly one source wakes it, the train while MAIN_TRAIN is on, else the push runs; the script is told which.
+  assert.ok(text.includes("(github.event.workflow_run.head_branch == 'main' && ((vars.MAIN_TRAIN == 'on' && startsWith(github.event.workflow_run.path, '.github/workflows/train.yml')) || (vars.MAIN_TRAIN != 'on' && !startsWith(github.event.workflow_run.path, '.github/workflows/train.yml') && github.event.workflow_run.event == 'push')))"));
+  assert.match(text, /\n          MAIN_TRAIN: \$\{\{ vars\.MAIN_TRAIN \}\}\n/);
   assert.ok(!readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8").includes("post-merge hosted legs"), "the gate never follows it");
   // Full YAML parse where PyYAML is available (skipped otherwise; the shape checks above always run).
   const py = spawnSync("python3", ["-c", "import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert d['jobs']['report']['runs-on'] == 'ubuntu-latest'; assert True in d or 'on' in d", join(root, path)], { encoding: "utf8" });
@@ -295,23 +302,22 @@ test("post-merge report: picks main's newest real run, lists red hosted legs wit
   assert.equal(P.plan({ body }, []).action, "close");
 });
 
-// WP2 (process-reset, 2026-12-03): the merge-group commit already ran every hosted leg, so a push to main starts none of them
-// (they held 105 of the last day's hosted macOS jobs for nothing). The guard is the shared PRE_MERGE_SKIP.
-test("hosted legs never start on a push to main (the merge-group commit already ran them)", () => {
-  assert.ok(Hs.PRE_MERGE_SKIP.includes("github.event_name != 'push'"), "the shared guard excludes push");
+// S10 (post-merge sampling 2026-11-19): every hosted leg #1067 moved post-merge must actually run on main after a merge.
+// PATHS (workflow: how its hosted leg reaches main). Every one is `push: branches: [main]` with the leg's own `if:`
+// letting push through (the if-guard test above); post-merge-hosted.yml then follows the workflow by name.
+//   ci, desktop, dock-host-port, e2e-journey*, macos-distribution, official-dock, repo-checks, u10-candidate, u11-native,
+//   u14-engine-drive, u14-macos (was MISSING), u4-swift-wire, u4b-engine-client, u6-engine-store-core, u7-credential-agent,
+//   u7-helper-producer, verification-pointer-helper.   * e2e-journey is dispatch-only by design (legacy app, frozen).
+test("every hosted leg's workflow runs on pushes to main (or is dispatch-only by design)", () => {
   for (const leg of Hs.HOSTED_MAC_LEGS) {
-    const lines = jobBlocks(wfText(leg.workflow)).get(leg.key) ?? [];
-    const ifLine = lines.find((l) => /^    if:/.test(l)) ?? "";
+    const ifLine = (jobBlocks(wfText(leg.workflow)).get(leg.key) ?? []).find((l) => /^    if:/.test(l)) ?? "";
     if (/^    if: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}$/.test(ifLine)) continue;
-    const osLine = lines.find((l) => /^        os:/.test(l)) ?? "";
-    assert.ok((ifLine + osLine).includes("github.event_name != 'push'"), `${leg.workflow} ${leg.key}: no hosted macOS job on push`);
+    const text = wfText(leg.workflow);
+    assert.ok(onEvents(text).includes("push"), `${leg.workflow}: no push trigger, so ${leg.key} never runs on main after a merge`);
+    const wl = text.split("\n"), at = wl.findIndex((l) => /^on:/.test(l));
+    const on = wl.slice(at, at + 1 + wl.slice(at + 1).findIndex((l) => /^\S/.test(l))).join("\n");
+    assert.match(on, /^ {2}push:\n {4}branches: \[main\]/m, `${leg.workflow}: push is limited to main`);
   }
-  // Callers of trusted-mac.yml whose macOS matrix leg is not in the table (u4b, u6) drop it on push too.
-  for (const f of ["u4b-engine-client.yml", "u6-engine-store-core.yml"])
-    assert.match(wfText(`.github/workflows/${f}`), /fromJSON\(\(github\.event_name == 'push' \|\| \(github\.event_name == 'pull_request' && github\.event\.pull_request\.draft\)\) && '\["ubuntu-latest"\]'/, f);
-  // desktop native-headless is a required leg, outside the table, and also skips push.
-  const nh = jobBlocks(wfText(".github/workflows/desktop.yml")).get("native-headless") ?? [];
-  assert.ok((nh.find((l) => /^    if:/.test(l)) ?? "").includes("github.event_name != 'push'"), "native-headless skips push");
 });
 
 // S9: a skipped, cancelled or unfinished hosted leg says nothing about main, so it must not close the failure issue.
@@ -366,25 +372,112 @@ test("post-merge report: rows reconcile by workflow path and retired workflows d
   assert.deepEqual(names(P.carryOver([{ ...row("app-smoke", undefined), path: undefined }], [{ ...run, name: "desktop" }])), [], "legacy row without path groups by name");
 });
 
-// WP2 review macrev2-1477-1: the routed u11-native caller never starts on a push, even with MAC_CI_NONGUI=enabled (the pinned callee
-// falls back to hosted macos-15 for a non-owner actor), while merge_group and workflow_dispatch still run it.
-test("u11-native caller: a push never starts it, whatever MAC_CI_NONGUI says; merge_group and dispatch still do", () => {
-  const ifLine = (jobBlocks(wfText(".github/workflows/u11-native.yml")).get("native") ?? []).find((l) => /^    if:/.test(l)) ?? "";
-  const term = /\((github\.event_name != 'push' && \(github\.event_name != 'pull_request' \|\| vars\.MAC_CI_NONGUI == 'enabled'\))\)/.exec(ifLine);
-  assert.ok(term, "caller carries the push-first routing term");
-  const ev = (name, v) => { const e = { event_name: name, nongui: v };
-    return e.event_name !== "push" && (e.event_name !== "pull_request" || e.nongui === "enabled"); };
-  for (const v of ["enabled", "", "disabled"]) assert.equal(ev("push", v), false, "push, MAC_CI_NONGUI=" + v);
-  assert.equal(ev("merge_group", ""), true); assert.equal(ev("workflow_dispatch", ""), true);
-  assert.equal(ev("pull_request", "enabled"), true); assert.equal(ev("pull_request", ""), false);
+// D587 WP5: owner Macs run the main train and merge groups only. A pull_request may start a macOS job only on a GitHub-hosted
+// runner (trusted-mac.yml routes macos-15 and, outside the owner route, native-headless to hosted) and the PR gate never waits for an owner Mac.
+test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; owner-only classes are guarded off pull_request", () => {
+  const OWNER_TASKS = new Set(["native", "native-owner-gui", "native-hosted-gui", "gui-probe", "probe", "perf", "u11-native"]);
+  const reachable = [];
+  for (const f of readdirSync(join(root, ".github/workflows")).filter((n) => n.endsWith(".yml") && n !== "trusted-mac.yml")) {
+    const text = wfText(`.github/workflows/${f}`);
+    if (!onEvents(text).includes("pull_request")) continue;
+    for (const [key, lines] of jobBlocks(text)) {
+      const body = lines.join("\n");
+      if (!/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/.test(body)) continue;
+      const task = /^\s+task: (.+)$/m.exec(body)?.[1].trim() ?? "";
+      const os = /^\s+os: (.+)$/m.exec(body)?.[1].trim() ?? "";
+      const ifLine = lines.find((l) => /^    if:/.test(l)) ?? "";
+      const guarded = ifLine.includes(Hs.PR_SKIP) && !/\|\|\s*[^()]*\}\}$/.test(ifLine.replace(/\([^()]*\)/g, ""));
+      if (OWNER_TASKS.has(task) || os.includes("matrix") || os === "macos-latest" && task !== "native-headless")
+        assert.ok(guarded || /workflow_dispatch/.test(ifLine) && !/pull_request/.test(ifLine), `${f} ${key} (${task}, ${os}) may start on pull_request`);
+      else reachable.push(`${f}:${key}:${task}:${os}`);
+    }
+  }
+  // What a PR can start through the pinned workflow is hosted-only: Linux, hosted macos-15 (u4b transport, u6 sequences) and
+  // desktop's native-headless (hosted macos-latest on a pull_request: trusted-mac.yml's owner route needs push/dispatch on main).
+  for (const r of reachable) assert.match(r, /:(ubuntu-latest|macos-15|macos-latest)$/, r);
+  assert.ok(reachable.some((r) => /u6-engine-store-core\.yml:sequences:sequences:macos-15/.test(r)), "u6 sequences is a hosted PR leg");
+  const route = readFileSync(join(root, ".github/workflows/trusted-mac.yml"), "utf8");
+  assert.ok(route.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))"), "native-headless is hosted on a pull_request");
 });
 
-// WP2 review macrev2-1477-2: the evaluator writes the PR's CURRENT head, so every workflow_run of one PR shares one group keyed by the PR
-// number (cancel-in-progress): an older head's completion can never finish after, and overwrite, the live head's newer status.
-test("merge-gates evaluation group keys a PR's runs by PR number before the run's head sha", () => {
-  const text = wfText(".github/workflows/merge-gates.yml");
-  const group = /^ {6}group: (.+)$/m.exec(text)?.[1] ?? "";
-  const iPr = group.indexOf("github.event.workflow_run.pull_requests[0].number"), iSha = group.indexOf("|| github.event.workflow_run.head_sha ||");
-  assert.ok(iPr > 0 && iSha > iPr, "PR number comes before head_sha: " + group);
-  assert.match(text, /^ {6}cancel-in-progress: true$/m);
+test("WP5: a PR whose only Mac work is hosted is gate-complete without any owner-Mac job; an owner-Mac job on a PR is still required", () => {
+  const U11 = ".github/workflows/u11-native.yml", U6 = ".github/workflows/u6-engine-store-core.yml";
+  const skippedU11 = run(U11, "skipped", [job("native / u11-native (macos-15)", "skipped")], { id: 8 });
+  const u6 = run(U6, "success", [linux("sequences (ubuntu-latest) / sequences"), job("sequences / sequences", "success", { labels: ["macos-15"], runner_group_name: "GitHub Actions" })], { id: 9 });
+  const nhHosted = job("native-headless (macos-latest) / native-headless (macos-latest)", "success");
+  const ok = evalPr([greenCi(), desktop(job("app-smoke"), nhHosted), skippedU11, u6]);
+  assert.equal(ok.state, R.SUCCESS, ok.why);
+  assert.ok(![greenCi(), desktop(job("app-smoke"), nhHosted), skippedU11, u6].some((r) => r.jobs.some((j) => (j.labels ?? []).some((l) => /^modelplan-mac/.test(l)))), "fixture has no owner-Mac job");
+  // The gate itself still refuses to set aside an owner-Mac job, so a future route back to owner Macs cannot slip through as info.
+  const bad = evalPr([greenCi(), desktop(job("app-smoke"), nhHosted), run(U11, "failure", [job("native / u11-native (macos-15)", "failure", SELF)], { id: 8 }), u6]);
+  assert.equal(bad.state, R.FAILURE);
+  const queued = evalPr([greenCi(), desktop(job("app-smoke"), nhHosted), run(U11, null, [job("native / u11-native (macos-15)", null, SELF, "queued")], { id: 8, status: "queued" }), u6]);
+  assert.equal(queued.state, R.PENDING, "a queued owner-Mac leg on a PR would hold the gate (why the caller must never start it)");
+});
+
+test("WP5: u11-native has no pull_request route at all and still runs in merge groups and on main", () => {
+  const ifLine = (jobBlocks(wfText(".github/workflows/u11-native.yml")).get("native") ?? []).find((l) => /^    if:/.test(l)) ?? "";
+  assert.ok(ifLine.endsWith(` && ${Hs.PRE_MERGE_SKIP} }}`), ifLine);
+  assert.ok(!/MAC_CI_NONGUI/.test(ifLine), "the caller's guard no longer reads MAC_CI_NONGUI");
+  assert.ok(onEvents(wfText(".github/workflows/u11-native.yml")).includes("merge_group"), "merge groups keep the leg");
+});
+
+// ---- #1477: the report reads the main train ----
+const trainRun = (id, conclusion = "failure", over = {}) => ({ id, path: P.TRAIN_WORKFLOW, name: "main train " + H, event: "push", head_branch: "main", head_sha: H, status: "completed", conclusion, html_url: "https://x/run/" + id, ...over });
+const HEADLESS = "train-native-headless / native-headless (macos-latest)";
+
+test("train report: TRAIN_OWN_LEGS are the train policy's jobs", () => {
+  const policy = JSON.parse(readFileSync(join(root, "scripts/train/policy.json"), "utf8"));
+  for (const l of Hs.TRAIN_OWN_LEGS) assert.equal(policy.legs.find((p) => p.key === l.key)?.job, l.job);
+});
+
+test("train report: a red hosted or train-own leg is reported once, and only its own later success clears it", () => {
+  const red = { run: trainRun(50), jobs: [job("hosted-desktop / app-smoke", "failure"), job("hosted-ci / claude-code-macos", "success"), job(HEADLESS, "failure", SELF), job("train-native / native (macos-latest)", "failure", SELF)] };
+  const rows = P.reconcileTrain([], [red]);
+  assert.deepEqual(rows.map((r) => [r.path, r.job, r.run_id]), [[DESKTOP, "app-smoke", 50], [P.TRAIN_WORKFLOW, HEADLESS, 50]]);
+  const names = (pairs, prev = rows) => P.reconcileTrain(prev, pairs).map((r) => r.job);
+  const miss = { run: trainRun(60, "cancelled"), jobs: [job("hosted-desktop / app-smoke", "cancelled"), job(HEADLESS, "cancelled", SELF)] };
+  assert.deepEqual(names([miss]), ["app-smoke", HEADLESS], "a leg GitHub never started clears nothing");
+  assert.deepEqual(names([{ run: trainRun(60), jobs: [job("hosted-desktop / app-smoke", "success"), job(HEADLESS, "failure", SELF)] }]), [HEADLESS]);
+  assert.deepEqual(names([{ run: trainRun(60, "success"), jobs: [job("hosted-desktop / app-smoke", "success"), job(HEADLESS, "success", SELF)] }]), []);
+  assert.deepEqual(names([{ run: trainRun(40, "success"), jobs: [job("hosted-desktop / app-smoke", "success"), job(HEADLESS, "success", SELF)] }]), ["app-smoke", HEADLESS], "an older green train clears nothing");
+  assert.deepEqual(names([miss, red], []), ["app-smoke", HEADLESS], "order of the pairs does not matter");
+});
+
+test("train report: a row from a push run before the switch is cleared by the train, a retired one is dropped", () => {
+  const old = { job_id: 1, job: "app-smoke", conclusion: "failure", workflow: "desktop", path: DESKTOP, run_id: 10, sha: BASE, url: "u", test: "t" };
+  assert.deepEqual(P.reconcileTrain([old], []), [old]);
+  assert.deepEqual(P.reconcileTrain([old], [{ run: trainRun(50, "success"), jobs: [job("hosted-desktop / app-smoke", "success")] }]), []);
+  assert.deepEqual(P.reconcileTrain([{ ...old, job: "gone" }], []), []);
+});
+
+test("train report: finished main trains only, and a train replaced while it waited does not speak", () => {
+  const runs = [trainRun(1), trainRun(2, "cancelled"), trainRun(3, "success", { event: "workflow_dispatch" }), trainRun(4, null, { status: "in_progress" }), trainRun(5, "skipped"), trainRun(6, "failure", { head_branch: "x" }), trainRun(7, "failure", { path: DESKTOP }), trainRun(8, "failure", { event: "pull_request" })];
+  assert.deepEqual(P.trainRuns(runs).map((r) => r.id), [3, 2, 1]);
+  assert.equal(P.trainSpeaks(trainRun(2, "cancelled"), []), false);
+  assert.equal(P.trainSpeaks(trainRun(2, "cancelled"), [job("hosted-desktop / app-smoke", "cancelled"), linux("plan")]), false);
+  assert.equal(P.trainSpeaks(trainRun(2, "cancelled"), [job("hosted-desktop / app-smoke", "success")]), true);
+});
+
+test("train report: a leg GitHub never started is read from its owner-Mac substitute (D857)", () => {
+  const miss = { ...job("hosted-ci / claude-code-macos", "cancelled"), runner_name: "", steps: [], run_attempt: 2 };
+  const own = (c, attempt = 2) => ({ ...job("train-fallback (claude-code-macos) / claude-code-macos", c, SELF), run_attempt: attempt });
+  const at = (id, o, prev = []) => P.reconcileTrain(prev, [{ run: trainRun(id), jobs: [miss, o] }]).map((r) => [r.path, r.job, r.job_id]);
+  const red = own("failure");
+  assert.deepEqual(at(50, red), [[CI, "claude-code-macos", red.id]]);
+  const rows = P.reconcileTrain([], [{ run: trainRun(50), jobs: [miss, red] }]);
+  assert.deepEqual(at(60, own("success"), rows), []);
+  assert.deepEqual(at(60, own("skipped"), rows).length, 1, "a skipped substitute clears nothing");
+  assert.deepEqual(at(60, own("success", 1), rows).length, 1, "nor does one of another attempt");
+});
+
+test("post-merge report: the sparse checkout holds every module the script imports", () => {
+  const sparse = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(wfText(".github/workflows/post-merge-hosted.yml"))[1].trim().split(/\s+/);
+  const seen = new Set(), walk = (f) => {
+    if (seen.has(f)) return;
+    seen.add(f);
+    for (const m of readFileSync(join(root, f), "utf8").matchAll(/^import .* from "(\.[^"]+)";/gm)) walk(join(f, "..", m[1]));
+  };
+  walk("scripts/merge-gates/post-merge.mjs");
+  for (const f of seen) assert.ok(sparse.some((d) => f.startsWith(d + "/")), f);
 });

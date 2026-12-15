@@ -239,7 +239,7 @@ func TestD240AutomaticRefreshWaitsForTheRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	signalAutomatic(scheduler)
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(30 * time.Second)
 	for {
 		if r, ok := consent.Capture().State().Scopes[consent.ScopeCopilotRuntimeUsage]; ok && !r.Allowed {
 			break

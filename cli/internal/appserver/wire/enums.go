@@ -159,6 +159,7 @@ const (
 	DecisionAntigravity  RefreshDecisionScope = "antigravity.runtime_usage"
 	DecisionZai          RefreshDecisionScope = "zai.account_usage.api_key"
 	DecisionMiniMax      RefreshDecisionScope = "minimax.account_usage.api_key"
+	DecisionDeepSeek     RefreshDecisionScope = "deepseek.account_usage.api_key"
 	DecisionOpenCodeGo   RefreshDecisionScope = "opencodego.account_usage.api_key"
 	DecisionZaiLogin     RefreshDecisionScope = "zai.account_usage.saved_login"
 )
@@ -204,6 +205,13 @@ const (
 	MemberRefreshOffline    MemberRefreshReason = "offline"
 )
 
+type UnreadSeverity string
+
+const (
+	UnreadWarning  UnreadSeverity = "warning"
+	UnreadCritical UnreadSeverity = "critical"
+)
+
 type ForecastPace string
 
 const (
@@ -211,6 +219,7 @@ const (
 	ForecastOnTrack   ForecastPace = "on_track"
 	ForecastSurplus   ForecastPace = "surplus"
 	ForecastExhausted ForecastPace = "exhausted"
+	ForecastFull      ForecastPace = "full" // may run over: 100% is full, not spent (D507)
 )
 
 type ForecastBasis string

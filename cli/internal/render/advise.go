@@ -42,7 +42,7 @@ var adviceZH = adviceText{
 	ModelFirst: "换 %s %s%s，能力不降（这个任务确实需要当前模型的话就不换）；不换就%s",
 	Better:     "%s 在用 %s %s：%s %s 更强也更省%s。按综合分，这个任务确实需要当前模型的话就不换",
 	BetterSame: "%s 在用 %s %s：%s %s 能力相当、成本省得多%s。按综合分，这个任务确实需要当前模型的话就不换",
-	Surplus:    "%s还剩 %s，%s后重置，用不完就作废", OrFast: "；或开 %s（套餐额度 ×%s，%s）", FastUnstated: "提速未公布", FastUpTo: "提速最多 ×%s",
+	Surplus:    "%s额度有余量（还剩 %s，%s后重置）：按现在的速度重置前用不完", OrFast: "；或开 %s（套餐额度 ×%s，%s）", FastUnstated: "提速未公布", FastUpTo: "提速最多 ×%s",
 	Announced: "Codex 官方预告重置（%s）：如果包含你的账号，%s额度剩下的 %s 届时作废", Up: "可升到 %s%s", UpAny: "可以升一档或换更强的模型", Stronger: "可换 %s %s%s", Top: "已在最高档，照常用",
 	Back: "%s已于 %s 重置", BackTo: "可换回 %s%s", BackNone: "额度已恢复",
 	FastFirst: "先关掉 %s（额度消耗 ×%s）；", FastFirstThen: "先关掉 %s（额度消耗 ×%s）；还不够再%s",
@@ -66,7 +66,7 @@ var adviceEN = adviceText{
 	ModelFirst: "switch to %s %s%s, which scores as high (unless this task needs the current model); otherwise %s",
 	Better:     "%s is on %s %s: %s %s is stronger and cheaper%s. By overall score; keep the current model if this task needs it",
 	BetterSame: "%s is on %s %s: %s %s scores about the same for much less%s. By overall score; keep the current model if this task needs it",
-	Surplus:    "%s has %s left and resets in %s; unused allowance is lost", OrFast: "; or turn on %s (plan quota ×%s, %s)", FastUnstated: "speed-up not stated", FastUpTo: "up to ×%s faster",
+	Surplus:    "%s has room to spare (%s left, resets in %s): at this pace it resets unused", OrFast: "; or turn on %s (plan quota ×%s, %s)", FastUnstated: "speed-up not stated", FastUpTo: "up to ×%s faster",
 	Announced: "Codex announced a reset (%s): if it covers your account, the %s left in your %s is void then", Up: "step up to %s%s", UpAny: "worth a higher effort or a stronger model", Stronger: "switch to %s %s%s", Top: "already at the top effort",
 	Back: "%s reset at %s", BackTo: "switch back to %s%s", BackNone: "the allowance is back",
 	FastFirst: "turn %s off first (it draws quota ×%s); ", FastFirstThen: "turn %s off first (it draws quota ×%s); if that is not enough, %s",
@@ -92,7 +92,7 @@ func (s Style) who(e advise.Event) string {
 	q := s.qt()
 	src := q.Source[e.Source]
 	if (e.Source == "user" || e.Basis != "") && e.Plan != "" {
-		src = rows.PlanLabel(e.Source, e.Plan) // a session linked to a declared plan draws on that plan
+		src = rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN)
 	}
 	kind := q.Kinds[e.Window]
 	if kind == "" {
@@ -172,7 +172,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 	case advise.WindowPace:
 		tool := s.qt().Source[e.Source]
 		if tool == "" {
-			tool = e.Plan
+			tool = rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN)
 		}
 		kind := s.qt().Kinds[e.Window]
 		if s.T == EN {
@@ -300,13 +300,13 @@ func (s Style) AdviceLine(e advise.Event) string {
 		if e.Type == advise.OffpeakStartsSoon {
 			f = t.Offpeak
 		}
-		return fmt.Sprintf(f, e.Plan, s.dur(e.InMinutes), r.Model, rateX(r.From, t.Unknown), rateX(r.To, t.Unknown), tent)
+		return fmt.Sprintf(f, rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN), s.dur(e.InMinutes), r.Model, rateX(r.From, t.Unknown), rateX(r.To, t.Unknown), tent)
 	case advise.CardsExpiring:
 		n := 0
 		if e.Count != nil {
 			n = *e.Count
 		}
-		return fmt.Sprintf(t.CardsExpire, rows.PlanLabel(e.Source, e.Plan), n, s.qt().Kinds[e.Window], s.dur(e.InMinutes))
+		return fmt.Sprintf(t.CardsExpire, rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN), n, s.qt().Kinds[e.Window], s.dur(e.InMinutes))
 	case advise.PublicReset:
 		msg, ok := t.Public[e.Public.EventType]
 		if !ok {
@@ -430,7 +430,7 @@ func contains(xs []string, x string) bool {
 
 // planLine: which declared plan pays for the session and how it counts use, in one line.
 func planLine(p *advise.Plan, rates []advise.PlanRate) string {
-	id := p.ID
+	id := rows.PlanDisplayLabel("user", p.ID, p.DeclaredPlanName, false)
 	if p.Generation != "" {
 		id += " (" + p.Generation + ")"
 	}
@@ -543,11 +543,20 @@ func TaskBrief(b *advise.Brief) string {
 		lines = append(lines, b.Default.Name+" efforts against its ★: "+steps(b.DefaultLadder, "★")+".")
 	}
 	// With little quota left, no step up is offered: it would contradict the quota hint.
-	up := "; High or XHigh of the default for a complex, cross-module task, back to the default after"
-	if b.Headroom == "conserve" || b.Headroom == "exhausted" {
+	// Pace-led: a step below the default is suggested only when quota is unknown or tight, never
+	// when usage runs slower than time.
+	below, up := "one step below the default for a small, bounded change", "; High or XHigh of the default for a complex, cross-module task, back to the default after"
+	switch b.Headroom {
+	case "conserve", "exhausted":
 		up = ""
+	case "normal":
+		below = ""
+		up = "High or XHigh of the default for a complex, cross-module task, back to the default after"
+	case "spend":
+		below = ""
+		up = "High or XHigh of the default, or the stronger model, for real work: there is room to spare, so do not hold back"
 	}
-	lines = append(lines, "Say nothing about models or efforts unless the setting clearly does not fit this task; then suggest one configuration from these lines in one sentence with its multiplier and carry on (one step below the default for a small, bounded change"+up+"). Bring up quota only to pass on a ModelPlan low-quota notice: once, in one line, with its step. If the user asks about quota or a ModelPlan hint, run `modelplan quota` or `modelplan advise` for current figures.")
+	lines = append(lines, "Say nothing about models or efforts unless the setting clearly does not fit this task; then suggest one configuration from these lines in one sentence with its multiplier and carry on ("+below+up+"). Bring up quota only to pass on a ModelPlan low-quota notice: once, in one line, with its step. If the user asks about quota or a ModelPlan hint, run `modelplan quota` or `modelplan advise` for current figures.")
 	return strings.Join(lines, "\n")
 }
 

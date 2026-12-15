@@ -37,7 +37,7 @@ func grantScopes(r consentRequest, stdout io.Writer, st *store.Store) int {
 			}
 			record := consent.Record{ReaderID: t.ReaderID, Backend: t.Preferred}
 			if d.Class == consent.ExplicitKey {
-				record.KeyEnv = map[string]string{"kimi": "KIMI_CODE_API_KEY", "zai": "Z_AI_API_KEY", "opencodego": "OPENCODE_API_KEY", "minimax": "MINIMAX_CODING_API_KEY"}[d.Tool]
+				record.KeyEnv = map[string]string{"kimi": "KIMI_CODE_API_KEY", "zai": "Z_AI_API_KEY", "opencodego": "OPENCODE_API_KEY", "minimax": "MINIMAX_CODING_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}[d.Tool]
 			}
 			return record, nil
 		},

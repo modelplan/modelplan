@@ -1,5 +1,6 @@
 name: e2e-journey
 on:
+  workflow_call:
   pull_request:
     paths: ["cli/**", "desktop/native/**", ".github/workflows/e2e-journey.yml", "!**/*.md"]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -21,6 +22,7 @@ jobs:
     # Legacy (beta07-architecture) app journey. That app is frozen by foundation v2, and its consent contract
     # no longer matches the CLI (schema-2 consent). It now runs only on manual dispatch. The U14 runner
     # (tools/u14) carries the engine scenarios, and the new app's UI scenarios replace this job in U6/U8/U10.
+    # The main train does not call it (train.yml, TRAIN_NOT_APPLICABLE): frozen and manual-only until it is revived.
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: macos-latest
     timeout-minutes: 25

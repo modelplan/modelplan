@@ -85,8 +85,8 @@ public struct FaderBankPresentation: Equatable, Sendable {
         bank = page.bank; bankCount = page.count; self.language = language; self.compact = compact
         let chinese = language == .chinese, format = InstrumentFormat(language), help = HelpCatalog(language)
         bankLabel = chinese ? "第\(page.bank + 1)组/共\(page.count)组" : "Bank \(page.bank + 1)/\(page.count)"
-        previousLabel = chinese ? "上一组推杆（键 [）" : "Previous fader bank (key [)"
-        nextLabel = chinese ? "下一组推杆（键 ]）" : "Next fader bank (key ])"
+        previousLabel = chinese ? "上一组档位推杆（键 [）" : "Previous effort slider bank (key [)"
+        nextLabel = chinese ? "下一组档位推杆（键 ]）" : "Next effort slider bank (key ])"
         emptyLabel = ordered.isEmpty ? (chinese ? "模型资料不可用" : "Model information unavailable") : nil
         let shown = Array(ordered.dropFirst(page.bank * 3).prefix(3))
         var result: [FaderChannelDisplay?] = shown.map { input in

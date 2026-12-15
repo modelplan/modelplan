@@ -26,7 +26,7 @@ const lines=html=>[...html.matchAll(/<em class="qtxt([^"]*)" data-full="([^"]*)"
 // D474: line 2 (.ql2) carries the estimate; line 1 (.ql1) the reset.
 const estimates=html=>lines(html).filter(l=>/\bql2\b/.test(l.cls));
 
-for(const [lang,unknown] of [['en','reset ?'],['zh-CN','重置未知']])test(`CKP-ENG-26 an unknown reset leaves the cell line empty, hover still says it (${lang})`,()=>{
+for(const [lang,unknown] of [['en','reset time unknown'],['zh-CN','重置时间未知']])test(`CKP-ENG-26 an unknown reset leaves the cell line empty, hover still says it (${lang})`,()=>{
  const html=view([account('a',[win('5h',75,null),win('week',40,null)]),account('b',[win('5h',60,null),win('week',30,null)])],lang);
  for(const line of lines(html)){assert.equal(line.full,'');assert.equal(line.short,'');}
  assert.equal(lines(html).length,4);
@@ -34,13 +34,13 @@ for(const [lang,unknown] of [['en','reset ?'],['zh-CN','重置未知']])test(`CK
  assert.equal(html.split(`data-full="${unknown}"`).length,1);
 });
 
-for(const [lang,text] of [['en','est. out in 40m'],['zh-CN','预计 40m 后用完']])test(`CKP-ENG-26 the cell that will run out names it in the one run-out red (${lang})`,()=>{
+for(const [lang,text] of [['en','est. out in 40m'],['zh-CN','预计 40m 后用完']])test(`CKP-ENG-26 the cell that will run out names it in the one run-out amber (D667) (${lang})`,()=>{
  const amber=view([account('a',[win('5h',60,null,{trend:-1,runOutMin:40}),win('week',80,null)],{runOutMin:40})],lang);
  const est=estimates(amber);
  assert.equal(est.length,1,'only the window that runs out speaks');
- assert.equal(est[0].full,text);assert.match(est[0].cls,/\bcrit\b/);assert.doesNotMatch(est[0].cls,/\bwarn\b/);// D514: one colour, red, amber or red lamp alike
+ assert.equal(est[0].full,text);assert.match(est[0].cls,/\bwarn\b/);assert.doesNotMatch(est[0].cls,/\bcrit\b/);// D514 one colour; D667: amber
  const red=view([account('a',[win('5h',20,null,{trend:-1,runOutMin:40}),win('week',80,null)],{runOutMin:40})],lang);
- assert.equal(estimates(red)[0].full,text);assert.match(estimates(red)[0].cls,/\bcrit\b/);assert.doesNotMatch(estimates(red)[0].cls,/\bwarn\b/);
+ assert.equal(estimates(red)[0].full,text);assert.match(estimates(red)[0].cls,/\bwarn\b/);assert.doesNotMatch(estimates(red)[0].cls,/\bcrit\b/);
  assert.deepEqual(checkTables().missing.filter(k=>/^eng\.|^host\./.test(k)),[]);
 });
 

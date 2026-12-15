@@ -26,7 +26,7 @@ for(const [name,list,en,zh] of [
 ])test(`D63 peak hours: ${name}, blue and list-only`,async({page})=>{
  const {send,receive}=await open(page,peaks(list));
  await expect(blue(page)).toHaveText(en);
- await expect(page.locator('[data-caution]')).not.toHaveClass(/\b(lit|red|amber)\b/);
+ await expect(page.locator('[data-role=alert-control]')).not.toHaveClass(/\b(lit|red|amber)\b/);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);
  await expect(blue(page)).toHaveText(zh);
 });

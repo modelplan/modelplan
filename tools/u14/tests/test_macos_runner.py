@@ -85,6 +85,19 @@ class MacosHarnessTests(unittest.TestCase):
                 spec=bundle.call_args.args[0]
                 self.assertTrue(all(item['outcome']=='unsupported' for item in spec['results']))
 
+    def test_fetch_failure_is_recorded_with_its_category_and_detail(self):
+        # WP2: a failed helper fetch used to be recorded as just "FetchFailure".
+        error=mac.credential_artifact.FetchFailure('github-metadata-request-failed','HTTP 403 x-ratelimit-remaining=0')
+        env={'GITHUB_ACTIONS':'true','RUNNER_OS':'macOS'}
+        with mock.patch.object(mac.platform,'system',return_value='Darwin'),mock.patch.dict(os.environ,env,clear=True), \
+                mock.patch.object(mac,'build_app',side_effect=error),mock.patch.object(mac,'generate_bundle',return_value={'scenarios':[]}), \
+                mock.patch.object(mac,'git',side_effect=lambda repo,*args: '' if args[0]=='status' else 'a'*40):
+            output=self.root/'fetch-fail'
+            mac.run(output)
+        report=load_json(output/'report.json')
+        self.assertEqual(report['reason'],'github-metadata-request-failed')
+        self.assertEqual(report['reasonDetail'],'HTTP 403 x-ratelimit-remaining=0')
+
     def test_probe_cannot_turn_foreign_PID_or_missing_capture_into_pass(self):
         for receipt in [
             {'schemaVersion':1,'pid':999,'ax':{'outcome':'pass'},'screenshot':{'outcome':'pass'}},
@@ -227,3 +240,28 @@ class MacosHarnessTests(unittest.TestCase):
         self.assertIn('cleanup',summary.read_text())
         self.assertIn('failed',summary.read_text())
         self.assertEqual(manifest.read_bytes(),original)
+
+    def test_failure_diagnostics_name_the_category_and_scrub_source_paths(self):
+        import io, contextlib
+        try:
+            raise ValueError('source repository is dirty: ?? '+str(mac.REPO)+'/x')
+        except ValueError as exc:
+            err=io.StringIO()
+            with contextlib.redirect_stderr(err):
+                mac.diagnose(exc)
+        text=err.getvalue()
+        self.assertIn('U14 failure: ValueError: source repository is dirty',text)
+        self.assertNotIn(str(mac.REPO),text)
+        self.assertIn('$SOURCE',text)
+
+    def test_shared_dirty_check_reports_a_deleted_package_resolved(self):
+        import subprocess, candidate
+        repo=self.root/'repo2';repo.mkdir()
+        def g(*a):return subprocess.run(['git','-C',str(repo),*a],check=True,capture_output=True,text=True).stdout
+        g('init','-q');g('config','user.email','a@b');g('config','user.name','a')
+        (repo/'a').mkdir();(repo/'a/Package.resolved').write_text('{}');(repo/'f').write_text('x')
+        g('add','.');g('commit','-q','-m','x')
+        (repo/'a/Package.resolved').unlink()
+        self.assertEqual([l.split()[-1] for l in candidate.dirty_paths(repo)],['a/Package.resolved'])
+        (repo/'f').write_text('y');(repo/'new').write_text('z')
+        self.assertEqual(sorted(line.split()[-1] for line in candidate.dirty_paths(repo)),['a/Package.resolved','f','new'])

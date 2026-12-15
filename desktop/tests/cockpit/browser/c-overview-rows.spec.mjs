@@ -56,24 +56,24 @@ test('CKP-MFD-62 the Grid key draws days by four-hour bands for the 7-day range,
  expect(Math.max(...bands.map(b=>b.h))).toBeLessThanOrEqual(20);
  expect(bands.find(b=>b.tip.startsWith('Nov 1')).tip).toBe('Nov 1 · whole day\nCodex 4k\nNo hourly record this day; drawn from the daily total');
  expect(bands.find(b=>b.tip.startsWith('Nov 2')).step).toBe('s0');
- await expect(page.locator('[data-opt="range"]')).toHaveCount(1);await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
+ await expect(page.locator('[data-opt="range"]')).toHaveCount(0);/* D667: the strip's keys are the one range */await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
 });
 
 test('CKP-MFD-62 hovering a heatmap cell shows its day, hours and the tokens per subscription',async({page})=>{
  await open(page,hourly());await grid(page);
- const tip=page.locator('.dk-mfd .mfd-tip');await expect(tip).toBeHidden();
+ const tip=page.locator('[data-role=screen] .mfd-tip');await expect(tip).toBeHidden();
  await page.locator('.ov-heat rect.hm[data-tip^="Nov 4"]').hover();
  await expect(tip).toBeVisible();await expect(tip.locator('span')).toHaveText(['Nov 4 08:00-12:00','Codex 800']);
  await page.mouse.move(2,2);await expect(tip).toBeHidden();
 });
 
 test('CKP-MFD-62 a subscription scope draws the heatmap in its vendor colour',async({page})=>{
- await open(page,hourly());await page.keyboard.press('1');await grid(page);
+ await open(page,hourly());await page.keyboard.press('Alt+1');await grid(page);
  const heat=page.locator('.pg-overview svg.ov-heat');await expect(heat).toHaveClass(/\bvendor\b/);
  const hv=await heat.evaluate(e=>e.style.getPropertyValue('--hv'));expect(hv).toMatch(/^#[0-9a-f]{6}$/i);
  const rgb=`rgb(${[1,3,5].map(i=>parseInt(hv.slice(i,i+2),16)).join(', ')})`;
  expect(await heat.locator('rect.hm.s4').first().evaluate(e=>getComputedStyle(e).fill)).toBe(rgb);
- await page.keyboard.press('0');
+ await page.keyboard.press('Alt+0');
  expect(await page.locator('.pg-overview svg.ov-heat rect.hm.s4').first().evaluate(e=>getComputedStyle(e).fill)).not.toBe(rgb);
 });
 
@@ -172,12 +172,14 @@ function advice({remaining=20,state='running',effort='high',bound=true}={}){
 const blue=page=>page.locator('.pg-overview .mfd-alerts li.al-blue');
 test('CKP-MFD-27 a running session on a red quota gets one blue lower-effort line that does not light the lamp more',async({page})=>{
  await open(page,advice());
- await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-red\b/);
+ // D667: the red quota line belongs to the lamp, not to the top of the overview; the blue advice line stays there.
+ await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-blue\b/);
  await expect(blue(page)).toHaveCount(1);await expect(blue(page)).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
- await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(1);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);
- await expect(page.locator('[data-caution]')).toHaveClass(/\bred\b/);
+ await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(0);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);
+ await expect(page.locator('[data-role=alert-control]')).toHaveClass(/\bamber\b/);await expect(page.locator('[data-role=alert-control] .lamp-n')).toHaveText('1');
+ await page.locator('[data-role=alert-control]').click();await expect(page.locator('.mfd-alerts.all li.al-red')).toHaveCount(1);await page.locator('[data-role=alert-control]').click();
  // The full list from the lamp carries it too.
- await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
+ await page.locator('[data-role=alert-control]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
 });
 test('CKP-MFD-27 Chinese advice line',async({page})=>{
  await open(page,advice(),'zh-CN');
@@ -190,7 +192,7 @@ for(const [name,options] of [['an idle session',{state:'idle'}],['the recommende
  });
 test('CKP-MFD-27 no advice when the model is not published',async({page})=>{
  const data=advice();data.details.sessions[0].model='model-z';
- await open(page,data);await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(1);await expect(blue(page)).toHaveCount(0);
+ await open(page,data);await expect(page.locator('[data-role=alert-control]')).toHaveClass(/\blit\b/);await expect(blue(page)).toHaveCount(0);// D667: the red line is on the lamp
 });
 
 // CKP-MFD-28: a public reset with its expected time, from the announcement's schedule.
@@ -201,25 +203,25 @@ function reset(status,schedule,kind){
 }
 const window_=(a,b,precision='window')=>({from:new Date(NOW+a*H).toISOString(),through:new Date(NOW+b*H).toISOString(),precision});
 for(const [name,status,schedule,en,zh,kind] of [
- ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official limit reset · expected in 3h00','Codex 官方额度重置 · 预计 3h00后'],
- ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official limit reset · expected in 5h00','Codex 官方额度重置 · 预计 5h00后'],
- ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official limit reset · time TBA','Codex 官方额度重置 · 待定'],
- ['an announcement without a schedule','announced',null,'Codex official limit reset · time TBA','Codex 官方额度重置 · 待定'],
- ['a confirmed reset','confirmed',window_(-2,-1),'Codex official limit reset confirmed','Codex 官方额度重置已确认'],
- ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official limit reset · expected in 3h00','Codex 官方额度重置 · 预计 3h00后','direct_reset'],
- ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official limit reset · expected in 5h00','Codex 官方额度重置 · 预计 5h00后','direct_reset'],
- ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official limit reset · time TBA','Codex 官方额度重置 · 待定','direct_reset'],
- ['an announcement without a schedule','announced',null,'Codex official limit reset · time TBA','Codex 官方额度重置 · 待定','direct_reset'],
- ['a confirmed reset','confirmed',window_(-2,-1),'Codex official limit reset confirmed','Codex 官方额度重置已确认','direct_reset'],
- ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official banked reset · expected in 3h00','Codex 官方额外重置 · 预计 3h00后','reset_credit'],
- ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official banked reset · expected in 5h00','Codex 官方额外重置 · 预计 5h00后','reset_credit'],
- ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official banked reset · time TBA','Codex 官方额外重置 · 待定','reset_credit'],
- ['an announcement without a schedule','announced',null,'Codex official banked reset · time TBA','Codex 官方额外重置 · 待定','reset_credit'],
- ['a confirmed reset','confirmed',window_(-2,-1),'Codex official banked reset confirmed','Codex 官方额外重置已确认','reset_credit'],
+ ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official reset · in 3h00 · announced','Codex 官方额度重置 · 3h00后 · 已公告'],
+ ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official reset · in 5h00 · announced','Codex 官方额度重置 · 5h00后 · 已公告'],
+ ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定'],
+ ['an announcement without a schedule','announced',null,'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定'],
+ ['a confirmed reset','confirmed',window_(-2,-1),'Codex official reset · confirmed','Codex 官方额度重置 · 已确认'],
+ ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official reset · in 3h00 · announced','Codex 官方额度重置 · 3h00后 · 已公告','direct_reset'],
+ ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official reset · in 5h00 · announced','Codex 官方额度重置 · 5h00后 · 已公告','direct_reset'],
+ ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定','direct_reset'],
+ ['an announcement without a schedule','announced',null,'Codex official reset · time TBA','Codex 官方额度重置 · 时间待定','direct_reset'],
+ ['a confirmed reset','confirmed',window_(-2,-1),'Codex official reset · confirmed','Codex 官方额度重置 · 已确认','direct_reset'],
+ ['an announced window reads its middle, to the half hour','announced',window_(2,4.2),'Codex official banked reset · in 3h00 · announced','Codex 官方额外重置 · 3h00后 · 已公告','reset_credit'],
+ ['an approximate time reads that time','announced',window_(5,5,'approximate'),'Codex official banked reset · in 5h00 · announced','Codex 官方额外重置 · 5h00后 · 已公告','reset_credit'],
+ ['a date-only announcement has no time to show','announced',window_(12,35.9,'date'),'Codex official banked reset · time TBA','Codex 官方额外重置 · 时间待定','reset_credit'],
+ ['an announcement without a schedule','announced',null,'Codex official banked reset · time TBA','Codex 官方额外重置 · 时间待定','reset_credit'],
+ ['a confirmed reset','confirmed',window_(-2,-1),'Codex official banked reset confirmed','Codex 官方额外重置 · 已确认','reset_credit'],
 ])test(`CKP-MFD-28 ${name}${kind?' ('+kind+')':' (legacy, no kind)'}, blue and list-only`,async({page})=>{
  const {send,receive}=await open(page,reset(status,schedule,kind));
  await expect(blue(page)).toHaveText(en);
- await expect(page.locator('[data-caution]')).not.toHaveClass(/\b(lit|red|amber)\b/);
+ await expect(page.locator('[data-role=alert-control]')).not.toHaveClass(/\b(lit|red|amber)\b/);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);
  await expect(blue(page)).toHaveText(zh);
 });

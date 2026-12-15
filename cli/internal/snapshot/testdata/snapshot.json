@@ -605,6 +605,41 @@
       "support": "quota-only"
     },
     {
+      "quotaAccess": {
+        "host": "https://api.deepseek.com",
+        "endpointNotice": "GET /user/balance on api.deepseek.com is in DeepSeek's published API reference. It reports money only: no allowance, window or reset.",
+        "provider": "deepseek",
+        "name": "DeepSeek",
+        "backend": "off",
+        "origin": "",
+        "region": "global",
+        "keyEnv": "DEEPSEEK_API_KEY",
+        "keySet": false,
+        "read": "env:DEEPSEEK_API_KEY",
+        "hosts": [
+          "https://api.deepseek.com"
+        ]
+      },
+      "id": "native:deepseek",
+      "kind": "quota",
+      "installed": {
+        "status": "not-applicable"
+      },
+      "history": {
+        "status": "not-applicable",
+        "reason": "quota-only"
+      },
+      "authorization": {
+        "status": "off",
+        "reason": "not-enabled"
+      },
+      "quota": {
+        "status": "off",
+        "binding": "unknown"
+      },
+      "support": "quota-only"
+    },
+    {
       "id": "gemini",
       "kind": "agent",
       "installed": {
@@ -822,8 +857,8 @@
         "qualifier": "approximate"
       },
       "text": {
-        "en": "Codex 5h window has 80% left and resets in 40m; unused allowance is lost: step up to High (+2.5 pts ×1.17)",
-        "zh": "Codex 5小时还剩 80%，40分后重置，用不完就作废：可升到 High（+2.5分 ×1.17）"
+        "en": "Codex 5h window has room to spare (80% left, resets in 40m): at this pace it resets unused: step up to High (+2.5 pts ×1.17)",
+        "zh": "Codex 5小时额度有余量（还剩 80%，40分后重置）：按现在的速度重置前用不完：可升到 High（+2.5分 ×1.17）"
       },
       "short": {
         "en": "↑High ×1.17",
@@ -1750,6 +1785,6 @@
   ],
   "recording": true,
   "note": "Built on this machine from what the harnesses write locally; never sent anywhere. Public recommendations are in the verified publication, which clients read themselves.",
-  "dataRevision": "sha256:3ef5799a6916d8d5a9a892d12c135ffa",
+  "dataRevision": "sha256:2eb9b15ec5a8eaa34dc7bee67b814b7d",
   "validUntil": "2026-10-18T09:04:50Z"
 }

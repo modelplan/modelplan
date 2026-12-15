@@ -240,9 +240,10 @@ its separate upstream binary retains its own bundled dependency notices.
 
 The Go list is the union of actual non-test CLI dependency graphs for all six
 release targets (CGO disabled), resolved from cli/go.mod. Test/tool-only modules
-are excluded. Native App Swift packages currently have only first-party local
-dependencies and no Package.resolved pins; CI discovers every committed Swift
-lockfile and checks evaluated manifests on macOS before accepting new dependencies.
+are excluded. The native App's only remote Swift package is Sparkle, pinned in
+ModelPlanAppIntegration's Package.resolved and compiled in only for updater builds
+(D531); CI discovers every committed Swift lockfile and checks evaluated manifests
+on macOS before accepting new dependencies.
 OS-provided Apple frameworks are not redistributed Swift package dependencies.
 
 The four unmodified font families retain OFL-1.1 and their Reserved Font Names.

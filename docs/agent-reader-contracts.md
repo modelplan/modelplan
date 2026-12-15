@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # D590 reader contracts: translation and upgrade gates
 
-Companion to [the auto-detection design](agent-usage-auto-detection.md); direction approved, with coordinator corrections required before Step B. FEEDFIX owns the shared quota/bridge contracts and its M-reader files; the second reader lane owns the assigned S-provider and local-history files. CLIJIT consumes the additive DTOs/status codes and publication schema; App/client lanes render them. Research only: no real credentials, Keychain queries or authenticated provider calls.
+Companion to [the auto-detection design](agent-usage-auto-detection.md); direction approved, with maintainer corrections required before Step B. FEEDFIX owns the shared quota/bridge contracts and its M-reader files; the second reader lane owns the assigned S-provider and local-history files. CLIJIT consumes the additive DTOs/status codes and publication schema; App/client lanes render them. Research only: no real credentials, Keychain queries or authenticated provider calls.
 
 ## CodexBar 0.81.0 safety audit
 

@@ -37,9 +37,17 @@ public struct SubscriptionRow: Equatable, Sendable, Identifiable {
     /// True when the status line is a problem to fix rather than a plain fact.
     public let needsAttention: Bool
     /// The one fix action, from the shared ReaderCauseTable.
-    public let fix: RowFixEntry?
+    public var fix: RowFixEntry?
     /// Detected rows only: the tool can be added now (readable, with at least one standard path).
     public let canAdd: Bool
+    /// b8-owner-56: the row's three reading parts (quota / usage history / sessions) and, for a tool with a problem, the one
+    /// second line with its one button. Added subscriptions only; nil on every other row.
+    public var capability: CapabilityStatus? = nil
+    /// The row with the button its capability line names, which is what the host's fix handlers should see.
+    public var withCapabilityFix: SubscriptionRow {
+        guard let capability, capability.hasProblem else { return self }
+        var copy = self; copy.fix = capability.fix; return copy
+    }
     /// A row for a tool that is reading but has no subscription yet: no visibility switch or order controls.
     public var isPending: Bool { section == .added && position == nil }
     public var canMoveUp: Bool { section == .added && (position.map { $0 > 0 } ?? false) }
@@ -127,7 +135,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     /// - tools: `ScopeConsentController.settingsTools` (detected tools, then supported absent ones).
     public static func build(subscriptions: [SettingsSubscription], orderedIDs: [String], hiddenIDs: Set<String>,
                              tools: [FirstRunTool], facts: [String: ToolRowFacts], isReading: (String) -> Bool,
-                             keyEntryAvailable: Bool = false, name: (String) -> SettingsText) -> SubscriptionRowModel {
+                             keyEntryAvailable: Bool = false, capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] = [:],
+                             name: (String) -> SettingsText) -> SubscriptionRowModel {
         let byID = Dictionary(subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = orderedIDs.filter { byID[$0] != nil }
         let addedTools = Set(ordered.compactMap { byID[$0]?.tool.lowercased() })
@@ -164,10 +173,15 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 case .unavailable: status = SettingsText("Waiting for the first reading", "等待首次读取")
                 }
             }
+            let capability = SubscriptionCapabilities.status(
+                tool: tool, toolName: displayName, scopes: tools.first { $0.tool.lowercased() == tool }?.scopes ?? [],
+                consent: toolFacts?.consent, quotaCode: code ?? (!stale && sub.source == .denied ? "consent_denied" : nil), quotaStale: stale,
+                quotaWaiting: code == nil && !stale && sub.source == .unavailable, quotaOff: sub.source == .readerDisabled, existingFix: fix, extra: capabilityFacts[tool] ?? [:])
             return SubscriptionRow(id: id, tool: tool, name: displayName, plan: sub.plan, section: .added,
                                    consent: toolFacts?.consent, state: toolFacts?.state, causeCode: code,
                                    visible: !hiddenIDs.contains(id), position: index, addedCount: ordered.count,
-                                   status: status, needsAttention: fix.map { !$0.isInformational } ?? false, fix: fix, canAdd: false)
+                                   status: status, needsAttention: fix.map { !$0.isInformational } ?? false, fix: fix, canAdd: false,
+                                   capability: capability)
         }
 
         var detected: [SubscriptionRow] = [], absent: [SubscriptionRow] = [], pending: [SubscriptionRow] = []

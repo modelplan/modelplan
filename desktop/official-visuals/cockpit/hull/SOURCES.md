@@ -83,3 +83,23 @@ Hull shape (owner build 13, D72: publishing study art needs no separate approval
 Owner window pack (2026-11-26, owner-made, night only): lower-skin, taper, lower-stage, aft-890, the closed-shell plates, title-edge and cap-slab were replaced or added from the owner delivery; `skin.css` loads after the night styles.
 
 Colourway (2026-11-27): the owner chose the deep-graphite (深石墨) set of the 2026-11-26 delivery. It replaces the earlier original side-frame grey colourway for the 890 canopy layers (runtime/canopy-c01), the aft, lower-skin, closed-shell plates, title-edge and cap-slab. The glass-edge `pane-890` layer stays a separate layer on `.ck-port::before`; set `--mp-pane-opacity: 0` to switch it off. The strip's open-window button art (`porthole-switch-open@3x.png`) comes from the same delivery (strip/SOURCES.md). Decisions D451/D452.
+
+## Colourways (D604, 2026-12-07)
+
+The owner delivered two complete colourways on 2026-11-26 (`交付-夜间舷窗与关闭态-20261126`): deep graphite (default) and the original side-frame grey. Both are selected in Settings > Appearance and switch at runtime through `html[data-skin]`; `skin.css` carries the rules. Deep graphite uses the plain files above: its pieces were already unchanged on main except the title edge, which is replaced by the pack's newer `title-edge-1x.png` and `title-edge-2x.png` (SHA-256 in `source-policy.json`). The grey pieces that differ from graphite are copied unchanged from the grey folder of the pack into `assets/grey/` (the canopy frames from its `runtime/canopy-c01/`); the other pack files are identical in both colourways. The grey open-window button is the app's earlier `porthole-switch-open@3x.png`, kept as `strip/assets/porthole-switch-open-grey@3x.png`. `cap-closed-*` and `canopy-890-1x.png` are part of the pack but the page does not draw them (as for graphite), so the build does not ship them.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| assets/grey/aft-890-1x.png | 18637 B | `3809bda086211185c6cfd160f9f11b684af67b4186bcbb6eb95ada4f1c7e09fd` |
+| assets/grey/aft-890-2x.png | 61733 B | `faf13c486b5133bc357fa49b87df33ff171bcda530049709c820c31ed7a21b78` |
+| assets/grey/aft-closed-1x.png | 18636 B | `9794ab650b9494482a32e0c9bb3534c2810e43e7b3654273c8a62388d34d675f` |
+| assets/grey/aft-closed-2x.png | 61717 B | `6bac562c187b1b8e3a720fd4ad9865c361c3ed7d607bf490e2472115a8934d07` |
+| assets/grey/canopy-890-1x.png | 47325 B | `e7f00e6c0c2320c03fd1c2425fd62c7870220ad311ddbd775c0d1f3a50b1f60c` |
+| assets/grey/canopy-890-2x.png | 141897 B | `ea3b1b8b45c63f01defd9f4a4b2c1d8bd548c35b9b53289ab09fa158fc62021a` |
+| assets/grey/cap-closed-1x.png | 6549 B | `5805ee2fbbfa5bb93b713c4bf09e4f5ddaf32e4efcc6f22548b9bb6b109bad75` |
+| assets/grey/cap-closed-2x.png | 20816 B | `b6d413bb1487585745132a2779bb880044d8eb081c218e831127d52f459a1a03` |
+| assets/grey/cap-slab.svg | 27899 B | `6d9e0f017c58088d2ecc9ff90dfcc068cfb7b9b117518ddebb37deeeba012bd5` |
+| assets/grey/lower-skin-890-1x.png | 4264 B | `8342f3b46866bb39042f28c4e5f86d357b172cbe64eebd6feca2ae0fa0b1ba44` |
+| assets/grey/lower-skin-890-2x.png | 16381 B | `b9792d5da3bc3395480187b751ae127acfbe70007b2d2edb2ed37f9fafee5872` |
+| assets/grey/title-edge-1x.png | 5501 B | `f07868a20c9a9d169a4897579758ec11387b0a086abb7cdb15fbd73e9e6f73ca` |
+| assets/grey/title-edge-2x.png | 17969 B | `4cea6a305fd607bd0b4a878fff4a10a7f6a93d5b3551202a97aca5f76de1b8a5` |

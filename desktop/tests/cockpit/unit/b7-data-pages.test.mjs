@@ -6,10 +6,11 @@
 process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {overview,heatCells,alertList} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {usageBlock,creditsBlock} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
+import {overviewBuckets,assertAscending} from '../chart-order.mjs';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
@@ -17,8 +18,8 @@ import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
 globalThis.document??={documentElement:{}};
 setLanguage('en');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',compiled)))symlinkSync('../../study',new URL('study',compiled).pathname);
-const {usageView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+linkCompiledStudy();
+const {usageView}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 
 const HOUR=36e5,now=new Date(2026,10,4,12,30).getTime(),top=new Date(2026,10,4,12).getTime();
 const A={id:'A',short:'Pro',name:'Pro',colour:'#6aa8ff',vendor:'openai',state:'ok',todayTokens:100};
@@ -34,6 +35,21 @@ test('b7-owner-5 the Overview totals row: tokens large, ≈$ small beside it',()
  assert.ok(total&&!total.includes('≈$')&&/\d/.test(total),`headline is tokens, got ${total}`);
  assert.match(html,/<span class="ov-usd">≈\$383</);
  assert.doesNotMatch(html,/class="ov-tok"/);
+});
+
+// A05: with admitted token history and no cost section (a publication without prices) the All tab still plots its tokens;
+// the bars are the recorded daily tokens, in order, and no ≈$ is invented in the hover.
+test('A05 the All overview plots admitted token history when the cost section is absent',()=>{
+ const tail=[3000,1000,0,0,0,0,2000];
+ const d={now,accounts:[A],alerts:[],daily:[dailyOf(tail)],cost:null};
+ const html=overview.render(d,{lang:'en',days:7,stack:true,scope:null,fill:{ov:{w:260,h:110}}});
+ assert.match(html,/<b class="ov-total">6k</,'the headline still counts the tokens');
+ assert.match(html,/class="ov-chart"[^>]*data-unit="tokens"/,'the token chart is drawn');
+ assert.doesNotMatch(html,/ov-noprice/);
+ const totals=[...html.matchAll(/data-total="([^"]*)"/g)].map(m=>Number(m[1]));
+ assert.deepEqual(totals,tail,'one bucket per day, in day order, holding the recorded tokens');
+ assertAscending(overviewBuckets(html).map(b=>b.x),'A05 day buckets run oldest to newest');
+ assert.doesNotMatch(html.slice(html.indexOf('<svg')),/≈\$/,'no price, no ≈$ in the hover');
 });
 
 // ---- b7-owner-5: day bands in the dot grid ------------------------------------------------------------------------
@@ -90,10 +106,10 @@ const sums=(i,o,cr,cw)=>({inputTokens:i,observedOutputTokens:o,cacheReadTokens:c
 const acct=s=>({usageStats:{recent7d:{sums:s,metrics:{generationTps:{status:'ok',value:45}}},recent30d:{sums:s,metrics:{}}}});
 test('b7-owner-4 the usage block leads with the total tokens: input + output + cache read + cache write',()=>{
  const html=usageBlock(acct(sums(1_900_000,328_000,171_000_000,0)),{range:'7d',lang:'en'});
- assert.match(html,/<span class="stat-total"><span>Total tokens<\/span><b>173M<\/b><\/span>/);
+ assert.match(html,/<span class="stat-total"><b>173M<\/b><small>token<\/small><\/span>/);
  assert.ok(html.indexOf('stat-total')<html.indexOf('Input'),'the total comes first');
  // An unreported kind makes the total unknown, never a partial sum written as the total.
- assert.doesNotMatch(usageBlock(acct(sums(1,2,null,0)),{range:'7d',lang:'en'}),/stat-total/);
+ assert.match(usageBlock(acct(sums(1,2,null,0)),{range:'7d',lang:'en'}),/<span class="stat-total"><b>--<\/b><\/span>/);
 });
 test('b7-owner-4 the unclear "30 d --" credits line is gone without a value and clearly labelled with one',()=>{
  const credits={balance:100,readAt:now,limit:null,used:0,resetsAt:null,drawing:false,daily30:Array(30).fill(2)};
@@ -101,7 +117,7 @@ test('b7-owner-4 the unclear "30 d --" credits line is gone without a value and 
  assert.doesNotMatch(html,/<em>30 d/,'no bare "30 d N"');
  assert.match(html,/Credits used in 30 d 60/);
  setLanguage('zh-CN');
- assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗积分 60/);
+ assert.match(creditsBlock({credits},{now,lang:'zh-CN'}),/30天消耗点数 60/);
  setLanguage('en');
 });
 

@@ -37,7 +37,12 @@ import ModelPlanWire
         self.composition = composition; self.onPause = onPause; self.onReady = onReady; self.onStartFailed = onStartFailed
         attachment = composition.store.attach(self)
     }
-    func suspend() {
+    func suspend() { suspend(announcingPause: true) }
+    /// `announcingPause: false` restarts the engine without withdrawing the presentation (owner b10-owner-120): a clock or
+    /// time-zone change is not a sleep or lock, so a visible cockpit stays open while the engine reconnects. If the
+    /// restart fails, the start failure path still pauses.
+    private func suspend(announcingPause: Bool) {
+        let onPause: @MainActor () -> Void = announcingPause ? self.onPause : {}
         if desired { DiagnosticsLog.shared.info("lifecycle", "engine suspend") }
         if !desired, stopTask != nil { onPause(); return }
         generation &+= 1; desired = false; subscriptionReady = false; delivered = false; starting = false
@@ -94,7 +99,7 @@ import ModelPlanWire
         await stopping?.value; await starting?.value
         if let attachment { composition.store.detach(attachment); self.attachment = nil }
     }
-    func clockOrTimeZoneChanged() { if desired { suspend(); resume() } }
+    func clockOrTimeZoneChanged() { if desired { suspend(announcingPause: false); resume() } }
     func retryPending() { if desired && !delivered { suspend(); manualRetry = true; resume() } }
     /// Recovery step 6: a session the supervisor brought up by itself (after a crash, a cooldown, a stall, or after the
     /// resume's own start failed) is the lifecycle's session from now on. The client subscribes rows and consent on

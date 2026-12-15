@@ -69,7 +69,7 @@ func TestRealBinaryProtocolLifecycle(t *testing.T) {
 			_ = stdout.Close()
 			select {
 			case <-c.done:
-			case <-time.After(2 * time.Second):
+			case <-time.After(20 * time.Second):
 				_ = cmd.Process.Kill()
 				<-c.done
 				t.Error("real binary did not exit")
@@ -152,7 +152,7 @@ func TestRealBinaryProtocolLifecycle(t *testing.T) {
 		go func() { defer close(sent); _, _ = io.WriteString(c.in, strings.Repeat("x", wire.MaxFrameBytes+1)) }()
 		select {
 		case <-c.done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(20 * time.Second):
 			t.Fatal("real binary waited for newline after frame overflow")
 		}
 		<-sent

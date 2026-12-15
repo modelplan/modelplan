@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import AppKit
 import ModelPlanDock
 import ModelPlanResources
 @testable import ModelPlanAppIntegration
@@ -292,12 +293,12 @@ private func resourceSample(at t: TimeInterval = 0, cpu: Double = 22, pressure: 
 
     func testCardCarriesTheCockpitEntryAndTheFramelessLineMark() throws {
         let card = try DockCardProjection.content(input: try input(sample(), key: .memory), at: Date())
-        // D371 B4e: one footer row "在驾驶舱查看" + the plugin's name; no separate action button any more.
-        XCTAssertEqual(card.cockpitLabel, "在驾驶舱查看")
+        // D371 B4e: one footer row "在完整面板查看" + the plugin's name; no separate action button any more.
+        XCTAssertEqual(card.cockpitLabel, "在完整面板查看")
         XCTAssertEqual(card.cockpitTarget, "资源占用")
         XCTAssertEqual(card.actionLabel, "", "the old pill button is gone")
         let english = ResourceCard(sample: sample(), shown: .init(key: .memory, percent: 47, tone: .normal), cpuPeak: 22, interval: 10, language: .english)
-        XCTAssertEqual(ResourceDockBridge.card(english).action, "View in cockpit")
+        XCTAssertEqual(ResourceDockBridge.card(english).action, "View in full panel")
         let paths = DockPluginIcon.paths(in: CGRect(x: 0, y: 0, width: 16, height: 16))
         XCTAssertEqual(paths.count, 1, "D371: the heartbeat line alone, no square frame")
         XCTAssertEqual(paths[0].boundingBox.width, 14, accuracy: 0.01, "from x = 1 to x = 15")
@@ -311,8 +312,20 @@ private func resourceSample(at t: TimeInterval = 0, cpu: Double = 22, pressure: 
         XCTAssertEqual(DockPluginRing.readoutParts("CPU 96%").number, "96%")
         XCTAssertEqual(DockPluginRing.readoutParts("内存 47%").number, "47%")
         XCTAssertEqual(DockPluginRing.readoutParts("47%").label, "")
-        XCTAssertEqual(DockInstrumentView.communityNumberColor(.critical), .systemRed)
-        XCTAssertEqual(DockInstrumentView.communityNumberColor(.normal), .labelColor)
+        // UIToken is generated into each module and its colours are dynamic providers, so two copies are never ==; compare what they resolve to.
+        for name in [NSAppearance.Name.darkAqua, .aqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            func rgb(_ color: NSColor) -> [CGFloat] {
+                var out: [CGFloat] = []
+                appearance.performAsCurrentDrawingAppearance {
+                    let c = color.usingColorSpace(.sRGB) ?? color
+                    out = [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent]
+                }
+                return out
+            }
+            for (a, b) in zip(rgb(DockInstrumentView.communityNumberColor(.critical)), rgb(UIToken.critText)) { XCTAssertEqual(a, b, accuracy: 0.001) }
+            for (a, b) in zip(rgb(DockInstrumentView.communityNumberColor(.normal)), rgb(.labelColor)) { XCTAssertEqual(a, b, accuracy: 0.001) }
+        }
     }
 
     /// The neutral edition (no reserved art) draws the two status-coloured arcs beside a plain readout; the row is not dimmed

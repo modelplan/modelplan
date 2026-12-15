@@ -10,6 +10,18 @@ struct ProviderDiagnosticFact: Sendable {
     let name: String
     let condition: ProviderDiagnosticCondition
 }
+/// D636: a tool that has never produced a good reading on this Mac shows its read problem only in Settings.
+/// "Ever read" is session memory of the rows the engine has delivered (a row that carried an account or was
+/// fresh); nothing is stored, so a failure straight after launch counts as never read until a good reading
+/// arrives. Forgetting data clears it.
+struct ProviderReadHistory: Sendable {
+    private var read = Set<String>()
+    mutating func observe(_ rows: [RowsRow]) {
+        for row in rows where !row.accounts.isEmpty || row.state == .fresh { read.insert(row.id) }
+    }
+    mutating func reset() { read.removeAll() }
+    func hasRead(_ rowID: String) -> Bool { read.contains(rowID) }
+}
 enum ProviderDiagnosticSummary {
     static func lines(_ facts: [ProviderDiagnosticFact], english: Bool) -> [String] {
         var best: [String: ProviderDiagnosticFact] = [:]
@@ -37,7 +49,7 @@ enum ProviderDiagnosticSummary {
 /// that needs more than local logs (its saved login, runtime or a network call; local-log scopes
 /// are allowed without a prompt, D240).
 /// The engine offers it on the menu surface only: consent unset, no values, no reader run and,
-/// like every unreadable tool, no Quota Widget ring (G3-38, owner D76). Choosing the line opens
+/// like every unreadable tool, no Quota Gauges ring (G3-38, owner D76). Choosing the line opens
 /// Settings › Subscriptions, where the tool's own switch grants its scope.
 struct DetectedToolOffer: Equatable, Sendable {
     let rowID: String

@@ -78,6 +78,7 @@ test('same-floor invalidation and a new session cannot revive old deliveries',()
 test('openWebsite carries a typed page and value, never a URL (CKP-MFD-24)',()=>{
   const f=fixture();
   for(const bad of [undefined,'plans','plans/','/openai','home/x','plans/a b','plans/a?b=1','https://evil.example/x','plans/'+'x'.repeat(65)])assert.equal(f.bridge.action('openWebsite',bad),false,String(bad));
+  assert.equal(f.bridge.action('openWebsite','plans/openai'),false,'the plans page is no longer a website link');
   assert.equal(f.bridge.action('openWebsite','methodology/effort-ladder'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openWebsite');assert.equal(last.page,'methodology');assert.equal(last.value,'effort-ladder');assert.equal(last.url,undefined);
 });
@@ -90,6 +91,14 @@ test('D63 openField may name the clicked rocket by its published display name, n
 test('openSettingsSubscriptions is one fixed action with no payload (CKP-SHELL-39)',()=>{
   const f=fixture();assert.equal(f.bridge.action('openSettingsSubscriptions'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openSettingsSubscriptions');assert.equal(last.key,undefined);assert.equal(last.tool,undefined);
+});
+test('D532 option B: the update lamp rides the shell and its gear action is fixed with no payload',()=>{
+  const f=fixture();
+  assert.equal(f.bridge.action('openSettingsUpdate'),true);
+  const last=f.events.at(-1);assert.equal(last.action,'openSettingsUpdate');assert.equal(last.key,undefined);assert.equal(last.pane,undefined);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:true}),source),true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:'yes'}),source),false,'only a boolean');
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,update:true}),source),false,'no other key');
 });
 test('only fixed actions are emitted, history is limited to currently displayed rows',()=>{
   const f=fixture();assert.equal(f.bridge.action('openURL'),false);assert.equal(f.bridge.action('chooseSetup','x'),false);
@@ -299,7 +308,7 @@ test('redBelow is optional, validated and logged on load and appearance without 
    assert.deepEqual(seen,[expected,expected]);assert.equal(logs.length-before,warn?2:0);
    assert.equal(b.receive(send('appearance',{...appearance,...extra,unknown:true}),source),false);
   }
-  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using default 25.'));
+  assert.ok(logs.every(args=>args.length===1&&args[0]==='Cockpit redBelow missing or invalid; using the default.'));
  }finally{console.warn=original;}
 });
 
@@ -323,6 +332,28 @@ test('showAllModels (D135) is an optional boolean on load and appearance; off by
    assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{showAllModels:true}}),source),false);
   }
  }finally{console.warn=original;}
+});
+
+test('skin (D604) is an optional graphite|grey colourway on load and appearance; absent means graphite; anything else is rejected',()=>{
+ for(const [input,expected] of [['grey','grey'],['graphite','graphite'],[undefined,'graphite']]){
+  const seen=[],view={clear(){},configure(){},updateAppearance(){},skin(value){seen.push(value);},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  const extra=input===undefined?{}:{skin:input};
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,...extra}),source),true);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,...extra}),source),true);
+  assert.deepEqual(seen,[expected,expected]);
+ }
+ for(const bad of ['Grey','slate','',1,true,null,{}]){
+  const view={clear(){},configure(){},updateAppearance(){},skin(){throw Error('a rejected message must not reach the view');},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+  const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+  assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,skin:bad}),source),false);
+  assert.equal(b.receive(send('appearance',{...appearance,redBelow:25,appearance:{skin:'grey'}}),source),false);
+ }
+ // A view without the optional hook keeps working (older pages).
+ const view={clear(){},configure(){},updateAppearance(){},shell(){},active(){},dispose(){},nextDeadline(){return null;},render(){},tick(){}};
+ const send=commands(),b=new CockpitBridge(pageId,source.origin,()=>{},view,()=>sessionId,()=>1000);b.documentHidden(false);b.ready();
+ assert.equal(b.receive(send('load',{appearance,shell,redBelow:25,skin:'grey'}),source),true);
 });
 
 test('pinnedModels (D136): restored from load before configure, reported after each long-press, strictly validated',()=>{
@@ -397,6 +428,44 @@ test('WP-22 #1062: the host tells the page the enlarged field closed, strictly t
   f.bridge.view.fieldClosed=()=>{throw Error('view');};
   assert.equal(f.bridge.receive(f.send('fieldClosed',{}),source),false);assert.equal(f.bridge.lastReject,'fieldClosed.view');
   assert.notEqual(f.bridge.state,'unloaded');assert.equal(closed,1);
+});
+test('D695: the Glance offersDeck message is strictly typed, and the Glance actions are fixed names',()=>{
+  const f=fixture();const seen=[];f.bridge.view.glance=value=>seen.push(value);
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:true}),source),true);assert.deepEqual(seen,[true]);
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:'yes'}),source),false);assert.equal(f.bridge.lastReject,'glance.fields');
+  assert.equal(f.bridge.receive(f.send('glance',{}),source),false);
+  f.bridge.view.glance=()=>{throw Error('view');};
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:false}),source),false);assert.equal(f.bridge.lastReject,'glance.view');
+  assert.notEqual(f.bridge.state,'unloaded');
+  for(const action of ['glanceToDeck','glanceEscape','glanceDismiss'])assert.equal(f.bridge.action(action),true);
+  assert.deepEqual(f.events.filter(e=>e.type==='action').map(e=>e.action),['glanceToDeck','glanceEscape','glanceDismiss']);
+  assert.equal(f.bridge.action('glanceOpen'),false);
+});
+test('Glance opens only an active, currently displayed member', () => {
+  const f = fixture();
+  const data = capture();
+  const key = data.subscriptions[0].subscriptionRef;
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+  assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', 'all'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', 'ffffffffffffffff'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', key), true);
+  assert.equal(f.events.at(-1).key, key);
+  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+});
+test('Alerts Retry is a payload-free action from an active display', () => {
+  const f = fixture();
+  assert.equal(f.bridge.action('retryReadings'), false);
+  assert.equal(f.bridge.receive(f.send('display', { data: capture() }), source), true);
+  assert.equal(f.bridge.action('retryReadings', 'all'), false);
+  assert.equal(f.bridge.action('retryReadings'), true);
+  const [sent] = f.events.filter(e => e.type === 'action');
+  assert.equal(sent.action, 'retryReadings');
+  assert.equal('tool' in sent || 'key' in sent, false);
+  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
+  assert.equal(f.bridge.action('retryReadings'), false);
+  assert.equal(f.events.filter(e => e.type === 'action').length, 1);
 });
 test('G3-96: reset events as CLI v0.5.59 emits them (kind, confirmedAt, confirmedAtBasis) are displayed, not rejected as data.schema',()=>{
   // Build 14d: the CLI sets kind on every reset event and a confirmation time on a confirmed one. Their schema nodes
@@ -536,4 +605,14 @@ test('macrevb-1290-1 late negotiation: looks before the first news message are r
   // Replayed once only: a later news message posts nothing more.
   assert.equal(f.bridge.receive(f.send('news',{items:[{id:'live',status:'confirmed',untilUnixMs:until}]}),source),true);
   assert.equal(looks().length,1);
+});
+test('b8-owner-63: the shell carries an optional boolean busy to the view; anything else is refused',()=>{
+  const seen=[];const f=fixture();f.bridge.view.shell=v=>seen.push(v);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:true}),source),true);
+  assert.equal(seen.at(-1)?.busy,true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:false}),source),true);
+  assert.equal(seen.at(-1)?.busy,false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:'yes'}),source),false);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),true);
+  assert.equal('busy' in seen.at(-1),false,'an older host that sends no busy leaves it out');
 });

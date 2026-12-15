@@ -67,7 +67,7 @@ class PerfReportTests(unittest.TestCase):
         idle = result["sections"]["idleCpu"]
         self.assertEqual((idle["samples"], idle["meanPercent"], idle["maxPercent"]), (60, 5.0, 5.0))
 
-    def test_budgets_are_reported_not_enforced(self):
+    def test_budgets_are_reported_per_metric(self):
         result = perf_report.build(self.directory(), cores=10)
         rows = {(r["name"], r["statistic"]): r for r in result["budgetCheck"]}
         self.assertEqual(rows[("attached visible ms", "median")]["status"], "within")
@@ -96,11 +96,36 @@ class PerfReportTests(unittest.TestCase):
         text = perf_report.markdown(perf_report.build(self.directory(), cores=10))
         self.assertIn("| attached open: visible (ms) | 10 | 104.5 | 108 |", text)
         self.assertIn("budget 200", text)
-        self.assertIn("report only", text)
+        self.assertIn("budgets enforced", text)
+        self.assertIn("Over budget:", text)
+        self.assertIn("- PERF OVER BUDGET: detached animation ms median = 454.5 > budget 400", text)
+        self.assertIn("3D porthole (D644): 12 fps cap while open", text)
+
+    def test_over_budget_lines_name_each_metric(self):
+        lines = perf_report.over_budget(perf_report.build(self.directory(), cores=10))
+        self.assertEqual(lines, ["PERF OVER BUDGET: detached animation ms median = 454.5 > budget 400",
+                                 "PERF OVER BUDGET: detached animation ms p90 = 458 > budget 400"])
+        self.assertEqual(perf_report.over_budget(perf_report.build(self.directory(), cores=10) | {"budgetCheck": []}), [])
+
+    def test_command_line_fails_on_an_over_budget_number_unless_report_only(self):
+        d = self.directory()
+        run = subprocess.run([sys.executable, os.path.join(HERE, "perf_report.py"), "--dir", d, "--cores", "10"], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("PERF OVER BUDGET: detached animation ms median = 454.5 > budget 400", run.stderr)
+        self.assertIn("PERF OVER BUDGET: detached animation ms p90 = 458 > budget 400", run.stderr)
+        soft = subprocess.run([sys.executable, os.path.join(HERE, "perf_report.py"), "--dir", d, "--cores", "10", "--report-only"], capture_output=True, text=True)
+        self.assertEqual(soft.returncode, 0, soft.stderr)
+        self.assertIn("PERF OVER BUDGET", soft.stderr)
+
+    def test_idle_cpu_over_budget_fails(self):
+        d = self.directory()
+        with open(os.path.join(d, "idle-cpu.txt"), "w") as handle:
+            handle.write(cpu(60, [(1, 9.0, "app"), (2, 4.0, "webcontent")]))
+        self.assertIn("PERF OVER BUDGET: idle CPU % mean = 13 > budget 10", perf_report.over_budget(perf_report.build(d, cores=10)))
 
     def test_command_line_writes_json_and_markdown_and_fails_on_a_problem(self):
         good = self.directory()
-        run = subprocess.run([sys.executable, os.path.join(HERE, "perf_report.py"), "--dir", good, "--cores", "10"], capture_output=True, text=True)
+        run = subprocess.run([sys.executable, os.path.join(HERE, "perf_report.py"), "--dir", good, "--cores", "10", "--report-only"], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
         with open(os.path.join(good, "perf-summary.json")) as handle:
             self.assertEqual(json.load(handle)["required"], 10)

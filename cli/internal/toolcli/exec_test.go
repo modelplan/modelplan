@@ -192,3 +192,39 @@ func TestCodexAppCLIIsTheOneBundleException(t *testing.T) {
 		}
 	}
 }
+
+// Owner decision D634 (2026-12-08): the agy inside Gemini.app (Contents/Helpers/agy, CodexBar PathEnvironment.swift,
+// Pulse AntigravityCLIUsage.swift locateCLI) may run at exactly its place. Every other program in that bundle, a
+// lookalike app name, an unclean spelling and a link that leaves the bundle stay refused.
+func TestGeminiAppAgyIsABundleException(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	apps := filepath.Join(home, "Applications")
+	bin := fakeAppTool(t, apps, "Gemini.app", "Contents/Helpers/agy")
+	if _, err := Command(context.Background(), bin, "--version"); err != nil {
+		t.Fatalf("Command(%s) refused: %v", bin, err)
+	}
+	if InsideOtherApp(bin) {
+		t.Fatal("the exact Gemini.app agy is reported as another app's program")
+	}
+	other := fakeAppTool(t, apps, "Gemini.app", "Contents/MacOS/Gemini")
+	helper := fakeAppTool(t, apps, "Gemini.app", "Contents/Helpers/other")
+	dotted := apps + "/Gemini.app/Contents/../Contents/Helpers/agy"
+	lookalike := fakeAppTool(t, apps, "Gemini Beta.app", "Contents/Helpers/agy")
+	outside := filepath.Join(t.TempDir(), "agy")
+	putExecutable(t, outside, "#!/bin/sh\nexit 0\n")
+	escapeApp := filepath.Join(apps, "Gemini.app")
+	if err := os.Remove(bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, bin); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := fakeAppTool(t, t.TempDir(), "Gemini.app", "Contents/Helpers/agy")
+	_ = escapeApp
+	for _, p := range []string{other, helper, dotted, lookalike, bin, elsewhere} {
+		if _, err := Command(context.Background(), p, "--version"); !errors.Is(err, ErrInsideAppBundle) {
+			t.Fatalf("Command(%s) err = %v, want refusal", p, err)
+		}
+	}
+}

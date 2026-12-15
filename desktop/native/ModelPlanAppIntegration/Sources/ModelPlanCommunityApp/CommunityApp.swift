@@ -141,22 +141,32 @@ import ModelPlanWire
         withExtendedLifetime((delegate, dock, surfaces)) { NSApplication.shared.run() }
     }
     @MainActor private static func runEngineRows() {
-        do {
-            let profile = ProfileRoot.current
-            let preferences = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile.applicationSupport,
-                                                                 defaultOpenAtLogin: profile.firstRunOpenAtLogin)
-            let app = EngineRowsEntry.make(configuration: .init(
-                executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"),
-                applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",
-                allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allowedKeys.contains($0.key) }),
-                minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
-                // D324: the installed app is the one that samples this Mac (resource plugin, default on).
-                installsResourcePlugin: true)
-            NSApplication.shared.delegate = app
-            // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
-            Task { @MainActor in LegacyAppNotice.presentIfNeeded() }
-            withExtendedLifetime(app) { NSApplication.shared.run() }
-        } catch { fputs("ModelPlan preferences could not load. Existing data was preserved.\n", stderr) }
+        let profile = ProfileRoot.current
+        // SWIFT-04: a failed open is shown (Retry / Quit) instead of ending the launch silently; lock contention from
+        // another copy is retried quietly first.
+        _ = NSApplication.shared
+        let language = SettingsLanguage.resolve(preferredLanguages: Locale.preferredLanguages)
+        let folder = profile.applicationSupport.appendingPathComponent("ModelPlan", isDirectory: true)
+        guard let preferences = PreferencesBootstrap.open({
+            try EngineRowsEntry.makeSettingsStore(applicationSupport: profile.applicationSupport,
+                                                  defaultOpenAtLogin: profile.firstRunOpenAtLogin)
+        }, report: { error in
+            fputs("ModelPlan preferences could not load. Existing data was preserved. \(error)\n", stderr)
+            DiagnosticsLog.shared.notice("lifecycle", "preferences-open-failed error=\(DiagnosticsLog.errorName(error))")
+        }, ask: { error in
+            PreferencesBootstrap.ask(PreferencesBootstrap.message(for: error, directory: folder, language: language))
+        }) else { return }
+        let app = EngineRowsEntry.make(configuration: .init(
+            executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"),
+            applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",
+            allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allowedKeys.contains($0.key) }),
+            minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
+            // D324: the installed app is the one that samples this Mac (resource plugin, default on).
+            installsResourcePlugin: true)
+        NSApplication.shared.delegate = app
+        // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
+        Task { @MainActor in LegacyAppNotice.presentIfNeeded() }
+        withExtendedLifetime(app) { NSApplication.shared.run() }
     }
 
 }

@@ -148,7 +148,7 @@ public enum FoundationSettingsMigration {
     }
     // Freeze the app-owned migration contract; future Settings fields do not silently gain migration.
     private static let migratedSettingsFields: Set<String> = [
-        "theme", "size", "motion", "transparency", "percentageMode", "showPercentages", "redBelow", "sliverAlert",
+        "theme", "size", "motion", "transparency", "percentageMode", "showPercentages", "redBelow", "yellowBelow", "sliverAlert",
         "showDock", "autoHide", "revealMilliseconds", "magnification", "showOverFullscreen", "followActiveDisplay",
         "dockEdge", "dockDisplayID", "dockAlongFraction", "openAtLogin", "automaticUpdates", "menuDisplay",
         "openShortcut", "dockShortcut", "language", "opening", "beatMilliseconds", "showProjectNames",

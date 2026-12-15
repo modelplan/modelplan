@@ -94,6 +94,99 @@ func New(base string, st *store.Store, version string) (*Client, error) {
 	}, nil
 }
 
+// NormalizeBase is the base a Client built from base would use (the default when empty, no trailing slash).
+func NormalizeBase(base string) string {
+	if base == "" {
+		base = DefaultBase
+	}
+	return strings.TrimRight(base, "/")
+}
+
+// StateFor is the part of the cached state that applies to base: its own verified publication,
+// pointer ETag, freshness, attempt spacing and backoff (all per source, AUD-01/AUD-03). A source
+// with nothing recorded gets an empty state (what Sync itself compares against).
+func StateFor(s store.State, base string) store.State {
+	base = NormalizeBase(base)
+	if s.Base == base {
+		return ownOnly(s)
+	}
+	if o, ok := s.Sources[base]; ok {
+		o.Base = base
+		return ownOnly(o)
+	}
+	o := store.State{Base: base}
+	if s.OtherBase == base { // written by an older client: this source's failed attempts beside another's publication
+		o.LastAttemptAt, o.NextCheckAt, o.Failures = s.OtherAttemptAt, s.OtherNextCheckAt, s.OtherFailures
+	}
+	return o
+}
+
+// ownOnly drops what a state holds for other sources.
+func ownOnly(s store.State) store.State {
+	s.Sources = nil
+	s.OtherBase, s.OtherAttemptAt, s.OtherNextCheckAt, s.OtherFailures = "", time.Time{}, time.Time{}, 0
+	return s
+}
+
+// maxSources bounds how many sources the index remembers besides the displayed one.
+const maxSources = 8
+
+// mergeState records own (this client's source after an attempt) into cached. own becomes the
+// displayed publication when it is already the displayed source, when nothing is displayed, or when
+// it has just verified a publication new to it (switched); otherwise the displayed publication and
+// every other source's state stay exactly as cached and own is kept beside them (AUD-01).
+func mergeState(cached, own store.State, switched bool) store.State {
+	sources := map[string]store.State{}
+	if cached.OtherBase != "" { // fold in what an older client recorded
+		sources[cached.OtherBase] = StateFor(cached, cached.OtherBase)
+	}
+	for k, v := range cached.Sources {
+		sources[k] = ownOnly(v)
+	}
+	var out store.State
+	if cached.Base == own.Base || cached.PublicationID == "" || switched {
+		out = ownOnly(own)
+		if cached.Base != own.Base && cached.Base != "" && (cached.PublicationID != "" || !cached.LastAttemptAt.IsZero()) {
+			sources[cached.Base] = ownOnly(cached)
+		}
+	} else {
+		out = ownOnly(cached)
+		sources[own.Base] = ownOnly(own)
+		if own.LastError != "" { // the last attempt failed: report it, as before, without touching the schedule
+			out.LastError = own.LastError
+		}
+	}
+	delete(sources, out.Base)
+	for len(sources) > maxSources { // forget the source looked at least recently
+		oldest := ""
+		for k, v := range sources {
+			if oldest == "" || v.LastAttemptAt.Before(sources[oldest].LastAttemptAt) {
+				oldest = k
+			}
+		}
+		delete(sources, oldest)
+	}
+	if len(sources) > 0 {
+		out.Sources = sources
+	}
+	return out
+}
+
+// keepHashes is every client component the index still names, so pruning never removes another
+// source's verified copy.
+func keepHashes(s store.State) map[string]bool {
+	keep := map[string]bool{}
+	if s.ComponentHash != "" {
+		keep[s.ComponentHash] = true
+	}
+	for _, o := range s.Sources {
+		if o.ComponentHash != "" {
+			keep[o.ComponentHash] = true
+		}
+	}
+	return keep
+}
+
 // DisplayBase returns a URL suitable for display, without credentials, query or fragment.
 func DisplayBase(base string) string {
 	if base == "" {
@@ -161,20 +254,19 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	}
 	defer unlock()
 
-	st, err := c.Store.State()
+	cached, err := c.Store.State()
 	if err != nil {
 		return Result{}, err
 	}
-	cached := st
-	if st.Base != c.Base { // another source: nothing cached is comparable
-		st = store.State{Base: c.Base}
-	}
+	// This source's own publication and schedule; what other sources recorded is left as it is.
+	st := StateFor(cached, c.Base)
+	displayed := cached.Base == st.Base
 	now := c.Now()
 	nextCheck := st.NextCheckAt
 	if nextCheck.IsZero() { // caches written before interval jitter
 		nextCheck = st.CheckedAt.Add(c.checkInterval(st, now))
 	}
-	if force && !cached.LastAttemptAt.IsZero() && cached.Base == c.Base && now.Sub(cached.LastAttemptAt) < c.ForceInterval && !now.Before(cached.LastAttemptAt) {
+	if force && !st.LastAttemptAt.IsZero() && now.Sub(st.LastAttemptAt) < c.ForceInterval && !now.Before(st.LastAttemptAt) {
 		// a forced refresh runs at most once per MinForceInterval per machine
 		return Result{PublicationID: st.PublicationID, Skipped: true}, nil
 	}
@@ -191,27 +283,87 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	}
 	now = c.Now()
 	st.LastAttemptAt = now
-	res, err := c.sync(ctx, &st)
+	keepLegacyManifests(c.Store, cached)
+	res, err := c.sync(ctx, &st, displayed, keepHashes(cached))
 	if err != nil {
-		if cached.Base != c.Base && cached.PublicationID != "" {
-			st = cached // the failed source must not cost the verified publication
-			st.LastAttemptAt = now
-		}
+		// A failed source never costs another source's verified publication or schedule: its attempt
+		// and backoff are recorded in its own state only (mergeState keeps the displayed one).
 		st.LastError = err.Error()
-		if cached.Base == c.Base || cached.PublicationID == "" {
-			st.Failures++
-			st.NextCheckAt = now.Add(c.failureWait(st, err, now))
-		}
+		st.Failures++
+		st.NextCheckAt = now.Add(c.failureWait(st, err, now))
 	} else {
 		st.LastError = ""
 		st.Failures = 0
 		st.CheckedAt = now
 		st.NextCheckAt = now.Add(c.checkInterval(st, now) + c.Jitter())
 	}
-	if serr := c.Store.SaveState(st); err == nil {
+	out := mergeState(cached, st, err == nil && res.Switched)
+	// manifest.json holds the displayed source's manifest (what every other reader opens); state.json is
+	// written last, so a reader never sees the new index before its manifest.
+	if merr := showManifest(c.Store, out); err == nil && merr != nil {
+		err = merr
+	}
+	if serr := c.Store.SaveState(out); err == nil {
 		err = serr
 	}
 	return res, err
+}
+
+// readManifest returns the verified manifest a source's state names. The displayed source reads manifest.json,
+// what every reader opens, so damage to it is reported (never hidden behind a copy); another source reads its own
+// hash-addressed copy, else manifest.json (caches written before the copies) when that holds the same bytes.
+func readManifest(s *store.Store, publicationID, manifestHash string, displayed bool) ([]byte, error) {
+	paths := []string{s.ManifestPath(publicationID)}
+	if !displayed {
+		if !idRe.MatchString(publicationID) || !hashRe.MatchString(manifestHash) {
+			return nil, errors.New("cache: manifest hash mismatch")
+		}
+		paths = []string{s.ManifestCopyPath(publicationID, manifestHash), s.ManifestPath(publicationID)}
+	}
+	for _, p := range paths {
+		if mb, err := os.ReadFile(p); err == nil && sum(mb) == manifestHash {
+			return mb, nil
+		}
+	}
+	return nil, errors.New("cache: manifest hash mismatch")
+}
+
+// keepLegacyManifests gives every manifest the index names its hash-addressed copy when it is still only in
+// manifest.json (a cache written before the copies, or by an older client), so no later write to manifest.json can
+// cost a source its verified manifest (macrevb-1515-2, legacy caches). Sync calls it under sync.lock before
+// anything can rewrite manifest.json; a copy is written only for bytes that hash to the indexed value.
+func keepLegacyManifests(s *store.Store, cached store.State) {
+	states := []store.State{cached}
+	for _, o := range cached.Sources {
+		states = append(states, o)
+	}
+	for _, o := range states {
+		if !idRe.MatchString(o.PublicationID) || !hashRe.MatchString(o.ManifestHash) {
+			continue
+		}
+		if b, err := os.ReadFile(s.ManifestCopyPath(o.PublicationID, o.ManifestHash)); err == nil && sum(b) == o.ManifestHash {
+			continue
+		}
+		if mb, err := os.ReadFile(s.ManifestPath(o.PublicationID)); err == nil && sum(mb) == o.ManifestHash {
+			_ = s.PutManifestCopy(o.PublicationID, o.ManifestHash, mb)
+		}
+	}
+}
+
+// showManifest makes manifest.json hold the manifest of the displayed publication. Another source with the same
+// publication ID keeps its own copy beside it.
+func showManifest(s *store.Store, displayed store.State) error {
+	if displayed.PublicationID == "" {
+		return nil
+	}
+	if mb, err := os.ReadFile(s.ManifestPath(displayed.PublicationID)); err == nil && sum(mb) == displayed.ManifestHash {
+		return nil
+	}
+	mb, err := readManifest(s, displayed.PublicationID, displayed.ManifestHash, false)
+	if err != nil {
+		return nil // nothing verified to show; Load reports the mismatch as before
+	}
+	return s.PutManifest(displayed.PublicationID, mb)
 }
 
 // checkInterval is the pointer check interval for a verified publication: PendingResetCheckInterval
@@ -237,12 +389,15 @@ func ResetPending(s *store.Store, st store.State, now time.Time) bool {
 	if err != nil || sum(b) != st.ComponentHash {
 		return false
 	}
-	var o struct {
-		Data struct {
-			Resets []json.RawMessage `json:"resets"`
-		} `json:"data"`
+	// The same decode path as the digest: a schemaVersion 2 body carries its resets inside the record table.
+	data, err := digest.ClientData(b)
+	if err != nil {
+		return false
 	}
-	return json.Unmarshal(b, &o) == nil && HasPendingReset(o.Data.Resets, now)
+	var o struct {
+		Resets []json.RawMessage `json:"resets"`
+	}
+	return json.Unmarshal(data, &o) == nil && HasPendingReset(o.Resets, now)
 }
 
 // failureWait is the delay before the next unforced check after n consecutive failures:
@@ -308,8 +463,9 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 		Confirms    string    `json:"confirms"`
 		PublishedAt time.Time `json:"publishedAt"`
 		Schedule    *struct {
-			From    time.Time `json:"from"`
-			Through time.Time `json:"through"`
+			Precision string    `json:"precision"`
+			From      time.Time `json:"from"`
+			Through   time.Time `json:"through"`
 		} `json:"schedule"`
 	}
 	var announced []record
@@ -339,6 +495,11 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 				end = r.Schedule.From
 			}
 			if !end.IsZero() {
+				// A date-only marker denotes the whole final calendar day (resetevents.scheduleEnd), so the
+				// awaiting-confirmation day starts when that day ends, not at its midnight marker.
+				if r.Schedule.Precision == "date" {
+					end = end.AddDate(0, 0, 1)
+				}
 				until = end.Add(awaitingConfirmation)
 			}
 		} else if !r.PublishedAt.IsZero() {
@@ -380,12 +541,12 @@ func waitForCheck(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
-	// The unchanged-publication shortcuts below hold only while the cached copy still verifies;
-	// a missing or damaged object is fetched again through the full verification path.
+func (c *Client) sync(ctx context.Context, st *store.State, displayed bool, keep map[string]bool) (Result, error) {
+	// The unchanged-publication shortcuts below hold only while this source's cached copy still
+	// verifies; a missing or damaged object is fetched again through the full verification path.
 	etag, cacheOK := "", false
 	if st.PublicationID != "" {
-		_, _, err := Load(c.Store)
+		_, err := loadOwn(c.Store, *st, displayed)
 		cacheOK = err == nil
 	}
 	if cacheOK {
@@ -396,10 +557,10 @@ func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
 		return Result{}, err
 	}
 	if status == http.StatusNotModified {
-		if _, _, err := Load(c.Store); err != nil {
+		if _, err := loadOwn(c.Store, *st, displayed); err != nil {
 			return Result{}, err
 		}
-		c.syncCachedCalendar(ctx, *st)
+		c.syncCachedCalendar(ctx, *st, displayed)
 		return Result{PublicationID: st.PublicationID, NotModified: true}, nil
 	}
 	var p pointer
@@ -410,11 +571,11 @@ func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
 		return Result{}, errors.New("pointer: unsupported schema or malformed ids")
 	}
 	if cacheOK && p.PublicationID == st.PublicationID && p.ManifestHash == st.ManifestHash {
-		if _, _, err := Load(c.Store); err != nil {
+		if _, err := loadOwn(c.Store, *st, displayed); err != nil {
 			return Result{}, err
 		}
 		st.ETag = newTag
-		c.syncCachedCalendar(ctx, *st)
+		c.syncCachedCalendar(ctx, *st, displayed)
 		return Result{PublicationID: p.PublicationID, NotModified: true}, nil
 	}
 
@@ -435,7 +596,7 @@ func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
 
 	name := digest.ComponentClient
 	comp, ok := m.Components[name]
-	if !ok || comp.SchemaVersion != 1 || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxObjectBytes {
+	if !ok || (comp.SchemaVersion != 1 && comp.SchemaVersion != 2) || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxObjectBytes {
 		return Result{}, errors.New("manifest: no supported client component")
 	}
 	ob, err := c.Store.Object(comp.Hash)
@@ -454,17 +615,30 @@ func (c *Client) sync(ctx context.Context, st *store.State) (Result, error) {
 	if err := c.Store.PutObject(comp.Hash, ob); err != nil {
 		return Result{}, err
 	}
-	if err := c.Store.PutManifest(p.PublicationID, mb); err != nil {
+	// Kept by hash: manifest.json is rewritten only for the displayed source, after mergeState (macrevb-1515-2).
+	if err := c.Store.PutManifestCopy(p.PublicationID, p.ManifestHash, mb); err != nil {
 		return Result{}, err
 	}
 	prev := st.ComponentHash
 	st.PublicationID, st.ManifestHash, st.PublishedAt = p.PublicationID, p.ManifestHash, m.PublishedAt
 	st.Component, st.ComponentHash, st.ETag = name, comp.Hash, newTag
 	st.VerifiedAt = c.Now()
-	keep := map[string]bool{comp.Hash: true, prev: true}
+	keep[comp.Hash], keep[prev] = true, true
 	c.syncCalendar(ctx, m, keep)
 	c.Store.Prune(keep)
 	return Result{PublicationID: p.PublicationID, Switched: true}, nil
+}
+
+// LoadFor returns base's own verified publication and state (StateFor), whichever source is displayed: what a
+// scheduler for base decides its cadence on (macrevb-1515-3).
+func LoadFor(s *store.Store, base string) (*digest.Digest, store.State, error) {
+	cached, err := s.State()
+	own := StateFor(cached, base)
+	if err != nil {
+		return nil, own, err
+	}
+	d, err := loadOwn(s, own, cached.Base == own.Base)
+	return d, own, err
 }
 
 // Load returns the digest of the current verified publication without touching the network.
@@ -473,36 +647,51 @@ func Load(s *store.Store) (*digest.Digest, store.State, error) {
 	if err != nil {
 		return nil, st, err
 	}
+	d, err := loadState(s, st)
+	return d, st, err
+}
+
+// LoadOwn verifies and parses the publication that one source's state names (see StateFor); displayed says
+// whether that source is the displayed one.
+func LoadOwn(s *store.Store, st store.State, displayed bool) (*digest.Digest, error) {
+	return loadOwn(s, st, displayed)
+}
+
+// loadState verifies and parses the displayed publication that st names.
+func loadState(s *store.Store, st store.State) (*digest.Digest, error) { return loadOwn(s, st, true) }
+
+func loadOwn(s *store.Store, st store.State, displayed bool) (*digest.Digest, error) {
 	if st.ComponentHash == "" {
-		return nil, st, ErrNoData
+		return nil, ErrNoData
 	}
 	b, err := s.Object(st.ComponentHash)
 	if err != nil {
-		return nil, st, ErrNoData
+		return nil, ErrNoData
 	}
-	mb, err := os.ReadFile(s.ManifestPath(st.PublicationID))
-	if err != nil || sum(mb) != st.ManifestHash {
-		return nil, st, errors.New("cache: manifest hash mismatch")
+	mb, err := readManifest(s, st.PublicationID, st.ManifestHash, displayed)
+	if err != nil {
+		return nil, err
 	}
 	var m manifest
 	if err = json.Unmarshal(mb, &m); err != nil {
-		return nil, st, err
+		return nil, err
 	}
 	if m.PublicationID != st.PublicationID {
-		return nil, st, errors.New("cache: publication mismatch")
+		return nil, errors.New("cache: publication mismatch")
 	}
 	if st.Component != digest.ComponentClient || st.ComponentHash != m.Components[digest.ComponentClient].Hash {
-		return nil, st, errors.New("cache: client component mismatch")
+		return nil, errors.New("cache: client component mismatch")
 	}
 	if err = verify(m, b); err != nil {
-		return nil, st, err
+		return nil, err
 	}
 	d, err := digest.Parse(st.Component, b)
 	if err != nil {
-		return nil, st, err
+		return nil, err
 	}
 	d.PublicationID, d.PublishedAt = m.PublicationID, m.PublishedAt
-	return d, st, nil
+	d.CheckedAt = st.CheckedAt
+	return d, nil
 }
 
 func (c *Client) get(ctx context.Context, path, etag string) ([]byte, string, int, error) {
@@ -577,7 +766,7 @@ func verify(m manifest, ob []byte) error {
 	}
 	for _, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar", "client"} {
 		r, ok := m.Components[name]
-		if !ok || (r.SchemaVersion != 1 && r.SchemaVersion != 2) || (name == "client" && r.SchemaVersion != 1) || !hashRe.MatchString(r.Hash) || r.Bytes < 2 || r.Bytes > 50000000 {
+		if !ok || (r.SchemaVersion != 1 && r.SchemaVersion != 2) || !hashRe.MatchString(r.Hash) || r.Bytes < 2 || r.Bytes > 50000000 {
 			return errors.New("manifest: invalid references")
 		}
 	}
@@ -598,10 +787,14 @@ func verify(m manifest, ob []byte) error {
 		return errors.New("client: hash or size mismatch")
 	}
 	var c struct {
-		Dependencies map[string]string `json:"dependencies"`
+		SchemaVersion int               `json:"schemaVersion"`
+		Dependencies  map[string]string `json:"dependencies"`
 	}
 	if err := json.Unmarshal(ob, &c); err != nil {
 		return err
+	}
+	if c.SchemaVersion != r.SchemaVersion { // 1: plain data; 2: record-packed data (digest.Parse expands it)
+		return errors.New("client: schema version differs from manifest")
 	}
 	if len(c.Dependencies) != 4 {
 		return errors.New("client: incompatible dependencies")

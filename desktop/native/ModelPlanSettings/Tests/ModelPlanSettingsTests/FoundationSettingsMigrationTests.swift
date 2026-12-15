@@ -179,7 +179,7 @@ final class FoundationSettingsMigrationTests: XCTestCase {
     func testAllSettingsChoicesRoundTripWithoutReaderConsentOrUnknownData() throws {
         var original = SettingsPreferences()
         original.theme = .night; original.size = .large; original.motion = .on; original.transparency = .on
-        original.percentageMode = .used; original.showPercentages = false; original.redBelow = 10; original.sliverAlert = false
+        original.percentageMode = .used; original.showPercentages = false; original.redBelow = 10; original.yellowBelow = 60; original.sliverAlert = false
         original.showDock = false; original.autoHide = false; original.revealMilliseconds = 300; original.magnification = .strong
         original.showOverFullscreen = true; original.followActiveDisplay = true
         original.dockEdge = .left; original.dockDisplayID = "synthetic-offline-uuid"; original.dockAlongFraction = 0.25
@@ -200,14 +200,14 @@ final class FoundationSettingsMigrationTests: XCTestCase {
         guard case .create(let candidate) = result else { return XCTFail("Expected candidate") }
         let document = try XCTUnwrap(try JSONSerialization.jsonObject(with: candidate.document) as? [String: Any])
         let settings = try XCTUnwrap(document["settings"] as? [String: Any])
-        let expectedKeys: Set<String> = ["theme", "size", "motion", "transparency", "percentageMode", "showPercentages", "redBelow", "sliverAlert", "showDock", "autoHide", "revealMilliseconds", "magnification", "showOverFullscreen", "followActiveDisplay", "dockEdge", "dockDisplayID", "dockAlongFraction", "openAtLogin", "automaticUpdates", "menuDisplay", "openShortcut", "dockShortcut", "language", "opening", "beatMilliseconds", "showProjectNames", "notifications", "subscriptions", "subscriptionSettings", "onboarding", "helpHints"]
+        let expectedKeys: Set<String> = ["theme", "size", "motion", "transparency", "percentageMode", "showPercentages", "redBelow", "yellowBelow", "sliverAlert", "showDock", "autoHide", "revealMilliseconds", "magnification", "showOverFullscreen", "followActiveDisplay", "dockEdge", "dockDisplayID", "dockAlongFraction", "openAtLogin", "automaticUpdates", "menuDisplay", "openShortcut", "dockShortcut", "language", "opening", "beatMilliseconds", "showProjectNames", "notifications", "subscriptions", "subscriptionSettings", "onboarding", "helpHints"]
         XCTAssertEqual(Set(settings.keys), expectedKeys)
         XCTAssertFalse(String(decoding: candidate.document, as: UTF8.self).contains("DO_NOT_EXPORT_CANARY"))
         let restored = try JSONDecoder().decode(SettingsPreferences.self, from: JSONSerialization.data(withJSONObject: settings))
         XCTAssertEqual(restored.theme, .night); XCTAssertEqual(restored.size, .large)
         XCTAssertEqual(restored.motion, .on); XCTAssertEqual(restored.transparency, .on)
         XCTAssertEqual(restored.percentageMode, .used); XCTAssertFalse(restored.showPercentages)
-        XCTAssertEqual(restored.redBelow, 10); XCTAssertFalse(restored.sliverAlert)
+        XCTAssertEqual(restored.redBelow, 10); XCTAssertEqual(restored.yellowBelow, 60); XCTAssertFalse(restored.sliverAlert)
         XCTAssertFalse(restored.showDock); XCTAssertFalse(restored.autoHide)
         XCTAssertEqual(restored.revealMilliseconds, 300); XCTAssertEqual(restored.magnification, .strong)
         XCTAssertTrue(restored.showOverFullscreen); XCTAssertTrue(restored.followActiveDisplay)

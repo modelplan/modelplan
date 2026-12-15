@@ -9,9 +9,11 @@ import type { WireCockpitData,WireRow,WireAccount } from '../generated/wire.js';
 // membership even when a reading is unavailable (cli/internal/rows/build.go). Rows without this surface get no tab, column,
 // HUD row or caution. Fallback keys are numbered over the same rows as the native catalogue.
 export const dockRows=(data:WireCockpitData):readonly WireRow[]=>data.projection.rows.filter(row=>row.surfaces.includes('dock'));
-/** The engine's unavailable ZCode station carries only tool membership. */
+/** The engine's unavailable ZCode station: an established subscription (read before on this Mac, proven by the engine)
+ *  with no reading now. It carries no numbers, a failure code, and the last verified subscriptionRef when one is known
+ *  (b8-owner-61; Pulse AppSettings+Accounts.shownAccounts keeps an enabled account's slot). */
 export function unavailableZCodeMember(row:WireRow,account:WireAccount):boolean{
- return row.id==='zai'&&account.route==='unknown'&&account.valueState==='none'&&!account.subscriptionRef;
+ return row.id==='zai'&&account.route==='unknown'&&account.valueState==='none';
 }
 // D244 (owner 2026-11-13): one saved order for the widget, the cockpit and Settings (Settings › Subscriptions).
 // Members the saved order names come first, in that order; the rest keep the emitted order after them — the same
@@ -46,8 +48,11 @@ export function setSeenSubscriptions(ids:readonly string[]|null):boolean{
  *  empty set until fresh seen state arrives; a page that never got one keeps today's rule. */
 export function forgetSeenSubscriptions():boolean{return seenSubscriptions!==null&&seenSubscriptions.size>0?setSeenSubscriptions([]):false;}
 const goodReading=(account:WireAccount)=>account.valueState==='current'||account.valueState==='retained';
-/** Whether decision 3 lets this member have a column (and a ring); always true without a host seen set. */
-export const seenMember=(member:{key:string;account:WireAccount}):boolean=>seenSubscriptions===null||seenSubscriptions.has(member.key)||goodReading(member.account);
+/** Whether decision 3 lets this member have a column (and a ring); always true without a host seen set. b8-owner-61: the
+ *  engine's established placeholder was read on this Mac by proof (its membership), so it keeps its column even when its
+ *  key was never in the host's set (ZCode's sign-in keeps no verified ref, so its key is a session fallback). The native
+ *  widget applies the same rule (EngineDockContentProvider). */
+export const seenMember=(member:{key:string;row:WireRow;account:WireAccount}):boolean=>seenSubscriptions===null||seenSubscriptions.has(member.key)||goodReading(member.account)||unavailableZCodeMember(member.row,member.account);
 /** Members kept out by decision 3 (never read on this Mac): the alert list still gives them their grey line. */
 export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[]{
  return seenSubscriptions===null?[]:emittedMembers(data).filter(m=>!hiddenMembers.has(m.key)&&!seenMember(m));

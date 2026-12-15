@@ -13,7 +13,7 @@ const files=(dir,pick)=>readdirSync(new URL(dir,root),{recursive:true}).filter(p
 const code=text=>text.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').filter(l=>!/^\s*\/\//.test(l)).map(l=>l.replace(/\s\/\/\s.*$/,'')).join('\n');
 const cjk=/[一-鿿]/;
 // Page code: src/*.ts and the study modules outside strings/ (i18n.js and views.js only carry CJK ranges in a regexp).
-const pageCode=[...files('src/',f=>f.endsWith('.ts')&&!f.endsWith('.d.ts')),
+const pageCode=[...files('src/',f=>f.endsWith('.ts')&&!f.endsWith('.d.ts')&&!f.startsWith('strings/')),
  ...files('study/rocket-r1/',f=>f.endsWith('.js')&&!f.startsWith('strings')&&f!=='i18n.js')];
 
 test('no page code chooses a language inline: no locale ternary, no CJK literal outside the string tables',()=>{

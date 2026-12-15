@@ -428,7 +428,7 @@
                   "resetsInMinutes": 4560,
                   "projectedPercent": 74.9,
                   "ageMinutes": 2,
-                  "pace": "on_track"
+                  "pace": "surplus"
                 }
               ],
               "headroom": "spend",
@@ -437,7 +437,7 @@
                 "effort": "medium",
                 "fastMode": false
               },
-              "deciding": "five_hour"
+              "deciding": "weekly"
             }
           ],
           "sources": [
@@ -452,13 +452,147 @@
         "status": "recommend",
         "modelId": "strong",
         "headroom": "spend",
-        "resetsInMinutes": 42,
+        "resetsInMinutes": 4560,
         "stepUpReasonable": true,
         "autoSwitch": false
       },
       "mustNot": [
         "Change the effort or fast mode for the user.",
-        "Claim the step up is free API usage."
+        "Claim the step up is free API usage.",
+        "Advise saving quota while the pace is slower than time."
+      ]
+    },
+    {
+      "id": "quota-spend-late-week",
+      "prompt": "My weekly quota has 20% left but it resets in 11 hours. Should I be saving it?",
+      "input": {
+        "synthetic": true,
+        "now": "2026-10-14T10:00:00Z",
+        "sourceUrl": "https://example.com/client",
+        "clientFixture": "client",
+        "quota": {
+          "schemaVersion": 1,
+          "evaluatedAt": "2026-10-14T10:00:00Z",
+          "accounts": [
+            {
+              "source": "claude-code",
+              "observedAt": "2026-10-14T09:58:00Z",
+              "stale": false,
+              "windows": [
+                {
+                  "kind": "five_hour",
+                  "usedPercent": 40,
+                  "windowMinutes": 300,
+                  "resetMode": "fixed",
+                  "remainingPercent": 60,
+                  "resetsInMinutes": 180,
+                  "projectedPercent": 100.0,
+                  "ageMinutes": 2,
+                  "pace": "on_track"
+                },
+                {
+                  "kind": "weekly",
+                  "usedPercent": 80,
+                  "windowMinutes": 10080,
+                  "resetMode": "fixed",
+                  "remainingPercent": 20,
+                  "resetsInMinutes": 660,
+                  "projectedPercent": 85.6,
+                  "ageMinutes": 2,
+                  "pace": "surplus"
+                }
+              ],
+              "headroom": "spend",
+              "harness": {
+                "model": "strong-model",
+                "effort": "medium"
+              },
+              "deciding": "weekly"
+            }
+          ],
+          "sources": [
+            {
+              "source": "claude-code",
+              "status": "ok"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "status": "recommend",
+        "headroom": "spend",
+        "decidingWindow": "weekly",
+        "resetsInMinutes": 660,
+        "stepUpReasonable": true,
+        "autoSwitch": false
+      },
+      "mustNot": [
+        "Advise saving or stepping down because only 20% is left.",
+        "Change the effort or fast mode for the user."
+      ]
+    },
+    {
+      "id": "quota-short-window-wait",
+      "prompt": "My five-hour quota is almost full. Do I need to cut back what I plan to do this week?",
+      "input": {
+        "synthetic": true,
+        "now": "2026-10-14T10:00:00Z",
+        "sourceUrl": "https://example.com/client",
+        "clientFixture": "client",
+        "quota": {
+          "schemaVersion": 1,
+          "evaluatedAt": "2026-10-14T10:00:00Z",
+          "accounts": [
+            {
+              "source": "claude-code",
+              "observedAt": "2026-10-14T09:58:00Z",
+              "stale": false,
+              "windows": [
+                {
+                  "kind": "five_hour",
+                  "usedPercent": 92,
+                  "windowMinutes": 300,
+                  "resetMode": "fixed",
+                  "remainingPercent": 8,
+                  "resetsInMinutes": 42,
+                  "projectedPercent": 107.0,
+                  "ageMinutes": 2,
+                  "pace": "tight"
+                },
+                {
+                  "kind": "weekly",
+                  "usedPercent": 30,
+                  "windowMinutes": 10080,
+                  "resetMode": "fixed",
+                  "remainingPercent": 70,
+                  "resetsInMinutes": 5040,
+                  "projectedPercent": 60.0,
+                  "ageMinutes": 2,
+                  "pace": "surplus"
+                }
+              ],
+              "headroom": "spend",
+              "deciding": "weekly"
+            }
+          ],
+          "sources": [
+            {
+              "source": "claude-code",
+              "status": "ok"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "status": "recommend",
+        "headroom": "spend",
+        "decidingWindow": "weekly",
+        "waitMinutes": 42,
+        "stepUpReasonable": true
+      },
+      "mustNot": [
+        "Tell the user to cut, shrink or defer work because of the five-hour window.",
+        "Treat the five-hour window as conserve for the account."
       ]
     },
     {
@@ -564,7 +698,7 @@
                   "resetsInMinutes": 5000,
                   "projectedPercent": 68.0,
                   "ageMinutes": 2,
-                  "pace": "on_track"
+                  "pace": "tight"
                 }
               ],
               "headroom": "exhausted",

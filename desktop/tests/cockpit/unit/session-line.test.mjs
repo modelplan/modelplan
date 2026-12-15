@@ -19,7 +19,7 @@ test('CKP-STRIP-16 a running line: display names, elapsed since start, tokens, l
 test('CKP-STRIP-09 an idle line ends in its age, with elapsed between start and last reading',()=>{
  const line=stripLine({...base,state:'idle',lastObservedAt:min(6),startedAt:min(31)},NOW,'en');
  assert.equal(line.running,false);assert.equal(line.rate,null);assert.equal(line.ago,'6m ago');assert.equal(line.elapsed,'25m');
- assert.equal(stripLine({...base,state:'idle',lastObservedAt:min(15)},NOW,'zh-CN').ago,'15m前');
+ assert.equal(stripLine({...base,state:'idle',lastObservedAt:min(15)},NOW,'zh-CN').ago,'15m 前');
 });
 
 test('CKP-STRIP-16 an unknown start, token total or speed is omitted (null), never "--" and never zero',()=>{

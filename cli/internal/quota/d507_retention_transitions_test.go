@@ -71,7 +71,6 @@ func TestD507RetentionTransitions(t *testing.T) {
 				}
 			}
 
-			// Past the keep ceiling the reading is gone, and it says stale, not "not read yet".
 			expired := observe(nativeKeep + 2*time.Minute)
 			if expired.account != nil {
 				t.Fatal("a reading past the keep ceiling is shown")

@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,6 +26,14 @@ def log(cases):
 
 
 class PlanTests(unittest.TestCase):
+    def test_d709_frozen_tests_are_reported_without_disabling_their_behaviour_neighbours(self):
+        pkg = {**PKG, "rocketReport": ["FastLater", "Window/testC"]}
+        _, required, _ = partition.plan(pkg, LISTED, "gui")
+        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
+        self.assertEqual(required, ["Mod.Window/testHostedOnly"])
+        self.assertEqual(report, ["Mod.FastLater/testB", "Mod.Window/testC"])
+        self.assertEqual(args, ["--filter", r"^Mod\.FastLater/", "--filter", r"^Mod\.Window/testC$"])
+
     def test_legs_partition_the_listed_suite_exactly(self):
         _, gui, summary = partition.plan(PKG, LISTED, "gui")
         _, headless, _ = partition.plan(PKG, LISTED, "headless")
@@ -160,6 +170,67 @@ class OwnerGuiTests(unittest.TestCase):
         self.assertEqual(hosted, ["--skip", "GeneratedPortTests", "--skip", r"^Mod\.(Fast)/", "--skip", r"^Mod\.(Window)/"])
         self.assertEqual(owner, ["--skip", "GeneratedPortTests", "--filter", r"^Mod\.(Window)/"])
 
+    def test_a_disabled_hosted_leg_leaves_no_gui_class_unrun(self):
+        """Review macrevc-1485-6: while the hosted leg runs nothing, the owner leg takes the whole GUI share."""
+        _, gui, _ = partition.plan(OWNER, LISTED, "gui")
+        args, owner, summary = partition.plan(OWNER, LISTED, "owner-gui", hosted_disabled=True)
+        _, headless, _ = partition.plan(OWNER, LISTED, "headless")
+        self.assertEqual(owner, gui)
+        self.assertEqual(owner, ["Mod.FastLater/testB", "Mod.Window/testC", "Mod.Window/testHostedOnly"])
+        self.assertEqual(sorted(owner + headless), sorted(i for i in LISTED if "GeneratedPortTests" not in i))
+        self.assertEqual(args, ["--skip", "GeneratedPortTests", "--skip", r"^Mod\.(Fast)/"])
+        self.assertEqual((summary["owner-gui"], summary["hosted-gui"]), (3, 0))
+        # without the switch the owner leg still runs only the ownerGui classes
+        self.assertEqual(partition.plan(OWNER, LISTED, "owner-gui")[1], ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+
+    def test_hosted_only_tests_are_never_selected_on_the_owner_leg_and_the_partition_stays_complete(self):
+        """Review macrevb-1485-6 round 2: a hosted-only test would only skip on the owner Mac and certify green unrun."""
+        pkg = {**OWNER, "hostedOnly": ["Window/testHostedOnly"]}
+        args, owner, summary = partition.plan(pkg, LISTED, "owner-gui", hosted_disabled=True)
+        _, headless, _ = partition.plan(pkg, LISTED, "headless")
+        self.assertEqual(owner, ["Mod.FastLater/testB", "Mod.Window/testC"])
+        self.assertEqual(summary["hostedOnlyUnrun"], ["Mod.Window/testHostedOnly"])
+        self.assertIn(r"^Mod\.Window/testHostedOnly$", args)
+        suite = [i for i in LISTED if "GeneratedPortTests" not in i]
+        self.assertEqual(sorted(owner + headless + summary["hostedOnlyUnrun"]), sorted(suite), "owner + headless + hostedOnly = the suite")
+        # a narrowed run keeps the exclusion in its arguments
+        nargs, nowner, _ = partition.plan(pkg, LISTED, "owner-gui", only=["Window"], hosted_disabled=True)
+        self.assertEqual(nowner, ["Mod.Window/testC"])
+        self.assertIn(r"^Mod\.Window/testHostedOnly$", nargs)
+        # executing or skipping it on the owner leg is an error, never an accepted skip
+        ok = log([("Mod.FastLater/testB", "passed"), ("Mod.Window/testC", "passed")])
+        self.assertEqual([], partition.verify(pkg, owner, ok, "owner-gui"))
+        skipped = ok + "\n" + log([("Mod.Window/testHostedOnly", "skipped")])
+        self.assertTrue(any("testHostedOnly" in e for e in partition.verify(pkg, owner, skipped, "owner-gui")))
+        # a missing hostedOnly test is a stale manifest; with the hosted leg on, the list changes nothing
+        with self.assertRaises(partition.PartitionError):
+            partition.plan({**OWNER, "hostedOnly": ["Window/testGone"]}, LISTED, "owner-gui", hosted_disabled=True)
+        self.assertEqual(partition.plan(pkg, LISTED, "owner-gui")[1], ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+
+    def test_the_repository_manifest_names_its_hosted_only_test_and_keeps_it_off_the_owner_leg(self):
+        pkg = MANIFEST["packages"]["app-integration"]
+        self.assertEqual(pkg["hostedOnly"], ["U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame"])
+        module = pkg["testModule"]
+        listed = [f"{module}.Fast/testA", f"{module}.U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame",
+                  f"{module}.U6StatusItemFrameTests/testOther"]
+        pkg2 = {**pkg, "headless": ["Fast"]}
+        args, owner, summary = partition.plan(pkg2, listed, "owner-gui", hosted_disabled=True)
+        self.assertNotIn(listed[1], owner)
+        self.assertIn(listed[1], summary["hostedOnlyUnrun"])
+        self.assertIn(listed[2], owner)
+
+    def test_a_disabled_hosted_leg_plans_nothing_and_a_narrowed_run_keeps_the_hosted_classes(self):
+        with self.assertRaises(partition.PartitionError):
+            partition.plan(OWNER, LISTED, "hosted-gui", hosted_disabled=True)
+        _, owner, _ = partition.plan(OWNER, LISTED, "owner-gui", only=["FastLater"], hosted_disabled=True)
+        self.assertEqual(owner, ["Mod.FastLater/testB"])
+
+    def test_the_repository_manifest_disables_the_hosted_leg_and_validates_the_switch(self):
+        self.assertTrue(partition.hosted_disabled(MANIFEST))
+        self.assertFalse(partition.hosted_disabled({}))
+        with self.assertRaises(partition.PartitionError):
+            partition.hosted_disabled({"hostedGuiLeg": "off"})
+
     def test_no_owner_list_means_no_owner_leg(self):
         with self.assertRaises(partition.PartitionError):
             partition.plan(PKG, LISTED, "owner-gui")
@@ -268,3 +339,103 @@ class StaticListTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0, partition.main(["verify", "--package", "app-integration", "--leg", "headless", "--static",
                                                     "--list", str(listing), "--log", str(test_log)]))
+
+
+class TrustedRocketExclusionTests(unittest.TestCase):
+    """D709 / R11 CI-1: the PR under test never decides which of its own tests are exempt."""
+
+    FROZEN_PATH = partition.FROZEN_PATH
+
+    def repo(self, base_frozen, head_frozen):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        target = root / self.FROZEN_PATH
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(base_frozen))
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        target.write_text(json.dumps(head_frozen))  # the PR head's own edit, uncommitted is enough: it is the checkout
+        return root
+
+    def frozen(self, *classes):
+        return {"nativeGuiClasses": [f"pkg:{c}" for c in classes], "nativeGuiReasons": {f"pkg:{c}": "D709 rocket-only" for c in classes}}
+
+    def packages(self, frozen, require_reasons=False):
+        manifest = {"packages": {"pkg": {}}}
+        partition.load_rocket_report(manifest, frozen, require_reasons)
+        return manifest["packages"]["pkg"]
+
+    def test_entry_listed_only_in_the_pr_head_still_runs_and_fails_the_required_leg(self):
+        root = self.repo({}, self.frozen("Window"))
+        pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
+        self.assertEqual(pkg.get("rocketReport", []), [])
+        args, expected, _ = partition.plan(pkg, LISTED, "gui")
+        self.assertIn("Mod.Window/testC", expected)
+        self.assertNotIn(r"^Mod\.Window/", args)
+        errors = partition.verify(pkg, expected, log([("Mod.Window/testC", "failed"), ("Mod.FastLater/testB", "passed"),
+                                                       ("Mod.Window/testHostedOnly", "skipped")]), "gui")
+        self.assertIn("failed: Mod.Window/testC", errors)
+
+    def test_an_approved_exclusion_leaves_the_required_leg_and_runs_in_the_report_leg(self):
+        root = self.repo(self.frozen("Window"), self.frozen("Window"))
+        pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
+        _, required, _ = partition.plan(pkg, LISTED, "gui")
+        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
+        self.assertEqual(required, ["Mod.FastLater/testB"])
+        self.assertEqual(report, ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+        self.assertEqual(args, ["--filter", r"^Mod\.Window/"])
+
+    def test_an_exclusion_removed_in_the_head_is_still_excluded_until_it_merges_and_a_missing_base_excludes_nothing(self):
+        root = self.repo(self.frozen("Window"), {})
+        self.assertEqual(partition.trusted_frozen(root)["nativeGuiClasses"], ["pkg:Window"])
+        self.assertEqual(partition.trusted_frozen(root, "refs/remotes/origin/nowhere"), {})
+
+    def test_an_exclusion_without_a_reason_is_rejected(self):
+        with self.assertRaisesRegex(partition.PartitionError, "missing reason"):
+            self.packages({"nativeGuiClasses": ["pkg:Window"]}, require_reasons=True)
+
+
+class UnknownPackageKeyTests(unittest.TestCase):
+    """D709-2: a typo in a package key must fail check and name the key, not silently exclude nothing."""
+
+    def check_cli(self, frozen):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        target = root / partition.FROZEN_PATH
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(frozen))
+        manifest = {"packages": {"app-integration": {}}}
+        with self.assertRaises(partition.PartitionError) as caught:
+            partition.load_rocket_report(manifest, json.loads(target.read_text()), require_reasons=True)
+        return str(caught.exception)
+
+    def test_unknown_package_key_on_a_class_entry_is_named(self):
+        message = self.check_cli({"nativeGuiClasses": ["app-integation:Window"], "nativeGuiReasons": {"app-integation:Window": "r"}})
+        self.assertIn("app-integation", message)
+
+    def test_unknown_package_key_on_a_case_entry_is_named(self):
+        message = self.check_cli({"nativeGuiCases": {"app-integation:Window/testC": "r"}})
+        self.assertIn("app-integation", message)
+
+    def test_check_command_exits_nonzero_for_the_checkout_file(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        (root / "desktop/tests/cockpit").mkdir(parents=True)
+        (root / partition.FROZEN_PATH).write_text(json.dumps({"nativeGuiClasses": ["app-integation:Window"], "nativeGuiReasons": {"app-integation:Window": "r"}}))
+        shown = subprocess.run(["python3", str(Path(partition.__file__)), "check", "--root", str(root)], capture_output=True, text=True)
+        self.assertNotEqual(shown.returncode, 0)
+        self.assertIn("app-integation", shown.stderr)
+
+
+class AnchoredSelectorTests(unittest.TestCase):
+    def test_d709_1_an_approved_class_and_case_never_match_look_alikes(self):
+        import re
+        pkg = {**PKG, "rocketReport": ["Window", "Fast/testA"]}
+        patterns = partition.rocket_report_filters(pkg)
+        matches = lambda i: any(re.search(p, i) for p in patterns)
+        self.assertTrue(matches("Mod.Window/testC") and matches("Mod.Fast/testA"))
+        self.assertFalse(matches("Mod.TEWindow/testC") or matches("Mod.WindowMore/testC"))
+        self.assertFalse(matches("Mod.OtherFast/testA") or matches("Mod.Fast/testAB") or matches("Mod.Fast/testB"))

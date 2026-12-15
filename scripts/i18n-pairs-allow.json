@@ -1,7 +1,7 @@
 {
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift|个人数据尚未加载。": "English pair: the english property of the same enum (CommunityReaderReason.english), checked 2026-12-01",
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift|授权或隐私设置阻止了用量读取。": "English pair: the english property of the same enum (CommunityReaderReason.english), checked 2026-12-01",
- "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift|暂无可确认的订阅读数。": "English pair: the english property of the same enum (CommunityReaderReason.english), checked 2026-12-01",
+ "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift|还没有可确认的订阅读数。": "English pair: the english property of the same enum (CommunityReaderReason.english), checked 2026-12-01",
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift|有当前有效的本地读数。": "English pair: the english property of the same enum (CommunityReaderReason.english), checked 2026-12-01",
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift|未授权读取用量。": "English pair: the english property of the same enum (CommunityReaderReason.english), checked 2026-12-01",
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift|未检测到工具。": "English pair: the english property of the same enum (CommunityReaderReason.english), checked 2026-12-01",

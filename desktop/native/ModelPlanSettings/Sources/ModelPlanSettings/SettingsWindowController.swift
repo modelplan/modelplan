@@ -11,9 +11,20 @@ enum SettingsWords {
         let pair: (String, String)
         switch raw {
         case "system": pair = key == .theme ? ("System", "跟随系统") : ("Follow system", "跟随系统")
-        case "day": pair = ("Day", "白天")
-        case "night": pair = ("Night", "夜间")
+        case "day": pair = key == .teAppearance ? ("Silver", "银色") : ("Day", "白天")
+        case "night": pair = key == .teAppearance ? ("Black", "黑色") : ("Night", "夜间")
+        case "breathing": pair = ("Breathing", "呼吸")
+        case "steady": pair = ("Steady", "常亮")
+        case "S": pair = ("Small", "小")
+        case "M": pair = ("Medium", "中")
+        case "L": pair = ("Large", "大")
+        case "graphite": pair = ("Deep graphite", "深石墨")
+        case "grey": pair = ("Original grey", "原侧框灰")
+        case "teSystem": pair = ("TE · Follow system", "机械面板 · 跟随系统")
+        case "teSilver": pair = ("TE · Silver", "机械面板 · 银")
+        case "teBlack": pair = ("TE · Black", "机械面板 · 黑")
         case "on": pair = ("On", "开启")
+        case "off": pair = ("Off", "关闭")
         case "remaining": pair = ("Remaining", "剩余")
         case "used": pair = ("Used", "已用")
         case "auto": pair = ("Auto (tightest)", "自动（最紧的）")
@@ -32,16 +43,18 @@ enum SettingsWords {
         case "tightest": pair = ("Tightest percentage", "最紧的百分比")
         case "automatic" where key == .menuDisplay: pair = ("Automatic", "自动")
         case "twoWindows": pair = ("Two windows", "两个窗口")
+        case "stable" where key == .updateChannel: pair = ("Stable", "正式版")
+        case "beta" where key == .updateChannel: pair = ("Beta", "测试版")
         case "zh-CN": pair = ("Simplified Chinese", "简体中文")
         case "en": pair = ("English", "英语")
-        case "hold": pair = ("Hold to ignite", "按住点火")
+        case "hold": pair = ("Hold the Launch button", "按住启动键")
         case "quick": pair = ("Always quick", "始终快速打开")
         case "automatic": pair = ("Auto", "自动")
         default: pair = (raw, raw)
         }
         if key == .dockDisplay && raw == "primary" { return text("Primary display", "主显示器", language) }
         if key == .dockPosition, let fraction = Double(raw) { return String(format: "%.1f %%", fraction * 100) }
-        if key == .redBelow || (key == .cockpitSize && raw != "automatic") { return raw + " %" }
+        if key == .redBelow || key == .yellowBelow || (key == .cockpitSize && raw != "automatic") { return raw + " %" }
         if key == .reveal || key == .countdown { return raw + " ms" }
         return text(pair.0, pair.1, language)
     }
@@ -128,6 +141,12 @@ enum SettingsWords {
     private let stack = NSStackView()
     private lazy var connectionsView = SettingsConnectionsView(editor: editor)
     private let scopeConsentEntry: ScopeConsentEntry?
+    private let manageSubscriptionsButton = NSButton()
+    public var openSubscriptionManager: (() -> Void)?
+    /// The controller starts with the full catalogue. The app host supplies its edition-specific visibility.
+    public var showsTESurfaceControls = true
+    public var usesTESettingsContent = false
+    private var structure: SettingsStructure { usesTESettingsContent ? .te : .task65 }
     private var historyImportView: SettingsHistoryImportView?
     /// The cockpit plugin rows of the Plugins pane (CKP-PLG-54, D376), attached by the app once its plugin store is open.
     public private(set) var cockpitPluginsView: SettingsCockpitPluginsView?
@@ -243,7 +262,7 @@ enum SettingsWords {
         showWindow(nil); window?.makeKeyAndOrderFront(nil)
     }
     public func selectPane(_ id: String) {
-        guard let index = SettingsStructure.task65.panes.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = structure.panes.firstIndex(where: { $0.id == id }) else { return }
         // Explicit pane targets (including a widget card's Subscriptions link) must be visible in a reused window.
         searchField.stringValue = ""
         selectedPaneID = id
@@ -271,14 +290,14 @@ enum SettingsWords {
         if scopeConsentEntry == nil { connectionsView.suspend() }
     }
     public func controlTextDidChange(_ obj: Notification) { if obj.object as? NSSearchField === searchField { refresh() } }
-    public func numberOfRows(in tableView: NSTableView) -> Int { SettingsStructure.task65.panes.count }
+    public func numberOfRows(in tableView: NSTableView) -> Int { structure.panes.count }
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        return SettingsSidebarCell.make(title: SettingsStructure.task65.panes[row].title.value(language),
-                                        identifier: "settings.pane." + SettingsStructure.task65.panes[row].id)
+        return SettingsSidebarCell.make(title: structure.panes[row].title.value(language),
+                                        identifier: "settings.pane." + structure.panes[row].id)
     }
     public func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !refreshing, SettingsStructure.task65.panes.indices.contains(sidebar.selectedRow) else { return }
-        selectedPaneID = SettingsStructure.task65.panes[sidebar.selectedRow].id; refresh()
+        guard !refreshing, structure.panes.indices.contains(sidebar.selectedRow) else { return }
+        selectedPaneID = structure.panes[sidebar.selectedRow].id; refresh()
     }
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
     private func buildWindow(_ window: NSWindow) {
@@ -306,11 +325,11 @@ enum SettingsWords {
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false; document.addSubview(stack)
         heading.font = .systemFont(ofSize: 23, weight: .semibold)
-        status.font = .systemFont(ofSize: 12); status.textColor = .systemRed
+        status.font = .systemFont(ofSize: 12); status.textColor = UIToken.critText
         status.setAccessibilityIdentifier("settings.status"); status.setAccessibilityRole(.staticText)
         empty.font = .systemFont(ofSize: 13); empty.textColor = .secondaryLabelColor
         iconNoticeBox.orientation = .horizontal; iconNoticeBox.alignment = .centerY; iconNoticeBox.spacing = 8
-        iconNoticeLabel.font = .systemFont(ofSize: 12); iconNoticeLabel.textColor = .systemOrange
+        iconNoticeLabel.font = .systemFont(ofSize: 12); iconNoticeLabel.textColor = UIToken.warn
         iconNoticeLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         iconNoticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         iconNoticeShortcut.bezelStyle = .rounded; iconNoticeShortcut.target = self; iconNoticeShortcut.action = #selector(iconNoticeSetShortcut)
@@ -321,6 +340,13 @@ enum SettingsWords {
         for view in [iconNoticeLabel, iconNoticeShortcut, iconNoticeClose] { iconNoticeBox.addArrangedSubview(view) }
         iconNoticeBox.isHidden = true
         for view in [heading, iconNoticeBox, status, empty] { stack.addArrangedSubview(view); view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        manageSubscriptionsButton.bezelStyle = .rounded
+        manageSubscriptionsButton.target = self
+        manageSubscriptionsButton.action = #selector(openManagedSubscriptions)
+        manageSubscriptionsButton.setAccessibilityIdentifier("settings.subscriptions.manage")
+        manageSubscriptionsButton.isHidden = true
+        stack.addArrangedSubview(manageSubscriptionsButton)
+        stack.setCustomSpacing(8, after: manageSubscriptionsButton)
         let connectionContent: NSView = scopeConsentEntry?.view ?? connectionsView
         stack.addArrangedSubview(connectionContent)
         connectionContent.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -352,6 +378,8 @@ enum SettingsWords {
         ])
         window.initialFirstResponder = searchField
     }
+    @objc private func openManagedSubscriptions() { openSubscriptionManager?() }
+
     private func refresh() {
         guard !refreshing else { return }; refreshing = true; defer { refreshing = false }
         refreshDeferred = false; refreshCountForChecks += 1
@@ -364,7 +392,8 @@ enum SettingsWords {
         firstRunPreviewButton.isEnabled = !editor.isSaving && firstRunAvailable
         firstRunPreviewButton.setAccessibilityHelp(firstRunUnavailable ? firstRunPreviewButton.title : nil)
         sidebar.reloadData()
-        if let index = SettingsStructure.task65.panes.firstIndex(where: { $0.id == selectedPaneID }) {
+        if !structure.panes.contains(where: { $0.id == selectedPaneID }) { selectedPaneID = "general" }
+        if let index = structure.panes.firstIndex(where: { $0.id == selectedPaneID }) {
             sidebar.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         }
         guard let snapshot = editor.snapshot, let effective = editor.effective else {
@@ -390,6 +419,8 @@ enum SettingsWords {
         let connectionsWereHidden = connectionContent.isHidden
         connectionContent.isHidden = query.isEmpty ? selectedPaneID != "subscriptions"
             : !["connect", "tool", "plugin", "alias", "连接", "工具", "插件", "订阅", "别名"].contains(where: { query.localizedCaseInsensitiveContains($0) })
+        manageSubscriptionsButton.title = SettingsWords.text("Manage…", "管理…", language)
+        manageSubscriptionsButton.isHidden = openSubscriptionManager == nil || connectionContent.isHidden
         if let view = historyImportView {
             view.apply(language: language)
             view.isHidden = query.isEmpty ? selectedPaneID != "privacy"
@@ -406,7 +437,7 @@ enum SettingsWords {
             connectionsView.apply(language: language)
         }
         heading.stringValue = query.isEmpty
-            ? SettingsStructure.task65.panes.first(where: { $0.id == selectedPaneID })!.title.value(language)
+            ? structure.panes.first(where: { $0.id == selectedPaneID })!.title.value(language)
             : SettingsWords.text("Search results", "搜索结果", language)
         let feedbackText = feedback.map { $0 == .copied ? SettingsWords.text("Diagnostics copied", "诊断信息已复制", language) : SettingsWords.text("Request sent to the app", "请求已交给应用", language) }
         let deliveryWarning = editor.lastCommitDeliveryFailure?.message(language)
@@ -420,19 +451,20 @@ enum SettingsWords {
         iconNoticeShortcut.isHidden = !(rows[.openShortcut]?.shortcut?.isEnabled ?? false)
         iconNoticeClose.setAccessibilityLabel(SettingsWords.text("Dismiss", "关闭提示", language))
         status.stringValue = errorMessage ?? deliveryWarning ?? feedbackText ?? (editor.isSaving ? SettingsWords.text("Saving…", "正在保存…", language) : "")
-        status.textColor = errorMessage != nil ? .systemRed : (deliveryWarning == nil ? .secondaryLabelColor : .systemOrange)
+        status.textColor = errorMessage != nil ? UIToken.critText : (deliveryWarning == nil ? .secondaryLabelColor : UIToken.warn)
         status.isHidden = status.stringValue.isEmpty
         do {
             let catalogued = try SettingsCatalogue.rows(preferences: snapshot.preferences, context: editor.context,
-                                                     paneID: query.isEmpty ? selectedPaneID : nil, query: query)
+                                                     paneID: query.isEmpty ? selectedPaneID : nil, query: query, structure: structure)
             let consentRows = scopeConsentEntry?.retainingNonConsentRows(catalogued) ?? catalogued
             aliasServedInline = scopeConsentEntry != nil && !editor.context.subscriptions.isEmpty && consentRows.contains { $0.key == .alias }
             let visible = consentRows
+                .filter { showsTESurfaceControls || !TESurfaceEdit.keys.contains($0.key) }
                 .filter { row in
                     return !editor.connections.isAvailable || (row.key != .detectedReaders && row.key != .optionalReaders)
                 }
                 // D87/D89: with the Subscriptions rows, visibility and order live in the rows, not in separate controls.
-                .filter { row in scopeConsentEntry == nil || (row.key != .visible && row.key != .order) }
+                .filter { row in scopeConsentEntry == nil || (row.key != .visible && (usesTESettingsContent || row.key != .order)) }
                 // D371: the alias field is a column of the subscription rows, so the separate alias block is gone.
                 .filter { row in scopeConsentEntry == nil || row.key != .alias }
                 // D371 / SET-9-29: a setting that is unavailable in this build is not listed (hiding from arbitrary
@@ -559,11 +591,16 @@ enum SettingsWords {
     @objc private func changeChoice(_ sender: SettingsChoiceControl) {
         guard owns(sender), let value = sender.selectedItem?.representedObject as? String else { return }
         do {
-            if SettingsB20Edit.keys.contains(sender.settingKey) {
+            if TESurfaceEdit.keys.contains(sender.settingKey) {
+                let edit = try TESurfaceEdit(key: sender.settingKey, value: value)
+                submit(operation: { [editor] in try await editor.commit(edit) })
+            } else if SettingsB20Edit.keys.contains(sender.settingKey) {
                 let edit = try SettingsB20Edit(key: sender.settingKey, value: value, subscriptionID: sender.subscriptionID)
                 submit(operation: { [editor] in try await editor.commit(edit) })
             } else if SettingsB21Edit.keys.contains(sender.settingKey) {
-                let edit = try SettingsB21Edit(key: sender.settingKey, value: value, subscriptionID: sender.subscriptionID)
+                let savedValue = usesTESettingsContent && sender.settingKey == .fullscreen
+                    ? String(value == "false") : value
+                let edit = try SettingsB21Edit(key: sender.settingKey, value: savedValue, subscriptionID: sender.subscriptionID)
                 changeBehavior(edit, sender: sender)
             } else {
                 let edit = try SettingsB22Edit(key: sender.settingKey, value: value)

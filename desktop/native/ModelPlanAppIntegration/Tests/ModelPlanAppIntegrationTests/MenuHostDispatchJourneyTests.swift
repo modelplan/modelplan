@@ -11,7 +11,7 @@ import ModelPlanWire
 /// MENU-13: requests from the status menu and Settings reach the host at normal entry.
 /// Login is covered by CommunityLoginServiceAdapterTests; shortcuts by SET905ShortcutRegistrationJourneyTests.
 @MainActor final class MenuHostDispatchJourneyTests: XCTestCase {
-    private func makeApp() throws -> EngineDockMenuApplication {
+    private func makeApp(languages: [String] = ["en"]) throws -> EngineDockMenuApplication {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("menu-host-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -19,7 +19,7 @@ import ModelPlanWire
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         let config = EngineClientConfiguration(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true)
         return EngineRowsEntry.make(configuration: config,
-            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"]),
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: languages),
             createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, store in SettingsJourneyClient(store: store, rows: rows) }, activateSettings: {})
     }
@@ -28,6 +28,7 @@ import ModelPlanWire
         let app = try makeApp(); defer { app.composition.dock.close() }
         var opened: [URL] = []
         app.openPublicURL = { opened.append($0) }
+        app.confirmFeedback = { _ in true }
         await app.prepare()
         app.renderMenu()
         // MENU-50 (WP-09): the public links left the status menu; Settings still reaches them through the host opener.
@@ -36,7 +37,109 @@ import ModelPlanWire
         let editor = app.settingsHost.application.editor
         try editor.request(.openLink(.repository))
         try editor.request(.openLink(.feedback))
-        XCTAssertEqual(opened, [SettingsPublicLink.repository.url, SettingsPublicLink.feedback.url])
+        // D534: Feedback opens the prefilled issue form after the confirm dialog.
+        XCTAssertEqual(opened.count, 2)
+        XCTAssertEqual(opened.first, SettingsPublicLink.repository.url)
+        XCTAssertTrue(opened.last?.absoluteString.hasPrefix(SettingsFeedbackIssue.newIssueURL + "?template=" + SettingsFeedbackIssue.template) ?? false)
+    }
+
+    /// macrevb-1392-7: cancel opens nothing; confirm opens a link holding exactly the fields the dialog showed.
+    func testFeedbackSendsNothingUntilConfirmedAndTheLinkEqualsTheShownFields() async throws {
+        let app = try makeApp(); defer { app.composition.dock.close() }
+        var opened: [URL] = [], shown: [SettingsFeedbackIssue.Confirmation] = []
+        app.openPublicURL = { opened.append($0) }
+        await app.prepare()
+        app.confirmFeedback = { shown.append($0); return false }
+        app.openFeedback()
+        XCTAssertEqual(shown.count, 1); XCTAssertTrue(opened.isEmpty, "cancel opens nothing")
+        app.confirmFeedback = { shown.append($0); return true }
+        app.openFeedback()
+        let url = try XCTUnwrap(opened.first); XCTAssertEqual(opened.count, 1)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first?.name, "template"); XCTAssertEqual(items.first?.value, SettingsFeedbackIssue.template)
+        let carried = items.dropFirst().map { "\($0.name): \($0.value ?? "")" }.joined(separator: "\n")
+        XCTAssertEqual(carried, shown.last?.shownText, "the link holds exactly the shown fields and nothing else")
+        XCTAssertTrue(shown.last?.shownText.hasPrefix("title: Feedback\n") == true)
+        XCTAssertTrue(shown.last?.shownText.contains("\napp: ") == true, "the safe fields are shown and carried")
+    }
+
+    /// macrevb-1392-6: the confirm dialog uses the app language only, through the normal Send Feedback action.
+    func testFeedbackConfirmUsesTheAppLanguageOnly() async throws {
+        for (languages, buttons, other) in [(["en"], ["Open Form", "Cancel"], "[一-鿿]"), (["zh-CN"], ["打开表单", "取消"], "[A-Za-z]{2,}")] {
+            let app = try makeApp(languages: languages); defer { app.composition.dock.close() }
+            var shown: [SettingsFeedbackIssue.Confirmation] = []
+            app.openPublicURL = { _ in }
+            app.confirmFeedback = { shown.append($0); return false }
+            await app.prepare()
+            try app.settingsHost.application.editor.request(.openLink(.feedback))
+            let confirmation = try XCTUnwrap(shown.first, "\(languages)")
+            XCTAssertEqual(confirmation.buttons, buttons)
+            let copy = confirmation.message + confirmation.detail + confirmation.buttons.joined()
+            XCTAssertNil(copy.range(of: other, options: .regularExpression), "\(languages): \(copy)")
+        }
+    }
+
+    /// macrevb-1392-4: the launch hook's restart check (startCrashFeedbackCheck, the call applicationDidFinishLaunching makes) runs headless; the AppKit launch journey is CrashLaunchHookJourneyTests on the GUI lane. Each launch is a fresh app on the same synthetic
+    /// marker; the prompt and the browser are observed only.
+    func testLaunchCrashCheckAsksOnceAfterAnUnexpectedQuitOnly() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("crash-launch-" + UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let marker = UncleanQuitMarker(directory: dir)
+        let boot = Date(timeIntervalSince1970: 1_800_000_000)
+        var prompts = 0, opened: [URL] = []
+        /// Starts the launch check through the injected launch seam, lets the check run, then quits cleanly or not.
+        func run(boot: Date, cleanQuit: Bool, expectPrompt: Bool = false) async throws {
+            let app = try makeApp(); defer { app.composition.dock.close() }
+            app.openPublicURL = { opened.append($0) }
+            app.confirmFeedback = { _ in true }
+            app.crashPrompt = { _ in prompts += 1; return .dismiss }
+            app.crashCheckLaunch = { EngineDockMenuApplication.CrashCheckLaunch(marker: marker, bootTime: boot, delay: .milliseconds(1)) }
+            app.setActivityPaused(true)
+            app.startCrashFeedbackCheck()
+            let before = prompts
+            let end = ContinuousClock.now + .seconds(expectPrompt ? 5 : 0.3)
+            while ContinuousClock.now < end, !(expectPrompt && prompts > before) { try await Task.sleep(for: .milliseconds(10)) }
+            await app.prepareForTermination()
+            if cleanQuit { marker.endRun() }
+        }
+        try await run(boot: boot, cleanQuit: false)
+        XCTAssertEqual(prompts, 0, "first launch, no prompt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.url.path), "the launch check wrote the marker")
+        try await run(boot: boot, cleanQuit: true, expectPrompt: true)
+        XCTAssertEqual(prompts, 1, "same-boot restart after an unexpected quit asks once")
+        XCTAssertTrue(opened.isEmpty, "dismiss opens no browser")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.url.path), "a clean quit removes the marker")
+        try await run(boot: boot, cleanQuit: false)
+        XCTAssertEqual(prompts, 1, "after a clean quit, no prompt")
+        try await run(boot: boot.addingTimeInterval(600), cleanQuit: true)
+        XCTAssertEqual(prompts, 1, "after a reboot, no prompt")
+        XCTAssertTrue(opened.isEmpty)
+    }
+
+    func testUnexpectedQuitPromptAsksOnceAndDismissOpensNoBrowser() async throws {
+        let app = try makeApp(); defer { app.composition.dock.close() }
+        var opened: [URL] = [], prompts = 0
+        app.openPublicURL = { opened.append($0) }
+        app.confirmFeedback = { _ in true }
+        var choice = CrashPromptChoice.dismiss
+        app.crashPrompt = { _ in prompts += 1; return choice }
+        await app.prepare()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("crash-check-" + UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let marker = UncleanQuitMarker(directory: dir)
+        let boot = Date(timeIntervalSince1970: 1_800_000_000)
+        await app.runCrashFeedbackCheck(marker: marker, bootTime: boot, delay: .milliseconds(1))
+        XCTAssertEqual(prompts, 0, "first launch, no prompt")
+        await app.runCrashFeedbackCheck(marker: marker, bootTime: boot, delay: .milliseconds(1))
+        XCTAssertEqual(prompts, 1, "a leftover marker asks once"); XCTAssertTrue(opened.isEmpty, "dismiss opens no browser")
+        marker.endRun()
+        await app.runCrashFeedbackCheck(marker: marker, bootTime: boot, delay: .milliseconds(1))
+        XCTAssertEqual(prompts, 1, "a normal quit does not ask")
+        await app.runCrashFeedbackCheck(marker: marker, bootTime: boot.addingTimeInterval(600), delay: .milliseconds(1))
+        XCTAssertEqual(prompts, 1, "a reboot does not ask")
+        choice = .send
+        await app.runCrashFeedbackCheck(marker: marker, bootTime: boot.addingTimeInterval(600), delay: .milliseconds(1))
+        XCTAssertEqual(prompts, 2); XCTAssertEqual(opened.count, 1, "only Send Feedback opens the browser")
     }
 
     func testNotificationConsentFromSettingsAsksTheSystemOnce() async throws {
