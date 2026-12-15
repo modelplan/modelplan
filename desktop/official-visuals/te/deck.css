@@ -557,6 +557,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
 .te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
 .te-deck .te-effort-map circle { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1 }
+.te-deck .te-effort-map .te-rocket { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1; stroke-linejoin:round }
+.te-deck .te-effort-map .te-rocket path { fill:inherit; stroke:inherit }
 .te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px var(--te-font) }

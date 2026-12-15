@@ -12,7 +12,7 @@ export function createModelsPage(): ModelsPage {
     id: 'models',
     get wireframe() { return wireframe; },
     render(c, v) {
-      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale);
+      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale, v.rows.length > 0);
       const words = teModelWords[v.appearance.locale];
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
