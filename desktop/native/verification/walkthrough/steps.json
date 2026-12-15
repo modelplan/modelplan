@@ -1578,7 +1578,7 @@
             "within": "settings-window",
             "match": [
               "ax:settings.search",
-              "label:Manage…"
+              "ax:settings.subscriptions.manage"
             ]
           },
           "timeout": 30
@@ -1605,7 +1605,7 @@
             "within": "settings-window",
             "match": [
               "ax:settings.search",
-              "label:Manage…"
+              "ax:settings.subscriptions.manage"
             ]
           }
         },
@@ -1627,11 +1627,12 @@
           },
           "then": [
             {
-              "op": "click",
+              "op": "clickAlong",
               "target": {
                 "within": "settings-window",
                 "match": "ax:settings.pane.subscriptions"
-              }
+              },
+              "dx": 110
             }
           ]
         },
@@ -1639,7 +1640,7 @@
           "op": "await",
           "target": {
             "within": "settings-window",
-            "match": "label:Manage…"
+            "match": "ax:settings.subscriptions.manage"
           },
           "timeout": 20
         },
@@ -1647,7 +1648,7 @@
           "op": "click",
           "target": {
             "within": "settings-window",
-            "match": "label:Manage…"
+            "match": "ax:settings.subscriptions.manage"
           }
         },
         {

@@ -166,6 +166,13 @@ class Targets(unittest.TestCase):
         with self.assertRaises(w.WalkthroughError):
             run.op_clickFirst({"targets": ["label:Nope"]})
 
+    def test_click_along_clicks_dx_right_of_the_row_edge_on_its_centre(self):
+        tree = {"windows": [{"role": "AXWindow", "frame": [0, 0, 900, 900], "children": [
+            {"id": "row", "label": "x", "frame": [32, 500, 28, 20]}]}]}
+        run = w.Walkthrough(FakeHost(tree=tree), "App.app", "out", [], {}, (1000, 800))
+        run.op_clickAlong({"target": "ax:row", "dx": 110})
+        self.assertEqual(run.host.calls[-1][:3], ("click", 142, 510))
+
     def test_a_closed_menu_item_exists_but_is_not_on_screen(self):
         self.assertIsNone(w.resolve(self.TREE, "ax:closed"))
         self.assertEqual(len(w.resolve_all(self.TREE, "ax:closed")), 1)
@@ -294,7 +301,7 @@ class DogfoodSeed(unittest.TestCase):
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒")
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
         self.assertEqual(chosen["settings-window"]["actions"][2]["target"],
-                         {"within": "settings-window", "match": ["ax:settings.search", "label:管理…"]})
+                         {"within": "settings-window", "match": ["ax:settings.search", "ax:settings.subscriptions.manage"]})
         self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}})
         self.assertIn({"opened": {"within": "ax:te.glance", "match": "label^:提醒"}}, chosen["glance-open"]["checks"])
         self.assertEqual(chosen["subscriptions-window"]["actions"][-2]["target"],

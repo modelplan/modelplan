@@ -440,6 +440,12 @@ class Walkthrough:
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, *centre(self.need(action["target"])["frame"]))
 
+    def op_clickAlong(self, action):
+        """Click the target's row `dx` points right of its left edge, on its vertical centre. A sidebar row's accessibility
+        frame is only as wide as its label, so a short label (Chinese) has its centre under the always-on-top Widget."""
+        frame = self.need(action["target"])["frame"]
+        self.host.helper("click", frame[0] + action["dx"], frame[1] + frame[3] / 2)
+
     def op_clickFirst(self, action):
         """Click the first of several targets that is on screen; the step fails when none is."""
         tree = self.tree()
