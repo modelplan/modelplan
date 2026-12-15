@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -82,6 +83,41 @@ func (s *RefreshScheduler) heldAutomatic(scope, key string, now time.Time) bool 
 		s.automaticHold(scope, now).After(now)
 }
 
+// admit is the last check before job calls its provider. An automatic job that a signal overtook
+// after it left the queue goes back, still due, so the worker holds it like any other. A request
+// that arrived meanwhile makes it the user's. The caller holds s.mu, as Signal does.
+func (s *RefreshScheduler) admit(job *refreshJob) bool {
+	if s.requested[job.key] {
+		delete(s.requested, job.key)
+		job.automatic = false
+	}
+	now := s.now()
+	until := s.automaticHold(job.scope, now)
+	if !job.automatic || !until.After(now) {
+		return true
+	}
+	s.pending[job.key], s.scheduled[job.key] = until, *job
+	s.signal()
+	return false
+}
+
+// UserRead is the one entry for a provider read that a user action makes outside the queue, such
+// as the read right after a Keychain grant. It never waits for a hold, ends the withholding of
+// updates and settles the failure count. The reader's own lock and budget still apply.
+func (s *RefreshScheduler) UserRead(ctx context.Context, paths quota.Paths, scope string, stamp Stamp, read func(context.Context, time.Time) error) error {
+	s.mu.Lock()
+	s.userActed(refreshSource(scope))
+	settle := s.beginRead(paths.Cache, scope, stamp, true)
+	s.mu.Unlock()
+	return s.settled(ctx, paths, scope, read, settle)
+}
+func (s *RefreshScheduler) settled(ctx context.Context, paths quota.Paths, scope string, read func(context.Context, time.Time) error, settle func(refreshOutcome, bool)) error {
+	started := s.now()
+	err := read(ctx, started)
+	settle(s.readOutcome(paths, scope, started, err), s.ctx.Err() != nil || ctx.Err() != nil)
+	return err
+}
+
 // userActed ends the withholding of updates: what the user asked for is shown at once. Automatic
 // reads still wait for the quiet time to end. An automatic read of tool that is already running
 // then answers the user too, so its failure is shown. The caller holds s.mu.
@@ -110,20 +146,23 @@ func (s *RefreshScheduler) endQuiet(now time.Time) bool {
 }
 
 // beginRead notes a provider read before it runs, because the reader publishes its failure before
-// Run returns. The returned func settles the count; interrupted reads leave the note as it is.
+// Run returns. The returned func settles the count; interrupted reads leave the note as it is. A
+// read of the user's may run beside an automatic one that waits for the same reader lock, so the
+// count is read again when a read settles. The caller holds s.mu.
 func (s *RefreshScheduler) beginRead(cache, scope string, stamp Stamp, manual bool) func(refreshOutcome, bool) {
 	definition, _ := consent.Definition(scope)
 	if definition.Class == consent.Local {
 		return func(refreshOutcome, bool) {}
 	}
 	tool := definition.Tool
-	s.mu.Lock()
 	before := s.failureRecord(cache, tool)
-	delete(s.asked, tool)
-	if !manual && before.Streak == 0 {
-		s.setFailureRecord(cache, tool, failureRecord{Withheld: true})
+	mark := failureRecord{Withheld: true}
+	if !manual {
+		delete(s.asked, tool)
+		if before.Streak == 0 {
+			s.setFailureRecord(cache, tool, mark)
+		}
 	}
-	s.mu.Unlock()
 	return func(outcome refreshOutcome, interrupted bool) {
 		current := stampOfFence(consent.Capture().Fence()) == stamp
 		s.mu.Lock()
@@ -140,14 +179,16 @@ func (s *RefreshScheduler) beginRead(cache, scope string, stamp Stamp, manual bo
 		case refreshSucceeded:
 			s.setFailureRecord(cache, tool, failureRecord{})
 		case refreshFailed:
-			if manual || s.asked[tool] || before.Streak > 0 {
+			if manual || s.asked[tool] || s.failureRecord(cache, tool).Streak > 0 {
 				// Shown. After a failure the user saw, an automatic one is not a first one.
 				s.setFailureRecord(cache, tool, failureRecord{Streak: 2})
 			} else {
 				s.setFailureRecord(cache, tool, failureRecord{Streak: 1, Withheld: true})
 			}
 		default:
-			s.setFailureRecord(cache, tool, before)
+			if !manual && s.failureRecord(cache, tool) == mark {
+				s.setFailureRecord(cache, tool, before)
+			}
 		}
 	}
 }

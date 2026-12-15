@@ -77,7 +77,7 @@ type Server struct {
 	unread                                          unreadLedger
 	unreadTimer                                     *time.Timer
 	unreadAcknowledged                              bool // the user's own change: sent even while updates are held
-	viewToken                                       any // what view was built from, for a ViewReuse backend (WP-17)
+	viewToken                                       any  // what view was built from, for a ViewReuse backend (WP-17)
 	sequence                                        uint64
 	active                                          map[string]activeRequest
 	normal, queries, controls                       int

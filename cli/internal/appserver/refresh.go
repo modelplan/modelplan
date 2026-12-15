@@ -728,6 +728,12 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	if !credentialBound && s.needsCredential(paths, job.scope) {
 		if s.config.CredentialRequest != nil {
 			s.mu.Lock()
+			if !s.admit(&job) {
+				s.mu.Unlock()
+				keepPending = true
+				return
+			}
+			manual = !job.automatic
 			s.credentialWait[job.key] = true
 			s.pending[job.key] = s.now().Add(wire.RequestTimeout)
 			s.mu.Unlock()
@@ -736,6 +742,16 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		}
 		return
 	}
+	// The last step before the provider: a signal after it finds the read already running.
+	s.mu.Lock()
+	if !s.admit(&job) {
+		s.mu.Unlock()
+		keepPending = true
+		return
+	}
+	manual = !job.automatic
+	settle := s.beginRead(paths.Cache, job.scope, job.stamp, manual)
+	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
 	if manual {
@@ -752,7 +768,6 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	}
 	started := s.now()
 	attempted = true
-	settle := s.beginRead(paths.Cache, job.scope, job.stamp, manual)
 	err = s.config.Run(ctx, paths, job.scope, started)
 	outcome, reason := refreshNotAttempted, refreshUnavailable
 	// Lost to another reader before reading anything: nothing failed, so try again soon.
@@ -898,14 +913,21 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	}
 	grant.Credential = func(context.Context) ([]byte, string) { return payload, status }
 	paths.ReaderAccess.Grants["claude"] = grant
-	if need.manualRefresh {
-		ctx = quota.WithManualRefresh(ctx)
+	defer func() { payload, result.AccessToken = nil, nil }()
+	run := func(ctx context.Context, started time.Time) error {
+		return s.config.Run(ctx, paths, need.Scope, started)
 	}
-	started := s.now()
-	settle := s.beginRead(paths.Cache, need.Scope, stamp, need.manualRefresh)
-	err = s.config.Run(ctx, paths, need.Scope, started)
-	settle(s.readOutcome(paths, need.Scope, started, err), s.ctx.Err() != nil || ctx.Err() != nil)
-	payload = nil
-	result.AccessToken = nil
-	return err
+	if need.manualRefresh {
+		return s.UserRead(quota.WithManualRefresh(ctx), paths, need.Scope, stamp, run)
+	}
+	s.mu.Lock()
+	if s.automaticHold(need.Scope, s.now()).After(s.now()) {
+		// A signal came while the app read the credential. The slot is released and the next pass
+		// after the hold plans the read again.
+		s.mu.Unlock()
+		return nil
+	}
+	settle := s.beginRead(paths.Cache, need.Scope, stamp, false)
+	s.mu.Unlock()
+	return s.settled(ctx, paths, need.Scope, run, settle)
 }

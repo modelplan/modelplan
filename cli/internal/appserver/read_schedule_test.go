@@ -5,7 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -39,6 +44,8 @@ type scheduleRig struct {
 	manual  []bool
 	changes int
 	during  func()
+	// planned is called once, in the plan of a job that has already left the queue.
+	planned func()
 	// result decides the read at this time since start; nil succeeds.
 	result func(time.Duration) error
 }
@@ -68,6 +75,19 @@ func (r *scheduleRig) boot(signals ...wire.SystemSignal) {
 	r.t.Helper()
 	r.s = NewRefreshScheduler(context.Background(), RefreshConfig{Backend: r.backend, Paths: r.paths, Now: r.clock.read,
 		Plan: func(_ quota.Paths, _ string, now time.Time) (quota.ScopeRefreshPlan, error) {
+			r.s.mu.Lock()
+			_, pending := r.s.pending["kimi"]
+			_, queued := r.s.scheduled["kimi"]
+			r.s.mu.Unlock()
+			r.mu.Lock()
+			planned := r.planned
+			if pending && !queued {
+				r.planned = nil
+			}
+			r.mu.Unlock()
+			if planned != nil && pending && !queued {
+				planned()
+			}
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			return quota.ScopeRefreshPlan{At: laterOf(now, r.next), ManualAt: &now, Admitted: true, BudgetKnown: true}, nil
@@ -278,6 +298,224 @@ func TestUserRetryReplacesAnAutomaticJobHeldInTheQuietTime(t *testing.T) {
 	r.want(0, 361*time.Second)
 	r.at(370 * time.Second)
 	r.want(0, 361*time.Second)
+}
+
+// A signal that arrives while a job is between the queue and the provider still holds it (an
+// automatic one), and no read is lost or added.
+func TestASignalAfterTheJobLeftTheQueueStillHoldsIt(t *testing.T) {
+	overtake := func(r *scheduleRig, kind wire.SystemSignalKind) {
+		r.planned = func() { r.s.Signal(wire.SystemSignal{Kind: kind}) }
+	}
+	met := func(r *scheduleRig) {
+		r.t.Helper()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.planned != nil {
+			r.t.Fatal("no job was planned after it left the queue")
+		}
+	}
+	t.Run("wake", func(t *testing.T) {
+		r := newScheduleRig(t)
+		overtake(r, wire.SignalWake)
+		r.engine()
+		met(r)
+		r.want()
+		if _, err := os.Stat(failureRecordPath(r.cache, "kimi")); !os.IsNotExist(err) {
+			t.Fatalf("a read that did not start left a record: %v", err)
+		}
+		r.at(9 * time.Second)
+		r.want()
+		r.at(10 * time.Second)
+		r.want(10 * time.Second)
+		r.at(20 * time.Second)
+		r.want(10 * time.Second)
+	})
+	t.Run("network", func(t *testing.T) {
+		r := newScheduleRig(t)
+		overtake(r, wire.SignalNetworkLost)
+		r.engine()
+		met(r)
+		r.at(5 * time.Second)
+		r.want()
+		r.signal(wire.SignalNetworkReturned)
+		r.want(5 * time.Second)
+	})
+	t.Run("network that never returns", func(t *testing.T) {
+		r := newScheduleRig(t)
+		overtake(r, wire.SignalNetworkLost)
+		r.engine()
+		met(r)
+		r.at(599 * time.Second)
+		r.want()
+		r.at(600 * time.Second)
+		r.want(600 * time.Second)
+	})
+	t.Run("the user asks for the held read", func(t *testing.T) {
+		r := newScheduleRig(t)
+		overtake(r, wire.SignalWake)
+		r.engine()
+		r.at(3 * time.Second)
+		r.want()
+		r.retry()
+		r.want(3 * time.Second)
+		r.at(10 * time.Second)
+		r.want(3 * time.Second)
+	})
+	t.Run("the user's own read passes", func(t *testing.T) {
+		r := newScheduleRig(t)
+		r.engine()
+		r.want(0)
+		r.at(time.Minute)
+		r.mu.Lock()
+		overtake(r, wire.SignalWake)
+		r.mu.Unlock()
+		r.retry()
+		met(r)
+		r.want(0, time.Minute)
+	})
+}
+
+// The app's answer to an automatic credential request can come after a wake. The token is dropped
+// unused; one the user asked for is read with.
+func TestACredentialThatArrivesInAHoldIsNotReadWith(t *testing.T) {
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	for _, manual := range []bool{false, true} {
+		backend, paths, _ := claudeGrantFixture(t)
+		reads := 0
+		s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths,
+			Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
+				return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
+			},
+			Run:     func(context.Context, quota.Paths, string, time.Time) error { reads++; return nil },
+			Outcome: func(quota.Paths, string, time.Time) string { return "succeeded" }})
+		defer s.Close()
+		s.Signal(wakeAgo(0))
+		token := "synthetic-grant"
+		err := s.AcceptCredential(context.Background(), backend.view.Stamp, CredentialNeed{Provider: "claude", Scope: scope, manualRefresh: manual},
+			wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &token})
+		if err != nil || (reads == 1) != manual || s.HoldUpdates() == manual {
+			t.Fatalf("manual=%v: %d reads, updates held %v, %v", manual, reads, s.HoldUpdates(), err)
+		}
+	}
+}
+
+func claudeGrantFixture(t *testing.T) (*memoryBackend, func(consent.Admission) quota.Paths, string) {
+	backend, paths, cache := refreshFixture(t, consent.ScopeClaudeAccountUsageSavedLogin)
+	if err := os.Mkdir(filepath.Join(os.Getenv("HOME"), ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		for _, scope := range []string{consent.ScopeClaudeAccountUsageSavedLogin, consent.ScopeZaiAccountUsageSavedLogin} {
+			state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion, Keychain: "allowed"}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backend.view.Stamp = stampOfFence(consent.Capture().Fence())
+	return backend, paths, cache
+}
+
+// The read right after a Keychain grant is the user's: through the production broker and reader it
+// settles the failure count and ends the withholding of updates.
+func TestTheReadAfterAKeychainGrantCountsAsTheUsers(t *testing.T) {
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	for _, succeeds := range []bool{false, true} {
+		t.Run(map[bool]string{false: "fails", true: "succeeds"}[succeeds], func(t *testing.T) {
+			backend, paths, cache := claudeGrantFixture(t)
+			now := time.Now().UTC()
+			clock := &syntheticRefreshClock{now: now}
+			requests := 0
+			transport := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = transport })
+			http.DefaultTransport = credentialTestTransport{func(req *http.Request) (*http.Response, error) {
+				requests++
+				reply := func(status int, body string) (*http.Response, error) {
+					return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+				}
+				switch {
+				case !succeeds:
+					return reply(http.StatusServiceUnavailable, "{}")
+				case req.URL.Path == "/api/oauth/profile":
+					return reply(http.StatusOK, `{"account":{"uuid":"grant-account"},"organization":{"uuid":"grant-org"}}`)
+				}
+				return reply(http.StatusOK, fmt.Sprintf(`{"five_hour":{"utilization":25},"seven_day":{"utilization":40,"resets_at":%q}}`, now.Add(6*time.Hour).Format(time.RFC3339)))
+			}}
+			s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: clock.read, Run: quota.ExecuteScopeRefresh})
+			defer s.Close()
+			broker := &CredentialBroker{PathsFor: paths, UserRead: s.UserRead}
+			automaticFailure := func() {
+				s.mu.Lock()
+				settle := s.beginRead(cache, scope, backend.view.Stamp, false)
+				s.mu.Unlock()
+				settle(refreshFailed, false)
+			}
+			withheld := func() bool {
+				observed := now.Add(-time.Minute)
+				in := rows.Input{Now: now, Profiles: []rows.ProfileState{{ToolID: "claude", LatestAttempt: rows.AttemptResultFailed,
+					AttemptedAt: &now, ObservedAt: &observed, LastFailure: &rows.FailureInput{Code: "http_5xx", At: &now}}}}
+				s.WithholdFirstFailures(&in, cache)
+				return in.Profiles[0].LastFailure == nil
+			}
+			automaticFailure()
+			s.Signal(wakeAgo(0))
+			if !withheld() || !s.HoldUpdates() {
+				t.Fatal("the fixture has no withheld failure in a quiet time")
+			}
+			token, expires := "synthetic-grant", time.Now().Add(time.Hour)
+			_ = broker.AcceptCredential(context.Background(), backend.view.Stamp, CredentialNeed{Provider: "claude", Scope: scope, Interactive: true},
+				wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &token, ExpiresAt: &expires})
+			if requests == 0 {
+				t.Fatal("the grant's read did not reach the provider")
+			}
+			if s.HoldUpdates() {
+				t.Fatal("what the user asked for must be shown at once")
+			}
+			if !succeeds {
+				if withheld() {
+					t.Fatal("the user's own read failed and nothing was said")
+				}
+				return
+			}
+			automaticFailure()
+			if !withheld() {
+				t.Fatal("the success did not start the count again")
+			}
+		})
+	}
+}
+
+// ZCode's grant goes through the same entry.
+func TestTheZCodeGrantReadUsesTheSameEntry(t *testing.T) {
+	backend, paths, _ := claudeGrantFixture(t)
+	entered := ""
+	broker := &CredentialBroker{PathsFor: paths, UserRead: func(_ context.Context, _ quota.Paths, scope string, stamp Stamp, _ func(context.Context, time.Time) error) error {
+		if stamp == backend.view.Stamp {
+			entered = scope
+		}
+		return nil
+	}}
+	value := "synthetic-zcode"
+	if err := broker.AcceptCredential(context.Background(), backend.view.Stamp, CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageSavedLogin, Interactive: true},
+		wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &value}); err != nil || entered != consent.ScopeZaiAccountUsageSavedLogin {
+		t.Fatalf("entered %q: %v", entered, err)
+	}
+}
+
+// A user's failure that settles while an automatic read waits for the reader lock stays shown.
+func TestAnAutomaticFailureDoesNotHideTheUsers(t *testing.T) {
+	r := newScheduleRig(t)
+	r.result = func(time.Duration) error { return errSynthetic }
+	r.during = func() {
+		r.mu.Unlock()
+		defer r.mu.Lock()
+		_ = r.s.UserRead(context.Background(), quota.Paths{Cache: r.cache}, scheduleScope, r.backend.view.Stamp, func(context.Context, time.Time) error { return errSynthetic })
+	}
+	r.engine()
+	r.want(0)
+	if !failureShown(r.shown("network", time.Minute)) {
+		t.Fatal("the user's failure was withheld")
+	}
 }
 
 func TestOneAutomaticFailureThenSuccessIsNeverShown(t *testing.T) {

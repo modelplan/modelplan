@@ -200,7 +200,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		shared.RefreshDeadline = scheduler.PendingDeadline
 		shared.WithholdFailures = scheduler.WithholdFirstFailures
 		shared.CredentialSink = broker
-		broker.Changed = shared.Notify
+		broker.Changed, broker.UserRead = shared.Notify, scheduler.UserRead
 		closeBackend = scheduler.Close
 	}
 	if importer != nil {
