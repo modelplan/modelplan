@@ -237,6 +237,25 @@ func TestQuotaNoticeWhenTheWindowIsUsedUp(t *testing.T) {
 	}
 }
 
+// 99.96% used rounds to 0.0 left for display but is not used up: no notice, and nothing marked.
+func TestQuotaNoticeFractionalUseIsNotUsedUp(t *testing.T) {
+	s := Load(t.TempDir())
+	for _, used := range []float64{99.96, 99.99} {
+		a := claude("medium", used, 2*time.Hour, 300)
+		if a.Windows[0].RemainingPercent == nil || *a.Windows[0].RemainingPercent != 0 || a.Windows[0].Pace == "exhausted" {
+			t.Fatalf("fixture: %+v", a.Windows[0])
+		}
+		if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
+			t.Fatalf("%g%% used: %+v", used, got)
+		}
+	}
+	// The real exhaustion afterwards still tells, once.
+	a := claude("medium", 100, 2*time.Hour, 300)
+	if got := s.QuotaNotices("thread", &a, now); len(got) != 1 || got[0].Kind != "out" {
+		t.Fatalf("used up after the fraction: %+v", got)
+	}
+}
+
 func TestQuotaNoticeUnknownPaceIsSilent(t *testing.T) {
 	s := Load(t.TempDir())
 	// No history or rate: a window at 4% left with no run-out forecast says nothing.

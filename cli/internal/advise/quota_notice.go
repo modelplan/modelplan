@@ -197,7 +197,7 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time) []Q
 	var out []QuotaNotice
 	marked := false
 	for _, kind := range []string{"five_hour", "weekly"} {
-		w, left := noticeWindow(a, kind, now)
+		w, _ := noticeWindow(a, kind, now)
 		if w == nil {
 			continue
 		}
@@ -213,7 +213,7 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time) []Q
 		n := QuotaNotice{Window: kind, ResetsIn: *w.ResetsInMinutes}
 		runout, _ := Runout(w, now)
 		switch {
-		case left <= 0:
+		case w.Pace == "exhausted": // the evaluator's state, not the display-rounded remainder (99.96% used rounds to 0 left)
 			if !mark.Out {
 				n.Kind, mark.Out = "out", true
 			}
@@ -252,7 +252,7 @@ func (s *State) QuotaResend(thread string, a *quota.Account, now time.Time) []Qu
 	}
 	var out []QuotaNotice
 	for _, kind := range []string{"five_hour", "weekly"} {
-		w, left := noticeWindow(a, kind, now)
+		w, _ := noticeWindow(a, kind, now)
 		if w == nil {
 			continue
 		}
@@ -266,7 +266,7 @@ func (s *State) QuotaResend(thread string, a *quota.Account, now time.Time) []Qu
 		n := QuotaNotice{Window: kind, ResetsIn: *w.ResetsInMinutes}
 		runout, _ := Runout(w, now)
 		switch {
-		case mark.Out && left <= 0:
+		case mark.Out && w.Pace == "exhausted":
 			n.Kind = "out"
 		case mark.Pace && runout != nil:
 			n.Kind, n.RunsOutIn = "runout", runout
