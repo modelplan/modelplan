@@ -27,7 +27,10 @@ type Handler struct {
 	ExtraCapabilities []string
 	Query             bool
 	Private           bool
-	Handle            func(context.Context, json.RawMessage, Stamp) (Reply, error)
+	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
+	// them. The reply is small and carries no data.
+	Control bool
+	Handle  func(context.Context, json.RawMessage, Stamp) (Reply, error)
 }
 
 type Reply struct {
@@ -473,7 +476,7 @@ func (s *Server) dispatch(r wire.Request) {
 		s.sendError(r.ID, wire.CodeMethodNotFound)
 		return
 	}
-	s.startPolicy(r, handler.Query, false, true, handler.Private, handler.Timeout, func(ctx context.Context) (Reply, error) {
+	s.startPolicy(r, handler.Query, handler.Control, !handler.Control, handler.Private, handler.Timeout, func(ctx context.Context) (Reply, error) {
 		stamp := s.currentStamp()
 		reply, err := handler.Handle(ctx, r.Params, stamp)
 		if err != nil {

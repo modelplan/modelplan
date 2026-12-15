@@ -293,7 +293,8 @@ func (s *RefreshScheduler) setFailureRecord(cache, tool string, record failureRe
 
 // SignalHandler serves system/signal, the app's reports after the handshake.
 func (s *RefreshScheduler) SignalHandler() Handler {
-	return Handler{Capability: CapabilitySystemSignals, Handle: func(_ context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
+	// Control: the app sends a report once. A lost "returned" would hold reads for networkHoldMax.
+	return Handler{Capability: CapabilitySystemSignals, Control: true, Handle: func(_ context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
 		p, err := params[wire.SystemSignal](raw)
 		if err != nil || !validSignal(p) {
 			return Reply{}, ProtocolError{wire.CodeInvalidParams}

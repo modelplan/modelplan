@@ -776,6 +776,41 @@ func TestTheRulesNeverAddReads(t *testing.T) {
 	}
 }
 
+// The app sends each report once, so an engine with every request slot taken must still accept it.
+func TestABusyEngineStillTakesASystemSignal(t *testing.T) {
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{})
+	defer s.Close()
+	s.Signal(wire.SystemSignal{Kind: wire.SignalNetworkLost})
+	entered, release := make(chan struct{}, wire.MaxRequests), make(chan struct{})
+	defer close(release)
+	c := startClient(t, Config{Backend: newMemoryBackend(), Handlers: map[string]Handler{
+		"system/signal": s.SignalHandler(),
+		"test/block": {Handle: func(context.Context, json.RawMessage, Stamp) (Reply, error) {
+			entered <- struct{}{}
+			<-release
+			return Reply{Data: wire.Empty{}}, nil
+		}},
+	}})
+	c.initialize(t)
+	for i := range wire.MaxRequests {
+		c.send(t, 100+i, "test/block", map[string]any{})
+		<-entered
+	}
+	c.send(t, 200, "test/block", map[string]any{})
+	if reply := c.response(t, 200); reply["error"] == nil || errorOf(t, reply).Code != wire.CodeBusy {
+		t.Fatalf("the engine is not busy: %s", reply)
+	}
+	c.send(t, 201, "system/signal", wire.SystemSignal{Kind: wire.SignalNetworkReturned})
+	if reply := c.response(t, 201); reply["error"] != nil {
+		t.Fatalf("refused: %s", reply["error"])
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.networkLostAt.IsZero() {
+		t.Fatal("the return did not arrive")
+	}
+}
+
 func TestUpdatesInTheQuietTimeLeaveAsOne(t *testing.T) {
 	backend := &countingBackend{memoryBackend: newMemoryBackend()}
 	var mu sync.Mutex
