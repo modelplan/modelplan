@@ -112,13 +112,22 @@ export function synchronizeActivityLamps(c: TE) {
   }
 }
 
+/** Writes a key's content only when it changed. A press held across a repaint ends on the node it began on; replacing the children takes its click away. */
+const written = new WeakMap<Element, string>();
+export function writeKey(element: Element, html: string, text = false) {
+  const next = (text ? 'text:' : 'html:') + html;
+  if (written.get(element) === next) return;
+  written.set(element, next);
+  if (text) element.textContent = html; else element.innerHTML = html;
+}
+
 export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number) {
-  c.get('te-close').innerHTML = icon(4) + c.text('close');
-  c.get('te-all').textContent = c.text('all');
+  writeKey(c.get('te-close'), icon(4) + c.text('close'));
+  writeKey(c.get('te-all'), c.text('all'), true);
   c.get('te-all').setAttribute('aria-pressed', String(!selected));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  pageKey.innerHTML = icon(5) + c.text('next');
+  writeKey(pageKey, icon(5) + c.text('next'));
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -127,7 +136,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
-    button.textContent = c.appearance.locale === 'en' && value !== 'today' ? value : label;
+    writeKey(button, c.appearance.locale === 'en' && value !== 'today' ? value : label, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
   });
@@ -141,10 +150,10 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
     const content = `<b>${index + 1}</b>${row ? rowBrand(c, row) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
-    if (button.innerHTML !== content) button.innerHTML = content;
+    writeKey(button, content);
   });
   c.buttons('te-page-key').forEach((button, index) => {
-    button.innerHTML = icon(index) + tePageNames[c.appearance.locale][index];
+    writeKey(button, icon(index) + tePageNames[c.appearance.locale][index]);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   c.modelButtons.forEach((button, index) => {
@@ -152,10 +161,10 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
     const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
-    button.innerHTML = index === 3 ? `<span class="te-model-window">${c.text('more')}${c.models.length > 3 ? ' +' + (c.models.length - 3) : ''}</span>` :
+    writeKey(button, index === 3 ? `<span class="te-model-window">${c.text('more')}${c.models.length > 3 ? ' +' + (c.models.length - 3) : ''}</span>` :
       entry ? `<span class="te-model-window"><span>${html(parts?.[1] ?? entry.model.name)}</span>
         <span class="te-model-bottom"><span>${html(parts?.[2] ?? '')}</span><b>${entry.current === entry.model.recommended ?
-        '<i class="star">★</i>' : ''}${effortMark(entry.current)}</b></span></span>` : '';
+        '<i class="star">★</i>' : ''}${effortMark(entry.current)}</b></span></span>` : '');
     button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
   });
 }

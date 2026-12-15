@@ -37,7 +37,7 @@ export interface TE {
   detected: readonly DetectedTool[];
   managedSubscriptions: boolean;
   formMotion: Animation | undefined;
-  screenMotion: Animation | undefined;
+  screenMotion: { cancel(): void } | undefined;
   screenPage: number;
   active: boolean;
   page: number;

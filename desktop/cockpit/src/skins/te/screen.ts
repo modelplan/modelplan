@@ -189,12 +189,23 @@ export function animateReadings(c: TE) {
   for (const id of c.numbers.keys()) if (!seen.has(id)) c.numbers.delete(id);
 }
 
+/** The page turn: the new content wipes down the glass. The glass and its frame stay; only what is drawn on them moves, so the plate behind never shows. */
 export function wipePage(c: TE) {
   c.screenMotion?.cancel();
   const fade = c.root.dataset.reduceMotion === 'true';
-  c.screenMotion = c.screen.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] :
-    [{ clipPath: 'inset(0 0 100% 0 round 7px)' }, { clipPath: 'inset(0 round 7px)' }],
-  { duration: fade ? 150 : 160, easing: 'ease-out' });
+  const frame = c.screen.getBoundingClientRect();
+  const height = frame.height || 1;
+  const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
+    const box = element.getBoundingClientRect();
+    if (!box.height) return [];
+    // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
+    const from = Math.min(1, Math.max(0, (box.top - frame.top) / height)), to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
+    return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [
+      { clipPath: 'inset(0 0 100% 0)', offset: 0 }, { clipPath: 'inset(0 0 100% 0)', offset: from },
+      { clipPath: 'inset(0)', offset: to }, { clipPath: 'inset(0)', offset: 1 }],
+    { duration: fade ? 150 : 160, easing: 'ease-out' })];
+  });
+  c.screenMotion = { cancel: () => animations.forEach(animation => animation.cancel()) };
 }
 
 export function moveForm(c: TE, open: boolean) {
