@@ -236,7 +236,8 @@ import WebKit
             let gap = page ? (english ? I.pageGapEN : I.pageGap) : (icon == "close" ? I.closeGap : I.smallGap)
             let size = icon == "next" ? I.nextSize : (icon == "alert" ? I.alertSize : I.pageSize)
             x -= (gap + size) / 2
-            drawIcon(ctx, icon, x, box.midY - size / 2, size, deckColor(ink))
+            let offset = icon == "alert" || icon == "next" ? I.smallCenterOffset : 0
+            drawIcon(ctx, icon, x, box.midY + offset - size / 2, size, deckColor(ink))
             x += size + gap
         }
         line.draw(ctx, x, box.midY + P.keyBaseline)
@@ -333,7 +334,7 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
 
 /// Cache the verified artwork's alpha bounds once, independently of its transparent canvas.
 @MainActor private struct DeckMark {
-    let mask: CGImage
+    let artwork: CGImage
     let rect: CGRect
 
     init?(_ id: String, bundle: VerifiedCockpitBundle) {
@@ -349,7 +350,13 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
               let bytes = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
-        image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+        bitmap.interpolationQuality = .high
+        let canvas = CGRect(x: 0, y: 0, width: w, height: h)
+        image.draw(in: canvas)
+        // Apply the white ink at source resolution. Scaling a clip mask directly loses edge coverage.
+        bitmap.setBlendMode(.sourceIn)
+        bitmap.setFillColor(deckColor(P.white))
+        bitmap.fill(canvas)
         NSGraphicsContext.restoreGraphicsState()
         var minX = w, minY = h, maxX = -1, maxY = -1
         for y in 0..<h {
@@ -363,7 +370,7 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
         guard maxX >= minX, maxY >= minY,
               let crop = bitmap.makeImage()?.cropping(to: CGRect(x: minX, y: minY, width: maxX-minX+1, height: maxY-minY+1))
         else { return nil }
-        mask = crop
+        artwork = crop
         typealias M = P.Marks
         let boxes = ["openai": M.openai, "zai": M.zai, "antigravity": M.antigravity, "claude": M.claude,
                      "gemini": M.gemini, "kimi": M.kimi, "deepseek": M.deepseek]
@@ -380,9 +387,8 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
         ctx.translateBy(x: x + rect.minX, y: y + rect.maxY)
         ctx.scaleBy(x: 1, y: -1)
         let target = CGRect(origin: .zero, size: rect.size)
-        ctx.clip(to: target, mask: mask)
-        ctx.setFillColor(deckColor(P.white))
-        ctx.fill(target)
+        ctx.interpolationQuality = .high
+        ctx.draw(artwork, in: target)
         ctx.restoreGState()
     }
 }

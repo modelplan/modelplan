@@ -48,7 +48,10 @@ extension NativeDeckMountTests {
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: "teNativeShell")
         defer { defaults.set(previous, forKey: "teNativeShell") }
-        for name in ["silver", "black", "silver-en", "off"] {
+        let edgeCases = ProcessInfo.processInfo.environment["TE_DECK_PRINT_STATES"] == "1"
+        let names = edgeCases ? ["silver", "L", "M", "XH", "MAX"] : ["silver", "black", "silver-en", "off"]
+        for name in names {
+            let recommendation = HardwareTier(rawValue: name)
             defaults.set(name != "off", forKey: "teNativeShell")
             let english = name == "silver-en"
             let dark = name == "black"
@@ -94,18 +97,26 @@ extension NativeDeckMountTests {
                     .init(partId: "key-model-more", text: english ? "More" : "更多", detail: "+5")
                 ]
                 // The frozen English sample uses Page and Projects for the page-owned Next and Where.
-                let printed = actual.filter { !$0.partId.hasPrefix("key-model-") }.map { item -> HardwareLegend in
+                var printed = actual.filter { !$0.partId.hasPrefix("key-model-") }.map { item -> HardwareLegend in
                     guard english, let word = ["key-next": "Page", "key-page-where": "Projects"][item.partId] else { return item }
                     return .init(partId: item.partId, text: word, icon: item.icon)
                 } + legends
-                let lamps = frame.lamps.map { lamp in
+                let lamps = frame.lamps.filter { recommendation == nil || $0.partId != "key-sub-4-lamp" }.map { lamp in
                     guard lamp.partId.hasPrefix("key-model-") else { return lamp }
                     return HardwareLamp(partId: lamp.partId, state: lamp.partId == "key-model-2-lamp" ? .orange : .off)
                 }
-                let disabled = frame.disabled.filter { !$0.partId.hasPrefix("key-model-") }
+                var disabled = frame.disabled.filter { !$0.partId.hasPrefix("key-model-") }
+                if recommendation != nil {
+                    printed.removeAll { ["key-sub-3", "key-sub-4", "key-model-3"].contains($0.partId) }
+                    printed.append(.init(partId: "key-sub-3", text: "3", detail: "Ac"))
+                    printed.append(.init(partId: "key-sub-4", text: "4", dimmed: true))
+                    printed.append(.init(partId: "key-model-3", text: "GPT-6\nLuna Extended", detail: "XH"))
+                    disabled.append(.init(partId: "key-sub-4", reason: "Empty slot"))
+                    disabled.append(.init(partId: "key-model-1", reason: "Unavailable"))
+                }
                 deck.apply(.init(context: frame.context, viewRevision: frame.viewRevision,
                                  lamps: lamps, disabled: disabled, legends: printed,
-                                 currentTier: .h, recommendedTier: .h, sliderPosition: 1, a11ySummary: frame.a11ySummary))
+                                 currentTier: .h, recommendedTier: recommendation ?? .h, sliderPosition: 1, a11ySummary: frame.a11ySummary))
                 try await Task.sleep(for: .milliseconds(300))
                 let settled = deck.metal.drawCount
                 try await Task.sleep(for: .seconds(1))
@@ -169,5 +180,55 @@ extension NativeDeckMountTests {
         XCTAssertGreaterThan(empty.number, 0)
         XCTAssertLessThan(empty.number, full.number)
         XCTAssertEqual(empty.brand, 0)
+    }
+}
+
+extension NativeDeckMountTests {
+    func testBrandEdgesHavePartialCoverageAtBothBackingScales() throws {
+        _ = NSApplication.shared
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../cockpit/.tmp/official").standardizedFileURL
+        guard let manifest = FileManager.default.contents(atPath: root.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("Requires the official cockpit bundle")
+        }
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver), bundle: bundle)
+        let marks = ["openai", "zai", "antigravity", "claude"]
+        deck.controls.frame = deck.surfaceBounds
+        deck.controls.legends = marks.enumerated().map {
+            HardwareLegend(partId: "key-sub-\($0.offset + 1)", text: String($0.offset + 1), icon: $0.element)
+        }
+        for scale in [1, 2] {
+            for (index, id) in marks.enumerated() {
+                let side = 16 * scale
+                let context = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                    bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                // A surrounding AppKit layer can leave nearest-neighbour interpolation active.
+                context.interpolationQuality = .none
+                context.translateBy(x: 0, y: CGFloat(side))
+                context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                context.translateBy(x: -69, y: -CGFloat(113 + 48 * index))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                deck.controls.draw(deck.controls.bounds)
+                NSGraphicsContext.restoreGraphicsState()
+                let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                let coverage = (0..<side * side).map { pixels[$0*4+3] }
+                let partial = coverage.filter { (8...247).contains($0) }.count
+                XCTAssertGreaterThan(partial, side, "\(id) at \(scale)x needs antialiased edges")
+                if id == "openai", scale == 2 {
+                    let ink = coverage.indices.filter { coverage[$0] >= 90 }
+                    let columns = ink.map { $0 % side }
+                    let width = try XCTUnwrap(columns.max()) - XCTUnwrap(columns.min()) + 1
+                    XCTAssertEqual(width, 15 * scale)
+                }
+                if let path = ProcessInfo.processInfo.environment["TE_MARK_PROOF"] {
+                    let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("\(id)-\(scale)x.png"))
+                }
+            }
+        }
     }
 }
