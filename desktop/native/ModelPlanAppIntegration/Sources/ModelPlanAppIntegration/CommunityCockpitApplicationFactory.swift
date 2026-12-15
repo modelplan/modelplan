@@ -727,6 +727,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             self?.recovery.didVerifyRender()
             onRenderVerified?()
         }
+        owner.coordinator?.onNothingAllowed = { [weak self] in self?.recovery.didAnswerNothingAllowed() }
         // D88: a detach, a put back or the settled open refreshes the icon highlight and the hints.
         owner.coordinator?.onShellChanged = { [weak self] in self?.onShowingChanged?() }
         owner.coordinator?.onClosed = { [weak self] in
