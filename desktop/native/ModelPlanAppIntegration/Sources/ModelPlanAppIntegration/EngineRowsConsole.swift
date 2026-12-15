@@ -37,6 +37,9 @@ import ModelPlanSettings
     /// D695: the user can see the Deck (on screen, on the active Space, not minimised, not fully covered, app not hidden);
     /// the TE entry router sends a press to Glance when they cannot.
     var isVisibleToUser: Bool { get }
+    /// macrevb-1742-1: the Deck is closing (a close started and was not undone); an entry then re-opens it, it never
+    /// counts as still opening.
+    var isClosing: Bool { get }
     /// D695: the Deck window's frame while shown, so an entry knows which display it is on.
     var deckFrame: CGRect? { get }
     /// D695: a TE entry found the Deck already visible here; its edge flashes (300 ms) and nothing moves.
@@ -51,6 +54,7 @@ public extension EngineRowsConsoleSurface {
     func bringCockpitBack() {}
     func ownsWindow(_ window: NSWindow?) -> Bool { false }
     var isVisibleToUser: Bool { isShowing && isInFront }
+    var isClosing: Bool { false }
     var deckFrame: CGRect? { nil }
     func flashEdge() {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }

@@ -91,6 +91,34 @@ extension CommunityCockpitEntryTests {
         XCTAssertTrue(entry.currentCockpitPage?() === page, "The top key selects All in the open Deck")
     }
 
+    /// macrevb-1742-1 in the production Deck: a widget press's release reaches the Deck window's monitor first (an outside
+    /// close starts), then the widget's action runs. The same Deck stays open and shows the asked selection after the
+    /// close animation time. The pointer steps are the monitor's own entry points (`localPress`, `widgetPointer`), which
+    /// is what NSEvent's local monitor calls with the in-process events; the entry is the widget's `teWidgetEntry`.
+    @MainActor func testD695AWidgetClickThatStartsAnOutsideCloseKeepsTheSameDeckOpenOnTheAskedSelection() async throws {
+        try await withComposedCockpit { entry, page, _ in
+            let window = try XCTUnwrap(page.window)
+            let screen = try XCTUnwrap(window.screen ?? NSScreen.main).visibleFrame
+            let widget = CGRect(x: screen.minX + 40, y: screen.minY + 40, width: 160, height: 60)
+            XCTAssertFalse(window.frame.intersects(widget), "fixture: the widget is outside the Deck")
+            page.widgetFrame = { widget }
+            let point = CGPoint(x: widget.midX, y: widget.midY)
+            let tile = entry.composition.dock.dockView.interactionTargets(edge: .right).first?.id
+            for target in [nil, tile] as [String?] {    // the top key, then a tile
+                let current = try XCTUnwrap(entry.currentCockpitPage?(), "a Deck is open")
+                current.localPress(in: nil, at: point, eventType: .leftMouseDown)
+                current.widgetPointer(.leftMouseUp, at: point)    // the monitor: a click on the widget is an outside press
+                let animated = current.isClosing                  // false with Reduce Motion: the close is instant
+                XCTAssertTrue(entry.teWidgetEntry(subscriptionID: target, at: point))   // then the tile's / top key's action
+                try await Task.sleep(for: .milliseconds(1500))    // longer than the close animation
+                let after = try XCTUnwrap(entry.currentCockpitPage?(), "the Deck is open after the close animation time")
+                XCTAssertEqual(after.window?.isVisible, true)
+                XCTAssertFalse(after.isClosing)
+                if animated { XCTAssertTrue(after === current, "the same Deck, not a new one") }
+            }
+        }
+    }
+
     @MainActor private func withComposedCockpit(
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {

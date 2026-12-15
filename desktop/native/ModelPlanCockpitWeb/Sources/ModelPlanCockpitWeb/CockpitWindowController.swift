@@ -935,6 +935,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     return CockpitUserVisibility(onScreen: window.isVisible, miniaturized: window.isMiniaturized, onActiveSpace: window.isOnActiveSpace,
       occluded: occlusionReported && !window.occlusionState.contains(.visible), appHidden: NSApp.isHidden).visible
   }
+  /// macrevb-1742-1: a close is running (or the window is being torn down): it is not "still opening" for the entry router.
+  public var isClosing: Bool { closeTask != nil || ending }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   private func bringToFront(_ panel: NSWindow) {
     activateForFront()

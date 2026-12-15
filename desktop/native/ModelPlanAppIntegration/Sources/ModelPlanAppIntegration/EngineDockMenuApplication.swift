@@ -1791,7 +1791,8 @@ struct StatusNoticePresentation {
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers, deckFacts: { [weak self] in
             guard let self, let console = self.console, console.isShowing else { return .closed }
             return .init(showing: true, visibleToUser: console.isVisibleToUser,
-                         display: self.teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+                         display: self.teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }),
+                         closing: console.isClosing)
         }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
     }
 
