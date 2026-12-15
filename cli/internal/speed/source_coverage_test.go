@@ -93,3 +93,32 @@ func TestSourceCoverageFromIsPerSource(t *testing.T) {
 		t.Fatalf("no ledger = %q", got)
 	}
 }
+
+func TestSourceCoverageFromTrimmedLedgerNeedsImportToReachRetainedStart(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = oldLocal })
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	since := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	live := PerfView{OK: true, Now: now, Ledger: PerfLedger{Since: since}, LongOK: true,
+		Long: LongLedger{Since: since, TrimmedFrom: "2026-12-12"}}
+	state := consent.Empty()
+	state.StoreEpoch = "e1"
+	state.Scopes = map[string]consent.Record{consent.ScopeCodexLocalHistory: {Allowed: true, ConsentTextVersion: consent.TextVersion}}
+	adm := consent.NewAdmission(state, consent.Automatic)
+	epoch := currentEpoch(adm, "codex")
+	if epoch == nil {
+		t.Fatal("fixture admission has no current epoch")
+	}
+	from := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	// Import up to 11-20, live ledger trimmed to 12-12: 11-20..12-11 is in neither, so no 7d/30d range is measured.
+	gap := ImportLedger{Coverage: map[string]Span{"codex": {From: from, Through: since, Epoch: epoch}}}
+	if got := SourceCoverageFrom(live, gap, adm, Cleared{}, "codex"); got != "2026-12-12" {
+		t.Fatalf("import ending before the retained start = %q, want 2026-12-12", got)
+	}
+	// An import reaching the retained start bridges again.
+	bridged := ImportLedger{Coverage: map[string]Span{"codex": {From: from, Through: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), Epoch: epoch}}}
+	if got := SourceCoverageFrom(live, bridged, adm, Cleared{}, "codex"); got != "2026-08-01" {
+		t.Fatalf("import reaching the retained start = %q, want 2026-08-01", got)
+	}
+}
