@@ -22,8 +22,8 @@ test('TE tour shows six accessible steps, finishes once, and can replay after th
     await page.keyboard.press('ArrowRight');
     await expect(guide).toHaveAttribute('data-step', String(step));
     if (step === 2) {
-      await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('Where');
-      await expect(guide).toContainText('Quota / Usage / Where / Models');
+      await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('Projects');
+      await expect(guide).toContainText('Quota / Usage / Projects / Models');
     }
   }
   await page.keyboard.press('ArrowLeft');

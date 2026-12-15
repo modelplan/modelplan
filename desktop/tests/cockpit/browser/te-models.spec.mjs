@@ -714,3 +714,17 @@ test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rul
   expect(await receive('appearance', { ...appearance, theme: 'night', reduceMotion: true })).toBe(true);
   expect(await page.locator('.te-model-window').first().evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(10, 10, 11)');
 });
+
+test('zz measure', async ({ page }) => {
+  const made = scenes.default();
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
+  expect(await receive('display', { data: made.data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  const box = sel => page.locator(sel).first().evaluate(n => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(v => +v.toFixed(2)); });
+  console.log('MEASURE', JSON.stringify({ deck: await box('.te-deck'), title: await box('.te-screen-title'), time: await box('.te-time'), days: await box('.te-tape-days'), lane: await box('.te-tape-lane'), lower: await box('.te-lower'), top: await box('.te-top') }));
+});

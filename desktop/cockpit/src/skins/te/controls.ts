@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { COCKPIT_RANGES } from '../../range.js';
-import { teCommonWords, tePageNames, teRangeNames } from '../../strings/te/common.js';
+import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
@@ -127,7 +127,7 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
   c.get('te-all').setAttribute('aria-pressed', String(!selected));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  writeKey(pageKey, icon(5) + c.text('next'));
+  writeKey(pageKey, icon(5) + teShellKeyWords[c.appearance.locale].next);
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -153,7 +153,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, content);
   });
   c.buttons('te-page-key').forEach((button, index) => {
-    writeKey(button, icon(index) + tePageNames[c.appearance.locale][index]);
+    writeKey(button, icon(index) + (index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index]));
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   c.modelButtons.forEach((button, index) => {
