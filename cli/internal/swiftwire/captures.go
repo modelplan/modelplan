@@ -30,6 +30,7 @@ func captureRoots() []captureRoot {
 		reflect.TypeFor[rows.Text](), reflect.TypeFor[rows.Name](), reflect.TypeFor[rows.Reason](), reflect.TypeFor[rows.NextStep](), reflect.TypeFor[rows.Hint](), reflect.TypeFor[rows.Row](), reflect.TypeFor[rows.ExpiryState](), reflect.TypeFor[rows.AccountToday](),
 		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.QuotaDisplay](), reflect.TypeFor[rows.QuotaCell](), reflect.TypeFor[rows.QuotaWindowDisplay](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
 		reflect.TypeFor[wire.UnreadAcknowledgeParams](), reflect.TypeFor[wire.UnreadState](), reflect.TypeFor[wire.UnreadRecord](),
+		reflect.TypeFor[wire.SurfacesQueryParams](), reflect.TypeFor[wire.SurfaceAlias](), reflect.TypeFor[wire.Surfaces](), reflect.TypeFor[wire.Surface](), reflect.TypeFor[wire.SurfaceRow](), reflect.TypeFor[wire.SurfaceBar](),
 	}
 	out := []captureRoot{}
 	for _, t := range roots {
@@ -57,6 +58,9 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	if t == reflect.TypeFor[rows.QuotaDisplay]() {
 		return reflect.ValueOf(rows.QuotaDisplay{From: &now, State: rows.QuotaStateRunsOut, Available: true, ReadingUsable: true, Order: "00812500000000040.00", LimitingWindowID: "weekly", TightestWindowID: "weekly",
 			Cells: []rows.QuotaCell{{}, {WindowID: "weekly", Scoped: true}}, Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateRunsOut, RunsOutAt: &now}}}), nil
+	}
+	if value, ok := surfaceSeed(t, now); ok {
+		return value, nil
 	}
 	if t == reflect.TypeFor[rows.AccountToday]() {
 		tokens, rate, count := int64(12000), 42.0, 1

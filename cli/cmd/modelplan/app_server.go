@@ -189,6 +189,11 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st)})
+		if err != nil {
+			return nil, func() {}, err
+		}
+		handlers["surfaces/query"] = nativeForms
 		scheduler = appserver.NewRefreshScheduler(ctx, appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, CredentialHold: func(provider string) (bool, time.Time) {
 			if server == nil {
 				return false, time.Time{}

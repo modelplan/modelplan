@@ -95,6 +95,11 @@ func waitsForConsent(row Row) bool {
 	return row.State == StateNeedsConsent || row.Consent == ConsentDenied || row.Consent == ConsentUnset || row.Reason.Code == CodeConsentChanged
 }
 
+// PlanWide: the window limits the whole plan, not one model or pool.
+func PlanWide(w Window) bool {
+	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
+}
+
 func readFailed(row Row, a Account) bool {
 	return row.State == StateFailed || row.State == StateNeedsKeychain || row.State == StateNeedsAction ||
 		a.LastFailure != nil && a.LastFailure.Code != CodeOK
@@ -122,6 +127,18 @@ func tighter(a, b judged) int {
 	return cmp.Or(cmp.Compare(a.horizon, b.horizon), cmp.Compare(left(a), left(b)))
 }
 
+// limits: a stops the user before b does. Of two used-up windows it is the one that comes back last, because the
+// subscription is usable again only then (D26 8 names that return); an unknown reset is later than any known one.
+func limits(a, b judged) bool {
+	if order := tighter(a, b); order != 0 {
+		return order < 0
+	}
+	if *a.RemainingPercent <= 0 && b.ResetsAt != nil && (a.ResetsAt == nil || !a.ResetsAt.Equal(*b.ResetsAt)) {
+		return a.ResetsAt == nil || a.ResetsAt.After(*b.ResetsAt)
+	}
+	return a.state == QuotaStateUsedUp && b.state != a.state
+}
+
 func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
@@ -134,7 +151,7 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
-		j := judged{Window: w, horizon: math.Inf(1), planWide: (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"}
+		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w)}
 		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
 			if *w.RemainingPercent <= 0 {
@@ -180,7 +197,7 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 		if w.state == QuotaStateRunsOut {
 			horizon = min(horizon, w.horizon)
 		}
-		if limiting == nil || tighter(*w, *limiting) < 0 || tighter(*w, *limiting) == 0 && w.state == QuotaStateUsedUp && limiting.state != w.state {
+		if limiting == nil || limits(*w, *limiting) {
 			limiting = w
 		}
 	}

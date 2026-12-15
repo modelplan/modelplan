@@ -5947,6 +5947,30 @@
               "const": "2.0"
             },
             "method": {
+              "const": "surfaces/query"
+            },
+            "params": {
+              "$ref": "#/$defs/SurfacesQueryParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "unread/acknowledge"
             },
             "params": {
@@ -6271,6 +6295,9 @@
                 },
                 {
                   "$ref": "#/$defs/HistoryImportStatusEnvelope"
+                },
+                {
+                  "$ref": "#/$defs/SurfacesEnvelope"
                 },
                 {
                   "$ref": "#/$defs/RefreshResultEnvelope"
@@ -6709,6 +6736,307 @@
         "code",
         "lastRead",
         "nextDueAt"
+      ],
+      "type": "object"
+    },
+    "Surface": {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "$ref": "#/$defs/Text"
+        },
+        "range": {
+          "$ref": "#/$defs/Text"
+        },
+        "restRows": {
+          "items": {
+            "$ref": "#/$defs/SurfaceRow"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/SurfaceRow"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "sentence": {
+          "$ref": "#/$defs/Text"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "loading",
+            "unreadable",
+            "consent",
+            "empty"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "state",
+        "title",
+        "range",
+        "sentence",
+        "note",
+        "rows",
+        "restRows"
+      ],
+      "type": "object"
+    },
+    "SurfaceAlias": {
+      "additionalProperties": false,
+      "properties": {
+        "alias": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "memberId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "memberId",
+        "alias"
+      ],
+      "type": "object"
+    },
+    "SurfaceBar": {
+      "additionalProperties": false,
+      "properties": {
+        "lit": {
+          "maximum": 12,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "needle": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "lit"
+      ],
+      "type": "object"
+    },
+    "SurfaceRow": {
+      "additionalProperties": false,
+      "properties": {
+        "bar": {
+          "$ref": "#/$defs/SurfaceBar"
+        },
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "emphasis": {
+          "enum": [
+            "value",
+            "detail",
+            "plan",
+            "none"
+          ],
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "subscription",
+            "reading",
+            "rest",
+            "front",
+            "add"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/Text"
+        },
+        "labelLong": {
+          "$ref": "#/$defs/Text"
+        },
+        "mark": {
+          "enum": [
+            "none",
+            "question",
+            "warning",
+            "inverted"
+          ],
+          "type": "string"
+        },
+        "markDimmed": {
+          "type": "boolean"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "peak": {
+          "type": "boolean"
+        },
+        "plan": {
+          "$ref": "#/$defs/Text"
+        },
+        "rowId": {
+          "type": "string"
+        },
+        "runningUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "secondBar": {
+          "maximum": 12,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spoken": {
+          "$ref": "#/$defs/Text"
+        },
+        "unit": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendorKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "memberId",
+        "rowId",
+        "markDimmed",
+        "name",
+        "plan",
+        "label",
+        "labelLong",
+        "value",
+        "unit",
+        "detail",
+        "mark",
+        "emphasis",
+        "peak",
+        "spoken"
+      ],
+      "type": "object"
+    },
+    "Surfaces": {
+      "additionalProperties": false,
+      "properties": {
+        "glance": {
+          "$ref": "#/$defs/Surface"
+        },
+        "nextChangeAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "widget": {
+          "$ref": "#/$defs/Surface"
+        }
+      },
+      "required": [
+        "glance",
+        "widget"
+      ],
+      "type": "object"
+    },
+    "SurfacesEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "consentGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/Surfaces"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "storeEpoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "storeEpoch",
+        "consentGeneration",
+        "data"
+      ],
+      "type": "object"
+    },
+    "SurfacesQueryParams": {
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "items": {
+            "$ref": "#/$defs/SurfaceAlias"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "basis": {
+          "enum": [
+            "remaining",
+            "used"
+          ],
+          "type": "string"
+        },
+        "glanceSlots": {
+          "maximum": 8,
+          "minimum": 4,
+          "type": "integer"
+        },
+        "hidden": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "order": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "seen": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeZone": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "order",
+        "hidden",
+        "aliases",
+        "basis",
+        "timeZone",
+        "glanceSlots"
       ],
       "type": "object"
     },

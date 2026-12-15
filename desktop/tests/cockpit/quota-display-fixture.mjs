@@ -27,7 +27,9 @@ function decide(row,account,forecasts,at){
  const tighter=(a,b)=>compare(a.horizon,b.horizon)||compare(a.left,b.left);
  const usable=w=>w.shown&&!w.full,rank=(a,b)=>Number(usable(b))-Number(usable(a))||tighter(a,b);
  const plan=windows.filter(w=>w.plan&&w.shown),hard=plan.filter(w=>!w.full),api=account.kind==='api';
- const limiting=[...hard].sort((a,b)=>tighter(a,b)||Number(b.state==='used_up')-Number(a.state==='used_up'))[0];
+ // Of two used-up windows the one that comes back last; an unknown reset is later than any known one.
+ const returns=w=>ms(w.wire.resetsAt)||Infinity;
+ const limiting=[...hard].sort((a,b)=>tighter(a,b)||(a.left<=0?compare(returns(b),returns(a)):0)||Number(b.state==='used_up')-Number(a.state==='used_up'))[0];
  const balance=!consent&&before(at,account.credits?.displayUntil)?account.credits?.balance??null:null;
  const room=api?balance>0:plan.length>0&&hard.every(w=>w.left>0),payAsYouGo=api?room:plan.some(w=>w.full&&w.left<=0);
  const shown=windows.filter(w=>w.shown);

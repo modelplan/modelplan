@@ -91,6 +91,9 @@ func q2Cases() []q2Case {
 		}, func(d QuotaDisplay) bool {
 			return d.State == QuotaStateUsedUp && !d.Available && d.LimitingWindowID == "w"
 		}},
+		{"of two used-up windows the one that comes back last limits", func(_ *Row, a *Account) {
+			a.Windows[0].RemainingPercent, a.Windows[1].RemainingPercent = ptr(0.0), ptr(0.0)
+		}, func(d QuotaDisplay) bool { return d.State == QuotaStateUsedUp && d.LimitingWindowID == "w" }},
 		{"an old reading counts as available for an hour", func(_ *Row, a *Account) { a.ObservedAt = q2In(-RetainedAvailability) },
 			func(d QuotaDisplay) bool { return d.State == QuotaStateStale && d.Available }},
 		{"then it does not", func(_ *Row, a *Account) { a.ObservedAt = q2In(-RetainedAvailability - time.Millisecond) },

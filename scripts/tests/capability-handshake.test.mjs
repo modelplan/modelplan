@@ -28,6 +28,7 @@ const CLIENT_ONLY = new Map([
   ["refresh", "plain capability name gating refresh/request on the client side"],
   ["history", "plain capability name gating history/query on the client side"],
   ["cockpit", "plain capability name gating cockpit/query on the client side"],
+  ["surfacesV1", "gates surfaces/query on the client side"],
   ["publication", "plain capability name gating publication/get on the client side"],
   ["plugin_install", "plain capability name gating plugin/install on the client side"],
   ["history_import_v1", "plain capability name gating the history/import_* methods on the client side"],

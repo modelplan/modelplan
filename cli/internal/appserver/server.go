@@ -27,7 +27,9 @@ type Handler struct {
 	ExtraCapabilities []string
 	Query             bool
 	Private           bool
-	Handle            func(context.Context, json.RawMessage, Stamp) (Reply, error)
+	// Unscoped lets a private reply carry no scope: the query also answers before anything was admitted.
+	Unscoped bool
+	Handle   func(context.Context, json.RawMessage, Stamp) (Reply, error)
 }
 
 type Reply struct {
@@ -473,7 +475,7 @@ func (s *Server) dispatch(r wire.Request) {
 		if err != nil {
 			return Reply{}, err
 		}
-		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0) {
+		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0 && !handler.Unscoped) {
 			return Reply{}, ProtocolError{wire.CodeConsentChanged}
 		}
 

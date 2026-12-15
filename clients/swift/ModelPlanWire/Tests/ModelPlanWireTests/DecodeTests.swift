@@ -629,4 +629,31 @@ extension DecodeTests {
             XCTAssertThrowsError(try WireDecoder.decode(WireCredentialResult.self, from: encoded(ok)))
         }
     }
+
+    /// P2-31 / P2-34: every scene Go wrote for the native Glance and widget decodes, each row complete in both languages,
+    /// with no value this client does not know.
+    func testEverySurfaceSceneDecodes() throws {
+        struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
+        let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
+        let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
+        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine"])
+        for scene in scenes {
+            for surface in [scene.surfaces.glance, scene.surfaces.widget] {
+                XCTAssertNotEqual(surface.state, .unknown, scene.name)
+                XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)
+                for row in surface.rows + surface.restRows {
+                    XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)
+                    XCTAssertNotEqual(row.kind, .unknown, scene.name)
+                    XCTAssertNotEqual(row.mark, .unknown, scene.name)
+                    XCTAssertNotEqual(row.emphasis, .unknown, scene.name)
+                }
+            }
+        }
+    }
+
+    func testOfflineSurfacesDecode() {
+        XCTAssertEqual(WireOfflineSurfaces.loading.glance.state, .loading)
+        XCTAssertEqual(WireOfflineSurfaces.unreadable.widget.state, .unreadable)
+        XCTAssertEqual(WireOfflineSurfaces.unreadable.widget.rows.first?.mark, .question)
+    }
 }
