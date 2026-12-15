@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 // The performance ledger, <cache>/observed/perf.json, runs beside speed.json and never merges with
@@ -106,6 +107,13 @@ type SessionDay struct {
 	// Kinds are the day's input, cache-read and cache-write sums (CKP-STRIP-16): each is unknown, never zero, unless
 	// every recorded request supplied it. Absent for days recorded before they were kept, which read as unknown.
 	Kinds *TokenKinds `json:"tokenKinds,omitempty"`
+	// EndpointBuckets record only the portion read with a verified provider.
+	EndpointBuckets []sessionEndpointBucket `json:"endpointBuckets,omitempty"`
+}
+
+type sessionEndpointBucket struct {
+	Provider string `json:"provider"`
+	tokenacct.Buckets
 }
 
 // PerfRow is one local day of one configuration, as one parser read it.
@@ -148,9 +156,8 @@ type PerfRow struct {
 	// Responses: on response-accounting rows only, each counted response in the row, so a
 	// price can be applied per request (cost.go). Never stored; rebuilt from the ledger.
 	Responses []Response `json:"-"`
-	// Slots: the requests of a database-read source (OpenCode) whose five token kinds were all known, summed per half hour
-	// of the request's end, so a price that depends on the time (DeepSeek's off-peak hours) can be applied without the
-	// requests themselves (costslot.go). A row from before they were kept has none: its tokens are priced by the day.
+	// Slots retain known token kinds by half hour of the request's end and, for
+	// ZCode, by verified price provider. Older rows have day totals only.
 	Slots []CostSlot `json:"slots,omitempty"`
 }
 
@@ -463,6 +470,9 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 			x.Kinds = &TokenKinds{}
 		}
 		x.Kinds.add(q.TokenKinds, x.ObservedRequests == 0)
+		if source == "zcode" && q.priceProvider != "" {
+			x.addEndpoint(q)
+		}
 		x.ObservedRequests++
 		x.ObservedOutputTokens += q.out
 		if e := q.end.UTC().Truncate(time.Minute); e.After(s.LastAt) {
@@ -472,6 +482,20 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if e := t.at.Add(t.dur).UTC().Truncate(time.Minute); t.dur > 0 && e.After(s.LastAt) {
 		s.LastAt = e
 	}
+}
+
+func (d *SessionDay) addEndpoint(q request) {
+	slot, ok := slotOf(q)
+	if !ok {
+		return
+	}
+	for i := range d.EndpointBuckets {
+		if bucket := &d.EndpointBuckets[i]; bucket.Provider == slot.Provider {
+			bucket.Add(slot.buckets())
+			return
+		}
+	}
+	d.EndpointBuckets = append(d.EndpointBuckets, sessionEndpointBucket{Provider: slot.Provider, Buckets: slot.buckets()})
 }
 
 // start: the earliest time a live turn of source counts from: its grant, or the tool's last clear.

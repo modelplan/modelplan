@@ -84,7 +84,8 @@ var plans = map[string]Name{
 	"business": {EN: "Business", ZH: "企业"}, "enterprise": {EN: "Enterprise", ZH: "企业"},
 	"ultra": {EN: "Ultra", ZH: "Ultra"}, "premium": {EN: "Premium", ZH: "Premium"},
 	"grok build": {EN: "Grok Build", ZH: "Grok Build"}, "the x subscription": {EN: "The X Subscription", ZH: "The X Subscription"},
-	"kimi code": {EN: "Kimi Code", ZH: "Kimi Code"}, "kimi code (china)": {EN: "Kimi Code (China)", ZH: "Kimi Code（中国）"},
+	"glm coding plan": {EN: "GLM Coding Plan", ZH: "GLM Coding Plan"},
+	"kimi code":       {EN: "Kimi Code", ZH: "Kimi Code"}, "kimi code (china)": {EN: "Kimi Code (China)", ZH: "Kimi Code（中国）"},
 	"minimax": {EN: "MiniMax", ZH: "MiniMax"},
 }
 
@@ -99,20 +100,23 @@ var codexPlans = map[string]string{
 }
 var codexPlanNames = map[string]string{"prolite": "Pro 100", "pro": "Pro 200", "promax": "Pro 500"}
 
-// PlanLabel is the plan text to show for a reader's account: Codex's Pro tier ids by price; any
-// other plan text, which readers already give as a label, unchanged.
+var unknownPlanName = Name{EN: "Unknown plan", ZH: "未知套餐"}
+
+// PlanLabel resolves labels for callers that display plain text.
 func PlanLabel(tool, raw string) string {
-	if CanonicalTool(tool) == "codex" {
-		if canonical, ok := codexPlans[strings.ToLower(raw)]; ok {
-			return codexPlanNames[canonical]
-		}
+	return PlanDisplayLabel(tool, raw, "", false)
+}
+
+// PlanDisplayLabel resolves a plan using the same names as the account and row.
+func PlanDisplayLabel(tool, raw, custom string, chinese bool) string {
+	p := resolvePlan(CanonicalTool(tool), raw, custom)
+	if p.Name == nil {
+		return ""
 	}
-	if CanonicalTool(tool) == "kiro" {
-		if _, name, ok := kiroPlan(raw); ok {
-			return name
-		}
+	if chinese {
+		return p.Name.ZH
 	}
-	return raw
+	return p.Name.EN
 }
 
 // kiroPlans: the Kiro CLI reports its tier in capitals ("KIRO PRO+"). The plus is part of the tier
@@ -133,10 +137,29 @@ func kiroPlan(raw string) (id, name string, ok bool) {
 
 func planValue(tool, raw, declared string) Plan {
 	if declared != "" {
-		name := Name{EN: declared, ZH: declared, UserAuthored: true}
-		return Plan{ID: declared, Name: &name}
+		return declaredPlanValue(declared, "")
 	}
-	id := strings.ToLower(raw)
+	return resolvePlan(tool, raw, "")
+}
+
+func declaredPlanValue(id, custom string) Plan {
+	p := resolvePlan("", id, custom)
+	p.ID = id // stable key used to match the user's declaration and its windows
+	if p.Name == nil {
+		name := unknownPlanName
+		p.Name = &name
+	}
+	return p
+}
+
+func resolvePlan(tool, raw, custom string) Plan {
+	if custom != "" {
+		return Plan{ID: raw, Name: &Name{EN: custom, ZH: custom, UserAuthored: true}}
+	}
+	id := strings.ToLower(strings.TrimSpace(raw))
+	if name := cataloguePlanNames[id]; name != "" {
+		return Plan{ID: id, Name: &Name{EN: name, ZH: name}}
+	}
 	if tool == "codex" {
 		if canonical, ok := codexPlans[id]; ok {
 			label := codexPlanNames[canonical]
@@ -160,7 +183,11 @@ func planValue(tool, raw, declared string) Plan {
 			return Plan{ID: "cursor-" + suffix, Name: &name}
 		}
 	}
-	return Plan{ID: "unknown"}
+	if id == "" {
+		return Plan{ID: "unknown"}
+	}
+	name := unknownPlanName
+	return Plan{ID: "unknown", Name: &name}
 }
 
 var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "claude_gpt": true, "gemini_argon": true, "other": true, "kiro_credits": true, "kiro_agentic_requests": true}

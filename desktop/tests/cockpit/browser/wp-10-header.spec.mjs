@@ -35,7 +35,7 @@ test(`WP-10 date labels are live text (${locale})`,async({page})=>{
  await open(page,{locale});
  const words=locale==='en'?['Today','7d','30d']:['今天','7天','30天'];
  for(const [i,k] of ['today','7d','30d'].entries()){
-  const label=page.locator(`[data-range-key="${k}"] .rk-label`);await expect(label).toHaveText(words[i]);
+  const label=page.locator(`[data-role=range-key][data-range-key="${k}"] .rk-label`);await expect(label).toHaveText(words[i]);
   const style=await label.evaluate(e=>{const s=getComputedStyle(e);return {size:s.fontSize,weight:s.fontWeight,family:s.fontFamily};});
   expect(style.size).toBe(locale==='en'?'10.5px':'10px');expect(style.weight).toBe(locale==='en'?'600':'500');expect(style.family).toContain('DM Sans');
  }
@@ -46,9 +46,9 @@ test(`WP-10 date labels are live text (${locale})`,async({page})=>{
 // the midpoint of each gap, and the full header-row height. A label, the gap midpoint and 2 pt above a key all select it.
 test('WP-10 a click on the label, at the gap midpoint or 2 pt above a key selects that range',async({page})=>{
  await open(page);
- const pressed=async()=>page.evaluate(()=>[...document.querySelectorAll('[data-range-key]')].filter(b=>b.getAttribute('aria-checked')==='true').map(b=>b.dataset.rangeKey));
+ const pressed=async()=>page.evaluate(()=>[...document.querySelectorAll('[data-role=range-key][data-range-key]')].filter(b=>b.getAttribute('aria-checked')==='true').map(b=>b.dataset.rangeKey));
  expect(await pressed()).toEqual(['7d']);
- const box=async k=>(await page.locator(`[data-range-key="${k}"] .rk-cap`).boundingBox());
+ const box=async k=>(await page.locator(`[data-role=range-key][data-range-key="${k}"] .rk-cap`).boundingBox());
  const [t,s,m]=[await box('today'),await box('7d'),await box('30d')];
  const click=async(x,y)=>{await page.mouse.click(x,y);},head=await page.locator('.ck-head').boundingBox();
  await click(t.x+t.width/2,t.y-9);                    // on the label line
@@ -61,7 +61,7 @@ test('WP-10 a click on the label, at the gap midpoint or 2 pt above a key select
  expect(await pressed()).toEqual(['7d']);
 
  // no dead zone: every point across the three keys and both gaps, at every height of the row, lands on a date key
- expect(await page.evaluate(({x0,x1,y0,y1})=>{const miss=[];for(let x=x0;x<=x1;x+=0.5)for(let y=y0;y<=y1;y+=2)if(!document.elementFromPoint(x,y)?.closest('[data-range-key]'))miss.push([x,y]);return miss;},{x0:t.x,x1:m.x+m.width,y0:head.y+0.5,y1:head.y+25})).toEqual([]);
+ expect(await page.evaluate(({x0,x1,y0,y1})=>{const miss=[];for(let x=x0;x<=x1;x+=0.5)for(let y=y0;y<=y1;y+=2)if(!document.elementFromPoint(x,y)?.closest('[data-role=range-key][data-range-key]'))miss.push([x,y]);return miss;},{x0:t.x,x1:m.x+m.width,y0:head.y+0.5,y1:head.y+25})).toEqual([]);
  await click((t.x+t.width+s.x)/2-1.2,s.y-6);          // gap between today and 7d, above the keys
  expect(await pressed()).toEqual(['today']);
 
@@ -113,16 +113,16 @@ async function openWithData(page,{range='7d',empty=false}={}){
  expect(await receive(send('display',{data}))).toBe(true);
  return {send,receive};
 }
-const checked=page=>page.evaluate(()=>[...document.querySelectorAll('[data-range-key]')].filter(b=>b.getAttribute('aria-checked')==='true').map(b=>b.dataset.rangeKey));
+const checked=page=>page.evaluate(()=>[...document.querySelectorAll('[data-role=range-key][data-range-key]')].filter(b=>b.getAttribute('aria-checked')==='true').map(b=>b.dataset.rangeKey));
 const asks=page=>page.evaluate(()=>window.__ev.filter(e=>e.type==='action'&&e.action==='rangeSelect').map(e=>e.key));
 
 test('WP-10 the date keys show the host range and a click asks the app with rangeSelect',async({page})=>{
  const {send,receive}=await openWithData(page,{range:'30d'});
  expect(await checked(page)).toEqual(['30d']);
- await page.locator('[data-range-key="today"]').click();
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();
  expect(await asks(page)).toEqual(['today']);
  expect(await checked(page)).toEqual(['today']);
- await page.locator('[data-range-key="today"]').focus();await page.keyboard.press('ArrowRight');
+ await page.locator('[data-role=range-key][data-range-key="today"]').focus();await page.keyboard.press('ArrowRight');
  expect(await asks(page)).toEqual(['today','7d']);
  // the host decides: its shell is the source of truth for the keys (D667: the MFD has no second range key)
  expect(await receive(send('shell',{...shell,range:'30d'}))).toBe(true);
@@ -141,26 +141,26 @@ test('WP-10 a shell without a range (an older host) leaves the date keys on 7d',
 test('WP-10 with no usage source the date keys are dimmed but still accept and remember a choice (R3 section 5)',async({page})=>{
  const {send,receive}=await openWithData(page,{empty:true});
  const {visualFixture}=await import('../visual-fixture.mjs');
- for(const k of await page.locator('[data-range-key]').all()){await expect(k).toHaveAttribute('data-nosource','true');expect(Number(await k.evaluate(e=>getComputedStyle(e).opacity))).toBeLessThan(0.6);await expect(k).not.toHaveAttribute('aria-disabled','true');}
- await page.locator('[data-range-key="30d"]').click();
+ for(const k of await page.locator('[data-role=range-key][data-range-key]').all()){await expect(k).toHaveAttribute('data-nosource','true');expect(Number(await k.evaluate(e=>getComputedStyle(e).opacity))).toBeLessThan(0.6);await expect(k).not.toHaveAttribute('aria-disabled','true');}
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  expect(await asks(page)).toEqual(['30d']);
  expect(await checked(page)).toEqual(['30d']);
- await page.locator('[data-range-key="30d"]').focus();await page.keyboard.press('ArrowLeft');
+ await page.locator('[data-role=range-key][data-range-key="30d"]').focus();await page.keyboard.press('ArrowLeft');
  expect(await asks(page)).toEqual(['30d','7d']);
- await page.locator('[data-range-key="today"]').click();
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();
  // the choice is remembered when the source arrives (the host echoes it in its shell)
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
  expect(await receive(send('display',{data:visualFixture().data}))).toBe(true);
  expect(await checked(page)).toEqual(['today']);
- for(const k of await page.locator('[data-range-key]').all())await expect(k).not.toHaveAttribute('data-nosource','true');
+ for(const k of await page.locator('[data-role=range-key][data-range-key]').all())await expect(k).not.toHaveAttribute('data-nosource','true');
 });
 
 test('WP-10 the date keys are live again once a usage source reports',async({page})=>{
  const {send,receive}=await openWithData(page,{empty:true});
  const {visualFixture}=await import('../visual-fixture.mjs');
  expect(await receive(send('display',{data:visualFixture().data}))).toBe(true);
- for(const k of await page.locator('[data-range-key]').all())await expect(k).not.toHaveAttribute('data-nosource','true');
- await page.locator('[data-range-key="30d"]').click();
+ for(const k of await page.locator('[data-role=range-key][data-range-key]').all())await expect(k).not.toHaveAttribute('data-nosource','true');
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  expect(await asks(page)).toEqual(['30d']);
 });
 
@@ -202,7 +202,7 @@ for(const theme of ['night','day'])
 test(`WP-10 Increase Contrast sets the date key colours (${theme})`,async({page})=>{
  await page.emulateMedia({contrast:'more'});
  await open(page,{theme});
- const colours=await page.evaluate(()=>['today','7d'].map(k=>getComputedStyle(document.querySelector(`[data-range-key="${k}"]`)).color));
+ const colours=await page.evaluate(()=>['today','7d'].map(k=>getComputedStyle(document.querySelector(`[data-role=range-key][data-range-key="${k}"]`)).color));
  expect(colours[1],'the selected key is white').toBe(theme==='day'?'rgb(0, 0, 0)':'rgb(255, 255, 255)');
  expect(colours[0]).toBe(theme==='day'?'rgb(31, 41, 51)':'rgb(201, 208, 214)');
 });

@@ -24,18 +24,18 @@ const actions=(page,name)=>page.evaluate(n=>window.sent.filter(m=>m.type==='acti
 const lit=page=>page.evaluate(()=>{
  const is=k=>k.getAttribute('aria-pressed')==='true'||k.classList.contains('on');
  return {
-  subs:[...document.querySelectorAll('.eng-keys .ek[data-sub]')].filter(is).map(k=>k.dataset.sub),
-  all:[...document.querySelectorAll('.ek[data-all]')].filter(is).length,
+  subs:[...document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]')].filter(is).map(k=>k.dataset.sub),
+  all:[...document.querySelectorAll('[data-role=scope-key][data-all]')].filter(is).length,
   plugins:[...document.querySelectorAll('.eng-keys .pl-key')].filter(is).map(k=>k.dataset.plugin),
  };});
 const total=s=>s.subs.length+s.all+s.plugins.length;
-const sub=(page,i)=>page.locator('.eng-keys .ek[data-sub]').nth(i);
+const sub=(page,i)=>page.locator('.eng-keys [data-role=scope-key][data-sub]').nth(i);
 const plugin=(page,id)=>page.locator(`.eng-keys .pl-key[data-plugin="${id}"]`);
 
 test('G3-174 G3-212 exactly one key of the strip is lit at any time: a subscription, All, or Resources',async({page})=>{
  await open(page);
  let s=await lit(page);expect(s.all,'All is lit on first open').toBe(1);expect(total(s)).toBe(1);
- const subs=await page.locator('.eng-keys .ek[data-sub]').count();expect(subs).toBeGreaterThan(1);
+ const subs=await page.locator('.eng-keys [data-role=scope-key][data-sub]').count();expect(subs).toBeGreaterThan(1);
  for(let i=0;i<Math.min(subs,3);i++){
   await sub(page,i).click();s=await lit(page);
   expect(total(s),`subscription key ${i} alone`).toBe(1);expect(s.subs).toHaveLength(1);
@@ -47,7 +47,7 @@ test('G3-174 G3-212 exactly one key of the strip is lit at any time: a subscript
  }
  // D466: the calendar is the 5th page, not a plugin key; the lit Resources key is the only light, none is added. Columns per page: zh 6, en 5.
  s=await lit(page);expect(s.plugins).toEqual(['resources']);expect(total(s)).toBe(1);
- await page.locator('.ek[data-all]').click();s=await lit(page);expect(s).toEqual({subs:[],all:1,plugins:[]});
+ await page.locator('[data-role=scope-key][data-all]').click();s=await lit(page);expect(s).toEqual({subs:[],all:1,plugins:[]});
  await expect(plugin(page,'resources')).toHaveAttribute('aria-pressed','false');
 });
 
@@ -76,7 +76,7 @@ test('CKP-ENG-21 re-pressing the selected subscription key from a plugin screen 
 
 test('CKP-SHELL-50 G3-175 the number keys select: 0 is All, 1..n the nth subscription, from any screen',async({page})=>{
  await open(page);
- const n=await page.locator('.eng-keys .ek[data-sub]').count();
+ const n=await page.locator('.eng-keys [data-role=scope-key][data-sub]').count();
  for(let i=1;i<=Math.min(n,4);i++){
   await page.keyboard.press('Alt+'+i);
   const s=await lit(page);expect(s.subs,`key ${i}`).toEqual([await sub(page,i-1).getAttribute('data-sub')]);expect(total(s)).toBe(1);
@@ -106,15 +106,15 @@ test('CKP-SHELL-50 the number keys and T are ignored with a modifier, and while 
 
 test('CKP-SHELL-50 the date keys are one radio group: the clicked key is checked, the request is typed, the scope is untouched',async({page})=>{
  await open(page,{range:'7d'});
- const checked=()=>page.locator('[data-range-key][aria-checked="true"]').evaluateAll(k=>k.map(e=>e.dataset.rangeKey));
+ const checked=()=>page.locator('[data-role=range-key][data-range-key][aria-checked="true"]').evaluateAll(k=>k.map(e=>e.dataset.rangeKey));
  expect(await checked()).toEqual(['7d']);
  await sub(page,0).click();const scope=await lit(page);
- await page.locator('[data-range-key="30d"]').click();expect(await checked()).toEqual(['30d']);
- await page.locator('[data-range-key="today"]').click();expect(await checked()).toEqual(['today']);
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();expect(await checked()).toEqual(['30d']);
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();expect(await checked()).toEqual(['today']);
  expect(await actions(page,'rangeSelect')).toEqual(['30d','today']);
  expect(await lit(page),'choosing a range never moves the selected key').toEqual(scope);
  // Clicking the checked key again re-requests it, it never unchecks.
- await page.locator('[data-range-key="today"]').click();expect(await checked()).toEqual(['today']);
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();expect(await checked()).toEqual(['today']);
  // T walks Today, 7d, 30d, Today.
  await page.keyboard.press('t');expect(await checked()).toEqual(['7d']);
  await page.keyboard.press('t');expect(await checked()).toEqual(['30d']);
@@ -123,9 +123,9 @@ test('CKP-SHELL-50 the date keys are one radio group: the clicked key is checked
 
 test('CKP-SHELL-50 the date keys keep one tab stop: only the checked key is tabbable, arrows move the choice',async({page})=>{
  await open(page,{range:'7d'});
- const stops=()=>page.locator('[data-range-key]').evaluateAll(k=>k.filter(e=>e.tabIndex===0).map(e=>e.dataset.rangeKey));
+ const stops=()=>page.locator('[data-role=range-key][data-range-key]').evaluateAll(k=>k.filter(e=>e.tabIndex===0).map(e=>e.dataset.rangeKey));
  expect(await stops()).toEqual(['7d']);
- await page.locator('[data-range-key="7d"]').focus();
+ await page.locator('[data-role=range-key][data-range-key="7d"]').focus();
  await page.keyboard.press('ArrowRight');expect(await stops()).toEqual(['30d']);
  await page.keyboard.press('ArrowRight');expect(await stops()).toEqual(['today']);
  await page.keyboard.press('ArrowLeft');expect(await stops()).toEqual(['30d']);

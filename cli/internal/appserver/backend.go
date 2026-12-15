@@ -25,6 +25,7 @@ type Stamp struct {
 type View struct {
 	QuotaReport               quota.Report
 	PublicModels              []digest.Model
+	PublicCheckedAt           time.Time                 // from the publication that supplied the models and prices
 	PublicMultipliers         []digest.MultiplierWindow // the same publication's multiplier windows (DeepSeek off-peak, D543)
 	PublicSpeedTiers          []digest.SpeedTier        // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
@@ -50,6 +51,9 @@ type CredentialNeed struct {
 	Provider    string
 	Scope       string
 	Interactive bool
+
+	// The engine records the refresh trigger on the operation before opening it.
+	manualRefresh bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -197,7 +201,7 @@ func CockpitDetailsEnabled(ctx context.Context) bool {
 }
 
 // CapabilityCockpitModelsV1 opts in to every published model's public data in the cockpit
-// details, for the launch field and the frontier. The three-model publication field is unchanged.
+// details, for the Model Map and the frontier. The three-model publication field is unchanged.
 const CapabilityCockpitModelsV1 = "cockpitModelsV1"
 
 type cockpitModelsContextKey struct{}

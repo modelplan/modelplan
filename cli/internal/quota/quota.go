@@ -56,10 +56,12 @@ func (w *Window) evalRequests(now time.Time) {
 }
 
 type Window struct {
-	Origin string `json:"-"`
+	Disabled bool   `json:"disabled,omitempty"` // The provider explicitly disabled this window.
+	Origin   string `json:"-"`
 	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
 	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
-	savedLogin bool
+	savedLogin         bool
+	scopedCodexRuntime bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -245,21 +247,25 @@ type Account struct {
 	ResetCards *rows.ResetCards `json:"-"`
 	// ReportedModels (D98): model ids the tool itself lists for this account (Codex model/list), native ids as
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
-	ReportedModels []string  `json:"-"`
-	Beta           bool      `json:"beta,omitempty"` // reader has not completed real-account verification
-	Source         string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
-	Plan           string    `json:"plan,omitempty"`
-	Region         string    `json:"region,omitempty"`
-	Generation     string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
-	ObservedAt     time.Time `json:"observedAt"`
-	Stale          bool      `json:"stale"`
+	ReportedModels   []string  `json:"-"`
+	Beta             bool      `json:"beta,omitempty"` // reader has not completed real-account verification
+	Source           string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
+	Plan             string    `json:"plan,omitempty"`
+	DeclaredPlanName string    `json:"-"` // optional local.json display text, never a matching key
+	Region           string    `json:"region,omitempty"`
+	Generation       string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
+	ObservedAt       time.Time `json:"observedAt"`
+	Stale            bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
 	retained bool
 	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
 	sourceDetail string
-	Harness  *Harness `json:"harness,omitempty"`
-	Windows  []Window `json:"windows"`
-	Cards    []Card   `json:"cards,omitempty"`
+	Harness      *Harness `json:"harness,omitempty"`
+	Windows      []Window `json:"windows"`
+	// RevisionWindows preserves the source facts behind clock-projected Windows.
+	// Snapshot revisions use these to remain stable when a reset hides a window.
+	RevisionWindows []Window `json:"-"`
+	Cards           []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on
@@ -357,6 +363,11 @@ type Report struct {
 	EvaluatedAt       time.Time      `json:"evaluatedAt"`
 	Accounts          []Account      `json:"accounts"`
 	Sources           []SourceStatus `json:"sources"`
+	// RevisionAccounts preserves raw reader facts when a clock-only projection hides
+	// the entire account from the displayed report.
+	RevisionAccounts []Account `json:"-"`
+	// RevisionSources preserves source statuses hidden by clock-only projection.
+	RevisionSources []SourceStatus `json:"-"`
 	// Refresh: what `quota --refresh-account` did, so old figures never pass for a fresh reading.
 	Refresh *AccountRefresh `json:"refresh,omitempty"`
 	Note    string          `json:"note"`
@@ -427,6 +438,109 @@ func Read(p Paths, now time.Time) Report {
 	return r
 }
 
+// QuotaWindowKeep bounds cached quota, independently of the shorter period
+// during which a reading is fresh. A window can expire earlier at its own reset.
+const QuotaWindowKeep = 24 * time.Hour
+
+func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
+	if w.ObservedAt.IsZero() {
+		return fallback // Older captures may stamp only the account envelope.
+	}
+	return w.ObservedAt
+}
+
+func withinQuotaWindow(w Window, fallback, now time.Time) bool {
+	at := quotaWindowObservedAt(w, fallback)
+	return (at.IsZero() || now.Before(at.Add(QuotaWindowKeep))) &&
+		(w.ResetsAt == nil || w.ResetsAt.After(now))
+}
+
+func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
+	var visible []Window
+	for _, w := range windows {
+		if withinQuotaWindow(w, observedAt, now) {
+			visible = append(visible, w)
+		}
+	}
+	return visible
+}
+
+type displayReading struct {
+	windows    []Window
+	lastGoodAt time.Time
+	stale      bool
+	reason     string
+}
+
+type displayAttempt struct {
+	ok         bool
+	code       string
+	windows    []Window // A balance-only answer supplies no windows.
+	observedAt time.Time
+}
+
+type displayBoundary struct {
+	accountChanged bool
+	consentRevoked bool
+	signedOut      bool
+}
+
+// decideDisplay reconciles windows for a single admitted subscription. Window
+// values and clocks travel together so a failed read cannot renew the old data.
+func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
+	if boundary.consentRevoked || boundary.signedOut {
+		return displayReading{}
+	}
+	if boundary.accountChanged {
+		previous = displayReading{}
+	}
+	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
+	for _, window := range previous.windows {
+		if displayWindowCurrent(window, previous.lastGoodAt, now) {
+			window.ObservedAt = quotaWindowObservedAt(window, previous.lastGoodAt)
+			current.windows = append(current.windows, window)
+		}
+	}
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) {
+		for _, window := range attempt.windows {
+			if !displayWindowCurrent(window, attempt.observedAt, now) {
+				continue
+			}
+			window.ObservedAt = quotaWindowObservedAt(window, attempt.observedAt)
+			replaced := false
+			for i, old := range current.windows {
+				if old.Kind == window.Kind && old.Limit == window.Limit && old.WindowMinutes == window.WindowMinutes {
+					current.windows[i] = window
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				current.windows = append(current.windows, window)
+			}
+			current.lastGoodAt = attempt.observedAt
+		}
+	}
+	current.stale = len(current.windows) > 0 && (current.lastGoodAt.Equal(previous.lastGoodAt) ||
+		now.Sub(current.lastGoodAt) > staleAfter)
+	if len(current.windows) == 0 {
+		current.lastGoodAt = time.Time{}
+	}
+	return current
+}
+
+func displayWindowCurrent(window Window, observedAt, now time.Time) bool {
+	return hasQuotaFact(window) && withinQuotaWindow(window, observedAt, now)
+}
+
+func hasQuotaFact(window Window) bool {
+	if finite(window.UsedPercent, 0, 1000) != nil || finite(window.UsedUSD, 0, 1e9) != nil {
+		return true
+	}
+	r := window.Requests
+	return r != nil && (r.Unlimited || r.Limit != nil || r.Used != nil || r.Remaining != nil)
+}
+
 // Evaluate fills the derived fields and the account's headroom.
 func Evaluate(a *Account, now time.Time) {
 	a.Stale = a.retained || !a.ObservedAt.IsZero() && now.Sub(a.ObservedAt) > staleAfter
@@ -461,7 +575,16 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() {
+			switch a.Via {
+			case "native", "codex-account", "codexbar":
+				out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
+			}
+		}
 		if w.UsedPercent == nil {
+			if hasQuotaFact(*w) && w.ResetsAt != nil {
+				out = append(out, *w.ResetsAt)
+			}
 			continue
 		}
 		// The reading's own freshness expires with or without a reset time: its recent rate (and a
@@ -658,6 +781,8 @@ func (w Window) Provenance() string {
 	switch {
 	case w.savedLogin:
 		return ProvenanceSavedLogin
+	case w.scopedCodexRuntime:
+		return ProvenanceCodexRuntime
 	case w.Origin == "runtime" || w.Origin == "local_history":
 		return w.Origin
 	}
@@ -665,8 +790,9 @@ func (w Window) Provenance() string {
 }
 
 const (
-	ProvenanceSavedLogin = "saved_login"
-	ProvenanceOther      = "other"
+	ProvenanceSavedLogin   = "saved_login"
+	ProvenanceCodexRuntime = "codex_runtime"
+	ProvenanceOther        = "other"
 	// ProvenanceUnknown marks a cycle that was begun before the ledgers tracked provenance.
 	ProvenanceUnknown = "unknown"
 )

@@ -44,7 +44,7 @@ function busy(){
  const c=data.projection.rows[2].accounts[0];c.valueState='none';c.windows=[];c.lastFailure={at:iso(-1),code:'not_signed_in'};
  return data;
 }
-const lamp=page=>page.locator('[data-caution]');
+const lamp=page=>page.locator('[data-role=alert-control]');
 const rows=page=>page.locator('.pg-alerts .mfd-alerts.all > li');
 
 test('CKP-MFD-55 / ALR-50 / ALR-51 the list: title, order, two lines, the shared sentence',async({page})=>{
@@ -90,7 +90,7 @@ test('ALR-51 grey and stale rows never light the lamp or wash a column',async({p
  const s=data.projection.rows[1].accounts[0];s.valueState='retained';s.observedAt=iso(-120);
  await open(page,data);
  await expect(lamp(page)).not.toHaveClass(/\b(lit|red|amber)\b/);
- await expect(page.locator('.ec[data-col]')).not.toHaveCount(0);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).not.toHaveCount(0);
  await expect(page.locator('.ec.tint-red,.ec.tint-amber')).toHaveCount(0);
  await lamp(page).click();
  await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-blue')).toHaveCount(0);
@@ -146,7 +146,7 @@ test('ALR-51 / CKP-MFD-56 a signed-out row the producer kept off the Dock still 
  const c=row.accounts[0];c.valueState='none';c.windows=[];c.lastFailure={at:iso(-1),code:'not_signed_in'};
  hidden.surfaces=[];const h=hidden.accounts[0];h.valueState='none';h.windows=[];h.lastFailure={at:iso(-1),code:'not_signed_in'};
  await open(page,data);
- await expect(page.locator('.ec[data-col]')).toHaveCount(2);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(2);
  await lamp(page).click();
  await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');// D474: a grey row is listed, not counted
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Cursor no reading · not signed in');

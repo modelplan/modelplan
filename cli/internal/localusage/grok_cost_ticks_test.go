@@ -3,9 +3,12 @@ package localusage
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Tokei 915e33b CALCULATION.md "Grok Build cost" (behaviour only): a usage.json turn carries
@@ -225,5 +228,53 @@ func TestGrokConflictingCostSurvivesRefreshHistory(t *testing.T) {
 	}
 	if math.Abs(cost-1) > 1e-9 || tokens != 30 || len(r.Rows) != 3 {
 		t.Fatalf("rows = %+v, want 3 rows, $1 and 30 tokens", r.Rows)
+	}
+}
+
+// MP-07: a cache populated by decoder version 4 (the model rows folded into one unknown row) is re-read once after
+// the upgrade even though its source file has not changed.
+func TestGrokDecoderV4CacheIsReadAgainAfterTheUpgrade(t *testing.T) {
+	a := historyTestAccess(t)
+	cache, root := t.TempDir(), t.TempDir()
+	fixtureFile(t, filepath.Join(root, "project/s1/summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(t, filepath.Join(root, "project/s1/usage.json"), `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"costUsdTicks":10000000000,"modelUsage":{"grok-a":{"totalTokens":10,"costUsdTicks":1},"grok-b":{"totalTokens":20,"costUsdTicks":2}}}]}`)
+	RefreshHistory(context.Background(), "grok", root, cache, a, testNow)
+	// Rewrite the cache as version 4 wrote it: one row of the whole turn on an unknown model, and the decoder mark 4.
+	path := historyPath(cache, "grok", a)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	entries := doc["entries"].(map[string]any)
+	keep := ""
+	for id := range entries {
+		if keep == "" {
+			keep = id
+		} else {
+			delete(entries, id)
+		}
+	}
+	entry := entries[keep].(map[string]any)
+	entry["model"] = historyGrokModel("unknown")
+	entry["totalTokens"] = 30
+	delete(entry, "inputTokens")
+	doc["grokDecoder"] = 4
+	b, _ = json.Marshal(doc)
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := RefreshHistory(context.Background(), "grok", root, cache, a, testNow.Add(5*time.Minute))
+	models := map[string]int64{}
+	for _, row := range r.Rows {
+		if row.Total != nil {
+			models[row.Model] = *row.Total
+		}
+	}
+	if models[historyGrokModel("grok-a")] != 10 || models[historyGrokModel("grok-b")] != 20 {
+		t.Fatalf("the v4 cache kept its old attribution: %+v", r.Rows)
 	}
 }

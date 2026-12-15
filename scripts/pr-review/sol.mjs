@@ -5,6 +5,7 @@
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
 import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
+import { rulingsSection } from "./rulings.mjs";
 import { GLM_MODEL } from "./providers.mjs";
 import { fallbackMarked } from "../merge-gates/codex.mjs";
 import { watchFallbackMarked } from "../merge-gates/review-watch.mjs";
@@ -308,7 +309,7 @@ export function renderOversizeNote({ head, lane, chars, budget, omitted = [], ru
 // contents: [{ path, text }] changed files at the head, already cut to the budget; omitted: paths left out.
 // checks: lines describing CI at the head (check runs and commit statuses with their results), since the reviewer
 // cannot run anything itself.
-export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents = [], omitted = [], checks = [] }) {
+export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents = [], omitted = [], checks = [], rulings = [] }) {
   const isDelta = d.mode === "delta";
   const brief = [
     `Official Sol review (${lane}) of modelplan/modelplan PR #${pr.number}, tier ${d.tier}, head ${d.head}, run by a GitHub workflow.`,
@@ -327,6 +328,7 @@ export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents =
     "",
     "## PR title and body (data)",
     fence(clip(`${pr.title ?? ""}\n\n${pr.body ?? ""}`, MAX_BODY_CHARS)),
+    ...rulingsSection(rulings, "a non-blocking line starting with 'FOLLOW-UP:'"),
   ];
   if (checks.length) brief.push("", "## CI at this head (data: check runs and commit statuses; you cannot run tests, so rely on these)", fence(checks.join("\n")));
   if (d.replace) brief.push("", `## Same-head replacement (D484-5)`, `- This is a forced re-review of the same head ${d.head}: you replace your own earlier block (below). ${d.replace.ids.length ? `For every earlier blocker (${d.replace.ids.join(", ")}) write one Record line '<id> -> closed|fixed|withdrawn: <reason>'; a merge whose Record lacks such a line for one (a bare mention, 'open', no reason) is rejected.` : "Account for every earlier finding in the Record."}`);
@@ -576,13 +578,16 @@ export function agreement(items, head, lane = SOL_SHADOW_LANE, tier = 1, glmTier
 }
 
 // The mac-compile status on a head is trusted only when its latest entry (statuses come newest first) is a success
-// posted by the Actions bot that links to a run of this repository; the caller then checks that run (compileRunProblem).
+// posted by the Actions bot or the modelplan-gates App bot that links to a run of this repository; the caller then checks that run (compileRunProblem).
 export const ACTIONS_BOT = Object.freeze({ login: "github-actions[bot]", id: 41898282 });
+// Since the report job mints the modelplan-gates App token (#1507), its status is created by that App's bot user.
+export const GATES_APP_BOT = Object.freeze({ login: "modelplan-gates[bot]", id: 364911924 });
 export function compileStatus(statuses, repo) {
   const s = (statuses ?? []).find((x) => x.context === "mac-compile");
   if (!s) return { ok: false, why: "no mac-compile status" };
   if (s.state !== "success") return { ok: false, why: `mac-compile is ${s.state}` };
-  if (s.creator?.login !== ACTIONS_BOT.login || s.creator?.id !== ACTIONS_BOT.id) return { ok: false, why: "mac-compile status not posted by GitHub Actions" };
+  const by = (b) => s.creator?.login === b.login && s.creator?.id === b.id;
+  if (!by(ACTIONS_BOT) && !by(GATES_APP_BOT)) return { ok: false, why: "mac-compile status not posted by GitHub Actions or the modelplan-gates App" };
   const m = new RegExp(`^https://github\\.com/${repo.replace(/[.]/g, "\\.")}/actions/runs/(\\d+)$`).exec(s.target_url ?? "");
   if (!m) return { ok: false, why: "mac-compile status does not link to a run of this repository" };
   return { ok: true, runId: Number(m[1]) };

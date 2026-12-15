@@ -66,7 +66,7 @@ test('WP-12 CKP-MFD-59 a record shorter than the range says "since" on the total
 test('WP-12 CKP-MFD-59 a record longer than the range names the range',async({page})=>{
  await open(page,recorded(60));
  await expect(page.locator('.pg-overview .ov-top .lbl').first()).toHaveText('7d');
- await page.locator('[data-range-key="30d"]').click();// D667: the strip's keys are the one range
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();// D667: the strip's keys are the one range
  await expect(page.locator('.pg-overview .ov-top .lbl').first()).toHaveText('30d');
 });
 

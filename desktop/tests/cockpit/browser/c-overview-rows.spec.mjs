@@ -61,7 +61,7 @@ test('CKP-MFD-62 the Grid key draws days by four-hour bands for the 7-day range,
 
 test('CKP-MFD-62 hovering a heatmap cell shows its day, hours and the tokens per subscription',async({page})=>{
  await open(page,hourly());await grid(page);
- const tip=page.locator('.dk-mfd .mfd-tip');await expect(tip).toBeHidden();
+ const tip=page.locator('[data-role=screen] .mfd-tip');await expect(tip).toBeHidden();
  await page.locator('.ov-heat rect.hm[data-tip^="Nov 4"]').hover();
  await expect(tip).toBeVisible();await expect(tip.locator('span')).toHaveText(['Nov 4 08:00-12:00','Codex 800']);
  await page.mouse.move(2,2);await expect(tip).toBeHidden();
@@ -176,10 +176,10 @@ test('CKP-MFD-27 a running session on a red quota gets one blue lower-effort lin
  await expect(page.locator('.pg-overview .mfd-alerts li').first()).toHaveClass(/\bal-blue\b/);
  await expect(blue(page)).toHaveCount(1);await expect(blue(page)).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
  await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(0);await expect(page.locator('.pg-overview .mfd-alerts li.al-amber')).toHaveCount(0);
- await expect(page.locator('[data-caution]')).toHaveClass(/\bamber\b/);await expect(page.locator('[data-caution] .lamp-n')).toHaveText('1');
- await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-red')).toHaveCount(1);await page.locator('[data-caution]').click();
+ await expect(page.locator('[data-role=alert-control]')).toHaveClass(/\bamber\b/);await expect(page.locator('[data-role=alert-control] .lamp-n')).toHaveText('1');
+ await page.locator('[data-role=alert-control]').click();await expect(page.locator('.mfd-alerts.all li.al-red')).toHaveCount(1);await page.locator('[data-role=alert-control]').click();
  // The full list from the lamp carries it too.
- await page.locator('[data-caution]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
+ await page.locator('[data-role=alert-control]').click();await expect(page.locator('.mfd-alerts.all li.al-blue')).toContainText('Synthetic A High→★Med ×0.50 cost, −2.0');
 });
 test('CKP-MFD-27 Chinese advice line',async({page})=>{
  await open(page,advice(),'zh-CN');
@@ -192,7 +192,7 @@ for(const [name,options] of [['an idle session',{state:'idle'}],['the recommende
  });
 test('CKP-MFD-27 no advice when the model is not published',async({page})=>{
  const data=advice();data.details.sessions[0].model='model-z';
- await open(page,data);await expect(page.locator('[data-caution]')).toHaveClass(/\blit\b/);await expect(blue(page)).toHaveCount(0);// D667: the red line is on the lamp
+ await open(page,data);await expect(page.locator('[data-role=alert-control]')).toHaveClass(/\blit\b/);await expect(blue(page)).toHaveCount(0);// D667: the red line is on the lamp
 });
 
 // CKP-MFD-28: a public reset with its expected time, from the announcement's schedule.
@@ -221,7 +221,7 @@ for(const [name,status,schedule,en,zh,kind] of [
 ])test(`CKP-MFD-28 ${name}${kind?' ('+kind+')':' (legacy, no kind)'}, blue and list-only`,async({page})=>{
  const {send,receive}=await open(page,reset(status,schedule,kind));
  await expect(blue(page)).toHaveText(en);
- await expect(page.locator('[data-caution]')).not.toHaveClass(/\b(lit|red|amber)\b/);
+ await expect(page.locator('[data-role=alert-control]')).not.toHaveClass(/\b(lit|red|amber)\b/);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);
  await expect(blue(page)).toHaveText(zh);
 });

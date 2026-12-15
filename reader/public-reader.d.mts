@@ -1,6 +1,10 @@
 /** Public verifier types. T is the caller's verified digest contract; runtime schema validation remains mandatory. */
 export type ReaderCache<T> = {load():Promise<T|null>;save(value:T):Promise<void>};
 export declare function encodePublicJSON(value:unknown):Uint8Array;
+/** The published bytes of a component: a schemaVersion 2 component's data is record-packed. */
+export declare function encodePublicComponent(component:{schemaVersion:number;data:unknown}):Uint8Array;
+/** A parsed component body with schemaVersion 2 data unpacked; other bodies are returned unchanged. */
+export declare function decodePublicComponent(value:unknown):unknown;
 export declare function publicContentHash(bytes:Uint8Array):Promise<string>;
 export declare function verifyClientDigest(value:unknown):Promise<void>;
 export declare class ClientDataReader<T = unknown> {

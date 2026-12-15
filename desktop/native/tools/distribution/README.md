@@ -57,60 +57,87 @@ change). The workflow's job gates and `developer_id.authorize` refuse every othe
 (tests: `test_only_manual_dispatch_of_this_workflow_from_main_or_a_release_tag`,
 `test_actions_are_pinned_and_no_tag_reaches_a_job`).
 
-### Owner test package (D617)
+### Beta channel package: cockpit entry open (D770)
 
-With the `owner_test` input, the same dispatch, run from `main` only, builds the owner test
-flavour (`package-neutral.sh --owner-test`: cockpit open, unverified consent identity,
-the same flavour as `desktop.yml`'s owner test build). The same `sign` job, `macos-release`
-environment and guards sign and notarize it. `developer_id.py --owner-test` accepts only a
-package with `ModelPlanOwnerTestBuild` and the cockpit entry set. Without the flag it
-refuses an owner test package, as before (D39/D-E). The signing record and receipt carry
-`ownerTestBuild`, and the notarize stage refuses a record of the other kind. The archive
-`ModelPlan-owner-test-arm64.zip`, its receipt and `SHA256SUMS` go only to a draft release
-(`owner-test-<run id>`), which only collaborators with write access can see. They never go
-to an Actions artifact, which any signed-in reader of this public repository can download.
-The receipt keeps `updateCandidate: false`, so no feed or update host takes the package.
-It is for the owner's own testing; do not publish the draft.
+Owner decision D770 (2026-12-13): the owner is the only beta user, so the official package on the
+**beta** channel (`owner_test` off, `channel: beta`) ships with the cockpit entry **open**, so a
+beta copy (build 13 on) updates straight to the TE cockpit. **Stable** packages keep it closed,
+unchanged, and owner test runs are unchanged. The guard is scoped to the channel, not removed:
 
-Ruling 1393b: until the sealed-handoff follow-up, an `owner_test` run stops in the `build`
-job (exit 1) after packaging and checking the app and before any upload, so the `sign` and
-`feed` jobs never start and no owner test package is signed or delivered; owner test
-builds come from `desktop.yml`'s owner test package path. The draft-release delivery above
-and the D665 text below describe the design the follow-up restores.
+- `package-neutral.sh --beta-cockpit` opens the entry (`ModelPlanCockpitEntryEnabled` true,
+  pinned official page in `Resources/Cockpit`, `build-edition.json` stage `beta`) with the
+  release consent identity and no `ModelPlanOwnerTestBuild`; it refuses unless the package is
+  official, has the updater and `MODELPLAN_UPDATE_CHANNEL=beta`. The workflow passes it only for
+  `channel: beta` without `owner_test`, and its version check refuses a beta release run
+  without the updater.
+- `developer_id.py sign/notarize --beta-cockpit` (same condition in the workflow) requires the
+  entry open, the beta channel and a feed URL; without the flag it requires the entry closed and
+  stated. The signing record and receipt carry `cockpitEntry` (`open`/`closed`) and
+  `updateChannel`; notarize refuses a record made for another entry or channel.
+- `update_feed.py sign` refuses a stable release whose app does not keep the entry closed;
+  `update_publish.py receipt --channel` refuses a receipt for another channel, one without
+  `cockpitEntry`, and an open entry on any channel but beta; `check-upload` reads the approved
+  archive's own Info.plist and refuses a draft with `appcast.xml` (a stable release) unless the
+  entry is `false`.
+- The app gives the beta package the same TE deck as the owner test build
+  (`CommunityCockpitApplicationFactory`: entry open and `ModelPlanUpdateChannel` beta).
+
+A stable release is also written to `appcast-beta.xml` (R1393-9), so installing one on a beta
+copy closes the entry again until the next beta.
+
+### Owner test package (D617, D665)
+
+With the `owner_test` input, the same dispatch, run from `main` only, produces the owner test
+package (cockpit open, unverified consent identity, the same flavour as `desktop.yml`'s owner
+test build), signed and notarized by the same `sign` job, `macos-release` environment and
+guards. `developer_id.py --owner-test` accepts only a package with `ModelPlanOwnerTestBuild`
+and the cockpit entry set. Without the flag it refuses an owner test package, as before
+(D39/D-E). The signing record and receipt carry `ownerTestBuild`, and the notarize stage
+refuses a record of the other kind. The receipt keeps `updateCandidate: false`, so no feed or
+update host takes the package.
+
+The runnable owner test app never exists outside the `sign` job, so it is never an Actions
+artifact (any signed-in reader of this public repository can download those) and never a
+release of this repository:
+
+1. `build` (dependency code, no secret, no environment, read-only) packages only the parts:
+   `package-neutral.sh --owner-test-parts` compiles the cockpit pin into the executable but
+   keeps the entry closed (`ModelPlanCockpitEntryEnabled` false, no `ModelPlanOwnerTestBuild`,
+   no `Resources/Cockpit`) and leaves the page, built from public source, beside the app.
+   `owner_test_parts.py check-parts` proves the pair is not a runnable owner test app, then
+   the zip (`check-archive`) and its SHA-256 go to the one-day artifact
+   `modelplan-macos-owner-test-parts`. Nothing in this job is private, so a compromised
+   dependency there has nothing of the owner test package to leak (SOL-1393-13/-14).
+2. `sign` (environment `macos-release`; checkout, Python and Xcode only, no dependency code)
+   checks the parts zip against the build job's digest, then `owner_test_parts.py assemble`
+   re-checks the parts, checks the page against the pin in the executable and the official
+   page's reserved visuals against this commit, adds the page and opens the entry (the same
+   Info.plist and resources as `package-neutral.sh --owner-test`). It signs, notarizes and
+   staples as for a release.
+3. The delivery step of `sign`, with only `OWNER_TEST_RELEASE_TOKEN` (environment secret:
+   contents of the private repository only) in its env, refuses a repository that is not
+   private and leaves a draft release `owner-test-<run id>` with
+   `ModelPlan-owner-test-arm64.zip`, `build-receipt.json` and `SHA256SUMS` in
+   `OWNER_TEST_RELEASE_REPO` (environment variable). The run summary lists the digests.
 
 D665 (R1393-6b): with `updater` on as well, the owner test package carries Sparkle, the
 fixed feed URL and key, so the gear lamp works on a signed build (D625). It reads its
 channel's feed but is never in one: its receipt keeps `updateCandidate: false`, the
 `feed` job does not run for `owner_test`, and `update_publish.py receipt` refuses any
 receipt with `ownerTestBuild` set. A newer release build in the feed lights the lamp, and
-installing it replaces the owner test app with the release app (cockpit closed).
+installing it replaces the owner test app with the release app (cockpit closed on stable;
+open on beta, D770 below).
 
-Sealed handoff (D665, SOL-1393-12; not wired since ruling 1393b, kept for the follow-up): the `build` job runs `npm ci` and the app build, so
-it holds no secret; the `sign` job holds the signing keys, so it installs nothing.
-Actions artifacts of this public repository can be downloaded by any signed-in reader, so
-the unsigned owner test app never crosses between the two in the clear.
-`handoff.py seal` encrypts it in the `build` job to the public key in the repository
-variable `MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY` (fresh AES-256 and HMAC keys per run,
-wrapped with RSA-OAEP), and only the `sign` job opens it with
-`MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY` from the `macos-release` environment, after checking
-the HMAC tag and the build job's SHA-256. That key opens owner test apps only and signs
-nothing. The release package's unsigned handoff stays a plain one-day artifact: it is
-published once signed. `scripts/workflow-policy.mjs` refuses a dependency install or app
-build in a job with an environment, secret or write permission, an artifact an owner test
-run could fill with an app in the clear, and a feed job that could see an owner test run.
+`scripts/workflow-policy.mjs` refuses a dependency install or app build in a job with an
+environment, secret or write permission; any owner test run upload other than the checked
+parts; packaging the runnable owner test app in this workflow; assembling it anywhere but the
+`sign` job's owner test step; the private repository's token anywhere but the delivery step's
+env; and a feed job that could see an owner test run. `desktop.yml` never uploads its owner
+test app (#1594).
 
-Owner setup, once (on a trusted Mac; the private key never goes into the repository):
-
-    python3 desktop/native/tools/distribution/handoff.py keygen --private-out handoff.pem > handoff.pub
-    gh variable set MACOS_OWNER_TEST_HANDOFF_PUBLIC_KEY -R modelplan/modelplan < handoff.pub
-    gh secret set MACOS_OWNER_TEST_HANDOFF_PRIVATE_KEY -R modelplan/modelplan --env macos-release < handoff.pem
-    rm -P handoff.pem
-
-SOL-1393-13 showed why this is unwired for now: the seal step ran in the same job and runner
-as the dependency code, which could subvert it. The follow-up moves sealing to a job that
-never runs dependency code; until then `workflow-policy.mjs` refuses any upload from an
-owner test run, sealed or not, and requires the `build` job to stop such a run before its
-first upload. Release runs never needed the handoff keys.
+Owner setup, once: a fine-grained token for the private repository only (Contents: read and
+write) as the `macos-release` environment secret `OWNER_TEST_RELEASE_TOKEN`, and that
+repository's `owner/name` as the environment variable `OWNER_TEST_RELEASE_REPO`.
 
 Step bodies use `if`/`else` instead of arrays: the hosted `/bin/bash` is 3.2, where an
 empty array under `set -u` aborts.

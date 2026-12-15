@@ -187,6 +187,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
     public var newsClock = DockNewsClockStore()
@@ -316,13 +317,6 @@ public enum EngineDeadlineFacts {
             keptBoundaries.append(kept.until)
             if let dims = DockStaleRule.dimsAt(observedAt: kept.observedAt, now: context.now) { keptBoundaries.append(dims) }
         }
-        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
-            switch passDeadline {
-            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
-            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
-            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
-            }
-        }
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
@@ -336,12 +330,24 @@ public enum EngineDeadlineFacts {
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
-            let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
+            let hasReading = member.account.valueState == .current || member.account.valueState == .retained
+            let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
-            // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
+            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
             let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState != .current && member.account.valueState != .retained
+                member.account.valueState == .none
+            if teWidgetEnabled {
+                let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
+                    row.reason.code.rawValue == "consent_changed"
+                let lastFailure = member.account.lastFailure?.code.rawValue
+                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
+                    (lastFailure != nil && lastFailure != "ok")
+                // Older snapshots can still mark an admitted reading "off" with a successful reason.
+                // The account keeps its slot; makeInput still checks whether its quota is current.
+                let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
+                if needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
+            }
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
@@ -604,16 +610,30 @@ public enum EngineDeadlineFacts {
                 name: .init(member.name(english: true), member.name(english: false)),
                 plan: planName, vendor: member.row.vendorKey ?? "",
                 source: sourceState(member, now: context.now), isUnstable: !member.isStable,
-                causeCode: causeCode, tool: member.row.id)
+                causeCode: causeCode, tool: member.row.id, readRoute: member.account.route,
+                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api)
         }
         // SET-9-42: a reader that failed before any account or reading exists has no Dock member, yet its tool
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
+        }
+        if teWidgetEnabled {
+            let readTimes = passWindows.compactMap { fact in
+                reasons[fact.memberID]?.cardObservedAt(selectedWindowID: fact.windowID)
+            } + passRetained.map(\.observedAt)
+            keptBoundaries += readTimes.map { $0.addingTimeInterval(600) }
+        }
+        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
+            switch passDeadline {
+            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
+            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
+            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
+            }
         }
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
@@ -642,11 +662,12 @@ public enum EngineDeadlineFacts {
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
     }
-    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    /// AUD-07: the row can carry an overage fact directly. Older producers supply a subscription-scoped forecast.
     private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
-        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+        guard member.account.valueState == .current,
               member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
-        var result = Set<String>()
+        var result = Set(member.account.windows.filter { $0.current && $0.full == true }.map(\.id))
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref else { return result }
         for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
             if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
         }

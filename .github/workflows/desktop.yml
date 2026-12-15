@@ -311,7 +311,27 @@ jobs:
         timeout-minutes: 20
         run: |
           swift test --package-path desktop/native/ModelPlanCockpitWeb --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter '(CockpitControllerNoWindowTests|CockpitContextMenuAndReloadTests|CockpitLifecycleAuditTests|CockpitActivationFrontTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests|CockpitCloseFadeAndHostTests|CockpitDeliveryBacklogTests|CoordinatorPrewarmTests|CockpitRecoveryControllerTests|CockpitDeliveryFairnessTests|CockpitScreenSelectionTests|PluginDeliveryTests|CockpitCommandMHideTests)'
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter '(CockpitControllerNoWindowTests|CockpitContextMenuAndReloadTests|CockpitLifecycleAuditTests|CockpitActivationFrontTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests|CockpitCloseFadeAndHostTests|CockpitDeliveryBacklogTests|CoordinatorPrewarmTests|CockpitRecoveryControllerTests|CockpitDeliveryFairnessTests|CockpitScreenSelectionTests|PluginDeliveryTests|CockpitCommandMHideTests|CockpitClearHandoffTests|CockpitPageDeliveryTests)'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build the canonical cockpit editions and admission pins for Glance
+        run: |
+          npm ci --prefix desktop/cockpit --ignore-scripts
+          npm run build --prefix desktop/cockpit
+          npm run build:official --prefix desktop/cockpit
+          python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+      - name: Require the bundled Glance page to render the engine reply
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -o pipefail
+          test=testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply
+          log="$RUNNER_TEMP/te-glance.log"
+          swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "TEGlanceMountTests/$test" 2>&1 | tee "$log"
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
+            || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
 
   app-smoke:
     permissions:
@@ -408,10 +428,11 @@ jobs:
             "cliHelper=released v$cli_pin from codex/cli-pin.json (not built from sourceSHA)" > "$RUNNER_TEMP/native-app/BUILD.txt"
           (cd "$RUNNER_TEMP/native-app" && shasum -a 256 ModelPlan-native.zip >> BUILD.txt)
       - uses: actions/upload-artifact@v4
-        if: always()
+        # #1594 / D665: never for an owner test run. Its app (cockpit entry open) would be readable by any signed-in
+        # reader of this public repository; signed owner test builds come from macos-release.yml (private draft release).
+        if: ${{ always() && !inputs.owner_test }}
         with:
-          # preflight.py: native-app-test-<sha> is the owner test flavour (cockpit entry open, PF-08).
-          name: native-app-${{ inputs.owner_test && 'test' || 'unverified' }}-${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
+          name: native-app-unverified-${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/native-app/
           if-no-files-found: warn
           retention-days: 3
@@ -560,7 +581,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/merge-gates
+          sparse-checkout: |
+            scripts/merge-gates
+            scripts/ci-ok
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -689,7 +712,7 @@ jobs:
       matrix:
         os:
         - macos-latest
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: native
       os: ${{ matrix.os }}
@@ -710,7 +733,7 @@ jobs:
       matrix:
         os:
         - macos-15
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: native-hosted-gui
       os: ${{ matrix.os }}
@@ -723,7 +746,7 @@ jobs:
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: native-owner-gui
       os: macos-latest
@@ -741,14 +764,14 @@ jobs:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer]
     if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: native-headless
       os: macos-latest
 
   runner-probe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_ci_probe && github.actor_id == '11829005' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: ${{ inputs.mac_ci_probe_mode == 'gui' && 'gui-probe' || 'probe' }}
       os: macos-latest

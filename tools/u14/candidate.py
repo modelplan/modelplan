@@ -57,24 +57,10 @@ def artifact(path, allow_tree=False):
     return {'state': 'available', 'kind': 'tree', 'sha256': digest(encoded(records))}
 
 
-def restore_pruned_resolved(repo):
-    """SwiftPM deletes a tracked Package.resolved when the manifest has no pins for it (the Sparkle pin only
-    exists when MODELPLAN_SPARKLE=1). Restore exactly those tracked, deleted Package.resolved files so the
-    source stays clean; any other change is left alone and still refuses the bundle. Returns restored paths."""
-    deleted = subprocess.run(['git', '-C', str(repo), 'ls-files', '--deleted', '-z'], check=True,
-                             capture_output=True, text=True).stdout.split('\0')
-    restored = [p for p in deleted if p and Path(p).name == 'Package.resolved']
-    for path in restored:
-        subprocess.run(['git', '-C', str(repo), 'checkout', '--', path], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return restored
-
-
 def dirty_paths(path, run_git=git):
-    """Porcelain lines that make a source checkout dirty, after restoring SwiftPM-pruned Package.resolved.
+    """Porcelain lines that make a source checkout dirty.
     Every clean-source check (U10 packaging, U14 runs and manifests) goes through this one function;
     run_git lets a caller keep its own git seam."""
-    restore_pruned_resolved(path)
     return run_git(path, 'status', '--porcelain', '--untracked-files=all').splitlines()
 
 

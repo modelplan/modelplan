@@ -74,15 +74,15 @@ for(const locale of ['en','zh-CN'])
 for(const locale of ['en','zh-CN'])
  test(`D667: no bottom key row on any page; the display bar shows only on hover and never carries the range (${locale})`,async({page})=>{
   await open(page,withAlerts(1),locale);
-  const bar=page.locator('.dk-mfd .mfd-ok'),shown=()=>bar.evaluate(e=>{const s=getComputedStyle(e);return s.display!=='none'&&s.opacity==='1';});
+  const bar=page.locator('[data-role=screen] .mfd-ok'),shown=()=>bar.evaluate(e=>{const s=getComputedStyle(e);return s.display!=='none'&&s.opacity==='1';});
   for(const id of ['overview','sub','tune','where','calendar']){
-   await page.locator(`.mfd-pk .pk[data-mfd="page:${id}"]`).click();await page.mouse.move(2,2);
+   await page.locator(`.mfd-pk [data-role=page-key][data-mfd="page:${id}"]`).click();await page.mouse.move(2,2);
    await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);
    await expect.poll(shown,`${id}: hidden while the pointer is away`).toBe(false);
    const [screen,mfd]=await Promise.all([box(page,'.dk-mfd .mfd-screen'),box(page,'.dk-mfd')]);
    expect(Math.abs(screen.bottom-mfd.bottom),`${id}: the screen takes the old key row`).toBeLessThan(1);
   }
-  await page.locator('.mfd-pk .pk[data-mfd="page:overview"]').click();await page.locator('.dk-mfd .mfd-screen').hover();
+  await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:overview"]').click();await page.locator('[data-role=screen] .mfd-screen').hover();
   await expect.poll(shown,'the overview shows its bar on hover').toBe(true);
   await expect(bar.locator('[data-opt]')).toHaveCount(2);await expect(bar.locator('[data-opt="chart"]')).toBeVisible();
  });
@@ -92,7 +92,7 @@ for(const locale of ['en','zh-CN'])
   await open(page,withAlerts(2),locale);
   const top=page.locator('.pg-overview .ov-top');
   await top.hover({position:{x:6,y:6}});
-  const tip=page.locator('.dk-mfd .mfd-tip');await expect(tip).toBeVisible();
+  const tip=page.locator('[data-role=screen] .mfd-tip');await expect(tip).toBeVisible();
   const t=await box(page,'.dk-mfd .mfd-tip'),r=await box(page,'.pg-overview .ov-top');
   expect(t.top).toBeGreaterThanOrEqual(r.bottom-.5);
  });
@@ -104,10 +104,10 @@ for(const locale of ['en','zh-CN'])
    const rows=page.locator('.pg-overview .mfd-alerts li[data-tip]');await expect(rows).toHaveCount(n);
    const first=await box(page,'.pg-overview .mfd-alerts li[data-tip]');
    await page.mouse.move(first.left+6,(first.top+first.bottom)/2);
-   await expect(page.locator('.dk-mfd .mfd-tip')).toBeVisible();
+   await expect(page.locator('[data-role=screen] .mfd-tip')).toBeVisible();
    const t=await box(page,'.dk-mfd .mfd-tip'),head=await box(page,'.pg-overview .ov-top');
    expect(t.bottom<=head.top+.5||t.top>=head.bottom-.5).toBe(true);
-   await expect(page.locator('.dk-mfd .mfd-tip')).not.toBeEmpty();
+   await expect(page.locator('[data-role=screen] .mfd-tip')).not.toBeEmpty();
    // the totals row's own tip still sits below it when space permits
    await page.mouse.move(head.left+6,head.top+6);
    const own=await box(page,'.dk-mfd .mfd-tip');

@@ -33,7 +33,7 @@ function fixture(n) {
  const sync=()=>{for(const [i,s] of data.subscriptions.entries())s.accounts[0].account=structuredClone(account(i));};
  return {data,account,sync};
 }
-const corner=page=>page.locator('.eng-keys .ek[data-sub] .ki').allTextContents();
+const corner=page=>page.locator('.eng-keys [data-role=scope-key][data-sub] .ki').allTextContents();
 const dataPage=page=>page.locator('.eng-pgn').getAttribute('data-page');
 
 test('D612 nine subscriptions (zh, 6 a page): one "› 3" key at the strip end, 全部 keeps the full key height, no ◀ 1/2 ▶', async({page})=>{
@@ -63,7 +63,7 @@ test('D612 nine subscriptions (zh, 6 a page): one "› 3" key at the strip end, 
 
 test('D612 English holds five a page with the same key; a middle page has both keys', async({page})=>{
  const {data}=fixture(12);await open(page,data,{locale:'en'});
- await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(5);await expect(page.locator('.eng-pk-next .eng-pk-n')).toHaveText('7');
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(5);await expect(page.locator('.eng-pk-next .eng-pk-n')).toHaveText('7');
  await page.locator('.eng-pk-next').click();
  await expect(page.locator('.eng-pk-prev .eng-pk-n')).toHaveText('5');await expect(page.locator('.eng-pk-next .eng-pk-n')).toHaveText('2');
  expect(await corner(page)).toEqual(['6','7','8','9','10']);
@@ -192,7 +192,7 @@ test('D612 a fresh open shows page 1, unless the selected subscription is on ano
 
 test('D612 paging does not change the selection; the selected key may be on the other page', async({page})=>{
  const {data}=fixture(9);await open(page,data);
- await page.locator('.eng-keys .ek[data-sub]').nth(1).click();
+ await page.locator('.eng-keys [data-role=scope-key][data-sub]').nth(1).click();
  await page.locator('.eng-pk-next').click();await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
  await expect(page.locator('.ek-all')).toHaveAttribute('aria-pressed','false');await expect(page.locator('.eng-keys .ek[aria-pressed="true"]')).toHaveCount(0);
  await page.locator('.eng-pk-prev').click();await expect(page.locator('.eng-keys .ek[aria-pressed="true"] .ki')).toHaveText('2');
@@ -200,7 +200,7 @@ test('D612 paging does not change the selection; the selected key may be on the 
 
 test('D612 the alert list turns to the page of the subscription it names', async({page})=>{
  const {data,account,sync}=fixture(9);for(const w of account(7).windows)w.remainingPercent=5;sync();await open(page,data);
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  const row=page.locator('.al-row[data-al-member="'+ref(8)+'"]');await row.first().click();
  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');await expect(page.locator('.eng-keys .ek[aria-pressed="true"] .ki')).toHaveText('8');
 });

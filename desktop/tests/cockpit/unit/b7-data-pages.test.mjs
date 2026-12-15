@@ -19,7 +19,7 @@ globalThis.document??={documentElement:{}};
 setLanguage('en');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
 linkCompiledStudy();
-const {usageView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+const {usageView}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 
 const HOUR=36e5,now=new Date(2026,10,4,12,30).getTime(),top=new Date(2026,10,4,12).getTime();
 const A={id:'A',short:'Pro',name:'Pro',colour:'#6aa8ff',vendor:'openai',state:'ok',todayTokens:100};

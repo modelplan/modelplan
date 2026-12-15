@@ -10,7 +10,7 @@ import '../../../cockpit/study/rocket-r1/strings/mfd.js';
 
 globalThis.document??={documentElement:{}};
 setLanguage('en');
-const src=readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+const src=readFileSync(new URL('../../../cockpit/src/skins/rocket/prototype-deck.ts',import.meta.url),'utf8');
 
 test('b11-owner-15 the 去向 page starts in the sessions view',()=>{
  assert.match(src,/uiWhere='time',uiProject/);

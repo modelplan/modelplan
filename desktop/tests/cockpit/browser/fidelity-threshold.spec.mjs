@@ -13,7 +13,7 @@ test('load and appearance share the inclusive threshold in the alert list; cells
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  await expect(page.locator('.eng-cols .ec').first().locator('.qcell.lv-ok').first()).toBeVisible();await expect(page.locator('.qcell.lv-mid,.qcell.lv-low')).toHaveCount(0);
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  await expect(list(page).locator('li.al-amber').first()).toBeVisible();await expect(list(page).locator('li.al-red')).toHaveCount(0);
  for(const [red,kind] of [[20,'red'],[25,'red']]){
   expect(await receive(send('appearance',{...appearance,redBelow:red}))).toBe(true);
@@ -31,10 +31,10 @@ test('D539 applies a changed warning setting to the alert list (D667: not to the
  expect(await receive(send('load',{appearance,shell,redBelow:25,yellowBelow:40}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- await expect(page.locator('[data-caution]')).not.toHaveClass(/\blit\b/);
- await page.locator('[data-caution]').click();await expect(list(page).locator('li.al-amber')).toHaveCount(0);
+ await expect(page.locator('[data-role=alert-control]')).not.toHaveClass(/\blit\b/);
+ await page.locator('[data-role=alert-control]').click();await expect(list(page).locator('li.al-amber')).toHaveCount(0);
  expect(await receive(send('appearance',{...appearance,redBelow:25,yellowBelow:50}))).toBe(true);
- await expect(list(page).locator('li.al-amber').first()).toBeVisible();await expect(page.locator('[data-caution]')).toHaveClass(/\bamber\b/);
+ await expect(list(page).locator('li.al-amber').first()).toBeVisible();await expect(page.locator('[data-role=alert-control]')).toHaveClass(/\bamber\b/);
  await expect(page.locator('.eng-cols .ec').first().locator('.qcell.lv-ok').first()).toBeVisible();await expect(page.locator('.qcell.lv-mid')).toHaveCount(0);
 });
 

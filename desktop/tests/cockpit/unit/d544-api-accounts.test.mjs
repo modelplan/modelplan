@@ -2,11 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isAPIAccount} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
-import {apiBasisText,apiBaselineSinceText,apiPlanText} from '../../../cockpit/.tmp/compiled/src/api-account-text.js';
-import {calendarFromCockpit} from '../../../cockpit/.tmp/compiled/src/calendar-data.js';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {conforms} from '../../../cockpit/.tmp/compiled/src/schema.js';
 import {definitions} from '../../../cockpit/.tmp/compiled/generated/wire.js';
+
+linkCompiledStudy();
+const {isAPIAccount}=await import('../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js');
+const {apiBasisText,apiBaselineSinceText,apiPlanText}=await import('../../../cockpit/.tmp/compiled/src/api-account-text.js');
+const {calendarFromCockpit}=await import('../../../cockpit/.tmp/compiled/src/calendar-data.js');
 
 // The Go producer's golden captures (cli/internal/swiftwire/captures.go apiAccountCapture).
 const capture=name=>JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/'+name,import.meta.url),'utf8')).result.data.projection;

@@ -827,7 +827,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 }
 
 // readDB imports one database's finished requests that started in the job's ranges. Only token
-// counts, model and times are read (readZCode's columns, as the live reader reads them); a request
+// counts, model and times are read (zcodeUsage: no session field, not even its id); a request
 // still running is left to the live reader.
 func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 	defer func() { prog.done++; prog.report() }()
@@ -854,7 +854,7 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			}
 			return err
 		}
-		rows, err := readZCode(db, after, nil)
+		rows, err := readZCode(zcodeUsage)(db, after, nil)
 		if err != nil {
 			return err
 		}
@@ -866,7 +866,7 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			}
 			cfg := config{model: clip(r.model)}
 			end := time.UnixMilli(r.end)
-			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end, priceProvider: r.priceProvider, slot: r.priceProvider != ""}
 			tmp.addTurn(j.source, j.parser, turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}}, false)
 			j.turns++
 		}
@@ -1213,6 +1213,9 @@ func (l *ImportLedger) merge(r PerfRow) {
 			}
 			x.ObservedRequests += r.ObservedRequests
 			x.ObservedOutputTokens += r.ObservedOutputTokens
+			for _, slot := range r.Slots {
+				x.mergeSlot(slot)
+			}
 			x.EligibleRequests += r.EligibleRequests
 			x.EligibleOutputTokens += r.EligibleOutputTokens
 			x.GenMs += r.GenMs

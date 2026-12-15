@@ -34,19 +34,19 @@ function fixture({remaining=60,plan={en:'Pro 200',zh:'Pro 200'}}={}) {
 for(const [locale,unknown,out] of [['en','reset time unknown',/^(est\. out in |out )40m$/],['zh-CN','重置时间未知',/^(预计 40m 后用完|40m用完)$/]])
  test(`CKP-ENG-26 no repeated unknown reset; the cell that runs out says so (${locale})`,async({page})=>{
   await open(page,fixture().data,locale);
-  const lines=page.locator('.ck-eng .qtxt');
+  const lines=page.locator('[data-role=quota-panel] .qtxt');
   await expect(lines.filter({hasText:unknown})).toHaveCount(0);
-  const warn=page.locator('.ck-eng .qcell .qtxt.ql2.warn');// D667: the run-out words are amber
+  const warn=page.locator('[data-role=quota-panel] .qcell .qtxt.ql2.warn');// D667: the run-out words are amber
   await expect(warn).toHaveCount(1);await expect(warn).toHaveText(out);await expect(warn).toBeVisible();
   // The hover still says the reset time is unknown.
-  await expect(page.locator('.ck-eng .qcell').nth(1)).toHaveAccessibleName(new RegExp(unknown.replace('?','\\?')));
+  await expect(page.locator('[data-role=quota-panel] .qcell').nth(1)).toHaveAccessibleName(new RegExp(unknown.replace('?','\\?')));
  });
 
 test('D667 at or below the red line the run-out text is amber and the cell (bar and number) is the red one',async({page})=>{
  await open(page,fixture({remaining:20}).data);
- const crit=page.locator('.ck-eng .qcell .qtxt.ql2.warn');
- await expect(crit).toHaveText(/^(est\. out in |out )40m$/);await expect(page.locator('.ck-eng .qcell.lv-low')).toHaveCount(1);
- const [ink,low]=await page.evaluate(()=>{const e=document.querySelector('.ck-eng .qtxt.ql2.warn'),probe=document.createElement('i');probe.style.color='var(--st-mid)';e.parentElement.append(probe);const r=[getComputedStyle(e).color,getComputedStyle(probe).color];probe.remove();return r;});
+ const crit=page.locator('[data-role=quota-panel] .qcell .qtxt.ql2.warn');
+ await expect(crit).toHaveText(/^(est\. out in |out )40m$/);await expect(page.locator('[data-role=quota-panel] .qcell.lv-low')).toHaveCount(1);
+ const [ink,low]=await page.evaluate(()=>{const e=document.querySelector('[data-role=quota-panel] .qtxt.ql2.warn'),probe=document.createElement('i');probe.style.color='var(--st-mid)';e.parentElement.append(probe);const r=[getComputedStyle(e).color,getComputedStyle(probe).color];probe.remove();return r;});
  expect(ink).toBe(low);
 });
 
@@ -56,15 +56,15 @@ for(const [locale,updated,refresh] of [['en','Updated 3 min ago','Refresh'],['zh
  test(`CKP-ENG-27 D466 the key shows the short name and one quiet updated line has Refresh (${locale})`,async({page})=>{
   const {data,row}=fixture();row.name={en:'Synthetic / GLM',zh:'Synthetic / GLM'};
   await open(page,data,locale);
-  const name=page.locator('.eng-keys .ek[data-sub] .ek-name').first();
+  const name=page.locator('.eng-keys [data-role=scope-key][data-sub] .ek-name').first();
   await expect(name).toHaveAttribute('data-full','Synthetic');await expect(name).toHaveText('Synthetic');
   // D376: the update line lives on the BOTTOM line of the 总览 screen, not under the engine table.
-  const line=page.locator('.mfd-page.pg-overview .ov-foot .eng-upd');
+  const line=page.locator('[data-role=screen-page][data-page-id=overview] .ov-foot .eng-upd');
   await expect(line).toHaveCount(1);await expect(line.locator('.eng-upd-t')).toHaveText(updated);
   await expect(line.locator('button.eng-upd-r')).toHaveText(refresh);
-  await expect(page.locator('.ck-eng .eng-upd,.ck-eng .eng-foot'),'no strip under the table').toHaveCount(0);
+  await expect(page.locator('[data-role=quota-panel] .eng-upd,[data-role=quota-panel] .eng-foot'),'no strip under the table').toHaveCount(0);
   // Quiet: no stale mark or badge anywhere on the table.
-  await expect(page.locator('.ck-eng .grey, .ck-eng [data-state="stale"]')).toHaveCount(0);
+  await expect(page.locator('[data-role=quota-panel] .grey, [data-role=quota-panel] [data-state="stale"]')).toHaveCount(0);
   // D667: the strip settles its height after the first reading and the overview redraws once; measure the settled page.
   await expect.poll(async()=>!!(await line.boundingBox())).toBe(true);
   const [screen,box]=await Promise.all([page.locator('.mfd-screen').boundingBox(),line.boundingBox()]);
@@ -76,13 +76,13 @@ test('D466 two keys with the same short name add their plan tier',async({page})=
  const {data}=fixture();for(const r of data.projection.rows)r.name={en:'Synthetic',zh:'Synthetic'};
  data.projection.rows[1].accounts[0].plan.name={en:'Plus',zh:'Plus'};
  await open(page,data);
- await expect(page.locator('.eng-keys .ek[data-sub] .ek-name')).toHaveText(['Synthetic Pro 200','Synthetic Plus']);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub] .ek-name')).toHaveText(['Synthetic Pro 200','Synthetic Plus']);
 });
 
 test('CKP-ENG-27 a plan the reader does not know leaves the name alone',async({page})=>{
  const {data,row}=fixture({plan:null});
  await open(page,data);
- await expect(page.locator('.eng-keys .ek[data-sub] .ek-name').first()).toHaveText(row.name.en);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub] .ek-name').first()).toHaveText(row.name.en);
 });
 
 test('CKP-ENG-27 Refresh asks native for all, or for the selected subscription; a scripted click asks for nothing',async({page})=>{

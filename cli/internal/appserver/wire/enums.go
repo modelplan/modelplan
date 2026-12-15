@@ -205,6 +205,13 @@ const (
 	MemberRefreshOffline    MemberRefreshReason = "offline"
 )
 
+type UnreadSeverity string
+
+const (
+	UnreadWarning  UnreadSeverity = "warning"
+	UnreadCritical UnreadSeverity = "critical"
+)
+
 type ForecastPace string
 
 const (

@@ -1,5 +1,7 @@
 # ModelPlan desktop
 
+**Status: beta.** The app is a native Swift macOS app (source in [`native/`](native/README.md)) for macOS 15 or later on Apple silicon. Current builds are unsigned (ad-hoc signed) test builds, not notarized, and there is no automatic update yet. Install one by following [the beta install guide](../docs/install-beta.md) or the download page at <https://modelplan.ai/download>. Signed builds with automatic updates are planned for later; no date is promised.
+
 The native macOS ModelPlan app lives in `native/` (Swift) and shows the cockpit page built from `cockpit/`. Engine and wire contracts are in `../schema/app-cli` and `../clients/swift`.
 
 D682 (2026-12-10) retired the earlier Tauri menu bar app (`app/`, `src-tauri/`, its browser dev server and its Rust CI jobs). `package.json` stays only as the app version source read by `tools/u10/package_candidate.py`.

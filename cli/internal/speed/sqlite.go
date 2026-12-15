@@ -35,8 +35,13 @@ type DBCursor struct {
 	Seen    map[string]int64 `json:"seen,omitempty"`    // hashed ids counted near Mark → start ms
 	Day     string           `json:"day"`               // local date of the last read
 	Checked time.Time        `json:"checked"`
-	More    bool             `json:"more,omitempty"`   // the last read stopped at dbBatch rows
-	Anchor  string           `json:"anchor,omitempty"` // hash of the row at RowID: the same database
+	More    bool             `json:"more,omitempty"` // the last read stopped at dbBatch rows
+	// ZCodeEndpoints: the retained, already indexed cohort was checked once for recorded regional pricing.
+	ZCodeEndpoints bool `json:"zcodeEndpoints,omitempty"`
+	// ZCodeSessionEndpoints: the same check was also applied to the session days, which releases that set only
+	// ZCodeEndpoints never did.
+	ZCodeSessionEndpoints bool   `json:"zcodeSessionEndpoints,omitempty"`
+	Anchor                string `json:"anchor,omitempty"` // hash of the row at RowID: the same database
 	// After a reset, rows up to ResetRow that started no later than ResetMark (the newest request
 	// counted before it) are never counted again, except the requests still running then.
 	ResetRow     int64   `json:"resetRow,omitempty"`
@@ -54,9 +59,6 @@ type DBCursor struct {
 	// birth time where the system has it; see fileID). Another file at the path is a replacement:
 	// the post-clear reads start over from the clear's watermark. It names the file, nothing in it.
 	File string `json:"file,omitempty"`
-	// LinkRule: 1 once the saved OpenCode aggregates were reconciled with the rule that a claude-agent request linked to a
-	// Claude Code session is counted by the Claude transcript, and only while the Claude history is admitted (perf_uncount.go).
-	LinkRule int `json:"linkRule,omitempty"`
 }
 
 const (
@@ -71,12 +73,13 @@ const (
 
 // dbRow is one request as a database reports it.
 type dbRow struct {
-	rowid      int64
-	key        string // the request's own id, or a fingerprint when it has none
-	session    string
-	model      string
-	start, end int64 // unix ms; end 0 while running
-	out        int64
+	rowid         int64
+	key           string // the request's own id, or a fingerprint when it has none
+	session       string
+	model         string
+	priceProvider string // reviewed publication endpoint, when the request records it
+	start, end    int64  // unix ms; end 0 while running
+	out           int64
 	TokenKinds
 	cwd string
 	np  nativeProject
@@ -208,7 +211,6 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	// the rows below it without reading them; the post-clear rows among those are read apart below.
 	atClear := false
 	_, had := l.Stores[key]
-	hadCursor := had
 	// After a clear, another database file at the path (another identity: a replacement, whatever
 	// its rows) starts the post-clear reads over, as a first read after the clear would: only Mark
 	// and Seen (the post-clear requests counted, by their hashed ids) are kept, so those are not
@@ -420,9 +422,6 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	if cleared > 0 {
 		c.File = file
 	}
-	if source == "opencode" && !hadCursor {
-		c.LinkRule = linkRuleNow // a cursor made by this build never counted a linked request the old way
-	}
 	c.Pending, c.Sig, c.Day, c.Checked, c.More = pending, sig, day(now), now.UTC().Truncate(time.Second), more
 	l.Stores[key] = c
 	return true
@@ -435,7 +434,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 // (start to end, the wait included), which is never a generation sample. A database that records
 // no timing (OpenCode) gives neither.
 func dbRequest(r dbRow, cfg config, end time.Time) request {
-	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+	q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end, priceProvider: r.priceProvider}
 	if !r.timed {
 		return q
 	}
@@ -459,7 +458,7 @@ func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 	at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, end)
-	q.slot = slotted(source)
+	q.slot = slotted(source) || q.priceProvider != ""
 	t := turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}, cwd: r.cwd, np: r.np}
 	l.add(source, parser, t)
 	if r.session != "" {

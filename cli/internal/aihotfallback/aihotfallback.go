@@ -153,6 +153,9 @@ type feedState struct {
 	nextAt   time.Time
 	failures int
 	running  bool
+	// inactive: the last Records call skipped this feed (the user has no such tool row), so its
+	// deadline is not one the engine will act on (MP-09).
+	inactive bool
 }
 
 func New(userAgent string) *Fallback {
@@ -178,6 +181,9 @@ func (f *Fallback) Records(stale bool, has func(row string) bool) []json.RawMess
 	var out []json.RawMessage
 	for _, feed := range Feeds {
 		if has != nil && !has(feed.Row) {
+			if s := f.feeds[feed.Path]; s != nil {
+				s.inactive = true
+			}
 			continue
 		}
 		s := f.feeds[feed.Path]
@@ -185,6 +191,7 @@ func (f *Fallback) Records(stale bool, has func(row string) bool) []json.RawMess
 			s = &feedState{}
 			f.feeds[feed.Path] = s
 		}
+		s.inactive = false
 		if !s.running && !now.Before(s.nextAt) && !now.Before(f.blockedUntil) {
 			s.running = true
 			go f.fetch(feed, s)
@@ -195,8 +202,9 @@ func (f *Fallback) Records(stale bool, has func(row string) bool) []json.RawMess
 }
 
 // NextDue is when a stale engine next has a request to make, so an idle engine can be woken for
-// it: the earliest nextAt (or block end) among the feeds already asked about. Before any feed was
-// asked it is due at once (the zero time). ok is false while every known feed is in flight.
+// it: the earliest nextAt (or block end) among the feeds the last Records call asked about (the
+// same set it fetches for; a feed whose tool row is gone is skipped, MP-09). Before any feed was
+// asked it is due at once (the zero time). ok is false while every active feed is in flight.
 func (f *Fallback) NextDue() (at time.Time, ok bool) {
 	if f == nil {
 		return time.Time{}, false
@@ -207,7 +215,7 @@ func (f *Fallback) NextDue() (at time.Time, ok bool) {
 		return time.Time{}, true
 	}
 	for _, s := range f.feeds {
-		if s.running {
+		if s.running || s.inactive {
 			continue
 		}
 		t := s.nextAt

@@ -21,6 +21,6 @@ test('b9-owner-103 a model running now still leads the unpinned, and equal use k
  assert.deepEqual(names(orderForPeriod(tie,read())),['c','a','b']);
 });
 test('b9-owner-103 the deck reads the selected range, not a fixed 7-day figure, for the card order',()=>{
- const deck=readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+ const deck=readFileSync(new URL('../../../cockpit/src/skins/rocket/prototype-deck.ts',import.meta.url),'utf8');
  assert.match(deck,/orderForPeriod\(shown,[^\n]*cardUsage\(data\?\.history,rangeNow\(\)\)|period=cardUsage\(data\?\.history,rangeNow\(\)\)[\s\S]{0,200}orderForPeriod\(shown/);
 });

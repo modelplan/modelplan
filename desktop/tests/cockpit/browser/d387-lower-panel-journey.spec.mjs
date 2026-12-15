@@ -25,9 +25,9 @@ async function open(page){
 // What the owner sees: which lower-panel view is visible, which keys are lit, what the Overview tab reads.
 const snap=page=>page.evaluate(()=>{
  const shown=e=>!!e&&!e.hidden&&e.getClientRects().length>0;
- const screen=document.querySelector('.dk-mfd .pl-screen'),pg=document.querySelector('.dk-mfd .mfd-page');
- const pageKeys=[...document.querySelectorAll('.dk-mfd .mfd-pk > .pk[data-mfd^="page:"]')].filter(shown);
- const seg=document.querySelector('.dk-mfd .mfd-pk .pk-seg'),tabs=shown(seg)?[...seg.querySelectorAll('[role=tab]')]:[];
+ const screen=document.querySelector('[data-role=screen] .pl-screen'),pg=document.querySelector('[data-role=screen] .mfd-page');
+ const pageKeys=[...document.querySelectorAll('[data-role=screen] .mfd-pk > [data-role=page-key][data-mfd^="page:"]')].filter(shown);
+ const seg=document.querySelector('[data-role=screen] .mfd-pk .pk-seg'),tabs=shown(seg)?[...seg.querySelectorAll('[role=tab]')]:[];
  const plugins=Object.fromEntries([...document.querySelectorAll('.eng-keys .pl-key')].map(k=>[k.dataset.plugin,{on:k.classList.contains('on'),pressed:k.getAttribute('aria-pressed')}]));
  return {
   plugin:shown(screen)?screen.dataset.plugin:null,
@@ -36,8 +36,8 @@ const snap=page=>page.evaluate(()=>{
   overviewKeyShown:pageKeys.some(k=>k.dataset.mfd==='page:overview'),
   tablist:shown(seg)?seg.getAttribute('role'):null,
   tabs:tabs.map(t=>({text:t.textContent.trim(),selected:t.getAttribute('aria-selected')})),
-  options:[...document.querySelectorAll('.dk-mfd .mfd-ok [data-opt]')].length,
-  oldBack:document.querySelectorAll('.dk-mfd .mfd-back,.dk-mfd .pl-screen-x').length,
+  options:[...document.querySelectorAll('[data-role=screen] .mfd-ok [data-opt]')].length,
+  oldBack:document.querySelectorAll('[data-role=screen] .mfd-back,[data-role=screen] .pl-screen-x').length,
   plugins,
  };});
 // The expected state machine. A view is 'overview', 'sub', 'tune', 'where', 'calendar' (pages; D466) or 'resources' (plugin screen)
@@ -85,8 +85,8 @@ const act={
  'page:where':page=>page.locator('[data-mfd="page:where"]').click(),
  'overviewtab':page=>page.getByRole('tab',{name:'Overview (Esc)'}).click(),
  'esc':page=>page.keyboard.press('Escape'),
- 'range:today':page=>page.locator('[data-range-key="today"]').click(),
- 'range:30d':page=>page.locator('[data-range-key="30d"]').click(),
+ 'range:today':page=>page.locator('[data-role=range-key][data-range-key="today"]').click(),
+ 'range:30d':page=>page.locator('[data-role=range-key][data-range-key="30d"]').click(),
 };
 async function walk(page,actions,opts){
  let view='overview';await expectView(page,view,'start',opts);
@@ -140,7 +140,7 @@ test('D387 the Resources key presses and lights like a subscription key',async({
  for(const id of ['resources']){
   const key=page.locator(`.eng-keys .pl-key[data-plugin="${id}"]`);
   await key.click();await expect(key).toHaveClass(/\bon\b/);await expect(key).toHaveAttribute('aria-pressed','true');
-  const sub=page.locator('.eng-keys .ek[data-sub].on').first();
+  const sub=page.locator('.eng-keys [data-role=scope-key][data-sub].on').first();
   if(await sub.count()){const a=await sub.evaluate(e=>{const c=getComputedStyle(e);return [c.transform,c.boxShadow,c.backgroundImage];});const b=await key.evaluate(e=>{const c=getComputedStyle(e);return [c.transform,c.boxShadow,c.backgroundImage];});expect(b).toEqual(a);}
   await key.click();await expect(key).not.toHaveClass(/\bon\b/);await expect(key).toHaveAttribute('aria-pressed','false');
  }

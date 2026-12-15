@@ -24,14 +24,11 @@ import (
 // existing installation key; ProfileRef is an opaque keyed reference. Neither
 // credentials nor raw identities are needed. No access is granted by detection.
 type HistoryAccess struct {
-	Admission       *consent.CaptureStamp
-	CaptureAllowed  func(*consent.CaptureStamp) bool
-	StillValid      func() bool
-	Publish         func(func() error) error
-	Allowed, Denied bool
-	// ClaudeAdmitted: the Claude Code local history is admitted, so a claude-agent OpenCode request linked to a Claude
-	// session is counted there and the OpenCode view leaves it out. Without it that request is the OpenCode view's own.
-	ClaudeAdmitted      bool
+	Admission           *consent.CaptureStamp
+	CaptureAllowed      func(*consent.CaptureStamp) bool
+	StillValid          func() bool
+	Publish             func(func() error) error
+	Allowed, Denied     bool
 	Privacy, ProfileRef string
 	Key                 []byte
 	kimiProfiles        []kimiHistoryProfile
@@ -126,7 +123,9 @@ const kimiPairedReadVersion = 2
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
 // Version 3 also accepts the xAI routing prefix when projecting the raw model.
 // Version 4 records costUsdTicks (Tokei 915e33b).
-const grokDecoderVersion = 4
+// Version 5 keeps each model's tokens when the model costs conflict with the turn cost (A08), so caches
+// decoded by version 4 are read again once.
+const grokDecoderVersion = 5
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`

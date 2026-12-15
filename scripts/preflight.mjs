@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Local push preflight (D481): runs only the cheap checks that matter for the diff against origin/main, one at a time,
 // and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
-//   node scripts/preflight.mjs [--strict] [--pr-body <file>]
+//   node scripts/preflight.mjs [--strict] [--pr-body <file>] [--te-proto-diff[=strict]]
 // Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
 // third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
 // never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
@@ -13,6 +13,7 @@ import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findRouteContracts } from "./merge-gates/route-contracts.mjs";
 import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
 
@@ -96,7 +97,7 @@ export function goPackageLines(output) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, webkitAvailable = true }) {
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, teProtoDiff = false, teProtoDiffOut = null }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -151,7 +152,8 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     nodeTest("GUI map tests", guiTests);
   }
   if (changed.some((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f) || f.startsWith(BROWSER))) {
-    const related = relatedWebkitSpecs(changed, browserSpecs);
+    const related = relatedWebkitSpecs(changed, browserSpecs)
+      .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
     const run = related.slice(0, WEBKIT_CAP).map((r) => r.spec);
     const rest = related.slice(WEBKIT_CAP).map((r) => r.spec);
     if (!related.length) checks.push({ name: "webkit", kind: "note", note: "no WebKit spec relates to the changed cockpit files (CI runs the full WebKit suite)" });
@@ -165,6 +167,11 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       }
       if (rest.length) checks.push({ name: "webkit", kind: "note", note: `CI will run ${rest.length} more related spec(s) not run here (cap ${WEBKIT_CAP}): ${rest.map((r) => basename(r)).join(", ")}` });
     }
+  }
+  if (findRouteContracts(changed).length) {
+    if (goAvailable) checks.push({ name: "reader route contracts", kind: "run", cmd: "node",
+      args: ["scripts/merge-gates/route-contracts.mjs", ...changed], timeoutMs: GO_STEP_TIMEOUT_MS });
+    else checks.push({ name: "reader route contracts", kind: "note", skipped: true, note: "Go is unavailable; hosted CI runs the affected reader route tests" });
   }
   const goFiles = changed.filter((f) => f.startsWith("cli/") && f.endsWith(".go"));
   const goModChanged = changed.some((f) => f === "cli/go.mod" || f === "cli/go.sum");
@@ -188,8 +195,23 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       } else checks.push({ name: "go", kind: "note", note: "only deleted Go packages changed and nothing imports them" });
     } else checks.push({ name: "go", kind: "note", note: "cli/** Go files changed; Go tests run in CI (go is not on PATH)" });
   }
+  if (teProtoDiff) {
+    // Opt-in (--te-proto-diff[=strict] or TE_PROTO_DIFF=1|strict): renders the D24 prototype and the built TE cockpit side by side and writes
+    // a report. A missing prototype page is a recorded SKIP; strict also fails on unexplained differences. docs: desktop/cockpit/README.md.
+    const cockpit = "desktop/cockpit";
+    if (!cockpitDepsInstalled && !checks.some((c) => c.name === "cockpit dependencies")) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
+    checks.push({ name: "te-proto-diff", kind: "run", cmd: "node", args: [`${cockpit}/tools/te-proto-diff.mjs`, ...(teProtoDiff === "strict" ? ["--strict"] : []), ...(teProtoDiffOut ? ["--out", teProtoDiffOut] : [])],
+      timeoutMs: 1800000, skipWhen: /te-proto-diff: SKIP/, skipNote: "te-proto-diff: prototype page not found (set TE_PROTO_HTML or pass --proto); step skipped" });
+  }
   checks.push({ name: "swift", kind: "note", note: "Swift is never checked here (not available on Linux); it runs in Mac CI" });
   return checks;
+}
+
+// Opt-in TE prototype diff: --te-proto-diff, --te-proto-diff=strict, or TE_PROTO_DIFF=1|strict. Returns false | "report" | "strict".
+export function teProtoDiffMode(argv = [], env = {}) {
+  const flag = argv.find((a) => a === "--te-proto-diff" || a.startsWith("--te-proto-diff="));
+  const v = flag ? (flag.split("=")[1] ?? "1") : env.TE_PROTO_DIFF;
+  return v === "strict" ? "strict" : v && v !== "0" ? "report" : false;
 }
 
 // A free loopback port for this run's cockpit WebKit server (passed to the specs as COCKPIT_TEST_PORT), so parallel
@@ -326,6 +348,7 @@ async function main() {
     return 2;
   }
   const head = git(["rev-parse", "HEAD"], root);
+  const teProtoDiff = teProtoDiffMode(process.argv, process.env);
   const base = git(["merge-base", "origin/main", head], root);
   const changed = git(["diff", "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
   const goAvailable = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0;
@@ -370,9 +393,11 @@ async function main() {
     const browserSpecs = Object.fromEntries(
       list(BROWSER, (f) => f.endsWith(".spec.mjs")).map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
     );
+    const frozen = resolve(snap, "desktop/tests/cockpit/rocket-frozen.json");
+    const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, webkitAvailable: webkitInstalled() });
+    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {
@@ -381,6 +406,12 @@ async function main() {
         continue;
       }
       if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
+      if (c.name === "cockpit compile") {
+        // Compiled modules also import the checked-in study JavaScript, which tsc does not emit.
+        const compiled = resolve(snap, c.clean);
+        mkdirSync(compiled, { recursive: true });
+        symlinkSync(resolve(snap, c.cwd, "study"), resolve(compiled, "study"), "dir");
+      }
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
       const started = Date.now();

@@ -39,11 +39,16 @@ test('both editions have reproducible bounded manifests; community excludes rese
       // b7-owner-11i: the flipbook moves the strip layer (::before) with translate and runs while the page is visible, not only while it is the key window.
       const flipBefore='\nhtml:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame::before{animation:cockpit-flame-flip var(--fp,.44s) steps(1,end) var(--fo,0s) infinite!important}';
       if(name==='cockpit.css'){assert.equal(css.split(cursor).length-1,1,'one scoped running-cursor animation');assert.equal(css.split(flicker).length-1,1,'one gated porthole flicker');assert.equal(css.split(breathe).length-1,1,'one gated working-light breathing');assert.equal(css.split(burn).length-1,1,'one gated landing-burn flutter');}
-      assert.doesNotMatch(css.replace(cursor,'').replace(flicker,'').replace(breathe,'').replace(burn,'').replace(flip,'').replace(flipBefore,''),/\binfinite\b/i,name);
+      const teBreathe='@media (prefers-reduced-motion:no-preference) {\n  .te-deck[data-active=true][data-reduce-motion=false] :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {\n    animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;\n  }\n}';
+      if(name==='cockpit.css'){
+        assert.equal(css.split(teBreathe).length-1,edition==='official'?1:0,'only active TE Deck working lamps and Glance activity dots breathe');
+        if(edition==='official')assert.match(css,/--te-lamp-breath-time:\s*2\.8s\s*;/,'the working lamp keeps the signed 2.8s period');
+      }
+      assert.doesNotMatch(css.replace(teBreathe,'').replace(cursor,'').replace(flicker,'').replace(breathe,'').replace(burn,'').replace(flip,'').replace(flipBefore,''),/\binfinite\b/i,name);
     }
     const html=readFileSync(root+'index.html','utf8');
     for(const rule of ["connect-src 'none'","frame-src 'none'","object-src 'none'","base-uri 'none'","form-action 'none'"])assert.ok(html.includes(rule));
-    const script=readFileSync(root+'src/main.js','utf8')+readFileSync(root+'src/view.js','utf8');
+    const script=readFileSync(root+'src/main.js','utf8')+readFileSync(root+'src/skins/rocket/view.js','utf8');
     // D612 (COORD-RULING 1574 round 3): the hull page key's 0.5 s press-and-hold is the ONE page timer (started on press, cleared on release); every other timer stays banned.
     const HOLD_TIMER=/holdTimer\s*=\s*window\.setTimeout\(/g,withoutHoldTimer=text=>text.replace(HOLD_TIMER,'');
     assert.doesNotMatch(withoutHoldTimer(script),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/);
@@ -88,7 +93,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     for(const name of Object.keys(manifest.files)){
       assert.doesNotMatch(name,/workbench-data|three[.]/i);
       const brands=['openai-white','claude-rounded','claude','cursor','copilot','opencode','zai-white','zhipu','x-white','qwen','alibaba','deepseek','kimi-white','minimax','gemini','xiaomi'].map(mark=>`assets/brands/${mark}.svg`);
-      if(name.endsWith('.svg'))assert.ok(edition==='official'&&['assets/detach.svg','assets/put-back.svg','assets/hull/cap-slab.svg','assets/hull/grey/cap-slab.svg','assets/logo.svg',...brands].includes(name),`unapproved SVG: ${name}`);
+      if(name.endsWith('.svg'))assert.ok(edition==='official'&&['assets/te/deck-silver.svg','assets/te/deck-black.svg','assets/detach.svg','assets/put-back.svg','assets/hull/cap-slab.svg','assets/hull/grey/cap-slab.svg','assets/logo.svg',...brands].includes(name),`unapproved SVG: ${name}`);
       // Published U12 PNGs may join the verified pack; no runtime scene code but the component's script and its stylesheet.
       // D644: the live porthole's baked fleet geometry is data (official edition only), not scene code.
       if(name.startsWith('runtime/')&&name!==scene&&name!=='runtime/field-scene/launch-field.css'&&!(edition==='official'&&name==='runtime/porthole-3d/porthole-fleet.bin'))assert.match(name,/(?:\.(png|json|md|txt)|\/SHA256SUMS)$/i);
@@ -101,7 +106,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     if(edition==='official')for(const m of readFileSync(root+'cockpit.css','utf8').matchAll(/url\("(\/assets\/(?:hull\/grey\/|porthole-switch-open-grey)[^"]+)"\)/g))assert.ok(manifest.files[m[1].slice(1)],m[1]);
     // Porthole still placement: null without the reserved pack; the official edition carries exactly the
     // default fleet's night/day projections at 890 (D444: one layout), and every layer they name is a bundled file.
-    const stills=readFileSync(root+'src/porthole-stills-data.js','utf8');
+    const stills=readFileSync(root+'src/skins/rocket/porthole-stills-data.js','utf8');
     if(edition==='community')assert.equal(stills,'// SPDX-License-Identifier: MIT\nexport default null;\n');
     else{
       assert.match(stills,/^\/\/ SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1\.0\n/);
@@ -126,6 +131,6 @@ test('both editions have reproducible bounded manifests; community excludes rese
 });
 
 test('ported prototype keeps the full layout calculation (D444: the only layout)',async()=>{
-  const {cockpitLayout}=await import('../../../cockpit/.tmp/compiled/src/prototype-layout.js');
+  const {cockpitLayout}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-layout.js');
   assert.deepEqual(cockpitLayout(890),{h:890,console:257,tapeLines:5,tapeH:94,eng:226});
 });

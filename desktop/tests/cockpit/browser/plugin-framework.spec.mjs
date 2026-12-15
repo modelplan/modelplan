@@ -44,7 +44,7 @@ test('CKP-PLG-52 columns = subscriptions + plugins, at least 3, at most 6 a page
  for(const [count,slots,shown] of [[1,3,true],[2,3,true],[3,4,true],[4,5,true],[5,6,true],[6,6,false]]){
   expect(await receive(send('display',{data:dataWith(count)}))).toBe(true);
   await expect(page.locator('.eng-keys'),`${count} subscriptions`).toHaveAttribute('data-slots',String(slots));
-  await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(count);
+  await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(count);
   await expect(page.locator('.eng-keys .pl-key')).toHaveCount(shown?1:0);
   await expect(page.locator('.eng-cols .pl-col')).toHaveCount(shown?1:0);
   await expect(page.locator('.eng-keys .ek-bay')).toHaveCount(slots-count-(shown?1:0));
@@ -62,7 +62,7 @@ test('CKP-PLG-50 the plugin key is a subscription key: same box and white name, 
  const data=dataWith(2);data.projection.rows[0].vendorKey='openai';
  await open(page,data,on());
  const geometry=await page.evaluate(()=>{
-  const sub=document.querySelector('.eng-keys .ek[data-sub] .lamp').closest('.ek'),plug=document.querySelector('.eng-keys .pl-key');
+  const sub=document.querySelector('.eng-keys [data-role=scope-key][data-sub] .lamp').closest('.ek'),plug=document.querySelector('.eng-keys .pl-key');
   const box=e=>{const r=e.getBoundingClientRect();return {w:Math.round(r.width*2)/2,h:Math.round(r.height*2)/2,top:Math.round(r.top*2)/2};};
   const type=e=>{const s=getComputedStyle(e);return {size:s.fontSize,weight:s.fontWeight,colour:s.color,family:s.fontFamily};};
   const line=e=>{const s=getComputedStyle(e);const r=e.getBoundingClientRect();return {image:s.backgroundImage,h:r.height,bottom:Math.round(e.parentElement.getBoundingClientRect().bottom-r.bottom)};};
@@ -107,7 +107,7 @@ test('CKP-PLG-51 the plugin column has no inner frame; its cells use the Other-c
  await expect(cell.locator('.pl-trend path')).toHaveCount(1);
  await expect(column(page).locator('.pl-foot')).toHaveText('Framework');
  const shape=await page.evaluate(()=>{
-  const sub=document.querySelector('.eng-cols .ec[data-col]'),plug=document.querySelector('.eng-cols .pl-col');
+  const sub=document.querySelector('[data-role=subscription-column][data-col]'),plug=document.querySelector('.eng-cols .pl-col');
   const tops=c=>[...c.children].filter(e=>!e.classList.contains('ec-strip')).map(e=>Math.round(e.getBoundingClientRect().top));
   const frames=[plug,...plug.querySelectorAll('*')].filter(e=>{const s=getComputedStyle(e);return s.boxShadow!=='none'||['Top','Right','Bottom','Left'].some(side=>s['border'+side+'Style']!=='none'&&parseFloat(s['border'+side+'Width'])>0&&!e.classList.contains('qrow-t'));}).map(e=>e.className);
   const sizes=(c,sel)=>{const e=c.querySelector(sel);if(!e)return null;const s=getComputedStyle(e);return {size:s.fontSize,family:s.fontFamily};};
@@ -128,21 +128,21 @@ test('CKP-PLG-52 pin keeps the plugin on page 1 with many subscriptions; unpinne
  const {send,receive}=await open(page,dataWith(6),on(false));
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(0);
  expect(await receive(send('plugins',{plugins:on(true)}))).toBe(true);
- await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(5);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(5);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(1);
  await page.getByRole('button',{name:'Next subscriptions'}).click();
- await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(1);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(0);
  // Seven subscriptions, unpinned: the plugin takes a free slot on the last page.
  expect(await receive(send('plugins',{plugins:on(false)}))).toBe(true);
  expect(await receive(send('display',{data:dataWith(7)}))).toBe(true);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(0);
  await page.getByRole('button',{name:'Next subscriptions'}).click();
- await expect(page.locator('.eng-keys .ek[data-sub]')).toHaveCount(1);
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]')).toHaveCount(1);
  await expect(page.locator('.eng-cols .pl-col')).toHaveCount(1);
  // A shortcut digit still selects subscriptions only.
  await page.keyboard.press('Alt+1');
- await expect(page.locator('.eng-keys .ek[data-sub]').first()).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('.eng-keys [data-role=scope-key][data-sub]').first()).toHaveAttribute('aria-pressed','true');
 });
 
 test('CKP-PLG-53 clicking the plugin key opens its big screen inside the big-screen area; faders and page keys stay uncovered',async({page})=>{
@@ -276,7 +276,7 @@ test('macrev2-1104-2 a privacy clear drops host readings: the next generation sh
 
 test('#1104 a host pluginScreen message opens an enabled plugin\'s big screen and leaves an open one open',async({page})=>{
  const {send,receive}=await open(page,dataWith(1));
- const screen=page.locator('.dk-mfd .mfd-screen .pl-screen[data-plugin="placeholder"]');
+ const screen=page.locator('[data-role=screen] .mfd-screen .pl-screen[data-plugin="placeholder"]');
  expect(await receive(send('pluginScreen',{id:'placeholder'}))).toBe(false);
  expect(await page.evaluate(()=>window.modelPlanCockpit.reject())).toBe('pluginScreen.refused');
  expect(await receive(send('plugins',{plugins:{version:1,entries:[{id:'placeholder',enabled:false,pinned:false}],settings:{}}}))).toBe(true);

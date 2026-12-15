@@ -25,8 +25,9 @@ type Input struct {
 	Sources        []SourceState    `json:"-"`
 	Admissions     []Admission      `json:"-"`
 	// Union of keys from local.json plans, windows and resetCards, not array positions.
-	DeclaredPlanIDs []string        `json:"-"`
-	KeychainBlocks  []KeychainBlock `json:"-"`
+	DeclaredPlanIDs   []string          `json:"-"`
+	DeclaredPlanNames map[string]string `json:"-"` // explicit labels by declaration ID
+	KeychainBlocks    []KeychainBlock   `json:"-"`
 	// Proven membership can outlive ZCode's windows, account identity, and detection.
 	ZaiSubscriptionEstablished bool `json:"-"`
 	// Established (b8-owner-61, after Pulse AppSettings+Accounts.shownAccounts): per tool, the last

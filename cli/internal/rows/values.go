@@ -56,6 +56,9 @@ func buildAccounts(in Input, c *candidate) []Account {
 		for _, raw := range list {
 			a := Account{Route: safeRoute(raw.Route), SourceDetail: safeSourceDetail(raw.SourceDetail), AccountLocator: safeRef(p.AccountLocator, in.IdentityOff), SubscriptionRef: safeRef(raw.SubscriptionRef, in.IdentityOff), Plan: planValue(c.id, raw.PlanID, c.declared), Beta: raw.Beta, ValueState: ValueStateNone, Windows: []Window{}}
 			if c.declared != "" {
+				a.Plan = declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared])
+			}
+			if c.declared != "" {
 				a.Route = RouteManual
 			} else if apiAccountTools[c.id] {
 				a.Kind = AccountKindAPI
@@ -118,6 +121,9 @@ func buildAccounts(in Input, c *candidate) []Account {
 				// Old subscription identity and values cannot follow a changed login/grant.
 				a.SubscriptionRef = nil
 				a.Plan = planValue(c.id, "", c.declared)
+				if c.declared != "" {
+					a.Plan = declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared])
+				}
 			}
 			for i := range a.Windows {
 				a.Windows[i].Current = a.ValueState == ValueStateCurrent && a.Windows[i].RemainingPercent != nil && a.Windows[i].ValidUntil != nil && in.Now.Before(*a.Windows[i].ValidUntil)

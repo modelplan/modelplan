@@ -254,21 +254,7 @@ class MacosHarnessTests(unittest.TestCase):
         self.assertNotIn(str(mac.REPO),text)
         self.assertIn('$SOURCE',text)
 
-    def test_swiftpm_pruned_package_resolved_is_restored_but_other_changes_are_not(self):
-        import subprocess
-        repo=self.root/'repo';repo.mkdir()
-        def g(*a):return subprocess.run(['git','-C',str(repo),*a],check=True,capture_output=True,text=True).stdout
-        g('init','-q');g('config','user.email','a@b');g('config','user.name','a')
-        (repo/'pkg').mkdir();(repo/'pkg/Package.resolved').write_text('{}');(repo/'other.txt').write_text('x')
-        g('add','.');g('commit','-q','-m','x')
-        (repo/'pkg/Package.resolved').unlink()
-        self.assertEqual(mac.restore_pruned_resolved(repo),['pkg/Package.resolved'])
-        self.assertEqual(g('status','--porcelain'),'')
-        (repo/'other.txt').unlink()
-        self.assertEqual(mac.restore_pruned_resolved(repo),[])
-        self.assertNotEqual(g('status','--porcelain'),'')
-
-    def test_shared_dirty_check_ignores_pruned_package_resolved_for_every_caller(self):
+    def test_shared_dirty_check_reports_a_deleted_package_resolved(self):
         import subprocess, candidate
         repo=self.root/'repo2';repo.mkdir()
         def g(*a):return subprocess.run(['git','-C',str(repo),*a],check=True,capture_output=True,text=True).stdout
@@ -276,7 +262,6 @@ class MacosHarnessTests(unittest.TestCase):
         (repo/'a').mkdir();(repo/'a/Package.resolved').write_text('{}');(repo/'f').write_text('x')
         g('add','.');g('commit','-q','-m','x')
         (repo/'a/Package.resolved').unlink()
-        self.assertEqual(candidate.dirty_paths(repo),[])
-        self.assertTrue((repo/'a/Package.resolved').is_file())
+        self.assertEqual([l.split()[-1] for l in candidate.dirty_paths(repo)],['a/Package.resolved'])
         (repo/'f').write_text('y');(repo/'new').write_text('z')
-        self.assertEqual(sorted(line.split()[-1] for line in candidate.dirty_paths(repo)),['f','new'])
+        self.assertEqual(sorted(line.split()[-1] for line in candidate.dirty_paths(repo)),['a/Package.resolved','f','new'])

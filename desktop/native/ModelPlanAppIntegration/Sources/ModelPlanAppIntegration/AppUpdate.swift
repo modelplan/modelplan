@@ -92,8 +92,9 @@ public enum AppUpdateLamp {
 }
 
 /// A07: which feed a finished check belongs to. A check reports the channel it was started for; switching channels while one
-/// runs must neither show that older answer for the new channel nor lose the new channel's check, which is owed once the
-/// running session ends. Pure so the rule is pinned without Sparkle.
+/// runs must neither show that older answer for the new channel nor lose the new channel's check.
+/// b15: the new channel's check stays owed until the app actually starts one; a session ending, or an updater that is
+/// still busy, never clears it. Pure so the rule is pinned without Sparkle.
 public struct AppUpdateChannelGuard: Equatable, Sendable {
     public private(set) var selected: UpdateChannel
     /// The channel the session in progress was started for; nil when none is known.
@@ -102,14 +103,16 @@ public struct AppUpdateChannelGuard: Equatable, Sendable {
 
     public init(selected: UpdateChannel) { self.selected = selected }
 
-    /// The user picked a channel. True: ask the new feed now. False: unchanged, or a session is running and the check is owed.
-    public mutating func select(_ channel: UpdateChannel, sessionInProgress: Bool) -> Bool {
+    /// The user picked a channel. True when it changed: the new feed's check is then owed until `checkIssued()`.
+    public mutating func select(_ channel: UpdateChannel) -> Bool {
         guard channel != selected else { return false }
         selected = channel
-        if sessionInProgress { checkOwed = true; return false }
-        checkOwed = false
+        checkOwed = true
         return true
     }
+
+    /// The app has just asked the updater to check the selected feed: the owed check is paid.
+    public mutating func checkIssued() { checkOwed = false }
 
     /// A check began (Sparkle reads the feed for the channel selected at that moment).
     public mutating func sessionBegan() { started = selected }
@@ -117,11 +120,21 @@ public struct AppUpdateChannelGuard: Equatable, Sendable {
     /// Whether the result of the session in progress answers the channel now selected.
     public var acceptsResult: Bool { started == nil || started == selected }
 
-    /// The session ended. True when a check of the selected channel is owed.
+    /// The session ended. True when a check of the selected channel is still owed (it stays owed until issued).
     public mutating func sessionEnded() -> Bool {
         started = nil
-        defer { checkOwed = false }
         return checkOwed
+    }
+}
+
+/// b15: an owed channel check waits for a busy updater (a session still winding down, or `canCheckForUpdates` false) with
+/// a bounded back-off instead of being dropped. After the last delay it stays owed; the next session end or channel
+/// change asks again.
+public enum AppUpdateOwedCheck {
+    public static let retryDelays: [TimeInterval] = [1, 2, 5, 10, 30, 60]
+    /// The wait before attempt `attempt + 1`; nil once the retries are spent.
+    public static func delay(afterAttempt attempt: Int) -> TimeInterval? {
+        retryDelays.indices.contains(attempt) ? retryDelays[attempt] : nil
     }
 }
 
@@ -148,6 +161,7 @@ public enum AppUpdateServiceFactory {
                                                                userDriverDelegate: relay)
     private var started = false
     private var channels = AppUpdateChannelGuard(selected: .stable)
+    private var owedRetry: Task<Void, Never>?
 
     init(feedURL: URL) { relay.owner = self; relay.configuredFeed = feedURL }
 
@@ -173,10 +187,29 @@ public enum AppUpdateServiceFactory {
             relay.channel = channel
             // A found beta must not stay on the row after switching back to stable: ask again quietly.
             onStateChange?(.notChecked, nil)
-            // A07: during a running session the new channel's check is owed and runs when that session ends.
-            if channels.select(channel, sessionInProgress: updater.sessionInProgress), updater.canCheckForUpdates {
-                updater.checkForUpdateInformation()
-            }
+            // A07/b15: the new channel's check is owed; it runs now, when the running session ends, or once the updater
+            // is ready again.
+            if channels.select(channel) { runOwedCheck() }
+        }
+    }
+
+    /// Issues the owed check when the updater can take it, else retries with a bounded back-off. The flag is cleared only
+    /// when the check is actually issued.
+    private func runOwedCheck(attempt: Int = 0) {
+        owedRetry?.cancel()
+        owedRetry = nil
+        guard started, channels.checkOwed else { return }
+        let updater = controller.updater
+        if updater.canCheckForUpdates, !updater.sessionInProgress {
+            channels.checkIssued()
+            updater.checkForUpdateInformation()
+            return
+        }
+        guard let delay = AppUpdateOwedCheck.delay(afterAttempt: attempt) else { return }
+        owedRetry = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.runOwedCheck(attempt: attempt + 1)
         }
     }
 
@@ -185,11 +218,7 @@ public enum AppUpdateServiceFactory {
     fileprivate func sessionEnded() {
         guard channels.sessionEnded() else { return }
         // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
-        Task { @MainActor [weak self] in
-            guard let self, self.started else { return }
-            let updater = self.controller.updater
-            if updater.canCheckForUpdates, !updater.sessionInProgress { updater.checkForUpdateInformation() }
-        }
+        Task { @MainActor [weak self] in self?.runOwedCheck() }
     }
 
     func checkNow() {

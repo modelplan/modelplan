@@ -39,7 +39,7 @@ async function open(page,locale,history=false){
 
 for(const locale of ['zh-CN','en'])test(`G3-109 six columns: no raw key, no overflow (${locale})`,async({page})=>{
  await open(page,locale);
- await expect(page.locator('.u11-engine-table .eng-cols > .ec[data-col]')).toHaveCount(locale==='en'?5:6);
+ await expect(page.locator('.u11-engine-table [data-role=subscription-column][data-col]')).toHaveCount(locale==='en'?5:6);
  const texts=await page.locator('.u11-engine-table .qtxt').evaluateAll(list=>list.map(e=>{const col=e.closest('.ec').getBoundingClientRect(),r=e.getBoundingClientRect();
   return {text:e.textContent,sw:e.scrollWidth,cw:e.clientWidth,short:e.dataset.short,small:e.dataset.small,fits:e.scrollWidth<=e.clientWidth+1,inside:r.left>=col.left-1&&r.right<=col.right+1};}));
  expect(texts.length).toBeGreaterThan(0);
@@ -50,7 +50,7 @@ for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN'
  test(`G3-109 Overview for a balance-only subscription shows its balance (${locale})`,async({page})=>{
   await open(page,locale);
   await page.keyboard.press('Alt+5');
-  const overview=page.locator('.mfd-page.pg-overview');
+  const overview=page.locator('[data-role=screen-page][data-page-id=overview]');
   await expect(overview.locator('.ov-bal b')).toHaveText(balance);
   await expect(overview.locator('.ov-bal-note')).toHaveText(note);
   await expect(overview.locator('.mp-empty')).toHaveCount(0);
@@ -61,7 +61,7 @@ for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN'
  test(`G3-109 Overview for a balance-only subscription with token history shows its balance and the history (${locale})`,async({page})=>{
   await open(page,locale,true);
   await page.keyboard.press('Alt+5');
-  const overview=page.locator('.mfd-page.pg-overview');
+  const overview=page.locator('[data-role=screen-page][data-page-id=overview]');
   await expect(overview.locator('.ov-top')).toHaveAttribute('data-tip',/.+/);
   await expect(overview.locator('.ov-top .ov-total')).toHaveText('200');
   await expect(overview.locator('.ov-bal b')).toHaveText(balance);
@@ -71,7 +71,7 @@ for(const [locale,balance,note] of [['en','$12.34',/balance, no usage/],['zh-CN'
 for(const [locale,full,value] of [['en','Balance $12.34','$12.34'],['zh-CN','余额 US$12.34','US$12.34']])
  test(`G3-109 the engine column's reserve row shows a money balance in its currency (${locale})`,async({page})=>{
   await open(page,locale);
-  const grok=page.locator('.u11-engine-table .ec[data-col]').nth(4).locator('.qrv-p');
+  const grok=page.locator('.u11-engine-table [data-role=subscription-column][data-col]').nth(4).locator('.qrv-p');
   await expect(grok).toHaveAttribute('data-full',full);
   const shown=await grok.evaluate(e=>({text:e.textContent,fits:e.scrollWidth<=e.clientWidth+1}));
   expect([full,value]).toContain(shown.text);expect(shown.fits).toBe(true);

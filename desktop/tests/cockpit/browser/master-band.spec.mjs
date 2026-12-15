@@ -39,7 +39,7 @@ async function open(page,{data,locale='zh-CN',range='today',pseudo=false}={}){
  expect(await receive(send('display',{data}))).toBe(true);
  return {send,receive};
 }
-const cols=page=>page.locator('.eng-cols > .ec[data-col]:not(.pl-col)');
+const cols=page=>page.locator('[data-role=subscription-column][data-col]:not(.pl-col)');
 
 for(const [name,locale,pseudo,per,label] of [['zh',  'zh-CN',false,6,42],['en','en',false,5,50],['pseudo-long','en',true,4,50]])
  test(`§3.1 ${name}: ${per} columns per page, label column ${label} pt, a pager, one nozzle per column, keys 1–${per}`,async({page})=>{
@@ -47,10 +47,10 @@ for(const [name,locale,pseudo,per,label] of [['zh',  'zh-CN',false,6,42],['en','
   await expect(cols(page)).toHaveCount(per);
   await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
   expect(await page.locator('.eng-labels').evaluate(e=>Math.round(e.getBoundingClientRect().width))).toBe(label);
-  expect(await page.locator('.eng-keys .ek[data-sub] .ki').allTextContents()).toEqual(Array.from({length:per},(_,i)=>String(i+1)));
+  expect(await page.locator('.eng-keys [data-role=scope-key][data-sub] .ki').allTextContents()).toEqual(Array.from({length:per},(_,i)=>String(i+1)));
   // Nozzles: one per column on the page, re-shot when the page changes.
   await expect(page.locator('.ck-base .bz')).toHaveCount(per);
-  await page.locator('[data-bpage="1"]').click();
+  await page.locator('[data-role=subscription-page-key][data-bpage="1"]').click();
   await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
   await expect(cols(page)).toHaveCount(7-per);
   await expect(page.locator('.ck-base .bz')).toHaveCount(7-per+(page.locator('.eng-cols .pl-col')?0:0));
@@ -91,7 +91,7 @@ test('§7.3 ⌘1–⌘5 open the five pages',async({page})=>{
  await open(page,{data:many(3)});
  for(const [i,id] of [[1,'overview'],[2,'sub'],[3,'tune'],[4,'where'],[5,'calendar']]){
   await page.keyboard.press(`Meta+${i}`);
-  await expect(page.locator(`.mfd-pk .pk[data-mfd="page:${id}"]`)).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator(`.mfd-pk [data-role=page-key][data-mfd="page:${id}"]`)).toHaveAttribute('aria-pressed','true');
  }
 });
 
@@ -106,7 +106,7 @@ for(const [n,bays] of [[1,1],[2,1],[3,0]])
 // §7.1: hover or focus shows the card after 400 ms; Esc closes it; the aria-label carries the same text; a refresh keeps it open.
 test('§7.1 the shared hover card: 400 ms, title / facts / basis, Esc, same text in aria-label, survives a refresh',async({page})=>{
  const {send,receive}=await open(page,{data:many(3),locale:'zh-CN'});
- const cell=cols(page).first().locator('.qcell[data-row="second"]');
+ const cell=cols(page).first().locator('[data-role=quota-cell][data-row="second"]');
  await cell.hover();
  await page.waitForTimeout(150);
  await expect(page.locator('.hc-card'),'not yet: the card waits 400 ms').toBeHidden();
@@ -127,7 +127,7 @@ test('§7.1 the shared hover card: 400 ms, title / facts / basis, Esc, same text
 
 test('§7.1 keyboard focus on a cell shows the same card; the card never covers the HUD',async({page})=>{
  await open(page,{data:many(3)});
- await cols(page).first().locator('.qcell[data-row="first"]').focus();
+ await cols(page).first().locator('[data-role=quota-cell][data-row="first"]').focus();
  await expect(page.locator('.hc-card')).toBeVisible({timeout:1500});
  const [c,h]=await Promise.all([page.locator('.hc-card').boundingBox(),page.locator('.hud').boundingBox()]);
  if(h)expect(c.y>=h.y+h.height||c.y+c.height<=h.y||c.x>=h.x+h.width||c.x+c.width<=h.x).toBe(true);
@@ -135,7 +135,7 @@ test('§7.1 keyboard focus on a cell shows the same card; the card never covers 
 
 test('§7.1 the key card: full name, plan, updated; the reserve row card lists the banked resets with their expiry',async({page})=>{
  await open(page,{data:many(2),locale:'en'});
- await page.locator('.eng-keys .ek[data-sub]').first().hover();
+ await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().hover();
  await expect(page.locator('.hc-card')).toBeVisible({timeout:1500});
  await expect(page.locator('.hc-card .h')).toContainText('Sub 1');
  await expect(page.locator('.hc-card')).toContainText('Updated');
@@ -173,7 +173,7 @@ test('G-a the range row is total tokens from cost.daily; a source shared by two 
 
 test('§7.2 a band cell scopes to its subscription and opens 订阅',async({page})=>{
  await open(page,{data:many(3)});
- await cols(page).nth(1).locator('.qcell[data-row="first"]').click();
- await expect(page.locator('.mfd-pk .pk[data-mfd="page:sub"]')).toHaveAttribute('aria-pressed','true');
+ await cols(page).nth(1).locator('[data-role=quota-cell][data-row="first"]').click();
+ await expect(page.locator('.mfd-pk [data-role=page-key][data-mfd="page:sub"]')).toHaveAttribute('aria-pressed','true');
  expect(await page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='scopeSelect').map(m=>m.key).at(-1))).toBe(ref(1));
 });

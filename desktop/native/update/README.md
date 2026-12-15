@@ -45,12 +45,30 @@ of the feeds it writes; the GitHub releases keep every build.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
-An `owner_test` run builds and checks the owner test package (cockpit open; with `updater` on it also carries Sparkle,
-the feed URL and key for the gear lamp, D665), then stops in the build job before any upload (ruling 1393b): it
-uploads no Actions artifact, plaintext or sealed, the sign and feed jobs never start, and it produces no signed or
-notarized package. The unsigned app could reach the sign job only as an Actions artifact, which any signed-in reader of
-this public repository can download. Until a follow-up seals it in a job that never runs dependency code, owner test
-builds come from `desktop.yml`'s owner test package path, and the lamp on a signed build (R1393-6b) stays unverified.
+An `owner_test` run (`updater` on) produces the signed and notarized owner test package (cockpit open) with
+Sparkle, the feed URL and key for the gear lamp (D665). The `build` job uploads only its parts (closed app and page);
+the `sign` job assembles, signs and notarizes the app and leaves it only in a draft release of the private repository
+`OWNER_TEST_RELEASE_REPO` (`tools/distribution/README.md`). Its receipt says `updateCandidate: false` and the `feed`
+job does not run, so it reads its channel's feed but is never in one.
+
+D770 (owner, 12-13): a release run on the **beta** channel (`owner_test` off) packages the app with the cockpit entry
+**open** (TE deck), so beta copies update straight to the cockpit; **stable** runs keep it closed. The receipt says
+`cockpitEntry` (`open`/`closed`) and `updateChannel`, and `check-upload` refuses a stable draft (`appcast.xml`)
+whose archive does not keep the entry closed (`tools/distribution/README.md`).
+
+### Testing updates end to end (R1393-6b)
+
+1. Install the owner test package from the private draft: `shasum -a 256 -c SHA256SUMS`, compare with the run summary,
+   then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
+2. Release a beta with a higher build number (any later `main` commit) as above and publish its feed.
+3. In the owner test app, Settings > About > "Check for updates" (or wait for the daily check): the gear lamp lights and
+   Sparkle offers the new version. "Later" keeps the owner test app; installing replaces it with the release app
+   (cockpit open on beta since D770, closed on stable), which also proves the install path.
+4. The install path on its own: install the previous beta release, update to the new one, check the version, `spctl`
+   and that settings are kept.
+
+Owner test builds never update to each other (they are in no feed). Rollback is the same as for releases (below); an
+owner test machine reinstalls the previous owner test draft.
 
 The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
 Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.
@@ -66,14 +84,16 @@ it by hand, in this order:
    access can replace the draft's files, its `SHA256SUMS` and its release body together, but nobody can replace a
    finished run's artifact (R1393-5). Never take digests from the release body.
 2. Download the draft files into an empty folder. In `build-receipt.json` check `notarized: true`, `stapled: true`,
-   `signing: Developer ID Application`, `bundleIdentifier: ai.modelplan.app`, the version and build. Optional: unzip,
+   `signing: Developer ID Application`, `bundleIdentifier: ai.modelplan.app`, the version and build, and `cockpitEntry`
+   with `updateChannel` (`open` only on `beta`, D770). Optional: unzip,
    then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
 3. Right before uploading, from a main checkout with `gh` signed in:
    `python3 desktop/native/tools/distribution/update_publish.py check-upload --draft <folder> --run-id <run id>`.
    It checks that the run is a successful manual `main` run of `macos-release.yml`, downloads that run's artifact and
    refuses, before anything is written, when a draft file differs from it, when a live feed it would replace already
    offers this build or a newer one (an older draft never replaces a newer feed, R1393-8), when a beta draft carries
-   `appcast.xml`, or when a live feed cannot be read. It reads the live feeds past the CDN cache. Add
+   `appcast.xml`, when a stable draft (`appcast.xml`) carries an archive whose Info.plist does not keep the cockpit
+   entry closed (D770), or when a live feed cannot be read. It reads the live feeds past the CDN cache. Add
    `--first-publication appcast.xml` (or `appcast-beta.xml`) only for a feed that has never been published. It prints
    the files to upload, in order; upload exactly those and nothing else. A stable release older than the live beta
    leaves `appcast-beta.xml` out of the list.

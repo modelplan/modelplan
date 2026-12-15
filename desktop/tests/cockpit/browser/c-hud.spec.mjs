@@ -143,7 +143,7 @@ const mixed=()=>[model('gpt-a',50,.3),model('gpt-b',45,.2),{...model('claude-a',
 test('a clicked subscription scope immediately narrows the HUD',async({page})=>{
  await open(page,{published:mixed(),edit:keepRows(['codex','claude'])});
  expect((await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).sort()).toEqual(['claude-a','gpt-a','gpt-b']);
- await page.locator('.eng-keys .ek[data-sub]').nth(1).click();
+ await page.locator('.eng-keys [data-role=scope-key][data-sub]').nth(1).click();
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['claude-a']);
  await page.locator('.eng-krow [data-all]').click();
  expect((await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).sort()).toEqual(['claude-a','gpt-a','gpt-b']);
@@ -162,7 +162,7 @@ test('subscription-list and session-tape scope picks immediately update the HUD'
  await page.locator('.sa-list .sa').nth(1).click();
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['claude-a']);
  await page.locator('.eng-krow [data-all]').click();
- await page.locator('.ck-tape .t-observed').first().click();
+ await page.locator('[data-role=session-timeline] .t-observed').first().click();
  expect(await page.locator('.hud .hp').evaluateAll(rows=>rows.map(r=>r.dataset.hudModel))).toEqual(['claude-a']);
 });
 test('CKP-PORT-04 D86 one GPT subscription: All lists only that plan\'s models, on the HUD and the 模型 page',async({page})=>{

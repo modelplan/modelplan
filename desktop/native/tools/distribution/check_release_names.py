@@ -24,6 +24,7 @@ FORBIDDEN += [s.encode('utf-16-be') for s in ('ModelPlan Community', '社区版'
 OFFICIAL_DOCK = 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle'
 TRAY_BUNDLE = 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle'
 TRAY_FILES = ('tray.png', 'tray@2x.png')
+TE_TRAY_FILES = ('menubar-mark-v2-16.png', 'menubar-mark-v2-32.png')
 
 
 def reserved_art(app):
@@ -33,6 +34,10 @@ def reserved_art(app):
     tray = resources / TRAY_BUNDLE
     if tray.is_dir():
         found += sorted(str(p.relative_to(app)) for p in tray.rglob('*') if p.name in TRAY_FILES)
+    for name in TE_TRAY_FILES:
+        template = resources / 'TE' / name
+        if template.exists() or template.is_symlink():
+            found.append(str(template.relative_to(app)))
     return found
 
 

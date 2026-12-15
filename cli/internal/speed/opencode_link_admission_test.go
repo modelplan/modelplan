@@ -12,15 +12,19 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/profile"
 )
 
-// claudeHistory writes a consent store, in a private home, whose Claude local history scope is allowed or denied.
-func claudeHistory(t testing.TB, allowed bool) {
+// claudeHistory writes a consent store, in a private home, whose Claude local history scope is allowed (from since on) or denied.
+func claudeHistory(t testing.TB, allowed bool, since ...time.Time) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv(profile.RootEnv, t.TempDir())
 	state := consent.Empty()
 	state.StoreEpoch = "0123456789abcdef0123456789abcdef"
-	state.Scopes[consent.ScopeClaudeLocalHistory] = consent.Record{Allowed: allowed, ConsentTextVersion: consent.TextVersion}
+	record := consent.Record{Allowed: allowed, ConsentTextVersion: consent.TextVersion}
+	for _, at := range since {
+		record.At = at
+	}
+	state.Scopes[consent.ScopeClaudeLocalHistory] = record
 	b, err := json.Marshal(state)
 	if err != nil {
 		t.Fatal(err)
@@ -91,75 +95,36 @@ func TestOpenCodeLinkedRequestIsKeptWhileClaudeHistoryIsDenied(t *testing.T) {
 	}
 }
 
-// MP-05. Invariant: usage saved by the build that counted linked requests twice is reconciled once, from the admitted
-// OpenCode database alone, and only where the database vouches for the whole saved figure. The Seen window is gone here
-// (a cursor far past the request), so only the reconciliation can repair it.
-func openCodeUpgradeFixture(t *testing.T, claudeAtFirst bool) linkFixture {
-	t.Helper()
-	claudeHistory(t, claudeAtFirst)
+// The Claude ledger holds nothing from before its grant, so a linked request from before it stays OpenCode's own when
+// the Claude history is allowed later; one from after it is the transcript's.
+func TestOpenCodeLinkedRequestFromBeforeTheClaudeGrantIsKept(t *testing.T) {
+	utc(t)
+	claudeHistory(t, false)
 	f := newLinkFixture(t)
-	f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+	f.msg("before", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
 	f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
 	f.observe(t, time.Minute)
-	// The build before the rule: no Seen window, no stamp.
-	b, err := os.ReadFile(PerfPath(f.cache))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(b, &doc); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range doc["stores"].(map[string]any) {
-		c := s.(map[string]any)
-		delete(c, "seen")
-		delete(c, "linkRule")
-	}
-	b, _ = json.Marshal(doc)
-	if err := os.WriteFile(PerfPath(f.cache), b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return f
-}
-
-func TestOpenCodeUpgradeReconcilesVouchedDuplicates(t *testing.T) {
-	utc(t)
-	f := openCodeUpgradeFixture(t, false) // counted both while Claude was denied: the old build counted them alike
-	if reqs, _ := f.totals(t, time.Minute); reqs != 2 {
-		t.Fatalf("fixture: %d requests", reqs)
-	}
-	claudeHistory(t, true) // Claude history is admitted now: its transcript counts the linked request
-	f.observe(t, 2*time.Minute)
-	if reqs, out := f.totals(t, 2*time.Minute); reqs != 1 || out != 80 {
-		t.Fatalf("after reconciliation: %d requests %d output, want 1 and 80", reqs, out)
-	}
-	f.observe(t, 3*time.Minute)
-	if reqs, _ := f.totals(t, 3*time.Minute); reqs != 1 {
-		t.Fatalf("reconciled twice: %d requests", reqs)
+	claudeHistory(t, true, t0.Add(5*time.Minute))
+	f.msg("after", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0.Add(10*time.Minute), 20)
+	for _, at := range []time.Duration{11 * time.Minute, 12 * time.Minute} {
+		f.observe(t, at)
+		if reqs, out := f.totals(t, at); reqs != 2 || out != 90 {
+			t.Fatalf("%v: %d requests %d output, want the earlier one kept and the later one left to Claude (2, 90)", at, reqs, out)
+		}
 	}
 }
 
-func TestOpenCodeUpgradeLeavesABucketTheDatabaseDoesNotVouchFor(t *testing.T) {
+// The same when the link is written after the request was counted: the sweep takes nothing out while Claude is denied.
+func TestOpenCodeLateLinkIsKeptWhileClaudeHistoryIsDenied(t *testing.T) {
 	utc(t)
-	f := openCodeUpgradeFixture(t, true) // the rule already kept the linked request out: the bucket is 1 request
-	if reqs, _ := f.totals(t, time.Minute); reqs != 1 {
-		t.Fatalf("fixture: %d requests", reqs)
-	}
+	claudeHistory(t, false)
+	f := newLinkFixture(t)
+	f.msg("late", "claude-agent", `[]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+	f.observe(t, time.Minute)
+	f.link("late")
 	f.observe(t, 2*time.Minute)
-	if reqs, out := f.totals(t, 2*time.Minute); reqs != 1 || out != 80 {
-		t.Fatalf("a bucket that already excludes the linked request must stay: %d requests %d output", reqs, out)
-	}
-}
-
-func TestOpenCodeUpgradeWaitsWhileClaudeHistoryIsDenied(t *testing.T) {
-	utc(t)
-	f := openCodeUpgradeFixture(t, false)
-	f.observe(t, 2*time.Minute)
-	if reqs, _ := f.totals(t, 2*time.Minute); reqs != 2 {
-		t.Fatalf("nothing else counts the linked request while Claude is denied: %d requests", reqs)
-	}
-	b, _ := os.ReadFile(PerfPath(f.cache))
-	if containsBytes(b, `"linkRule":1`) {
-		t.Fatal("stamped without reconciling")
+	if reqs, out := f.totals(t, 2*time.Minute); reqs != 2 || out != 90 {
+		t.Fatalf("Claude denied: %d requests %d output, want the linked one kept (2, 90)", reqs, out)
 	}
 }

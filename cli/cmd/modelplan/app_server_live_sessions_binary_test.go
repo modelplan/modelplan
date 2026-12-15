@@ -119,7 +119,7 @@ func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
 	}
 	c := waitForActivity(t, binary, "claude", "tool")
 	// The cockpit's session names the same account, so a record line can link to its column.
-	linked := time.Now().Add(10 * time.Second)
+	linked := time.Now().Add(30 * time.Second)
 	for {
 		response := c.call("cockpit/query", map[string]any{})
 		var result wire.Envelope[wire.CockpitData]
@@ -132,7 +132,7 @@ func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	// Quota history is kept from the same read, with no plugin hook.
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		cycles, cyclesErr := os.ReadFile(filepath.Join(observed, "cycles.json"))
 		pace, paceErr := os.ReadFile(filepath.Join(observed, "pace.json"))

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+import type { CockpitView, ShellState } from '../../bridge.js';
+import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
+import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubscriptions } from '../../members.js';
+import { drawnNews, newsClock } from '../../news-clock.js';
+import { INITIAL_RANGE } from '../../range.js';
+import { nextSessionActivityDeadline } from '../../session-activity.js';
+import { buildControls } from './controls.js';
+import { glanceResetDeadline } from './glance.js';
+import { mountHardware, type HardwarePort } from './hardware.js';
+import type { TEForm } from './index.js';
+import { act, wireInput, wireKeyPress } from './input.js';
+import { createPages } from './pages/registry.js';
+import { quotaDeadline } from './quota.js';
+import { moveForm, refresh } from './screen.js';
+import { after, createTE } from './state.js';
+import { resetTape, wireTape } from './tape-input.js';
+import { mountTETour } from './tour.js';
+import { pendingTools } from './overlays/consent.js';
+import { nextUsageDeadline } from './usage.js';
+
+export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
+  const c = createTE(root, actions, form);
+  c.pages = createPages();
+  let deliveredAt = 0;
+  c.refresh = () => { refresh(c, deliveredAt); c.hardware?.changed(); };
+  c.act = (action, button) => act(c, action, button);
+  buildControls(c);
+  c.screen = c.get('te-screen');
+  c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  c.tour = mountTETour(c.root, c.screen, () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
+  c.top = c.screen.firstElementChild as HTMLElement;
+  c.lower = c.screen.lastElementChild as HTMLElement;
+  c.subKeys = c.buttons('te-subscription');
+  c.modelButtons = c.buttons('te-model-key');
+  const releaseDial = wireInput(c);
+  const resetDial = () => { releaseDial(); c.hardware?.dropDrag(); };
+  if (!c.glance) wireTape(c);
+  wireKeyPress(c);
+  if (port) c.hardware = mountHardware(c, port);
+
+  const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
+    c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
+  };
+  const view: Omit<CockpitView, 'render'> = {
+    configure,
+    seen(ids) {
+      c.managedSubscriptions = true;
+      setSeenSubscriptions(ids);
+      c.refresh();
+    },
+    restoreAcked(ids) { c.reminderMemory.restore(ids); },
+    forgetAcked() { c.reminderMemory.forget(); },
+    updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
+      if (c.model) c.model = deckModel(c.model.received, now);
+      configure(value, threshold, used, all, order, hidden, caution);
+    },
+    shell(value: ShellState) {
+      const nextRange = value.range ?? INITIAL_RANGE;
+      const revision = value.scopeRevision ?? 0;
+      const reviewsConsent = c.scope.startsWith('consent:');
+      const nextScope = c.glance ? (reviewsConsent ? c.scope : 'all') :
+        (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
+      if (nextScope !== c.scope) c.gap = null;
+      if (nextScope !== c.scope || nextRange !== c.range) {
+        resetDial();
+        c.preview = null;
+      }
+      c.range = nextRange;
+      c.scope = nextScope;
+      c.hostScope = value.scope; c.hostScopeRevision = revision;
+      c.engineBusy = value.busy === true;
+      c.refresh();
+    },
+    active(value) {
+      const changed = c.active !== value;
+      c.active = value; c.root.inert = !value; c.root.dataset.active = String(value);
+      if (!changed) return;
+      if (value) {
+        c.refresh();
+        // The Glance window grows and shrinks natively (#1704); only the Deck page plays its own open.
+        if (!c.glance) moveForm(c, true);
+        if (c.appearance?.teSelfTest && !c.selfTestDone && c.root.dataset.reduceMotion !== 'true') {
+          c.selfTestDone = true;
+          c.root.dataset.selfTest = 'true';
+          after(c, c.root, 300, () => { delete c.root.dataset.selfTest; });
+        }
+      }
+      else { c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
+    },
+    nextDeadline() {
+      if (!c.model) return null;
+      const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
+        newsClock.nextChange(drawnNews(c.model.data, c.model.now), c.model.now) ?? Infinity,
+        c.glance ? glanceResetDeadline(c) : Infinity,
+        c.model.data.details?.effortComparisons ? nextUsageDeadline(c.model.now, '30d') : Infinity,
+        ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
+      return Number.isFinite(next) ? next : null;
+    },
+    glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
+    // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
+    consentReview(tool: string) {
+      if (c.glance || !pendingTools(c).some(entry => entry.id === tool)) return;
+      if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
+      if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
+      c.scope = 'consent:' + tool;
+      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
+      c.refresh();
+    },
+    tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
+    news(items) { newsClock.host(items); if (c.model) c.refresh(); },
+    detected(tools) {
+      const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
+      if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) c.scope = 'all';
+      c.detected = tools; c.refresh();
+    },
+    clear() {
+      forgetSeenSubscriptions();
+      resetDial();
+      resetTape(c); c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
+      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
+      c.refresh();
+    },
+    dispose() { c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },
+  };
+  return {
+    view,
+    hardware: c.hardware,
+    render(value: DeckModel) {
+      c.model = value;
+      deliveredAt = value.now;
+      for (const page of c.pages.list) page.onDelivery?.(value.now);
+      c.refresh();
+    },
+    dispose() { c.abort.abort(); },
+  };
+}
