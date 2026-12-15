@@ -70,7 +70,7 @@ function modelPoints(key: ModelKey): Point[] {
   }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, subscribed = true) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale) {
   const words = teModelWords[locale];
   const ladders = models.map(key => ({ key, points: modelPoints(key) }));
   const available = ladders.flatMap(group => group.points);
@@ -88,7 +88,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
   };
   if (!available.length) return { ...metadata,
-    html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${subscribed ? words.empty : words.noSubscriptions}</p>` };
+    html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${words.empty}</p>` };
 
   const points = wireframe ? withSpeed : available;
   const base = focused?.points.find(point => point.effort === chosen?.current)?.cost;
