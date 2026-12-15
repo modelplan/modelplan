@@ -90,7 +90,7 @@ import ModelPlanTEShell
                                   note: t("在任何应用里按下都能打开", "Opens from any app"))
         let findRow = shortcutRow(.toggleDock, chord: p.dockShortcut, registration: policy.dockRegistration,
                                   title: t("找到额度条", "Find the Quota Bar"),
-                                  note: t("额度条被挡住或拖丢时，把它带回原位", "Brings the Quota Bar back when it is covered or lost"))
+                                  note: t("额度条被挡住或拖丢时，把它带回原位", "Brings it back when covered or lost"))
 
         let updatesAvailable = capabilities.updateServiceAvailable
         let updates = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.automaticUpdates ? 1 : 0, finish: finish)
@@ -111,16 +111,16 @@ import ModelPlanTEShell
             .init(id: "startup", title: t("启动", "STARTUP"), rows: [
                 .init(id: "login", title: t("开机时启动", "Open at login"), note: loginNote, controls: loginControls, enabled: loginAvailable),
                 .init(id: "language", title: t("语言", "Language"),
-                      note: t("跟随系统：中文系统显示中文，其他显示英文", "Follow System: Chinese on a Chinese system, English otherwise"),
+                      note: t("跟随系统：中文系统显示中文，其他显示英文", "Follow System: English unless macOS is in Chinese"),
                       controls: [popup]),
             ]),
             .init(id: "shortcuts", title: t("快捷键", "SHORTCUTS"), rows: [openRow, findRow]),
             .init(id: "updates", title: t("更新", "UPDATES"), rows: [
                 .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
-                      note: t("找到新版本时，菜单栏标志旁多一个点", "A dot appears beside the menu bar mark when a new version is found"),
+                      note: t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version"),
                       controls: [updates], enabled: updatesAvailable),
                 .init(id: "updateChannel", title: t("更新通道", "Update channel"),
-                      note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets new features sooner, and may meet problems sooner"),
+                      note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems"),
                       controls: [channel], enabled: updatesAvailable),
             ]),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [

@@ -159,6 +159,10 @@ import ModelPlanTEWindowLayout
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
         }
+        let originalFont = TEWindowFrame.latinFont
+        defer { TEWindowFrame.latinFont = originalFont }
+        TEWindowFrame.latinFont = StaticDockPreviewHost.teWidgetFont
+        XCTAssertTrue(try XCTUnwrap(TEWindowFrame.latinFont(12, .medium).familyName).hasPrefix("DM Sans"))
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let out = URL(fileURLWithPath: destination, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -219,12 +223,43 @@ import ModelPlanTEWindowLayout
                 window.displayIfNeeded()
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 let bounds = chrome.bounds
-                let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
-                    pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-                bitmap.size = bounds.size
-                chrome.cacheDisplay(in: bounds, to: bitmap)
-                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent(name + (english ? "-en-" : "-") + finish.rawValue + ".png"))
+                if name == "general" {
+                    XCTAssertEqual(bounds.height, 475, accuracy: 0.5)
+                }
+                func capture(_ stem: String) throws {
+                    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
+                        pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                    bitmap.size = bounds.size
+                    chrome.cacheDisplay(in: bounds, to: bitmap)
+                    try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent(stem + (english ? "-en-" : "-") + finish.rawValue + ".png"))
+                }
+                try capture(name)
+                if name == "general", !english {
+                    let popup = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSPopUpButton }.first)
+                    let rocker = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSegmentedControl }.first)
+                    let key = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first { !($0 is NSPopUpButton) })
+                    for (label, control) in [("language", popup as NSControl), ("rocker", rocker as NSControl), ("key", key as NSControl)] {
+                        control.cell?.isHighlighted = true
+                        control.needsDisplay = true
+                        try capture("pressed-" + label)
+                        control.cell?.isHighlighted = false
+                        if control === rocker {
+                            // A highlight alone does not change the selected detent.
+                            let original = rocker.selectedSegment
+                            rocker.selectedSegment = 1 - original
+                            try capture("other-detent")
+                            rocker.selectedSegment = original
+                        }
+                        XCTAssertTrue(window.makeFirstResponder(control))
+                        try capture("focus-" + label)
+                        window.makeFirstResponder(nil)
+                    }
+                    popup.isEnabled = false
+                    (rocker.superview as? TEWindowRocker)?.isEnabled = false
+                    key.isEnabled = false
+                    try capture("disabled")
+                }
             }
         }
     }

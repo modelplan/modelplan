@@ -31,14 +31,13 @@ import AppKit
   }
 
   private var ink: NSAttributedString {
-    let font = isEmpty ? TEWindowDrawing.font(size: P.lcdSize, weight: WindowDesign.Typography.controlWeight, text: text)
-                       : NSFont.systemFont(ofSize: P.lcdSize, weight: .bold)
-    return TEWindowDrawing.text(text, font: font, color: isEmpty ? palette.lcdEmptyInk : palette.lcdInk,
+    let weight = isEmpty ? WindowDesign.Typography.controlWeight : P.lcdWeight
+    return TEWindowDrawing.text(text, size: P.lcdSize, weight: weight, color: isEmpty ? palette.lcdEmptyInk : palette.lcdInk,
                                 tracking: isEmpty ? 0 : P.lcdTracking)
   }
 
   private var clearMark: NSAttributedString {
-    TEWindowDrawing.text("×", font: NSFont.systemFont(ofSize: P.lcdSize, weight: .medium), color: palette.lcdEmptyInk)
+    TEWindowDrawing.text("×", size: P.lcdSize, color: palette.lcdEmptyInk, tracking: P.lcdTracking)
   }
 
   private var showsClear: Bool { !isEmpty && onClear != nil }
@@ -62,10 +61,12 @@ import AppKit
     }
     let label = ink
     let size = label.size()
-    label.draw(at: NSPoint(x: P.lcdPad, y: bounds.midY - size.height / 2))
+    TEWindowDrawing.printText { label.draw(at: NSPoint(x: P.lcdPad, y: bounds.midY - size.height / 2 + WindowDesign.Key.textLift)) }
     if showsClear {
       let mark = clearMark
-      mark.draw(at: NSPoint(x: bounds.maxX - P.lcdPad - mark.size().width, y: bounds.midY - mark.size().height / 2))
+      TEWindowDrawing.printText {
+        mark.draw(at: NSPoint(x: bounds.maxX - P.lcdPad - mark.size().width, y: bounds.midY - mark.size().height / 2 + WindowDesign.Key.textLift))
+      }
     }
   }
 
