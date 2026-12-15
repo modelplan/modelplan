@@ -28,7 +28,8 @@ test('D796 native dialogs use the accepted titles and actions', () => {
     'DiagnosticsExport.swift': ['最近 14 天的崩溃报告', '诊断包已存好', '在访达中显示'],
     'UncleanQuitMarker.swift': ['ModelPlan 上次意外退出', '发送反馈…', '导出诊断包…'],
     'LegacyAppNotice.swift': ['请退出并删除旧版应用', '设置和记录都已保留'],
-    'CommunityCockpitApplicationFactory.swift': ['完整面板暂时打不开', '速览和额度条照常工作'],
+    'CommunityCockpitApplicationFactory.swift': ['完整面板暂时打不开'],
+    'CockpitConsoleRecovery.swift': ['速览和额度条照常工作'],
   };
   for (const [file, expected] of Object.entries(copy)) {
     const source = readFileSync(native + file, 'utf8');
@@ -47,8 +48,8 @@ test('D831 Hide Instead uses the shared subscription visibility preference', () 
 });
 
 test('D796 shared-bundle alerts direct the user to reinstall', () => {
-  const source = readFileSync(native + 'CommunityCockpitApplicationFactory.swift', 'utf8');
+  const source = readFileSync(native + 'CockpitConsoleRecovery.swift', 'utf8');
   assert.ok(source.includes('if bundleProblem {\n            return english'));
   assert.ok(source.includes('Reinstall ModelPlan'));
-  assert.ok(source.includes('alert.informativeText = notice.fullPanelMessage(english: english)'));
+  assert.ok(readFileSync(native + 'CommunityCockpitApplicationFactory.swift', 'utf8').includes('alert.informativeText = notice.fullPanelMessage(english: english)'));
 });
