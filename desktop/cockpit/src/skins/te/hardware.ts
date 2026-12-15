@@ -23,7 +23,7 @@ export interface TEHardware {
   receive(input: HardwareInput): boolean;
   /** The page changed (every refresh): sends a frame if anything the shell shows is different. */
   changed(): void;
-  /** Moves focus to a page element; a hull key becomes a focusRequest for its part. */
+  /** Moves focus to a page element; a hull key becomes a focusRequest for its part. Outside receive() its frame goes out at once. */
   focus(element: HTMLElement): void;
   /** The knob's subject changed under a drag: what is left of that pointer sequence no longer counts. */
   dropDrag(): void;
@@ -61,6 +61,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
   let sent = '';
   let focus: HardwareFocus | undefined;
   let focusPart: string | undefined;
+  /** Requested, but no focusChanged since. The shell drops frames of an old view, so the next view repeats it. */
+  let unconfirmed: string | undefined;
   let touring = false, beforeTour: string | undefined;
 
   const locked = () => c.root.dataset.tourStep !== undefined;
@@ -116,9 +118,11 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     sent = key;
     const directive = focus;
     focus = undefined;
+    if (directive) unconfirmed = directive.kind === 'focusRequest' ? directive.partId : undefined;
     port.frame(directive ? { ...frame, focus: directive } : frame, input);
   }
 
+  /** Queues the request for the next emit(); a caller outside emit() and receive() must emit. */
   function requestFocus(partId: string) {
     focus = { kind: 'focusRequest', partId };
     // The next key may arrive before the shell confirms the move.
@@ -204,7 +208,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         return true;
       }
       case 'key': if (c.active) press(event); return true;
-      case 'focusChanged': focusPart = event.partId; return true;
+      case 'focusChanged': focusPart = event.partId; unconfirmed = undefined; return true;
       case 'knobEndStop': return true;
     }
   }
@@ -231,6 +235,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       current = { context, viewRevision };
       drag = undefined;
       sent = '';
+      if (unconfirmed) requestFocus(unconfirmed);
       emit();
     },
     receive(input) {
@@ -246,6 +251,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       const partId = partOf(element);
       if (!partId) element.focus({ preventScroll: true });
       requestFocus(partId ?? LCD);
+      // The page's own key or click has no answering frame to carry the request.
+      if (!applying) emit();
     },
     dropDrag() { drag = undefined; },
   };

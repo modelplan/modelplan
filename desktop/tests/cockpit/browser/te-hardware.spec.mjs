@@ -409,6 +409,60 @@ test('focus leaves the glass at either end and comes back to the key that opened
   expect((await lastFrame(page)).disabled.map(part => part.partId)).not.toContain('key-page-usage');
 });
 
+const frameCount = page => page.evaluate(() => window.frames.length);
+/** `act` is the page's own event, not an input: it must leave a new frame that asks for this focus. */
+async function asksFocus(page, act, partId) {
+  const before = await frameCount(page);
+  await act();
+  expect(await frameCount(page)).toBeGreaterThan(before);
+  const last = await page.evaluate(() => window.frames.at(-1));
+  expect(last.frame.focus).toEqual({ kind: 'focusRequest', partId });
+  expect(last.input).toBeUndefined();
+}
+
+test('a key pressed inside the glass moves focus to the hull at once', async ({ page }) => {
+  // The web view is first responder, so its keys arrive as DOM events and no input is being answered.
+  const { input } = await open(page, { native: true });
+  const before = await frameCount(page);
+  await asksFocus(page, () => page.keyboard.press('ArrowDown'), 'key-sub-1');
+  expect(await frameCount(page)).toBe(before + 1);
+  // The same key as an input is still answered by one frame, which carries the request.
+  await input({ kind: 'focusChanged', partId: 'key-sub-1' });
+  expect(await input({ kind: 'key', key: 'ArrowDown', code: 'ArrowDown', modifiers: [], isRepeat: false })).toBe(true);
+  expect(await frameCount(page)).toBe(before + 3);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-sub-2' });
+});
+
+test('a click inside the glass that moves focus tells the shell at once', async ({ page }) => {
+  // The pointer opens and leaves a tool's consent page on the glass.
+  await open(page, { native: true, name: 'pending-consent' });
+  await asksFocus(page, () => page.locator('.te-top [data-act^="consent-review:"]').first().click(), 'lcd-main');
+  expect(await page.evaluate(() => document.activeElement.dataset.role)).toBe('consent-title');
+  await asksFocus(page, () => page.locator('.te-lower [data-act=all]').click(), 'lcd-main');
+
+  // The pointer ends a tour that was started from a hull key.
+  const tour = await open(page, { native: true });
+  await tour.input({ kind: 'focusChanged', partId: 'key-alert' });
+  await tour.receive('appearance', { ...appearance, teTour: true });
+  await asksFocus(page, () => page.locator('[data-tour=skip]').click(), 'key-alert');
+});
+
+test('a focus request the shell never confirmed is repeated for the next view', async ({ page }) => {
+  const { receive, input, send } = await open(page, { native: true });
+  const clear = async revision => {
+    expect(await page.evaluate(raw => window.receive(raw), JSON.stringify({ ...JSON.parse(send('clear')), viewRevision: String(revision) }))).toBe(true);
+    await page.evaluate(next => window.hardware.view('deck-1', next), revision);
+    return lastFrame(page);
+  };
+  await input({ kind: 'focusChanged', partId: 'key-alert' });
+  expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  // Clearing ends the tour. That frame still names the old view, so the shell drops it and the request in it.
+  expect(await clear(4)).toMatchObject({ viewRevision: 4, focus: { kind: 'focusRequest', partId: 'key-alert' } });
+  expect(await input({ kind: 'focusChanged', partId: 'key-alert' }, { viewRevision: 4 })).toBe(true);
+  expect((await clear(5)).focus).toBeUndefined();
+});
+
 test('without a port the page is the web body', async ({ page }) => {
   await open(page, { native: false });
   expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
