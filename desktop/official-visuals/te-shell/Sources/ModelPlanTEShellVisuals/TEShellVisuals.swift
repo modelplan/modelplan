@@ -767,13 +767,66 @@ vertex TEVertexOut teShellVertex(uint vid [[vertex_id]]) {
 
 // Metal's [[position]] is top-left with pixel centres at +.5; WebGL's gl_FragCoord is bottom-left. The prototype flips
 // y itself, so the port gets the GL value: rows and the per-pixel grain land where WebGL put them.
-fragment float4 teShellFragment(TEVertexOut in [[stage_in]], constant TEUniforms& U [[buffer(0)]], constant float* K [[buffer(1)]]) {
+// Optional control ink over the recorder material. The base render uses the same shader with an empty overlay.
+struct TEOverlay {
+  float4 flags; // lamp count, focus present, knob needle present, focus corner radius
+  float4 focus;
+  float4 lamps[48]; // two float4s per lamp: centre and radius, then core, glow colour and glow opacity
+};
+
+static float3 lampTint(float kind) {
+  return kind < 1.5 ? float3(240., 110., 85.) / 255. : float3(255., 255., 250.) / 255.;
+}
+
+static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverlay& O) {
+  float3 rgb = base.rgb;
+  for (uint i = 0; i < uint(O.flags.x); ++i) {
+    float4 geometry = O.lamps[i * 2], light = O.lamps[i * 2 + 1];
+    float2 local = p - geometry.xy;
+    float distance = length(local) - geometry.z;
+    if (distance > 8.) continue;
+    float center = cover89(C, -distance);
+    if (light.y > 0.) {
+      float edge = max(0., distance);
+      float narrow = max(0., edge - .6) / 1.5;
+      float wide = max(0., edge - 1.5) / (light.y < 1.5 ? 5. : 4.);
+      float opacity = (1. - center) * light.z * min(1., .95 * exp(-2. * narrow * narrow) + .4 * exp(-2. * wide * wide));
+      rgb = mix3(rgb, lampTint(light.y) * base.a, opacity);
+    }
+    float3 lens = uNight ? float3(.20, .21, .23) : float3(.59, .60, .62);
+    if (light.x > 0.) {
+      float highlight = 1. - smoothstep(.2, 1., length(local / geometry.z + .28));
+      lens = mix3(lampTint(light.x), float3(1., .96, .92), highlight);
+    }
+    rgb = mix3(rgb, lens * base.a, center);
+  }
+  if (O.flags.z != 0.) {
+    float angle = uKnob.z;
+    float2 q = p - uKnob.xy;
+    float2 rotated = float2(cos(angle) * q.x + sin(angle) * q.y, -sin(angle) * q.x + cos(angle) * q.y);
+    float d = rbox(rotated - float2(0., -14.), float2(1.2, 6.), 1.2);
+    rgb = mix3(rgb, float3(.98, .97, .93) * base.a, cover89(C, -d));
+  }
+  if (O.flags.y != 0.) {
+    float2 h = O.focus.zw * .5;
+    float d = rbox(p - O.focus.xy - h, h, min(O.flags.w, min(h.x, h.y)));
+    float coverage = cover89(C, 1. - d) * cover89(C, d);
+    float3 ink = uNight ? float3(220., 220., 216.) / 255. : float3(65., 66., 68.) / 255.;
+    rgb = mix3(rgb, ink * base.a, coverage);
+  }
+  return rgb;
+}
+
+fragment float4 teShellFragment(TEVertexOut in [[stage_in]], constant TEUniforms& U [[buffer(0)]],
+                                constant float* K [[buffer(1)]], constant TEOverlay& O [[buffer(2)]]) {
   Ctx C; C.u = &U; C.k = K; C.gCal = 0;
   float heightPx = U.canvas.y * U.canvas.z;
   C.glFrag = float2(in.position.x, heightPx - in.position.y);
   float2 fc = float2(C.glFrag.x, heightPx - C.glFrag.y) / uDpr;
   float2 p = fc - uOrigin;
-  return recorderScene(C, p);
+  float4 base = recorderScene(C, p);
+  if (base.a == 0. || all(O.flags.xyz == 0.)) return base;
+  return float4(controlInk(C, p, base, O), base.a);
 }
 """#
 }

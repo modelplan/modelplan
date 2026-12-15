@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+
+/// Joins the shared part IDs to the frozen scene geometry used by the shader.
+struct TEShellDynamicUniforms {
+  static let lampSlots = 24
+
+  var overrides: [String: [Double]] = [:]
+  var overlay: [Float] = Array(repeating: 0, count: 8 + 8 * lampSlots)
+
+  init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?) {
+    if let angle = frame.knobAngle, angle.isFinite, var knob = scene.uniforms["uKnob"], knob.count == 4 {
+      knob[2] = angle * .pi / 180
+      overrides["uKnob"] = knob
+      overlay[2] = 1
+    }
+    guard let layout else { return }
+    let parts = layout.parts
+    let byID = Dictionary(uniqueKeysWithValues: parts.map { ($0.id, $0) })
+    let boxes = scene.uniforms["uB"] ?? []
+    if var knob = overrides["uKnob"] ?? scene.uniforms["uKnob"], knob.count == 4,
+       let depth = frame.pressDepth["knob"] {
+      knob[3] = depth
+      overrides["uKnob"] = knob
+    }
+    if var profiles = scene.uniforms["uBP"], profiles.count >= 4 {
+      for (id, depth) in frame.pressDepth {
+        guard let part = byID[id], part.kind == .key,
+              let key = stride(from: 0, to: min(boxes.count, profiles.count) - 3, by: 4).first(where: {
+                boxes[$0] == part.rect.x && boxes[$0+1] == part.rect.y &&
+                boxes[$0+2] == part.rect.w && boxes[$0+3] == part.rect.h
+              }) else { continue }
+        profiles[key + 3] = depth
+      }
+      overrides["uBP"] = profiles
+    }
+    if let position = frame.leverPosition, position.isFinite, let track = byID["range-lever"]?.rect,
+       let settled = scene.uniforms["uThumb"], settled.count == 4, settled[2] > 0 {
+      var moved = settled
+      // The gaps are the same size as the leading and trailing inset in the frozen slider slot.
+      let inset = (track.w - 3 * settled[2]) / 2
+      moved[0] = track.x + inset + min(2, max(0, position)) * settled[2]
+      if var caps = overrides["uB"] ?? scene.uniforms["uB"],
+         let offset = stride(from: 0, to: caps.count - 3, by: 4).first(where: { caps[$0..<$0+4].elementsEqual(settled) }) {
+        caps.replaceSubrange(offset..<offset+4, with: moved)
+        overrides["uB"] = caps
+        overrides["uThumb"] = moved
+      }
+    }
+    if let id = frame.focus, let part = byID[id] {
+      let r = part.rect
+      overlay[1] = 1
+      overlay[3] = part.kind == .knob ? Float(r.w / 2) : 4
+      overlay.replaceSubrange(4..<8, with: [r.x, r.y, r.w, r.h].map(Float.init))
+    }
+    let lamps = parts.filter { $0.kind == .lamp }.prefix(Self.lampSlots)
+    overlay[0] = Float(lamps.count)
+    for (index, part) in lamps.enumerated() {
+      let rect = part.rect, lamp = frame.lamps[part.id]
+      let start = 8 + index * 8
+      overlay.replaceSubrange(start..<start+8, with: [
+        Float(rect.x + rect.w / 2), Float(rect.y + rect.h / 2), Float(min(rect.w, rect.h) / 2), 0,
+        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), 0,
+      ])
+    }
+  }
+
+  private static func color(_ color: TEShellAnimator.LampColor?) -> Float {
+    switch color {
+    case .orange: return 1
+    case .white: return 2
+    case nil: return 0
+    }
+  }
+}
