@@ -802,7 +802,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let entrance = shellSession.nextEntrance; shellSession.nextEntrance = .fade
       endWarmPaint(painted: false)
       if let web, web.superview == nil, let root = panel.contentView, let dragRegion {
-        if let deck { deck.install(web, in: root) }
+        if let deck {
+          deck.install(web, in: root)
+          // The page does not repeat a frame that did not change, so a deck blanked while hidden gets its last one here.
+          delivery.hardware.connect(deck)
+        }
         else { root.addSubview(web, positioned: .below, relativeTo: dragRegion) }
       }
       pullBackMostlyOffScreenOrigin()
@@ -1187,9 +1191,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// Hide synchronously before yielding; acknowledge only after clear receipt
   /// or complete view disposal. An unknown floor remains blocked after receipt.
   public func clearPrivateViews(adopting context: CockpitEngineContext? = nil) async {
-    deck?.clear()
     freshnessDriver.hide(); freshnessDriver.invalidate(); bridge.cancelDeadlineReports(); visibilityFence.invalidate()
     delivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
+    // After the queue is dropped: an input lost with it puts the last frame back on the deck.
+    deck?.clear()
     // A clear empties the page's placement: nothing it ran before is restored by a later visible update (S3).
     forgetPluginDelivery(); stopPluginSampling(); pageRunning = []
     receiptWatchdog.cancel(); renderWatchdog.cancel(); delivery.backlog = .init()
