@@ -51,16 +51,22 @@ func openCodeGoDataDir() string {
 // or it is not a plain key.
 // Read-only: the database is read from a private temporary copy (detect.WithOpenCodeDBCopy, removed afterwards),
 // opened mode=ro and query_only; nothing in OpenCode's directory is created or changed. Callers hold the value
-// in memory for one request.
-func openCodeGoStoredKey() string {
+// in memory for one request. admit is the live consent check, asked immediately before each of the two files is opened.
+func openCodeGoStoredKey(admit func() bool) string {
 	db, auth := openCodeGoStorePaths()
 	if auth == "" {
 		return ""
 	}
 	if db != "" {
+		if !admit() {
+			return ""
+		}
 		if key, modern := openCodeGoDBKey(db); modern {
 			return key
 		}
+	}
+	if !admit() {
+		return ""
 	}
 	return openCodeGoAuthFileKey(auth)
 }
@@ -268,7 +274,7 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 	if !live() {
 		return withdrawn, ""
 	}
-	key := readOpenCodeGoStoredKey()
+	key := readOpenCodeGoStoredKey(live)
 	if !live() {
 		return withdrawn, ""
 	}
@@ -276,7 +282,7 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 	if e.Status != "ok" && !live() {
 		return withdrawn, ""
 	}
-	if key != "" && live() && readOpenCodeGoStoredKey() != key {
+	if key != "" && live() && readOpenCodeGoStoredKey(live) != key {
 		return codexbarEntry{Status: "error", ErrorCode: openCodeGoKeyChanged, Error: openCodeGoKeyChanged, ObservedAt: now.UTC()}, ""
 	}
 	return e, key

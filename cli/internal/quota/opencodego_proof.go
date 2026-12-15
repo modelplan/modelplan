@@ -77,12 +77,12 @@ func openCodeGoStoreBound(p Paths, e codexbarEntry) bool {
 	if hit && known.fence == fence && known.files.same(before) {
 		return known.bound
 	}
-	key := readOpenCodeGoStoredKey()
+	key := readOpenCodeGoStoredKey(live)
 	if !live() || key == "" {
 		return false // signed out, or unreadable now: not proven, and asked again next time
 	}
 	settled := before.same(statOpenCodeGoStore())
-	if !settled && (readOpenCodeGoStoredKey() != key || !live()) {
+	if !settled && (readOpenCodeGoStoredKey(live) != key || !live()) {
 		return false
 	}
 	bound := e.AccountProof.matches(p.Cache, openCodeGoProofPurpose, key)

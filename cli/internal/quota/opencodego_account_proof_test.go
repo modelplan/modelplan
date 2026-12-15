@@ -20,7 +20,7 @@ import (
 )
 
 // AUD-02 (macrevb-1587-2, -7, -8): an OpenCode Go reading is shown or kept only while it is proven to come from the
-// key selected now. The tests look at the cache file and the report only, so they also run on the code before it.
+// key selected now. The tests look at the cache file and the report only.
 
 const switchedGoKey = "fake-opencode-key-switched"
 
@@ -220,8 +220,8 @@ func TestGoKeySwitchDuringTheSample(t *testing.T) {
 		f = newGoProofFixture(t, "")
 		f.read(t, 0)
 		previous, fired := readOpenCodeGoStoredKey, false
-		readOpenCodeGoStoredKey = func() string {
-			key := previous()
+		readOpenCodeGoStoredKey = func(admit func() bool) string {
+			key := previous(admit)
 			if !fired {
 				fired = true
 				during()
@@ -303,7 +303,7 @@ func TestGoFrozenViewOpensNoStoreAfterAWithdrawal(t *testing.T) {
 			t.Fatal("control: not shown before the withdrawal")
 		}
 		previous, opens := readOpenCodeGoStoredKey, 0
-		readOpenCodeGoStoredKey = func() string { opens++; return previous() }
+		readOpenCodeGoStoredKey = func(admit func() bool) string { opens++; return previous(admit) }
 		d529Grant(t, false)
 		if regrant {
 			d529Grant(t, true)
@@ -328,7 +328,7 @@ func TestGoUnchangedStoreIsSampledOnce(t *testing.T) {
 		}
 	}
 	previous, opens := readOpenCodeGoStoredKey, 0
-	readOpenCodeGoStoredKey = func() string { opens++; return previous() }
+	readOpenCodeGoStoredKey = func(admit func() bool) string { opens++; return previous(admit) }
 	t.Cleanup(func() { readOpenCodeGoStoredKey = previous })
 	for i := 0; i < 5; i++ {
 		if !f.shown(time.Minute) {

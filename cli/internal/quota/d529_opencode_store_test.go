@@ -176,32 +176,32 @@ func TestD529StoredKeySources(t *testing.T) {
 		}
 	}
 	write("auth.json", `{"opencode-go":{"type":"api","key":"legacy-key"},"opencode":{"type":"api","key":"zen-key"}}`)
-	if got := openCodeGoStoredKey(); got != "legacy-key" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "legacy-key" {
 		t.Fatalf("no database: %q", got)
 	}
 	exec(`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`)
-	if got := openCodeGoStoredKey(); got != "" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "" {
 		t.Fatalf("an empty modern store resurrected the legacy key: %q", got)
 	}
 	exec(`INSERT INTO credential VALUES ('opencode', '{"type":"key","key":"zen-key"}', 1)`,
 		`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"old-go"}', 0)`)
-	if got := openCodeGoStoredKey(); got != "" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "" {
 		t.Fatalf("the generic login or an inactive row was read: %q", got)
 	}
 	exec(`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"modern-go"}', 1)`)
-	if got := openCodeGoStoredKey(); got != "modern-go" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "modern-go" {
 		t.Fatalf("active row: %q", got)
 	}
 	exec(`INSERT INTO credential VALUES ('opencode-go', '{"type":"key","key":"second-go"}', 1)`)
-	if got := openCodeGoStoredKey(); got != "" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "" {
 		t.Fatalf("two active rows are ambiguous: %q", got)
 	}
 	exec(`DELETE FROM credential`, `INSERT INTO credential VALUES ('opencode-go', '{"type":"oauth","access":"tok","expires":9999999999999}', 1)`)
-	if got := openCodeGoStoredKey(); got != "" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "" {
 		t.Fatalf("an OAuth row is not an OpenCode Go key: %q", got)
 	}
 	t.Setenv("OPENCODE_DB", ":memory:")
-	if got := openCodeGoStoredKey(); got != "legacy-key" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "legacy-key" {
 		t.Fatalf("OPENCODE_DB=:memory: leaves the legacy file: %q", got)
 	}
 }
@@ -309,7 +309,7 @@ func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 	if _, ok := idle["opencode.db-wal"]; ok {
 		t.Fatalf("fixture: the idle store still has a WAL: %v", keysOf(idle))
 	}
-	if got := openCodeGoStoredKey(); got != "idle-go" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "idle-go" {
 		t.Fatalf("idle store key = %q", got)
 	}
 	if !openCodeGoStorePresent() {
@@ -334,7 +334,7 @@ func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 	if _, ok := before["opencode.db-wal"]; !ok {
 		t.Fatalf("fixture: the live store has no WAL: %v", keysOf(before))
 	}
-	if got := openCodeGoStoredKey(); got != "live-go" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "live-go" {
 		t.Fatalf("live store key = %q (a committed row still in the WAL must be seen)", got)
 	}
 	if !openCodeGoStorePresent() {
@@ -360,7 +360,7 @@ func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 	} {
 		var want map[string]string
 		detect.OpenCodeDBCopyHook = func() { c.change(); want = d529StoreFiles(t, store) }
-		_ = openCodeGoStoredKey()
+		_ = openCodeGoStoredKey(goStoreAdmitted)
 		if want == nil {
 			t.Fatalf("%s: the hook did not run", c.name)
 		}
@@ -373,7 +373,7 @@ func TestD529OpenCodeStoreReadCreatesNoSidecars(t *testing.T) {
 		unchanged(c.name+" (detection)", want)
 	}
 	detect.OpenCodeDBCopyHook = nil
-	if got := openCodeGoStoredKey(); got != "live-go" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "live-go" {
 		t.Fatalf("after the sidecar churn: key = %q", got)
 	}
 }
@@ -430,7 +430,7 @@ func TestD529WithdrawalStopsTheKeyReadAndTheDispatch(t *testing.T) {
 		d529Grant(t, false)
 		read := false
 		previous := readOpenCodeGoStoredKey
-		readOpenCodeGoStoredKey = func() string { read = true; return previous() }
+		readOpenCodeGoStoredKey = func(admit func() bool) string { read = true; return previous(admit) }
 		t.Cleanup(func() { readOpenCodeGoStoredKey = previous })
 		e, key := fetchOpenCodeGoFromStore(context.Background(), nativeClient, admitted.Fence(), "global", time.Now())
 		if read || key != "" || e.ErrorCode != "consent_required" || len(ks.seen()) != 0 {
@@ -449,7 +449,7 @@ func TestD529WithdrawalStopsTheKeyReadAndTheDispatch(t *testing.T) {
 		}
 		d529Grant(t, true)
 		previous := readOpenCodeGoStoredKey
-		readOpenCodeGoStoredKey = func() string { key := previous(); d529Grant(t, false); return key }
+		readOpenCodeGoStoredKey = func(admit func() bool) string { key := previous(admit); d529Grant(t, false); return key }
 		t.Cleanup(func() { readOpenCodeGoStoredKey = previous })
 		_ = RefreshNative(context.Background(), p, time.Now())
 		if got := ks.seen(); len(got) != 0 {
@@ -655,7 +655,7 @@ func TestReview1388WriterCloseCannotReturnSupersededCredential(t *testing.T) {
 		}
 	}
 	defer func() { detect.OpenCodeDBCopyHook = nil }()
-	if got := openCodeGoStoredKey(); got != "new-go" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "new-go" {
 		t.Fatalf("snapshot returned %q after WAL checkpoint and close, want the current key new-go", got)
 	}
 	if calls != 2 {
@@ -671,7 +671,7 @@ func TestReview1388WriterCloseCannotReturnSupersededCredential(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := openCodeGoStoredKey(); got != "" {
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "" {
 		t.Fatalf("a copy taken while the store kept changing returned %q", got)
 	}
 	if calls != 3 {
@@ -690,7 +690,7 @@ func TestReview1388ImmediateRestartRemovesAbandonedCopy(t *testing.T) {
 			_ = p.Kill()
 			select {}
 		}
-		_ = openCodeGoStoredKey()
+		_ = openCodeGoStoredKey(goStoreAdmitted)
 		t.Fatal("the reader was not killed")
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
@@ -722,7 +722,7 @@ func TestReview1388ImmediateRestartRemovesAbandonedCopy(t *testing.T) {
 	ready, release, got := make(chan struct{}), make(chan struct{}), make(chan string, 1)
 	detect.OpenCodeDBCopyHook = func() { close(ready); <-release }
 	defer func() { detect.OpenCodeDBCopyHook = nil }()
-	go func() { got <- openCodeGoStoredKey() }()
+	go func() { got <- openCodeGoStoredKey(goStoreAdmitted) }()
 	<-ready
 	live := copies()
 	if len(live) != 1 {
@@ -785,7 +785,7 @@ func TestReview1388InterruptedRemovalIsFinishedAtNextStart(t *testing.T) {
 				select {}
 			}
 		}
-		_ = openCodeGoStoredKey()
+		_ = openCodeGoStoredKey(goStoreAdmitted)
 		t.Fatal("the reader was not killed")
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
@@ -815,7 +815,7 @@ func TestReview1388InterruptedRemovalIsFinishedAtNextStart(t *testing.T) {
 	ready, release, got := make(chan struct{}), make(chan struct{}), make(chan string, 1)
 	detect.OpenCodeDBCopyHook = func() { close(ready); <-release }
 	defer func() { detect.OpenCodeDBCopyHook = nil }()
-	go func() { got <- openCodeGoStoredKey() }()
+	go func() { got <- openCodeGoStoredKey(goStoreAdmitted) }()
 	<-ready
 	live := copies()
 	if len(live) != 1 {
@@ -865,5 +865,29 @@ func TestReview1388InterruptedRemovalIsFinishedAtNextStart(t *testing.T) {
 	}
 	if left := copies(); len(left) != 0 {
 		t.Fatalf("copies left behind: %v", left)
+	}
+}
+
+func goStoreAdmitted() bool { return true }
+
+// Invariant: neither of OpenCode's two files is opened without a consent check at that moment. A permission withdrawn
+// after the database was looked at keeps the legacy auth.json closed.
+func TestGoStoreWithdrawnBetweenTheFilesOpensNoMore(t *testing.T) {
+	isolateHome(t)
+	openCodeSavedLogin(t)
+	if err := os.Remove(goStoreDB()); err != nil {
+		t.Fatal(err)
+	}
+	execGoStore(t, goStoreDB(), "CREATE TABLE unrelated (id INTEGER)")
+	_, auth := openCodeGoStorePaths()
+	if err := os.WriteFile(auth, []byte(`{"opencode-go":{"type":"api","key":"legacy-key"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := openCodeGoStoredKey(goStoreAdmitted); got != "legacy-key" {
+		t.Fatalf("setup: key %q, want the legacy file's", got)
+	}
+	asked := 0
+	if got := openCodeGoStoredKey(func() bool { asked++; return asked == 1 }); got != "" || asked != 2 {
+		t.Fatalf("auth.json was opened after the withdrawal (key read: %v, checks: %d)", got != "", asked)
 	}
 }
