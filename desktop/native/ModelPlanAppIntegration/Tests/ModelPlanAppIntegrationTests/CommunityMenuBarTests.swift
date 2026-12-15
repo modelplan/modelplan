@@ -125,6 +125,18 @@ import ModelPlanSettings
         XCTAssertEqual(dispatches, ["deck", "glance", "close", "settings"])
     }
 
+    func testD831TEStatusMenuOrderAndShortcuts() {
+        let menu = DockStatusMenu(labels: [:], handlers: [:])
+        menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english, deck: {},
+            glance: {}, close: nil, settings: {}, about: {}))
+        XCTAssertEqual(menu.menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, [
+            "Open Deck", "Open Glance", "Close", "—", "Show Quota Bar", "Reset Position", "—",
+            "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
+        ])
+        XCTAssertEqual(menu.menu.items.filter { !$0.keyEquivalent.isEmpty }.map(\.keyEquivalent), ["\r", "w", ",", "q"])
+        XCTAssertFalse(menu.menu.items[2].isEnabled, "Close is disabled when all TE windows are closed")
+    }
+
     private var now: Date { try! WireInstant("2026-10-29T00:00:30Z").date }
     private func account(_ source: String, _ values: [Double]) -> [String: Any] {
         ["source": source, "observedAt": "2026-10-29T00:00:00Z", "windows": values.enumerated().map { index, value in
