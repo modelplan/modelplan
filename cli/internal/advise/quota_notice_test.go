@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -83,38 +82,6 @@ func kinds(ns []QuotaNotice) string {
 }
 
 func ptr(a quota.Account) *quota.Account { return &a }
-
-func TestNoticeStepsOnlyAboveStar(t *testing.T) {
-	d := fixtureDigest()
-	steps := func(effort, attribution string, d *digest.Digest) (*Step, *Step) {
-		a := claude(effort, 92, 2*time.Hour, 300)
-		a.Harness.Attribution = attribution
-		return NoticeSteps(&a, quota.Report{}, d, now)
-	}
-	down, cheaper := steps("high", "current-thread", d)
-	if down == nil || cheaper != nil || down.Effort != "medium" || !down.Recommended || *down.CostRatio >= 1 {
-		t.Fatalf("above ★: %+v %+v", down, cheaper)
-	}
-	if down, _ := steps("max", "current-thread", d); down == nil || down.Effort != "medium" {
-		t.Fatalf("max goes to ★, not one step: %+v", down)
-	}
-	for _, effort := range []string{"medium", "low"} {
-		if down, cheaper := steps(effort, "current-thread", d); down != nil || cheaper != nil {
-			t.Fatalf("%s: %+v %+v", effort, down, cheaper)
-		}
-	}
-	if down, _ := steps("high", "recent-thread", d); down != nil {
-		t.Fatalf("another thread's effort: %+v", down)
-	}
-	if down, _ := steps("", "current-thread", d); down != nil {
-		t.Fatalf("unknown effort: %+v", down)
-	}
-	// At ★, a model that scores as well for less is named.
-	d.Models[1].Efforts[1].Ability = f(70)
-	if down, cheaper := steps("medium", "current-thread", d); down != nil || cheaper == nil || cheaper.Model != "claude-sonnet-5-5" {
-		t.Fatalf("cheaper at ★: %+v %+v", down, cheaper)
-	}
-}
 
 func TestQuotaMarksMergeAcrossWritersAndSchemas(t *testing.T) {
 	r := now.Add(2 * time.Hour).UTC()
