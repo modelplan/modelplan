@@ -174,7 +174,7 @@
           },
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "107-179",
+            "lines": "123-195",
             "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
           },
           {
@@ -199,7 +199,7 @@
           },
           {
             "path": "cli/cmd/modelplan/main.go",
-            "lines": "1533",
+            "lines": "1548",
             "covers": "ZCode sessions bind to the same account, per request start (b11-owner-7, ZC-1)"
           }
         ],
@@ -394,7 +394,7 @@
           },
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "107-179",
+            "lines": "123-195",
             "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
           },
           {
@@ -419,7 +419,7 @@
           },
           {
             "path": "cli/cmd/modelplan/main.go",
-            "lines": "1533",
+            "lines": "1548",
             "covers": "ZCode sessions bind to the same account, per request start (b11-owner-7, ZC-1)"
           }
         ],
