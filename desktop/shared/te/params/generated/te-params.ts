@@ -211,6 +211,12 @@ export const teParams = {
     orangeRaster: [0.14, 0.13, 0.16, -0.12, 0, 0.03, 0, 0],
     whiteRaster: [0.11, 0.1, 0, -0.19, -0.07, 0, 0, 0],
     coreRaster: [0.035, 0.43, 0.7, 0.025],
+    tierLitGeometry: [0.24, 0.32, 1.81, 0, 0.1, 0.2, 1.63, 0],
+    tierShadeRadii: [0, 0.6, 0.9, 1.4, 1.8, 2.3, 2.8, 3.1],
+    tierShadeCoverage: [0.1, 0.11, 0.15, 0.21, 0.42, 0.43, 0.62, 0.7],
+    tierSilverOff: [169, 170, 169, 0.45],
+    tierBlackOff: [52, 54, 58, 0.667],
+    tierEdges: [0.5, 0.6, 0.5, 0.3],
   },
   knobAddendum: {
     note: "b14-owner-99 knob addendum (addendum-knob-interaction-zh.md). Logical pt, ms, degrees. Values listed in tuneOnDevice are first guesses to be tuned on a real Mac (marked with a dagger in the addendum). Angles: 12 o clock is 0, clockwise positive; L M H XH MAX sit at -120 -60 0 60 120.",

@@ -72,3 +72,30 @@ extension TEShellLampFidelityTests {
     return try XCTUnwrap(TELayout.decode(Data(contentsOf: path)).surfaces.first { $0.id == "range-lever" })
   }
 }
+
+extension TEShellLampFidelityTests {
+  func testD873WriteTierLampProofWhenRequested() throws {
+    guard let path = ProcessInfo.processInfo.environment["TESHELL_TIER_LAMP_OUTPUT"] else {
+      throw XCTSkip("Set TESHELL_TIER_LAMP_OUTPUT to capture H current and XH preview")
+    }
+    let out = URL(fileURLWithPath: path, isDirectory: true)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let renderer = try TEShellRenderer()
+    let layout = try deck()
+    let animator = TEShellAnimator(clock: TEManualClock())
+    animator.reduceMotion = true
+    animator.setHardwareLamps([
+      HardwareLamp(partId: "tier-lamp-l", state: .off),
+      HardwareLamp(partId: "tier-lamp-m", state: .off),
+      HardwareLamp(partId: "tier-lamp-h", state: .orange),
+      HardwareLamp(partId: "tier-lamp-xh", state: .white),
+      HardwareLamp(partId: "tier-lamp-max", state: .off),
+    ], disabled: [])
+    let frame = try XCTUnwrap(animator.nextFrame())
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let image = try renderer.render(scene, frame: frame, layout: layout)
+      try image.pngData().write(to: out.appendingPathComponent(theme + ".png"))
+    }
+  }
+}

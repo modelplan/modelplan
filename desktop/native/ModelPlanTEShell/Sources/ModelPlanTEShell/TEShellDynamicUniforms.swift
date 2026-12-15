@@ -10,7 +10,9 @@ struct TEShellDynamicUniforms {
     let silver = I.Silver.grey + I.Silver.dark + I.Silver.light + I.Silver.model + I.Silver.tier
     let black = I.Black.grey + I.Black.dark + I.Black.light + I.Black.model + I.Black.tier
     let raster = I.rasterKnots + I.orangeRaster + I.whiteRaster + I.coreRaster
-    return (glow + silver + black + I.tierOrange + I.tierWhite + raster).map(Float.init)
+    let tierGeometry = I.tierLitGeometry + I.tierShadeRadii + I.tierShadeCoverage
+    let tierFinish = I.tierSilverOff + I.tierBlackOff + I.tierEdges
+    return (glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish).map(Float.init)
   }()
 
 

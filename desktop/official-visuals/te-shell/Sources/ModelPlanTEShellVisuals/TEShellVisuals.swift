@@ -795,6 +795,10 @@ struct TELampInk {
   float4 tierOrange[3], tierWhite[3];
   float4 rasterKnots[2], orangeRaster[2], whiteRaster[2];
   float4 coreRaster;
+  float4 tierLitGeometry[2]; // orange and white highlight offset (xy) and radius scale (z)
+  float4 tierShadeRadii[2], tierShadeCoverage[2];
+  float4 tierSilverOff, tierBlackOff; // base RGB and inset shadow opacity
+  float4 tierEdges; // silver and black shadow Y offsets, then white rim width and opacity
 };
 
 static float sampleProfile(float r, constant float* radii, constant float* coverage) {
@@ -840,23 +844,38 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     if (light.x == 0.) {
       constant TELampLensInk& off = I.lens[style + (uNight ? 5 : 0)];
       float4 spec = off.center, rim = off.rim, edge = off.edge;
-      float2 fromCenter = spec.xy * 2. - 1.;
-      float farCorner = length(1. + abs(fromCenter));
-      float t = length(local / geometry.z - fromCenter) / (farCorner * spec.z);
-      lens = rampColor(t, off.start, off.middle, off.end) * (1. - edge.w);
-      float border = 1. - cover89(C, -distance - rim.w);
-      lens = mix3(lens, rim.rgb / 255., border * spec.w);
-      float spot = length(local / geometry.z - float2(-.32, -.40)) / 1.9;
-      lens = mix3(lens, float3(1.), edge.z * (1. - smoothstep(.14, .26, spot)));
+      if (style == 4) {
+        float4 finish = uNight ? I.tierBlackOff : I.tierSilverOff;
+        float y = uNight ? I.tierEdges.y : I.tierEdges.x;
+        float shade = sampleProfile(length(local - float2(0., y)),
+                                    (constant float*)I.tierShadeRadii, (constant float*)I.tierShadeCoverage);
+        lens = finish.rgb * ((1. - shade * finish.a) / 255.);
+      } else {
+        float2 fromCenter = spec.xy * 2. - 1.;
+        float farCorner = length(1. + abs(fromCenter));
+        float t = length(local / geometry.z - fromCenter) / (farCorner * spec.z);
+        lens = rampColor(t, off.start, off.middle, off.end) * (1. - edge.w);
+        float border = 1. - cover89(C, -distance - rim.w);
+        lens = mix3(lens, rim.rgb / 255., border * spec.w);
+        float spot = length(local / geometry.z - float2(-.32, -.40)) / 1.9;
+        lens = mix3(lens, float3(1.), edge.z * (1. - smoothstep(.14, .26, spot)));
+      }
       float lowerEdge = max(0., cover89(C, geometry.z - length(local - float2(0., edge.x))) - center);
       rgb = mix3(rgb, float3(base.a), lowerEdge * edge.y);
+    } else if (style == 4) {
+      bool orange = light.x < 1.5;
+      float4 highlight = I.tierLitGeometry[orange ? 0 : 1];
+      float t = length(local / geometry.z + highlight.xy) / highlight.z;
+      constant float4* ink = orange ? I.tierOrange : I.tierWhite;
+      lens = rampColor(t, ink[0], ink[1], ink[2]);
+      if (!orange) {
+        float rim = 1. - cover89(C, -distance - I.tierEdges.z);
+        lens *= 1. - rim * I.tierEdges.w;
+      }
     } else {
       float t = length(local / geometry.z + float2(.1, .16)) / 1.6;
       if (light.x < 1.5) t -= coreRaster.x * (1. - smoothstep(coreRaster.y, coreRaster.z, t));
-      if (style == 4) {
-        constant float4* ink = light.x < 1.5 ? I.tierOrange : I.tierWhite;
-        lens = rampColor(t, ink[0], ink[1], ink[2]);
-      } else if (light.x < 1.5) {
+      if (light.x < 1.5) {
         lens = mix3(float3(255., 244., 236.), float3(255., 154., 124.), clamp((t - .22) / .24, 0., 1.));
         lens = mix3(lens, float3(232., 99., 76.), clamp((t - .46) / .32, 0., 1.));
         lens = mix3(lens, float3(201., 80., 60.), clamp((t - .78) / .22, 0., 1.)) / 255.;
