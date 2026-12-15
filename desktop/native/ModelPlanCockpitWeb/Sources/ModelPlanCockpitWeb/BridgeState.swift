@@ -152,7 +152,7 @@ public enum CockpitIntent: Equatable, Sendable {
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
-  /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到操控台 key and ⌘↩, its last Esc (after its own layers),
+  /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到完整面板 key and ⌘↩, its last Esc (after its own layers),
   /// and ⌘W. The host routes them to the entry state machine; a Deck page never sends them (`admitsGlanceActions`).
   case glanceToDeck, glanceEscape, glanceDismiss
   case glanceOpenMember(String)
@@ -740,7 +740,7 @@ public final class CockpitBridgeState {
     guard CockpitPluginWire.validID(id) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("pluginScreen", extra: ["id": id])
   }
-  /// D695 (spec 1.3, TE Glance form): whether the Deck is open elsewhere, so the top key reads 到操控台. No receipt:
+  /// D695 (spec 1.3, TE Glance form): whether the Deck is open elsewhere, so the top key reads 到完整面板. No receipt:
   /// presentation only (bridge.ts `glance`).
   public func glance(offersDeck: Bool) throws -> String {
     guard ready, !blocked, admitsGlanceActions else { throw CockpitBridgeError.unavailable }

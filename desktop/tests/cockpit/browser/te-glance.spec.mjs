@@ -254,12 +254,12 @@ for (const theme of ['day', 'night']) {
   });
 }
 
-test('D695: 展开 becomes 到操控台 when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
+test('D695: 展开 becomes 到完整面板 when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   const expand = page.locator('[data-role=te-expand]');
   await expect(expand).toHaveText('Expand');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
-  await expect(expand).toHaveText('To Deck');
+  await expect(expand).toHaveText('To Full Panel');
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
   await expand.click();
@@ -281,7 +281,7 @@ test('D695: Esc closes a layer first and only then asks to close Glance; ⌘W cl
   expect(await actions(page)).toEqual(['glanceEscape', 'glanceDismiss']);
 });
 
-test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
+test('D695: Chinese Glance fits 到完整面板 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
   for (const theme of ['day', 'night']) {
     await page.setViewportSize({ width: 352, height: 396 });
     await page.clock.setFixedTime(now);
@@ -297,7 +297,7 @@ test('D695: Chinese Glance fits 到操控台 and 5时 without cutting (silver an
     expect(await receive('display', { data: readings() })).toBe(true);
     expect(await receive('glance', { offersDeck: true })).toBe(true);
     const expand = page.locator('[data-role=te-expand]');
-    await expect(expand).toHaveText('到操控台');
+    await expect(expand).toHaveText('到完整面板');
     // One line, not cut: the key's text sits on a single line box.
     expect(await expand.evaluate(node => {
       const range = document.createRange(); range.selectNodeContents(node);
@@ -553,7 +553,7 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const first = data.projection.rows[0];
   await page.getByRole('row').filter({ hasText: first.name.en }).getByRole('button', { name: first.name.en, exact: true }).click();
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
-  const handoff = page.getByRole('button', { name: /Allow in the Deck/ });
+  const handoff = page.getByRole('button', { name: /Allow in the Full Panel/ });
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();

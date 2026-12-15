@@ -144,7 +144,7 @@ import ModelPlanSettings
             glance: nil, close: nil, quotaBarShown: false, toggleQuotaBar: nil, reset: nil,
             settings: {}, about: {}, help: nil, feedback: {}))
         XCTAssertEqual(menu.menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, [
-            "Open Deck", "Open Glance", "Close", "—", "Show Quota Bar", "Reset Position", "—",
+            "Open Full Panel", "Open Glance", "Close", "—", "Show Quota Bar", "Reset Position", "—",
             "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
         ])
         let shortcuts = menu.menu.items.filter { !$0.keyEquivalent.isEmpty }

@@ -210,6 +210,72 @@ private actor KeyEngine: EngineClient {
         XCTAssertEqual(confirmed, [["zai.local_history"]])
     }
 
+    func testD831RemoveSheetHidesAndRestoresTheSameSubscriptionWithoutChangingConsent() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-remove-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SettingsStore(url: directory.appendingPathComponent("settings.json"))
+        let editor = SettingsEditor(store: store)
+        await editor.reload()
+        let id = "0123456789abcdef"
+        var context = editor.context
+        context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .fresh, tool: "codex")]
+        editor.update(context: context)
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true },
+                                      makeGrant: { _ in
+            XCTFail("Hiding or restoring must not send a consent mutation")
+            throw SettingsError.invalidPreference
+        })
+        let scope = try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+            detected: true, retired: false, state: .allowed, defaultCheck: false, cleanupPending: false)
+        entry.controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [scope]))
+        let manager = TEManagedSubscriptions(entry: entry, editor: editor, focus: id)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertThirdButtonReturn) }
+            window.orderOut(nil)
+        }
+
+        func isHidden() -> Bool { editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id) == true }
+        func until(_ predicate: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if predicate() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Subscription visibility action did not finish")
+        }
+        manager.perform(tool: id, action: "remove", window: window)
+        let cancelled = try XCTUnwrap(window.attachedSheet)
+        XCTAssertNil(cancelled.defaultButtonCell)
+        window.endSheet(cancelled, returnCode: .alertThirdButtonReturn)
+        try await until {
+            if case .idle = entry.controller.phase { return true }
+            return false
+        }
+        XCTAssertFalse(isHidden())
+
+        manager.perform(tool: id, action: "remove", window: window)
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+        try await until { isHidden() }
+        let stored = await editor.store.snapshot()
+        XCTAssertEqual(try stored.preferences.presentedSubscriptionIDs([id]), [])
+        XCTAssertNil(stored.preferences.te.dismissedSubscriptions)
+        let managed = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+        XCTAssertEqual(managed.first?["actions"] as? [String], ["restore"])
+        XCTAssertTrue(entry.controller.isAllowed(scope.scope))
+
+        manager.perform(tool: id, action: "restore", window: window)
+        try await until { !isHidden() }
+        let restored = await editor.store.snapshot()
+        XCTAssertEqual(try restored.preferences.presentedSubscriptionIDs([id]), [id])
+        XCTAssertTrue(entry.controller.isAllowed(scope.scope))
+    }
+
     func testTESubscriptionsDisclosesExactlyTheStagedQuotaSources() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-quota-disclosure-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
