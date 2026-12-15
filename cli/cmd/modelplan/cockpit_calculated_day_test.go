@@ -38,8 +38,8 @@ func TestCockpitReplyNamesTheLocalDayItCounted(t *testing.T) {
 	}{
 		"a second before midnight":                {zone: losAngeles, day: "2026-12-14", tokens: 14},
 		"the same instant in another time zone":   {zone: tokyo, day: "2026-12-15", tokens: 15},
-		"midnight passes before the history":      {zone: losAngeles, crossAt: 2, day: "2026-12-15", tokens: 15},
-		"midnight passes after the history":       {zone: losAngeles, crossAt: 3, day: "2026-12-15", tokens: 15},
+		"midnight passes before the history":      {zone: losAngeles, crossAt: 3, day: "2026-12-15", tokens: 15},
+		"midnight passes after the history":       {zone: losAngeles, crossAt: 4, day: "2026-12-15", tokens: 15},
 		"midnight passed before the reply begins": {zone: losAngeles, crossAt: 1, day: "2026-12-15", tokens: 15},
 	} {
 		t.Run(name, func(t *testing.T) {

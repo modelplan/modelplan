@@ -69,11 +69,9 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 	for _, ref := range refs {
 		data.Subscriptions = append(data.Subscriptions, wire.CockpitSubscription{SubscriptionRef: ref, Accounts: groups[ref]})
 	}
-	if !appserver.CockpitDetailsEnabled(ctx) && !appserver.CockpitHistoryEnabled(ctx) {
-		return data, nil
-	}
-	day := cockpitDay()
-	for {
+	// One reply holds one day: when midnight passes while it is built, it is counted again (AUD-02).
+	for (appserver.CockpitDetailsEnabled(ctx) || appserver.CockpitHistoryEnabled(ctx)) && data.CalculatedOn != cockpitDay() {
+		data.CalculatedOn = cockpitDay()
 		if appserver.CockpitDetailsEnabled(ctx) {
 			details, err := s.cockpitDetails(ctx, view, a, groups)
 			if err != nil {
@@ -88,14 +86,8 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 			}
 			data.History = &history
 		}
-		// Midnight passed in between: count again, so that one reply holds one day (AUD-02).
-		if after := cockpitDay(); after != day {
-			day = after
-			continue
-		}
-		data.CalculatedOn = day
-		return data, nil
 	}
+	return data, nil
 }
 
 // cockpitDay is the local calendar day the details and the history count "today" by.
