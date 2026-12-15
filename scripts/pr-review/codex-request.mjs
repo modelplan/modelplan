@@ -51,7 +51,7 @@ async function one(n, triggerSha = "") {
     const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync });
     if (resolved) say(`#${n} @ ${head.slice(0, 8)}: resolved ${resolved} outdated Codex thread(s)`);
   }
-  const { tier, cls, codexDecided, localOnly, connectorOnly } = prRoute(pr, files, items, codexOn, admittedDataSync ? null : localScope);
+  const { tier, cls, codexDecided, localOnly } = prRoute(pr, files, items, codexOn, admittedDataSync ? null : localScope);
   let ciGreen = !!triggerSha;
   if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
     const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
@@ -82,7 +82,7 @@ async function one(n, triggerSha = "") {
   }
   if (!codexOn) return;
   // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
-  const reviewed = !highRisk && !localOnly && !connectorOnly && reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
+  const reviewed = !highRisk && !localOnly && reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
   // AUD-04: a completed Codex review suppresses the fallback only when the gate can read a pass or block from it (the shared evaluator).
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";

@@ -290,17 +290,17 @@ export function ledgerUiOnlyWith(table, paths) {
 }
 const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 // D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
-// "product" (the default, also for any unknown value) every PR needing a review, "sensitive" only the sensitive class, "off" none.
-// A function default of "off" is the pre-D870 behaviour; the workflows pass the parsed variable.
-// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitive, docs/generated-only, explicit label or REVIEW-TIER ask).
-// "off" means no local review at all, sensitive heads included (an explicit ask keeps its legacy route).
-export function reviewNeeds({ scope, sensitive = false, needsReview = true, exempt = false, explicitAsk = false } = {}) {
+// "product" (the default, also for any unknown value, "off" included until its follow-up PR) every PR needing a review, "sensitive" only the sensitive class.
+// A function default of null (no scope) is the pre-D870 behaviour; the workflows pass the parsed variable.
+// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitive, docs/generated-only). "both": a clean
+// connector result and a local Sol merge at the exact head. "legacy": the pre-D870 routes. The scope "off" is deferred to a follow-up
+// PR (macrevb-1846-5); parseLocalScope resolves it to "product" until then.
+export function reviewNeeds({ scope, sensitive = false, needsReview = true, exempt = false } = {}) {
   if (!scope || exempt || !needsReview) return "legacy";
   if (scope === "product") return "both";
-  if (scope === "sensitive") return sensitive ? "both" : "legacy";
-  return sensitive && !explicitAsk ? "connector" : "legacy";
+  return scope === "sensitive" && sensitive ? "both" : "legacy";
 }
-export const parseLocalScope = (v) => (v === "sensitive" || v === "off" ? v : "product");
+export const parseLocalScope = (v) => (v === "sensitive" ? v : "product");
 const LOCAL_EXEMPT = new RegExp(reviewRouting.localExempt, "i");
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
 export const NORMAL = "normal";
@@ -351,10 +351,9 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   // after it D663 applies). "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
   if (codexDecides && localScope && Array.isArray(files) && files.length) {
     const s = sensitiveReview({ files });
-    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, needsReview: route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: paths.every((p) => LOCAL_EXEMPT.test(p)), explicitAsk: /^(label |REVIEW-TIER)/.test(route.why) });
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, needsReview: route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: paths.every((p) => LOCAL_EXEMPT.test(p)) });
     const floor = Math.max(reviewRouting.importantMinTier, base);
     if (need === "both") return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${s.sensitive ? s.why : route.why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
-    if (need === "connector") return fallback ? d663(s.why) : { tier: floor, cls: IMPORTANT, why: `D870: connector decides, local review off (${s.why})`, codexDecided: true, connectorOnly: true };
   }
   if (codexDecides && fallback && route.cls === IMPORTANT) return d663(route.why);
   if (codexDecides && Array.isArray(files)) {
@@ -420,7 +419,6 @@ export function sensitiveReview({ files = [] } = {}) {
 // REVIEW_GLM_TIERS says). Without a class (cls null: a caller that has none) glmTiers (D366/D469) decides as before.
 // localOnly (prReview, D870): the local Sol verdict is required, so only a local Sol lane counts.
 export function eligibleLanes(tier, glmTiers = DEFAULT_GLM_TIERS, cls = null, only = false) {
-  if (only === "connector") return [];   // D870 off: the connector alone decides, no Sol, Terra or GLM merge counts
   if (only) return SOL_LANES.filter((l) => l !== "(ghsol)");   // D870: only a local Sol lane (macrev2, macrevb, macrevd); not hosted Sol, Terra or GLM
   // (ghglm) decides only tiers 1 and 2: tier 0 needs no verdict, so a GLM verdict never counts there.
   const glm = (tier === 1 || tier === 2) && (cls === NORMAL || (cls !== IMPORTANT && glmTiers.includes(tier)));
@@ -1198,7 +1196,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // IMPORTANT one only Sol does.
   const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head), localScope: dataSync ? null : localScope });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
-  const lo = !!rv.localOnly, co = !!rv.connectorOnly, only = lo ? "local" : co ? "connector" : false;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
+  const lo = !!rv.localOnly, only = lo ? "local" : false;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
   if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
   const chain = lo ? [] : carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
@@ -1269,9 +1267,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const local = eligibleLanes(tier, glmTiers, route.cls, "local");
     if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
     if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
-  } else if (co && !highRisk && (tier === 1 || tier === 2)) {
-    // D870 off: the connector alone decides; no local or hosted merge stands in for it before its timeout.
-    if (lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
   } else if (highRisk) {
     if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
     if (codex?.state !== "pass") missing.push("clean Codex review at the exact head");

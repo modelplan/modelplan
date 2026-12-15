@@ -9,7 +9,7 @@
   "ledgerUiOnly": "^desktop/cockpit/(web|prototype|study)/(.*/)?[^/]+\\.css$|^desktop/cockpit/study/[^/]+/strings/[^/]+\\.js$|^docs/.*\\.md$",
   "ledgerHard": "reader|adapter|status[-_ ]?item|placement|anchor|(^|/)bridge[./]|(^|/)host\\.ts$|DockReveal|ScreenFrame|DisplayPlacement|timer|scheduler|concurren",
   "importantMinTier": 1,
-  "localScopes": ["product", "sensitive", "off"],
+  "localScopes": ["product", "sensitive"],
   "localExempt": "\\.md$|^changelog\\.d/|(^|/)generated/|(^|/)Generated\\.swift$|^schema/app-cli/captures/",
   "areas": [
     { "area": "consent", "re": "consent|scope_policy|(^|/)scopes?\\.go$|erase_scope|forget_identity|^cli/internal/appserver/(wire/)?unread[^/]*\\.go$" },

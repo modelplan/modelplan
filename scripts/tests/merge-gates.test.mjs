@@ -3336,19 +3336,18 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   };
   const sensitiveHeads = ["gateScript", "readerTransport", "wireSeam", "ciTrustPromoted"];
   const NEED = {
-    off: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) ? "connector" : "legacy"])),
     sensitive: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) || h === "labelGate" ? "both" : "legacy"])),
     product: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "docs" ? "legacy" : "both"])),
   };
   const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
   const outcome = (scope, head, codex, comments = []) => { const h = heads[head]; return ev(codex, h.files, [...comments, ...(h.items ?? [])], h.pr ?? pr({ body: PORTED_BODY }), scope).state; };
   const S_ = R.SUCCESS, P_ = R.PENDING;
-  for (const scope of ["off", "sensitive", "product", R.parseLocalScope("bogus")]) for (const head of Object.keys(heads)) {
+  for (const scope of ["sensitive", "product", R.parseLocalScope("bogus"), R.parseLocalScope("off")]) for (const head of Object.keys(heads)) {
     const need = NEED[scope][head], at = `${scope}/${head}`;
     const probes = { alone: [pass, []], both: [pass, local()], localOnly: [wait, local()], hostedPlusPass: [pass, [comment(v("merge", H, "ghsol"))]], glmPlusPass: [pass, [comment(v("merge", H, "ghglm"))]] };
     for (const [name, [codex, comments]] of Object.entries(probes)) {
       const got = outcome(scope, head, codex, comments);
-      const want = need === "both" ? (name === "both" ? S_ : P_) : need === "connector" ? (codex === pass ? S_ : P_) : outcome(null, head, codex, comments);
+      const want = need === "both" ? (name === "both" ? S_ : P_) : outcome(null, head, codex, comments);
       assert.equal(got, want, `${at} (${need}): ${name}`);
     }
     if (need === "both") {
@@ -3369,12 +3368,12 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   for (const h of sensitiveHeads) assert.equal(R.sensitiveReview({ files: heads[h].files }).sensitive, true, h);
   assert.equal(R.sensitiveReview({ files: heads.ordinaryGo.files }).sensitive, false, "negative control");
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/wire/types_test.go")] }).sensitive, false);
-  assert.equal(R.reviewNeeds({ scope: "off", sensitive: true }), "connector");
-  assert.equal(R.reviewNeeds({ scope: "off", sensitive: true, explicitAsk: true }), "legacy");
+  // "off" is deferred (macrevb-1846-5, follow-up): it resolves to product, so it is never a connector-only route.
+  assert.equal(R.parseLocalScope("off"), "product");
+  assert.equal(R.reviewNeeds({ scope: R.parseLocalScope("off"), sensitive: true }), "both");
   assert.equal(R.reviewNeeds({ scope: null, sensitive: true }), "legacy");
   assert.equal(R.parseLocalScope(undefined), "product");
   assert.equal(R.parseLocalScope("sensitive"), "sensitive");
-  assert.equal(R.parseLocalScope("off"), "off");
   assert.equal(R.parseLocalScope("whatever"), "product");
   // Data-sync heads and mode-off heads are exempt.
   assert.equal(R.prReview({ paths: R.prPaths(gateHead), files: gateHead, codexDecides: true, localScope: "product" }).localOnly, true);

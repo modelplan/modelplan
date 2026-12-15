@@ -1718,21 +1718,17 @@ test("D870: switch x class x entry path: one routing table for the connector req
     if (h === "docs") return "legacy";
     if (scope === "product") return "both";
     if (scope === "sensitive") return sensitive.includes(h) || h === "labelGate" ? "both" : "legacy";
-    return sensitive.includes(h) ? "connector" : "legacy";   // off
   };
-  for (const scope of ["off", "sensitive", "product", "product"]) for (const [h, head] of Object.entries(heads)) {
+  for (const scope of ["sensitive", "product"]) for (const [h, head] of Object.entries(heads)) {
     const at = `${scope}/${h}`, p = head.pr ?? pr(), items = R.feed(head.items ?? []);
     const route = S.prRoute(p, head.files, items, true, scope), n = need(scope, h);
     assert.equal(route.localOnly === true, n === "both", `${at}: localOnly`);
-    assert.equal(route.connectorOnly === true, n === "connector", `${at}: connectorOnly`);
     if (n !== "legacy") {
       assert.equal(route.codexDecided, true, `${at}: the connector is requested (request eligibility)`);
       assert.ok(route.tier === 1 || route.tier === 2, `${at}: tier ${route.tier}`);
     }
-    const dec = S.decideSol({ pr: p, files: head.files, items, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, localScope: scope });
     if (n === "both") for (const o of [{}, { force: true }, { dispatched: true }, { comments: [comment(C.fallbackBody("quota", H))] }])
       assert.equal(S.decideSol({ pr: p, files: head.files, items, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, localScope: scope, ...o }).review, false, `${at}: hosted skips ${Object.keys(o)}`);
-    if (n === "connector") assert.equal(dec.review, false, `${at}: hosted waits for the connector`);
   }
   assert.equal(S.prRoute(pr(), heads.ordinaryGo.files, [], true, "product").localOnly, true);
   assert.equal(S.prRoute(pr(), heads.ordinaryGo.files, [], true, null).localOnly, undefined, "no scope: legacy");
@@ -1886,7 +1882,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     assert.ok(!r.log.includes(TOKEN));
     // D870: a risk-path (sensitive) PR is asked of the connector under every switch value: off (connector alone), sensitive and
     // the default product (the connector and the local Sol), whoever already holds a local verdict.
-    for (const scope of ["off", "sensitive", "product", undefined]) {
+    for (const scope of ["off", "sensitive", "product", undefined]) {   // "off" resolves to product (deferred)
       state.comments = []; state.files = t1;
       await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
       assert.equal(state.comments.length, 1, `the connector is asked for a sensitive head (scope ${scope})`);
