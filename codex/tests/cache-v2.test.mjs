@@ -143,3 +143,89 @@ test('a forced refresh restores a shared cache object changed while the reader r
     await rm(dir, {recursive: true, force: true});
   }
 });
+
+// AUD-01: the CLI keeps every other source's publication, schedule and backoff in the same state.json.
+const other = {healthy: 'https://healthy.test', failing: 'https://failing.test', legacy: 'https://legacy.test', id: 'a'.repeat(24)};
+async function sharedIndex() {
+  const {dir, state} = await goWrittenCopy();
+  const base = 'https://example.test', later = '2099-01-01T00:00:00Z', attempt = '2026-12-14T06:00:00Z';
+  const sources = {
+    [other.healthy]: {...state, base: other.healthy, publicationId: other.id, etag: '"other"', nextCheckAt: later},
+    [other.failing]: {base: other.failing, lastAttemptAt: attempt, nextCheckAt: later, failures: 4, lastError: 'HTTP 503'},
+  };
+  const index = async () => JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'));
+  const write = more => writeFile(join(dir, 'state.json'), JSON.stringify({...state, base, sources, ...more}));
+  await write();
+  const object = join(dir, 'objects', state.componentHash + '.json');
+  const published = await readFile(object);
+  const manifestBytes = await readFile(join(dir, 'releases', state.publicationId, 'manifest.json'));
+  const net = {offline: false};
+  const fetcher = async input => {
+    if (net.offline) throw Error('offline');
+    const path = new URL(input).pathname;
+    if (path.endsWith('/current.json')) return new Response(JSON.stringify({schemaVersion: 1, publicationId: state.publicationId, manifestHash: state.manifestHash}));
+    if (path.endsWith('/manifest.json')) return new Response(manifestBytes);
+    if (path === '/publications/objects/' + state.componentHash + '.json') return new Response(published);
+    return new Response('', {status: 404});
+  };
+  return {dir, state, base, sources, index, write, object, published, net, later, attempt, reader: b => createReader({base: b, cacheDir: dir, fetcher})};
+}
+
+test('repairing the shared cache keeps the other sources and their backoff', async () => {
+  const c = await sharedIndex();
+  try {
+    const read = c.reader(c.base);
+    assert.equal((await read({refresh: true})).status, 'published');
+    assert.deepEqual((await c.index()).sources, c.sources, 'an ordinary check lost another source');
+    await writeFile(c.object, Buffer.concat([c.published, Buffer.from(' ')]));
+    assert.equal((await read({refresh: true})).status, 'published');
+    assert.equal(await publicContentHash(new Uint8Array(await readFile(c.object))), c.state.componentHash, 'not repaired');
+    assert.deepEqual((await c.index()).sources, c.sources, 'the repair lost another source');
+  } finally {
+    await rm(c.dir, {recursive: true, force: true});
+  }
+});
+
+test('pruning keeps the files another source of the shared index names', async () => {
+  const c = await sharedIndex(), manifest = join(c.dir, 'releases', other.id, 'manifest.json');
+  try {
+    await mkdir(join(c.dir, 'releases', other.id), {recursive: true});
+    await writeFile(manifest, '{}');
+    await c.write({previousPublicationId: 'b'.repeat(24)});
+    assert.equal((await c.reader(c.base)({refresh: true})).status, 'published');
+    await readFile(manifest);
+  } finally {
+    await rm(c.dir, {recursive: true, force: true});
+  }
+});
+
+test('a failed check of another base leaves the displayed source as it was', async () => {
+  const c = await sharedIndex(), base = 'https://new.test';
+  try {
+    const before = await c.index();
+    c.net.offline = true;
+    await assert.rejects(c.reader(base)({refresh: true}));
+    const after = await c.index();
+    for (const key of ['base', 'publicationId', 'manifestHash', 'componentHash', 'checkedAt', 'lastAttemptAt']) assert.equal(after[key], before[key], key);
+    assert.equal(after.sources[base].publicationId, undefined, 'another source was given this publication');
+    assert.equal(await diskCache({dir: c.dir, base}).load(), null);
+  } finally {
+    await rm(c.dir, {recursive: true, force: true});
+  }
+});
+
+test('a first publication of another base is displayed and keeps the previous one, with what an older client recorded', async () => {
+  const c = await sharedIndex(), base = 'https://new.test';
+  try {
+    await c.write({otherBase: other.legacy, otherAttemptAt: c.attempt, otherNextCheckAt: c.later, otherFailures: 2});
+    assert.equal((await c.reader(base)({refresh: true})).status, 'published');
+    const after = await c.index();
+    assert.equal(after.base, base);
+    assert.equal(after.sources[c.base].publicationId, c.state.publicationId);
+    assert.deepEqual(after.sources[other.failing], c.sources[other.failing]);
+    assert.deepEqual(after.sources[other.legacy], {base: other.legacy, lastAttemptAt: c.attempt, nextCheckAt: c.later, failures: 2});
+    assert.ok(await diskCache({dir: c.dir, base: c.base}).load(), 'the previous source can no longer be read');
+  } finally {
+    await rm(c.dir, {recursive: true, force: true});
+  }
+});

@@ -2,6 +2,7 @@
 package speed
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -91,6 +92,48 @@ func TestSourceCoverageFromIsPerSource(t *testing.T) {
 	// No live ledger: nothing is covered.
 	if got := SourceCoverageFrom(PerfView{}, imp, adm, Cleared{}, "codex"); got != "" {
 		t.Fatalf("no ledger = %q", got)
+	}
+}
+
+// AUD-03: what perf.json's own size limit sheds is found by comparing with the long ledger, through the writer's real
+// rollup and prune. Another source whose rows were shed with it has its own last lost day.
+func TestCostCoverageFromFollowsPerfPrune(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.Local)
+	dayAt := func(back int) string { return now.AddDate(0, 0, -back).Format("2006-01-02") }
+	l := PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -60)}
+	add := func(back, n int, source string) {
+		for i := range n {
+			l.Rows = append(l.Rows, PerfRow{Day: dayAt(back), Source: source, Model: fmt.Sprintf("m%d", i), ObservedRequests: 1, ObservedOutputTokens: 1})
+		}
+	}
+	add(20, 1, "opencode")
+	add(10, 10, "kimi")
+	add(5, maxRows-5, "kimi")
+	add(0, 2, "opencode")
+	long := LongLedger{SchemaVersion: 1, Since: l.Since}
+	long.merge(rollup(l.Rows, ""))
+	whole := PerfView{Ledger: l, Long: long, LongOK: true, OK: true, Now: now}
+	for _, source := range []string{"kimi", "opencode"} {
+		if got := CostCoverageFrom(whole, source); got != "" {
+			t.Fatalf("%s before any trim = %q, want none lost", source, got)
+		}
+	}
+	if l.prune(now) == nil {
+		t.Fatal("nothing written")
+	}
+	if len(l.Rows) != maxRows || l.Rows[0].Day != dayAt(10) {
+		t.Fatalf("fixture: %d rows from %s", len(l.Rows), l.Rows[0].Day)
+	}
+	v := PerfView{Ledger: l, Long: long, LongOK: true, OK: true, Now: now}
+	if got := CostCoverageFrom(v, "kimi"); got != dayAt(9) { // part of day 10 is left
+		t.Fatalf("kimi = %q, want %s", got, dayAt(9))
+	}
+	if got := CostCoverageFrom(v, "opencode"); got != dayAt(19) { // its only lost day is 20
+		t.Fatalf("opencode = %q, want %s", got, dayAt(19))
+	}
+	v.Ledger.UsageRows = []PerfRow{{Day: dayAt(0), Source: "kimi"}}
+	if got := CostCoverageFrom(v, "kimi"); got != "" {
+		t.Fatalf("a source priced from its responses = %q, want none lost", got)
 	}
 }
 

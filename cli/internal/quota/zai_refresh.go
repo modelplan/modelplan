@@ -96,6 +96,21 @@ func zaiDiagnosticRefresh(p Paths, source string, cached *ZaiRefreshDiagnostic, 
 	return r
 }
 
+// zaiAttemptPublished: a published result or a key-change placeholder can keep the old reservation
+// without an unfinished attempt.
+func zaiAttemptPublished(p Paths, at time.Time) bool {
+	snap := loadNative(p.Cache)
+	if snap == nil {
+		return false
+	}
+	for _, entry := range snap.Providers {
+		if entry.Provider == "zai" && (entry.Status == "" || !snap.ObservedAt.Before(at)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Used only before the current source has a completed result. A recent
 // deferral can coexist with an in-flight reservation, which alone does not
 // prove that a request was sent.
@@ -104,18 +119,11 @@ func zaiPendingRefresh(p Paths, source string, now time.Time) (string, time.Time
 	var checkpoint time.Time
 	if source == zaiProviderFile || source == zaiSavedLogin {
 		checkpoint = loadZaiConfigState(p.Cache).AttemptAt
-	} else if budget.AttemptAt != nil {
-		checkpoint = *budget.AttemptAt
-		if snap := loadNative(p.Cache); snap != nil {
-			for _, entry := range snap.Providers {
-				if entry.Provider == "zai" && (entry.Status == "" || !snap.ObservedAt.Before(checkpoint)) {
-					// A published result or a key-change placeholder can
-					// keep the old deadline without an unfinished attempt.
-					checkpoint = time.Time{}
-					break
-				}
-			}
-		}
+	}
+	// The dispatcher reserves the attempt before the collector writes its own checkpoint, so a read
+	// interrupted between the two left only the reservation (AUD-04).
+	if at := budget.AttemptAt; at != nil && at.After(checkpoint) && !zaiAttemptPublished(p, *at) {
+		checkpoint = *at
 	}
 	if note := zaiDeferredAt(p.Cache, source); !note.IsZero() && !note.Before(checkpoint) {
 		next := budget.NextAttemptAt

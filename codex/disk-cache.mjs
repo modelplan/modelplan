@@ -18,9 +18,25 @@ async function atomic(path,bytes){
   try{const f=await open(tmp,'wx',0o600);try{await f.writeFile(bytes);await f.sync();}finally{await f.close();}await rename(tmp,path);}
   finally{await unlink(tmp).catch(()=>{});}
 }
+// state.json is the Go CLI's index (cli/internal/store State): the displayed source's state at the top, every other
+// source's under `sources` (older clients: one failed source in other*). A write here changes only its own source
+// (AUD-01), by the rules of the CLI's StateFor and mergeState (cli/internal/publication/sync.go).
+const ownOnly=({sources,otherBase,otherAttemptAt,otherNextCheckAt,otherFailures,...own})=>own;
+function stateFor(s,base){
+  if(!s.base||s.base===base)return ownOnly(s);
+  if(s.sources?.[base])return {...ownOnly(s.sources[base]),base};
+  return {base,...(s.otherBase===base?{lastAttemptAt:s.otherAttemptAt,nextCheckAt:s.otherNextCheckAt,failures:s.otherFailures}:{})};
+}
+function mergeState(s,own,switched){
+  const shown=!s.base||s.base===own.base||!s.publicationId||switched;
+  const sources={...(s.otherBase?{[s.otherBase]:stateFor(s,s.otherBase)}:{}),...s.sources,...(s.base?{[s.base]:ownOnly(s)}:{}),[own.base]:own};
+  const out=shown?own:{...ownOnly(s),...(own.lastError?{lastError:own.lastError}:{})};delete sources[out.base];
+  return Object.keys(sources).length?{...out,sources}:out;
+}
 export function diskCache({dir=cacheDirectory(),base,now=Date.now}={}){
   const statePath=join(dir,'state.json'),manifestPath=id=>join(dir,'releases',id,'manifest.json'),objectPath=id=>join(dir,'objects',id+'.json');
-  const state=async()=>{try{return JSON.parse(await readFile(statePath,'utf8'));}catch{return {};}};
+  const index=async()=>{try{return JSON.parse(await readFile(statePath,'utf8'));}catch{return {};}};
+  const state=async()=>stateFor(await index(),base);
   // Read a file only up to max bytes (a larger file is not a cached publication).
   async function bounded(path,max){
     const f=await open(path,'r');
@@ -46,17 +62,22 @@ export function diskCache({dir=cacheDirectory(),base,now=Date.now}={}){
     return {manifest,component:decodePublicComponent(JSON.parse(new TextDecoder().decode(ob)))};
   }
   async function save(value){
-    const {manifest,component}=value,ref=manifest.components.client,s=await state();
+    const {manifest,component}=value,ref=manifest.components.client,all=await index(),s=stateFor(all,base);
+    const bytes=encodePublicJSON(manifest),manifestHash=await publicContentHash(bytes),path=manifestPath(manifest.publicationId);
     await atomic(objectPath(ref.hash),encodePublicComponent(component));
-    await atomic(manifestPath(manifest.publicationId),encodePublicJSON(manifest));
-    await atomic(statePath,JSON.stringify({base,publicationId:manifest.publicationId,manifestHash:await publicContentHash(encodePublicJSON(manifest)),
+    // Another source can have the same publication ID with other manifest bytes: keep them beside it, by hash.
+    const old=await bounded(path,MANIFEST_LIMIT).catch(()=>null),oldHash=old&&await publicContentHash(old);
+    if(oldHash&&oldHash!==manifestHash&&[all,...Object.values(all.sources??{})].some(o=>o.manifestHash===oldHash))
+      await atomic(join(dirname(path),oldHash+'.json'),old);
+    await atomic(path,bytes);
+    await atomic(statePath,JSON.stringify(mergeState(all,{base,publicationId:manifest.publicationId,manifestHash,
       publishedAt:manifest.publishedAt,component:'client',componentHash:ref.hash,
       previousPublicationId:s.publicationId!==manifest.publicationId?s.publicationId:s.previousPublicationId,
-      verifiedAt:new Date(now()).toISOString(),checkedAt:new Date(now()).toISOString(),lastAttemptAt:new Date(now()).toISOString(),lastError:''}));
+      verifiedAt:new Date(now()).toISOString(),checkedAt:new Date(now()).toISOString(),lastAttemptAt:new Date(now()).toISOString(),lastError:''},true)));
   }
   async function note({errorCode,etag}){
-    const s=await state(),stamp=new Date(now()).toISOString();
-    await atomic(statePath,JSON.stringify({...s,base,lastAttemptAt:stamp,lastError:errorCode??'',...(!errorCode?{checkedAt:stamp}:{}),...(etag?{etag}:{})}));
+    const all=await index(),stamp=new Date(now()).toISOString();
+    await atomic(statePath,JSON.stringify(mergeState(all,{...stateFor(all,base),base,lastAttemptAt:stamp,lastError:errorCode??'',...(!errorCode?{checkedAt:stamp}:{}),...(etag?{etag}:{})},false)));
   }
   async function lock(){
     await mkdir(dir,{recursive:true});const path=join(dir,'sync.lock'),token=randomUUID();
@@ -66,10 +87,10 @@ export function diskCache({dir=cacheDirectory(),base,now=Date.now}={}){
     }throw Error('publication_sync_busy');
   }
   async function prune(){
-    const s=await state(),keep=new Set([s.publicationId,s.previousPublicationId].filter(id=>releaseID.test(id??'')));
+    const s=await index(),others=Object.values(s.sources??{}),keep=new Set([s,...others].flatMap(o=>[o.publicationId,o.previousPublicationId]).filter(id=>releaseID.test(id??'')));
     const releases=await readdir(join(dir,'releases')).catch(()=>[]);
     if(keep.size<2){const other=await Promise.all(releases.filter(id=>releaseID.test(id)&&!keep.has(id)).map(async id=>({id,at:(await stat(manifestPath(id))).mtimeMs})));other.sort((a,b)=>b.at-a.at);if(other[0])keep.add(other[0].id);}
-    const hashes=new Set();for(const id of keep){try{const m=JSON.parse(await readFile(manifestPath(id)));Object.values(m.components).forEach(c=>hashes.add(c.hash));}catch{}}
+    const hashes=new Set(others.map(o=>o.componentHash));for(const id of keep){try{const m=JSON.parse(await readFile(manifestPath(id)));Object.values(m.components).forEach(c=>hashes.add(c.hash));}catch{}}
     for(const file of await readdir(join(dir,'objects')).catch(()=>[])){const h=file.replace(/\.json$/,'');if(!hashID.test(h)||hashes.has(h))continue;const p=join(dir,'objects',file);if(now()-(await stat(p)).mtimeMs>14*86400000)await unlink(p);}
     for(const id of releases)if(releaseID.test(id)&&!keep.has(id))await rm(join(dir,'releases',id),{recursive:true});
   }

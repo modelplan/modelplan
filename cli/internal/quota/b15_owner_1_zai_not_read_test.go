@@ -43,6 +43,44 @@ func TestB15DoctorZaiUnfinishedAttemptNamesItsCause(t *testing.T) {
 	}
 }
 
+// AUD-04 (regression of #1847): the dispatcher reserves an attempt before the collector writes its own
+// checkpoint. A first read interrupted between the two is an unfinished attempt whose request is
+// unknown, for both ZCode routes, until a later result is published.
+func TestDoctorZaiReservationWithoutCheckpointIsAnUnfinishedAttempt(t *testing.T) {
+	routes := map[string]func(t *testing.T) (Paths, string){
+		"provider-file": b15ZaiAdmitted,
+		"saved-login": func(t *testing.T) (Paths, string) {
+			isolateHome(t)
+			t.Setenv("Z_AI_API_KEY", "")
+			home, _ := os.UserHomeDir()
+			writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true})
+			grantZCodeLogin(t)
+			grantZCodeKeychain(t, "allow")
+			cache := t.TempDir()
+			return ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture()), cache
+		},
+	}
+	for source, admitted := range routes {
+		t.Run(source, func(t *testing.T) {
+			p, cache := admitted(t)
+			now := time.Now().UTC()
+			if r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai"); r.Cause != "not_read" || r.Refresh == nil || r.Refresh.Source != source || r.Refresh.Dispatched == nil || *r.Refresh.Dispatched {
+				t.Fatalf("before any attempt: %+v, refresh %+v", r, r.Refresh)
+			}
+			if _, err := startReaderAttempt(context.Background(), cache, "zai", now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if at := loadZaiConfigState(cache).AttemptAt; !at.IsZero() {
+				t.Fatalf("fixture: the collector already wrote a checkpoint at %v", at)
+			}
+			r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+			if r.State != "unavailable:reader_error:timeout" || r.Refresh == nil || r.Refresh.Source != source || r.Refresh.Result != "timeout" || r.Refresh.Dispatched != nil {
+				t.Fatalf("an interrupted reservation reads as %+v, refresh %+v", r, r.Refresh)
+			}
+		})
+	}
+}
+
 // Invariant (b15-owner-1): an explicit refresh that cannot read (another read holds the lock)
 // leaves a recorded cause, never "not_read".
 func TestB15ManualRefreshBlockedByLockRecordsCause(t *testing.T) {

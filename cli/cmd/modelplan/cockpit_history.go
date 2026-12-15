@@ -112,6 +112,10 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
 			if out.Cost != nil {
+				// The totals below come from the cost rows, which can be trimmed sooner than the long ledger (AUD-03).
+				for source, from := range coverage {
+					coverage[source] = max(from, speed.CostCoverageFrom(*live, source))
+				}
 				stale := snapshot.PublicationStaleAt(view.PublicCheckedAt, now)
 				out.Cost.PublicationStale = &stale
 			}
