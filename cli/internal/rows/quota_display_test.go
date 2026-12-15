@@ -96,12 +96,12 @@ func q2Cases() []q2Case {
 		{"then it does not", func(_ *Row, a *Account) { a.ObservedAt = q2In(-RetainedAvailability - time.Millisecond) },
 			func(d QuotaDisplay) bool { return d.State == QuotaStateStale && !d.Available }},
 		{"a current account beside an old one stays fresh", func(r *Row, _ *Account) { r.State, r.Reason.Code = StateStale, CodeStaleReading }, state(QuotaStateNormal)},
-		{"no reading", func(_ *Row, a *Account) { a.ValueState, a.Windows = ValueStateNone, nil }, state(QuotaStateNone)},
+		{"no reading", func(_ *Row, a *Account) { a.ValueState, a.Windows = ValueStateNone, []Window{} }, state(QuotaStateNone)},
 		{"a wallet is available and billed per use", func(_ *Row, a *Account) {
-			a.Kind, a.Windows, a.Credits = AccountKindAPI, nil, &Credits{Balance: ptr(5.0), Unit: "money", DisplayUntil: q2In(20 * time.Hour)}
+			a.Kind, a.Windows, a.Credits = AccountKindAPI, []Window{}, &Credits{Balance: ptr(5.0), Unit: "money", DisplayUntil: q2In(20 * time.Hour)}
 		}, func(d QuotaDisplay) bool { return d.State == QuotaStateNormal && d.Available && d.PayAsYouGo }},
 		{"an empty wallet is used up", func(_ *Row, a *Account) {
-			a.Kind, a.Windows, a.Credits = AccountKindAPI, nil, &Credits{Balance: ptr(0.0), Unit: "money"}
+			a.Kind, a.Windows, a.Credits = AccountKindAPI, []Window{}, &Credits{Balance: ptr(0.0), Unit: "money"}
 		}, func(d QuotaDisplay) bool { return d.State == QuotaStateUsedUp && !d.Available && !d.PayAsYouGo }},
 		{"the cells hold the short and the long window", func(*Row, *Account) {},
 			func(d QuotaDisplay) bool {
@@ -183,7 +183,7 @@ func TestQuotaDisplayOrder(t *testing.T) {
 		order(func(_ *Row, a *Account) { a.Windows[1].Forecast = q2Forecast(time.Hour) }),
 		order(func(_ *Row, a *Account) { a.Windows[0].RemainingPercent, a.Windows[0].Full = ptr(0.0), true }),
 		order(func(_ *Row, a *Account) {
-			a.Kind, a.Windows, a.Credits = AccountKindAPI, nil, &Credits{Balance: ptr(5.0), Unit: "money"}
+			a.Kind, a.Windows, a.Credits = AccountKindAPI, []Window{}, &Credits{Balance: ptr(5.0), Unit: "money"}
 		}),
 	}
 	for i, key := range got {

@@ -214,6 +214,10 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	default:
 		out.State = QuotaStateNormal
 	}
+	if out.State == QuotaStateNone {
+		out.Cells = make([]QuotaCell, 2) // nothing left to draw, as when a new snapshot drops the windows
+		out.TightestWindowID = ""
+	}
 	out.ReadingUsable = !consent && !failed && out.State != QuotaStateNone && (fresh ||
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && at.Sub(*a.ObservedAt) <= RetainedAvailability)
 	out.Available = out.ReadingUsable && plan > 0 && room

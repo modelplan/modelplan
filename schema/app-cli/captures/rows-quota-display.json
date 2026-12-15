@@ -194,12 +194,8 @@
                     "readingUsable": false,
                     "order": "000000000000000000.00",
                     "cells": [
-                      {
-                        "windowId": "session:18000:main:main"
-                      },
-                      {
-                        "windowId": "weekly:604800:main:main"
-                      }
+                      {},
+                      {}
                     ],
                     "windows": []
                   }
