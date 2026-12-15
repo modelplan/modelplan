@@ -656,3 +656,26 @@ func scheduleSubscribe(t *testing.T, c *pipeClient) {
 		t.Fatalf("subscribe: %s", m["error"])
 	}
 }
+
+func TestAnAcknowledgementInTheQuietTimeIsSentAtOnce(t *testing.T) {
+	backend := newMemoryBackend()
+	expires, ref, remaining := time.Now().Add(time.Hour), "0123456789abcdef", 10.0
+	backend.view.Projection.Rows = []rows.Row{{ID: "claude", Kind: rows.KindTool, Surfaces: []rows.Surface{rows.SurfaceDock},
+		Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{{ID: "weekly", Current: true, ValidUntil: &expires, RemainingPercent: &remaining}}}}}}
+	c := startClient(t, Config{Backend: backend, HoldUpdates: func() bool { return true }})
+	c.readMessages()
+	c.send(t, 1, "initialize", wire.InitializeParams{SessionID: "s-test", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{CapabilityUnreadRecordsV1}})
+	if m := c.response(t, 1); m["error"] != nil {
+		t.Fatalf("initialize: %s", m["error"])
+	}
+	c.send(t, 2, "rows/subscribe", wire.Empty{})
+	var first, changed wire.Envelope[wire.RowsSnapshot]
+	if err := json.Unmarshal(c.response(t, 2)["result"], &first); err != nil || first.Data.Projection.Unread == nil || len(first.Data.Projection.Unread.Records) != 1 {
+		t.Fatalf("first rows: %+v %v", first.Data.Projection.Unread, err)
+	}
+	c.send(t, 3, "unread/acknowledge", wire.UnreadAcknowledgeParams{IDs: []string{first.Data.Projection.Unread.Records[0].ID}})
+	m := c.next(t, func(m map[string]json.RawMessage) bool { return string(m["method"]) == `"rows/changed"` })
+	if err := json.Unmarshal(m["params"], &changed); err != nil || changed.Data.Projection.Unread == nil || len(changed.Data.Projection.Unread.Records) != 0 {
+		t.Fatalf("after the acknowledgement: %+v %v", changed.Data.Projection.Unread, err)
+	}
+}
