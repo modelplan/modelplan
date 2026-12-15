@@ -271,7 +271,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   gap:1px; padding-block:0;
 }
 .te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-overage-reset {
-  overflow-wrap:anywhere; line-height:10px;
+  overflow-wrap:anywhere; line-height:14px; /* descenders: the g of "Overage" was cut at 10px */
 }
 .te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value:has(+ .te-missing) .te-overage-reset {
   width:calc(200% + 8px);
@@ -781,7 +781,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 
 /* Signed December 13 Deck quota layout. Coordinates are relative to the LCD glass. */
 #cockpit.te-deck[data-form=deck] {
-  --te-home-label-width:88px;
+  --te-home-label-width:104px;
   --te-home-quota-width:104px;
   --te-home-bar-width:84px;
   --te-home-use-inset:4px;
@@ -869,8 +869,13 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck :is(.te-quota-home-row,.te-home-window-row) .te-value small {
   position:absolute; top:var(--te-home-detail-inset); left:0; right:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  line-height:14px; /* room for descenders (the g of "Overage") */
 }
-.te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) .te-overage-reset {
+/* #1849: the label gives way, the time never does. */
+.te-deck .te-value small.te-label-reset { display:flex; padding-right:8px; /* gutter before the next column's text */ }
+.te-deck .te-label-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-label-time { flex:none; white-space:pre }
+.te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) :is(.te-overage-reset,.te-label-reset) {
   width:calc(2 * var(--te-home-quota-width));
 }
 .te-deck .te-home-single.stale .te-value { color:var(--te-muted) }
