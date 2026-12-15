@@ -135,6 +135,14 @@ for architecture in arm64 x86_64; do
     mkdir "$output_dir/cli-$architecture"
     tar -xzf "$archive_dir/$archive" -C "$output_dir/cli-$architecture"
 done
+# Newer toolchains lay products out differently (build-arm64/out/Products/Release/ instead of
+# build-arm64/arm64-apple-macosx/release/), so ask SwiftPM where this build put them instead of guessing.
+bin_path=$(swift build --package-path "$app_package" --scratch-path "$output_dir/build-arm64" \
+    --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration "$configuration" \
+    --triple arm64-apple-macosx14.0 --show-bin-path)
+if [ -z "$bin_path" ] || [ ! -d "$bin_path" ] || [ ! -f "$bin_path/ModelPlanCommunityApp" ]; then
+    echo "SwiftPM bin path '$bin_path' is not a directory holding ModelPlanCommunityApp" >&2; exit 1
+fi
 app="$output_dir/ModelPlan.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 if [ "$cockpit_entry" = true ]; then
@@ -144,19 +152,19 @@ if [ "$cockpit_entry" = true ]; then
     printf '{"edition": "%s", "stage": "%s"}\n' "$cockpit_edition" "$cockpit_stage" > "$app/Contents/Resources/build-edition.json"
 fi
 # The native factory uses the reserved-licence outline tray template from this SwiftPM resource bundle.
-cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" "$app/Contents/Resources/"
+cp -R "$bin_path/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" "$app/Contents/Resources/"
 # D57/D321: the reserved Dock artwork (T2 skin, flames) and the reserved menu-bar template ship only in the
 # official edition; a neutral app renders the plain community Dock and a system status symbol instead.
 if [ "$edition" = official ]; then
-    cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanOfficialDock_ModelPlanOfficialDock.bundle" "$app/Contents/Resources/"
-    cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle" "$app/Contents/Resources/"
-    cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEMarks_ModelPlanTEMarks.bundle" "$app/Contents/Resources/"
-    cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle" "$app/Contents/Resources/"
+    cp -R "$bin_path/ModelPlanOfficialDock_ModelPlanOfficialDock.bundle" "$app/Contents/Resources/"
+    cp -R "$bin_path/ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle" "$app/Contents/Resources/"
+    cp -R "$bin_path/ModelPlanTEMarks_ModelPlanTEMarks.bundle" "$app/Contents/Resources/"
+    cp -R "$bin_path/ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle" "$app/Contents/Resources/"
 else
     find "$app/Contents/Resources/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" -type f \
         \( -name tray.png -o -name 'tray@2x.png' -o -name NOTICE.md \) -delete
 fi
-cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanDockResources_ModelPlanDockResources.bundle" "$app/Contents/Resources/"
+cp -R "$bin_path/ModelPlanDockResources_ModelPlanDockResources.bundle" "$app/Contents/Resources/"
 # The Z.ai mark is authorized for beta use only; neutral distribution excludes it.
 mark_bundle="$app/Contents/Resources/ModelPlanDockResources_ModelPlanDockResources.bundle"
 mark_path=$(find "$mark_bundle" -type f -name zai-white.svg -print)
@@ -184,10 +192,10 @@ else
     copyright_zh='MIT 开源软件，从源码自行编译；部分绘制代码另有保留许可。仅支持苹果芯片。'
 fi
 # The SwiftPM product keeps its internal name; the bundled executable is the app's name.
-cp "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanCommunityApp" "$app/Contents/MacOS/ModelPlan"
+cp "$bin_path/ModelPlanCommunityApp" "$app/Contents/MacOS/ModelPlan"
 if [ "$updater" = 1 ]; then
     # SwiftPM copies the binary framework next to the product; the app needs it in Contents/Frameworks.
-    sparkle_framework="$output_dir/build-arm64/arm64-apple-macosx/$configuration/Sparkle.framework"
+    sparkle_framework="$bin_path/Sparkle.framework"
     if [ ! -d "$sparkle_framework" ] || [ -L "$sparkle_framework" ]; then echo 'Sparkle.framework missing from the updater build' >&2; exit 1; fi
     mkdir -p "$app/Contents/Frameworks"
     # Apple silicon only, like every other bundled executable (ditto thins universal slices).
