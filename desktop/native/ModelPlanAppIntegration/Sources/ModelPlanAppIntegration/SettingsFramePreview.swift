@@ -104,6 +104,10 @@ import ModelPlanTEWindowLayout
             page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?() })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
+        case "section-diag":
+            page = TEDiagnosticsSection(editor: editor, finish: frame.finish)
+        case "section-about":
+            page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
             page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: { EngineAppCache.currentAppSize() })
         default:

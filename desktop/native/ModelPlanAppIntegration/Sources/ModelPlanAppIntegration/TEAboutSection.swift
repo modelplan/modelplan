@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanSettings
+import ModelPlanTEShell
+
+/// P2-42 About (the only About, D831): version, the four update states, the update channel readout, the CLI, links,
+/// feedback and the diagnostics export. The update channel itself is edited in General.
+@MainActor final class TEAboutSection: NSObject, TESettingsSection {
+    let page: TESettingsPage
+    private let editor: SettingsEditor
+    private let finish: TEWindowFrame.Finish
+    private var observer: UUID?
+    private var structure = ""
+
+    /// The four update states of the prototype, plus the ones that cannot ask.
+    enum UpdateRow: Equatable {
+        case latest, checking, off, available(String), failed, unavailable
+        static func make(state: SettingsUpdateState, version: String?, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
+            guard serviceAvailable else { return .unavailable }
+            switch state {
+            case .available: return .available(version ?? "")
+            case .checking: return .checking
+            case .failed: return .failed
+            case .current, .notChecked, .unavailable: return automatic ? .latest : .off
+            }
+        }
+    }
+
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish) {
+        self.editor = editor
+        self.finish = finish
+        page = TESettingsPage(finish: finish)
+        super.init()
+        observer = editor.observeChanges { [weak self] in self?.refresh() }
+        refresh()
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let observer { editor.removeChangeObserver(observer) }
+        }
+    }
+
+    func refresh() {
+        guard let p = editor.snapshot?.preferences else { return }
+        let c = editor.context
+        let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
+                                    serviceAvailable: c.capabilities.updateServiceAvailable)
+        let key = [p.language.rawValue, String(describing: update), p.updateChannel.rawValue, c.about.version, c.about.cliStatus.value(p.language),
+                   String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count)].joined(separator: "|")
+        guard key != structure else { return }
+        structure = key
+        build(p, update: update)
+    }
+
+    private func link(_ title: String, _ label: String, _ link: SettingsPublicLink) -> TEWindowLink {
+        let view = TEWindowLink(title, finish: finish)
+        view.setAccessibilityLabel(label)
+        view.target = self
+        view.action = #selector(openLink(_:))
+        view.identifier = NSUserInterfaceItemIdentifier(link.rawValue)
+        return view
+    }
+
+    private func key(_ title: String, label: String, style: TEWindowFrame.KeyStyle = .grey, enabled: Bool = true,
+                     action: Selector) -> NSButton {
+        let key = TEWindowFrame.makeKey(title, style: style, finish: finish)
+        key.target = self
+        key.action = action
+        key.isEnabled = enabled
+        key.setAccessibilityLabel(label)
+        return key
+    }
+
+    private func build(_ p: SettingsPreferences, update: UpdateRow) {
+        let t = TESettingsText(english: p.language == .english)
+        let c = editor.context
+        let version = TEWindowValueText(t("版本 ", "Version ") + c.about.version, finish: finish)
+        var updateNote: String
+        var updateKeys: [NSView]
+        switch update {
+        case .available(let v):
+            let shown = SettingsAbout(appVersion: v).version
+            updateNote = t("新版本 \(shown) 可安装", "Version \(shown) is available")
+            updateKeys = [key(t("安装…", "Install…"), label: t("安装新版本", "Install the new version"), style: .primary, action: #selector(checkForUpdates))]
+        case .checking:
+            updateNote = t("正在检查…", "Checking…")
+            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
+        case .off:
+            updateNote = t("自动检查已关", "Automatic checks are off")
+            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
+        case .failed:
+            updateNote = t("没能检查更新", "Could not check for updates")
+            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
+        case .unavailable:
+            updateNote = t("此版本不能自动更新", "This build cannot update itself")
+            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
+        case .latest:
+            updateNote = t("已是最新", "Up to date")
+            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
+        }
+        let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
+        let cli = TEWindowValueText(c.about.cliStatus.value(p.language), finish: finish)
+        let linkRows: [(String, String, String, SettingsPublicLink)] = [
+            ("website", t("网站", "Website"), "modelplan.ai ↗", .website),
+            ("methodology", t("方法说明", "Methodology"), t("额度和指数怎么算 ↗", "How quota and the index are worked out ↗"), .methodology),
+            ("privacy", t("隐私政策", "Privacy policy"), "modelplan.ai/privacy ↗", .privacy),
+            ("repository", t("源码", "Source"), "github.com/modelplan/modelplan ↗", .repository),
+        ]
+        var rows = linkRows.map { id, title, label, target in
+            TESettingsRow(id: id, title: title, controls: [link(label, title, target)])
+        }
+        let notices = TEWindowLink(t("第三方声明 ↗", "Third-party notices ↗"), finish: finish)
+        notices.setAccessibilityLabel(t("许可与商标", "Licences and trademarks"))
+        notices.target = self
+        notices.action = #selector(showNotices)
+        notices.isEnabled = !c.licenseNotices.isEmpty
+        rows.append(.init(id: "licenses", title: t("许可与商标", "Licences and trademarks"), controls: [notices], enabled: !c.licenseNotices.isEmpty))
+        page.setGroups([
+            .init(id: "identity", title: "", rows: [
+                .init(id: "version", title: "ModelPlan", note: t("一台看得见额度、转得动档位的小仪器", "A small instrument that shows your quota and turns the dial"),
+                      controls: [version]),
+            ]),
+            .init(id: "update", title: t("更新", "UPDATES"), rows: [
+                .init(id: "update", title: t("更新", "Updates"), note: updateNote, controls: updateKeys),
+                .init(id: "channel", title: t("通道", "Channel"), note: t("在 通用 › 更新通道 里改", "Change it in General › Update channel"), controls: [channel]),
+            ]),
+            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", controls: [cli])]),
+            .init(id: "links", title: t("链接", "LINKS"), rows: rows),
+            .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
+                .init(id: "feedback", title: t("发送反馈", "Send feedback"),
+                      note: t("先给你看要填进公开表单的内容，你确认后才打开浏览器",
+                              "Shows what goes into the public form first; the browser opens only after you confirm"),
+                      controls: [key(t("发送反馈…", "Send Feedback…"), label: t("发送反馈", "Send feedback"), action: #selector(sendFeedback))]),
+                .init(id: "export", title: t("导出诊断", "Export diagnostics"),
+                      note: t("存成文件，只在本机；不含密钥、令牌、账户名、项目名",
+                              "Saved as a file on this Mac only; no keys, tokens, account names or project names"),
+                      controls: [key(t("导出诊断…", "Export Diagnostics…"), label: t("导出诊断", "Export diagnostics"),
+                                     enabled: c.capabilities.diagnosticsExportAvailable, action: #selector(exportDiagnostics))],
+                      enabled: c.capabilities.diagnosticsExportAvailable),
+            ]),
+        ])
+    }
+
+    @objc private func checkForUpdates() { try? editor.request(.checkForUpdates) }
+    @objc private func sendFeedback() { try? editor.request(.openLink(.feedback)) }
+    @objc private func exportDiagnostics() { try? editor.request(.exportDiagnostics) }
+    @objc private func openLink(_ sender: NSControl) {
+        guard let raw = sender.identifier?.rawValue, let link = SettingsPublicLink(rawValue: raw) else { return }
+        try? editor.request(.openLink(link))
+    }
+
+    @objc private func showNotices() {
+        guard let window = page.window, window.attachedSheet == nil else { return }
+        let language = editor.snapshot?.preferences.language ?? .chinese
+        let alert = NSAlert()
+        alert.messageText = SettingsText("Third-party notices", "第三方声明").value(language)
+        let body = editor.context.licenseNotices.map { "\($0.component) — \($0.license)\n\($0.text)" }.joined(separator: "\n\n")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 240))
+        let view = NSTextView(frame: scroll.bounds)
+        view.string = body
+        view.isEditable = false
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: SettingsText("OK", "好").value(language))
+        alert.beginSheetModal(for: window)
+    }
+}

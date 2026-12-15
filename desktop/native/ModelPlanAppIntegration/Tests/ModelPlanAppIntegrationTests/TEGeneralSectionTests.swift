@@ -154,6 +154,46 @@ import ModelPlanTEWindowLayout
         XCTAssertEqual(sizeText(unreadable)?.text, "")
     }
 
+    func testAboutShowsTheFourUpdateStatesAndNeverOffersWhatItCannotDo() {
+        typealias Row = TEAboutSection.UpdateRow
+        XCTAssertEqual(Row.make(state: .current, version: nil, automatic: true, serviceAvailable: true), .latest)
+        XCTAssertEqual(Row.make(state: .checking, version: nil, automatic: true, serviceAvailable: true), .checking)
+        XCTAssertEqual(Row.make(state: .current, version: nil, automatic: false, serviceAvailable: true), .off)
+        XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"))
+        XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: true, serviceAvailable: true), .failed)
+        XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: false), .unavailable)
+    }
+
+    func testAboutPageListsVersionUpdateChannelCommandLineLinksFeedbackAndExport() async throws {
+        let editor = try await editor()
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        context.updateState = .available
+        context.availableUpdateVersion = "1.0.5"
+        editor.update(context: context)
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
+        let keys = section.page.controls.compactMap { $0 as? NSButton }
+        XCTAssertTrue(keys.contains { $0.accessibilityLabel() == "安装新版本" || $0.accessibilityLabel() == "Install the new version" })
+        XCTAssertGreaterThanOrEqual(keys.count, 8, "update, four links, notices, feedback, export")
+    }
+
+    func testDiagnosticsReadsHiddenAsNotReadAndFailureAsItsCause() {
+        let hidden = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .fresh, tool: "kimi")
+        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .chinese), "隐藏 · 不读")
+        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .chinese), "正常")
+        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .english), "OK")
+    }
+
+    func testDiagnosticsPageHasReadersRefreshesAndTheThreeHelpLinks() async throws {
+        let editor = try await editor()
+        let section = TEDiagnosticsSection(editor: editor, finish: .black)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
+        XCTAssertEqual(section.page.controls.compactMap { $0 as? TEWindowLink }.count, 3)
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
@@ -179,6 +219,8 @@ import ModelPlanTEWindowLayout
                                                          ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
                                                          ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
                                                          ("models", TEModelsSection(editor: editor, finish: finish)),
+                                                         ("about", TEAboutSection(editor: editor, finish: finish)),
+                                                         ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
             for (name, section) in pages {
             for view in frame.bodyView.subviews { view.removeFromSuperview() }
