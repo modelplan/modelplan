@@ -404,4 +404,28 @@ public enum TEDesignParams {
       public static let lampOff: [Double] = [59, 60, 62]
     }
   }
+  public enum DeckPrint {
+    public static let silverInk: [Double] = [65, 66, 68]
+    public static let blackInk: [Double] = [220, 220, 216]
+    public static let lightInk: [Double] = [242, 242, 238]
+    public static let orange: [Double] = [223, 96, 76]
+    public static let brandSize: Double = 13
+    public static let keySize: Double = 11
+    public static let numberSize: Double = 20
+    public static let modelSize: Double = 10
+    public static let tierSize: Double = 9
+    public static let dim: Double = 0.4
+    public static let numberOffset: Double = 24
+    public static let iconSize: Double = 16
+    public static let iconInset: Double = 10
+    public static let tierDX: [Double] = [-11, -10, 0, 12, 14]
+    public static let tierDY: [Double] = [0, 0, -9, 0, 0]
+    public static let starOffset: Double = 10
+    public static let displayInset: Double = 5
+    public static let displayRadius: Double = 2
+    public static let displayOpacity: Double = 0.82
+    public static let lineOffset: Double = 6
+    public static let rangeEN: [String] = ["Today", "7d", "30d"]
+    public static let rangeZH: [String] = ["今天", "7天", "30天"]
+  }
 }

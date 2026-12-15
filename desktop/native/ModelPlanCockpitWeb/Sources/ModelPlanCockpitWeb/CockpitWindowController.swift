@@ -239,6 +239,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var rackHidesInHome = false
   private let menuTarget = CockpitMenuTarget()
   public let bridge: CockpitBridgeState
+  public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
+  private var deck: (any CockpitDeckMount)?
   private var web: WKWebView?
   /// G3-55: set by the first main-frame navigation of this web view; later ones (Reload) are cancelled.
   private var pageLoadStarted = false
@@ -744,7 +746,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
   }
   var pageURL: URL {
-    let skin = usesTE ? "&skin=te" : ""
+    let skin = usesTE ? "&skin=te" + (deck == nil ? "" : "&hardware=native") : ""
     return URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)\(skin)")!
   }
 
@@ -799,7 +801,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let entrance = shellSession.nextEntrance; shellSession.nextEntrance = .fade
       endWarmPaint(painted: false)
       if let web, web.superview == nil, let root = panel.contentView, let dragRegion {
-        root.addSubview(web, positioned: .below, relativeTo: dragRegion)
+        if let deck { deck.install(web, in: root) }
+        else { root.addSubview(web, positioned: .below, relativeTo: dragRegion) }
       }
       pullBackMostlyOffScreenOrigin()
       applyLayout()
@@ -1006,7 +1009,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
     let root = NSView(frame: .zero)
-    root.addSubview(view)
+    if usesTE, let mount = makeNativeDeck?(appearance) {
+      deck = mount
+      mount.install(view, in: root)
+      delivery.hardware.connect(mount)
+    } else {
+      root.addSubview(view)
+    }
     let drag = CockpitTitleDrag(frame: .zero)
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
@@ -1175,6 +1184,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// Hide synchronously before yielding; acknowledge only after clear receipt
   /// or complete view disposal. An unknown floor remains blocked after receipt.
   public func clearPrivateViews(adopting context: CockpitEngineContext? = nil) async {
+    deck?.clear()
     freshnessDriver.hide(); freshnessDriver.invalidate(); bridge.cancelDeadlineReports(); visibilityFence.invalidate()
     delivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
     // A clear empties the page's placement: nothing it ran before is restored by a later visible update (S3).
@@ -1227,6 +1237,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private func receiveRaw(_ raw: String, source: CockpitMessageSource) {
     // Recovery contract: any message from this page, even one the bridge refuses, proves it alive.
     pageAnswered()
+    if deck != nil, delivery.hardware.receive(raw, source: source) { return }
     guard let receipt = acceptBridgeReply(raw, source: source) else { return }
       switch receipt {
       case .ready:
@@ -1354,6 +1365,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   private func detachHiddenPage() {
     web?.isHidden = true
+    deck?.clear()
     web?.removeFromSuperview()
   }
   private func recordRejectedBridgeMessage() {
@@ -1805,6 +1817,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if value.hiddenMembers.contains(scope) { scope = "all" }
     appearance = CockpitAppearance(theme: displayTheme(value), locale: value.locale, profile: appearance.profile,
       reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin, teContrast: value.teContrast, teKeySounds: value.teKeySounds, teSelfTest: value.teSelfTest, teMotionOff: value.teMotionOff, teTour: value.teTour, teCanUpdate: value.teCanUpdate)
+    deck?.update(appearance)
     applyPresentationTraits()
     if value.reduceMotion {
       if closeTask != nil { discard(); return }
@@ -2009,7 +2022,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // scaled bitmap, so text is drawn at its final size and the page hit-tests its own controls.
     CockpitWindowLayout.applyLayout(
       fit, to: window, contentSize: shutterMoving || transition == .deferredTopDrop ? window.frame.size : frame.size,
-      mount: .web { [self] frame, scale in
+      mount: deck.map { deck in
+        .shell(deck) { fit, _ in deck.place(in: fit.webFrame, scale: fit.scale) }
+      } ?? .web { [self] frame, scale in
         web?.frame = frame
         web?.pageZoom = scale
       },
@@ -2901,6 +2916,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     timing(transitionTiming.gone())
     fadeEntranceTiming = nil
     window = nil
+    deck = nil
     web = nil
     proxy.owner = nil
     waiter?.resume()
