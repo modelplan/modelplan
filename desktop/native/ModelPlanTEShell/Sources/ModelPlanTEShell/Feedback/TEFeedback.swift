@@ -61,7 +61,7 @@ public struct TEFeedbackParameters: Equatable, Sendable {
 public final class TEFeedbackCenter {
   public var params: TEFeedbackParameters
   private let haptics: TEHapticPerforming
-  private let sound: TESoundPlaying
+  private let player: TESoundPlaying
   private let clock: TEControlClock
 
   private var lastHapticAt = -Double.infinity
@@ -71,7 +71,7 @@ public final class TEFeedbackCenter {
 
   public init(haptics: TEHapticPerforming, sound: TESoundPlaying, clock: TEControlClock, params: TEFeedbackParameters = TEFeedbackParameters()) {
     self.haptics = haptics
-    self.sound = sound
+    self.player = sound
     self.clock = clock
     self.params = params
   }
@@ -146,8 +146,8 @@ public final class TEFeedbackCenter {
   }
 
   private func start(_ cue: TESoundCue) -> Bool {
-    guard let latency = sound.startLatencyMs(for: cue), latency <= params.startBudgetMs else { return false }
-    sound.play(cue)
+    guard let latency = player.startLatencyMs(for: cue), latency <= params.startBudgetMs else { return false }
+    player.play(cue)
     return true
   }
 }
