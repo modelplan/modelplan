@@ -160,7 +160,8 @@ private typealias P = WindowDesign.Page
       if !detail.isEmpty {
         let width = TEWindowDrawing.text(heading, size: D.headerSize, weight: P.lcdWeight, color: palette.lcdInk).size().width
         let detailBox = box.divided(atDistance: width + P.controlGap, from: .minXEdge).remainder
-        printLine(detail, in: detailBox, size: P.lcdSize, color: palette.lcdEmptyInk, trailing: true)
+        printLine(detail, in: detailBox.offsetBy(dx: 0, dy: D.headerDetailOffsetY),
+                  size: P.lcdSize, color: palette.lcdEmptyInk, trailing: true)
       }
       rule(header.frame, color: D.headerRule)
       for (row, line) in zip(rows, lines) {

@@ -29,7 +29,35 @@ import ModelPlanWire
         }
     }
 
-    /// The state text of one subscription: normal, or the fixed cause sentence the reader table gives for the failure.
+    /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
+    private static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
+        switch ReaderCauseTable.canonical(code) {
+        case "login_expired": return t("登录过期", "Login expired")
+        case "not_signed_in": return t("未登录", "Signed out")
+        case "not_found": return t("未找到命令", "Not found")
+        case "runtime_missing": return tool == "antigravity" ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
+        case "timeout": return t("读取超时", "Timed out")
+        case "rpc_error": return t("服务出错", "Service error")
+        case "closed": return t("服务已退出", "Service closed")
+        case "http_5xx": return t("服务不可用", "Service down")
+        case "http_429": return t("请求过频", "Rate limited")
+        case "schema_changed", "unknown_store_format": return t("格式变化", "New format")
+        case "unsupported_login" where tool == "antigravity": return t("服务未核验", "Unverified")
+        case "unsupported_login": return t("登录不支持", "Login type")
+        case "unsupported_client": return t("客户端不受支持", "Unsupported")
+        case "option_rejected": return t("选项不支持", "Bad option")
+        case "keychain_unset", "keychain_unavailable", "keychain_not_found": return t("需钥匙串权限", "Keychain")
+        case "keychain_denied": return t("钥匙串拒绝", "Access denied")
+        case "key_missing": return t("缺少密钥", "Key missing")
+        case "region_refused": return t("地址不支持", "Bad endpoint")
+        case "no_plan": return t("没有套餐", "No plan")
+        case "usage_not_reported": return t("未提供用量", "No usage data")
+        case "consent_required": return t("等待授权", "Needs consent")
+        case "consent_denied": return t("未获授权", "No consent")
+        default: return nil
+        }
+    }
+
     static func state(_ sub: SettingsSubscription, hidden: Bool, language: SettingsLanguage) -> String {
         let t = TESettingsText(english: language == .english)
         if hidden { return t("隐藏 · 不读", "Hidden · not read") }
@@ -39,9 +67,8 @@ import ModelPlanWire
         case .denied: return t("没有同意读取", "Reading not allowed")
         case .readerDisabled: return t("读取器已关", "Reader is off")
         case .unavailable:
-            if let code = sub.causeCode,
-               let entry = ReaderCauseTable.entry(code: code, tool: sub.vendor, toolName: sub.name.value(language)) {
-                return t("读不到 · ", "Cannot read · ") + entry.reason.value(language)
+            if let code = sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
+                return t("读不到 · ", "Can't read · ") + reason
             }
             return t("读不到", "Cannot read")
         }

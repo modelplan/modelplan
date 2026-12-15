@@ -215,7 +215,7 @@ public struct TESettingsGroup {
     let indent = row.indented ? P.indent : 0
     let labelWidth = max(40, width - indent - (controlsWidth > 0 ? controlsWidth + P.rowGap : 0))
     let name = attributed(row.title, size: P.nameSize, weight: WindowDesign.Typography.controlWeight,
-                          lineHeight: P.nameHeight, color: row.enabled ? palette.ink : palette.ink3)
+                          lineHeight: P.nameHeight, color: (row.enabled || row.noteStyle == .checking) ? palette.ink : palette.ink3)
     let note = attributed(row.note, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
                           lineHeight: P.noteHeight, color: palette.ink2)
     let nameHeight = height(of: name, width: labelWidth)

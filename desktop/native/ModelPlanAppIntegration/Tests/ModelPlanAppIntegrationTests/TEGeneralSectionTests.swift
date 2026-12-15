@@ -182,11 +182,47 @@ import ModelPlanTEWindowLayout
         XCTAssertGreaterThanOrEqual(keys.count, 8, "update, four links, notices, feedback, export")
     }
 
+    func testUpdateTitleDimsOnlyWhenUnavailable() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.chinese))
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
+        func titleColor(_ state: SettingsUpdateState) throws -> NSColor {
+            var context = editor.context
+            context.updateState = state
+            context.capabilities.updateServiceAvailable = state != .unavailable
+            editor.update(context: context)
+            section.page.layoutSubtreeIfNeeded()
+            let key = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+            XCTAssertEqual(key.isEnabled, state == .current)
+            let title = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSTextField }.last { $0.stringValue == "更新" })
+            return try XCTUnwrap(title.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+        }
+        let normal = try titleColor(.current)
+        XCTAssertEqual(try titleColor(.checking), normal)
+        XCTAssertNotEqual(try titleColor(.unavailable), normal)
+    }
+
     func testDiagnosticsReadsHiddenAsNotReadAndFailureAsItsCause() {
         let hidden = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .fresh, tool: "kimi")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .chinese), "隐藏 · 不读")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .chinese), "正常")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .english), "OK")
+        let original = TEWindowFrame.latinFont
+        defer { TEWindowFrame.latinFont = original }
+        SettingsFramePreview.configureTypography()
+        let design = TEDesignParams.WindowFrame.Details.self
+        let font = TEWindowFrame.latinFont(TEDesignParams.WindowFrame.Page.lcdSize, .medium)
+        XCTAssertLessThanOrEqual(("Antigravity" as NSString).size(withAttributes: [.font: font]).width, design.nameWidth)
+        for tool in ["ZCode", "Antigravity"] {
+            let reader = SettingsSubscription(id: tool, name: .init(tool, tool), vendor: tool == "ZCode" ? "glm" : "antigravity",
+                                              source: .unavailable, causeCode: "login_expired")
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 登录过期")
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Login expired")
+            let english = TEDiagnosticsSection.state(reader, hidden: false, language: .english)
+            // The status column spans x=421...556 between the badge and the time gutter.
+            XCTAssertLessThanOrEqual((english as NSString).size(withAttributes: [.font: font]).width, 135)
+        }
     }
 
     func testDiagnosticsPageHasReadersRefreshesAndTheThreeHelpLinks() async throws {

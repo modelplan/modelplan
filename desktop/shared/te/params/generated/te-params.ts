@@ -483,6 +483,7 @@ export const teParams = {
       seamOpacity: 0.5,
       headerHeight: 28,
       headerPad: 14,
+      headerDetailOffsetY: 1,
       headerSize: 14,
       headerRule: [34, 34, 33],
       readerHeight: 28,

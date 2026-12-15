@@ -483,6 +483,7 @@ public enum TEDesignParams {
       public static let seamOpacity: Double = 0.5
       public static let headerHeight: Double = 28
       public static let headerPad: Double = 14
+      public static let headerDetailOffsetY: Double = 1
       public static let headerSize: Double = 14
       public static let headerRule: [Double] = [34, 34, 33]
       public static let readerHeight: Double = 28
