@@ -233,6 +233,6 @@ public enum TEDesignParams {
       public static let hitPadPt: Double = 3
       public static let hitInnerPt: Double = 37
     }
-    public static let tuneOnDevice: [String] = ["grabInnerPt", "dragStartPt", "centreFreezePt", "centreResumePt", "snapMs", "stopOutDeg", "stopOutPt", "stopBackoffDeg", "stopMs", "abHoldMs", "hintArcDwellMs", "hintArcAlpha", "hintFirstMs", "hintLaterMs", "wheelFirstPt", "wheelNextPt", "wheelGapMs", "wheelNoisePt", "wheelIdleMs"]
+    public static let tuneOnDevice: [String] = ["changeAtDetents", "grabInnerPt", "dragStartPt", "centreFreezePt", "centreResumePt", "snapMs", "stopOutDeg", "stopOutPt", "stopBackoffDeg", "stopMs", "abHoldMs", "hintArcDwellMs", "hintArcAlpha", "hintFirstMs", "hintLaterMs", "wheelFirstPt", "wheelNextPt", "wheelGapMs", "wheelNoisePt", "wheelIdleMs"]
   }
 }

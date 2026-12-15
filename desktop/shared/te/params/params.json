@@ -2713,6 +2713,7 @@
    "hitInnerPt": 37
   },
   "tuneOnDevice": [
+   "changeAtDetents",
    "grabInnerPt",
    "dragStartPt",
    "centreFreezePt",
@@ -2733,5 +2734,8 @@
    "wheelNoisePt",
    "wheelIdleMs"
   ]
+ },
+ "declared": {
+  "sha256": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e"
  }
 }

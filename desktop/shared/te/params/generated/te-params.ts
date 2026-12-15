@@ -233,6 +233,6 @@ export const teParams = {
       hitPadPt: 3,
       hitInnerPt: 37,
     },
-    tuneOnDevice: ["grabInnerPt", "dragStartPt", "centreFreezePt", "centreResumePt", "snapMs", "stopOutDeg", "stopOutPt", "stopBackoffDeg", "stopMs", "abHoldMs", "hintArcDwellMs", "hintArcAlpha", "hintFirstMs", "hintLaterMs", "wheelFirstPt", "wheelNextPt", "wheelGapMs", "wheelNoisePt", "wheelIdleMs"],
+    tuneOnDevice: ["changeAtDetents", "grabInnerPt", "dragStartPt", "centreFreezePt", "centreResumePt", "snapMs", "stopOutDeg", "stopOutPt", "stopBackoffDeg", "stopMs", "abHoldMs", "hintArcDwellMs", "hintArcAlpha", "hintFirstMs", "hintLaterMs", "wheelFirstPt", "wheelNextPt", "wheelGapMs", "wheelNoisePt", "wheelIdleMs"],
   },
 } as const;

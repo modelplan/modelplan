@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Reads the declared parameters of the frozen prototype (timing table TOK26, light89 block, section 16 contour widths) straight from its
 // text, without a browser. A pattern that does not match throws: a silent miss would turn a drifted number into a green test.
+import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 
 const need = (src, rx, what) => { const m = src.match(rx); if (!m) throw new Error('prototype pattern not found: ' + what + ' ' + rx); return m; };
@@ -26,7 +27,7 @@ export function readProtoParams(src) {
 /** The table text with the prototype-declared sections refreshed from src; everything else is kept. Same input, same bytes. */
 export function refreshDeclared(table, src) {
   const p = readProtoParams(src);
-  const next = { ...table, tok26: p.tok26, light89: p.light89, lcdEdge: { ...table.lcdEdge, ...p.lcdEdge } };
+  const next = { ...table, declared: { sha256: createHash('sha256').update(src).digest('hex') }, tok26: p.tok26, light89: p.light89, lcdEdge: { ...table.lcdEdge, ...p.lcdEdge } };
   next.lcdEdge.total = Math.round((next.lcdEdge.wall + next.lcdEdge.seal + next.lcdEdge.print) * 1000) / 1000;
   return JSON.stringify(next, null, 1) + '\n';
 }

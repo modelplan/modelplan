@@ -87,3 +87,24 @@ test('D833: reading the prototype twice gives byte-identical table text', { skip
   assert.equal(refreshDeclared(table(), src), refreshDeclared(table(), src));
   assert.equal(refreshDeclared(table(), src), readFileSync(TABLE_FILE, 'utf8'));
 });
+
+test('D833: the declared sections carry the sha256 of the prototype they were read from, and it is the table source', () => {
+  const x = table();
+  assert.match(x.declared.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(x.declared.sha256, x.source.sha256, 'measured tokens and declared parameters come from different prototypes: run npm run fidelity:params');
+});
+
+test('D833: refreshing declared sections from another snapshot updates them and the stamp together', () => {
+  const src = readFileSync(SNAPSHOT, 'utf8').replace('lamp:{on:40,', 'lamp:{on:47,');
+  const out = JSON.parse(refreshDeclared(table(), src));
+  assert.equal(out.tok26.lamp.on, 47);
+  assert.equal(out.declared.sha256, createHash('sha256').update(src).digest('hex'));
+}, { skip });
+
+test('D833: every dagger-marked knob value is listed for device tuning, in both generated languages', () => {
+  const t = table(), out = build(t);
+  for (const k of ['changeAtDetents', 'grabInnerPt', 'dragStartPt', 'abHoldMs', 'snapMs', 'stopOutDeg', 'stopOutPt', 'wheelFirstPt', 'wheelNextPt', 'wheelGapMs']) {
+    assert.ok(t.knobAddendum.tuneOnDevice.includes(k), k);
+    assert.ok(out.ts.includes('"' + k + '"') && out.swift.includes('"' + k + '"'), k + ' missing from generated output');
+  }
+});
