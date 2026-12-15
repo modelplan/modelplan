@@ -235,4 +235,17 @@ export const teParams = {
     },
     tuneOnDevice: ["changeAtDetents", "grabInnerPt", "dragStartPt", "centreFreezePt", "centreResumePt", "snapMs", "stopOutDeg", "stopOutPt", "stopBackoffDeg", "stopMs", "abHoldMs", "hintArcDwellMs", "hintArcAlpha", "hintFirstMs", "hintLaterMs", "wheelFirstPt", "wheelNextPt", "wheelGapMs", "wheelNoisePt", "wheelIdleMs"],
   },
+  feedback: {
+    note: "Haptics and sound (merged interaction spec rows 7 and 8, P2-25). Haptics only at the knob detent, the knob end stop and the lever seat; sound is off by default and silent when no samples are bundled.",
+    haptic: {
+      enabledDefault: true,
+      coalesceMs: 80,
+    },
+    sound: {
+      enabledDefault: false,
+      pressSamples: 3,
+      releaseConflictMs: 30,
+      startBudgetMs: 10,
+    },
+  },
 } as const;
