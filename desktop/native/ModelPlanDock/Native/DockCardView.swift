@@ -171,7 +171,7 @@ import CryptoKit
     }
 }
 /// D371 B4e (owner 11-21, compact variant 1 of 04-card-footer-compact-1138): the card's one cockpit entry. Below a 6 pt gap
-/// a 1 pt hairline, then a 22 pt row: the 16 pt menu-bar rocket, "在驾驶舱查看" in 12 pt muted ink and "›" at the right.
+/// a 1 pt hairline, then a 22 pt row: the 16 pt menu-bar rocket, "在完整面板查看" in 12 pt muted ink and "›" at the right.
 /// The whole row is one button; on hover it lights up and its text turns to the full ink. The target's name is not drawn
 /// (VoiceOver still reads it).
 @MainActor private final class DockCardCockpitRow:NSView {
@@ -249,7 +249,7 @@ import CryptoKit
 @MainActor private final class DockCardRowView:NSView { override var isFlipped:Bool{true} }
 @MainActor public final class DockCardView:NSView {
     public var onEnter:((String,UInt64)->Void)?,onDismiss:(()->Void)?,onOpenURL:((URL)->Void)?,onAction:((String)->Void)?
-    /// D371 B4e: the footer row "在驾驶舱查看" was pressed (pointer, Return or a VoiceOver press); gets the card's ID.
+    /// D371 B4e: the footer row "在完整面板查看" was pressed (pointer, Return or a VoiceOver press); gets the card's ID.
     public var onOpenCockpit:((String)->Void)?
     public var permitsAction:((String,UInt64)->Bool)?
     public var onFocusChange:(()->Void)?

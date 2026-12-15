@@ -149,10 +149,11 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
+  case teAcknowledgeUpdate(UUID)
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
-  /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到操控台 key and ⌘↩, its last Esc (after its own layers),
+  /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到完整面板 key and ⌘↩, its last Esc (after its own layers),
   /// and ⌘W. The host routes them to the entry state machine; a Deck page never sends them (`admitsGlanceActions`).
   case glanceToDeck, glanceEscape, glanceDismiss
   case glanceOpenMember(String)
@@ -172,6 +173,7 @@ public enum CockpitIntent: Equatable, Sendable {
   case openSettingsRow(String)
   /// G3-56: the caution identities the owner has acknowledged by pressing the lamp. The coordinator keeps them.
   case cautionAck([String])
+  case teReminderUnread(Bool)
   /// D136: the favourite (long-press pinned) model ids, most recent first. The coordinator keeps them across restarts.
   case pinnedModels([String])
   case openWebsite(CockpitWebsiteLink)
@@ -428,6 +430,7 @@ public final class CockpitBridgeState {
   public private(set) var appearanceVersion: Int?
   public var supportsAppearance: Bool { ready && readyCapabilities == Self.requiredCapabilities && appearanceVersion == 2 }
   private var authoritative = true
+  public var teUpdateReminder: UUID?
   /// G3-56: set before `load`; the page restores its acknowledged cautions from it.
   public var ackedCautions: [String] = []
   /// D136: favourite model ids restored from the app's own file; sent on load.
@@ -523,6 +526,7 @@ public final class CockpitBridgeState {
         "showProjectNames": appearance.showProjectNames,
     ]
     for (key, value) in appearance.teFields { presentation[key] = value }
+    if appearance.skin.usesTE, let teUpdateReminder { presentation["teUpdateReminder"] = teUpdateReminder.uuidString.lowercased() }
     var extra: [String: Any] = [
       "appearance": presentation, "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
@@ -545,6 +549,7 @@ public final class CockpitBridgeState {
       "showProjectNames": appearance.showProjectNames, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
     for (key, value) in appearance.teFields { extra[key] = value }
+    if appearance.skin.usesTE, let teUpdateReminder { extra["teUpdateReminder"] = teUpdateReminder.uuidString.lowercased() }
     // D244: absent means the default order, so a reset in Settings reaches an open page too.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }
@@ -739,7 +744,7 @@ public final class CockpitBridgeState {
     guard CockpitPluginWire.validID(id) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("pluginScreen", extra: ["id": id])
   }
-  /// D695 (spec 1.3, TE Glance form): whether the Deck is open elsewhere, so the top key reads 到操控台. No receipt:
+  /// D695 (spec 1.3, TE Glance form): whether the Deck is open elsewhere, so the top key reads 到完整面板. No receipt:
   /// presentation only (bridge.ts `glance`).
   public func glance(offersDeck: Bool) throws -> String {
     guard ready, !blocked, admitsGlanceActions else { throw CockpitBridgeError.unavailable }
@@ -898,7 +903,7 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape" || action == "teAcknowledgeUpdate" || action == "teReminderUnread", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil, glanceMember = action == "glanceOpenMember", glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
@@ -907,8 +912,9 @@ public final class CockpitBridgeState {
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
       // the host closes only a shown window. Every other action still waits for an unblocked page.
       let blockedDismissal = blocked && dismissal
+      let visibleReminderReport = action == "teReminderUnread" && visibility.visible && !visibility.occluded
       guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
-        running ? pluginsSent : visibility.active || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+        running ? pluginsSent : visibility.active || visibleReminderReport || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {
@@ -943,6 +949,10 @@ public final class CockpitBridgeState {
         }
       case "teTourDone": intent = .teTourDone
       case "teCheckUpdates": intent = .teCheckUpdates
+      case "teAcknowledgeUpdate":
+        guard let key = m["key"] as? String, let id = UUID(uuidString: key), id == teUpdateReminder
+        else { throw CockpitBridgeError.invalidMessage }
+        intent = .teAcknowledgeUpdate(id)
       case "deckConsent":
         guard admitsDeckConsent, let key = m["key"] as? String, key != "all",
           let sources = m["sources"] as? [String], !sources.isEmpty, sources.count <= 2,
@@ -969,6 +979,9 @@ public final class CockpitBridgeState {
       case "openWebsite":
         guard let link = CockpitWebsiteLink(page: m["page"] as? String, value: m["value"] as? String) else { throw CockpitBridgeError.invalidMessage }
         intent = .openWebsite(link)
+      case "teReminderUnread":
+        guard let key = m["key"] as? String, key == "yes" || key == "no" else { throw CockpitBridgeError.invalidMessage }
+        intent = .teReminderUnread(key == "yes")
       case "cautionAck":
         guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
         intent = .cautionAck(ids)

@@ -93,6 +93,10 @@ elif name == 'swift':
     official = build / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle'
     official.mkdir()
     (official / 'fixture.txt').write_text('synthetic official resource')
+    # The opt-in Settings frame resources ship only in the official edition (P2-39).
+    for extra in ('ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle', 'ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle'):
+        (build / extra).mkdir()
+        (build / extra / 'fixture.txt').write_text('synthetic ' + extra)
     dock = build / 'ModelPlanDockResources_ModelPlanDockResources.bundle'
     relative_mark = ('Resources/Marks/zai-white.svg' if os.environ.get('PACKAGING_FLAT_BUNDLE') == '1'
                      else 'Contents/Resources/Resources/Marks/zai-white.svg')

@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+import { appendFileSync } from "node:fs";
+import { client } from "../merge-gates/github.mjs";
+import { HOSTED_MAC_LEGS, onHostedMac } from "../merge-gates/hosted.mjs";
+
+export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
+export const unstarted = (job) => job?.status === "completed" && job.conclusion === "cancelled"
+  && !job.runner_name && Array.isArray(job.steps) && !job.steps.length;
+
+// GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
+export const FALLBACK_LEGS = Object.freeze({
+  "ci:claude-code-macos": "claude-code-macos",
+  "dock-host-port:contracts": "dock-contracts",
+  "official-dock:geometry": "geometry",
+  "repo-checks:notices-macos": "notices-macos",
+  "u11-native:native": "u11-native",
+  "u14-engine-drive:engine-drive": "u14-engine-drive",
+  "u4-swift-wire:swift-decoder": "swift-decoder",
+  "u7-credential-agent:fake-contract": "fake-contract",
+  "verification-pointer-helper:pointer-helper": "pointer-helper",
+});
+
+export const stem = (path) => path.split("/").pop().replace(/\.ya?ml$/, "");
+export const hostedMatch = (job, caller, name) => String(job.name ?? "").startsWith(caller + " / ")
+  && name.test(job.name.slice(caller.length + 3));
+export const fallbackName = (leg) => "train-fallback (" + leg + ") / "
+  + (leg === "u11-native" ? "u11-native (macos-latest)" : leg);
+
+const hosted = HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
+  caller: "hosted-" + stem(workflow), name, task: FALLBACK_LEGS[stem(workflow) + ":" + key],
+}));
+
+export async function capacityNotes(gh, jobs) {
+  const confirmed = new Set();
+  for (const job of jobs.filter(unstarted)) {
+    const notes = await gh.get("/check-runs/" + job.id + "/annotations");
+    if ((notes ?? []).some((a) => a.message === NOT_ACQUIRED)) confirmed.add(job.id);
+  }
+  return confirmed;
+}
+
+const matching = (jobs, leg) => jobs.filter((job) => hostedMatch(job, leg.caller, leg.name));
+export const isCapacityMiss = (job, notes) => unstarted(job) && onHostedMac(job) && notes.has(job.id);
+
+export function fallbackPlan({ run, jobs, history, notes }) {
+  const prior = history.filter((job) => job.head_sha === run.head_sha);
+  const current = jobs.filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
+  return hosted.filter((leg) => {
+    if (!leg.task) return false;
+    const mine = matching(current, leg);
+    return mine.length === 1 && isCapacityMiss(mine[0], notes)
+      && matching(prior, leg).some((job) => job.id !== mine[0].id && isCapacityMiss(job, notes))
+      && !prior.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped");
+  }).map((leg) => leg.task);
+}
+
+const workflow = ".github/workflows/train.yml";
+const trainFor = (run, sha) => run?.path?.split("@")[0] === workflow && run.head_branch === "main"
+  && run.head_sha === sha && ["push", "workflow_dispatch"].includes(run.event);
+
+async function historyAt(gh, run) {
+  // Read all attempts, including earlier runs of the same commit. This also prevents a new dispatch or a
+  // partial rerun from issuing a second owner job. An incomplete listing must never grant an owner run.
+  const runs = await gh.pages("/actions/workflows/train.yml/runs?branch=main&head_sha=" + run.head_sha, "workflow_runs", 1000);
+  if (!runs.complete) throw new Error("incomplete train run history");
+  const ids = new Set([run.id, ...runs.items.filter((r) => r.status === "completed" && trainFor(r, run.head_sha)).map((r) => r.id)]);
+  const history = [];
+  for (const id of ids) {
+    const page = await gh.pages("/actions/runs/" + id + "/jobs?filter=all", "jobs", 10000);
+    if (!page.complete) throw new Error("incomplete train job history");
+    history.push(...page.items.filter((j) => id !== run.id || j.run_attempt < run.run_attempt));
+  }
+  return history;
+}
+
+export async function readCapacity(gh, run, jobs, { selecting = false } = {}) {
+  const current = jobs.filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
+  const candidates = hosted.filter((leg) => matching(current, leg).some(unstarted));
+  const notes = await capacityNotes(gh, candidates.flatMap((leg) => matching(current, leg)));
+  const relevant = candidates.filter((leg) => leg.task && matching(current, leg).some((job) => notes.has(job.id))
+    && (selecting || jobs.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped")));
+  if (!relevant.length) return { notes, tasks: new Set() };
+  const history = await historyAt(gh, run);
+  const priorNotes = await capacityNotes(gh, history.filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
+    && relevant.some((leg) => hostedMatch(job, leg.caller, leg.name))));
+  return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]) })) };
+}
+
+async function main() {
+  const env = process.env;
+  const id = Number(env.GITHUB_RUN_ID), attempt = Number(env.GITHUB_RUN_ATTEMPT);
+  if (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
+    || env.GITHUB_WORKFLOW_REF !== "modelplan/modelplan/" + workflow + "@refs/heads/main"
+    || !Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error("main train only");
+  const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY });
+  const run = await gh.get("/actions/runs/" + id);
+  if (!trainFor(run, env.GITHUB_SHA) || run.run_attempt !== attempt) throw new Error("train commit or attempt changed");
+  const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
+  if (!jobs.complete) throw new Error("incomplete current train jobs");
+  const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true });
+  console.log(JSON.stringify({ run: id, attempt, fallback: [...tasks] }));
+  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify([...tasks]) + "\nattempt=" + attempt + "\n");
+}
+
+if (import.meta.url === "file://" + process.argv[1]) await main();

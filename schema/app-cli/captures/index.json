@@ -2965,6 +2965,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "unread",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "forecasts",
           "omission": true,
           "null": false,
@@ -3023,6 +3031,35 @@
         "jsonrpc",
         "id",
         "result"
+      ]
+    },
+    {
+      "file": "WireUnreadAcknowledgeParams.json",
+      "type": "WireUnreadAcknowledgeParams",
+      "optional": [],
+      "required": [
+        "ids"
+      ]
+    },
+    {
+      "file": "WireUnreadRecord.json",
+      "type": "WireUnreadRecord",
+      "optional": [],
+      "required": [
+        "id",
+        "source",
+        "subscriptionRef",
+        "windowId",
+        "severity",
+        "expiresAt"
+      ]
+    },
+    {
+      "file": "WireUnreadState.json",
+      "type": "WireUnreadState",
+      "optional": [],
+      "required": [
+        "records"
       ]
     }
   ]

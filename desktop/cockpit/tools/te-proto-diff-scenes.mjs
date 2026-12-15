@@ -51,6 +51,7 @@ function consent() {
   const data = readings();
   data.projection.rows = data.projection.rows.slice(0, 3).map((row, i) => ({ ...row, consent: 'unset', state: 'needs_consent', accounts: [], vendorKey: null,
     name: { en: ['Codex', 'Claude Code', 'Cursor'][i], zh: ['Codex', 'Claude Code', 'Cursor'][i] } }));
+  data.details.recentSessions = [];
   return data;
 }
 

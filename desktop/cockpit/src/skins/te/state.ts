@@ -42,6 +42,7 @@ export interface TE {
   page: number;
   scope: string;
   alerts: boolean;
+  openedUpdateReminder?: string;
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;

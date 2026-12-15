@@ -5,8 +5,8 @@
 //  - the material canvas itself (premultiplied RGBA from gl.readPixels, rows top-down) at DPR 2.
 // The material layer is the canvas only: no DOM text, ink or lamps.
 // Usage: PLAYWRIGHT_MODULE=<dir>/node_modules/playwright node capture-reference.mjs <d26-proto.html> <out dir>
-// Writes <out>/<theme>.scene.json (uniforms; with PARAMS_FROM=<Scenes dir> it keeps that dir's "params" table, which is
-// maintained by hand and is the material source of truth (D833)) and <out>/<theme>.rgba.gz
+// Writes <out>/<theme>.scene.json (uniforms; PARAMS_FROM=<Scenes dir> also copies the generated material parameters)
+// and <out>/<theme>.rgba.gz
 // (raw premultiplied canvas, not committed) plus <theme>.png (straight alpha, for people).
 import fs from "node:fs";
 import path from "node:path";

@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: MIT
+#if canImport(AppKit)
+import AppKit
+import Metal
+import ModelPlanShellInterface
+
+/// Shared body and navigation for a native TE window. Hosts provide their own pane content.
+@MainActor public final class TEWindowFrame: NSView {
+  public enum Finish: String, CaseIterable, Sendable { case silver, black }
+  public enum KeyStyle: Sendable { case light, grey, primary }
+
+  public let bodyView = NSView()
+  public private(set) var selectedSection: String?
+  public var onSelectSection: ((String) -> Void)?
+  public let finish: Finish
+  let surface: TELayout.Surface
+  private let palette: TEWindowPalette
+  private var pressedSection: String?
+  private let renderer: TEShellRenderer
+  private let template: TEShellScene
+  private let plate = NSImageView()
+  private let windowTitle = NSTextField(labelWithString: "")
+  private let navigation: [TELayout.Part]
+  public private(set) var navigationKeys: [NSButton] = []
+  private(set) var materialRenderCount = 0
+  private(set) var materialError: Error?
+  private var cachedPlate: PlateKey?
+  private struct PlateKey: Equatable {
+    let width, height, scale: Double
+    let selection: String?
+    let pressed: String?
+  }
+
+  public override var isFlipped: Bool { true }
+
+  public init(surface: TELayout.Surface, finish: Finish, device: MTLDevice? = MTLCreateSystemDefaultDevice(),
+              navigationTitles: [String: String] = [:]) throws {
+    self.surface = surface
+    self.finish = finish
+    palette = TEWindowPalette(finish: finish)
+    renderer = try TEShellRenderer(device: device)
+    template = try TEShellScene.bundled(finish.rawValue)
+    navigation = surface.parts.filter { $0.kind == .key && $0.section == "navigation" }
+      .sorted { ($0.focusIndex ?? Int.max) < ($1.focusIndex ?? Int.max) }
+    selectedSection = navigation.first?.id
+    super.init(frame: NSRect(x: 0, y: 0, width: surface.width, height: surface.height))
+    wantsLayer = true
+    layer?.masksToBounds = true
+    plate.imageScaling = .scaleAxesIndependently
+    plate.setAccessibilityElement(false)
+    addSubview(plate)
+    addSubview(bodyView)
+    windowTitle.alignment = .center
+    windowTitle.textColor = palette.title
+    windowTitle.setAccessibilityElement(false) // The window itself exposes the title.
+    addSubview(windowTitle)
+    for part in navigation {
+      let button = TEWindowSectionKey(title: navigationTitles[part.id] ?? part.id, palette: palette,
+                                     target: self, action: #selector(selectKey(_:)))
+      button.identifier = NSUserInterfaceItemIdentifier(part.id)
+      button.setAccessibilityIdentifier(part.id)
+      button.onHighlight = { [weak self] down in
+        guard let self else { return }
+        let newValue = down ? part.id : nil
+        guard self.pressedSection != newValue else { return }
+        self.pressedSection = newValue
+        self.needsLayout = true
+      }
+      if let last = navigationKeys.last { last.nextKeyView = button }
+      navigationKeys.append(button)
+      addSubview(button)
+    }
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+  public func makeWindow(title: String, above widgetLevel: NSWindow.Level? = nil) -> NSWindow {
+    let window = TEFrameWindow(contentRect: bounds, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                               backing: .buffered, defer: false)
+    install(in: window, title: title)
+    if let widgetLevel { window.level = NSWindow.Level(rawValue: widgetLevel.rawValue + 1) }
+    return window
+  }
+
+  public func install(in window: NSWindow, title: String) {
+    window.contentView = self
+    window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+    window.appearance = palette.appearance
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.backgroundColor = .clear
+    window.isOpaque = false
+    window.isReleasedWhenClosed = false
+    window.standardWindowButton(.zoomButton)?.isEnabled = false
+    window.contentMinSize = NSSize(width: surface.width, height: surface.height)
+    window.setContentSize(window.contentMinSize)
+    window.initialFirstResponder = navigationKeys.first
+    setTitle(title, in: window)
+    positionTrafficLights()
+  }
+
+  public func setTitle(_ title: String, in window: NSWindow) {
+    window.title = title
+    windowTitle.stringValue = title
+    let t = WindowDesign.Typography.self
+    windowTitle.font = TEWindowDrawing.font(size: t.titleSize, weight: t.titleWeight, text: title)
+  }
+
+  public func setDefaultKey(_ button: NSButton?) {
+    window?.defaultButtonCell?.keyEquivalent = ""
+    window?.defaultButtonCell = button?.cell as? NSButtonCell
+    button?.keyEquivalent = "\r"
+  }
+
+  public func setBodyHeight(_ height: CGFloat, reduceMotion: Bool) {
+    guard let window, height.isFinite, height >= 0 else { return }
+    let header = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
+    let wholeHeight = max(CGFloat(surface.height), height + CGFloat(header))
+    guard abs(bounds.height - wholeHeight) > 0.5 else { return }
+    let content = NSRect(x: 0, y: 0, width: surface.width, height: wholeHeight)
+    let size = window.frameRect(forContentRect: content).size
+    let frame = NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height)
+    window.setFrame(frame, display: true, animate: window.isVisible && !reduceMotion)
+  }
+
+  public func selectSection(_ id: String) {
+    guard selectedSection != id, navigation.contains(where: { $0.id == id }) else { return }
+    selectedSection = id
+    needsLayout = true
+  }
+
+  @objc private func selectKey(_ sender: NSButton) {
+    guard let id = sender.identifier?.rawValue else { return }
+    selectSection(id)
+    onSelectSection?(id)
+  }
+
+  public override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  public override func layout() {
+    super.layout()
+    let top = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
+    typealias T = WindowDesign.Typography
+    windowTitle.frame = NSRect(x: T.titleInset, y: T.titleTop, width: max(0, bounds.width - 2 * T.titleInset),
+                               height: T.titleHeight)
+    positionTrafficLights()
+    let navWidth = navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0
+    bodyView.frame = NSRect(x: navWidth, y: top, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - top))
+    for (key, part) in zip(navigationKeys, navigation) {
+      let r = part.rect
+      key.frame = NSRect(x: r.x, y: r.y, width: r.w, height: r.h)
+      key.setAccessibilityValue(part.id == selectedSection ? 1 : 0)
+    }
+    let key = PlateKey(width: bounds.width, height: bounds.height, scale: Double(window?.backingScaleFactor ?? 2),
+                       selection: selectedSection, pressed: pressedSection)
+    if key != cachedPlate, key.width > 0, key.height > 0 {
+      cachedPlate = key
+      do {
+        try renderPlate(key)
+        materialError = nil
+      } catch {
+        materialError = error
+      }
+    }
+  }
+
+  private func positionTrafficLights() {
+    guard let window, let close = window.standardWindowButton(.closeButton), let parent = close.superview else { return }
+    let first = convert(close.frame, from: parent)
+    let offset = NSPoint(x: WindowDesign.Traffic.left - first.minX, y: WindowDesign.Traffic.centerY - first.midY)
+    guard offset != .zero else { return }
+    for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(kind), let container = button.superview else { continue }
+      let current = convert(button.frame, from: container)
+      button.frame = convert(current.offsetBy(dx: offset.x, dy: offset.y), to: container)
+    }
+  }
+
+  private func renderPlate(_ key: PlateKey) throws {
+    let pad = 64.0
+    let size = [key.width, key.height]
+    let canvas = size.map { $0 + 2 * pad }
+    var uniforms = template.uniforms
+    uniforms["uCanvas"] = canvas
+    uniforms["uOrigin"] = [pad, pad]
+    uniforms["uDevice"] = size
+    uniforms["uPlateR"] = [WindowDesign.Plate.radius]
+    uniforms["uPlateRR"] = [WindowDesign.Plate.radius]
+    uniforms["uKnob"] = [-1000, -1000, 0, 0]
+    uniforms["uThumb"] = [0, 0, 0, 0]
+    let keys = navigation.prefix(TEShellUniforms.partSlots)
+    let screens = surface.parts.filter { $0.kind == .lcd }.prefix(TEShellUniforms.partSlots - keys.count)
+    func box(_ part: TELayout.Part) -> [Double] {
+      let r = part.rect
+      return [r.x, r.y, r.w, r.h]
+    }
+    uniforms["uNB"] = [Double(keys.count)]
+    uniforms["uB"] = keys.flatMap(box)
+    uniforms["uBP"] = keys.flatMap { part in
+      [WindowDesign.Key.radius, 0, part.id == key.selection ? 1 : 0, part.id == key.pressed ? WindowDesign.Key.pressDepth : 0]
+    }
+    uniforms["uNW"] = [Double(screens.count)]
+    uniforms["uW"] = screens.flatMap(box)
+    uniforms["uWP"] = Array(repeating: [9.0, 3, 7, 4], count: screens.count).flatMap { $0 }
+    let scene = TEShellScene(theme: template.theme, source: template.source, browser: template.browser, size: size,
+                             pixels: canvas.map { Int(($0 * key.scale).rounded()) }, dpr: key.scale,
+                             uniforms: uniforms, params: template.params)
+    let selectionLamps = surface.parts.filter {
+      $0.kind == .lamp && key.selection != nil && $0.parent == key.selection
+    }
+    let animator = TEShellAnimator(clock: TEManualClock())
+    animator.reduceMotion = true
+    animator.setLamps(Dictionary(uniqueKeysWithValues: selectionLamps.map { ($0.id, .orange) }))
+    let bitmap = try renderer.render(scene, frame: animator.nextFrame() ?? .rest, layout: surface)
+    plate.image = NSImage(data: try bitmap.pngData())
+    plate.frame = NSRect(x: -pad, y: -pad, width: canvas[0], height: canvas[1])
+    materialRenderCount += 1
+  }
+
+  public static func makeKey(_ title: String, style: KeyStyle, finish: Finish) -> NSButton {
+    TEWindowActionKey(title: title, style: style, palette: TEWindowPalette(finish: finish))
+  }
+
+  public static func makeReadout(_ text: String, empty: Bool = false, finish: Finish) -> TEWindowReadout {
+    TEWindowReadout(text: text, empty: empty, finish: finish)
+  }
+
+  public static func makePopup(_ options: [String], selected: Int, finish: Finish) -> NSPopUpButton {
+    TEWindowPopupKey(options: options, selected: selected, palette: TEWindowPalette(finish: finish))
+  }
+}
+
+private final class TEFrameWindow: NSWindow {
+  override func cancelOperation(_ sender: Any?) { performClose(sender) }
+
+  /// Command-W closes the window. A menu bar app has no Close item in a main menu to carry the shortcut.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
+#endif

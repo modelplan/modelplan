@@ -21,7 +21,7 @@ const context=data=>({model:{data},appearance:{locale},glance:false,rows:[row],r
  local:v=>typeof v==='string'?v:v[locale==='zh-CN'?'zh':'en'],text:key=>words[key]??key,shortTime:()=>'',since:()=>''});
 
 test('F05: a production-shaped reply (no DeepSeek cost bucket) shows the wallet and no spend labels',()=>{
- const html=quotaRowsHTML(context({projection:{rows:[]},subscriptions:[]}),undefined,[row],now);
+ const html=quotaRowsHTML(context({projection:{rows:[]},subscriptions:[]}),undefined,[row],now,true);
  assert.match(html,/\$10\.00/);
  assert.match(html,new RegExp(words.walletBalance));
  assert.doesNotMatch(html,new RegExp(words.today+'|'+words.sevenDays));
@@ -31,6 +31,6 @@ test('F05: even an injected list-price bucket never becomes a DeepSeek spend cel
  const history={version:1,cost:{basis:'api-list-price',currency:'USD',pricesAsOf:null,models:{today:[],recent7d:[],recent30d:[]},hourly:[],
   daily:[{at:'2026-12-01',source:'deepseek',estimatedUsd:17.6,pricedTokens:1,unpricedTokens:0}]},
   subscriptions:[{subscriptionRef:'sub-deepseek',sources:[{source:'deepseek'}]}]};
- const html=quotaRowsHTML(context({projection:{rows:[]},subscriptions:[],history}),undefined,[row],now);
+ const html=quotaRowsHTML(context({projection:{rows:[]},subscriptions:[],history}),undefined,[row],now,true);
  assert.doesNotMatch(html,/17\.6|\$18/);
 });

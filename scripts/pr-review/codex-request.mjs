@@ -13,8 +13,8 @@
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { feed, isTrusted, parseGlmTiers, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
-import { codexNext, codexState, fallbackBody, readCodex, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
+import { dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, prRunScope, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
+import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodex, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
@@ -29,7 +29,8 @@ const me = await gh.get(`${api}/user`);
 if (!isTrusted(me)) fail("the comment token does not belong to the trusted account");
 const now = env.CODEX_NOW ? Date.parse(env.CODEX_NOW) : Date.now();
 const runUrl = env.RUN_URL ?? "";
-const codexOn = env.CODEX_REVIEW_MODE === "on";
+const autoReview = env.CODEX_AUTO_REVIEW === "on";
+const codexOn = autoReview || env.CODEX_REVIEW_MODE === "on";
 const watchOn = env.VERDICT_WATCH_MODE === "on";
 const dispatchReviewer = (n) => gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n) } });
 
@@ -38,12 +39,24 @@ async function one(n, triggerSha = "") {
   const head = String(pr?.head?.sha ?? "");
   if (triggerSha && triggerSha !== head) return say(`#${n}: the trigger was for ${triggerSha.slice(0, 8)}, head is ${head.slice(0, 8)}`);
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
+  const highRisk = autoReview && highRiskLabel(pr.labels);
   const items = feed(comments, reviews);
+  const syncCandidate = highRisk && dataSyncRunId(pr);
+  // A bot-opened, labelled PR is eligible only through the same admission proof as the merge gate.
+  const admittedDataSync = !!syncCandidate &&
+    !dataSyncProblem({ pr, files, items, sync: await readDataSyncEvidence(gh, pr) });
+  if (syncCandidate && !admittedDataSync) return say(`#${n}: waiting for data-sync admission and its local review`);
+  if (autoReview) {
+    const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync });
+    if (resolved) say(`#${n} @ ${head.slice(0, 8)}: resolved ${resolved} outdated Codex thread(s)`);
+  }
   const { tier, cls, codexDecided } = prRoute(pr, files, items, codexOn);
   let ciGreen = !!triggerSha;
   if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
-    const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=pull_request&per_page=20`)).workflow_runs ?? [];
-    const last = runs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+    const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
+    const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${event}&per_page=20`)).workflow_runs ?? [];
+    const scoped = admittedDataSync ? runs.filter(prRunScope(pr)) : runs;
+    const last = scoped.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
     ciGreen = !!last && last.status === "completed" && last.conclusion === "success";
   }
   // Verdict watch (every tier and class): a review at this head without a machine-readable verdict.
@@ -68,21 +81,23 @@ async function one(n, triggerSha = "") {
   }
   if (!codexOn) return;
   // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
-  const reviewed = reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
+  const reviewed = !highRisk && reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
   // AUD-04: a completed Codex review suppresses the fallback only when the gate can read a pass or block from it (the shared evaluator).
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
-  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, log: (x) => console.log(JSON.stringify(x)) })).state);
-  const next = codexNext({ pr, comments, routine: (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, reviewed, codexUsable, now });
+  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, strictSummary: autoReview, log: (x) => console.log(JSON.stringify(x)) })).state);
+  const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, admittedDataSync, reviewed, codexUsable, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   // Re-read right before writing: a newer head makes this action stale.
-  if ((await gh.get(`/pulls/${n}`))?.head?.sha !== head) return say(`#${n}: head moved; nothing posted`);
+  const current = await gh.get(`/pulls/${n}`);
+  if (current?.head?.sha !== head || admittedDataSync && !highRiskLabel(current.labels)) return say(`#${n}: review target changed; nothing posted`);
   if (next.action === "request") {
     await gh.post(`/issues/${n}/comments`, { body: requestBody(head) });
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
   }
   // AUD-07: same order as above: the CODEX-FALLBACK marker (codexNext stops on it) is posted only after the dispatch was accepted. If the
   // marker post then fails, the next sweep dispatches once more, which only repeats a review of the same head.
+  if (highRisk) return say(`#${n} @ ${head.slice(0, 8)}: Codex ${next.reason}, high-risk review still required`);
   await dispatchReviewer(n);
   await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl) });
   say(`#${n} @ ${head.slice(0, 8)}: Codex fallback (${next.reason}); dispatched the workflow reviewer`);
@@ -94,7 +109,7 @@ if (input) {
   await one(Number(input), String(env.TRIGGER_SHA ?? "").toLowerCase());
 } else {
   const open = await gh.all("/pulls?state=open&base=main", null, 300);
-  for (const p of open.filter((x) => !x.draft && isTrusted(x.user) && x.user?.id === TRUSTED.id)) {
+  for (const p of open.filter((x) => !x.draft && (isTrusted(x.user) && x.user?.id === TRUSTED.id || autoReview && highRiskLabel(x.labels) && dataSyncRunId(x)))) {
     try { await one(p.number); } catch (e) { console.error(`codex-request: #${p.number}: ${String(e?.message || e).slice(0, 200)}`); }
   }
 }

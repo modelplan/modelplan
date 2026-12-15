@@ -9,6 +9,7 @@ fidelity harness all read it; nothing else may hold a copy.
 | `source`, `props`, `themes`, `constants` | boxes, colours, radii, shadows, press curves and code thresholds measured per finish | `npm run fidelity:tokens --prefix desktop/cockpit` (browser, run through `heavy --exclusive`) |
 | `tok26` | every duration, curve and threshold of the interaction layer, including `wgHide` (widget auto-hide) | read from the prototype by `npm run fidelity:params` |
 | `light89` | the shader light block (sun smoothstep, cast, slot, depth, lip) | same |
+| `lampInk` | near/far D26 shadow geometry and coverage, per-finish lens profiles, D873 tier ink, and DPR 2 raster sampling corrections | P2-15 design review §2.1–2.5 and the frozen WebKit comparison |
 | `lcdEdge` | section 16 large-screen edge: wall 2.4 + seal 0.8 + print 2.8 = 6 px, corner radii 9 / 6.6 / 5.8 / 3 | contour widths read from the prototype, radii declared |
 | `knobAddendum` | b14-owner-99 knob rules; names in `tuneOnDevice` are first guesses to tune on a real Mac | declared |
 
@@ -22,6 +23,5 @@ record which one the table was read from. `fidelity:snapshot` copies it in, loca
 
 - `generated/te-params.ts`: `teParams`, for the web skin.
 - `desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift`: `TEDesignParams.<Section>.<Group>.<name>`, for the native shell.
-- `generated/scene-params.json`: the hook for P2-14. The Metal scene files in `desktop/official-visuals/te-shell` take their shader constants
-  (WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89, LIP89), the light89 smoothstep edges and the corner radii from here; that PR adds the
-  generator step and a `--check` for the scene files. This table does not edit them.
+- `generated/scene-params.json`: shared Metal parameters (light89 smoothstep, WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89, LIP89 and the section 16 LCD radii).
+- Both bundled Metal scenes combine those parameters with the D845 capture and finish values in `desktop/official-visuals/te-shell/deck-scene.source.json`. Edit shared values in `params.json` and Metal-only values in the reserved scene source, then run the same generator. `--check` verifies both bundled scenes.

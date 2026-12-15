@@ -51,29 +51,44 @@ public final class TEShellRenderer {
   }
 
   /// Uniform bytes for a scene at a device pixel ratio (the scene's own when nil).
-  public func uniforms(_ scene: TEShellScene, dpr: Double? = nil) throws -> [Float] {
-    var o: [String: [Double]] = [:]
+  public func uniforms(_ scene: TEShellScene, dpr: Double? = nil,
+                       frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil) throws -> [Float] {
+    var o = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr ?? scene.dpr).overrides
     if let dpr { o["uDpr"] = [dpr] }
     return try TEShellUniforms.pack(scene.uniforms, overrides: o)
   }
 
   /// Encodes one full-target draw of the scene.
-  public func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer) throws {
+  public func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
+                     frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil) throws {
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
-    var u = try uniforms(scene, dpr: dpr)
+    var dynamic = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr)
+    dynamic.overrides["uDpr"] = [dpr]
+    var u = try TEShellUniforms.pack(scene.uniforms, overrides: dynamic.overrides)
     var k = try TEShellParams.pack(scene.params, overrides: parameterOverrides)
     guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("render encoder") }
     enc.setRenderPipelineState(pipeline)
     enc.setFragmentBytes(&u, length: u.count * MemoryLayout<Float>.stride, index: 0)
     enc.setFragmentBytes(&k, length: k.count * MemoryLayout<Float>.stride, index: 1)
+    enc.setFragmentBytes(&dynamic.overlay, length: dynamic.overlay.count * MemoryLayout<Float>.stride, index: 2)
+    TEShellDynamicUniforms.lampInk.withUnsafeBytes { ink in
+      if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 3) }
+    }
+    let windowInk = layout?.id == "settings"
+      ? TEWindowMaterial.ink(black: scene.uniforms["uNight"]?.first == 1)
+      : TEWindowMaterial.emptyInk
+    windowInk.withUnsafeBytes { ink in
+      if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 4) }
+    }
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
   }
 
   /// Offscreen render. Returns premultiplied RGBA8, rows top-down, plus the size in pixels.
-  public func render(_ scene: TEShellScene, dpr: Double? = nil) throws -> TEShellImage {
+  public func render(_ scene: TEShellScene, dpr: Double? = nil,
+                     frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil) throws -> TEShellImage {
     let r = dpr ?? scene.dpr
     let c = scene.canvasPoints
     let w = Int((c.width * r).rounded()), h = Int((c.height * r).rounded())
@@ -85,7 +100,7 @@ public final class TEShellRenderer {
           let cb = queue.makeCommandBuffer() else { throw TEShellError.encode("resources") }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = tex
-    try encode(scene, dpr: r, into: pass, commandBuffer: cb)
+    try encode(scene, dpr: r, into: pass, commandBuffer: cb, frame: frame, layout: layout)
     guard let blit = cb.makeBlitCommandEncoder() else { throw TEShellError.encode("blit") }
     blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
               sourceSize: MTLSize(width: w, height: h, depth: 1), to: out, destinationOffset: 0,
