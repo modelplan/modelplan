@@ -31,12 +31,14 @@ public struct DockCardInteraction:Sendable {
     public static let leaveSample:TimeInterval=0.150
     public private(set) var visibility:DockCardVisibility = .hidden
     public private(set) var nextDeadline:TimeInterval?
+    public private(set) var closedOnPointerLeave = false
     public var pendingHoverID: String? { hoverAt == nil ? nil : hovered }
     private var hovered:String?,hoverAt:TimeInterval?,leaveAt:TimeInterval?,lastTime:TimeInterval?
     private var catalogue=Set<String>()
     public init(){}
-    public mutating func step(catalogue:[String],hoveredID:String?,insideShared:Bool?,parentOwnsHide:Bool,parentExpanded:Bool,menuActuallyOpen:Bool,pressedOutside:Bool=false,carrying:Bool=false,hoverDelay:TimeInterval=0,at now:TimeInterval)throws{
+    public mutating func step(catalogue:[String],hoveredID:String?,insideShared:Bool?,parentOwnsHide:Bool,parentExpanded:Bool,menuActuallyOpen:Bool,pressedOutside:Bool=false,carrying:Bool=false,hoverDelay:TimeInterval=0,leaveDelay:TimeInterval=Self.leaveSample,at now:TimeInterval)throws{
         try time(now)
+        closedOnPointerLeave = false
         guard !catalogue.contains(""),Set(catalogue).count==catalogue.count else{throw DockLogicError.invalidCatalogue}
         self.catalogue=Set(catalogue)
         if let current=visibility.subscriptionID,!self.catalogue.contains(current){dismiss()}
@@ -60,18 +62,19 @@ public struct DockCardInteraction:Sendable {
         // The first outside sample arms the leave sample; renewed inside evidence cancels it.
         if visibility == .hidden || insideShared != false || menuActuallyOpen{leaveAt=nil}
         else{
-            if leaveAt==nil{leaveAt=now+Self.leaveSample}
+            if leaveAt==nil{leaveAt=now+leaveDelay}
             if now >= leaveAt! {
                 visibility = .hidden; leaveAt = nil
+                closedOnPointerLeave = true
                 if pendingHoverID == nil { hovered = nil }
             }
         }
         nextDeadline = [leaveAt, hoverAt].compactMap { $0 }.min()
     }
-    public mutating func dismiss(){visibility = .hidden;hoverAt=nil;leaveAt=nil;nextDeadline=nil}
+    public mutating func dismiss(){visibility = .hidden;hoverAt=nil;leaveAt=nil;nextDeadline=nil;closedOnPointerLeave=false}
     public mutating func suspend(){
         visibility = .hidden
-        hoverAt=nil;leaveAt=nil;nextDeadline=nil;hovered=nil
+        hoverAt=nil;leaveAt=nil;nextDeadline=nil;hovered=nil;closedOnPointerLeave=false
     }
     private mutating func time(_ now:TimeInterval)throws{
         guard now.isFinite,now>=0,lastTime.map({now >= $0}) ?? true else{throw DockLogicError.invalidTime};lastTime=now

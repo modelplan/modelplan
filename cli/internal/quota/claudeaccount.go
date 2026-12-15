@@ -24,6 +24,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -33,6 +34,12 @@ func init() { registerReaderAdapter(claudeAdapter{}) }
 
 func (claudeAdapter) Detect(context.Context) adapterTarget {
 	return adapterTarget{profiles: claudeProfiles()}
+}
+
+func (claudeAdapter) Vendor() string { return "claude" }
+
+func (claudeAdapter) Routes() []contract.Route {
+	return []contract.Route{{ID: "claude.saved_login", Permission: consent.ScopeClaudeAccountUsageSavedLogin, Priority: 1, BudgetGroup: "claude.account_usage"}}
 }
 
 func (claudeAdapter) ConsentScope() string    { return consent.ScopeClaudeAccountUsageSavedLogin }

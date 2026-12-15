@@ -16,6 +16,7 @@ import XCTest
   var shown = false, offersDeck = false, displays = 0, privateVisible = false, loads = 0, discarded = false
   var presents: [Bool] = []
   var scopes: [String] = []
+  var news: [[CockpitNewsItem]] = []
   var renderOnDisplay = true
   private var sequence = 0
   init(_ context: CockpitEngineContext) {
@@ -68,6 +69,7 @@ import XCTest
   func updateAppearance(_ appearance: CockpitAppearance) {}
   func updateScope(_ key: String) { scopes.append(key) }
   func updateRange(_ value: CockpitRange) {}
+  func setNews(_ items: [CockpitNewsItem]) { news.append(items) }
   func setSeen(_ ids: [String]) {}
   func setDetected(_ tools: [CockpitDetectedTool], idle: Bool) {}
   func clearPrivateViews(adopting: CockpitEngineContext?) async {
@@ -112,6 +114,67 @@ final class CoordinatorGlanceTests: XCTestCase {
   private func delivery(_ generation: UInt64 = 3) -> EngineDeliveryContext {
     EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
                           floor: .init(storeEpoch: "synthetic", generation: generation), revision: 2)
+  }
+
+  @MainActor func testEarlyGlanceGetsItsFirstReplyWhenTheEngineConnects() async throws {
+    var glance: GlancePageProbe?
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
+    let client = HeldClient()
+    coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+
+    coordinator.showGlance(offersDeck: true) {}
+    XCTAssertTrue(coordinator.glancePresented, "a visible panel stays requested before the first context")
+    XCTAssertNil(glance)
+    await requests(client, 0)
+
+    let context = delivery()
+    await coordinator.consume(.clearPrivateViews(.init(revision: 1, reason: .generationAdvanced, previous: nil, nextFloor: context.floor)))
+    await coordinator.consume(.context(context))
+    let page = try XCTUnwrap(glance)
+    XCTAssertEqual(page.presents, [true])
+    XCTAssertTrue(page.offersDeck)
+    await requests(client, 1)
+    await coordinator.consume(try reply(try fixture(), context))
+    XCTAssertEqual(page.displays, 1)
+    await client.complete()
+    await coordinator.shutdown()
+    await client.stop()
+  }
+
+  @MainActor func testEarlyGlanceClosedBeforeConnectingStaysHidden() async throws {
+    var glance: GlancePageProbe?
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
+    let client = HeldClient()
+    coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+    coordinator.showGlance(offersDeck: false) {}
+    XCTAssertTrue(coordinator.glancePresented)
+    coordinator.hideGlance()
+    await coordinator.consume(.context(delivery()))
+    XCTAssertEqual(try XCTUnwrap(glance).presents, [])
+    await requests(client, 0)
+    await coordinator.shutdown()
+    await client.stop()
+  }
+
+  @MainActor func testGlanceGetsTheSharedNewsClockBeforeLoadAndWhenItChanges() async throws {
+    var glance: GlancePageProbe?
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
+    let retired = CockpitNewsItem(id: "published-reset", status: .announced, until: nil)
+    coordinator.newsItems = [retired]
+    coordinator.glanceEnabled = true
+    await coordinator.consume(.context(delivery()))
+    let page = try XCTUnwrap(glance)
+    XCTAssertEqual(page.news, [[retired]])
+    let live = CockpitNewsItem(id: "published-reset", status: .announced, until: Date().addingTimeInterval(600))
+    coordinator.newsItems = [live]
+    coordinator.newsItems = [retired]
+    XCTAssertEqual(page.news, [[retired], [live], [retired]])
+    await coordinator.shutdown()
   }
 
   @MainActor func testD695F01AShownGlanceIsFedByItsOwnQueryWhileTheDeckIsClosedAndEmptiesWhenHidden() async throws {
@@ -235,11 +298,17 @@ final class CoordinatorGlanceTests: XCTestCase {
     }
     XCTAssertEqual(asked, [.glanceToDeck, .glanceEscape, .glanceDismiss, .retryReadings])
     let member = try XCTUnwrap(CockpitMemberScopes.keys(data).first { $0 != "all" })
+    XCTAssertThrowsError(try page.act("glanceOpenMember", key: "all"))
+    XCTAssertThrowsError(try page.act("glanceOpenMember", key: "ffffffffffffffff"))
+    guard case .action(let handoff) = try page.act("glanceOpenMember", key: member) else { return XCTFail("glanceOpenMember") }
+    page.onIntent?(handoff)
+    XCTAssertEqual(asked.last, .glanceOpenMember(member))
+    XCTAssertEqual(coordinator.selectedScope, "all", "the entry router applies selection when it opens the Deck")
     guard case .action(let select) = try page.act("scopeSelect", key: member) else { return XCTFail("scopeSelect") }
     page.onIntent?(select)
     XCTAssertEqual(coordinator.selectedScope, member)
     XCTAssertEqual(page.scopes.last, member, "the scope is echoed to Glance")
-    XCTAssertEqual(asked.count, 4, "the scope stays in the coordinator")
+    XCTAssertEqual(asked.count, 5, "the scope stays in the coordinator")
     await client.complete()
     await coordinator.shutdown(); await client.stop()
   }
@@ -256,6 +325,48 @@ final class CoordinatorGlanceTests: XCTestCase {
     deck.load(); deck.present(true, offersDeck: false)
     XCTAssertThrowsError(try deck.state.glance(offersDeck: true))
     XCTAssertThrowsError(try deck.act("glanceToDeck"))
+  }
+
+  @MainActor func testGlanceCanHandOffAnIndexedMemberOnlyFromItsCurrentReply() async throws {
+    let original = try fixture()
+    var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+    var projection = try XCTUnwrap(raw["projection"] as? [String: Any])
+    var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+    let accounts = try XCTUnwrap(rows[0]["accounts"] as? [[String: Any]])
+    var fallback = try XCTUnwrap(accounts.first)
+    fallback.removeValue(forKey: "subscriptionRef")
+    fallback.removeValue(forKey: "accountLocator")
+    rows[0]["accounts"] = [fallback, fallback]
+    projection["rows"] = rows
+    raw["projection"] = projection
+    let data = try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: raw))
+    let member = "codex#saved_login_api#2"
+    XCTAssertTrue(CockpitMemberScopes.keys(data).contains(member))
+
+    var page: GlancePageProbe?
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let glance = GlancePageProbe($0); page = glance; return glance }
+    coordinator.onGlanceIntent = { [weak coordinator] intent in
+      if case .glanceOpenMember(let key) = intent { coordinator?.selectScope(key) }
+    }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+    let current = delivery()
+    await coordinator.consume(.context(current))
+    coordinator.showGlance(offersDeck: false) {}
+    await requests(client, 1)
+    await coordinator.consume(try reply(data, current))
+    let glance = try XCTUnwrap(page)
+    coordinator.selectScope(member)
+    XCTAssertEqual(coordinator.selectedScope, "all", "an app request alone cannot use a positional identity")
+    guard case .action(let intent) = try glance.act("glanceOpenMember", key: member) else { return XCTFail("glanceOpenMember") }
+    glance.onIntent?(intent)
+    XCTAssertEqual(coordinator.selectedScope, member)
+    await coordinator.consume(try reply(original, current))
+    XCTAssertEqual(coordinator.selectedScope, "all", "the index is retired on a new reply")
+    XCTAssertThrowsError(try glance.act("glanceOpenMember", key: member))
+    await client.complete()
+    await coordinator.shutdown(); await client.stop()
   }
 }
 

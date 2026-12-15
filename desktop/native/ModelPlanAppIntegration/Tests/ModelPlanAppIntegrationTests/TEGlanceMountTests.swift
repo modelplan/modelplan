@@ -46,6 +46,15 @@ import ModelPlanWire
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
 
+    private func waitForPage(_ web: WKWebView, _ expression: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(8)
+        while ContinuousClock.now < deadline {
+            if (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("Glance did not show \(expression)", file: file, line: line)
+    }
+
     /// ghglm-1704-6 and F01 through the real menu-bar entry: the status button's click (`handleStatusClick`) goes through
     /// the production performers to the real Glance panel, which mounts the page in its content host and grows only
     /// after the page drew; click, click, click-away and the page's own 展开 key all go through the state machine.
@@ -55,15 +64,18 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-mount-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
-        _ = try await store.update { $0.skin = .teSilver }
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
+            helper: helper, official: nil)
         let console = DeckConsole()
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: bundle.appendingPathComponent("Contents/Helpers/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
-            createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
         defer { app.removeStatusItem(); app.composition.dock.close() }
-        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .teSilver)
+        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .graphite, "the release does not write a TE skin preference")
         app.installStatusItem(); app.renderMenu()
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")
         XCTAssertNotNil(glance.content, "the factory installs the page content")
@@ -76,6 +88,7 @@ import ModelPlanWire
         // Click: the panel is up at opacity 0 with the page mounted; it grows once the page has drawn.
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        XCTAssertEqual(console.shows, 0, "a plain click on the packaged beta mark opens Glance first")
         let panel = try XCTUnwrap(glance.panel)
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(panel.frame.size, CGSize(width: 352, height: 396))
@@ -174,6 +187,7 @@ import ModelPlanWire
                                                                         ownerTest: true, official: official)
         let executable = bundle.appendingPathComponent("Contents/Helpers/modelplan")
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en"])
+        try await store.update { $0.language = .english; $0.followsSystemLanguage = false }
         let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
         owner.adoptAppearance(await store.snapshot(), applied: nil)
         owner.prepare()
@@ -190,6 +204,7 @@ import ModelPlanWire
         }
         let client = GlanceEngine()
         coordinator.bind(client: client)
+        addTeardownBlock { await client.stop() }
         let content = TEGlancePageContent(owner: owner, coordinator: coordinator)
 
         var environment = TEGlanceWindow.Environment()
@@ -206,6 +221,12 @@ import ModelPlanWire
         content.enabled = true
         defer { coordinator.glanceEnabled = false; glance.handOffToDeck() }
 
+        let detected = CockpitDetectedTool(id: "zai", name: "ZCode", detected: true, quotaSources: ["runtime"])
+        coordinator.detectedTools = [detected]
+        entry.handle(.markClick)
+        let panel = try XCTUnwrap(glance.panel)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertNil(coordinator.glancePage, "the mark opens before the engine is ready")
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
                                              floor: .init(storeEpoch: "te-glance", generation: 1), revision: 1)
         await coordinator.consume(.context(delivery))
@@ -213,12 +234,9 @@ import ModelPlanWire
         let web = try XCTUnwrap(page.view as? WKWebView)
         XCTAssertTrue(glance.contentHost.subviews.contains(web), "the page's web view is in the panel's content host")
 
-        entry.handle(.markClick)
-        let panel = try XCTUnwrap(glance.panel)
-        XCTAssertTrue(panel.isVisible)
         var asked = false
         for _ in 0..<600 where !asked { asked = await client.requests > 0; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(asked, "the shown Glance asks the engine (the Deck is closed)")
+        XCTAssertTrue(asked, "a single mark click before connection still asks for the first engine reply")
         let data = try sixSubscriptions()
         await coordinator.consume(.response(requestID: .string("te-glance"), .cockpit(.init(envelope: try WireEnvelope(
             sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation,
@@ -239,6 +257,7 @@ import ModelPlanWire
         }
         XCTAssertTrue(seen.hasPrefix("4|4|"), "one bank of four quota rows showing the engine's 61% (saw \(seen))")
         XCTAssertTrue(seen.contains("1/2"), "the bank pager reads 1/2 › (saw \(seen))")
+        try await waitForPage(web, "!document.querySelector('[data-act=\"consent-review:zai\"]')")
         await waitFor(.open, glance)
         XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)
 
@@ -254,6 +273,26 @@ import ModelPlanWire
         XCTAssertTrue(emptied, "a closed Glance keeps no readings")
         XCTAssertEqual(routed, [], "nothing but the mark opened and closed it")
         await client.complete()
+
+        // F02: a client that has not negotiated managed Subscriptions can still show a detection-only disclosure.
+        // The normal coordinator assertion above covers the current managed path. This real page covers the fallback
+        // bridge receipts without relying on a JavaScript-generated click (the page accepts only trusted clicks).
+        let fallback = try owner.makeGlancePage(context: page.bridge.context)
+        let fallbackWeb = try XCTUnwrap(fallback.view as? WKWebView)
+        let host = NSPanel(contentRect: panel.frame, styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        host.contentView = fallbackWeb
+        host.orderFrontRegardless()
+        defer { fallback.discard(); host.orderOut(nil) }
+        let consentRow = "document.querySelector('[data-act=\"consent-review:zai\"]')"
+        let source = consentRow + "?.closest('.te-first-row')?.querySelector('small')?.textContent.includes('local runtime interface')"
+        fallback.setDetected([detected], idle: true)
+        fallback.present(true, offersDeck: false)
+        try await waitForPage(fallbackWeb, source)
+        fallback.present(false, offersDeck: false)
+        try await waitForPage(fallbackWeb, "!" + consentRow)
+        fallback.present(true, offersDeck: false)
+        try await waitForPage(fallbackWeb, source)
     }
 }
 

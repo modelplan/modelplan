@@ -20,7 +20,7 @@ export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'openReaderPermissions'|'glanceToDeck'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -391,7 +391,7 @@ export class CockpitBridge {
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','openReaderPermissions','glanceToDeck','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
+    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
     // #1756: Glance hands a consent disclosure to the Deck, by the tool's id.
     if(action==='glanceConsent') {
       if(!tool||!identity(tool))return false;
@@ -428,8 +428,8 @@ export class CockpitBridge {
       if(!this.hasDisplay||!tool||(tool!=='all'&&!this.scopeMembers.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
     }
-    if(action==='scopeSelect') {
-      if(!this.hasDisplay||!tool||(tool!=='all'&&!this.scopeMembers.has(tool)))return false;
+    if(action==='scopeSelect'||action==='glanceOpenMember') {
+      if(!this.hasDisplay||!tool||(tool==='all'?action==='glanceOpenMember':!this.scopeMembers.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
     }
     // D63: a click on a still rocket opens the field focused on it, by the published display name the still and the

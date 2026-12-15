@@ -39,9 +39,14 @@ struct StatusNoticePresentation {
     private var statusPressPending = false
     private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
         in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
+    var usesPackagedTEDeck = false
     private var usesTEMenuBar: Bool {
-        guard edition == .official, let skin = composition.latestSettings?.effective.skin.rawValue else { return false }
-        return skin == "teSystem" || skin == "teSilver" || skin == "teBlack"
+        guard edition == .official else { return false }
+        if usesPackagedTEDeck { return true }
+        switch composition.latestSettings?.effective.skin.rawValue {
+        case "teSystem", "teSilver", "teBlack": return true
+        default: return false
+        }
     }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
@@ -298,6 +303,19 @@ struct StatusNoticePresentation {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
         setupLaunched = true; renderMenu()
         await firstRunFlow?.presentSetupAtLaunch()
+    }
+    /// SWIFT-03: shows the settings recovery notice; tests replace it.
+    var presentSettingsRecoveryNotice: @MainActor (SettingsRecoveryNotice.Message) -> Void = SettingsRecoveryNotice.present
+    private var settingsRecoveryNoticeShown = false
+    /// SWIFT-03: the store could not read the settings document at launch (it restored defaults, or runs read-only).
+    /// The store already marked onboarding finished, so first run stays closed; this tells the person once.
+    private func noticeSettingsRecoveryOnce() async {
+        guard !settingsRecoveryNoticeShown, let status = await settings.editor.store.foundationStatus(),
+              let recovery = status.recovery else { return }
+        settingsRecoveryNoticeShown = true
+        DiagnosticsLog.shared.notice("settings", "settings document unreadable failure=\(recovery.failure) restored=\(recovery.backup != nil)")
+        let language = settings.editor.snapshot?.preferences.language ?? .fallback
+        presentSettingsRecoveryNotice(SettingsRecoveryNotice.message(recovery, original: status.path, language: language))
     }
     /// The local presence check that lists tool rows before the reader answers (E2). Tests replace it.
     public var firstRunPresence: FirstRunPresenceDetector = .live()
@@ -997,6 +1015,7 @@ struct StatusNoticePresentation {
         updateSystemAccessibility(SettingsWindowController.systemEnvironment())
         await settings.reload()
         guard !terminating else { return }
+        await noticeSettingsRecoveryOnce()
         // Saved chords exist only after the store has loaded.
         if let preferences = settings.editor.snapshot?.preferences {
             registerShortcuts(openCockpit: preferences.openShortcut, toggleDock: preferences.dockShortcut)

@@ -4,6 +4,20 @@ import ModelPlanDock
 
 public enum TESurfaceEdit: Sendable {
     case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), tourSeen(Bool)
+    case dismissSubscription(String, Bool)
+
+    static let keys: Set<SettingKey> = [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest]
+
+    init(key: SettingKey, value: String) throws {
+        switch (key, SettingsTheme(rawValue: value), Bool(value)) {
+        case (.teAppearance, let theme?, _): self = .appearance(theme)
+        case (.teContrast, _, let flag?): self = .contrast(flag)
+        case (.teKeySounds, _, let flag?): self = .keySounds(flag)
+        case (.teHaptics, _, let flag?): self = .haptics(flag)
+        case (.teSelfTest, _, let flag?): self = .selfTest(flag)
+        default: throw SettingsError.invalidPreference
+        }
+    }
 
     func apply(to preferences: inout SettingsPreferences) {
         switch self {
@@ -13,6 +27,10 @@ public enum TESurfaceEdit: Sendable {
         case .haptics(let value): preferences.te.haptics = value
         case .selfTest(let value): preferences.te.selfTest = value
         case .tourSeen(let value): preferences.te.tourSeen = value
+        case .dismissSubscription(let key, let dismiss):
+            var dismissed = Set(preferences.te.dismissedSubscriptions ?? [])
+            if dismiss { dismissed.insert(key) } else { dismissed.remove(key) }
+            preferences.te.dismissedSubscriptions = dismissed.isEmpty ? nil : dismissed.sorted()
         }
     }
 }

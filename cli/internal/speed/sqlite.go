@@ -37,8 +37,11 @@ type DBCursor struct {
 	Checked time.Time        `json:"checked"`
 	More    bool             `json:"more,omitempty"` // the last read stopped at dbBatch rows
 	// ZCodeEndpoints: the retained, already indexed cohort was checked once for recorded regional pricing.
-	ZCodeEndpoints bool   `json:"zcodeEndpoints,omitempty"`
-	Anchor         string `json:"anchor,omitempty"` // hash of the row at RowID: the same database
+	ZCodeEndpoints bool `json:"zcodeEndpoints,omitempty"`
+	// ZCodeSessionEndpoints: the same check was also applied to the session days, which releases that set only
+	// ZCodeEndpoints never did.
+	ZCodeSessionEndpoints bool   `json:"zcodeSessionEndpoints,omitempty"`
+	Anchor                string `json:"anchor,omitempty"` // hash of the row at RowID: the same database
 	// After a reset, rows up to ResetRow that started no later than ResetMark (the newest request
 	// counted before it) are never counted again, except the requests still running then.
 	ResetRow     int64   `json:"resetRow,omitempty"`

@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -111,6 +112,7 @@ func legacyNativeReader(p Paths, provider string) bool {
 // only paths or process metadata. Read supplies the existing admitted collector
 // and ParseWindows returns window facts or a bounded reader error code.
 type readerAdapter interface {
+	contract.Provider
 	Detect(context.Context) adapterTarget
 	ConsentScope() string
 	DiagnosticRoute() string
@@ -131,8 +133,11 @@ func registerReaderAdapter(adapter readerAdapter) {
 	if !ok || scope.Class == consent.Local {
 		panic("invalid reader adapter scope")
 	}
-	if readerAdapters[scope.Tool] != nil {
+	if readerAdapters[scope.Tool] != nil || adapter.Vendor() != scope.Tool {
 		panic("duplicate reader adapter")
+	}
+	if err := providers.Register(adapter); err != nil {
+		panic("invalid reader adapter routes: " + err.Error())
 	}
 	readerAdapters[scope.Tool] = adapter
 	nativeReaders[scope.Tool] = adapter.Read()
@@ -430,6 +435,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
 		for _, x := range on {
+			// P2-06: the doctor's refresh lost the shared lock before any read: note the cause.
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			if route := nativeBlackboxRoute(p, x); route != "" && blackbox.Enabled(p.Cache) {
 				blackboxSkip(ctx, p.Cache, x.Provider, route, "busy")
 			}
@@ -559,6 +566,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				}
 				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
 			}
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("not_due")
 			bb.Cache("unchanged", "")
 			pendingRounds = pend(pendingRounds, x.Provider, bb)
@@ -576,6 +584,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
 		}
 		if reserveErr != nil {
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("busy")
 			pendingRounds = pend(pendingRounds, x.Provider, bb)
 			if !diagnostic {
@@ -1516,6 +1525,19 @@ func pastedGLMKeyRoute(p Paths) bool {
 }
 
 // zcodeLoginRoute: the provider is read through ZCode's sign-in (D369).
+// noteZaiDispatchDeferred (macrev2-1794-2): a user-asked refresh that the dispatcher defers before the
+// ZCode/GLM collector runs (an active attempt reservation, the shared floor) records the same fixed
+// deferral note the collector records, so an admitted reader never shows "not read" without a cause.
+// The reservation and the reading cache are left as they are.
+func noteZaiDispatchDeferred(ctx context.Context, p Paths, provider string, now time.Time) {
+	if provider != "zai" {
+		return
+	}
+	if g, ok := p.ReaderAccessGrant(provider); ok && g.ConfigSource != nil {
+		noteZaiDeferredRefresh(ctx, p.Cache, now)
+	}
+}
+
 func zcodeLoginRoute(p Paths, provider string) bool {
 	g, ok := p.ReaderAccessGrant(provider)
 	return ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool

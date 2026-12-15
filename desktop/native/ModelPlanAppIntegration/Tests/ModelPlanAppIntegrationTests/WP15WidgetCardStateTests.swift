@@ -512,29 +512,18 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(reset.rows.first { $0.id == "quota:" + WP15Rows.session }?.detail, "", "no reset text for a passed reset")
     }
 
-    /// DOCK-3.2-50 + DOCK-3.8-53 (board-3 "读不到"): the ring keeps a dim "--"; the card says the cause, the one step and
-    /// offers "重新读取", which asks the engine for one foreground refresh.
-    func testUnreadableRingKeepsDashAndCardOffersCauseStepAndReadAgain() async throws {
+    /// b14-owner-39: an unreadable subscription without a reading stays available in Subscriptions.
+    func testUnreadableSubscriptionKeepsItsCauseInManagementWithoutAWidgetCard() async throws {
         let (app, engine) = try await launch([.unread], language: .chinese)
-        let ring = try reading(app, .unread)
-        XCTAssertEqual(ring.readout, "--"); XCTAssertEqual(ring.status, .unknown)
-        let content = try card(app, .unread)
-        // Master spec §3.4 (D474): one reading ladder: the rung, then the one step.
-        XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, "读不到 · 需要登录")
-        XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.kind, .event)
-        XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, "打开 Unread")
-        XCTAssertEqual(content.actionLabel, "重新读取")
-        XCTAssertEqual(content.sourceAndAge, "未读取"); XCTAssertEqual(content.stateLabel, "")
-        XCTAssertFalse(content.rows.contains { $0.kind == .alert })
-        let requested = try XCTUnwrap(app.composition.dock.cardActionRequested, "the card action is wired")
-        requested(WP15Rows.Member.unread.ref)
-        var count = 0
-        for _ in 0..<300 {
-            count = await engine?.refreshes ?? 0
-            if count > 0 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(count, 1, "重新读取 is one foreground refresh")
+        let id = WP15Rows.Member.unread.ref
+        let snapshot = app.composition.presentedContent.snapshot
+        XCTAssertTrue(snapshot.inputs.isEmpty)
+        XCTAssertNil(try app.composition.dock.cardContent(for: id, at: base))
+        let managed = try XCTUnwrap(app.currentSettingsContext.subscriptions.first { $0.id == id })
+        XCTAssertEqual(managed.source, .unavailable)
+        XCTAssertEqual(managed.causeCode, "not_signed_in")
+        let refreshes = await engine?.refreshes
+        XCTAssertEqual(refreshes, 0, "Displaying Subscriptions facts does not request a refresh")
     }
 
     /// The loading conclusion and empty bars distinguish a pending read from an exhausted quota.

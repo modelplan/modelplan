@@ -281,7 +281,8 @@ def run(scenario, h, old=None):
             initialized = h.state()
             # Startup's retry can lose a bounded race with a detached reader still finishing its work; the engine's own
             # watcher then retries within its first backoff (1 s). Allow that, but never a cleanup that stays owed.
-            deadline = time.monotonic() + 5
+            # Load-dependent: a loaded hosted runner stretched this scenario to ~7 s (vs ~0.2 s), so 5 s was too tight.
+            deadline = time.monotonic() + 15
             while initialized['requests'][pending_key].get('pendingForget') and time.monotonic() < deadline:
                 time.sleep(0.25)
                 initialized = h.state()

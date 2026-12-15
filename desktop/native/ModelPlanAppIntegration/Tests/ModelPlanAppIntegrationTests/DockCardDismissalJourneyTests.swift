@@ -153,7 +153,7 @@ private actor CardDismissalClient: EngineClient {
         func leaveTile() {
             pointer = CGPoint(x: 100, y: 100)
             interaction.refresh()
-            elapsed += 0.16
+            elapsed += 0.26
             interaction.refresh()
         }
         try hover()

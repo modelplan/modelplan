@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 )
 
 // Independently implemented from the official Copilot SDK's documented server RPC and
@@ -30,6 +31,12 @@ func init() { registerReaderAdapter(copilotAdapter{}) }
 
 func (copilotAdapter) Detect(context.Context) adapterTarget {
 	return adapterTarget{runtime: copilotBin()}
+}
+
+func (copilotAdapter) Vendor() string { return "copilot" }
+
+func (copilotAdapter) Routes() []contract.Route {
+	return []contract.Route{{ID: "copilot.runtime", Permission: consent.ScopeCopilotRuntimeUsage, Priority: 1, BudgetGroup: "copilot.runtime"}}
 }
 
 func (copilotAdapter) ConsentScope() string    { return consent.ScopeCopilotRuntimeUsage }

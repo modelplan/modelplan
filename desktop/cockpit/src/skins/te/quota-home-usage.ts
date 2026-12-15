@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT
+import { estCostText } from '../../prototype-cost.js';
+import { tePageNames, teRangeNames } from '../../strings/te/common.js';
+import { teHomeQuotaWords } from '../../strings/te/quota.js';
+import { teUsageWords } from '../../strings/te/usage.js';
+import { effortMark } from './dot.js';
+import type { QuotaRow } from './quota.js';
+import type { TE } from './state.js';
+import { escapeHTML as html } from './tape.js';
+import { quotaUsageView, usageNumber } from './usage-data.js';
+
+export function renderHomeUsage(c: TE, currentDay: boolean) {
+  const locale = c.appearance.locale;
+  const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
+  const range = teRangeNames[locale][c.range];
+  const page = tePageNames[locale][1];
+  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range);
+
+  function reading(row: QuotaRow, single: boolean) {
+    const usage = values.get(row.id);
+    if (row.account?.kind === 'api') {
+      const usd = single ? usage?.usd : todaySpend.get(row.id);
+      if (usd != null) {
+        const money = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd);
+        return '<b class="te-home-line-one">$' + html(money) + ' <sup>' + (single ? range : c.text('today')) +
+          '</sup></b><small class="te-home-line-two">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
+      }
+    }
+    if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
+      '</small><small class="te-home-line-two">' + words.noUsageSource + '</small>';
+    const [amount, suffix] = usageNumber(usage.tokens);
+    const unit = usage.unit === 'output' ? usageWords.output : usageWords.tokens;
+    const estimate = usage.usd === null ? '' : estCostText(usage.usd);
+    return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '">' + amount +
+      ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
+      (estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
+        usage.tokens === 0 ? '<small class="te-home-line-two">' + words.unusedRange + '</small>' : '');
+  }
+
+  function detail(row: QuotaRow) {
+    const usage = values.get(row.id);
+    if (!usage || usage.tokens === 0) return '';
+    const model = c.models[0];
+    const effort = model?.current ? effortMark(model.current) : '';
+    const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
+    const compatible = [...values.values()].filter(value => value.unit === usage.unit);
+    const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
+    const share = compatible.length === values.size ?
+      words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
+    return '<span class="te-home-usage-detail" role="cell">' +
+      (model ? '<small class="te-home-line-one">' + words.mainModel + ' ' + html(model.model.name) + ' ' + star + html(effort) + '</small>' : '') +
+      '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
+      '</button></small></span>';
+  }
+
+  return {
+    column: (row: QuotaRow) => '<div class="te-home-usage-value" data-role="quota-home-usage" role="cell">' + reading(row, false) + '</div>',
+    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" role="row">' +
+      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + html(page) + '</b><small class="te-home-line-two">' + html(range) + '</small></span>' +
+      '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + detail(row) + '</div>',
+  };
+}
