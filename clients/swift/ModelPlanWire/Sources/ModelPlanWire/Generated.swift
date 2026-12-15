@@ -6091,17 +6091,20 @@ public struct WireInitializeParams: Codable, Sendable {
     public let `protocolVersion`: String
     public let `appVersion`: String
     public let `capabilities`: [String]
+    public let `signals`: [WireSystemSignal]?
     private enum CodingKeys: String, CodingKey {
         case `sessionId`
         case `protocolVersion`
         case `appVersion`
         case `capabilities`
+        case `signals`
     }
-    public init(`sessionId`: String, `protocolVersion`: String, `appVersion`: String, `capabilities`: [String]) throws {
+    public init(`sessionId`: String, `protocolVersion`: String, `appVersion`: String, `capabilities`: [String], `signals`: [WireSystemSignal]? = nil) throws {
         self.`sessionId` = `sessionId`
         self.`protocolVersion` = `protocolVersion`
         self.`appVersion` = `appVersion`
         self.`capabilities` = `capabilities`
+        self.`signals` = `signals`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -6110,6 +6113,8 @@ public struct WireInitializeParams: Codable, Sendable {
         self.`protocolVersion` = try c.decode(String.self, forKey: .`protocolVersion`)
         self.`appVersion` = try c.decode(String.self, forKey: .`appVersion`)
         self.`capabilities` = try c.decode([String].self, forKey: .`capabilities`)
+        if c.contains(.`signals`), try c.decodeNil(forKey: .`signals`) { throw WireDecodeError.invalidIdentity }
+        self.`signals` = try? c.decodeIfPresent([WireSystemSignal].self, forKey: .`signals`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -6119,6 +6124,7 @@ public struct WireInitializeParams: Codable, Sendable {
         try c.encode(`protocolVersion`, forKey: .`protocolVersion`)
         try c.encode(`appVersion`, forKey: .`appVersion`)
         try c.encode(`capabilities`, forKey: .`capabilities`)
+        try c.encodeIfPresent(`signals`, forKey: .`signals`)
     }
     private func validate() throws {
         try WireValidation.identity(`sessionId`)
@@ -7383,4 +7389,58 @@ public struct WireSuccess<T: Codable & Sendable>: Codable, Sendable {
     private func validate() throws {
         guard jsonrpc == WireProtocol.jsonrpc else { throw WireDecodeError.invalidVersion }
     }
+}
+
+public struct WireSystemSignal: Codable, Sendable {
+    public let `kind`: WireSystemSignalKind
+    public let `agoMs`: Int64
+    private enum CodingKeys: String, CodingKey {
+        case `kind`
+        case `agoMs`
+    }
+    public init(`kind`: WireSystemSignalKind, `agoMs`: Int64) throws {
+        self.`kind` = `kind`
+        self.`agoMs` = `agoMs`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`kind` = try c.decode(WireSystemSignalKind.self, forKey: .`kind`)
+        self.`agoMs` = try c.decode(Int64.self, forKey: .`agoMs`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`kind`, forKey: .`kind`)
+        try c.encode(`agoMs`, forKey: .`agoMs`)
+    }
+    private func validate() throws {
+    }
+}
+
+public enum WireSystemSignalKind: Codable, Sendable, Equatable {
+    case `wake`
+    case `networkLost`
+    case `networkReturned`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "wake": self = .`wake`
+        case "network_lost": self = .`networkLost`
+        case "network_returned": self = .`networkReturned`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`wake`: return "wake"
+        case .`networkLost`: return "network_lost"
+        case .`networkReturned`: return "network_returned"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }

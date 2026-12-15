@@ -45,6 +45,11 @@ type Config struct {
 	Handlers         map[string]Handler
 	SessionStarted   func()
 	RefreshDecisions func() []wire.RefreshDecision
+	// SystemSignal receives what the app saw before this session, ahead of SessionStarted.
+	SystemSignal func(wire.SystemSignal)
+	// HoldUpdates: ordinary row updates wait, after a wake. The backend signals a change when the
+	// wait ends, and the subscriber then gets one update. Nil never holds.
+	HoldUpdates func() bool
 	// Shorter durations are for synthetic transport tests; zero uses wire limits.
 	WriteTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -621,7 +626,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 
 func (s *Server) initialize(r wire.Request) {
 	p, err := params[wire.InitializeParams](r.Params)
-	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil {
+	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil || !validSignals(p.Signals) {
 		s.sendError(r.ID, wire.CodeInvalidParams)
 		return
 	}
@@ -674,6 +679,12 @@ func (s *Server) initialize(r wire.Request) {
 		if err != nil {
 			s.sendError(r.ID, errorCode(err))
 			return
+		}
+		// Before the reply, so a later system/signal cannot be overtaken by these.
+		if s.config.SystemSignal != nil {
+			for _, signal := range p.Signals {
+				s.config.SystemSignal(signal)
+			}
 		}
 		caps := s.capabilities()
 		s.out.controlMessage(success(p.SessionID, r.ID, v.Stamp, nil, wire.InitializeResult{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, Capabilities: caps}))
@@ -850,6 +861,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	if !validView(v) {
 		return ProtocolError{wire.CodeInternal}
 	}
+	held := s.config.HoldUpdates != nil && s.config.HoldUpdates()
 	s.mu.Lock()
 	if !s.initialized {
 		s.mu.Unlock()
@@ -901,6 +913,9 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	}
 	if changed && old.Health != v.Health {
 		s.out.controlMessage(notification(session, "engine/health", v.Stamp, nil, v.Health))
+	}
+	if held && !(changed && showAtOnce(old, v)) {
+		return nil // rowsPending sends it when the wait ends
 	}
 	if subscribed {
 		if err := s.backend.Publish(ctx, v.Stamp, func() error {

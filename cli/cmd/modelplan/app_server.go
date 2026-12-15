@@ -196,7 +196,9 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return server.CredentialHold(provider)
 		}})
 		handlers["refresh/request"] = scheduler.Handler()
+		handlers["system/signal"] = scheduler.SignalHandler()
 		shared.RefreshDeadline = scheduler.PendingDeadline
+		shared.WithholdFailures = scheduler.WithholdFirstFailures
 		shared.CredentialSink = broker
 		broker.Changed = shared.Notify
 		closeBackend = scheduler.Close
@@ -238,7 +240,11 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			fetcher.Start()
 		}
 	}
-	server = appserver.New(appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions})
+	serverConfig := appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions}
+	if scheduler != nil {
+		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
+	}
+	server = appserver.New(serverConfig)
 	broker.Request = server.ReadCredential
 	if sources.Built != nil {
 		sources.Built(shared, scheduler)

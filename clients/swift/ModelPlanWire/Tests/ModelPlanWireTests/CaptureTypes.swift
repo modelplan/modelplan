@@ -127,6 +127,7 @@ func decodeCapture(_ type: String, _ data: Data) throws {
     case "WireRowsSnapshot": _ = try WireDecoder.decode(WireRowsSnapshot.self, from: data)
     case "WireScopeDiag": _ = try WireDecoder.decode(WireScopeDiag.self, from: data)
     case "WireSuccess<WireRowsSnapshot>": _ = try WireDecoder.decode(WireSuccess<WireRowsSnapshot>.self, from: data)
+    case "WireSystemSignal": _ = try WireDecoder.decode(WireSystemSignal.self, from: data)
     default: throw WireDecodeError.invalidIdentity
     }
 }
@@ -255,6 +256,7 @@ func roundTripCapture(_ type: String, _ data: Data) throws -> Data {
     case "WireRowsSnapshot": return try JSONEncoder().encode(WireDecoder.decode(WireRowsSnapshot.self, from: data))
     case "WireScopeDiag": return try JSONEncoder().encode(WireDecoder.decode(WireScopeDiag.self, from: data))
     case "WireSuccess<WireRowsSnapshot>": return try JSONEncoder().encode(WireDecoder.decode(WireSuccess<WireRowsSnapshot>.self, from: data))
+    case "WireSystemSignal": return try JSONEncoder().encode(WireDecoder.decode(WireSystemSignal.self, from: data))
     default: throw WireDecodeError.invalidIdentity
     }
 }

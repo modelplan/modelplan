@@ -123,6 +123,7 @@ Notification:
 | `credentials/request` | server → app | Ask the app to read a credential | first candidate |
 | `credentials/result` | app → server | Outcome, and the token on success | first candidate |
 | `refresh/request` | app → server | Ask for refreshes within the shared budget | first candidate |
+| `system/signal` | app → server | One fact the app saw: `wake`, `network_lost` or `network_returned`, with its age `agoMs`. The engine alone decides what it means for reads. What happened before the engine started travels in `initialize.signals`. Capability `systemSignalsV1` | beta.6 (D791) |
 | `plugin/install` | app → server | Same contract as `plugin install --json` | first candidate |
 | `readerkey/set`, `readerkey/test`, `readerkey/remove`, `readerkey/status` | app → server | Manual key for GLM or OpenCode Go (D90). One `ReaderKeyParams` (`provider`, `region`, `key`), one `ReaderKeyResult` (`present`, `region`, one outcome word). The key travels only in set and test params, is stored in a 0600 file in the app support directory, is sent only to the official host of its region, and is never echoed. Capability `reader_key` | first candidate |
 | `history/import_start` | app → server | `{days 1..371, firstRun}`; starts the local usage-history import in the background and answers at once with its `HistoryImportStatus` (usually running; a fast run may already be done). `busy` while one runs. Capability `history_import_v1` | v1 (HIST-IMP-01) |

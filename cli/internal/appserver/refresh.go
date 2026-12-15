@@ -50,6 +50,9 @@ type RefreshConfig struct {
 	ObserveAfter time.Duration
 	Now          func() time.Time
 	Plan         func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error)
+	// Outcome overrides how a finished read is classified (tests); nil reads the provider's cache.
+	Outcome func(quota.Paths, string, time.Time) string
+	parked  func(idle bool)
 }
 type refreshJob struct {
 	at         time.Time
@@ -80,6 +83,13 @@ type RefreshScheduler struct {
 	observeWake    chan struct{}
 	observations   observeRing
 	observeLogged  string // the outcome codes observe-decisions.json holds
+	// The read schedule (read_schedule.go), guarded by mu.
+	quietUntil    time.Time // end of the quiet time after a wake
+	quietEnded    bool      // the user acted in it: updates flow again
+	woke          bool      // the next automatic read follows a wake
+	networkLostAt time.Time // zero while there is a route
+	failures      map[string]failureRecord
+	parked        func(idle bool) // tests: the worker is about to wait
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -94,6 +104,12 @@ func (s *RefreshScheduler) plan(paths quota.Paths, scope string, now time.Time) 
 	}
 	return quota.PlanScopeRefresh(paths, scope, now)
 }
+func (s *RefreshScheduler) outcome(paths quota.Paths, scope string, started time.Time) string {
+	if s.config.Outcome != nil {
+		return s.config.Outcome(paths, scope, started)
+	}
+	return quota.ScopeRefreshOutcome(paths, scope, started)
+}
 
 // readerBusyRetry: another process, such as a plugin hook, held the reader lock past the
 // two-second wait. The failure back-off is for reads that ran.
@@ -107,7 +123,7 @@ const observeEvery = 30 * time.Second
 
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}}
+	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, failures: map[string]failureRecord{}, parked: config.parked}
 	go s.work()
 	return s
 }
@@ -141,7 +157,7 @@ func (s *RefreshScheduler) PendingDeadline(scope string) (time.Time, bool, bool)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	if until, pending := s.pending[key]; pending && !(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) {
+	if until, pending := s.pending[key]; pending && !(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) && !s.heldAutomatic(scope, key, now) {
 		if !until.After(now) {
 			return time.Time{}, true, false
 		}
@@ -257,6 +273,9 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					s.mu.Unlock()
 					return nil, stamp, ProtocolError{wire.CodeConsentChanged}
 				}
+				if !automatic {
+					s.userActed()
+				}
 				at := plan.Deadline(!automatic)
 				if unifiedReader(key) {
 					until, _ := s.pacingDeadlineForPlan(key, !automatic, plan)
@@ -274,7 +293,13 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					delete(s.credentialWait, key)
 					busy = false
 				}
-				if busy {
+				if busy && !automatic && !at.After(now) && s.heldAutomatic(scope, key, now) {
+					// Only the quiet time or a lost route kept this read back: the user's takes its place.
+					s.pending[key] = now.Add(5 * time.Minute)
+					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
+					enqueued = true
+					s.signal()
+				} else if busy {
 					// A queued job moves up when its plan is now earlier, as after a new sign-in
 					// or grant (G3-103); the reply then follows the plan, not the old slot.
 					if job, queued := s.scheduled[key]; !queued || job.scope != scope || job.stamp != stamp || !s.advanceQueued(key, job, at, now) {
@@ -440,6 +465,11 @@ func (s *RefreshScheduler) work() {
 		found := false
 		if running == nil {
 			for _, job := range s.scheduled {
+				if job.automatic {
+					if until := s.automaticHold(job.scope, now); until.After(job.at) {
+						job.at = until
+					}
+				}
 				if !found || earlierRefresh(job, next, now) {
 					next, found = job, true
 				}
@@ -479,6 +509,9 @@ func (s *RefreshScheduler) work() {
 			}
 			elapsed = timer.C
 		}
+		if s.parked != nil {
+			s.parked(s.idle(running))
+		}
 		select {
 		case <-s.ctx.Done():
 		case <-s.wake:
@@ -492,6 +525,11 @@ func (s *RefreshScheduler) work() {
 			timer.Stop()
 		}
 	}
+}
+
+// idle: nothing runs and no signal waits (tests).
+func (s *RefreshScheduler) idle(running <-chan struct{}) bool {
+	return running == nil && len(s.wake) == 0 && len(s.autoWake) == 0
 }
 
 func earlierRefresh(a, b refreshJob, now time.Time) bool {
@@ -713,6 +751,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	}
 	started := s.now()
 	attempted = true
+	settle := s.beginRead(paths.Cache, job.scope, job.stamp, manual)
 	err = s.config.Run(ctx, paths, job.scope, started)
 	outcome, reason := refreshNotAttempted, refreshUnavailable
 	// Lost to another reader before reading anything: nothing failed, so try again soon.
@@ -724,7 +763,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	} else if job.scope == consent.ScopeCodexLocalHistory {
 		outcome, reason = refreshSucceeded, refreshCompleted
 	} else {
-		switch quota.ScopeRefreshOutcome(paths, job.scope, started) {
+		switch s.outcome(paths, job.scope, started) {
 		case "succeeded":
 			outcome, reason = refreshSucceeded, refreshCompleted
 		case "failed":
@@ -732,6 +771,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		}
 	}
 	s.decisions.add(started, job.scope, outcome, reason)
+	settle(outcome, s.ctx.Err() != nil)
 	wait, pacing := 5*time.Minute, wire.MemberRefreshFloor
 	switch {
 	case busy:
@@ -761,6 +801,23 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		}
 		s.mu.Unlock()
 	}
+}
+
+// readOutcome classifies a finished provider read for the failure count.
+func (s *RefreshScheduler) readOutcome(paths quota.Paths, scope string, started time.Time, err error) refreshOutcome {
+	switch {
+	case errors.Is(err, consent.ErrReaderBusy) || errors.Is(err, consent.ErrBusy):
+		return refreshDeferred
+	case err != nil:
+		return refreshFailed
+	}
+	switch s.outcome(paths, scope, started) {
+	case "succeeded":
+		return refreshSucceeded
+	case "failed":
+		return refreshFailed
+	}
+	return refreshNotAttempted
 }
 func (s *RefreshScheduler) needsCredential(paths quota.Paths, scope string) bool {
 	if scope != consent.ScopeClaudeAccountUsageSavedLogin || os.Getenv("CLAUDE_CONFIG_DIR") != "" {
@@ -843,7 +900,10 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	if need.manualRefresh {
 		ctx = quota.WithManualRefresh(ctx)
 	}
-	err = s.config.Run(ctx, paths, need.Scope, s.now())
+	started := s.now()
+	settle := s.beginRead(paths.Cache, need.Scope, stamp, need.manualRefresh)
+	err = s.config.Run(ctx, paths, need.Scope, started)
+	settle(s.readOutcome(paths, need.Scope, started, err), s.ctx.Err() != nil || ctx.Err() != nil)
 	payload = nil
 	result.AccessToken = nil
 	return err

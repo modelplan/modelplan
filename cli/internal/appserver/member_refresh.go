@@ -82,6 +82,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		s.mu.Unlock()
 		return wire.MemberRefreshResult{}, stamp, ProtocolError{wire.CodeConsentChanged}
 	}
+	s.userActed()
 	started := false
 	defer func() {
 		s.mu.Unlock()
@@ -90,7 +91,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		}
 	}()
 	if until, busy := s.pending[key]; busy &&
-		!(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) {
+		!(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) && !s.heldAutomatic(scope, key, now) {
 		if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil

@@ -79,6 +79,14 @@ type InitializeParams struct {
 	ProtocolVersion string   `json:"protocolVersion"`
 	AppVersion      string   `json:"appVersion"`
 	Capabilities    []string `json:"capabilities"`
+	// Signals: what the app saw before this engine started, a wake or a lost network.
+	Signals []SystemSignal `json:"signals,omitempty" schema:"maxItems=4" null:"forbidden"`
+}
+
+// SystemSignal is a fact the app observed. The engine decides what it means for reads (D791).
+type SystemSignal struct {
+	Kind  SystemSignalKind `json:"kind"`
+	AgoMs int64            `json:"agoMs"`
 }
 
 type InitializeResult struct {

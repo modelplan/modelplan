@@ -10,7 +10,8 @@ import (
 )
 
 // StartAutomatic begins on the first initialized client session. The native
-// client's lifecycle stops the server on sleep and starts a new session on wake.
+// client's lifecycle stops the server on sleep and starts a new session on wake;
+// the handshake then says how long ago the wake was (Signal).
 func (s *RefreshScheduler) StartAutomatic() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -31,6 +32,14 @@ func (s *RefreshScheduler) StartAutomatic() {
 func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time {
 	now := s.now()
 	next := now.Add(time.Minute)
+	if s.endQuiet(now) && s.config.Changed != nil {
+		s.config.Changed()
+	}
+	s.mu.Lock()
+	if s.quietUntil.After(now) && s.quietUntil.Before(next) {
+		next = s.quietUntil
+	}
+	s.mu.Unlock()
 	admission, ticket := s.capture()
 	stamp := stampOfFence(admission.Fence())
 	if stamp != *previous {
@@ -47,6 +56,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		}
 		s.mu.Unlock()
 		*previous = stamp
+		s.forgetFailures(s.paths(admission, ticket).Cache, liveRefreshScopes(admission.State(), admission.Mode()))
 	}
 	state, mode := admission.State(), admission.Mode()
 	scopes := liveRefreshScopes(state, mode)
@@ -83,6 +93,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		s.mu.Lock()
 		until := s.autoNext[key]
 		_, pending := s.pending[key]
+		hold, lostAt := s.automaticHold(scope, now), s.networkLostAt
 		s.mu.Unlock()
 		if pending {
 			s.replanQueued(admission, ticket, scope, key, now)
@@ -94,11 +105,24 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 			}
 			continue
 		}
+		if hold.After(now) {
+			if hold.Before(next) {
+				next = hold
+			}
+			if !lostAt.IsZero() && now.Sub(lostAt) >= networkDebounce {
+				s.decisions.add(now, scope, refreshNotAttempted, refreshOffline)
+			}
+			continue
+		}
 		due = append(due, scope)
 	}
 	if len(due) == 0 {
 		return next
 	}
+	s.mu.Lock()
+	woke := s.woke
+	s.woke = false
+	s.mu.Unlock()
 	results, _, err := s.request(s.ctx, wire.RefreshRequestParams{Scopes: due}, true)
 	for i, scope := range due {
 		outcome, reason := refreshNotAttempted, refreshUnavailable
@@ -107,6 +131,9 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 				outcome, reason = refreshDeferred, refreshDue
 				if first {
 					reason = refreshStartup
+				}
+				if woke {
+					reason = refreshWake
 				}
 			} else if *results[i].DisabledReason == wire.RefreshCooldown {
 				outcome, reason = refreshDeferred, refreshBudget
