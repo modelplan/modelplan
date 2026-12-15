@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 40041483de049c0b20b6a57ee5f4c19a4da8fee3dfd4677702ec9a46f020fb2d
+// Schema SHA-256: 00cd66be20253ea91ba71bac7698c14e36046882842fe424190dbbcbfc5f5c86
 
 import Foundation
 
@@ -394,6 +394,31 @@ public struct HardwareDisabledPart: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareLegend: Codable, Equatable, Sendable {
+  public let partId: String
+  public let text: String?
+  public let detail: String?
+  public let icon: String?
+  public let recommended: Bool?
+  public let dimmed: Bool?
+
+  public init(
+    partId: String,
+    text: String? = nil,
+    detail: String? = nil,
+    icon: String? = nil,
+    recommended: Bool? = nil,
+    dimmed: Bool? = nil
+  ) {
+    self.partId = partId
+    self.text = text
+    self.detail = detail
+    self.icon = icon
+    self.recommended = recommended
+    self.dimmed = dimmed
+  }
+}
+
 public struct HardwareInput: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
@@ -415,8 +440,10 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let viewRevision: Int
   public let lamps: [HardwareLamp]
   public let disabled: [HardwareDisabledPart]
+  public let legends: [HardwareLegend]?
   public let currentTier: HardwareTier?
   public let previewTier: HardwareTier?
+  public let recommendedTier: HardwareTier?
   public let sliderPosition: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
@@ -426,8 +453,10 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     viewRevision: Int,
     lamps: [HardwareLamp],
     disabled: [HardwareDisabledPart],
+    legends: [HardwareLegend]? = nil,
     currentTier: HardwareTier? = nil,
     previewTier: HardwareTier? = nil,
+    recommendedTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
     a11ySummary: String,
     focus: HardwareFocus? = nil
@@ -436,8 +465,10 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.viewRevision = viewRevision
     self.lamps = lamps
     self.disabled = disabled
+    self.legends = legends
     self.currentTier = currentTier
     self.previewTier = previewTier
+    self.recommendedTier = recommendedTier
     self.sliderPosition = sliderPosition
     self.a11ySummary = a11ySummary
     self.focus = focus
