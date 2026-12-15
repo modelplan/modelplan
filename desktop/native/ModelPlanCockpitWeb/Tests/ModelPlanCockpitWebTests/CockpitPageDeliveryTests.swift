@@ -37,7 +37,7 @@ import XCTest
   }
 
   /// The page taking the clear call is not a clear: only finishClear (the receipt or the disposal) ends the wait, once.
-  func testAcceptedClearCallDoesNotEndTheWaitAndTheWaiterEndsOnce() async throws {
+  func testD800AcceptedClearCallDoesNotEndTheWaitAndTheWaiterEndsOnce() async throws {
     let rig = Rig(), flag = Flag(), delivery = try makeDelivery(rig)
     let task = await startClear(delivery, rig, flag: flag)
     XCTAssertEqual(rig.sent.count, 1)
