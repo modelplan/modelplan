@@ -44,8 +44,9 @@ import XCTest
     var link: CockpitHardwareLink { delivery.hardware }
     let source = CockpitMessageSource(mainFrame: true, origin: "modelplan-cockpit://bundle")
 
-    init() throws {
-      bridge = CockpitBridgeState(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "epoch/one", generation: 7))
+    /// Every rig is a page of its own; `context` makes it one of the same engine session.
+    init(context: CockpitEngineContext? = nil) throws {
+      bridge = CockpitBridgeState(context: try context ?? CockpitEngineContext(sessionID: UUID(), storeEpoch: "epoch/one", generation: 7))
       shell = try Shell()
       var host = CockpitPageDelivery.Host(
         web: { nil }, ending: { [weak self] in self?.ending ?? true }, answered: {}, late: { _ in },
@@ -144,7 +145,7 @@ import XCTest
     XCTAssertEqual((0..<3).map(rig.sequence), [rig.sequence(0), rig.sequence(0) + 1, rig.sequence(0) + 2])
     XCTAssertEqual(rig.event(1), ["kind": "key", "key": "l", "code": "KeyL", "modifiers": ["meta"], "isRepeat": false])
     let input = try XCTUnwrap(rig.calls[0].message["input"] as? [String: Any])
-    XCTAssertEqual(input["context"] as? String, "\(rig.bridge.context.sessionID.uuidString)/7/epoch/one", "bridge.ts builds the same string")
+    XCTAssertEqual(input["context"] as? String, "\(rig.bridge.pageID.uuidString)/\(rig.bridge.context.sessionID.uuidString)/7/epoch/one", "bridge.ts builds the same string")
     // A second completion of the same call changes nothing.
     rig.calls[0].complete(.rejected)
     XCTAssertEqual(rig.calls.count, 3)
@@ -413,6 +414,61 @@ import XCTest
     old.shell.press(3)
     XCTAssertEqual(old.calls.count, 1)
     XCTAssertEqual(old.shell.frames.count, 1)
+  }
+
+  /// A web page replaced while the engine goes on: the same engine context, and both pages start at revision 0.
+  func testAReplacedPageOfTheSameEngineSessionTakesNothingFromTheOldOne() throws {
+    let old = try Rig()
+    old.shell.press(40)
+    let late = old.frameMessage(.l, through: 0, focus: "key-alert")
+    let onTheOldPage = old.shell.frames[0]
+    let new = try Rig(context: old.bridge.context)
+    XCTAssertEqual(new.bridge.context, old.bridge.context)
+    XCTAssertEqual(new.shell.frames[0].viewRevision, onTheOldPage.viewRevision)
+    new.frame(.m, focus: "key-all")
+    let shown = new.shell.frames.count
+    let events: [HardwareInputEvent] = [
+      .commit(.init(partId: "key-next", pointerGen: 41)), .focusChanged(.init(partId: "key-close")),
+      .cancel(.init(partId: "knob", pointerGen: 42, reason: .superseded)), drag(43, .ended, .max),
+      .knobHold(.init(partId: "knob", phase: .ended)),
+    ]
+    for event in events { new.link.send(.init(context: onTheOldPage.context, viewRevision: onTheOldPage.viewRevision, event: event)) }
+    XCTAssertTrue(new.post(late))
+    XCTAssertEqual(new.calls.count, 0)
+    XCTAssertTrue(new.shell.frames.dropFirst(shown).allSatisfy { $0.currentTier == .m }, "only this page's picture, again")
+    XCTAssertTrue(new.shell.frames.allSatisfy { $0.context == new.bridge.hardwareView?.context })
+    // Fresh input works, numbered from 1, and nothing of the old page goes before or after it.
+    new.shell.press(1)
+    new.shell.make(.focusChanged(.init(partId: "key-all")))
+    new.answerAll(from: 0)
+    XCTAssertEqual(new.calls.count, 2)
+    XCTAssertEqual(new.event(0), ["kind": "commit", "partId": "key-next", "pointerGen": 1])
+    XCTAssertEqual(new.event(1), ["kind": "focusChanged", "partId": "key-all"])
+    // The page that ended has nothing to show to anybody.
+    old.bridge.dispose()
+    let another = try Shell()
+    old.link.connect(another)
+    XCTAssertEqual(another.frames.count, 0)
+  }
+
+  /// The bridge's view moves on inside `clear`, before the page has heard of it and before anything else asks the link.
+  func testAShellThatConnectsAfterAClearGetsNothingOfTheOldView() throws {
+    for held in [false, true] {
+      for generation: UInt64 in [7, 8] {
+        let rig = try Rig()
+        if held { rig.shell.press(1) }
+        rig.frame(.m, focus: "key-alert")
+        XCTAssertEqual(rig.shell.frames.last?.currentTier, held ? .h : .m)
+        let session = rig.bridge.context.sessionID
+        _ = try rig.bridge.clear(adopting: .init(sessionID: session, storeEpoch: "epoch/one", generation: generation))
+        let late = try Shell()
+        rig.link.connect(late)
+        XCTAssertEqual(late.frames.count, 0, "held \(held), generation \(generation)")
+        rig.frame(.l)
+        XCTAssertEqual(late.frames.map(\.currentTier), [.l], "held \(held), generation \(generation)")
+        XCTAssertNil(late.frames.last?.focus)
+      }
+    }
   }
 
   // MARK: what cannot be delivered

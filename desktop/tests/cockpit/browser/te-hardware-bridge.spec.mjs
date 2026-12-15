@@ -3,7 +3,7 @@
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, capture, commands, pageId, sessionId, shell } from '../fixture.mjs';
 
-const CONTEXT = sessionId + '/41/epoch-z';
+const CONTEXT = [pageId, sessionId, '41', 'epoch-z'].join('/');
 
 async function load(page, query) {
   await page.setViewportSize({ width: 580, height: 528 });
@@ -27,6 +27,11 @@ test('a press before any visibility message lights its lamp once, and a clear en
   const { send, receive, input, frames } = await load(page, '&hardware=native');
   expect(await page.evaluate(() => window.posted.map(message => message.type).slice(0, 2))).toEqual(['ready', 'hardwareFrame']);
   expect(await receive(send('display', { data: capture() }))).toBe(true);
+  // The host vouches for the page in the header; the input itself still has to name this page's own view.
+  for (const context of [[sessionId, '41', 'epoch-z'].join('/'), ['00000000-0000-4000-8000-0000000000ff', sessionId, '41', 'epoch-z'].join('/')]) {
+    expect(await receive(input(commit('key-page-where', 1), { context }))).toBe('hardware.refused');
+  }
+  expect(lit((await frames()).at(-1))).not.toContain('key-page-where-lamp');
   const usage = input(commit('key-page-usage', 1)), key = input({ kind: 'key', key: '3', code: 'Digit3', modifiers: ['meta'], isRepeat: false }), old = input(commit('key-page-quota', 2));
   expect(await receive(usage)).toBe(true);
   let last = (await frames()).at(-1);
@@ -39,7 +44,7 @@ test('a press before any visibility message lights its lamp once, and a clear en
   expect(await page.evaluate(raw => window.modelPlanCockpit.clear(raw), send('clear', { generation: '42', viewRevision: '4' }))).toBe(true);
   const all = await frames();
   last = all.at(-1);
-  expect(last).toMatchObject({ viewRevision: '4', frame: { context: sessionId + '/42/epoch-z', viewRevision: 4 } });
+  expect(last).toMatchObject({ viewRevision: '4', frame: { context: [pageId, sessionId, '42', 'epoch-z'].join('/'), viewRevision: 4 } });
   // Whatever the page drew on its way to the clear still says so in both places, so the host can drop it.
   for (const message of all) expect(message.frame.viewRevision).toBe(Number(message.viewRevision));
   expect(await receive(old)).toBe('recv.sequence');
