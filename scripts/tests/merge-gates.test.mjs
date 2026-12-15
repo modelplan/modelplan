@@ -1111,13 +1111,29 @@ const syncCommit = (over = {}) => ({ sha: H, author: BOT, parents: [{ sha: OLD }
 // The dispatched checks data-sync.yml starts on the branch: same repository, no PR list, the PR's branch.
 const syncChecks = (...paths) => (paths.length ? paths : [".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"])
   .map((path, i) => run(path, "success", i + 1, "completed", { event: "workflow_dispatch", head_branch: `data/sync-0.5.21-${RUN_ID}`, pull_requests: [] }));
-const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks() } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit } });
+const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview });
 
 test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head verdict passes without a ci.yml run", () => {
   const r = evalSync();
   assert.equal(r.state, R.SUCCESS, r.why);
   assert.equal(evalSync({ run: syncRun({ event: "workflow_dispatch" }) }).state, R.SUCCESS);
+});
+
+test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {
+  const p = syncPr({ labels: [{ name: "high-risk" }] });
+  const mac = [comment(v("merge", H, "macrevb"))];
+  const other = [comment(v("merge", H, "macrev2"))];
+  const clean = { state: "pass" };
+  const checked = (more) => evalSync({ p, codexAutoReview: true, ...more });
+  assert.match(checked({ comments: mac }).why, /clean Codex review at the exact head/);
+  assert.equal(checked({ comments: mac }).state, R.PENDING);
+  assert.match(checked({ comments: other, codex: clean }).why, /macrevb VERDICT merge at the exact head/);
+  assert.equal(checked({ comments: other, codex: clean }).state, R.PENDING);
+  assert.equal(checked({ comments: mac, codex: { state: "block", why: "Codex P1" } }).state, R.FAILURE);
+  assert.equal(checked({ comments: mac, codex: clean }).state, R.SUCCESS);
+  assert.equal(evalSync({ p, comments: mac }).state, R.SUCCESS, "flag unset");
+  assert.equal(evalSync({ codexAutoReview: true }).state, R.SUCCESS, "unlabelled data-sync still uses its usual review");
 });
 
 test("data-sync: with a REVIEWER assignment only the assigned lane's merge admits the PR", () => {

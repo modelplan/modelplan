@@ -12,7 +12,7 @@
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
 //   none of which can be found, is pending. P2/P3 findings never block.
-import { GLM_LANE, SOL_LANES, TERRA_LANES, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
+import { GLM_LANE, SOL_LANES, TERRA_LANES, dataSyncRunId, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 export const CODEX_LANE = "(codex)";
@@ -153,10 +153,20 @@ async function readThreads(gh, repo, number) {
   return threads;
 }
 
-export async function closeOutdatedCodexThreads({ gh, repo, pr, comments }) {
+// A data-sync PR's evidence, read only for a bot PR on a data/sync-* branch: the workflow run its branch names and
+// the head commit. An unreadable run or commit (404) is "not proven", never a pass.
+export async function readDataSyncEvidence(gh, pr) {
+  const runId = dataSyncRunId(pr);
+  if (!runId) return null;
+  const orNull = (e) => { if (/HTTP 404/.test(String(e))) return null; throw e; };
+  const [run, commit] = await Promise.all([gh.get(`/actions/runs/${runId}`).catch(orNull), gh.get(`/commits/${pr.head.sha}`).catch(orNull)]);
+  return { run, commit };
+}
+
+export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync = false }) {
   const head = pr.head.sha;
   const number = pr.number;
-  if (!cleanState(codexState(comments), head) || !isTrusted(pr.user) || pr.state !== "open" ||
+  if (!cleanState(codexState(comments), head) || (!isTrusted(pr.user) && !admittedDataSync) || pr.state !== "open" ||
     pr.head.repo?.full_name !== repo || pr.base.repo?.full_name !== repo || pr.base.ref !== "main") return 0;
   const reviewComments = await gh.all(`/pulls/${number}/comments`);
   if (!reviewComments.some((c) => outdatedFinding(c, head))) return 0;
@@ -217,12 +227,12 @@ export function reviewSettled(lanes, tier, cls, glmTiers) {
   return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
-export function codexNext({ pr, comments = [], routine, ciGreen, reviewed = false, codexUsable = true, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codexUsable = true, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
   if (pr.state !== "open" || pr.draft) return none("not an open ready PR");
-  if (!isTrusted(pr.user) || pr.head?.repo?.full_name !== pr.base?.repo?.full_name) return none("not a trusted same-repository PR");
+  if ((!isTrusted(pr.user) && !admittedDataSync) || pr.head?.repo?.full_name !== pr.base?.repo?.full_name) return none("not a trusted same-repository PR");
   if (!routine) return none("not a routine tier (Sol path or no review needed)");
   if (!ciGreen) return none("ci has not passed at this head");
   if (fallbackMarked(comments, head)) return none("fallback already taken for this head");
