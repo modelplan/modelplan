@@ -161,7 +161,7 @@ import ModelPlanTEWindowLayout
         }
         let originalFont = TEWindowFrame.latinFont
         defer { TEWindowFrame.latinFont = originalFont }
-        TEWindowFrame.latinFont = StaticDockPreviewHost.teWidgetFont
+        SettingsFramePreview.configureTypography()
         XCTAssertTrue(try XCTUnwrap(TEWindowFrame.latinFont(12, .medium).familyName).hasPrefix("DM Sans"))
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let out = URL(fileURLWithPath: destination, isDirectory: true)
