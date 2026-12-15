@@ -51,6 +51,13 @@ test('D863: a peak band needs a confirmed peak, and a confirmed one inside the r
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } })), []);
   assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-available'] }] }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } }))), ['peak-drawn']);
 });
+test('AUD-10: a confirmed peak whose lane is missing entirely is a peak-drawn violation', () => {
+  const peak = ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } });
+  assert.deepEqual(ids(judge(clean(), peak)), ['peak-drawn']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'B', classes: ['te-tape-available'] }] }, peak)), ['peak-drawn']);
+  // a selected subscription that is not the peak owner expects nothing
+  assert.deepEqual(judge(clean(), ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true }, view: { kind: 'deck', page: 0, range: 'today', scope: 1, selected: 'B' } })), []);
+});
 test('D863: whoIs reads failed, consent, unknown-reset, api and peak rows from the wire data', () => {
   const win = (remainingPercent, resetsAt) => ({ remainingPercent, resetsAt });
   const row = (id, state, extra = {}, windows = [win(50, 'x')]) => ({ id, state, consent: 'allowed', name: { en: id, zh: id + 'z' }, accounts: [{ windows, ...extra }] });
