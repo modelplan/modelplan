@@ -10,11 +10,11 @@
   "ledgerHard": "reader|adapter|status[-_ ]?item|placement|anchor|(^|/)bridge[./]|(^|/)host\\.ts$|DockReveal|ScreenFrame|DisplayPlacement|timer|scheduler|concurren",
   "importantMinTier": 1,
   "areas": [
-    { "area": "consent", "re": "consent|scope_policy|(^|/)scopes?\\.go$|erase_scope|forget_identity" },
+    { "area": "consent", "re": "consent|scope_policy|(^|/)scopes?\\.go$|erase_scope|forget_identity|^cli/internal/appserver/(wire/)?unread[^/]*\\.go$" },
     { "area": "privacy", "re": "privacy|redact|^cli/internal/diagnostics/|(^|/)Diagnostics[A-Za-z]*\\.swift$" },
     { "area": "credentials", "re": "credential|keychain|secret|manualkey|identity|_login\\.go$|LoginService|claudesession|browser_session|oauth|(auth|access|refresh|bearer|api|session)[_-]?token|api[_-]?key" },
     { "area": "security", "re": "sandbox|entitlement|permission|(^|/)SECURITY|-pin[^/]*$|(^|/)pins?\\.[a-z]+$|(^|/)go\\.(mod|sum)$|(^|/)Package\\.resolved$|(^|/)package-lock\\.json$" },
-    { "area": "gates-ci", "re": "^\\.github/workflows/(merge-gates|pr-review|review-label|mac-compile|trusted-mac|data-sync|post-merge-hosted|ci|repo-checks)[^/]*$|^\\.github/workflows/[^/]*(release|packag|candidate|sign|notar|distribution)[^/]*$|^\\.github/actions/|^scripts/(merge-gates|pr-review|mac-compile)/|^desktop/native/verification/scenario-tiers\\.tsv$" },
+    { "area": "gates-ci", "re": "^\\.github/workflows/(merge-gates|pr-review|review-label|codex-review|mac-compile|trusted-mac|data-sync|post-merge-hosted|ci|repo-checks)[^/]*$|^\\.github/workflows/[^/]*(release|packag|candidate|sign|notar|distribution)[^/]*$|^\\.github/actions/|^scripts/(merge-gates|pr-review|mac-compile)/|^desktop/native/verification/scenario-tiers\\.tsv$" },
     { "area": "release", "re": "release|notari[sz]|codesign|signing|sparkle|cliupdate|(^|/)update\\.go$|install|\\.entitlements$|(^|/)Info\\.plist$" }
   ],
   "examples": [
@@ -77,6 +77,10 @@
     { "paths": ["scripts/tool.mjs"], "override": 1, "cls": "normal" },
     { "paths": ["cli/internal/readers/transport.go"], "cls": "normal" },
     { "paths": ["cli/internal/appserver/server.go"], "cls": "normal" },
+    { "paths": ["cli/internal/appserver/unread.go"], "cls": "important", "why": "consent" },
+    { "paths": ["cli/internal/appserver/wire/unread.go"], "cls": "important", "why": "consent" },
+    { "paths": ["cli/internal/appserver/unread_test.go"], "cls": "normal" },
+    { "paths": [".github/workflows/codex-review.yml"], "cls": "important", "why": "gates-ci" },
     { "paths": ["schema/app-cli/rows.schema.json"], "cls": "normal" },
     { "paths": ["desktop/native/Sources/ModelPlanCore/Wire.swift"], "cls": "normal" },
     { "paths": ["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineLifecycleController.swift"], "cls": "normal" },

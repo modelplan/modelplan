@@ -1697,12 +1697,12 @@ test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> 
 });
 
 test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
-  const gate = [{ filename: "scripts/merge-gates/rules.mjs", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const gate = [{ filename: ".github/workflows/macos-distribution.yml", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
   assert.equal(S.prRoute(pr(), gate, [], false).cls, R.IMPORTANT, "Codex off: unchanged");
   assert.equal(S.prRoute(pr(), gate, [], true).cls, R.IMPORTANT, "Codex first: still IMPORTANT for lanes until the fallback");
   assert.equal(S.prRoute(pr(), gate, [], true).codexDecided, true);
   assert.equal(S.prRoute(pr(), gate, [], true).tier, S.prRoute(pr(), gate, [], false).tier);
-  for (const files of [t1, t2, [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/ci.yml", status: "modified", changes: 1, patch: "@@ -1 +1,2 @@\n a\n+permissions: {}" }]])
+  for (const files of [t1, t2, [{ filename: "scripts/merge-gates/rules.mjs", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/ci.yml", status: "modified", changes: 1, patch: "@@ -1 +1,2 @@\n a\n+permissions: {}" }]])
     assert.equal(S.prRoute(pr(), files, [], true).cls, R.IMPORTANT, files[0].filename);
   // The reviewer workflow leaves a non-sensitive head to Codex until the fallback, and lets the fallback GLM verdict count.
   const d = (o) => S.decideSol({ pr: pr(), files: gate, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
