@@ -13,14 +13,14 @@ export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : rang
 export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 
-function unavailable(window: QuotaWindow, at: number): boolean {
-  return !window.full && (!Number.isFinite(window.reset) || at < window.reset) && (window.remaining === 0 || (window.runOut !== null && at >= window.runOut));
+function unavailable(window: QuotaWindow, at: number, now: number): boolean {
+  return !window.full && (at < recovery(window, now)) && (window.remaining === 0 || (window.runOut !== null && at >= window.runOut));
 }
 
 export function nextUnblockedReset(windows: readonly QuotaWindow[], now: number): number | undefined {
   // Availability can resume only at a reset. Check each candidate against the same outages the strip draws.
   return windows.map(window => window.reset).filter(reset => reset > now).sort((a, b) => a - b)
-    .find(reset => !windows.some(window => unavailable(window, reset)));
+    .find(reset => !windows.some(window => unavailable(window, reset, now)));
 }
 
 export function projectedRemaining(window: QuotaWindow, at: number, now: number): number | null {
@@ -141,7 +141,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const bands = changes.slice(0, -1).map((start, at) => {
       const stop = changes[at + 1];
       if (start === stop) return '';
-      const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start));
+      const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start, now));
       const hint = available ? review("tapeAvailable") : usable ? review("tapeUnavailable") :
         review("tapeNoReading");
       if (!compactMark) return item(available ? 'available' : 'unavailable', label + ' · ' + hint, start, stop);
@@ -150,7 +150,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       if (row.stale) return at === 0 ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) : '';
       if (!compactCurrent) return '';
       const overage = windows.some(window => window.full && window.remaining === 0 && !(start >= window.reset));
-      const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start));
+      const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start, now));
       const kind = available ? (metered || overage ? 'metered' : 'available') :
         (hardStop || row.account?.kind === 'api' ? 'empty-rail' : 'forecast');
       return item(kind, label + ' · ' + hint, start, stop);
