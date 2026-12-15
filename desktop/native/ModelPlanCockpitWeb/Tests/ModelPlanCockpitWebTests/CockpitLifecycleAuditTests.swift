@@ -4,6 +4,7 @@ import AppKit
 import Foundation
 import WebKit
 import XCTest
+import ModelPlanShellInterface
 import ModelPlanWire
 @testable import ModelPlanCockpitWeb
 
@@ -537,6 +538,165 @@ import ModelPlanWire
     XCTAssertEqual(window.alphaValue, 0, "a page nobody opened stays invisible")
     page.open()
     XCTAssertEqual(page.window?.alphaValue, 1, "the open shows it at once under Reduce Motion")
+    XCTAssertEqual(failures, [])
+  }
+
+  // MARK: the native deck of a hidden page
+
+  /// Shows what it was last given. Like the real deck it cancels a held key while it is blanked.
+  @MainActor private final class Deck: CockpitDeckMount {
+    let layout: ShellLayout
+    var onInput: ((HardwareInput) -> Void)?
+    var nextPointer: () -> Int = { 0 }
+    var shown: HardwareFrame?
+    var holdsAKey = false
+    var installed = false
+    init() throws {
+      layout = try ShellLayout.decode(Data("""
+        {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
+          {"id":"knob","kind":"knob","rect":{"x":1,"y":1,"w":2,"h":2},"section":"main","focusIndex":null,"a11yKey":null}]}]}
+        """.utf8))
+    }
+    func install(_ web: WKWebView, in root: NSView) { installed = true; root.addSubview(web) }
+    func place(in bounds: CGRect, scale: CGFloat) {}
+    func update(_ appearance: CockpitAppearance) {}
+    func routeKey(_ event: NSEvent) -> Bool { false }
+    func apply(_ frame: HardwareFrame) { shown = frame }
+    func clear() {
+      if holdsAKey, let shown {
+        onInput?(.init(context: shown.context, viewRevision: shown.viewRevision,
+                       event: .cancel(.init(partId: "key-all", pointerGen: nextPointer(), reason: .formChanged))))
+      }
+      shown = nil
+    }
+  }
+  /// A page with a native deck; the test plays the page and completes its calls.
+  @MainActor private final class DeckRig {
+    let page: CockpitWindowController, deck: Deck
+    var sent: [(raw: String, complete: (CockpitDeliveryResult) -> Void)] = []
+    private var delivered = 0, sequence = 0
+    private let source = CockpitMessageSource(mainFrame: true, origin: "modelplan-cockpit://bundle")
+    init(_ page: CockpitWindowController, _ deck: Deck) {
+      self.page = page; self.deck = deck
+      page.makeNativeDeck = { _ in deck }
+      page.verificationNoWindowClock = { 1_000 }
+      page.verificationNoWindowArm = { _, _ in {} }
+      page.verificationNoWindowDelivery = { [weak self] raw, complete in self?.sent.append((raw, complete)) }
+    }
+    func drain() { while delivered < sent.count { delivered += 1; sent[delivered - 1].complete(.accepted) } }
+    private func fields(_ raw: String) -> [String: Any] {
+      (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]) ?? [:]
+    }
+    func last(_ type: String) -> String? { sent.last { fields($0.raw)["type"] as? String == type }?.raw }
+    /// The page posts a message; `answers` is the host message it is a receipt of.
+    func post(_ type: String, answers raw: String? = nil, _ extra: [String: Any] = [:]) throws {
+      sequence += 1
+      let context = page.bridge.context
+      var message: [String: Any] = [
+        "version": 2, "type": type, "pageId": page.bridge.pageID.uuidString, "sessionId": context.sessionID.uuidString,
+        "storeEpoch": context.storeEpoch, "generation": String(context.generation),
+        "viewRevision": String(page.bridge.viewRevision), "sequence": String(sequence),
+        "requestId": raw.flatMap { fields($0)["requestId"] } ?? UUID().uuidString]
+      message.merge(extra) { $1 }
+      page.verificationReceive(String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self), source: source)
+    }
+    func ready() throws {
+      let load = try page.bridge.load(.init(theme: .night, locale: .en, profile: .full, skin: .teBlack),
+                                      shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+      try post("ready", answers: load, ["appearanceVersion": 2, "capabilities": ["appearanceUpdates", "shellState", "shellActions"]])
+    }
+    func frame(_ label: String) throws {
+      let view = try XCTUnwrap(page.bridge.hardwareView)
+      try post("hardwareFrame", ["through": "0", "frame": [
+        "context": view.context, "viewRevision": view.viewRevision, "lamps": [["partId": "key-all-lamp", "state": "orange"]],
+        "disabled": [[String: Any]](), "legends": [["partId": "key-all", "text": label]], "currentTier": "H", "sliderPosition": 1, "a11ySummary": label]])
+    }
+  }
+  private func deckRig() throws -> DeckRig {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-deck-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let html = Data("<!doctype html><title>synthetic</title>".utf8)
+    try html.write(to: root.appendingPathComponent("index.html"))
+    let manifest = try JSONSerialization.data(withJSONObject: [
+      "schemaVersion": 1, "edition": "official", "interfaceOnly": true, "files": ["index.html": VerifiedCockpitBundle.digest(html)],
+    ])
+    try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+    let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+    let icon = try menuBarIcon()
+    _ = NSApplication.shared
+    let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
+      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack), anchor: { icon })
+    page.onFailure = { [weak self] in self?.failures.append($0) }
+    return DeckRig(page, try Deck())
+  }
+  private func openVisible(_ rig: DeckRig) async throws {
+    rig.page.open(); detachSyntheticLoad(rig.page)
+    let window = try XCTUnwrap(rig.page.window)
+    for _ in 0..<150 where !window.occlusionState.contains(.visible) { try await Task.sleep(for: .milliseconds(20)) }
+    guard window.occlusionState.contains(.visible) else { throw XCTSkip("the window server reports the panel occluded") }
+    try rig.ready(); rig.drain()
+    XCTAssertTrue(rig.deck.installed)
+  }
+
+  /// The page paints once while hidden and posts its frame then. The open must show it: the page has nothing new to say.
+  func testADeckBlankedAfterTheWarmPaintShowsItsFrameAgainOnOpen() async throws {
+    let rig = try deckRig(), page = rig.page, deck = rig.deck
+    page.prewarm(); detachSyntheticLoad(page)
+    defer { page.discard() }
+    let web = try XCTUnwrap(page.verificationWebView)
+    try rig.ready(); rig.drain()
+    try rig.frame("All")
+    let painted = try XCTUnwrap(deck.shown)
+    for _ in 0..<350 where web.superview != nil { try await Task.sleep(for: .milliseconds(20)) }
+    guard web.superview == nil else { throw XCTSkip("this process does not warm-paint") }
+    XCTAssertNil(deck.shown, "a hidden page's deck is blank")
+    page.open()
+    XCTAssertNotNil(web.superview)
+    XCTAssertEqual(deck.shown, painted)
+    XCTAssertEqual(failures, [])
+  }
+
+  /// The same after a close that keeps the cleared page: its new view posts its frame before the deck is taken off.
+  func testADeckOfAKeptPageShowsTheClearedViewOnReopen() async throws {
+    let rig = try deckRig(), page = rig.page, deck = rig.deck
+    page.keepClearedPageAfterClose = true
+    defer { page.discard() }
+    try await openVisible(rig)
+    try rig.frame("Before")
+    page.requestClose()
+    for _ in 0..<1_000 where rig.last("clear") == nil { await Task.yield() }
+    let clear = try XCTUnwrap(rig.last("clear")); rig.drain()
+    XCTAssertNil(deck.shown)
+    try rig.post("cleared", answers: clear)
+    try rig.frame("After")
+    for _ in 0..<1_000 where !page.verificationFrozen { await Task.yield() }
+    XCTAssertTrue(page.verificationFrozen)
+    XCTAssertNil(deck.shown, "a hidden page's deck is blank")
+    page.open()
+    XCTAssertEqual(deck.shown?.a11ySummary, "After")
+    XCTAssertEqual(failures, [])
+  }
+
+  /// A clear takes the labels away at once and for good, also when blanking the deck ends a press on it.
+  func testAClearedDeckStaysBlankUntilTheNewViewHasAFrame() async throws {
+    let rig = try deckRig(), page = rig.page, deck = rig.deck
+    defer { page.discard() }
+    try await openVisible(rig)
+    try rig.frame("Before")
+    XCTAssertNotNil(deck.shown)
+    deck.holdsAKey = true
+    let clearing = Task { @MainActor in await page.clearPrivateViews(adopting: page.bridge.context) }
+    for _ in 0..<1_000 where page.queryTicket != nil { await Task.yield() }
+    XCTAssertNil(deck.shown, "blank before the page has answered")
+    for _ in 0..<1_000 where rig.last("clear") == nil { rig.drain(); await Task.yield() }
+    let clear = try XCTUnwrap(rig.last("clear")); rig.drain()
+    XCTAssertNil(deck.shown)
+    try rig.post("cleared", answers: clear); rig.drain()
+    await clearing.value
+    XCTAssertNil(deck.shown, "the old view does not come back")
+    try rig.frame("After")
+    XCTAssertEqual(deck.shown?.a11ySummary, "After")
     XCTAssertEqual(failures, [])
   }
 }
