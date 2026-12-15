@@ -48,10 +48,11 @@ extension NativeDeckMountTests {
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: "teNativeShell")
         defer { defaults.set(previous, forKey: "teNativeShell") }
-        for name in ["silver", "black", "off"] {
+        for name in ["silver", "black", "silver-en", "off"] {
             defaults.set(name != "off", forKey: "teNativeShell")
+            let english = name == "silver-en"
             let dark = name == "black"
-            owner.appearance = .init(theme: dark ? .night : .day, locale: .zhCN, profile: .full,
+            owner.appearance = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN, profile: .full,
                                      reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver)
             let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1)
             let page = owner.makePage(context: context, verified: bundle)
@@ -89,12 +90,21 @@ extension NativeDeckMountTests {
                 let legends: [HardwareLegend] = [
                     .init(partId: "key-model-1", text: "Sol 6.2", detail: "H", recommended: true),
                     .init(partId: "key-model-2", text: "GLM-5.4", detail: "H", recommended: true),
-                    .init(partId: "key-model-3", text: "Claude", detail: "XH"),
-                    .init(partId: "key-model-more", text: "更多", detail: "+5")
+                    .init(partId: "key-model-3", text: "GPT-6\nLuna", detail: "XH"),
+                    .init(partId: "key-model-more", text: english ? "More" : "更多", detail: "+5")
                 ]
-                let printed = actual.filter { !$0.partId.hasPrefix("key-model-") } + legends
+                // The frozen English sample uses Page and Projects for the page-owned Next and Where.
+                let printed = actual.filter { !$0.partId.hasPrefix("key-model-") }.map { item -> HardwareLegend in
+                    guard english, let word = ["key-next": "Page", "key-page-where": "Projects"][item.partId] else { return item }
+                    return .init(partId: item.partId, text: word, icon: item.icon)
+                } + legends
+                let lamps = frame.lamps.map { lamp in
+                    guard lamp.partId.hasPrefix("key-model-") else { return lamp }
+                    return HardwareLamp(partId: lamp.partId, state: lamp.partId == "key-model-2-lamp" ? .orange : .off)
+                }
+                let disabled = frame.disabled.filter { !$0.partId.hasPrefix("key-model-") }
                 deck.apply(.init(context: frame.context, viewRevision: frame.viewRevision,
-                                 lamps: frame.lamps, disabled: frame.disabled, legends: printed,
+                                 lamps: lamps, disabled: disabled, legends: printed,
                                  currentTier: .h, recommendedTier: .h, sliderPosition: 1, a11ySummary: frame.a11ySummary))
                 try await Task.sleep(for: .milliseconds(300))
                 let settled = deck.metal.drawCount
@@ -117,7 +127,7 @@ extension NativeDeckMountTests {
                 let next = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "restart", generation: 2)
                 await page.clearPrivateViews(adopting: next)
                 XCTAssertNotEqual(deck.lastFrame?.context, context.sessionID.uuidString + "/1/test")
-                owner.appearance = .init(theme: dark ? .night : .day, locale: .zhCN, profile: .full,
+                owner.appearance = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN, profile: .full,
                                          reduceMotion: true, size: .percent80, skin: dark ? .teBlack : .teSilver)
                 page.updateAppearance(owner.appearance)
                 XCTAssertEqual(deck.lcd.frame.width, deck.lcd.envelope.width * 0.8, accuracy: 1)
@@ -155,7 +165,7 @@ extension NativeDeckMountTests {
         let empty = try samples(.init(partId: "key-sub-1", text: "1", dimmed: true))
         XCTAssertGreaterThan(full.number, 0.8)
         XCTAssertEqual(exhausted.number, full.number, accuracy: 0.01)
-        XCTAssertLessThan(exhausted.brand, full.brand)
+        XCTAssertEqual(exhausted.brand, full.brand * 0.52, accuracy: 0.02)
         XCTAssertGreaterThan(empty.number, 0)
         XCTAssertLessThan(empty.number, full.number)
         XCTAssertEqual(empty.brand, 0)

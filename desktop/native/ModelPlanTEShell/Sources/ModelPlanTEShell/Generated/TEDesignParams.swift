@@ -405,28 +405,117 @@ public enum TEDesignParams {
     }
   }
   public enum DeckPrint {
-    public static let silverInk: [Double] = [65, 66, 68]
-    public static let blackInk: [Double] = [220, 220, 216]
-    public static let lightInk: [Double] = [242, 242, 238]
     public static let orange: [Double] = [223, 96, 76]
     public static let brandSize: Double = 13
     public static let keySize: Double = 11
     public static let numberSize: Double = 20
     public static let modelSize: Double = 10
-    public static let tierSize: Double = 9
-    public static let dim: Double = 0.4
-    public static let numberOffset: Double = 24
-    public static let iconSize: Double = 16
-    public static let iconInset: Double = 10
-    public static let tierDX: [Double] = [-11, -10, 0, 12, 14]
-    public static let tierDY: [Double] = [0, 0, -9, 0, 0]
-    public static let starOffset: Double = 10
-    public static let displayInset: Double = 5
-    public static let displayRadius: Double = 2
-    public static let displayOpacity: Double = 0.82
-    public static let lineOffset: Double = 6
-    public static let openAIImageScale: Double = 1.7
-    public static let exhaustedBrandOpacity: Double = 0.45
+    public static let tierSize: Double = 10
+    public static let tierDX: [Double] = [-9.5, -10, 0.5, 12, 18]
+    public static let tierDY: [Double] = [0.1, 0.1, -10, 0.1, 0.1]
+    public static let exhaustedBrandOpacity: Double = 0.52
     public static let emptyNumberOpacity: Double = 0.35
+    public static let note: String = "D26 frozen d26-final-v2.html, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x."
+    public static let brandBaseline: Double = 43.24
+    public static let brandTracking: Double = 0.065
+    public static let medium: Double = 500
+    public static let semibold: Double = 600
+    public static let bold: Double = 700
+    public static let mediumFallback: String = "PingFangSC-Medium"
+    public static let semiboldFallback: String = "PingFangSC-Semibold"
+    public static let rangeSize: Double = 12
+    public static let rangeFirst: Double = 230
+    public static let rangePitch: Double = 80
+    public static let rangeBaseline: Double = 36.1
+    public static let white: [Double] = [255, 255, 255]
+    public static let keyTracking: Double = 0.22
+    public static let pageTrackingEN: Double = -0.11
+    public static let keyBaseline: Double = 3.75
+    public static let numberLeft: Double = 9
+    public static let numberBaseline: Double = 25.4
+    public static let markLeft: Double = 49
+    public static let markTop: Double = 13
+    public static let markSize: Double = 16
+    public static let markFallback: Double = 14
+    public static let initialCenter: Double = 57
+    public static let initialBaseline: Double = 24.75
+    public static let modelLeft: Double = 10
+    public static let modelBaseline: Double = 18
+    public static let modelRight: Double = 58
+    public static let modelLower: Double = 30
+    public static let modelGap: Double = 2
+    public static let modelInk: [Double] = [240, 240, 236]
+    public static let modelDisabled: [Double] = [149, 149, 146]
+    public static let modelStarRadius: Double = 4.75
+    public static let modelStarGap: Double = 5
+    public static let modelStarY: Double = 26.8
+    public static let starRatio: Double = 0.382
+    public static let tierTracking: Double = 0.4
+    public static let tierX: [Double] = [458, 458, 500.5, 542, 542]
+    public static let tierBaseline: [Double] = [496.1, 455.1, 424.5, 455.1, 496.1]
+    public static let tierAlign: [Double] = [1, 1, 0.5, 0, 0]
+    public static let tierStarX: [Double] = [446, 443, 510, 562, 553.5]
+    public static let tierStarY: [Double] = [493.8, 452.8, 421.8, 452.8, 483.5]
+    public static let tierStarRadius: Double = 5.26
+    public enum Silver {
+      public static let brand: [Double] = [65, 66, 68]
+      public static let range: [Double] = [81, 82, 84]
+      public static let grey: [Double] = [244, 244, 240]
+      public static let nextDisabled: [Double] = [140, 141, 143]
+      public static let page: [Double] = [26, 26, 26]
+      public static let number: [Double] = [236, 236, 232]
+      public static let tier: [Double] = [95, 96, 97]
+      public static let current: [Double] = [43, 44, 45]
+    }
+    public enum Black {
+      public static let brand: [Double] = [185, 187, 190]
+      public static let range: [Double] = [193, 195, 198]
+      public static let grey: [Double] = [236, 236, 232]
+      public static let nextDisabled: [Double] = [131, 133, 138]
+      public static let page: [Double] = [17, 17, 17]
+      public static let number: [Double] = [242, 242, 238]
+      public static let tier: [Double] = [185, 187, 190]
+      public static let current: [Double] = [185, 187, 190]
+    }
+    public enum Marks {
+      public static let openai: [Double] = [0.8, 0.7, 14.4, 14.5]
+      public static let zai: [Double] = [1.5, 2.4, 13, 11.1]
+      public static let antigravity: [Double] = [0.4, 1.1, 15.1, 13.9]
+      public static let claude: [Double] = [1.1, 1.1, 13.9, 13.9]
+      public static let gemini: [Double] = [0.3, 0.4, 15.5, 15.2]
+      public static let kimi: [Double] = [0.6, 0.9, 14.7, 14.2]
+      public static let deepseek: [Double] = [0.8, 2.7, 14.4, 10.6]
+    }
+    public enum Icons {
+      public static let pageSize: Double = 14
+      public static let pageGap: Double = 11
+      public static let pageGapEN: Double = 9
+      public static let closeGap: Double = 11
+      public static let smallGap: Double = 6
+      public static let smallBox: Double = 16
+      public static let nextSize: Double = 11
+      public static let alertSize: Double = 13
+      public static let closeBar: [Double] = [1, 1.6, 13, 1.6]
+      public static let closeArrow: [Double] = [3.5, 11, 7, 6.5, 10.5, 11]
+      public static let nextArrow: [Double] = [4, 6, 8, 10, 12, 6]
+      public static let alertBox: [Double] = [4, 2, 8, 12]
+      public static let alertRadius: Double = 1
+      public static let alertBar: [Double] = [8, 4.6, 8, 9.2]
+      public static let alertDot: [Double] = [8, 11, 8, 11.6]
+      public static let alertInk: [Double] = [108, 108, 110]
+      public static let quotaBars: [Double] = [1, 5.5, 3.6, 3, 5.2, 5.5, 3.6, 3]
+      public static let quotaOutline: [Double] = [9.9, 6, 3.1, 2]
+      public static let usageBars: [Double] = [1.5, 7.5, 2.6, 5.5, 5.7, 2.5, 2.6, 10.5, 9.9, 5.5, 2.6, 7.5]
+      public static let branchUp: [Double] = [1, 7, 5.5, 7, 12.5, 2.5]
+      public static let branchDown: [Double] = [5.5, 7, 12.5, 11.5]
+      public static let modelPath: [Double] = [1.5, 11.5, 5, 7.5, 8.5, 8.5, 12.5, 3]
+      public static let dotRadius: Double = 1.3
+      public static let thin: Double = 1.2
+      public static let normal: Double = 1.4
+      public static let heavy: Double = 1.6
+      public static let outline: Double = 1
+    }
+    public static let modelInheritedTracking: Double = 0.22
+    public static let starEdge: Double = 0.25
   }
 }
