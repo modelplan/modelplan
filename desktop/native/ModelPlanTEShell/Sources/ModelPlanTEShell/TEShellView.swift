@@ -84,6 +84,14 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     sampleFrame()
   }
 
+  public func apply(hardware: HardwareFrame, pressed: [String: TEPressKind], knobAngle: Double?,
+                    leverPosition: Double?, focus: String?, reduceMotion: Bool) {
+    animator.reduceMotion = reduceMotion
+    animator.setControls(pressed: pressed, knobAngle: knobAngle, leverPosition: leverPosition, focus: focus)
+    animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)))
+    sampleFrame()
+  }
+
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     sampleFrame()
