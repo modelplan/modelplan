@@ -3,7 +3,7 @@
 // The revived nightly sweep, TE edition (D863; successor of the rocket-era D182/D219 sweep). Cron on the Linux dev box, 11:00Z (D342):
 //   0 11 * * * cd /home/dev/coordinator && flock -n nightly-audit.lock node /mnt/dev-data/work/product-audit-main/desktop/tests/cockpit/audit/nightly.mjs
 // Skips when main has no UI-path change since the last audited commit. Otherwise it audits a detached checkout of main with the full matrix under
-// heavy (no GitHub-hosted minutes), writes <sweep dir>/<date>.md, and appends the fidelity verdict against the final prototype when that file exists.
+// heavy (no GitHub-hosted minutes), writes <sweep dir>/<date>.md, and appends the D815 fidelity summary against the final prototype (D791 scenarios excluded) when that file exists.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -32,9 +32,12 @@ const audit = run(heavy, ['--exclusive', 'node', resolve(work, 'desktop/tests/co
 let body = existsSync(resolve(out, 'report.md')) ? readFileSync(resolve(out, 'report.md'), 'utf8') : '# TE product audit\n\nThe run produced no report.\n\n' + (audit.stdout + audit.stderr).slice(-3000);
 let fidelity = '\n## Prototype fidelity (baseline d26-final-v2)\n\n';
 if (existsSync(proto)) {
-  const diff = run(heavy, ['--exclusive', 'node', resolve(cockpit, 'tools/te-proto-diff.mjs'), '--proto', proto, '--no-build', '--out', resolve(out, 'proto-diff')], { cwd: cockpit });
-  const verdict = (diff.stdout + diff.stderr).split('\n').filter(l => /ZERO-DIFF|EXPLAINED|DIFFERENT/.test(l)).slice(-3).join('\n');
-  fidelity += (verdict || 'te-proto-diff printed no verdict (exit ' + diff.status + ').') + '\n\nThe skipped differences are the entries of tools/te-proto-diff-explained.json.\n';
+  // D791: the scenarios the prototype gets wrong (PA-05, PA-09, PA-10, PA-17, PA-18, PA-26) are left out of the comparison; the product audit above covers them as rules.
+  const scenarios = 'press-release,press-cancel,right-click,page-turn,knob-drag-hold,time-slider,state-stale,state-warning,state-exhausted';
+  run(heavy, ['--exclusive', 'node', resolve(cockpit, '../tests/cockpit/fidelity/snapshot.mjs'), proto], { cwd: cockpit });
+  const diff = run(heavy, ['--exclusive', 'node', resolve(cockpit, '../tests/cockpit/fidelity/run.mjs'), '--no-build', '--scenarios', scenarios, '--out', resolve(out, 'fidelity')], { cwd: cockpit });
+  const report = resolve(out, 'fidelity/report.md');
+  fidelity += (existsSync(report) ? readFileSync(report, 'utf8').split('\n').slice(0, 12).join('\n') : 'the fidelity run printed no report (exit ' + diff.status + ').') + '\n';
 } else fidelity += 'SKIP: ' + proto + ' is not on this machine.\n';
 mkdirSync(sweep, { recursive: true });
 const date = new Date().toISOString().slice(0, 10);
