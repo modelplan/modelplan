@@ -69,7 +69,7 @@ test("train-ok.yml listens to the train and to every hosted-leg workflow, and ru
   const post = fs.readFileSync(new URL("../../.github/workflows/post-merge-hosted.yml", import.meta.url), "utf8");
   const hosted = /workflows:\n((?:      - .*\n)+)/.exec(post)[1].split("\n").filter(Boolean).map((l) => l.replace(/^      - /, ""));
   assert.deepEqual(listed, ["main train"], "the train itself carries every leg; no other workflow wakes the publisher");
-  assert.equal(hosted.length, HOSTED_WORKFLOWS.length);
+  assert.equal(hosted.length, HOSTED_WORKFLOWS.length + 1, "every hosted-leg workflow (train off) and the train");
   assert.match(text, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(text, /persist-credentials: false/);
   assert.match(text, /\n    environment: merge-gates\n    permissions:\n      contents: read\n      checks: write\n      actions: read\n/, "the workflow token cannot write green");
