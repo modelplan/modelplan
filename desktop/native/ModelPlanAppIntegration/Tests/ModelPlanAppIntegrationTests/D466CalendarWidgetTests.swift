@@ -83,7 +83,7 @@ final class D466CalendarWidgetTests: XCTestCase {
     /// Three cockpit states, two languages; the short words only, the same text as the accessibility label.
     func testIgnitionTooltipWordsPerCockpitState() {
         let cases: [(IgnitionCockpitState, String, String)] = [
-            (.closed, "Open cockpit", "打开驾驶舱"), (.dockedOpen, "Close cockpit", "收起驾驶舱"), (.detachedOpen, "Show cockpit", "切到驾驶舱")]
+            (.closed, "Open full panel", "打开完整面板"), (.dockedOpen, "Close full panel", "收起完整面板"), (.detachedOpen, "Show full panel", "切到完整面板")]
         for (state, en, zh) in cases {
             XCTAssertEqual(state.text.value(.english), en)
             XCTAssertEqual(state.text.value(.chinese), zh)

@@ -29,7 +29,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到操控台 instead of 展开. No receipt. */
+  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到完整面板 instead of 展开. No receipt. */
   {readonly type:'glance'; readonly offersDeck:boolean} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (Glance's "Allow in the Deck" handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
@@ -69,7 +69,7 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
-  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到操控台). */
+  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到完整面板). */
   glance?(offersDeck:boolean):void;
   /** #1756 (TE Deck): show the consent disclosure of this tool, replacing the current page or subscription. */
   consentReview?(tool:string):void;
@@ -386,6 +386,11 @@ export class CockpitBridge {
     // Not active (for example occluded): keep the latest report and send it when the page is next active.
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
+  }
+  reportReminderUnread(unread: boolean): boolean {
+    if (!this.isVisible() || this.cleared) return false;
+    this.emit('action', this.requestId(), { action: 'teReminderUnread', key: unread ? 'yes' : 'no' });
+    return true;
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();

@@ -304,8 +304,8 @@ func buildCandidate(in Input, c *candidate) Row {
 	keepUnavailable := c.id == "zai" && in.ZaiSubscriptionEstablished && allow && !f.Outdated && !f.Retired &&
 		(f.Veto == "" || f.Veto == CodeKeyMissing)
 	outcome := classify(f)
-	if keepUnavailable && outcome.Code == CodeNotReadYet {
-		outcome = Describe(CodeNoUsageWindows)
+	if keepUnavailable {
+		outcome = establishedZaiOutcome(outcome)
 	}
 	applyOutcome(&row, in, c, outcome)
 	if offeredLater(c, f) {
@@ -375,7 +375,8 @@ func establishedPlaceholder(in Input, tool string, reason Code) Account {
 	code := reason
 	switch reason {
 	case "", CodeOK, CodeEstimated, CodeNotReadYet, CodeNoUsageWindows, CodeStaleReading, CodeUsageNotReported:
-		// Read before, nothing to show now and no cause reported: say "no reading", never nothing.
+		// Keep the member's unavailable alert. The row reason describes what
+		// happened on the selected route for the card and detail.
 		code = CodeOther
 	}
 	if validTime(&in.Now) {

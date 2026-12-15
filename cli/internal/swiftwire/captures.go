@@ -29,6 +29,7 @@ func captureRoots() []captureRoot {
 		reflect.TypeFor[wire.CockpitUsageProjectScope](), reflect.TypeFor[wire.CockpitUsageScopedProject](), reflect.TypeFor[wire.CockpitUsageScopedModel](),
 		reflect.TypeFor[rows.Text](), reflect.TypeFor[rows.Name](), reflect.TypeFor[rows.Reason](), reflect.TypeFor[rows.NextStep](), reflect.TypeFor[rows.Hint](), reflect.TypeFor[rows.Row](), reflect.TypeFor[rows.ExpiryState](), reflect.TypeFor[rows.AccountToday](),
 		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
+		reflect.TypeFor[wire.UnreadAcknowledgeParams](), reflect.TypeFor[wire.UnreadState](), reflect.TypeFor[wire.UnreadRecord](),
 	}
 	out := []captureRoot{}
 	for _, t := range roots {
@@ -47,6 +48,12 @@ func captureRoots() []captureRoot {
 }
 func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	if t == reflect.TypeFor[wire.UnreadRecord]() {
+		return reflect.ValueOf(wire.UnreadRecord{ID: strings.Repeat("a", 32), Source: "codex", SubscriptionRef: "0123456789abcdef", WindowID: "five_hour:18000:main:main", Severity: wire.UnreadCritical, ExpiresAt: now.Add(time.Minute)}), nil
+	}
+	if t == reflect.TypeFor[wire.UnreadAcknowledgeParams]() {
+		return reflect.ValueOf(wire.UnreadAcknowledgeParams{IDs: []string{strings.Repeat("a", 32)}}), nil
+	}
 	if t == reflect.TypeFor[rows.AccountToday]() {
 		tokens, rate, count := int64(12000), 42.0, 1
 		return reflect.ValueOf(rows.AccountToday{ObservedOutputTokens: &tokens, GenerationTps: &rate, RunningSessions: &count, BindingBasis: "source-wide-current-binding"}), nil

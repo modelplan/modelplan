@@ -226,6 +226,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         guard let surface else { return }
         if let native = surface as? NativeSettingsWindowSurface {
             native.controller.showsTESurfaceControls = makeTEWindow != nil
+            native.controller.usesTESettingsContent = makeTEWindow != nil
             if makeTEWindow != nil, scopeConsentEntry != nil {
                 native.controller.openSubscriptionManager = { [weak self] in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }

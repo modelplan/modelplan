@@ -109,7 +109,7 @@ func zaiBlackboxRun(t *testing.T, on bool) (cache string, calls *atomic.Int32) {
 	empty.Store(true)
 	read(t0.Add(NativeEvery), false)
 	odd := lastRecord(t, cache)
-	if odd.ID == good.ID || !odd.Empty || odd.Code != "other" || *odd.Windows != 0 || odd.Cache != "kept_last_good" ||
+	if odd.ID == good.ID || !odd.Empty || odd.Code != zaiNoLimitsCode || *odd.Windows != 0 || odd.Cache != "kept_last_good" ||
 		odd.Card != "stale" || odd.CardWindows != *good.Windows || odd.Anomaly != "empty" || odd.Responses[0].Shape == nil {
 		t.Fatalf("empty round: %+v", odd)
 	}

@@ -90,7 +90,7 @@ import XCTest
             XCTAssertEqual(actions.count,count);view.dispose()
         }
     }
-    /// G3-62: the ignition key's tip was a 370 pt white box for "Tap to open the Cockpit.". It is now as wide as its
+    /// G3-62: the ignition key's tip was a 370 pt white box for "Tap to open the Full Panel.". It is now as wide as its
     /// text needs (the study's `width:max-content;max-width:370px`) on the study's dark tooltip panel, never white.
     func testIgnitionTipIsSizedToItsTextOnTheDarkTooltipPanel() throws {
         var input=M4HelpFixtures.hint();input.firstUse=nil

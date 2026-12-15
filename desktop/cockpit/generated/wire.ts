@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: c44fd6d77ac65cd57b5ab8cee0c937a0323b83a1aba8c3c86b0f3ca9778fc4d6
+// Schema SHA-256: 3a3369d84e987c32370b66d553c2f7b0b26cf1312805402e48d004b5ac27dc41
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -694,6 +694,7 @@ export type WireRowsProjection = {
   readonly "rows": ReadonlyArray<WireRow>;
   readonly "rowsSummary": WireRowsSummary;
   readonly "rowsVersion": number;
+  readonly "unread"?: WireUnreadState;
 };
 
 export type WireRowsSummary = {
@@ -706,6 +707,19 @@ export type WireRowsSummary = {
 export type WireText = {
   readonly "en": string;
   readonly "zh": string;
+};
+
+export type WireUnreadRecord = {
+  readonly "expiresAt": string;
+  readonly "id": string;
+  readonly "severity": "warning" | "critical";
+  readonly "source": string;
+  readonly "subscriptionRef": string;
+  readonly "windowId": string;
+};
+
+export type WireUnreadState = {
+  readonly "records": ReadonlyArray<WireUnreadRecord>;
 };
 
 export type WireWindow = {
@@ -4516,6 +4530,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "rowsVersion": {
         "type": "integer"
+      },
+      "unread": {
+        "$ref": "#/$defs/UnreadState"
       }
     },
     "required": [
@@ -4576,6 +4593,67 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [
       "en",
       "zh"
+    ],
+    "type": "object"
+  },
+  "UnreadRecord": {
+    "additionalProperties": false,
+    "properties": {
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "id": {
+        "maxLength": 32,
+        "pattern": "^[a-f0-9]{32}$",
+        "type": "string"
+      },
+      "severity": {
+        "enum": [
+          "warning",
+          "critical"
+        ],
+        "type": "string"
+      },
+      "source": {
+        "maxLength": 32,
+        "minLength": 1,
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "windowId": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "source",
+      "subscriptionRef",
+      "windowId",
+      "severity",
+      "expiresAt"
+    ],
+    "type": "object"
+  },
+  "UnreadState": {
+    "additionalProperties": false,
+    "properties": {
+      "records": {
+        "items": {
+          "$ref": "#/$defs/UnreadRecord"
+        },
+        "maxItems": 128,
+        "type": "array"
+      }
+    },
+    "required": [
+      "records"
     ],
     "type": "object"
   },
