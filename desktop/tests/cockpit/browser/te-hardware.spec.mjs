@@ -53,6 +53,8 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data: given ?? data })).toBe(true);
   await page.evaluate(() => document.fonts.ready);
+  // The web body zooms in when it opens; a position read before the end of that is a few points off.
+  await page.evaluate(() => Promise.all(document.querySelector('[data-role=te-deck]').getAnimations().map(animation => animation.finished)));
   let gen = 0, sequence = 100;
   const input = (event, view = {}) => page.evaluate(message => window.hardware.receive(message), { context: 'deck-1', viewRevision: 3, ...view, event });
   const part = id => page.locator('[data-role=' + PARTS[id][0] + ']').nth(PARTS[id][1] ?? 0);
@@ -74,9 +76,8 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
     tier: index => page.locator('[data-role=te-detent-key]').nth(index).click(),
     holdStart: async () => { await web.press('knob'); await expect.poll(() => view(page)).toBe('H'); },
     holdEnd: () => page.mouse.up(),
-    exit: () => page.mouse.click(...knobCentre),
+    exit: async () => page.mouse.click(...await centre('knob')),
   };
-  const knobCentre = native ? undefined : await centre('knob');
   let held;
   const shellSide = {
     press: async id => { held = { id, gen: ++gen }; },
