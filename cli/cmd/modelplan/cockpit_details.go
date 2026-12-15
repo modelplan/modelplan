@@ -42,6 +42,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	if appserver.CockpitModelsEnabled(ctx) {
 		result.PublishedModels = allCockpitModels(published)
 		result.PlanModels = cockpitPlanModels(published, result.PublishedModels)
+		result.ModelGroup = cockpitModelGroup(view.Projection, result.PublishedModels, admission.HiddenSubscriptions)
 	}
 	now := time.Now()
 	redBelow := admission.RedBelow

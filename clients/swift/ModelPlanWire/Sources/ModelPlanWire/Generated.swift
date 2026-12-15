@@ -2946,6 +2946,7 @@ public struct WireCockpitDetails: Codable, Sendable {
     public let `recentSessions`: [WireCockpitRecentSession]?
     public let `peaks`: [WireCockpitPeak]?
     public let `effortComparisons`: WireCockpitEffortComparisons?
+    public let `modelGroup`: WireCockpitModelGroup?
     private enum CodingKeys: String, CodingKey {
         case `publication`
         case `version`
@@ -2961,8 +2962,9 @@ public struct WireCockpitDetails: Codable, Sendable {
         case `recentSessions`
         case `peaks`
         case `effortComparisons`
+        case `modelGroup`
     }
-    public init(`publication`: WireCockpitPublication? = nil, `version`: Int, `sources`: [String], `subscriptions`: [WireCockpitSubscriptionDetails], `sessions`: [WireCockpitSession], `sessionCoverage`: String, `resetEvents`: [RowsResetEvent], `alerts`: [WireCockpitAlert], `publishedModels`: [WireCockpitPublicationModel]? = nil, `planModels`: [WireCockpitPlanModels]? = nil, `forecasts`: [WireCockpitForecast]? = nil, `recentSessions`: [WireCockpitRecentSession]? = nil, `peaks`: [WireCockpitPeak]? = nil, `effortComparisons`: WireCockpitEffortComparisons? = nil) throws {
+    public init(`publication`: WireCockpitPublication? = nil, `version`: Int, `sources`: [String], `subscriptions`: [WireCockpitSubscriptionDetails], `sessions`: [WireCockpitSession], `sessionCoverage`: String, `resetEvents`: [RowsResetEvent], `alerts`: [WireCockpitAlert], `publishedModels`: [WireCockpitPublicationModel]? = nil, `planModels`: [WireCockpitPlanModels]? = nil, `forecasts`: [WireCockpitForecast]? = nil, `recentSessions`: [WireCockpitRecentSession]? = nil, `peaks`: [WireCockpitPeak]? = nil, `effortComparisons`: WireCockpitEffortComparisons? = nil, `modelGroup`: WireCockpitModelGroup? = nil) throws {
         self.`publication` = `publication`
         self.`version` = `version`
         self.`sources` = `sources`
@@ -2977,6 +2979,7 @@ public struct WireCockpitDetails: Codable, Sendable {
         self.`recentSessions` = `recentSessions`
         self.`peaks` = `peaks`
         self.`effortComparisons` = `effortComparisons`
+        self.`modelGroup` = `modelGroup`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -3002,6 +3005,8 @@ public struct WireCockpitDetails: Codable, Sendable {
         self.`peaks` = try c.decodeIfPresent([WireCockpitPeak].self, forKey: .`peaks`)
         if c.contains(.`effortComparisons`), try c.decodeNil(forKey: .`effortComparisons`) { throw WireDecodeError.invalidIdentity }
         self.`effortComparisons` = try c.decodeIfPresent(WireCockpitEffortComparisons.self, forKey: .`effortComparisons`)
+        if c.contains(.`modelGroup`), try c.decodeNil(forKey: .`modelGroup`) { throw WireDecodeError.invalidIdentity }
+        self.`modelGroup` = try c.decodeIfPresent(WireCockpitModelGroup.self, forKey: .`modelGroup`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -3021,6 +3026,7 @@ public struct WireCockpitDetails: Codable, Sendable {
         try c.encodeIfPresent(`recentSessions`, forKey: .`recentSessions`)
         try c.encodeIfPresent(`peaks`, forKey: .`peaks`)
         try c.encodeIfPresent(`effortComparisons`, forKey: .`effortComparisons`)
+        try c.encodeIfPresent(`modelGroup`, forKey: .`modelGroup`)
     }
     private func validate() throws {
         guard `version` >= 1 else { throw WireDecodeError.invalidBound }
@@ -3543,6 +3549,87 @@ public struct WireCockpitModelCost: Codable, Sendable {
     }
 }
 
+public struct WireCockpitModelGroup: Codable, Sendable {
+    public let `state`: WireCockpitModelGroupState
+    public let `providers`: [WireCockpitModelGroupProvider]
+    private enum CodingKeys: String, CodingKey {
+        case `state`
+        case `providers`
+    }
+    public init(`state`: WireCockpitModelGroupState, `providers`: [WireCockpitModelGroupProvider]) throws {
+        self.`state` = `state`
+        self.`providers` = `providers`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`state` = try c.decode(WireCockpitModelGroupState.self, forKey: .`state`)
+        self.`providers` = try c.decode([WireCockpitModelGroupProvider].self, forKey: .`providers`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`state`, forKey: .`state`)
+        try c.encode(`providers`, forKey: .`providers`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireCockpitModelGroupProvider: Codable, Sendable {
+    public let `rowId`: String
+    public let `models`: [String]
+    private enum CodingKeys: String, CodingKey {
+        case `rowId`
+        case `models`
+    }
+    public init(`rowId`: String, `models`: [String]) throws {
+        self.`rowId` = `rowId`
+        self.`models` = `models`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`rowId` = try c.decode(String.self, forKey: .`rowId`)
+        self.`models` = try c.decode([String].self, forKey: .`models`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`rowId`, forKey: .`rowId`)
+        try c.encode(`models`, forKey: .`models`)
+    }
+    private func validate() throws {
+    }
+}
+
+public enum WireCockpitModelGroupState: Codable, Sendable, Equatable {
+    case `ready`
+    case `noConsent`
+    case `noModels`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "ready": self = .`ready`
+        case "no_consent": self = .`noConsent`
+        case "no_models": self = .`noModels`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`ready`: return "ready"
+        case .`noConsent`: return "no_consent"
+        case .`noModels`: return "no_models"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public struct WireCockpitPeak: Codable, Sendable {
     public let `rowId`: String
     public let `startsAt`: WireTimestamp

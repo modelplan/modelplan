@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: e920a2def18a0c5ba4e7d4da8fd04c8e1faa5a38d8acb2644e12f6d245784167
+// Schema SHA-256: 806e97852688914efe4a14c95c45880e849bdeff93b10f17b1fa9b7e89b4e051
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -149,6 +149,7 @@ export type WireCockpitDetails = {
   readonly "alerts": ReadonlyArray<WireCockpitAlert>;
   readonly "effortComparisons"?: WireCockpitEffortComparisons;
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
+  readonly "modelGroup"?: WireCockpitModelGroup;
   readonly "peaks"?: ReadonlyArray<WireCockpitPeak>;
   readonly "planModels"?: ReadonlyArray<WireCockpitPlanModels>;
   readonly "publication"?: WireCockpitPublication;
@@ -255,6 +256,16 @@ export type WireCockpitModelCost = {
   readonly "source": string;
   readonly "trend"?: ReadonlyArray<number>;
   readonly "unpricedTokens": number;
+};
+
+export type WireCockpitModelGroup = {
+  readonly "providers": ReadonlyArray<WireCockpitModelGroupProvider>;
+  readonly "state": "ready" | "no_consent" | "no_models";
+};
+
+export type WireCockpitModelGroupProvider = {
+  readonly "models": ReadonlyArray<string>;
+  readonly "rowId": string;
 };
 
 export type WireCockpitPeak = {
@@ -1514,6 +1525,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 128,
         "type": "array"
       },
+      "modelGroup": {
+        "$ref": "#/$defs/CockpitModelGroup"
+      },
       "peaks": {
         "items": {
           "$ref": "#/$defs/CockpitPeak"
@@ -2160,6 +2174,53 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "estimatedUsd",
       "pricedTokens",
       "unpricedTokens"
+    ],
+    "type": "object"
+  },
+  "CockpitModelGroup": {
+    "additionalProperties": false,
+    "properties": {
+      "providers": {
+        "items": {
+          "$ref": "#/$defs/CockpitModelGroupProvider"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
+      "state": {
+        "enum": [
+          "ready",
+          "no_consent",
+          "no_models"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "providers"
+    ],
+    "type": "object"
+  },
+  "CockpitModelGroupProvider": {
+    "additionalProperties": false,
+    "properties": {
+      "models": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 256,
+        "type": "array"
+      },
+      "rowId": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "rowId",
+      "models"
     ],
     "type": "object"
   },

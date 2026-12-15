@@ -66,6 +66,25 @@ type CockpitDetails struct {
 	// personal model list with its current effort, and what every published effort of that model buys against it.
 	// Personal, so separate from the public publication fields above. Absent: the client shows no comparison.
 	EffortComparisons *CockpitEffortComparisons `json:"effortComparisons,omitempty" null:"forbidden"`
+	// ModelGroup (P2-44, spec section 15) is present with PublishedModels: the one answer to "which models may the
+	// model key, the small screen, the tier lamps, the stars and the knob use". It holds only the models of tool rows
+	// that have consent (allowed or implicit) and are not hidden; a row with consent but no reading yet is in the group
+	// (its models are known, its numbers are not). "All" is the union of Providers; a single subscription is its own entry.
+	ModelGroup *CockpitModelGroup `json:"modelGroup,omitempty" null:"forbidden"`
+}
+
+// CockpitModelGroup: Models of every provider are empty unless State is ready. no_consent: no tool row has consent
+// (four blank keys, neutral name, lamps off, no star, knob locked). no_models: some tool has consent but the
+// publication lists none of its models.
+type CockpitModelGroup struct {
+	State     CockpitModelGroupState     `json:"state"`
+	Providers []CockpitModelGroupProvider `json:"providers" schema:"maxItems=32"`
+}
+
+// CockpitModelGroupProvider is one consented tool row and the published model IDs of its vendor, in publication order.
+type CockpitModelGroupProvider struct {
+	RowID  string   `json:"rowId" schema:"minLength=1,maxLength=64"`
+	Models []string `json:"models" schema:"maxItems=256"`
 }
 
 // CockpitEffortComparisons is the knob's comparison, computed once in Go (arch K2). Each range lists the "all" scope

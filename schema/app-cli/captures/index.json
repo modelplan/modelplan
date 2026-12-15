@@ -1146,6 +1146,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "modelGroup",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1482,6 +1490,24 @@
         "source",
         "pricedTokens",
         "unpricedTokens"
+      ]
+    },
+    {
+      "file": "WireCockpitModelGroup.json",
+      "type": "WireCockpitModelGroup",
+      "optional": [],
+      "required": [
+        "state",
+        "providers"
+      ]
+    },
+    {
+      "file": "WireCockpitModelGroupProvider.json",
+      "type": "WireCockpitModelGroupProvider",
+      "optional": [],
+      "required": [
+        "rowId",
+        "models"
       ]
     },
     {

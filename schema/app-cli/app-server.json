@@ -786,6 +786,9 @@
           "maxItems": 128,
           "type": "array"
         },
+        "modelGroup": {
+          "$ref": "#/$defs/CockpitModelGroup"
+        },
         "peaks": {
           "items": {
             "$ref": "#/$defs/CockpitPeak"
@@ -1432,6 +1435,53 @@
         "estimatedUsd",
         "pricedTokens",
         "unpricedTokens"
+      ],
+      "type": "object"
+    },
+    "CockpitModelGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/CockpitModelGroupProvider"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "no_consent",
+            "no_models"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "CockpitModelGroupProvider": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "rowId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "rowId",
+        "models"
       ],
       "type": "object"
     },
