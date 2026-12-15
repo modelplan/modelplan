@@ -325,9 +325,13 @@ def is_macho(path):
         return stream.read(4) in MACHO
 
 
-def check_app(app, owner_test=False):
+def check_app(app, owner_test=False, beta_cockpit=False):
     """The official ai.modelplan.app package of the kind the dispatch asked for: the release package (no owner test
-    marker, D39/D-E) or, with owner_test (D617), the owner test package (marker and cockpit entry both set)."""
+    marker, D39/D-E) or, with owner_test (D617), the owner test package (marker and cockpit entry both set).
+
+    D770: a release package's cockpit entry is what the dispatch asked for: open (beta_cockpit, the workflow's beta
+    channel) only in a beta channel updater package, closed in every other one, so a stable package with the entry open
+    is never signed."""
     info_path = app / 'Contents/Info.plist'
     if app.is_symlink() or not app.is_dir() or info_path.is_symlink() or not info_path.is_file():
         raise StageError('Release app bundle is missing or linked')
@@ -338,9 +342,25 @@ def check_app(app, owner_test=False):
     if owner_test:
         if info.get('ModelPlanOwnerTestBuild') is not True or info.get('ModelPlanCockpitEntryEnabled') is not True:
             raise StageError('The owner test signing path takes only the owner test package (D617)')
+        if beta_cockpit:
+            raise StageError('An owner test package is not a beta channel release package (D770)')
     elif 'ModelPlanOwnerTestBuild' in info:
         raise StageError('Only the release package is signed here; an owner test build needs the owner test input (D617)')
+    else:
+        entry = info.get('ModelPlanCockpitEntryEnabled')
+        if type(entry) is not bool:
+            raise StageError('The release package must state ModelPlanCockpitEntryEnabled (D39/D-E)')
+        if entry is not bool(beta_cockpit):
+            raise StageError('The release package cockpit entry is ' + ('open' if entry else 'closed') + '; this dispatch '
+                             'expects it ' + ('open (beta channel, D770)' if beta_cockpit else 'closed (D39/D-E, D770)'))
+        if entry and (info.get('ModelPlanUpdateChannel') != 'beta' or not info.get('SUFeedURL')):
+            raise StageError('Only a beta channel updater package may open the cockpit entry; a stable package keeps it closed (D770)')
     return info
+
+
+def cockpit_entry(info):
+    """D770: what a receipt says about the cockpit entry of the package it describes."""
+    return 'open' if info.get('ModelPlanCockpitEntryEnabled') is True else 'closed'
 
 
 def approved_sha(pin_file):
@@ -430,7 +450,7 @@ def require_architectures(app, main, helper_sha, run, update=None):
         raise StageError(f'bundle architecture check: {error}') from None
 
 
-def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False):
+def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False, beta_cockpit=False):
     authorize(env)
     team = validated(env, ('MACOS_TEAM_ID',))['MACOS_TEAM_ID']
     state = Path(root) / STATE
@@ -442,7 +462,7 @@ def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, own
         raise StageError('Keychain identity belongs to another team')
     keychain = state / 'signing.keychain-db'
     app = Path(app).resolve(strict=True)
-    info = check_app(app, owner_test)
+    info = check_app(app, owner_test, beta_cockpit)
     main = app / 'Contents/MacOS' / info['CFBundleExecutable']
     helper = app / HELPER
     approved = approved_sha(pin_file)
@@ -484,6 +504,7 @@ def sign_app(app, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, own
     require_architectures(app, main, signed_helper, run, update)
     require_pair(app, repinned, signed_helper)
     record = {'teamID': team, 'cliSHA256': cli_sha, 'updateFeedURL': update[0] if update else None, 'ownerTestBuild': bool(owner_test),
+              'cockpitEntry': cockpit_entry(info), 'updateChannel': info.get('ModelPlanUpdateChannel'),
               'credentialHelper': {'approvedSHA256': approved, 'signedSHA256': signed_helper,
                                    'unsignedContentSHA256': approved_code, 'identifier': HELPER_ID}}
     (state / 'signing-record.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
@@ -525,7 +546,7 @@ def verify_signed(app, record, team, run):
     check_signature(helper, team, run, identifier=HELPER_ID)
 
 
-def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False):
+def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False, beta_cockpit=False):
     authorize(env)
     values = validated(env, NOTARY + ('MACOS_TEAM_ID',))
     team = values['MACOS_TEAM_ID']
@@ -542,7 +563,9 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
     if record.get('ownerTestBuild') is not bool(owner_test):
         raise StageError('Signing record was made for the other package kind (release or owner test)')
     app = Path(app).resolve(strict=True)
-    info = check_app(app, owner_test)
+    info = check_app(app, owner_test, beta_cockpit)
+    if record.get('cockpitEntry') != cockpit_entry(info) or record.get('updateChannel') != info.get('ModelPlanUpdateChannel'):
+        raise StageError('Signing record was made for another cockpit entry or update channel (D770)')
     verify_signed(app, record, team, run)
     require_architectures(app, app / 'Contents/MacOS' / info['CFBundleExecutable'], record['credentialHelper']['signedSHA256'], run, update)
     output = Path(output)
@@ -594,6 +617,9 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
         # candidate, so the feed job, which takes only updateCandidate receipts, never puts it in a feed.
         'minimumMacOS': '15.0', 'architectures': ['arm64'], 'intel': 'unsupported',
         'updateCandidate': update is not None and not owner_test, 'updateFeedURL': feed, 'ownerTestBuild': bool(owner_test),
+        # D770: open only for an owner test package or a beta channel release package; update_publish.py refuses an open
+        # entry on any feed but beta.
+        'cockpitEntry': cockpit_entry(info), 'updateChannel': info.get('ModelPlanUpdateChannel'),
         'archive': archive.name, 'archiveSHA256': sha256(archive),
         'cliSHA256': record['cliSHA256'], 'credentialHelper': record['credentialHelper'],
     }
@@ -609,6 +635,8 @@ def main(argv=None):
     parser.add_argument('--output', type=Path)
     parser.add_argument('--update-feed-url', help='D531: the SUFeedURL of an updater build (key: update/sparkle-public-key.txt)')
     parser.add_argument('--owner-test', action='store_true', help='D617: sign the owner test package (cockpit open), never published')
+    parser.add_argument('--beta-cockpit', action='store_true',
+                        help='D770: the beta channel release package, which opens the cockpit entry (stable keeps it closed)')
     args = parser.parse_args(argv)
     update = update_configuration(args.update_feed_url)
     env = dict(os.environ)
@@ -623,12 +651,13 @@ def main(argv=None):
     elif args.stage == 'sign':
         if not args.app:
             parser.error('--app is required')
-        record = sign_app(args.app, env, root, run, update=update, owner_test=args.owner_test)
+        record = sign_app(args.app, env, root, run, update=update, owner_test=args.owner_test, beta_cockpit=args.beta_cockpit)
         print(json.dumps({'signed': True, 'credentialHelper': record['credentialHelper'], 'cliSHA256': record['cliSHA256']}, indent=2))
     else:
         if not args.app or not args.output:
             parser.error('--app and --output are required')
-        build = notarize_app(args.app, args.output, env, root, run, update=update, owner_test=args.owner_test)
+        build = notarize_app(args.app, args.output, env, root, run, update=update, owner_test=args.owner_test,
+                             beta_cockpit=args.beta_cockpit)
         print(json.dumps({k: build[k] for k in ('notarized', 'stapled', 'gatekeeper', 'notaryRequestID', 'archiveSHA256')}, indent=2))
 
 

@@ -30,21 +30,44 @@ func ZCodeDB(home string) string {
 	return filepath.Join(home, ".zcode", "cli", "db", "db.sqlite")
 }
 
-func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
-	return readZCodeRows(db, "mu.rowid > ?"+inRowIDs("mu.rowid", pending), true, after)
+// zcodeFields: what a read of model_usage takes from the request's session. Each level adds to the one
+// before; a field not named is not selected, so it is never read into memory (F07). A field left out
+// reads as empty.
+type zcodeFields int
+
+const (
+	zcodeUsage     zcodeFields = iota // usage only, no session field (the history import)
+	zcodeSessionID                    // + the session id, which only becomes a hashed key (the price backfill)
+	zcodeFolders                      // + the session's folder and project, which become a project reference
+	zcodeTitles                       // + its title: only while project labels are on (D470)
+)
+
+// zcodeScanFields: what the live scan reads, by the project label setting.
+func zcodeScanFields(titles bool) zcodeFields {
+	if titles {
+		return zcodeTitles
+	}
+	return zcodeFolders
 }
 
-func readZCodeRows(db *sql.DB, predicate string, includeSession bool, args ...any) ([]dbRow, error) {
+// readZCode: a reader of the rows past after and the pending ones, taking fields from their sessions.
+func readZCode(fields zcodeFields) func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+	return func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+		return readZCodeRows(db, "mu.rowid > ?"+inRowIDs("mu.rowid", pending), fields, after)
+	}
+}
+
+func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any) ([]dbRow, error) {
 	join, session, dir, pid, title := "", "''", "''", "''", "''"
-	if includeSession {
+	if fields >= zcodeSessionID {
 		session = "COALESCE(mu.session_id, '')"
 	}
-	if includeSession && hasColumns(db, "session", "id", "directory") {
+	if fields >= zcodeFolders && hasColumns(db, "session", "id", "directory") {
 		join, dir = " LEFT JOIN session s ON s.id = mu.session_id", "COALESCE(s.directory, '')"
 		if hasColumns(db, "session", "project_id") {
 			pid = "COALESCE(s.project_id, '')"
 		}
-		if hasColumns(db, "session", "title") {
+		if fields >= zcodeTitles && hasColumns(db, "session", "title") {
 			title = "COALESCE(s.title, '')"
 		}
 	}
@@ -156,9 +179,9 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
+		migrated := l.reattributeDB(path, "zcode", func(db *sql.DB) ([]dbSession, error) { return zcodeSessions(db, l.titles) })
 		backfilled := l.backfillZCodeEndpoints(path, now)
-		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated || backfilled
+		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode(zcodeScanFields(l.titles))) || migrated || backfilled
 	})
 }
 
@@ -171,7 +194,7 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	cursor := l.Stores[key]
 	scope := sourceScope("zcode")
 	allowed, _, _, _ := l.admission.ScopeGrant(scope)
-	if !allowed || l.admission.CleanupPending(scope) || l.admission.CleanupPending("zai") || cursor.ZCodeEndpoints || cursor.RowID == 0 || cursor.Anchor == "" ||
+	if !allowed || l.admission.CleanupPending(scope) || l.admission.CleanupPending("zai") || cursor.ZCodeSessionEndpoints || cursor.RowID == 0 || cursor.Anchor == "" ||
 		cursor.More || cursor.Unread || cursor.ResetRow != 0 || l.cleared.Newer {
 		return false
 	}
@@ -181,8 +204,9 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	}
 	type cohort struct{ day, model string }
 	type recovery struct {
-		row *PerfRow
-		db  PerfRow
+		row      *PerfRow
+		db       PerfRow
+		sessions map[string]*SessionDay // by session key: the same requests as the session days hold them
 	}
 	epoch := currentEpoch(l.admission, "zcode")
 	recovered := make(map[cohort]*recovery)
@@ -190,7 +214,7 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 		r := &l.Rows[i]
 		if r.Source == "zcode" && r.Origin == "" && r.Parser == ParserZCode && r.Day >= day(from) && r.Day <= day(now) &&
 			r.EffortStatus == "unreported" && r.Effort == "" && r.Speed == "" && r.Eligibility == EligibilityV1 && sameEpoch(r.GrantEpoch, epoch) {
-			recovered[cohort{r.Day, r.Model}] = &recovery{row: r}
+			recovered[cohort{r.Day, r.Model}] = &recovery{row: r, sessions: map[string]*SessionDay{}}
 		}
 	}
 	if len(recovered) == 0 {
@@ -221,7 +245,7 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	}
 	seen := map[string]bool{}
 	for after := int64(0); after < cursor.RowID; {
-		batch, err := readZCodeRows(db, "mu.rowid > ? AND mu.rowid <= ? AND mu.started_at >= ?", false, after, cursor.RowID, start.UnixMilli())
+		batch, err := readZCodeRows(db, "mu.rowid > ? AND mu.rowid <= ? AND mu.started_at >= ?", zcodeSessionID, after, cursor.RowID, start.UnixMilli())
 		if err != nil {
 			return false
 		}
@@ -243,7 +267,20 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 			group.db.ObservedRequests++
 			group.db.ObservedOutputTokens = sat(group.db.ObservedOutputTokens, max(r.out, 0))
 			group.db.seen(end)
-			group.db.addSlot(request{TokenKinds: r.TokenKinds, out: max(r.out, 0), end: end, slot: r.priceProvider != "", priceProvider: r.priceProvider})
+			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), end: end, slot: r.priceProvider != "", priceProvider: r.priceProvider}
+			group.db.addSlot(q)
+			if r.session != "" {
+				sk := fileKey("zcode:" + r.session)
+				sd := group.sessions[sk]
+				if sd == nil {
+					sd = &SessionDay{Kinds: &TokenKinds{}}
+					group.sessions[sk] = sd
+				}
+				sd.Kinds.add(r.TokenKinds, sd.ObservedRequests == 0)
+				sd.addEndpoint(q)
+				sd.ObservedRequests++
+				sd.ObservedOutputTokens = sat(sd.ObservedOutputTokens, max(r.out, 0))
+			}
 		}
 		if len(batch) < dbBatch {
 			break
@@ -252,17 +289,49 @@ func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	if dbSig(path) != sig || fileID(path) != file {
 		return false
 	}
-	for _, recovered := range recovered {
+	for key, recovered := range recovered {
 		r, got := recovered.row, &recovered.db
 		if got.ObservedRequests == r.ObservedRequests && got.ObservedOutputTokens == r.ObservedOutputTokens &&
 			reflect.DeepEqual(got.LastAt, r.LastAt) && reflect.DeepEqual(got.TokenKinds, r.TokenKinds) &&
 			zcodeSlotsCover(got.Slots, r.Slots) {
 			r.Slots = got.Slots
+			l.backfillSessionEndpoints(epoch, key.day, key.model, recovered.sessions)
 		}
 	}
-	cursor.ZCodeEndpoints = true
+	cursor.ZCodeEndpoints, cursor.ZCodeSessionEndpoints = true, true
 	l.Stores[key] = cursor
 	return true
+}
+
+// backfillSessionEndpoints gives the session days of a recovered cohort the endpoints its requests carry,
+// so session and project prices follow the day rows (b15-audit1212-f04). A session day is touched
+// only when its usage equals what the database holds for that session, day and model.
+func (l *PerfLedger) backfillSessionEndpoints(epoch *GrantEpoch, dayKey, model string, found map[string]*SessionDay) {
+	for i := range l.Sessions {
+		s := &l.Sessions[i]
+		sd := found[s.Key]
+		if s.Source != "zcode" || sd == nil || !sameEpoch(s.GrantEpoch, epoch) {
+			continue
+		}
+		for j := range s.Days {
+			x := &s.Days[j]
+			if x.Day != dayKey || x.Model != model || x.EffortStatus != "unreported" || x.Effort != "" || x.Speed != "" ||
+				x.ObservedRequests != sd.ObservedRequests || x.ObservedOutputTokens != sd.ObservedOutputTokens || !reflect.DeepEqual(x.Kinds, sd.Kinds) {
+				continue
+			}
+			covers := true
+			for _, old := range x.EndpointBuckets {
+				if !slices.ContainsFunc(sd.EndpointBuckets, func(b sessionEndpointBucket) bool {
+					return b.Provider == old.Provider && b.Input >= old.Input && b.CacheRead >= old.CacheRead && b.CacheWrite >= old.CacheWrite && b.Output >= old.Output
+				}) {
+					covers = false
+				}
+			}
+			if covers {
+				x.EndpointBuckets = sd.EndpointBuckets
+			}
+		}
+	}
 }
 
 // A backfill can extend a partially priced day, provided the reconstructed
@@ -351,8 +420,9 @@ func (l *LongLedger) splitZCodeDaily() {
 	}
 }
 
-// zcodeSessions: every session's folder, project and title, as readZCode joins them.
-func zcodeSessions(db *sql.DB) ([]dbSession, error) {
+// zcodeSessions: every session's folder and project, as readZCode joins them, and its title only while project
+// labels are on (D470): with them off the title column is not selected.
+func zcodeSessions(db *sql.DB, titles bool) ([]dbSession, error) {
 	if !hasColumns(db, "session", "id", "directory") {
 		return nil, nil
 	}
@@ -360,7 +430,7 @@ func zcodeSessions(db *sql.DB) ([]dbSession, error) {
 	if hasColumns(db, "session", "project_id") {
 		pid = "COALESCE(project_id, '')"
 	}
-	if hasColumns(db, "session", "title") {
+	if titles && hasColumns(db, "session", "title") {
 		title = "COALESCE(title, '')"
 	}
 	rows, err := db.Query(`SELECT CAST(id AS TEXT), COALESCE(directory, ''), ` + pid + `, ` + title + ` FROM session`)

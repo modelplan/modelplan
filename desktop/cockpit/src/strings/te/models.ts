@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 export const teModelWords = {
   en: {
+    noScores: 'No published scores',
     ladder: "Effort ladder", wireframe: "3D effort ladder", costAxis: "Cost →", ability: "Ability ↑",
     speed: "Speed ↗", noSpeed: "No published speed · showing flat view",
     partialSpeed: "Some tiers lack published speed · showing flat view", empty: "No published tiers for models used in this range",
     current: "Current ", view3D: "3D", ladderLegend: "Ability × relative cost",
     wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best-value frontier",
     compareHint: "Turn to compare", see3D: "Turn to compare · Models → 3D", seeFlat: "Turn to compare · Models → Flat",
-    comparisonBasis: ' · same benchmark task · API list price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
+    comparisonBasis: ' · same benchmark task · API price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
   },
   'zh-CN': {
+    noScores: '没有评分',
     ladder: "档位梯子图", wireframe: "立体档位梯子图", costAxis: "成本 →", ability: "能力 ↑",
     speed: "速度 ↗", noSpeed: "没有已发布的速度，先看平面",
     partialSpeed: "部分档位没有已发布的速度，先看平面", empty: "这个范围内用过的型号没有已发布的档位",

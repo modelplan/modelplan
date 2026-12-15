@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+// D863: the audit's judge and known-bug bookkeeping are pure; prove each invariant fires on a state that breaks it and stays quiet on a clean one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
+import { KNOWN, classify } from '../audit/known.mjs';
+import { SCENARIOS } from '../audit/open.mjs';
+
+const clean = () => ({ dupIds: [], unresolved: [], clipped: [], images: [], backgrounds: [], lanes: [], readings: 0, modelKeys: [], usageBars: 0, gaps: 0, text: 'ok', attrText: '', legend: [], points: 0 });
+const who = (over = {}) => ({ rows: ['A', 'B'], failed: [], consent: [], unknownReset: [], api: [], peak: [], ...over });
+const ctx = (over = {}) => ({ scenario: 's', view: { kind: 'deck', page: 0, range: 'today', scope: 'all', selected: null }, who: who(), errors: [], brandFiles: new Set(['codex.svg']), expect: {}, ...over });
+const ids = list => [...new Set(list.map(v => v.invariant))];
+
+test('D863: a clean state breaks no invariant', () => assert.deepEqual(judge(clean(), ctx()), []));
+test('D863: sixteen invariants are declared and each has a rule text', () => {
+  assert.equal(INVARIANTS.length, 16);
+  assert.ok(INVARIANTS.every(i => i.id && i.rule));
+});
+test('D863: unreadable, consent-less and unknown-reset rows may not draw usable spans or recoveries', () => {
+  const lanes = [{ label: 'A', classes: ['te-tape-available', 'te-tape-reset'] }, { label: 'B', classes: ['te-tape-unavailable'] }];
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ failed: ['A'] }) }))), ['unreadable-no-usable-span', 'unreadable-no-forecast']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ consent: ['A'] }) }))), ['consent-no-usable-span']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ unknownReset: ['A'] }) }))), ['unknown-reset-no-recovery']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ api: ['A'] }) }))), ['api-no-reset']);
+  assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ failed: ['B'] }) })), []);
+});
+test('D863: a selected subscription owns every lane of the page, whatever the lane is labelled', () => {
+  const lanes = [{ label: 'Week', classes: ['te-tape-available'] }];
+  const view = { kind: 'deck', page: 0, range: 'today', scope: 0, selected: 'A' };
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ view, who: who({ failed: ['A'] }) }))), ['unreadable-no-usable-span']);
+});
+test('D863: a canary of an unconsented subscription is a leak, on screen or in a label', () => {
+  const e = { consentCanary: 'CANARY-PROJ' };
+  assert.deepEqual(judge({ ...clean(), text: 'x CANARY-PROJ y' }, ctx({ expect: e })).map(v => v.invariant), ['consent-no-leak']);
+  assert.deepEqual(judge({ ...clean(), attrText: 'CANARY-PROJ' }, ctx({ expect: e })).map(v => v.invariant), ['consent-no-leak']);
+  assert.deepEqual(judge(clean(), ctx({ expect: e })), []);
+});
+test('D863: with nothing allowed, readings, model keys, usage bars and drawn lanes are all violations', () => {
+  const s = { ...clean(), readings: 1, modelKeys: ['Alpha'], usageBars: 2, lanes: [{ label: 'A', classes: ['te-tape-available'] }] };
+  assert.equal(judge(s, ctx({ expect: { noData: 'no-subscription-no-data' } })).length, 4);
+});
+test('D863: ids, references, legends, clipping, logos, errors and bad text', () => {
+  const s = { ...clean(), dupIds: ['x'], unresolved: ['y'], legend: ['L'], clipped: ['outside: t'], text: 'a NaN b',
+    images: [{ path: '/assets/brands/codex.svg', loaded: true }, { path: '/elsewhere/x.png', loaded: true }, { path: '/assets/brands/codex.svg', loaded: false }], backgrounds: ['x.png'] };
+  assert.deepEqual(ids(judge(s, ctx({ errors: ['console: boom'] }))), ['ids-unique', 'refs-resolve', 'legend-drawn', 'no-clipped-text', 'logos-library-only', 'no-console-errors', 'no-bad-text']);
+  assert.deepEqual(judge({ ...clean(), legend: ['L'], points: 3 }, ctx()), []);
+});
+test('D863: a peak band needs a confirmed peak, and a confirmed one inside the range must be drawn', () => {
+  const lanes = [{ label: 'A', classes: ['te-tape-peak'] }];
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-confirmed']);
+  assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } })), []);
+  assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-available'] }] }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } }))), ['peak-drawn']);
+});
+test('D863: whoIs reads failed, consent, unknown-reset, api and peak rows from the wire data', () => {
+  const win = (remainingPercent, resetsAt) => ({ remainingPercent, resetsAt });
+  const row = (id, state, extra = {}, windows = [win(50, 'x')]) => ({ id, state, consent: 'allowed', name: { en: id, zh: id + 'z' }, accounts: [{ windows, ...extra }] });
+  const data = { projection: { rows: [row('ok', 'fresh'), row('bad', 'failed'), { ...row('nc', 'needs_consent'), consent: 'unset' }, row('u', 'fresh', {}, [win(0, null)]), row('k', 'fresh', { kind: 'api' }), row('zc', 'fresh')] },
+    details: { peaks: [{ rowId: 'zc', status: 'confirmed' }, { rowId: 'ok', status: 'tentative' }] } };
+  assert.deepEqual(whoIs(data, 'zh'), { rows: ['okz', 'badz', 'ncz', 'uz', 'kz', 'zcz'], failed: ['badz'], consent: ['ncz'], unknownReset: ['uz'], api: ['kz'], peak: ['zcz'] });
+});
+test('D863: a known bug is expected while it reproduces and flips when it stops, but only a full run judges that', () => {
+  const v = { invariant: 'no-clipped-text', scenario: 's1', view: { kind: 'deck', page: 1 }, detail: 'outside: x' };
+  const known = [{ id: 'K1', invariant: 'no-clipped-text', scenario: 's1', ref: 'r' }, { id: 'K2', invariant: 'ids-unique', scenario: '*', ref: 'r' }];
+  const one = classify([v], new Set(['s1']), { known });
+  assert.equal(one.unexpected.length, 0);
+  assert.deepEqual(one.flipped, []);
+  assert.deepEqual(classify([v], new Set(['s1']), { full: true, known }).flipped.map(e => e.id), ['K2']);
+  assert.equal(classify([{ ...v, scenario: 's2' }], new Set(['s2']), { known }).unexpected.length, 1);
+  assert.deepEqual(classify([], new Set(['s1']), { full: true, known }).flipped.map(e => e.id), ['K1', 'K2']);
+});
+test('D863: every known bug names an invariant that exists and an issue to flip it with', () => {
+  const ids = new Set(INVARIANTS.map(i => i.id));
+  for (const e of KNOWN) { assert.ok(ids.has(e.invariant), e.id); assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id); assert.ok(e.scenario === '*' || SCENARIOS[e.scenario], e.id); }
+  assert.equal(new Set(KNOWN.map(e => e.id)).size, KNOWN.length);
+});
+test('D863: every audited scenario names its scene and a label', () => {
+  for (const [id, s] of Object.entries(SCENARIOS)) assert.ok(s.scene && s.label, id);
+  for (const id of ['normal', 'pending-consent', 'read-failed', 'stale', 'exhausted-known-reset', 'exhausted-unknown-reset', 'no-subscription', 'api-key', 'zcode-peak']) assert.ok(SCENARIOS[id], id);
+});

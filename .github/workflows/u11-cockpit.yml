@@ -41,6 +41,7 @@ jobs:
     outputs:
       run: ${{ steps.scope.outputs.run }}
       reuse: ${{ steps.scope.outputs.reuse }}
+      rocket_frozen_base: ${{ steps.rocket-frozen-base.outputs.sha }}
       # D489 (macrevb-1320-3): the visual job never reuses the PR head's run. A PR report may be for an older base, and a
       # tree-equal group can still change pixels against merge_group.base_sha (a head that reverts a change main made
       # since). It runs whenever the group changes a watched path against the queue base; modelplan-gates fails a group
@@ -122,6 +123,13 @@ jobs:
               echo "::error::unexpected event '${EVENT:-}'"; exit 2
               ;;
           esac
+      - name: Pin the trusted Rocket manifest
+        id: rocket-frozen-base
+        if: ${{ steps.scope.outputs.run == 'true' || steps.scope.outputs.visual == 'true' }}
+        run: |
+          # All shards use the same trusted main commit even if main advances while jobs are starting.
+          frozen_base=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+          echo "sha=$frozen_base" >> "$GITHUB_OUTPUT"
       # linux-ok (scripts/ci-ok/judge.mjs REUSE_STEP) reads this step: it then verifies the reuse and the PR head's own result.
       - name: "scope: PR head results reused"
         if: ${{ steps.scope.outputs.reuse == 'true' }}
@@ -152,6 +160,8 @@ jobs:
     name: webkit-shard / ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    env:
+      ROCKET_FROZEN_BASE_REF: ${{ needs.queue-scope.outputs.rocket_frozen_base }}
     # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires both,
     # so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
     outputs:
@@ -163,6 +173,10 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch the trusted Rocket manifest commit
+        run: |
+          test -n "$ROCKET_FROZEN_BASE_REF"
+          git cat-file -e "$ROCKET_FROZEN_BASE_REF^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$ROCKET_FROZEN_BASE_REF"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -288,6 +302,8 @@ jobs:
     if: ${{ !cancelled() && needs.queue-scope.outputs.visual == 'true' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
+    env:
+      ROCKET_FROZEN_BASE_REF: ${{ needs.queue-scope.outputs.rocket_frozen_base }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -300,6 +316,8 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -eu
+          test -n "$ROCKET_FROZEN_BASE_REF"
+          git cat-file -e "$ROCKET_FROZEN_BASE_REF^{commit}" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$ROCKET_FROZEN_BASE_REF"
           if [ "$EVENT" = merge_group ]; then
             base=$GROUP_BASE
             git fetch -q --no-tags --depth=1 origin "$base"

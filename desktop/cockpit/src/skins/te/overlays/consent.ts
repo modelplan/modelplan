@@ -63,7 +63,11 @@ export function consentPanel(c: TE) {
   const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||
     teConsentWords[c.appearance.locale].unknownSource;
   const manage = `<button type="button" ${sources.length ? 'class="te-outline"' : 'data-primary'} data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}${sources.length ? '' : '<span aria-hidden="true"> ⏎</span>'}</button>`;
-  const confirm = sources.length ?
+  // #1756: Glance has no consent confirmation of its own (the grant needs the Deck in front); its primary key hands
+  // the disclosure to the Deck instead, so the shown button always works.
+  const confirm = sources.length && c.glance ?
+    `<button type="button" data-primary data-act="consent-to-deck" data-role="consent-to-deck" data-tool="${html(tool.id)}">${teConsentWords[c.appearance.locale].allowInDeck}</button>` :
+    sources.length ?
     `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${teConsentWords[c.appearance.locale].allowRead}</button>` :
     '';
   const later = `<button type="button" class="te-outline" data-act="all">${c.text('notNow')} Esc</button>`;
@@ -79,10 +83,13 @@ export function consentPanel(c: TE) {
 
 /** First run: the detected tools that still wait for consent. */
 export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnType<typeof pendingTools>) {
-  const tourFirst = firstRun && c.appearance.teTour;
-  const detectedHTML = firstRun ? visiblePending.map(tool => `<div class="te-first-row" role="row">${brand(tool.id, tool.name)}
+  if (!firstRun) return '';
+  const tourFirst = c.appearance.teTour;
+  const rows = visiblePending.map((tool, index) => {
+    const key = c.glance ? '' : ` data-lcd-key="${index}"`;
+    return `<div class="te-first-row" role="row"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
-      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`).join('') +
-    (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '') : '';
-  return detectedHTML;
+      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
+  }).join('');
+  return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
 }

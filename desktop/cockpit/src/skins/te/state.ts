@@ -34,6 +34,7 @@ export interface TE {
   range: CockpitRange;
   model: DeckModel | null;
   detected: readonly DetectedTool[];
+  managedSubscriptions: boolean;
   formMotion: Animation | undefined;
   screenMotion: Animation | undefined;
   screenPage: number;
@@ -44,12 +45,16 @@ export interface TE {
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;
+  /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
+  engineBusy: boolean;
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
   tapeOffset: number;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
+  tapeDrag: number | null;
+  widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
   note: string;
   noteTimer: Animation | undefined;
@@ -85,9 +90,10 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     numbers: new Map(),
     keyPress: new WeakMap(),
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
-    range: INITIAL_RANGE, model: null, detected: [], formMotion: undefined, screenMotion: undefined, screenPage: 0,
-    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, gap: null,
-    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined, note: '', noteTimer: undefined,
+    range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
+    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
+    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
+    tapeDrag: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
     rows: [], models: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,

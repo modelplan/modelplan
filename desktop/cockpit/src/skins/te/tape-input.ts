@@ -7,13 +7,24 @@ import { tapeSpan, tapeStep } from './tape.js';
 export function resetTape(c: TE) {
   c.tapeTimer?.cancel();
   c.tapeOffset = 0; c.tapeHover = null; c.gap = null;
+  if (c.widgetTapeMinute !== null) c.actions.action('deckTape', 'now');
+  c.widgetTapeMinute = null;
+}
+
+function armTapeReturn(c: TE) {
+  c.tapeTimer?.cancel();
+  if (c.tapeOffset) c.tapeTimer = after(c, c.screen, 4000, () => { resetTape(c); c.refresh(); });
 }
 
 export function scrub(c: TE, value: number) {
   c.tapeOffset = Math.min(tapeSpan(c.range), Math.max(0, value));
   c.tapeHover = c.tapeOffset / tapeSpan(c.range);
-  c.tapeTimer?.cancel();
-  c.tapeTimer = after(c, c.screen, 4000, () => { resetTape(c); c.refresh(); });
+  const minute = c.model && c.tapeOffset ? Math.floor((c.model.now + c.tapeOffset) / 60_000) * 60_000 : null;
+  if (minute !== c.widgetTapeMinute) {
+    c.widgetTapeMinute = minute;
+    c.actions.action('deckTape', minute === null ? 'now' : String(minute));
+  }
+  if (c.tapeDrag === null) armTapeReturn(c);
   c.refresh();
 }
 
@@ -34,17 +45,17 @@ export function tapePosition(c: TE, event: PointerEvent) {
 }
 
 export function wireTape(c: TE) {
-  let tapeDrag: number | null = null;
   let tapeLearned = false;
   c.screen.addEventListener('pointerdown', event => {
     if (!c.active || !event.isTrusted || event.button !== 0 || !insideTape(c, event) || (event.target as Element).closest('button')) return;
-    tapeDrag = event.pointerId;
+    c.tapeDrag = event.pointerId;
     tapeLearned = true;
+    c.tapeTimer?.cancel();
     c.screen.setPointerCapture(event.pointerId);
     scrub(c, tapePosition(c, event) * tapeSpan(c.range));
   }, { signal: c.abort.signal });
   c.screen.addEventListener('pointermove', event => {
-    if (tapeDrag === event.pointerId) { scrub(c, tapePosition(c, event) * tapeSpan(c.range)); return; }
+    if (c.tapeDrag === event.pointerId) { scrub(c, tapePosition(c, event) * tapeSpan(c.range)); return; }
     const tape = insideTape(c, event);
     c.tapeHover = tape ? tapePosition(c, event) : null;
     paintTapeCursor(c);
@@ -60,7 +71,7 @@ export function wireTape(c: TE) {
     const tip = c.lower.querySelector<HTMLOutputElement>('.te-tape-tip');
     if (tip) tip.hidden = true;
   }, { signal: c.abort.signal });
-  c.screen.addEventListener('lostpointercapture', () => { tapeDrag = null; }, { signal: c.abort.signal });
+  c.screen.addEventListener('lostpointercapture', () => { c.tapeDrag = null; armTapeReturn(c); }, { signal: c.abort.signal });
   c.screen.addEventListener('wheel', event => {
     if (!c.active || !event.isTrusted || !insideTape(c, event)) return;
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;

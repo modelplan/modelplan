@@ -218,7 +218,7 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 		}
 		if r.Adapter != "" {
 			adapter := readerAdapters[r.Adapter]
-			if r.Adapter != r.Reader || adapter == nil || adapter.ConsentScope() != r.Scope {
+			if owner, owned := providers.Owner(r.ID); r.Adapter != r.Reader || adapter == nil || adapter.ConsentScope() != r.Scope || !owned || owner != r.Adapter {
 				t.Errorf("%s: adapter %q does not implement scope %q", where, r.Adapter, r.Scope)
 			}
 		}

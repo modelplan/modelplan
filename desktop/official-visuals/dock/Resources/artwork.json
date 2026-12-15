@@ -106,6 +106,11 @@
       "path": "A5/a5-recessed-guard-52x52@3x.png",
       "sha256": "5279668bd9273747afe2bccdea6420caf6c03dc5b7c1c55309f7a0e9db6ed8c2",
       "bytes": 20781
+    },
+    "te-widget-mark": {
+      "path": "TE/widget-mark.png",
+      "sha256": "99efa870e8ad8a95aef36365379b3185c1ae37e30258e92d0d2f417557ef23d2",
+      "bytes": 1609
     }
   }
 }

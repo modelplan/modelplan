@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -111,6 +112,7 @@ func legacyNativeReader(p Paths, provider string) bool {
 // only paths or process metadata. Read supplies the existing admitted collector
 // and ParseWindows returns window facts or a bounded reader error code.
 type readerAdapter interface {
+	contract.Provider
 	Detect(context.Context) adapterTarget
 	ConsentScope() string
 	DiagnosticRoute() string
@@ -121,6 +123,7 @@ type readerAdapter interface {
 type adapterTarget struct {
 	profiles []ReaderProfile
 	runtime  string
+	servers  []AntigravityServer
 }
 
 var readerAdapters = map[string]readerAdapter{}
@@ -130,8 +133,11 @@ func registerReaderAdapter(adapter readerAdapter) {
 	if !ok || scope.Class == consent.Local {
 		panic("invalid reader adapter scope")
 	}
-	if readerAdapters[scope.Tool] != nil {
+	if readerAdapters[scope.Tool] != nil || adapter.Vendor() != scope.Tool {
 		panic("duplicate reader adapter")
+	}
+	if err := providers.Register(adapter); err != nil {
+		panic("invalid reader adapter routes: " + err.Error())
 	}
 	readerAdapters[scope.Tool] = adapter
 	nativeReaders[scope.Tool] = adapter.Read()
@@ -139,16 +145,15 @@ func registerReaderAdapter(adapter readerAdapter) {
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.
 var nativeReaders = map[string]*nativeReader{
-	"antigravity": antigravityReader,
-	"grok":        grokReader,
-	"gemini":      geminiReader,
-	"zai":         zaiReader,
-	"kimi":        kimiReader,
-	"cursor":      cursorReader,
-	"minimax":     minimaxReader,
-	"deepseek":    deepseekReader,
-	"opencodego":  opencodegoReader,
-	"kiro":        kiroReader,
+	"grok":       grokReader,
+	"gemini":     geminiReader,
+	"zai":        zaiReader,
+	"kimi":       kimiReader,
+	"cursor":     cursorReader,
+	"minimax":    minimaxReader,
+	"deepseek":   deepseekReader,
+	"opencodego": opencodegoReader,
+	"kiro":       kiroReader,
 }
 
 // NativeReader: the provider has a native reader, with its regions and default key variable.
@@ -169,6 +174,7 @@ type nativeSnap struct {
 	Balances      map[string]*Credits              `json:"balances,omitempty"`
 	BalanceMarks  map[string]*balanceMarks         `json:"balanceMarks,omitempty"`
 	ZaiMembership map[string]*consent.CaptureStamp `json:"zaiMembership,omitempty"`
+	ZaiRefresh    *ZaiRefreshDiagnostic            `json:"zaiRefresh,omitempty"`
 }
 
 // balance: the cached prepaid balance of a provider; nil-safe.
@@ -381,6 +387,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		file := ZCodeProviderConfig(home)
 		if _, err := os.Lstat(file); err == nil && home != "" && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode) &&
 			zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) == zcodeProviderKeyed {
+			noteZaiDispatchDeferred(ctx, p, "zai", now)
 			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
 			return fmt.Errorf("zai route moved to the provider key: %w", consent.ErrReaderBusy)
 		}
@@ -392,6 +399,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// this check (first read after each engine start). Nothing was read or sent: defer
 			// with a quick retry, whose fresh plan follows the new route (#1182 sampling).
 			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
+			noteZaiDispatchDeferred(ctx, p, "zai", now)
 			return fmt.Errorf("zai route moved to the saved login: %w", consent.ErrReaderBusy)
 		}
 		return errors.New("reader scope does not match selected route")
@@ -430,6 +438,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
 		for _, x := range on {
+			// P2-06: the doctor's refresh lost the shared lock before any read: note the cause.
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			if route := nativeBlackboxRoute(p, x); route != "" && blackbox.Enabled(p.Cache) {
 				blackboxSkip(ctx, p.Cache, x.Provider, route, "busy")
 			}
@@ -497,6 +507,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
 		ZaiMembership: zaiMembership(p.Cache, old, state), Balances: map[string]*Credits{}, BalanceMarks: map[string]*balanceMarks{}}
 	if old != nil {
+		s.ZaiRefresh = old.ZaiRefresh
 		for provider, c := range old.Balances {
 			s.Balances[provider] = c
 		}
@@ -559,6 +570,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				}
 				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
 			}
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("not_due")
 			bb.Cache("unchanged", "")
 			pendingRounds = pend(pendingRounds, x.Provider, bb)
@@ -576,6 +588,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
 		}
 		if reserveErr != nil {
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("busy")
 			pendingRounds = pend(pendingRounds, x.Provider, bb)
 			if !diagnostic {
@@ -589,6 +602,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		if err := n.reserveBudget(p.Cache, now); err != nil {
 			return err
+		}
+		var observation *zaiReadObservation
+		if x.Provider == "zai" {
+			attemptCtx, observation = observeZaiRead(attemptCtx)
 		}
 		readerCtx := productionReaderContext(attemptCtx, p, x.Provider)
 		// PRIV-05: the fence check above runs once per provider; a revocation can commit between it and
@@ -735,6 +752,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
 		}
 		if x.Provider == "zai" && !loginRoute && (hasManual || !legacyConfigRoute(p, x.Provider)) {
+			source := zaiDetectedKey
+			if hasManual {
+				source = zaiPastedKey
+			}
+			s.ZaiRefresh = observation.result(e, source, now)
 			old := previous[x.Provider]
 			sameAccount := old.ManualKeyGeneration == e.ManualKeyGeneration &&
 				(hasManual && e.ManualKeyGeneration != 0 || !hasManual && retainedReadingShown(p, x, old))
@@ -788,9 +810,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
 		}
 		if finishErr != nil {
-			if !diagnostic {
+			if !diagnostic && x.Provider != "zai" {
 				return finishErr
 			}
+			// A reserved Z.ai read already finished. Publish its result under the
+			// same fences even if the budget checkpoint failed to advance.
 			refreshErr = finishErr
 		}
 		s.Providers = append(s.Providers, e)
@@ -832,6 +856,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// flight. Carry forward only the current detected-key reference, never the
 		// reading from the old generation.
 		if current["zai"] != generations["zai"] {
+			s.ZaiRefresh = nil
 			if cached := loadNative(p.Cache); cached != nil {
 				for _, e := range cached.Providers {
 					if e.Provider == "zai" {
@@ -1040,8 +1065,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "off", x.Blocked
 		case x.Blocked == "no-key" && (!ok || x.Provider == "kimi" || x.Provider == "minimax" || x.Provider == "deepseek"):
 			st.Status, st.Reason = "missing", x.KeyEnv+" is not set where modelplan runs"
-			if x.Provider == "opencodego" {
-				st.ErrorCode = "no_key" // settles the row ("No OpenCode Go key found, Add key"), never "Reading…"
+			if x.Provider == "opencodego" || x.Provider == "zai" {
+				st.ErrorCode = "no_key"
 			}
 		case x.Provider == "kimi" && ok && !kimiCacheMatches(p.Cache, x, e):
 			st.Status, st.Reason = "missing", "the selected Kimi key or region changed; refresh required"
@@ -1095,6 +1120,14 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			}
 			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
 				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
+		}
+		if x.Provider == "zai" && x.Blocked == "" && st.Status == "missing" && st.ErrorCode == "" {
+			switch state, _ := zaiPendingRefresh(p, zaiSelectedSource(p), now); state {
+			case refreshDeferredState:
+				st.Status, st.Reason = "reader_busy", "refresh_deferred"
+			case "unavailable:reader_error:timeout":
+				st.Status, st.Reason, st.ErrorCode = "unavailable", "timeout", "timeout"
+			}
 		}
 		r.Sources = append(r.Sources, st)
 		if ok && len(revisionWindows) > 0 {
@@ -1223,7 +1256,7 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 			ctx := productionReaderContext(context.Background(), p, x.Provider)
 			access, blocked := zaiConfigAdmission(ctx)
 			state := loadZaiConfigState(p.Cache)
-			ok = blocked == "" && state.LoginGeneration == access.LoginGeneration
+			ok = blocked == "" && state.Availability != "" && state.LoginGeneration == access.LoginGeneration
 			if ok {
 				e = zaiConfigCachedEntryScope(state, now, access.LoginGeneration, zaiConfigScope(ctx))
 			}
@@ -1516,6 +1549,17 @@ func pastedGLMKeyRoute(p Paths) bool {
 }
 
 // zcodeLoginRoute: the provider is read through ZCode's sign-in (D369).
+// noteZaiDispatchDeferred (macrev2-1794-2): a user-asked refresh that the dispatcher defers before the
+// ZCode/GLM collector runs (an active attempt reservation, the shared floor) records the same fixed
+// deferral note the collector records, so an admitted reader never shows "not read" without a cause.
+// The reservation and the reading cache are left as they are.
+func noteZaiDispatchDeferred(ctx context.Context, p Paths, provider string, now time.Time) {
+	if provider != "zai" {
+		return
+	}
+	noteZaiDeferredRefresh(ctx, p.Cache, zaiSelectedSource(p), now)
+}
+
 func zcodeLoginRoute(p Paths, provider string) bool {
 	g, ok := p.ReaderAccessGrant(provider)
 	return ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool
@@ -1730,7 +1774,7 @@ func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
 // Rounds exist only while the owner has the black box on (blackbox.Enabled); otherwise every call here
 // is a no-op on a nil round.
 
-func init() { blackbox.SetCodes(append(append([]string{}, readerErrorCodes...), zaiNoLimitsCode)) }
+func init() { blackbox.SetCodes(readerErrorCodes) }
 
 const zaiQuotaPath = "/api/monitor/usage/quota/limit"
 

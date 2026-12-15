@@ -2259,7 +2259,7 @@ function validateManifest(value) {
     throw new Error("publication_invalid_components");
   for (const kind of Object.keys(value.components)) {
     const ref = value.components[kind];
-    if (!isRecord(ref) || ref.schemaVersion !== 1 && ref.schemaVersion !== 2 || kind === "client" && ref.schemaVersion !== 1 || typeof ref.hash !== "string" || !PUBLIC_HASH.test(ref.hash) || !Number.isSafeInteger(ref.bytes) || Number(ref.bytes) < 2 || Number(ref.bytes) > 5e7)
+    if (!isRecord(ref) || ref.schemaVersion !== 1 && ref.schemaVersion !== 2 || typeof ref.hash !== "string" || !PUBLIC_HASH.test(ref.hash) || !Number.isSafeInteger(ref.bytes) || Number(ref.bytes) < 2 || Number(ref.bytes) > 5e7)
       throw new Error("publication_invalid_reference");
   }
 }
@@ -2318,6 +2318,138 @@ function validateComponent(kind, value, manifest) {
     throw new Error("publication_comparison_version_mismatch");
 }
 
+// shared/public-record-codec.ts
+// Lossless record-table transport (schemaVersion 2 components): repeated object shapes, long texts and
+// large repeated records are stored once. Key order and values are kept exactly.
+var RECORD_TABLE_LIMIT = 5e7;
+var failRecordTable = () => {
+  throw Error("publication_invalid_record_table");
+};
+function packPublicRecords(value) {
+  const plain = JSON.parse(JSON.stringify(value));
+  const repeated = /* @__PURE__ */ new Map(), texts = /* @__PURE__ */ new Map();
+  const keys = /* @__PURE__ */ new WeakMap();
+  const visit = (x, depth = 0) => {
+    if (depth > 64) failRecordTable();
+    if (x && typeof x === "object") {
+      const key = JSON.stringify(x);
+      if (key.length >= 128) {
+        keys.set(x, key);
+        repeated.set(key, (repeated.get(key) ?? 0) + 1);
+      }
+      for (const y of Object.values(x)) visit(y, depth + 1);
+    } else if (typeof x === "string" && x.length > 24)
+      texts.set(x, (texts.get(x) ?? 0) + 1);
+  };
+  visit(plain);
+  const table = { format: "record-table-v1", shapes: [], texts: [], records: [], data: null };
+  const shapeIds = /* @__PURE__ */ new Map(), textIds = /* @__PURE__ */ new Map(), recordIds = /* @__PURE__ */ new Map();
+  const encode = (x, literal = false) => {
+    if (x && typeof x === "object") {
+      const key = keys.get(x);
+      if (!literal && key && (repeated.get(key) ?? 0) > 1) {
+        let id2 = recordIds.get(key);
+        if (id2 === void 0) {
+          id2 = table.records.length;
+          recordIds.set(key, id2);
+          table.records.push(null);
+          table.records[id2] = encode(x, true);
+        }
+        return { r: id2 };
+      }
+      if (Array.isArray(x)) return x.map((y) => encode(y));
+      const shape = Object.keys(x), shapeKey = JSON.stringify(shape);
+      let id = shapeIds.get(shapeKey);
+      if (id === void 0) {
+        id = table.shapes.length;
+        shapeIds.set(shapeKey, id);
+        table.shapes.push(shape);
+      }
+      return { o: [id, ...Object.values(x).map((y) => encode(y))] };
+    }
+    if (typeof x === "string" && (texts.get(x) ?? 0) > 1) {
+      let id = textIds.get(x);
+      if (id === void 0) {
+        id = table.texts.length;
+        textIds.set(x, id);
+        table.texts.push(x);
+      }
+      return { s: id };
+    }
+    return x;
+  };
+  table.data = encode(plain);
+  return table;
+}
+function unpackPublicRecords(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) failRecordTable();
+  const t = input;
+  if (Object.keys(t).sort().join(",") !== "data,format,records,shapes,texts" || t.format !== "record-table-v1" || !Array.isArray(t.shapes) || !Array.isArray(t.texts) || !Array.isArray(t.records) || t.shapes.length > 5e4 || t.texts.length > 1e5 || t.records.length > 1e5)
+    failRecordTable();
+  const shapes = t.shapes, texts = t.texts, records = t.records;
+  if (texts.some((x) => typeof x !== "string") || shapes.some(
+    (x) => !Array.isArray(x) || x.some((y) => typeof y !== "string") || new Set(x).size !== x.length
+  ))
+    failRecordTable();
+  for (const shape of shapes)
+    for (const key of shape) assertPublicField(key);
+  const memo = /* @__PURE__ */ new Map(), active = /* @__PURE__ */ new Set();
+  let nodes = 0;
+  const utf8 = new TextEncoder();
+  const size = (x) => utf8.encode(JSON.stringify(x)).length;
+  const check = (bytes) => {
+    if (bytes > RECORD_TABLE_LIMIT) throw Error("publication_record_expansion_limit");
+    return bytes;
+  };
+  const index = (value, length) => {
+    if (!Number.isSafeInteger(value) || Number(value) < 0 || Number(value) >= length)
+      failRecordTable();
+    return Number(value);
+  };
+  const decode = (x, depth = 0) => {
+    if (++nodes > 2e6 || depth > 64) failRecordTable();
+    if (x === null || typeof x === "boolean" || typeof x === "string" || typeof x === "number" && Number.isFinite(x))
+      return { value: x, bytes: size(x) };
+    if (Array.isArray(x)) {
+      const values2 = x.map((y) => decode(y, depth + 1));
+      return {
+        value: values2.map((y) => y.value),
+        bytes: check(2 + Math.max(0, x.length - 1) + values2.reduce((n, y) => n + y.bytes, 0))
+      };
+    }
+    if (!x || typeof x !== "object" || Object.keys(x).length !== 1) failRecordTable();
+    const tag = x;
+    if (Object.hasOwn(tag, "s")) {
+      const s = texts[index(tag.s, texts.length)];
+      return { value: s, bytes: size(s) };
+    }
+    if (Object.hasOwn(tag, "r")) {
+      const id = index(tag.r, records.length), cached = memo.get(id);
+      if (cached) return cached;
+      if (active.has(id)) failRecordTable();
+      active.add(id);
+      const value = decode(records[id], depth + 1);
+      active.delete(id);
+      memo.set(id, value);
+      return value;
+    }
+    if (!Object.hasOwn(tag, "o") || !Array.isArray(tag.o)) failRecordTable();
+    const parts = tag.o, shape = shapes[index(parts[0], shapes.length)];
+    if (parts.length !== shape.length + 1) failRecordTable();
+    const values = parts.slice(1).map((y) => decode(y, depth + 1));
+    return {
+      value: Object.fromEntries(shape.map((key, i) => [key, values[i].value])),
+      bytes: check(2 + Math.max(0, shape.length - 1) + shape.reduce((n, key, i) => n + size(key) + 1 + values[i].bytes, 0))
+    };
+  };
+  const result = decode(t.data);
+  for (let i = 0; i < records.length; i++) if (!memo.has(i)) decode({ r: i });
+  return result.value;
+}
+// A schemaVersion 2 component is the record table of the same data; the producer hashes the packed body.
+var encodePublicComponent = (component) => encodePublicJSON(component.schemaVersion === 2 ? { ...component, data: packPublicRecords(component.data) } : component);
+var decodePublicComponent = (value) => isRecord(value) && value.schemaVersion === 2 ? { ...value, data: unpackPublicRecords(value.data) } : value;
+
 // shared/client-reader.ts
 async function verifyClientDigest(value) {
   validateManifest(value.manifest);
@@ -2339,7 +2471,8 @@ async function verifyClientDigest(value) {
     throw Error("publication_identity_mismatch");
   const ref = components.client;
   if (!ref) throw Error("publication_client_unavailable");
-  const bytes = encodePublicJSON(value.component);
+  // The digest holds the decoded component; a schemaVersion 2 body is re-packed to the published bytes.
+  const bytes = encodePublicComponent(value.component);
   if (bytes.length > CLIENT_RAW_LIMIT || bytes.length !== ref.bytes || await publicContentHash(bytes) !== ref.hash)
     throw Error("publication_client_hash_mismatch");
   validateComponent("client", value.component, value.manifest);
@@ -2428,7 +2561,7 @@ var ClientDataReader = class {
         throw Error("publication_client_hash_mismatch");
       const next = {
         manifest,
-        component: JSON.parse(new TextDecoder().decode(cb))
+        component: decodePublicComponent(JSON.parse(new TextDecoder().decode(cb)))
       };
       await verifyClientDigest(next);
       if (generation === this.generation) {
@@ -2461,6 +2594,8 @@ var ClientDataReader = class {
 };
 export {
   ClientDataReader,
+  decodePublicComponent,
+  encodePublicComponent,
   encodePublicJSON,
   publicContentHash,
   verifyClientDigest

@@ -82,7 +82,7 @@ extension CommunityCockpitEntryTests {
         try await withComposedCockpit { entry, page, settings in
             let window = try XCTUnwrap(page.window)
             let menu = try XCTUnwrap(page.contextMenuProvider?(), "the composed cockpit supplies its own right-click menu")
-            XCTAssertEqual(titles(menu), ["Settings…", "Reset Position", "Quota Gauges Size", "—", "Help…"])
+            XCTAssertEqual(titles(menu), ["Settings…", "Reset Position", "Quota Bar Size", "—", "Help…"])
             let sizes = try XCTUnwrap(menu.items[2].submenu)
             XCTAssertEqual(sizes.items.map(\.title), ["Small", "Medium", "Large"])
             XCTAssertEqual(sizes.items.map(\.state), [.off, .on, .off], "the stored size (Medium by default) is checked")
@@ -111,6 +111,10 @@ extension CommunityCockpitEntryTests {
     }
 
     /// CKP-SHELL-29: Reset Position in the cockpit, widget and status menus returns the cockpit to its anchor.
+    /// With the packaged TE Deck (D24, D695) the status menu is the TE entry menu, which has no Reset Position yet. The
+    /// owner-approved window family (D831, todo parity2-N-10) adds Show Quota Gauges, Reset Position, Help and Send Feedback
+    /// to it; re-enable the status-menu reset step below when that lands. Until then the test checks that the TE menu is
+    /// shown and resets from the cockpit and widget menus.
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)

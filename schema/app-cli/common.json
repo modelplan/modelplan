@@ -201,6 +201,7 @@
         "team_unsupported",
         "policy_pending",
         "no_plan",
+        "no_limits",
         "unsupported_client",
         "option_rejected",
         "login_expired",

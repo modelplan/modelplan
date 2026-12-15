@@ -226,7 +226,8 @@ func antigravityCachedEntry(s antigravityState, now time.Time, generation string
 		e.ErrorCode = s.ErrorCode
 		e.Error = antigravityNext(availability)
 	}
-	e.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
+	// Disabled and unknown buckets are observations even without a meter.
+	e.Windows = visibleQuotaWindows(s.Good.Windows, s.Good.ObservedAt, now)
 	return e
 }
 

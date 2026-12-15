@@ -1,26 +1,36 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import CryptoKit
 import ModelPlanSettings
 import ModelPlanWire
 
 /// Presents only accepted engine facts. Scope IDs and typed credentials stay native.
 @MainActor final class TEManagedSubscriptions {
     private struct Row {
-        let id: String, name: String, plan: String, status: String, location: String
-        let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?
+        let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
+        let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
-        let attached: Bool
+        let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool
         let routes: [String], actions: [String]
+        var panelID: String {
+            guard isDeclared else { return id }
+            // A declared member can contain a percent-encoded user key. Only the
+            // panel's read-only selection uses this fixed-length identifier.
+            let digest = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
+            return "declared:" + digest
+        }
         var wire: [String: Any] {
-            var result: [String: Any] = ["id": id, "name": name, "plan": plan, "status": status, "location": location,
+            var result: [String: Any] = ["id": panelID, "name": name, "plan": plan, "status": status, "location": location,
                 "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
-                "attached": attached, "routes": routes, "actions": actions]
+                "attached": attached, "dismissed": dismissed, "routes": routes, "actions": actions]
+            if !isDeclared { result["tool"] = tool }
             if let activeRoute { result["activeRoute"] = activeRoute }
+            if let localLocation { result["localLocation"] = localLocation }
             return result
         }
     }
     private struct Pending {
-        let tool: String, action: String, confirmation: UUID
+        let id: String, action: String, confirmation: UUID
     }
     private let entry: ScopeConsentEntry
     private let editor: SettingsEditor
@@ -45,25 +55,35 @@ import ModelPlanWire
     }
     private func toolTitle(_ tool: String) -> String {
         let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
-                     "kimi": "Kimi", "gemini": "Gemini CLI", "deepseek": "DeepSeek", "opencodego": "OpenCode Go"]
+                     "kimi": "Kimi", "gemini": "Gemini CLI", "deepseek": "DeepSeek", "opencodego": "OpenCode Go",
+                     "kiro": "Kiro", "copilot": "GitHub Copilot"]
         return names[tool] ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
     }
     private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
     private static let localQuotaRoutes: [RowsRoute] = [.runtimeRpc, .statusLine, .savedLoginApi]
 
-    private func quotaSourceLabel(_ source: String) -> String {
-        source == "runtime" ? text("Local runtime interface", "本机运行时接口") :
-            text("The tool’s status-line readings", "工具的状态栏读数")
+    private func quotaSourceLabel(_ source: String, for tool: String) -> String {
+        let name = toolTitle(tool)
+        if source == "status" { return text("\(name)’s local status line", "\(name) 的本机状态栏读数") }
+        switch tool {
+        case "codex":
+            return text("Codex local app server (account/rateLimits/read)", "Codex 本机服务的额度接口（account/rateLimits/read）")
+        case "kiro":
+            return text("Kiro local usage endpoint (_kiro/account/getUsage)", "Kiro 本机服务的用量接口（_kiro/account/getUsage）")
+        case "copilot":
+            return text("GitHub Copilot local quota endpoint (account.getQuota)", "GitHub Copilot 本机服务的额度接口（account.getQuota）")
+        case "antigravity":
+            return text("Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
+                        "Antigravity 本机语言服务（127.0.0.1）或本机 CLI")
+        default:
+            return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
+        }
     }
 
     // Fixed reader locations. Never return a configured home, user identity, credential, or engine path.
     private func localSource(_ tool: String, route: RowsRoute?) -> String {
-        let eligible = entry.controller.deckQuotaSources(forTool: tool)
-        if !eligible.isEmpty && route != .savedLoginApi {
-            return eligible.map(quotaSourceLabel).joined(separator: " · ")
-        }
         switch (tool, route) {
-        case ("codex", .savedLoginApi): return "~/.codex/auth.json"
+        case ("codex", .savedLoginApi): return text("Quota token in ~/.codex/auth.json", "~/.codex/auth.json 里的额度令牌")
         case ("zai", .savedLoginApi):
             return text("~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
                         "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串")
@@ -71,8 +91,8 @@ import ModelPlanWire
             return text("Claude login in the macOS Keychain or .credentials.json in the Claude profile",
                         "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json")
         case ("gemini", .savedLoginApi): return "~/.gemini/oauth_creds.json"
-        case (_, .runtimeRpc): return text("Local runtime interface", "本机运行时接口")
-        case (_, .statusLine): return text("The tool’s status-line readings", "工具的状态栏读数")
+        case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
+        case (_, .statusLine): return quotaSourceLabel("status", for: tool)
         default: return text("See the native consent details for this tool’s reading locations",
                              "在原生授权说明里查看这家的读取位置")
         }
@@ -83,62 +103,90 @@ import ModelPlanWire
         let members = editor.context.subscriptions
         let providers = Set(ReaderKeyProvider.allCases.map(\.rawValue))
         let byTool = Dictionary(grouping: members, by: \.tool)
-        return controller.settingsTools.prefix(32).map { tool in
-            let found = byTool[tool.tool]?.first
-            let admitted = admittedScopes(tool.tool)
-            let reading = controller.isToolReading(tool.tool) || !admitted.isEmpty
-            let attached = found != nil || reading || (focus == tool.tool && tool.detected)
-            let key = entry.readerKeys != nil && providers.contains(tool.tool)
-            let local = tool.detected && tool.routes.contains(where: Self.localQuotaRoutes.contains)
-            var routes: [String] = []
-            if local { routes.append("local") }
-            if key { routes.append("key") }
-            let status: String
-            let cause = found?.causeCode ?? ""
-            let readRoute = found?.readRoute
-            let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
-                tool.routes.first(where: Self.localQuotaRoutes.contains)
-            if tool.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
-            else if !cause.isEmpty && (found?.source == .unavailable || found?.source == .stale) { status = "failed" }
-            else if reading { status = "reading" }
-            else if tool.detected { status = "waiting" }
-            else { status = "not-found" }
-            var actions: [String] = []
-            if controller.canMutate {
-                if !reading && local { actions.append("allow") }
-                if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
-                    actions.append("key")
-                }
-                if controller.undecidedHistoryScope(forTool: tool.tool) != nil { actions.append("history") }
-                if reading && !admitted.isEmpty { actions.append("revoke") }
-                if attached && scopes(tool.tool).count == 1 { actions.append("remove") }
-            }
-            if status == "signed-out" {
-                if controller.onRetryTool != nil { actions.append("retry") }
-            } else if status == "failed" {
-                if cause == "file_unreadable" { actions.append("permissions") }
-                else if ["schema_changed", "parse_error", "update_required"].contains(cause) {
-                    if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
-                } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
-            }
-            let observed = found?.observedAt
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm"
-            let label = ReaderCauseTable.entry(code: cause, tool: tool.tool)?.reason.value(language) ?? ""
-            let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
-            return Row(id: tool.tool, name: found?.name.value(language) ?? toolTitle(tool.tool), plan: found?.plan ?? "",
-                       status: status, location: localSource(tool.tool, route: source),
-                       last: observed.map(formatter.string(from:)) ?? "",
-                       age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
-                       reason: cause, reasonLabel: label, activeRoute: activeRoute, metered: found?.payAsYouGo == true,
-                       attached: attached, routes: routes, actions: actions)
+        let tools = controller.settingsTools
+        let catalogue = Dictionary(grouping: tools, by: \.tool)
+        var seen = Set<String>()
+        let toolIDs = (members.map(\.tool) + tools.map(\.tool)).filter {
+            !$0.isEmpty && seen.insert($0).inserted
         }
+        let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
+        let hidden = editor.snapshot?.preferences.subscriptions.hiddenIDs ?? []
+        return Array(toolIDs.flatMap { toolID -> [Row] in
+            let declared = toolID.hasPrefix("declared:")
+            let tool = catalogue[toolID]?.first
+            let accounts = byTool[toolID] ?? []
+            let candidates: [SettingsSubscription?] = accounts.isEmpty ? [nil] : accounts.map { Optional($0) }
+            let admitted = admittedScopes(toolID)
+            let mayRead = controller.isToolReading(toolID) || !admitted.isEmpty
+            let eligible = controller.deckQuotaSources(forTool: toolID)
+            let localLocation = eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
+            return candidates.map { found in
+                let rowID = found?.id ?? toolID
+                let dismissalKey = found?.isUnstable == false ? rowID : toolID
+                let reading = found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
+                let attached = found != nil || reading || tool?.detected == true
+                let key = entry.readerKeys != nil && providers.contains(toolID)
+                let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
+                var routes: [String] = []
+                if local { routes.append("local") }
+                if key { routes.append("key") }
+                let status: String
+                let cause = found?.causeCode ?? ""
+                let readRoute = found?.readRoute
+                let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
+                    tool?.routes.first(where: Self.localQuotaRoutes.contains)
+                if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
+                else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
+                            (!cause.isEmpty && found?.source == .stale) { status = "failed" }
+                else if reading { status = "reading" }
+                else if found?.source == .denied || tool?.detected == true { status = "waiting" }
+                else { status = "not-found" }
+                var actions: [String] = []
+                if controller.canMutate {
+                    if status == "waiting" && !mayRead && local { actions.append("allow") }
+                    if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
+                        actions.append("key")
+                    }
+                    if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
+                    if !admitted.isEmpty { actions.append("revoke") }
+                    if attached && accounts.count <= 1 && scopes(toolID).count == 1 { actions.append("remove") }
+                }
+                if status == "signed-out" {
+                    if controller.onRetryTool != nil { actions.append("retry") }
+                } else if status == "failed" {
+                    if cause == "file_unreadable" { actions.append("permissions") }
+                    else if ["schema_changed", "parse_error", "update_required"].contains(cause) {
+                        if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
+                    } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
+                }
+                let canChangeVisibility = !declared && found?.isUnstable == false
+                let isHidden = canChangeVisibility && hidden.contains(rowID)
+                let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
+                if declared { actions = [] }
+                else if isDismissed { actions = ["restore"] }
+                else if attached && status != "reading" { actions.append("dismiss") }
+                let observed = found?.observedAt
+                let formatter = DateFormatter()
+                formatter.dateFormat = "HH:mm"
+                let label = ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
+                let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
+                return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String((found?.name.value(language) ?? toolTitle(toolID)).prefix(128)),
+                           plan: String((found?.plan ?? "").prefix(128)),
+                           status: status, location: declared ? text("Manual reading", "手动读数") : localSource(toolID, route: source),
+                           last: observed.map(formatter.string(from:)) ?? "",
+                           age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
+                           reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
+                           attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
+                           isDeclared: declared, routes: routes, actions: actions)
+            }
+        }.prefix(64))
     }
 
     func snapshot() -> [String: Any] {
-        var result: [String: Any] = ["subscriptionTools": rows().map(\.wire)]
-        if let focus { result["subscriptionFocus"] = focus }
-        if let pending { result["subscriptionPending"] = ["id": pending.tool, "action": pending.action] }
+        let entries = rows()
+        var result: [String: Any] = ["subscriptionTools": entries.map(\.wire)]
+        if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) { result["subscriptionFocus"] = row.panelID }
+        if let pending { result["subscriptionPending"] = ["id": pending.id, "action": pending.action] }
         return result
     }
 
@@ -154,11 +202,12 @@ import ModelPlanWire
         refresh?()
     }
 
-    func perform(tool: String, action: String, window: NSWindow) {
-        guard let row = rows().first(where: { $0.id == tool }) else { return }
+    func perform(tool id: String, action: String, window: NSWindow) {
+        guard let row = rows().first(where: { $0.id == id }), !row.isDeclared else { return }
+        let tool = row.tool
         let controller = entry.controller
         if action == "confirm" || action == "confirm-history" {
-            guard let pending, pending.tool == tool, row.actions.contains(pending.action),
+            guard let pending, pending.id == id, row.actions.contains(pending.action),
                   (action == "confirm-history") == (pending.action == "history") else { return }
             self.pending = nil
             Task { [weak window] in
@@ -171,19 +220,34 @@ import ModelPlanWire
         guard row.actions.contains(action) else { return }
         cancel()
         switch action {
+        case "dismiss":
+            setDismissed(true, row: row, window: window)
+        case "restore":
+            if row.hidden { setVisibility(true, row: row, window: window) }
+            else { setDismissed(false, row: row, window: window) }
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else { openOriginal?(tool); return }
             guard window.attachedSheet == nil,
                   let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: eligible) else { return }
             let prompt = NSAlert()
-            prompt.messageText = text("Allow reading for ", "允许读取 ") + row.name
-            let disclosure = text("Quota windows, remaining amounts, and reset times stay on this Mac.",
-                                  "只在这台 Mac 上保留额度窗口、余量和重置时间")
-            prompt.informativeText = (eligible.sorted().map(quotaSourceLabel) + [disclosure]).joined(separator: "\n")
-            prompt.addButton(withTitle: text("Allow and read", "同意并读取")).keyEquivalent = ""
-            prompt.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
-            prompt.window.defaultButtonCell = nil
+            prompt.icon = NSApplication.shared.applicationIconImage
+            prompt.messageText = text("Allow ModelPlan to read \(row.name) quota?", "允许读取 \(row.name) 的额度？")
+            let sources = eligible.sorted().map { source in
+                let location = quotaSourceLabel(source, for: tool)
+                guard language == .english else { return location }
+                switch source {
+                case "runtime": return "Local runtime interface · " + location
+                case "status": return "The tool’s status-line readings · " + location
+                default: return location
+                }
+            }
+            let locations = sources.joined(separator: " · ")
+            prompt.informativeText = text(
+                "ModelPlan found \(row.name) sign-in on this Mac.\n\nReads: \(locations)\nKeeps: quota windows, remaining amounts and reset times with identifying details removed\nNever: uploads data or changes \(row.name) settings",
+                "刚在这台 Mac 上找到 \(row.name) 的登录。\n\n要读：\(locations)\n保存：窗口、余量、重置时间，去掉身份信息\n不做：不上传，不改 \(row.name) 的设置")
+            prompt.addButton(withTitle: text("Allow Reading", "允许读取"))
+            prompt.addButton(withTitle: text("Later", "以后再说")).keyEquivalent = "\u{1b}"
             prompt.beginSheetModal(for: window) { [weak window] reply in
                 Task { @MainActor in
                     defer { controller.cancelConfirmation(id: confirmation.id) }
@@ -193,16 +257,39 @@ import ModelPlanWire
             }
         case "history":
             if let confirmation = controller.requestAllowHistory(forTool: tool) {
-                pending = .init(tool: tool, action: action, confirmation: confirmation.id)
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "revoke":
             let admitted = admittedScopes(tool)
             let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
-            if let confirmation { pending = .init(tool: tool, action: action, confirmation: confirmation.id) }
+            if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "remove":
             let all = scopes(tool)
-            if all.count == 1, let confirmation = controller.requestForget(all[0].scope) {
-                pending = .init(tool: tool, action: action, confirmation: confirmation.id)
+            guard window.attachedSheet == nil, all.count == 1,
+                  let confirmation = controller.requestForget(all[0].scope) else { return }
+            let alert = NSAlert()
+            alert.icon = NSApplication.shared.applicationIconImage
+            alert.messageText = text("Remove \(row.name)?", "移除 \(row.name)？")
+            alert.informativeText = text(
+                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nHide Instead removes it from the Full Panel and Quota Bar and keeps its reading permission and records.",
+                "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅，并保留读取同意和记录。")
+            alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = ""
+            let hideInstead = alert.addButton(withTitle: text("Hide Instead", "改成隐藏"))
+            hideInstead.keyEquivalent = ""
+            hideInstead.isEnabled = row.canChangeVisibility
+            alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
+            alert.window.defaultButtonCell = nil
+            alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+                Task { @MainActor in
+                    defer { controller.cancelConfirmation(id: confirmation.id) }
+                    guard let self, let window, window.isVisible else { return }
+                    if reply == .alertFirstButtonReturn {
+                        await controller.confirm(confirmation.id)
+                    } else if reply == .alertSecondButtonReturn {
+                        self.setVisibility(false, row: row, window: window)
+                    }
+                    self.refresh?()
+                }
             }
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
@@ -214,6 +301,34 @@ import ModelPlanWire
         default: break
         }
         refresh?()
+    }
+
+    private func setVisibility(_ visible: Bool, row: Row, window: NSWindow) {
+        guard row.canChangeVisibility else { return }
+        saveVisibility(window: window) { editor in
+            _ = try await editor.commit(SettingsB21Edit.visible(row.id, visible))
+        }
+    }
+
+    private func setDismissed(_ dismissed: Bool, row: Row, window: NSWindow) {
+        saveVisibility(window: window) { editor in
+            _ = try await editor.commit(TESurfaceEdit.dismissSubscription(row.dismissalKey, dismissed))
+        }
+    }
+
+    private func saveVisibility(window: NSWindow, edit: @escaping @MainActor (SettingsEditor) async throws -> Void) {
+        Task { [weak self, weak window] in
+            guard let self, let window, window.isVisible else { return }
+            do {
+                try await edit(self.editor)
+                self.refresh?()
+            } catch {
+                guard window.isKeyWindow, window.attachedSheet == nil else { return }
+                let alert = NSAlert()
+                alert.messageText = self.text("Could not save subscription visibility.", "无法保存订阅显示设置。")
+                _ = await alert.beginSheetModal(for: window)
+            }
+        }
     }
 
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {

@@ -2,6 +2,7 @@
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
+import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
 
@@ -71,13 +72,30 @@ import XCTest
         waitFor(.open, glance)
         glance.handOffToDeck()
     }
+    /// ghglm-1704-5: the model transform is always the end state, so the motion itself is read: the grow animation's
+    /// start value and the presentation mid-fade. Without Reduce Motion the same open starts at 90 %.
     func testD696ReduceMotionIsAFadeWithoutScale() throws {
-        let glance = glance(reduceMotion: true)
-        glance.show(origin: .mark, offersDeck: false, display: nil)
-        let layer = try XCTUnwrap(glance.panel?.contentView?.layer)
-        XCTAssertTrue(CATransform3DIsIdentity(layer.sublayerTransform))
-        waitFor(.open, glance)
-        glance.handOffToDeck()
+        for reduce in [true, false] {
+            let glance = glance(reduceMotion: reduce)
+            glance.slowFactor = 10
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            let layer = try XCTUnwrap(glance.panel?.contentView?.layer)
+            let grow = try XCTUnwrap(layer.animation(forKey: "te.glance.sublayerTransform") as? CABasicAnimation)
+            let start = try XCTUnwrap((grow.fromValue as? NSValue)?.caTransform3DValue)
+            XCTAssertNotNil(layer.animation(forKey: "te.glance.opacity"), "both opens fade")
+            wait(0.4)
+            let mid = layer.presentation() ?? layer
+            XCTAssertGreaterThan(mid.opacity, 0.02); XCTAssertLessThan(mid.opacity, 0.98)
+            if reduce {
+                XCTAssertTrue(CATransform3DIsIdentity(start), "Reduce Motion: the grow starts at full size")
+                XCTAssertTrue(CATransform3DIsIdentity(mid.sublayerTransform), "Reduce Motion: no scale mid-fade")
+            } else {
+                XCTAssertEqual(start.m11, 0.9, accuracy: 0.001, "the D696 grow starts at 90 %")
+                XCTAssertFalse(CATransform3DIsIdentity(mid.sublayerTransform))
+            }
+            glance.slowFactor = 1
+            glance.handOffToDeck()
+        }
     }
     func testD695ClickAwayClosesThroughTheStateMachineButAClickOnTheMarkDoesNot() throws {
         let glance = glance()
@@ -213,6 +231,81 @@ import XCTest
         XCTAssertEqual(glance.phase, .closing)
         XCTAssertFalse(entry.glance.isOpen)
         waitFor(.hidden, glance)
+    }
+
+// MARK: F01 the page in the content host
+
+    @MainActor private final class PageContent: TEGlanceContent {
+        var view: NSView?
+        init() { view = WKWebView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size)) }
+        var onViewChanged: (() -> Void)?
+        var takesEscape = true
+        var route: ((TEEntry) -> Void)?
+        var enabled = true
+        var shows: [Bool] = [], hides = 0
+        var ready: (@MainActor () -> Void)?
+        func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) { shows.append(offersDeck); self.ready = ready }
+        func didHide() { hides += 1 }
+    }
+
+    /// F01: the page's view is installed in `contentHost` above the plate; a fresh open waits at opacity 0 for the page's
+    /// first draw (no empty plate), then grows; Esc goes to the page first; a close tells the page to forget its data.
+    func testD695F01ContentHostHoldsThePageAndTheOpenWaitsForItsFirstDraw() throws {
+        let glance = glance()
+        let content = PageContent()
+        glance.content = content
+        let page = try XCTUnwrap(content.view)
+        XCTAssertTrue(glance.contentHost.subviews.contains(page), "the page view is mounted in the content host")
+        glance.show(origin: .mark, offersDeck: true, display: nil)
+        let panel = try XCTUnwrap(glance.panel)
+        XCTAssertTrue(panel.isVisible, "on screen at opacity 0, so WebKit paints")
+        XCTAssertEqual(content.shows, [true], "the page is told whether the Deck is open elsewhere")
+        XCTAssertTrue(panel.contentView?.subviews.contains(glance.contentHost) == true)
+        XCTAssertEqual(page.frame, glance.contentHost.bounds)
+        XCTAssertEqual(glance.contentHost.frame.size, CGSize(width: 352, height: 396))
+        wait(0.1)
+        XCTAssertEqual(glance.phase, .opening)
+        XCTAssertNotNil(glance.waitingForContent, "the open waits for the page")
+        XCTAssertEqual(glance.currentProgress(), 0, accuracy: 0.001, "no empty plate while the page draws")
+        content.ready?()
+        XCTAssertNil(glance.waitingForContent)
+        waitFor(.open, glance)
+        XCTAssertTrue((panel.firstResponder as? NSView)?.isDescendant(of: page) == true, "keys 1-4, L and the pager reach the page")
+        let number = panel.windowNumber
+        XCTAssertFalse(glance.key(key(53, "\u{1b}", [], window: number)), "Esc goes to the page first (it closes Alerts)")
+        XCTAssertEqual(routed, [])
+        content.takesEscape = false
+        XCTAssertTrue(glance.key(key(53, "\u{1b}", [], window: number)), "without a page Esc is Glance's own")
+        XCTAssertEqual(routed, [.glanceEscape])
+        glance.close()
+        waitFor(.hidden, glance)
+        XCTAssertEqual(content.hides, 1, "a closed Glance tells the page to forget what it showed")
+        // A page that never answers: the open still grows after the cap.
+        content.ready = nil
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        // A rebuilt page (a privacy disposal) replaces the view in the content host.
+        let next = WKWebView(frame: .zero)
+        content.view = next
+        content.onViewChanged?()
+        XCTAssertEqual(glance.contentHost.subviews, [next])
+        XCTAssertTrue((panel.firstResponder as? NSView)?.isDescendant(of: next) == true)
+        glance.handOffToDeck()
+        XCTAssertEqual(content.hides, 2, "handing off to the Deck empties Glance too")
+    }
+
+    /// F01: a close during the wait for the page's draw never grows afterwards.
+    func testD696F01ACloseWhileThePageDrawsNeverGrowsLater() throws {
+        let glance = glance()
+        let content = PageContent()
+        glance.content = content
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        glance.close()
+        waitFor(.hidden, glance)
+        content.ready?()
+        wait(TEGlanceWindow.contentWaitSeconds + 0.1)
+        XCTAssertEqual(glance.phase, .hidden)
+        XCTAssertFalse(try XCTUnwrap(glance.panel).isVisible)
     }
 
     // MARK: D703 review frames

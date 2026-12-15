@@ -47,7 +47,7 @@ private actor D65Engine: EngineClient {
 /// evidence/zero-quota-options @ 7de7acaa (the option B overlay this ports: track #9c3427 .95,
 /// face #df604c .20, mark #0b0f13 .45).
 @MainActor final class D65ZeroQuotaTests: XCTestCase {
-    private let base = Date()
+    private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
     /// Two OpenAI rows with the same vendor mark: 5-hour at 0 % and at 1 %, weekly 76 % for both.
     private func rows() throws -> WireRowsSnapshot {
@@ -104,7 +104,7 @@ private actor D65Engine: EngineClient {
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == 2, view.presentedImageForChecks != nil { break }
+            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == 2 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         return (app, view)
@@ -162,42 +162,24 @@ private actor D65Engine: EngineClient {
         _ = app
     }
 
-    /// The card's plain line, from the normal entry, for the empty window only, and its Chinese pair.
+    /// The normal-entry TE card states exhaustion and the reset in both languages.
     func testD65CardSaysTheWindowIsUsedUpAndWhenItResets() async throws {
-        let (app, view) = try await launch()
-        let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
-        let card = try XCTUnwrap(app.composition.dock.cardContent(for: try XCTUnwrap(ids["Codex empty"]), at: base))
-        // D514 (owner 2026-11-30): the card has no bottom alert sentence; a used-up window is said once, by D65's own
-        // red "usedUp:" line (with its reset).
-        XCTAssertTrue(card.rows.filter { $0.id.hasPrefix("usedUp:") }.count == 1, "the D65 line says it, once")
-        XCTAssertFalse(card.rows.contains { $0.kind == .alert }, "D514: no bottom alert line on the card")
-        let footer = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("usedUp:") })
-        XCTAssertEqual(footer.kind, .event)
-        XCTAssertEqual(footer.tone, .critical)
-        let other = try XCTUnwrap(app.composition.dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
-        XCTAssertFalse(other.rows.contains { $0.id.hasPrefix("usedUp:") }, "a 1 % window is not used up")
-        XCTAssertFalse(other.rows.contains { $0.value.contains("used up") }, "a 1 % window says nothing about used up")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: 198).chinese, "5小时额度已用完 · 3 小时 18 分后重置")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .week, label: "week", resetMinutes: 2 * 1440 + 300).english, "Weekly quota used up · resets in 2d 5h")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: nil).chinese, "5小时额度已用完")
-
-        // Laid out under the readout window, the plate's full width, 6 pt below it (prototype .cd-events p).
-        let view2 = DockCardView(frame: .zero)
-        var style = StaticDockPreviewHost.prototypeCardStyle; style.showsActions = false
-        try view2.apply(card, style: style)
-        let line = try XCTUnwrap(view2.subviews.first { $0.accessibilityLabel() == footer.value })
-        let readings = view2.subviews.filter { $0 !== line && $0.accessibilityRole() == .group && $0.accessibilityLabel()?.contains("·") == true }
-        let bottom = try XCTUnwrap(readings.map(\.frame.maxY).max())
-        XCTAssertGreaterThanOrEqual(line.frame.minY, bottom + 6, "below the readout")
-        XCTAssertEqual(line.frame.width, style.width - 2 * style.padding, accuracy: 0.01)
-        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
-        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/d65", isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        view2.appearance = NSAppearance(named: .darkAqua)
-        if let rep = view2.bitmapImageRepForCachingDisplay(in: view2.bounds) {
-            view2.cacheDisplay(in: view2.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("after-card-empty-en.png"))
+        for (language, conclusion, recovery) in [
+            (SettingsLanguage.english, "Used up", "in 3h 18m"),
+            (.chinese, "额度用完", "3时18分后"),
+        ] {
+            let (app, view) = try await launch(language: language)
+            let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
+            let dock = app.composition.dock
+            let empty = try XCTUnwrap(ids["Codex empty"])
+            let card = try XCTUnwrap(dock.cardContent(for: empty, at: base))
+            XCTAssertEqual(card.rows.first?.id, "te.conclusion")
+            XCTAssertEqual(card.rows.filter { $0.value == conclusion }.count, 1)
+            XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, recovery)
+            XCTAssertFalse(card.rows.contains { $0.kind == .alert })
+            XCTAssertEqual(card.rows.first { $0.id == "te.availability" }?.availability?.usableThrough, 0)
+            let other = try XCTUnwrap(dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
+            XCTAssertFalse(other.rows.contains { $0.value == conclusion })
         }
-        view2.dispose()
     }
 }

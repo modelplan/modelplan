@@ -69,6 +69,11 @@ func loadCopilotState(cache string) copilotState {
 	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return copilotState{SchemaVersion: 1}
 	}
+	// Older writers recorded explicit sign-out without clearing the payload.
+	// Drop it before a later RPC failure can replace the sign-out cause.
+	if s.ErrorCode == "not_signed_in" || s.Availability == "not_signed_in" {
+		s.Good, s.GoodGeneration = nil, ""
+	}
 	return s
 }
 func saveCopilotState(cache string, s copilotState) bool {

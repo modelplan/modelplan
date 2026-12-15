@@ -8,14 +8,16 @@ import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
-  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow).filter(item => item.topic !== 'advice') : [];
+  const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
+  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow)
+    .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
   c.reminderMemory.update(reminders, c.model ? readWindows(c.model.data, now) : new Map(), false);
   const unreadCount = c.reminderMemory.unread(), reminderKey = c.get('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
   const alertsLabel = c.text('alerts');
   if (reminderKey.dataset.locale !== c.appearance.locale) {
-    reminderKey.innerHTML = icon(6) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+    reminderKey.innerHTML = (c.glance ? '' : icon(6)) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
     reminderKey.dataset.locale = c.appearance.locale;
   }
   reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);

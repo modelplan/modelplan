@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { tePageNames } from '../../strings/te/common.js';
+import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
-import { paintDial, paintDot, paintFinish, paintKeys, paintNav } from './controls.js';
-import { paintExpand } from './glance.js';
+import { teUsageWords } from '../../strings/te/usage.js';
+import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
+import { fitGlanceConclusion, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -13,14 +14,16 @@ import { after } from './state.js';
 import type { TE } from './state.js';
 import { paintTapeCursor } from './tape-input.js';
 import { escapeHTML as html } from './tape.js';
+import { sameLocalDay } from './usage.js';
 
-export function refresh(c: TE) {
+export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
-  c.rows = c.model ? quotaRows(c.model.data, now) : [];
+  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  const pending = pendingTools(c);
-  const detectionList = pending.length > 0 && c.rows.every(row => row.consent);
+  if (c.managedSubscriptions && c.model && !selected) { c.scope = 'all'; c.gap = null; }
+  const pending = c.managedSubscriptions ? [] : pendingTools(c);
+  const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
   const allQuotaTitle = !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
@@ -28,9 +31,13 @@ export function refresh(c: TE) {
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
   const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
-  c.models = c.model ? modelKeys(c.model.data, selected ? [selected] : c.rows, c.range, now) : [];
+  const all = c.scope === 'all';
+  const scopedRows = all ? c.rows : selected ? [selected] : [];
+  const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
+  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
+  if (c.preview && (c.preview === key?.current || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
@@ -64,21 +71,34 @@ export function refresh(c: TE) {
   c.top.dataset.models = String(pageId === 'models');
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
-  const pageMarker = !bank ? '' : c.glance ?
-    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
-    `<small data-role="page-index">${bank}</small>`;
-  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${pageView?.header ? pageView.header(pageMarker) :
-    pageMarker}</header>
-      ${pageView?.labels ?? (!selected && !firstRun && !focusedTool && !c.glance ? `<div class="te-column-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small><small>${c.text('other')}</small></div>` : '')}
+  const locale = c.appearance.locale;
+  const range = teRangeNames[locale][c.range];
+  const pageMarker = c.glance ? (bank ?
+    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
+    `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
+    bank ? `<small data-role="page-index">${bank}</small>` : '';
+  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+      ${pageView?.labels ?? quotaView.labels}
       ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   if (c.top.dataset.html !== topHTML) {
+    const windowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
+    const scrollScope = windowScroll?.dataset.scope;
+    const scrollTop = windowScroll?.scrollTop ?? 0;
+    const scrollFocused = document.activeElement === windowScroll;
     c.top.innerHTML = topHTML;
+    const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
+    if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
+      nextWindowScroll.scrollTop = scrollTop;
+      if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
+    }
     c.top.dataset.html = topHTML;
     animateReadings(c);
     if (focusedTop?.role === 'page-index') {
       c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
+    } else if (focusedTop?.member) {
+      c.top.querySelector<HTMLButtonElement>(`[data-role=glance-row-open][data-member="${CSS.escape(focusedTop.member)}"]`)?.focus({ preventScroll: true });
     } else if (focusedTop?.gapRow && focusedTop.gapWindow) {
       const selector = `[data-gap-row="${CSS.escape(focusedTop.gapRow)}"][data-gap-window="${CSS.escape(focusedTop.gapWindow)}"]`;
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
@@ -101,12 +121,14 @@ export function refresh(c: TE) {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
+  synchronizeActivityLamps(c);
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model, c.appearance.teTour === true, c.appearance.locale);
 }
 
 /** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
 export function fitQuotaConclusion(c: TE) {
+  if (c.glance) { fitGlanceConclusion(c.lower); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');

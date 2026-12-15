@@ -1,1 +1,0 @@
-Six v1 quota readers now share one automatic refresh scheduler. Manual refresh can retry a local failure earlier while preserving provider limits, and simultaneous refresh requests for the same reader use one dispatch.

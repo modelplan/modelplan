@@ -479,10 +479,12 @@ func TestAntigravityLegacyNotRunningDeadlineIsClamped(t *testing.T) {
 
 // b8-owner-1: the owner's summary had weekly buckets only (Gemini and Claude/GPT). The Gemini group is the
 // primary pool (no limit name, so the ring and the general weekly row show it); Claude/GPT keeps its name.
-func TestB8AntigravityWeeklyOnlySummaryKeepsThePrimaryPool(t *testing.T) {
-	body := `{"response":{"groups":[
+const antigravityWeeklySummaryFixture = `{"response":{"groups":[
 {"displayName":"Claude and GPT models","buckets":[{"bucketId":"3p-weekly","displayName":"Weekly Limit","remaining":{"remainingFraction":1}}]},
 {"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-weekly","displayName":"Weekly Limit","remainingFraction":0.992}]}]}}`
+
+func TestB8AntigravityWeeklyOnlySummaryKeepsThePrimaryPool(t *testing.T) {
+	body := antigravityWeeklySummaryFixture
 	e := parseAntigravitySummary([]byte(body), now)
 	var got []string
 	for _, w := range e.Windows {

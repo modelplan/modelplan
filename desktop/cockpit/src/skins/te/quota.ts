@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, memberOrder } from '../../members.js';
+import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
+  WireRow, WireWindow } from '../../../generated/wire.js';
+import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -32,8 +33,15 @@ export interface QuotaRow {
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 const needsConsent = (row: WireRow) => row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset' || row.reason.code === 'consent_changed';
 
-export function quotaRows(data: WireCockpitData, now: number): QuotaRow[] {
+export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
   const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+  // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
+  if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
+    if (consent || row.state === 'unsupported') return false;
+    const hasReading = account?.valueState === 'current' || account?.valueState === 'retained';
+    if (row.state === 'off') return row.reason.code === 'ok' && hasReading;
+    return !failed || hasReading || (account !== undefined && unavailableZCodeMember(row, account));
+  });
   const consentRows = data.projection.rows.filter(row => needsConsent(row) && !rows.some(member => member.row === row));
   const order = memberOrder();
   const positions = new Map(data.projection.rows.map((row, index) => [row.id, index]));
@@ -87,15 +95,37 @@ export function slots(windows: QuotaWindow[]): (QuotaWindow | undefined)[] {
 
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
 
+function compareTightness(a: QuotaWindow, b: QuotaWindow) {
+  return (a.remaining === 0 ? 0 : a.runOut ?? Infinity) - (b.remaining === 0 ? 0 : b.runOut ?? Infinity) ||
+    (a.remaining ?? Infinity) - (b.remaining ?? Infinity);
+}
+
 export function limiting(windows: QuotaWindow[]): QuotaWindow | undefined {
-  return windows.filter(window => planWide(window) && window.remaining !== null && !window.full).sort((a, b) =>
-    (a.remaining === 0 ? 0 : a.runOut ?? Infinity) - (b.remaining === 0 ? 0 : b.runOut ?? Infinity) ||
-    (a.remaining ?? Infinity) - (b.remaining ?? Infinity))[0];
+  return windows.filter(window => planWide(window) && window.remaining !== null && !window.full).sort(compareTightness)[0];
+}
+
+export function quotaHomeSlots(windows: QuotaWindow[]) {
+  const isShort = ({ wire }: QuotaWindow) => wire.role === 'session' || wire.role === 'daily' ||
+    (wire.role === 'other' && wire.durationSeconds !== null && wire.durationSeconds <= 86_400);
+  const usable = (window: QuotaWindow) => window.remaining !== null && !window.full;
+  const rank = (a: QuotaWindow, b: QuotaWindow) => Number(usable(b)) - Number(usable(a)) || compareTightness(a, b);
+  const fields = [true, false].map(short => {
+    const options = windows.filter(window => isShort(window) === short);
+    const primary = options.filter(planWide).sort(rank)[0];
+    if (!primary) return undefined;
+    return options.filter(window => !planWide(window) && usable(window) && rank(window, primary) < 0).sort(rank)[0] ?? primary;
+  });
+  return { fields, tightest: fields.filter((window): window is QuotaWindow => !!window && usable(window)).sort(compareTightness)[0] };
 }
 
 export function canUseQuotaReading(row: QuotaRow, now: number): boolean {
   const age = now - row.observed;
   return !row.failed && !row.consent && (!row.stale || (age >= 0 && age <= RETAINED_AVAILABILITY_MS));
+}
+
+export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
+  return row.row.state === 'fresh' && !row.stale && !row.failed && !row.consent &&
+    row.account?.valueState === 'current' && !(time(row.row.expiresAt) <= now) && !(time(row.account.freshUntil) <= now);
 }
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
@@ -106,8 +136,9 @@ export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
 }
 
 export interface ModelKey {
-  model: WireCockpitPublicationModel;
+  model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
   current: string | null;
+  ladder?: WireCockpitEffortLadder;
 }
 
 export function publishedModelLookup(details: WireCockpitData['details']) {
@@ -115,36 +146,105 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
+  const byID = publishedModelLookup(data.details);
+  const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
+  if (comparisons && currentDay) {
+    const subscription = rows[0]?.account?.subscriptionRef;
+    const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
+    const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
+    const ranked = scopes.find(entry => entry.scope === scope);
+    if (ranked) {
+      const publicationMatches = comparisons.publicationId === data.details?.publication?.publicationId;
+      return ranked.models.flatMap(entry => {
+        const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
+          { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
+        if (!model) return [];
+        const current = entry.current?.effort;
+        const ladder = publicationMatches && model.efforts.some(level => level.effort === current) ?
+          comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current) : undefined;
+        return [{ model, current: ladder?.current ?? null, ladder }];
+      });
+    }
+  }
+
+  // Without a Go scope, the legacy feeds can still populate the model map and keys.
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  const byID = publishedModelLookup(data.details);
-  const sessions = new Map<string, { model: string; effort: string | null; at: number; tokens: number; position: number }>();
+  const catalog = new Map<string, ModelKey['model']>(byID);
+  const observedID = (id: string | null, display?: string) => {
+    if (id && catalog.has(id)) return id;
+    if ((id && id !== 'unknown') || !display) return;
+    const unlisted = 'unlisted:' + display;
+    if (!catalog.has(unlisted)) catalog.set(unlisted, { id: unlisted, name: display, efforts: [], recommended: '' });
+    return unlisted;
+  };
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
-  for (const session of [...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
-    const position = session.subscriptionRef ? positions.get(session.subscriptionRef) : undefined;
-    if (position === undefined || ('modelApprox' in session && session.modelApprox) || !byID.has(session.model)) continue;
-    const { lastObservedAt, model, effort } = session;
+  const usage = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
+    data.history.usage[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] : undefined;
+  const usages = new Map<string, { tokens: number; position: number }>();
+  const addUsage = (model: string, tokens: number, position: number) => {
+    const previous = usages.get(model);
+    usages.set(model, { tokens: tokens + (previous?.tokens ?? 0),
+      position: Math.min(previous?.position ?? Infinity, position) });
+  };
+  const scopedPositions = new Set<number>();
+  const addScope = (position: number, observations: readonly WireCockpitUsageScopedModel[]) => {
+    const ids = new Set<string>();
+    for (const observation of observations) {
+      const id = observedID(observation.model, observation.modelDisplay);
+      const at = Date.parse(observation.lastObservedAt);
+      if (!id || !(at >= since && at <= now) || ids.has(id)) continue;
+      addUsage(id, observation.tokens, position);
+      ids.add(id);
+    }
+    scopedPositions.add(position);
+  };
+  if (all && usage?.unboundModels) addScope(Infinity, usage.unboundModels);
+  for (const scope of usage?.subscriptionProjects ?? []) {
+    const position = positions.get(scope.subscriptionRef);
+    if (position !== undefined && scope.models) addScope(position, scope.models);
+  }
+  const sessions = new Map<string, { model: string; at: number; tokens: number;
+    rangeTokens?: number; position: number }>();
+  const observations = [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []];
+  const thread = (session: typeof observations[number]) => session.source + ':' + session.sessionRef;
+  const bound = observations.filter(session => session.subscriptionRef !== null);
+  const boundThreads = new Set(bound.map(thread));
+  const visibleBoundThreads = new Set(bound.filter(session => positions.has(session.subscriptionRef!)).map(thread));
+  for (const session of observations) {
+    // The engine already admitted unbound sessions by source consent. They have no single-subscription attribution.
+    const position = session.subscriptionRef === null && all ? Infinity :
+      session.subscriptionRef === null ? undefined : positions.get(session.subscriptionRef);
+    // Scoped aggregates own the ranking even when the model list is capped.
+    if (position === undefined || scopedPositions.has(position) || ('modelApprox' in session && session.modelApprox)) continue;
+    const threadID = thread(session);
+    const duplicateBinding = position === Infinity && boundThreads.has(threadID);
+    if (duplicateBinding && !visibleBoundThreads.has(threadID)) continue;
+    const { lastObservedAt } = session;
+    const model = observedID(session.model, session.modelDisplay);
+    if (!model) continue;
     const at = Date.parse(lastObservedAt);
     if (!(at >= since && at <= now)) continue;
+    // Older deliveries can name a different model in Where and in live details for the same
+    // thread. Remember both published observations, while the session join below assigns tokens once.
+    addUsage(model, 0, position);
+    if (duplicateBinding) continue;
     const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
-    const id = position + ':' + session.sessionRef;
+    const id = position + ':' + threadID;
     const previous = sessions.get(id);
     if (!previous || previous.at <= at) {
       const same = previous?.model === model ? previous : undefined;
-      sessions.set(id, { model, effort: effort ?? same?.effort ?? null, at, tokens: tokens ?? same?.tokens ?? 0, position });
+      // A history session carries range tokens. Prefer that count when the same session also has a live observation.
+      const rangeTokens = 'tokens' in session ? session.tokens.total : same?.rangeTokens;
+      sessions.set(id, { model, at, rangeTokens,
+        tokens: rangeTokens ?? tokens ?? same?.tokens ?? 0, position });
     }
   }
-  const usages = new Map<string, { current: string | null; at: number; tokens: number; position: number }>();
-  for (const session of sessions.values()) {
-    const previous = usages.get(session.model);
-    usages.set(session.model, { current: previous && previous.at > session.at ? previous.current : session.effort,
-      at: Math.max(previous?.at ?? 0, session.at), tokens: session.tokens + (previous?.tokens ?? 0),
-      position: Math.min(previous?.position ?? Infinity, session.position) });
-  }
-  return [...usages].map(([id, use]) => ({ model: byID.get(id)!, ...use })).sort((a, b) =>
-    b.tokens - a.tokens || Number(b.current === b.model.recommended) - Number(a.current === a.model.recommended) || a.position - b.position);
+  for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
+  return [...usages].map(([id, use]) => ({ model: catalog.get(id)!, current: null, ...use })).sort((a, b) =>
+    b.tokens - a.tokens || a.position - b.position);
 }

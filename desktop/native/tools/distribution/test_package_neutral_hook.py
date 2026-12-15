@@ -48,6 +48,9 @@ class PackageNeutralFixture:
         for pixels in (16, 32):
             (te / f'menubar-mark-v2-{pixels}.png').write_bytes(f'synthetic TE {pixels}'.encode())
         (self.repo / 'THIRD-PARTY-TRADEMARKS.md').write_text('Synthetic trademark notice')
+        # D531: a synthetic committed Sparkle public key (32 zero bytes), read only by MODELPLAN_SPARKLE=1 packages.
+        (self.repo / 'desktop/native/update').mkdir(parents=True)
+        (self.repo / 'desktop/native/update/sparkle-public-key.txt').write_text('A' * 43 + '=\n')
         self.archives = root / 'archives'
         self.archives.mkdir()
         sums = []
@@ -101,6 +104,15 @@ elif name == 'swift':
         duplicate = dock / 'other' / 'zai-white.svg'
         duplicate.parent.mkdir(parents=True)
         duplicate.write_text('synthetic duplicate')
+    # SwiftPM copies the Sparkle binary framework next to the product (used only by MODELPLAN_SPARKLE=1 packages).
+    sparkle = build / 'Sparkle.framework/Versions/B'
+    (sparkle / 'Updater.app').mkdir(parents=True)
+    (sparkle / 'Autoupdate').write_bytes(b'synthetic Autoupdate')
+elif name == 'ditto':
+    import shutil
+    shutil.copytree(args[-2], args[-1], symlinks=True)
+elif name == 'install_name_tool':
+    pass
 elif name == 'xcrun':
     if args[:2] == ['lipo', '-archs']:
         print(os.environ.get('PACKAGING_ARCHS', 'arm64')); raise SystemExit(0)
@@ -135,7 +147,7 @@ elif name == 'python3':
 # assert the actual shell forwards pins and propagates verifier failures;
 # real universal/signature validation belongs to the canonical U7 tool tests.
 '''
-        for name in ['git', 'swift', 'xcrun', 'codesign', 'python3', 'npm']:
+        for name in ['git', 'swift', 'xcrun', 'codesign', 'python3', 'npm', 'ditto', 'install_name_tool']:
             command = self.bin / name
             command.write_text(stub)
             command.chmod(0o700)
@@ -337,7 +349,8 @@ class AppleSiliconPackageTests(unittest.TestCase):
 
 
 class OwnerTestCockpitEntryTests(unittest.TestCase):
-    """Owner D39/D-E: only --owner-test opens the cockpit entry; preflight PF-08 checks the same flag."""
+    """Owner D39/D-E: only --owner-test opens the cockpit entry; preflight PF-08 checks the same flag. D770: the official
+    beta channel package (--beta-cockpit) opens it too; stable packages keep it closed."""
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -431,6 +444,47 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
         self.assertLess(pins, next(i for i, c in enumerate(commands) if c['command'] == 'swift'))
         identity = next(c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/write-consent-bundle-identity.py'))
         self.assertEqual(identity['args'][identity['args'].index('--mode') + 1], 'unverified')
+
+    BETA = {'MODELPLAN_EDITION': 'official', 'MODELPLAN_SPARKLE': '1', 'MODELPLAN_UPDATE_CHANNEL': 'beta',
+            'MODELPLAN_UPDATE_FEED_URL': 'https://updates.modelplan.ai/macos/appcast.xml'}
+
+    def test_d770_the_official_beta_package_opens_the_entry_with_the_release_identity(self):
+        """D770: the beta channel package opens the cockpit entry (pinned official page inside the app) but is not an
+        owner test build: no owner test marker, release consent identity, updater on the beta channel."""
+        result = self.fixture.run(arguments=('--beta-cockpit',), environment=self.BETA)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = self.info()
+        self.assertIs(info['ModelPlanCockpitEntryEnabled'], True)
+        self.assertNotIn('ModelPlanOwnerTestBuild', info)
+        self.assertEqual(info['ModelPlanUpdateChannel'], 'beta')
+        resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
+        self.assertEqual((resources / 'Cockpit/index.html').read_text(), 'synthetic official cockpit')
+        self.assertEqual(json.loads((resources / 'build-edition.json').read_text()), {'edition': 'official', 'stage': 'beta'})
+        self.assertFalse((self.fixture.output / 'Cockpit').exists())
+        commands = self.fixture.commands()
+        checks = [c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/check-bundle-pins.py')]
+        self.assertEqual([('--write' in c['args'], '--app' in c['args']) for c in checks], [(True, False), (False, True)])
+        identity = next(c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/write-consent-bundle-identity.py'))
+        self.assertEqual(identity['args'][identity['args'].index('--mode') + 1], 'release')
+
+    def test_d770_the_stable_package_keeps_the_entry_closed(self):
+        """The same official updater package on the stable channel, without --beta-cockpit, keeps the entry closed."""
+        result = self.fixture.run(environment=dict(self.BETA, MODELPLAN_UPDATE_CHANNEL='stable'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(self.info()['ModelPlanCockpitEntryEnabled'], False)
+        self.assertEqual(self.info()['ModelPlanUpdateChannel'], 'stable')
+        self.assertFalse((self.fixture.output / 'ModelPlan.app/Contents/Resources/Cockpit').exists())
+
+    def test_d770_beta_cockpit_is_refused_off_the_official_beta_updater_package(self):
+        for change in ({'MODELPLAN_UPDATE_CHANNEL': 'stable'}, {'MODELPLAN_SPARKLE': '0'}, {'MODELPLAN_EDITION': 'neutral'},
+                       {'MODELPLAN_EDITION': None}):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as folder:
+                fixture = PackageNeutralFixture(Path(folder))
+                result = fixture.run(arguments=('--beta-cockpit',), environment=dict(self.BETA, **change))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('D770', result.stderr)
+                self.assertFalse(any(c['command'] in ('npm', 'swift', 'codesign') for c in fixture.commands()))
+                self.assertFalse(fixture.output.exists())
 
     def test_assembled_parts_equal_the_owner_test_package(self):
         """D665: owner_test_parts.py assemble yields the same Info.plist and resources as package-neutral --owner-test."""

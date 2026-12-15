@@ -115,6 +115,40 @@ final class CommunityCockpitEntryTests:XCTestCase {
         }
     }
 
+    /// D770 (macrevb-1767-1): the official beta package (release identity, entry open, beta channel, no owner-test
+    /// marker) is admitted by the production page factory and renders the TE deck from the pinned official page, not
+    /// the Rocket; the same release bundle on the stable channel renders the Rocket (its entry is closed, above).
+    @MainActor func testD770BetaReleasePackageRendersTheTEDeckNotTheRocket() async throws {
+        guard NSScreen.main != nil else { throw XCTSkip("Needs a display for the packaged cockpit") }
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard CommunityCockpitApplicationFactory.manifestPins["official"] != nil,
+              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path)
+        else { throw XCTSkip("Build the official cockpit edition and generate its pins") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("d770-page-" + UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let app = NSApplication.shared, initialAppearance = app.appearance
+        defer { app.appearance = initialAppearance }
+        app.appearance = NSAppearance(named: .aqua)
+        for (channel, expected) in [("beta", "silver"), ("stable", "rocket")] {
+            let bundle = try Self.betaReleaseShapedApp(at: root.appendingPathComponent(channel), helper: helper, official: official,
+                                                       channel: channel, entryOpen: channel == "beta")
+            XCTAssertTrue(CommunityConsentBundleIdentity.matches(bundle: bundle))
+            XCTAssertFalse(CommunityConsentBundleIdentity.matchesOwnerTest(bundle: bundle))
+            let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings-\(channel)"))
+            let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
+            owner.adoptAppearance(await store.snapshot(), applied: nil)
+            let page = try owner.makePage(context: .init(sessionID: UUID(), storeEpoch: "d770-\(channel)", generation: 1),
+                                          executable: bundle.appendingPathComponent("Contents/Helpers/modelplan"))
+            page.open()
+            defer { page.discard() }
+            try await assertFinish(expected, page: page)
+            if channel == "beta" { XCTAssertEqual(page.verificationLayout?.usesTE, true) }
+        }
+    }
+
     @MainActor private func assertFinish(_ expected: String, page: CockpitWindowController) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         var actual: String?
@@ -368,12 +402,16 @@ final class CommunityCockpitEntryTests:XCTestCase {
             return data
         }
         try record(old, used: 80).write(to: log)
-        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en-US"])
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en-US"])
+        var pointer = CGPoint(x: 700, y: 400), elapsed = 0.0
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: binary),
             applicationVersion: "g313-synthetic", allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"], offline: true),
-            settingsStore: settings, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
+            settingsStore: settings, createsNativePanels: false, dockEnvironment: {
+                var environment = normalEntryTestEnvironment(); environment.pointer = pointer; return environment
+            }, deadlineElapsed: { elapsed }, activateSettings: {})
         do {
             await app.prepare()
+            app.allowDockPresentation()
             await app.composition.start()
             var memberID: String?
             var oldCard: DockCardContent?
@@ -386,11 +424,29 @@ final class CommunityCockpitEntryTests:XCTestCase {
             }
             let id = try XCTUnwrap(memberID, "the real CLI must deliver a retained Codex card")
             let before = try XCTUnwrap(oldCard)
+            let dock = app.composition.dock
+            let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
+            func hoveredCard() throws -> DockCardView {
+                // Check each delivered reading through the same tile. The local watcher may replace the card during delivery.
+                pointer = CGPoint(x: 700, y: 400)
+                interaction.refresh()
+                elapsed += 0.16
+                interaction.refresh()
+                let tile = try dockTileFrame(dock, id: id)
+                pointer = CGPoint(x: tile.midX, y: tile.midY)
+                interaction.refresh()
+                elapsed += 0.301
+                interaction.refresh()
+                return try XCTUnwrap(dock.detachedCardForChecks)
+            }
+            let openedCard = try hoveredCard()
+            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Wk" && $0.value == "20%" })
+            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
             // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header is the age only, no stale badge, and the kept weekly reading
             // stays (dim after an hour) until its window resets.
             XCTAssertEqual(before.sourceAndAge, "Updated 3 h ago")
             XCTAssertEqual(before.stateLabel, "")
-            XCTAssertTrue(before.rows.contains { $0.label == "Weekly" && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")
+            XCTAssertTrue(before.rows.contains { $0.id == weekly.id && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")
             let file = try FileHandle(forWritingTo: log)
             try file.seekToEnd()
             let updatedAt = Date()
@@ -399,13 +455,14 @@ final class CommunityCockpitEntryTests:XCTestCase {
             var recovered: DockCardContent?
             for _ in 0..<300 {
                 if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
-                   card.rows.contains(where: { $0.label == "Weekly" && $0.value == "70%" && $0.tone != .unknown }) {
+                   card.rows.contains(where: { $0.id == weekly.id && $0.value == "70%" && $0.tone != .unknown }) {
                     recovered = card; break
                 }
                 try await Task.sleep(for: .milliseconds(50))
             }
             let after = try XCTUnwrap(recovered, "new local observation did not automatically recover the card")
             XCTAssertEqual(after.sourceAndAge, "Updated just now")
+            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), "70%")
             let observed = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
             XCTAssertLessThan(abs(observed.timeIntervalSince(updatedAt)), 2)
             // R-01: two more real local observations show 4% then 3% on the
@@ -419,13 +476,14 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 var current: DockCardContent?
                 for _ in 0..<300 {
                     if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
-                       card.rows.contains(where: { $0.label == "Weekly" && $0.value == expected }) {
+                       card.rows.contains(where: { $0.id == weekly.id && $0.value == expected }) {
                         current = card; break
                     }
                     try await Task.sleep(for: .milliseconds(50))
                 }
                 let card = try XCTUnwrap(current, "subscribed card did not deliver \(expected)")
                 XCTAssertEqual(card.sourceAndAge, "Updated just now")
+                XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), expected)
                 let actual = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
                 XCTAssertLessThan(abs(actual.timeIntervalSince(nextAt)), 2)
             }
@@ -539,11 +597,11 @@ final class CommunityCockpitEntryTests:XCTestCase {
             makeClient:{_,_ in clients += 1;return client},makeConsole:{_ in constructions += 1;return surface},activateSettings:{})
         await app.prepare();app.composition.dock.setPresentationAllowed(true);app.renderMenu()
         let status=try XCTUnwrap(app.liveStatusMenu)
-        let statusIndex=try XCTUnwrap(status.items.firstIndex { $0.title == "Open Cockpit" })
+        let statusIndex=try XCTUnwrap(status.items.firstIndex { $0.title == "Open Full Panel" })
         XCTAssertTrue(status.items[statusIndex].isEnabled)
         status.performActionForItem(at:statusIndex)
         let dock=app.composition.dock.menu()
-        let dockIndex=try XCTUnwrap(dock.items.firstIndex { $0.title == "Open Cockpit" })
+        let dockIndex=try XCTUnwrap(dock.items.firstIndex { $0.title == "Open Full Panel" })
         XCTAssertTrue(dock.items[dockIndex].isEnabled)
         dock.performActionForItem(at:dockIndex)
         XCTAssertEqual(surface.shows,2);XCTAssertEqual(constructions,1);XCTAssertEqual(clients,1)
@@ -567,12 +625,49 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 makeClient:{_,_ in RouteClient()},makeConsole:{_ in constructed += 1; return surface},activateSettings:{})
             await entry.prepare(); entry.composition.dock.setPresentationAllowed(true); entry.renderMenu()
             let status=try XCTUnwrap(entry.liveStatusMenu)
-            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Cockpit" : "Coming soon") }, mode)
+            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Full Panel" : "Coming soon") }, mode)
             XCTAssertEqual(item.isEnabled,enabled,mode)
             entry.perform(NSSelectorFromString("showConsoleMenu"))
             entry.composition.dock.perform(NSSelectorFromString("openConsole"))
             XCTAssertEqual(constructed,enabled ? 1 : 0,mode)
             XCTAssertEqual(surface.shows,enabled ? 2 : 0,mode)
+            await entry.composition.stop()
+        }
+    }
+    // D770 (macrevb-1767-1): the official beta package opens the cockpit through the normal entry from its packaged
+    // Info.plist alone (release identity, no owner-test marker) and its page owner selects the TE deck; the stable
+    // package keeps the entry closed and the Rocket selection. Fails with the pre-D770 factory (TE only for the marker).
+    @MainActor func testD770BetaReleasePackageOpensTEThroughNormalEntryAndStableStaysClosed() async throws {
+        for (channel, enabled) in [("beta", true), ("stable", false)] {
+            let root=FileManager.default.temporaryDirectory.appendingPathComponent("d770-\(channel)-"+UUID().uuidString).resolvingSymlinksInPath()
+            defer { try? FileManager.default.removeItem(at:root) }
+            try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+            let helper=root.appendingPathComponent("synthetic-helper"),page=root.appendingPathComponent("page")
+            try Data("synthetic helper".utf8).write(to:helper)
+            try FileManager.default.createDirectory(at:page,withIntermediateDirectories:true)
+            try Data("synthetic page".utf8).write(to:page.appendingPathComponent("index.html"))
+            let app=try Self.betaReleaseShapedApp(at:root.appendingPathComponent("pkg"),helper:helper,official:enabled ? page : nil,
+                                                  channel:channel,entryOpen:enabled)
+            XCTAssertTrue(CommunityConsentBundleIdentity.matches(bundle:app),"\(channel): the release consent identity")
+            XCTAssertFalse(CommunityConsentBundleIdentity.matchesOwnerTest(bundle:app),"\(channel): not an owner test build")
+            let store=try EngineRowsEntry.makeSettingsStore(applicationSupport:root.appendingPathComponent("support"),preferredLanguages:["en"])
+            // The page owner the production factory builds for this bundle: TE deck for beta, never for stable.
+            let owner=CockpitConsoleOwner(bundle:app,settingsStore:store)
+            XCTAssertEqual(owner.usesTE,enabled,channel)
+            owner.adoptAppearance(await store.snapshot(),applied:nil)
+            XCTAssertEqual([CockpitAppearance.Skin.teSystem,.teSilver,.teBlack].contains(owner.appearance.skin),enabled,"\(channel): \(owner.appearance.skin)")
+            let surface=ConsoleRouteProbe(); var constructed=0
+            let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/not-launched"),applicationVersion:"synthetic",allowedEnvironment:[:]),settingsStore:store,createsNativePanels:false,bundleURL:app,
+                makeClient:{_,_ in RouteClient()},makeConsole:{_ in constructed += 1; return surface},activateSettings:{})
+            XCTAssertEqual(entry.cockpitEntryEnabled,enabled,channel)
+            await entry.prepare(); entry.composition.dock.setPresentationAllowed(true); entry.renderMenu()
+            let status=try XCTUnwrap(entry.liveStatusMenu)
+            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Full Panel" : "Coming soon") }, channel)
+            XCTAssertEqual(item.isEnabled,enabled,channel)
+            entry.perform(NSSelectorFromString("showConsoleMenu"))
+            entry.composition.dock.perform(NSSelectorFromString("openConsole"))
+            XCTAssertEqual(constructed,enabled ? 1 : 0,channel)
+            XCTAssertEqual(surface.shows,enabled ? 2 : 0,channel)
             await entry.composition.stop()
         }
     }
@@ -587,12 +682,12 @@ final class CommunityCockpitEntryTests:XCTestCase {
             await app.prepare(); app.composition.dock.setPresentationAllowed(true)
             app.renderMenu()
             let status=try XCTUnwrap(app.liveStatusMenu)
-            let statusItem=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Cockpit" : "Coming soon") })
+            let statusItem=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Full Panel" : "Coming soon") })
             XCTAssertEqual(statusItem.isEnabled,enabled)
             let menu=app.composition.dock.menu()
             // The widget menu lists the cockpit only when its entry is on (owner HIG decision 11-06).
-            if enabled { XCTAssertTrue(try XCTUnwrap(menu.items.first { $0.title == "Open Cockpit" }).isEnabled) }
-            else { XCTAssertFalse(menu.items.contains { $0.title == "Coming soon" || $0.title == "Open Cockpit" }) }
+            if enabled { XCTAssertTrue(try XCTUnwrap(menu.items.first { $0.title == "Open Full Panel" }).isEnabled) }
+            else { XCTAssertFalse(menu.items.contains { $0.title == "Coming soon" || $0.title == "Open Full Panel" }) }
             app.composition.dock.perform(NSSelectorFromString("openConsole"))
             app.perform(NSSelectorFromString("showConsoleMenu"))
             XCTAssertEqual(constructed,enabled ? 1 : 0)
