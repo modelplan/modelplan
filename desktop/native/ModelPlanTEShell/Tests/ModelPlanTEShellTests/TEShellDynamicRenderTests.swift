@@ -31,9 +31,12 @@ final class TEShellDynamicRenderTests: XCTestCase {
         return a.r != b.r || a.g != b.g || a.b != b.b
       }
       let core = pixel(image, 88.5, 155.5)
-      XCTAssertGreaterThan(Int(core.r) - Int(core.b), 35)
+      XCTAssertGreaterThan(core.r, 230)
+      XCTAssertGreaterThan(core.g, 200)
+      let orangeEdge = pixel(image, 89.5, 155.5)
+      XCTAssertGreaterThan(Int(orangeEdge.r) - Int(orangeEdge.b), 35)
       let glowOnly = pixel(image, 88.5, 107.5)
-      XCTAssertLessThan(Int(glowOnly.r) - Int(glowOnly.b), 30)
+      XCTAssertLessThan(glowOnly.r, 100)
       XCTAssertTrue(changed(27, 155), "press depth")
       XCTAssertTrue(changed(512, 465), "knob needle")
       XCTAssertTrue(changed(408, 32), "range lever")

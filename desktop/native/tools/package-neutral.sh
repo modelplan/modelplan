@@ -149,6 +149,8 @@ cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanAppInt
 # official edition; a neutral app renders the plain community Dock and a system status symbol instead.
 if [ "$edition" = official ]; then
     cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanOfficialDock_ModelPlanOfficialDock.bundle" "$app/Contents/Resources/"
+    cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle" "$app/Contents/Resources/"
+    cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle" "$app/Contents/Resources/"
 else
     find "$app/Contents/Resources/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" -type f \
         \( -name tray.png -o -name 'tray@2x.png' -o -name NOTICE.md \) -delete

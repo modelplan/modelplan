@@ -13,6 +13,7 @@ export type TEPart = Readonly<{
   parent?: string;
   bezel?: TERect;
   inkRect?: TERect;
+  lampStyle?: "tier";
 }>;
 export type TESurface = Readonly<{ id: string; width: number; height: number; parts: readonly TEPart[] }>;
 export type TELayout = Readonly<{ version: 1; family: TELayoutFamily; surfaces: readonly TESurface[] }>;
@@ -43,12 +44,13 @@ function decodeRect(value: unknown): TERect {
 }
 
 function decodePart(value: unknown): TEPart {
-  const { id, kind, rect, section, focusIndex, a11yKey, parent, bezel, inkRect } = object(value);
+  const { id, kind, rect, section, focusIndex, a11yKey, parent, bezel, inkRect, lampStyle } = object(value);
   if (kind !== "key" && kind !== "knob" && kind !== "slider" && kind !== "lamp" &&
       kind !== "lcd" && kind !== "label" && kind !== "plate-region") throw new Error("Unknown TE layout part kind");
   if (focusIndex !== null && (typeof focusIndex !== "number" || !Number.isSafeInteger(focusIndex) || focusIndex < 0 || a11yKey === null)) {
     throw new Error("Invalid TE layout focus entry");
   }
+  if (lampStyle !== undefined && (kind !== "lamp" || lampStyle !== "tier")) throw new Error("Invalid TE lamp style");
   if (bezel !== undefined && kind !== "lcd") throw new Error("Only a TE LCD may specify a bezel");
   if (inkRect !== undefined && kind !== "label") throw new Error("Only a TE label may specify ink bounds");
   return {
@@ -58,6 +60,7 @@ function decodePart(value: unknown): TEPart {
     ...(parent === undefined ? {} : { parent: name(parent) }),
     ...(bezel === undefined ? {} : { bezel: decodeRect(bezel) }),
     ...(inkRect === undefined ? {} : { inkRect: decodeRect(inkRect) }),
+    ...(lampStyle === undefined ? {} : { lampStyle }),
   };
 }
 
@@ -72,6 +75,17 @@ function overlaps(a: TERect, b: TERect): boolean {
   return a.x < right(b) && right(a) > b.x && a.y < bottom(b) && bottom(a) > b.y;
 }
 
+function partsOverlap(a: TEPart, b: TEPart): boolean {
+  const knob = a.kind === "knob" && b.lampStyle === "tier" ? a :
+    b.kind === "knob" && a.lampStyle === "tier" ? b : undefined;
+  if (!knob) return overlaps(a.inkRect ?? a.rect, b.inkRect ?? b.rect);
+  const lamp = (knob === a ? b : a).rect;
+  const cx = knob.rect.x + knob.rect.w / 2, cy = knob.rect.y + knob.rect.h / 2;
+  const dx = Math.max(lamp.x - cx, cx - right(lamp), 0);
+  const dy = Math.max(lamp.y - cy, cy - bottom(lamp), 0);
+  return Math.hypot(dx, dy) < Math.min(knob.rect.w, knob.rect.h) / 2;
+}
+
 function decodeSurface(value: unknown): TESurface {
   const { id, width, height, parts } = object(value);
   const surface = { id: name(id), width: number(width, Number.MIN_VALUE), height: number(height, Number.MIN_VALUE), parts: list(parts).map(decodePart) };
@@ -80,7 +94,8 @@ function decodeSurface(value: unknown): TESurface {
   const focus = surface.parts.flatMap((part) => part.focusIndex === null ? [] : [part.focusIndex]).sort((a, b) => a - b);
   if (focus.some((index, expected) => index !== expected)) throw new Error("Noncontiguous TE layout focus order");
 
-  for (const [index, { id, rect, parent, bezel, inkRect }] of surface.parts.entries()) {
+  for (const [index, part] of surface.parts.entries()) {
+    const { id, rect, parent, bezel, inkRect } = part;
     if (right(rect) > surface.width || bottom(rect) > surface.height) throw new Error(`TE layout part outside surface: ${id}`);
     if (bezel && !contains(rect, bezel)) throw new Error(`Invalid TE LCD bezel: ${id}`);
     if (inkRect && !contains(rect, inkRect)) throw new Error(`Invalid TE label ink bounds: ${id}`);
@@ -90,7 +105,7 @@ function decodeSurface(value: unknown): TESurface {
     }
     for (const other of surface.parts.slice(index + 1)) {
       if (parent === other.id || other.parent === id) continue;
-      if (overlaps(inkRect ?? rect, other.inkRect ?? other.rect)) throw new Error(`TE layout overlap: ${id}, ${other.id}`);
+      if (partsOverlap(part, other)) throw new Error(`TE layout overlap: ${id}, ${other.id}`);
     }
   }
   return surface;
