@@ -17,6 +17,8 @@ function glanceRows(c: TE) {
 }
 
 export function select(c: TE, index: number) {
+  // Every scope change ends a held knob gesture first, whichever key or action asked for it.
+  c.endKnobDrag?.();
   if (c.glance) {
     const button = glanceRows(c)[index];
     if (button?.dataset.act) c.act(button.dataset.act, button);

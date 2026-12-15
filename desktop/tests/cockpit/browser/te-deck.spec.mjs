@@ -179,6 +179,28 @@ test('AUD-05: a hidden subscription never supplies the Deck model keys through t
   await expect(keys).toHaveCount(0);
 });
 
+test('AUD-08: ArrowDown to another subscription with the same model ends a held knob drag', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = quotaHomeDesignFixture();
+  const [first, second] = data.subscriptions.map(subscription => subscription.subscriptionRef);
+  data.details.recentSessions = [first, second].map((subscriptionRef, index) => ({ ...data.details.recentSessions[0], sessionRef: '00000000000000b' + index, subscriptionRef }));
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await page.keyboard.press('1');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Codex');
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByRole('heading', { name: /^Preview / })).toHaveCount(0);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
+});
+
 test('AUD-08: a knob drag ends when the range changes by keyboard, and one without a range change still previews', async ({ page }) => {
   const { receive } = await open(page);
   expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);

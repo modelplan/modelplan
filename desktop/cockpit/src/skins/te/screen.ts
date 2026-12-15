@@ -21,7 +21,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const now = c.model?.now ?? Date.now();
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  if (c.managedSubscriptions && c.model && !selected) { c.scope = 'all'; c.gap = null; }
+  if (c.managedSubscriptions && c.model && !selected) { c.scope = 'all'; c.gap = null; c.endKnobDrag?.(); }
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
   const allQuotaTitle = !detectionList && c.rows.length > PAGE_SIZE ?
