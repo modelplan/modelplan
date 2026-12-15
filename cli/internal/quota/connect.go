@@ -469,6 +469,9 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if err := p.eraseGuard.Check(); err != nil {
 		return err
 	}
+	if tool == "opencodego" {
+		forgetOpenCodeGoStoreMemo()
+	}
 	if tool == "codex" {
 		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves
 		// nothing decoded from its rollouts in memory, and voids the memo writes of scans begun

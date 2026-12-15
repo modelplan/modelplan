@@ -1270,7 +1270,7 @@
           "name": "TestNativeOpenCodeGoRefresh"
         },
         "paths": [
-          "^cli/internal/quota/(?:opencodego|opencodego_state|manualkey)\\.go$"
+          "^cli/internal/quota/(?:opencodego|opencodego_state|opencodego_proof|manualkey)\\.go$"
         ]
       }
     },
@@ -1310,7 +1310,7 @@
           "name": "TestD529OpenCodeStoreKeyIsReadOnlyWithItsScopeAndLast"
         },
         "paths": [
-          "^cli/internal/quota/(?:opencodego|opencodego_state|opencodego_store|manualkey)\\.go$",
+          "^cli/internal/quota/(?:opencodego|opencodego_state|opencodego_store|opencodego_proof|manualkey)\\.go$",
           "^cli/internal/detect/opencodego[^/]*\\.go$"
         ]
       }

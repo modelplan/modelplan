@@ -1,0 +1,1 @@
+After you switch the OpenCode Go key, the previous key's quota no longer stays on the card: a cached reading is shown only while it is proven to come from the key selected now. The card shows "not read yet" until the next read, once after this update too.

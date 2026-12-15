@@ -291,6 +291,9 @@ func copyRegular(src, dst string) (bool, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return false, errors.New("not a regular file")
 	}
+	if cloneRegular(src, dst) {
+		return true, os.Chmod(dst, 0o600)
+	}
 	in, err := os.Open(src)
 	if os.IsNotExist(err) {
 		return false, nil // removed between the check and the open

@@ -674,6 +674,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
 				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 			}
+			if x.Provider == "opencodego" && e.ErrorCode == openCodeGoKeyChanged {
+				// The stored key changed during the read: nothing is published, and the next due read uses the new key.
+				bb.Result(ReaderErrorCode(e.ErrorCode), false, 0)
+				bb.Cache("dropped", openCodeGoKeyChanged)
+				pendingRounds = pend(pendingRounds, x.Provider, bb)
+				continue
+			}
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
 			// provider's request-budget reservation stays, and the next due read uses the new key.
@@ -713,6 +720,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				retainedBalance = true
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
 				e.Admission, e.SubscriptionRef, e.ReadingGeneration = old.Admission, old.SubscriptionRef, old.ReadingGeneration
+				e.AccountProof = old.AccountProof
 			}
 		}
 		if x.Provider == "copilot" || x.Provider == "antigravity" {
@@ -750,6 +758,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
+		}
+		if e.Status == "ok" && x.Provider == "opencodego" {
+			e.AccountProof = newAccountProof(p.Cache, openCodeGoProofPurpose, key, now) // with identity off too
 		}
 		if x.Provider == "zai" && !loginRoute && (hasManual || !legacyConfigRoute(p, x.Provider)) {
 			source := zaiDetectedKey
@@ -1222,7 +1233,7 @@ func readingSurvivesFailure(code string) bool {
 }
 
 // nativeJoin decides whether the cached aggregate entry belongs to the selected route and the current
-// admission (cache-only: no tool file is opened). ok is whether an entry exists; the result says
+// admission (cache-only: no tool file is opened, except OpenCode's store to compare its key, openCodeGoStoreBound). ok is whether an entry exists; the result says
 // whether it may be projected, with the typed cache's entry for ZCode's provider-file route.
 func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (codexbarEntry, bool) {
 	if x.Provider == "zai" {
@@ -1275,6 +1286,9 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 	if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
 		ok = false
 	}
+	if ok && x.Provider == "opencodego" && (e.Status == "ok" || len(e.Windows) != 0) && !openCodeGoReadingBound(p, x, e) {
+		return codexbarEntry{}, false // another key's, or not provably this one's
+	}
 	return e, ok
 }
 
@@ -1282,8 +1296,9 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 const readingLostReason = "reading lost: read before under the same consent, not joined now"
 
 // readingLost: the cached entry holds a reading this admission may show, yet the projection did not join it.
+// An OpenCode Go reading is not joined when its key is no longer the selected one, which loses nothing.
 func readingLost(p Paths, provider string, e codexbarEntry) bool {
-	return e.Provider == provider && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
+	return e.Provider == provider && provider != "opencodego" && len(e.Windows) > 0 && !e.ObservedAt.IsZero() && captureAllowed(p, provider, e.Admission, false)
 }
 
 // legacyReadingGeneration (macrevb-1356-3): the reader's consent reading generation, the same fence the
@@ -1310,6 +1325,9 @@ func retainedReadingShown(p Paths, x Selection, e codexbarEntry) bool {
 	key := nativeDetectedKey(p, x)
 	if !readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, key) {
 		return false
+	}
+	if x.Provider == "opencodego" {
+		return true // nativeJoin compared its proof with the key selected now
 	}
 	if key != "" {
 		return !IdentityOff() && e.SubscriptionRef != "" && lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
@@ -1351,6 +1369,9 @@ func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, s
 	if !readingSurvivesFailure(code) || (len(old.Windows) == 0 && !hasBalance) || old.ObservedAt.IsZero() || !captureAllowed(p, x.Provider, old.Admission, false) ||
 		!readingGenerationAccepted(p, x.Provider, old.ReadingGeneration, key) {
 		return false
+	}
+	if x.Provider == "opencodego" {
+		return old.AccountProof.matches(p.Cache, openCodeGoProofPurpose, key) // the key sent now made the old reading
 	}
 	if key != "" {
 		return old.SubscriptionRef != "" && !IdentityOff() && lookupSubscription(p.Cache, nativeKeyBasis(x, scope), key) == old.SubscriptionRef

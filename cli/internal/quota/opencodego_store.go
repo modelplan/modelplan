@@ -53,11 +53,26 @@ func openCodeGoDataDir() string {
 // opened mode=ro and query_only; nothing in OpenCode's directory is created or changed. Callers hold the value
 // in memory for one request.
 func openCodeGoStoredKey() string {
-	dir := openCodeGoDataDir()
-	if dir == "" {
+	db, auth := openCodeGoStorePaths()
+	if auth == "" {
 		return ""
 	}
-	db := filepath.Join(dir, "opencode.db")
+	if db != "" {
+		if key, modern := openCodeGoDBKey(db); modern {
+			return key
+		}
+	}
+	return openCodeGoAuthFileKey(auth)
+}
+
+// openCodeGoStorePaths: the database ("" when OpenCode keeps it in memory) and the legacy auth.json, the files the
+// stored key is read from and watched for a change.
+func openCodeGoStorePaths() (db, auth string) {
+	dir := openCodeGoDataDir()
+	if dir == "" {
+		return "", ""
+	}
+	db = filepath.Join(dir, "opencode.db")
 	switch v := os.Getenv("OPENCODE_DB"); {
 	case v == ":memory:":
 		db = ""
@@ -66,12 +81,7 @@ func openCodeGoStoredKey() string {
 	case v != "":
 		db = filepath.Join(dir, v)
 	}
-	if db != "" {
-		if key, modern := openCodeGoDBKey(db); modern {
-			return key
-		}
-	}
-	return openCodeGoAuthFileKey(filepath.Join(dir, "auth.json"))
+	return db, filepath.Join(dir, "auth.json")
 }
 
 // openCodeGoDBKey: modern reports that the database exists with a credential table, whose answer then
@@ -239,11 +249,9 @@ func openCodeGoKeyEnv(p Paths) string {
 // committed after the provider-level fence check stops the next stage instead of only its publication.
 func openCodeGoStoreLive(fence consent.Fence) func() bool {
 	return func() bool {
-		if !consent.CurrentFence(fence) {
-			return false
-		}
-		s, mode := consent.Current()
-		return s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
+		s, err := consent.Load(consent.Path()) // one load: the fence and the scope belong together
+		return err == nil && s.Fence() == fence &&
+			s.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, s.Effective(os.Getenv("MODELPLAN_READERS")))
 	}
 }
 
@@ -252,7 +260,8 @@ var readOpenCodeGoStoredKey = openCodeGoStoredKey
 
 // fetchOpenCodeGoFromStore (D529): the stored key, read only while the store scope is live, held in memory for the
 // one pinned request, which is dispatched only while the scope is still live. It returns the key for the keyed
-// reference only (never stored).
+// reference and the reading's proof only (never stored). The key is sampled again after the request: when it is not
+// the same one, the result belongs to neither and is void (openCodeGoKeyChanged).
 func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time) (codexbarEntry, string) {
 	live := openCodeGoStoreLive(fence)
 	withdrawn := codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: "consent_required", ObservedAt: now.UTC()}
@@ -266,6 +275,9 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 	e := fetchOpenCodeGoScoped(readers.WithLiveAdmission(ctx, live), consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, c, region, key, now)
 	if e.Status != "ok" && !live() {
 		return withdrawn, ""
+	}
+	if key != "" && live() && readOpenCodeGoStoredKey() != key {
+		return codexbarEntry{Status: "error", ErrorCode: openCodeGoKeyChanged, Error: openCodeGoKeyChanged, ObservedAt: now.UTC()}, ""
 	}
 	return e, key
 }
