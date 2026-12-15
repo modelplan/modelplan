@@ -520,7 +520,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
         if UserDefaults.standard.bool(forKey: "teNativeShell") {
-            page.makeNativeDeck = { try? NativeDeckMount(appearance: $0, bundle: verified) }
+            page.makeNativeDeck = { NativeDeckMount.make(appearance: $0, bundle: verified) }
         }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }

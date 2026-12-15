@@ -37,6 +37,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       brandMark.setAccessibilityElement(false)
       addSubview(brandMark)
       loadBrandMark()
+      guard brandMark.image != nil else { throw CocoaError(.fileNoSuchFile) }
     }
   }
 

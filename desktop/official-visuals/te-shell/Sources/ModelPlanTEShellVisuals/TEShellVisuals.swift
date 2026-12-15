@@ -4,6 +4,7 @@
 // files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
+import ModelPlanResourceLookup
 import ModelPlanTEMarks
 
 public enum TEShellVisuals {
@@ -17,7 +18,8 @@ public enum TEShellVisuals {
 
   /// URL of a bundled scene file (uniforms + params) for a theme.
   public static func sceneURL(_ theme: String) -> URL? {
-    Bundle.module.url(forResource: theme, withExtension: "scene.json", subdirectory: "Scenes")
+    guard themes.contains(theme) else { return nil }
+    return ResourceLookup.file("ModelPlanTEShellVisuals", path: "Scenes/\(theme).scene.json", module: .module)
   }
 
   /// Names of the shader's material parameters, in buffer order (P[0], P[1], ...). Values live in the scene files.
