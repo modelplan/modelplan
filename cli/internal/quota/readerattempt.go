@@ -19,6 +19,9 @@ type readerAttempt struct {
 	AttemptAt     *time.Time `json:"attemptAt,omitempty"`
 	ServerUntil   *time.Time `json:"serverUntil,omitempty"`
 	LocalFailure  bool       `json:"localFailure,omitempty"`
+	// ReleasedAt is when a discarded reading last gave its reservation back (readingLease.release). It
+	// outlives every later write of the reservation, so the early retry is allowed once per floor.
+	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
 }
 
 func readerAttemptPath(cache, provider string) string {
@@ -74,6 +77,11 @@ func setReaderAttempt(cache, provider string, next time.Time) error {
 
 func writeReaderAttempt(cache, provider string, s readerAttempt) error {
 	path := readerAttemptPath(cache, provider)
+	if s.ReleasedAt == nil {
+		if cur, err := readReaderAttempt(cache, provider); err == nil {
+			s.ReleasedAt = cur.ReleasedAt
+		}
+	}
 	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return errors.New("reader budget unavailable")
 	}
@@ -131,7 +139,8 @@ func replaceReaderAttempt(cache, provider string, failureDeadline, next time.Tim
 	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return errors.New("reader budget unavailable")
 	}
-	b, _ := json.Marshal(readerAttempt{SchemaVersion: 1, NextAttemptAt: next.UTC()})
+	cur, _ := readReaderAttempt(cache, provider)
+	b, _ := json.Marshal(readerAttempt{SchemaVersion: 1, NextAttemptAt: next.UTC(), ReleasedAt: cur.ReleasedAt})
 	if writeAtomic(path, append(b, '\n')) != nil {
 		return errors.New("reader budget unavailable")
 	}

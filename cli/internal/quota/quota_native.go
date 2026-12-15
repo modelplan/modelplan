@@ -451,6 +451,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	// D692: black-box rounds for this refresh. Each is written after the publication; one whose
 	// reading was not published while consent changed keeps only a consent skip, no answers (D692-3).
 	var pendingRounds []nativeBlackboxRound
+	var published []*readingLease // reservations of this round's readings, released if the publish is refused
 	defer func() {
 		for _, pending := range pendingRounds {
 			r := pending.round
@@ -581,6 +582,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			reserve = antigravityRecheck // the reader's own gates hold the other states for five minutes or more
 		}
 		attemptCtx := roundCtx
+		lease := leaseReading(p.Cache, x.Provider, now)
 		var reserveErr error
 		if x.Provider == "zai" || runtimeBudget {
 			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
@@ -600,6 +602,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			continue
 		}
+		lease.hold()
 		if err := n.reserveBudget(p.Cache, now); err != nil {
 			return err
 		}
@@ -678,6 +681,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
 			// provider's request-budget reservation stays, and the next due read uses the new key.
 			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
+				// The reading belongs to the old key and is dropped: give its reservation back, so a user who
+				// corrected the key does not wait for a reading they never got (readinglease.go). A provider
+				// rate limit stays.
+				if lease.release(e.ErrorCode == "http_429") {
+					bb.Result(ReaderErrorCode(e.ErrorCode), e.ErrorCode == zaiNoLimitsCode, 0)
+					bb.Cache("dropped", "key_changed")
+					pendingRounds = pend(pendingRounds, x.Provider, bb)
+					continue
+				}
 				if x.Provider == "zai" {
 					if err := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, now.Add(nativeRetryAfter)); err != nil {
 						return err
@@ -809,6 +821,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		} else {
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
 		}
+		lease.hold()
+		if e.Status == "ok" && finishErr == nil {
+			published = append(published, lease)
+		}
 		if finishErr != nil {
 			if !diagnostic && x.Provider != "zai" {
 				return finishErr
@@ -880,6 +896,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, consent.ErrChanged) {
+			// Nothing was published: the readings of this round were thrown away with the consent they were
+			// made under, and leave no wait behind for the next read.
+			for _, l := range published {
+				l.release(false)
+			}
+		}
 		return err
 	}
 	if len(pendingRounds) > 0 {

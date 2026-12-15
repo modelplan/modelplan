@@ -208,6 +208,19 @@ func readerAllowed(p Paths, provider string) (ReaderGrant, bool) {
 	return g, ok && g.SavedLogin && g.Generation != "" && (g.StillValid == nil || g.StillValid())
 }
 
+// cloneReaderState copies a state as it is persisted, so it can be written back unchanged.
+func cloneReaderState(s *readerState) *readerState {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil
+	}
+	var c readerState
+	if json.Unmarshal(b, &c) != nil {
+		return nil
+	}
+	return &c
+}
+
 func loadReaderState(cache, provider string) (*readerState, error) {
 	b, status := readBounded(readerPath(cache, provider), 256<<10)
 	if status == "missing" {
@@ -411,6 +424,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if err != nil {
 		return err
 	}
+	origState := cloneReaderState(s)
 	due := !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
 	if !due && !early && IsManualRefresh(ctx) {
@@ -478,8 +492,19 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			return replaceReaderAttempt(cache, provider, failureDeadline, next)
 		}
 	}
+	lease := leaseReading(p.Cache, provider, now)
 	if err := reserve(p.Cache, provider, s.NextAttemptAt); err != nil {
 		return err
+	}
+	lease.hold()
+	// A reading thrown away unpublished because consent changed gives its reservation back (readinglease.go).
+	discard := func(keep bool) {
+		if !lease.release(keep) {
+			return
+		}
+		if disk, err := loadReaderState(p.Cache, provider); err == nil && disk.AttemptedAt.Equal(now.UTC()) && origState != nil {
+			_ = saveReaderState(p.Cache, origState)
+		}
 	}
 	if err := reserveXSubscription(p.Cache, provider, now); err != nil {
 		return err
@@ -501,6 +526,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return err
 	}
 	if g.StillValid != nil && !g.StillValid() {
+		discard(false) // nothing was sent
 		return errors.New("reader consent changed")
 	}
 	call, cancel := context.WithTimeout(ctx, nativeTimeout)
@@ -510,6 +536,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
 	if g.StillValid != nil && !g.StillValid() {
+		discard(out.Entry.Status != "ok" || !out.RetryAfter.IsZero())
 		return errors.New("reader consent changed")
 	}
 	e := out.Entry
@@ -631,7 +658,10 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if err := reserveReaderAttempt(p.Cache, provider, s.NextAttemptAt); err != nil {
 		return err
 	}
+	lease.hold()
+	keepWait := e.Status != "ok" || !out.RetryAfter.IsZero()
 	if g.StillValid != nil && !g.StillValid() {
+		discard(keepWait)
 		return errors.New("reader consent changed")
 	}
 	publish := func() error {
@@ -645,6 +675,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		err = g.Publish(publish)
 	} else {
 		err = publish()
+	}
+	if errors.Is(err, consent.ErrChanged) {
+		discard(keepWait)
 	}
 	if err == nil && round != nil {
 		managedBlackboxCache(round, previous, e, now)
