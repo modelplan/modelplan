@@ -98,7 +98,7 @@ test('D712: every English rocker label stays on a single line at 1×', async ({ 
 test('D753: About uses the approved artwork ink on both live finishes', async ({ page }) => {
   const receive = await openPanel(page, 'about');
   const mark = page.locator('.te-panel-mark');
-  const colours = { day: [43, 44, 45], night: [185, 187, 190] };
+  const colours = { day: [65, 66, 68], night: [185, 187, 190] };
   for (const theme of ['day', 'night']) {
     expect(await receive({ ...state, theme, reduceMotion: true })).toBe(true);
     const art = await mark.evaluate(async node => {
