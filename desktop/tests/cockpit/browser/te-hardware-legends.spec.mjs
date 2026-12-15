@@ -34,6 +34,9 @@ async function open(page, { name = 'normal', locale = 'en', native, change = dat
   return { receive, frame, clear: () => page.evaluate(raw => window.modelPlanCockpit.clear(raw), send('clear', { viewRevision: '4' })) };
 }
 
+// The shell prints the prototype's English; on the web body these two keys still have their own words.
+const PROTOTYPE_WORDS = { 'key-next': ['Next', 'Page'], 'key-page-where': ['Where', 'Projects'] };
+
 /** The print as the web body shows it: visible words without spaces, artwork, and what is faded. */
 const webPrint = page => page.evaluate(roles => {
   const print = {}, faded = element => !!element && Number(getComputedStyle(element).opacity) < 1;
@@ -57,6 +60,10 @@ for (const name of Object.keys(FIXTURES)) for (const locale of ['en', 'zh-CN']) 
   test(`the shell prints what the web body prints: ${name}, ${locale}`, async ({ page }) => {
     await open(page, { name, locale });
     const web = await webPrint(page);
+    if (locale === 'en') for (const [id, [body, shellWord]] of Object.entries(PROTOTYPE_WORDS)) {
+      expect(web.print[id].words).toBe(body);
+      web.print[id].words = shellWord;
+    }
     const { frame } = await open(page, { name, locale, native: true });
     const last = await frame();
     expect(framePrint(last)).toEqual(web);
@@ -82,6 +89,14 @@ test('each kind of key says its print in its own fields', async ({ page }) => {
   expect(of('key-alert')).toEqual({ partId: 'key-alert', text: '提醒', icon: 'alert' });
   expect(of('key-model-1')).toMatchObject({ detail: 'H', recommended: true });
   expect(recommendedTier).toBe('H');
+});
+
+test('the English words are the prototype\'s', async ({ page }) => {
+  const { frame } = await open(page, { native: true });
+  const { legends } = await frame();
+  expect(Object.fromEntries(legends.filter(({ partId }) => !/^key-(sub-|model-\d)/.test(partId)).map(({ partId, text }) => [partId, text]))).toEqual({
+    'key-close': 'Close', 'key-all': 'All', 'key-next': 'Page', 'key-alert': 'Alerts', 'key-page-quota': 'Quota', 'key-page-usage': 'Usage',
+    'key-page-where': 'Projects', 'key-page-models': 'Models', 'key-model-more': 'More', 'key-range-today': 'Today', 'key-range-7d': '7d', 'key-range-30d': '30d' });
 });
 
 test('a change of the print alone sends a frame, and a clear wipes it', async ({ page }) => {

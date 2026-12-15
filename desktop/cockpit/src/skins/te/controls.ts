@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { COCKPIT_RANGES } from '../../range.js';
-import { teCommonWords, tePageNames, teRangeNames } from '../../strings/te/common.js';
+import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
@@ -113,7 +113,7 @@ export function synchronizeActivityLamps(c: TE) {
   }
 }
 
-/** Every key's print goes through here, so the native shell gets what this page shows. */
+/** Every key's print goes through here, so the native shell gets what this page shows (but for `teShellKeyWords`). */
 export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, legend: T): T {
   c.legends.set(button, legend);
   return legend;
@@ -126,7 +126,8 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
   all.setAttribute('aria-pressed', String(!selected));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  pageKey.innerHTML = icon(5) + print(c, pageKey, { text: c.text('next'), icon: 'next' }).text;
+  print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' });
+  pageKey.innerHTML = icon(5) + c.text('next');
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -155,7 +156,9 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     if (button.innerHTML !== content) button.innerHTML = content;
   });
   c.buttons('te-page-key').forEach((button, index) => {
-    button.innerHTML = icon(index) + print(c, button, { text: tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] }).text;
+    const name = tePageNames[c.appearance.locale][index];
+    print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : name, icon: ['quota', 'usage', 'where', 'models'][index] });
+    button.innerHTML = icon(index) + name;
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   c.modelButtons.forEach((button, index) => {
