@@ -276,6 +276,25 @@ test('web body: halfway through a page turn the bar left of the title is not cli
   expect(clip.clip).toMatch(/^inset\(0px -30px/);
 });
 
+// The prototype keeps the old page under the wipe; today it vanished first and the glass showed black.
+test('web body: during a page turn the old page stays under the wipe and is gone after it', async ({ page }) => {
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (keyframes.some?.(frame => 'clipPath' in frame)) { animation.pause(); animation.currentTime = 40; }
+      return animation;
+    };
+  });
+  const { do: t } = await open(page, { native: false });
+  await t.press('key-page-usage'); await t.release();
+  await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  const ghost = await page.evaluate(() => { const g = document.querySelector('.te-top > .te-ghost'); return g && { text: g.textContent.includes('%') || g.textContent.length > 0, hidden: g.getAttribute('aria-hidden'), z: getComputedStyle(g).zIndex, events: getComputedStyle(g).pointerEvents }; });
+  expect(ghost).toMatchObject({ hidden: 'true', z: '-1', events: 'none' });
+  await page.evaluate(() => document.getAnimations().forEach(animation => animation.finish()));
+  await expect(page.locator('.te-ghost')).toHaveCount(0);
+});
+
 // The drag compared only the model, so another subscription that shows the same model let it carry on with the old ladder.
 test('web body: a knob drag ends when the subscription changes, though the model is the same', async ({ page }) => {
   await open(page, { native: false });

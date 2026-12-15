@@ -715,7 +715,7 @@ test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rul
   expect(await page.locator('.te-model-window').first().evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(10, 10, 11)');
 });
 
-test('zz measure', async ({ page }) => {
+test('te-native-review-13: the title line is at y 96-97, x 114-550 and the time band line at y 336', async ({ page }) => {
   const made = scenes.default();
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
@@ -725,6 +725,11 @@ test('zz measure', async ({ page }) => {
   expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
   expect(await receive('display', { data: made.data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  const box = sel => page.locator(sel).first().evaluate(n => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(v => +v.toFixed(2)); });
-  console.log('MEASURE', JSON.stringify({ deck: await box('.te-deck'), title: await box('.te-screen-title'), time: await box('.te-time'), days: await box('.te-tape-days'), lane: await box('.te-tape-lane'), lower: await box('.te-lower'), top: await box('.te-top') }));
+  const box = sel => page.locator(sel).first().evaluate(n => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(v => +v.toFixed(1)); });
+  const title = await box('.te-screen-title');
+  // The border is the last pixel row of the title box: y 96 to 97, from x 114 to 550.
+  expect([title[0], title[3] - 1, title[2], title[3]]).toEqual([114, 96, 550, 97]);
+  // The words keep their place (x 138), and what is below does not move.
+  expect((await box('.te-screen-title b'))[0]).toBe(138);
+  expect((await box('.te-time'))[1]).toBe(336);
 });
