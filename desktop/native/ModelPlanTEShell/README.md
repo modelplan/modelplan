@@ -17,6 +17,21 @@ edge option B) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path,
 - y: Metal's `[[position]]` is top-left, WebGL's `gl_FragCoord` bottom-left; the fragment entry hands the prototype the
   GL value, so the per-pixel grain and every row land where WebGL put them.
 
+## Controls (P2-16)
+
+`Sources/ModelPlanTEShell/Controls/` holds the native control state machines as pure logic (no view or window code):
+`TEPressMachine` (press, commit on release, eight shared cancel sources, primary button only, 2 pt slide-out, 80 ms
+from press-down), `TEKnobMachine` (the adopted knob addendum, D839: rim drag following the pointer angle, cap-centre
+vertical drag, hard stops, A/B hold, notched wheel, trackpad, keyboard), `TELeverMachine` (the time-range lever) and
+`TEControlStrings` (screen-reader text). Every number is in `TEControlParameters`, which stands in for the generated
+parameter table (P2-11) until it lands. Time comes from an injected `TEControlClock`; the host calls `poll()` at
+`nextDeadlineMs`.
+
+`TEControlScenarioRunner` replays the fidelity harness's scenario list (`fidelity/scenarios.json`, exported from
+`desktop/tests/cockpit/fidelity/scenarios.mjs` by `tools/export-fidelity-scenarios.mjs`; a cockpit unit test keeps the
+copy equal) and emits the same trace labels at the same time points (D843). The XCTest prints them as a
+`TECONTROL-TRACE` line.
+
 Check: `swift test` renders both themes at DPR 2 and prints the raw render (`TESHELL-RAW`); on Linux,
 `tools/compare.mjs <ref dir> <log> <out>` diffs it against the WebKit capture and reports Astra's material metrics
 (four-corner plate G, key edge profiles, LCD right lip, key face G) for both.
