@@ -87,7 +87,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     legend: fallback ? (focusedSpeeds ? words.partialSpeed : words.noSpeed) : wireframe ? words.wireframeLegend : words.ladderLegend,
     hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
   };
-  if (!available.length) return { ...metadata,
+  // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
+  if (!available.length) return { ...metadata, legend: '', hint: '',
     html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${words.empty}</p>` };
 
   const points = wireframe ? withSpeed : available;
