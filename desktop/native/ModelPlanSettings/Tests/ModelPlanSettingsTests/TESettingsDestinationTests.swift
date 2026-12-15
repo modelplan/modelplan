@@ -57,7 +57,10 @@ final class TESettingsDestinationTests: XCTestCase {
     /// Each retired key that stores a value keeps it through a save and a load (old values are never dropped).
     func testEveryRetiredStoredValueSurvivesTheSavedFile() throws {
         typealias Change = (inout SettingsPreferences) -> Void
-        let red = SettingsPreferences.redBelowChoices.first { $0 != QuotaColour.defaultRed && $0 < QuotaColour.defaultYellow } ?? QuotaColour.defaultRed
+        let defaults = SettingsPreferences()
+        let red = try XCTUnwrap(SettingsPreferences.redBelowChoices.first {
+            $0 != defaults.redBelow && $0 < defaults.yellowBelow
+        })
         let changes: [(SettingKey, Change, (SettingsPreferences) -> AnyHashable)] = [
             (.theme, { $0.theme = .night }, { $0.theme }),
             (.transparency, { $0.transparency = .on }, { $0.transparency }),

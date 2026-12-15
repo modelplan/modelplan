@@ -81,9 +81,10 @@ import ModelPlanWire
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
         defer { host.suspend() }
+        await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
 
-        let before = Set(NSApp.windows.map(\.windowNumber))
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let first = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         XCTAssertEqual(first.title, "设置")
@@ -92,8 +93,8 @@ import ModelPlanWire
         try await app.editor.commit(SettingsB21Edit.language(.english))
         try await app.editor.commit(TESurfaceEdit.appearance(.night))
         await host.present(origin: .userInitiated)
-        let second = try XCTUnwrap(NSApp.windows.first { $0 !== first && !before.contains($0.windowNumber) && $0.isVisible })
-        XCTAssertFalse(first.isVisible)
+        let second = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        XCTAssertTrue(second === first, "The live preview replaces the frame in the same window")
         XCTAssertEqual(second.title, "Settings")
         XCTAssertEqual((second.contentView as? TEWindowFrame)?.finish, .black)
     }
