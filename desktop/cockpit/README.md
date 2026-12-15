@@ -77,6 +77,18 @@ To add a part, add an entry to `te-proto-diff-parts.json` (`proto` and `impl` se
 
 Lanes: it is an opt-in preflight step, `node scripts/preflight.mjs --te-proto-diff` (or `TE_PROTO_DIFF=1`; `=strict` also fails on `DIFFERENT`), run it on a TE visual PR and quote the verdict in the PR body. The report is written to `<git-common-dir>/preflight/te-proto-diff/`.
 
+## Product audit (D863)
+
+Renders the real TE web LCD in every state and asserts rules, instead of looking: `desktop/tests/cockpit/audit/`. Method: the prototype audit that found 22 defects (finish x language x scenario x view, then invariants per state). It reuses the D766 scenes and the D815 fixtures; there is no second fixture system.
+
+- Matrix: silver/black x zh/en x scenarios (normal, pending consent, mixed consent, read failed, stale, exhausted with known and with unknown reset, no subscription, API key, ZCode peak) x views (the four pages x Today/7d/30d x All and selected subscriptions, and Glance). The native widget (S/M/L, hover card) is not a web surface; its leg comes after P2-23 mounts the skin natively.
+- Invariants: `audit/invariants.mjs` (`INVARIANTS`). `snapshot()` reads the page, `judge()` is pure and unit-tested (`unit/te-audit-invariants.test.mjs`).
+- Known bugs: `audit/known-bugs.json` marks a violation as expected, with a reference. The suite stays green; when a bug is fixed its entry must be deleted (a full run fails on an entry that no longer reproduces).
+- Per PR: `browser/te-audit-fast.spec.mjs` (silver, zh, eight scenarios) runs inside the WebKit shard with the rest of `browser/`. A new violation fails it.
+- Nightly: `node audit/nightly.mjs` (cron 11:00Z on the Linux box, no GitHub-hosted minutes) skips when main has no UI-path change, otherwise runs `run.mjs --full` under `heavy` and writes `nightly-sweep/<date>.md`, with the `D815 fidelity summary against `d26-final-v2.html` when that file is present.
+- By hand: `heavy node desktop/tests/cockpit/audit/run.mjs [--fast|--full] [--scenarios a,b] [--out dir]`.
+
+
 ## Native consumer contract
 
 Load `modelplan-cockpit://bundle/index.html?pageId=<fresh UUID>`. A loopback HTTP

@@ -169,7 +169,6 @@ import AppKit
         case .methodologyLink: action = .request(.openLink(.methodology))
         case .privacyLink: action = .request(.openLink(.privacy))
         case .repositoryLink: action = .request(.openLink(.repository))
-        case .consentHelp where context.usesTEAbout: action = .request(.openLink(.consentHelp))
         case .updateStatus: action = .request(.checkForUpdates)
         case .exportDiagnostics, .exportDiagnosticsAbout: action = .request(.exportDiagnostics)
         case .loginSystemSettings: action = .request(.openSystemSettings(.loginItems))
@@ -182,33 +181,21 @@ import AppKit
                 button.onInvoke = { onSurfaceAction($0, action) }; controls.addArrangedSubview(button)
             }
             surfaceAction?.title = key == .diagnostics ? SettingsWords.text("Copy diagnostics", "复制诊断信息", language)
-                : key == .updateStatus ? (context.usesTEAbout && context.availableUpdateVersion != nil
-                    ? SettingsWords.text("Install…", "安装…", language)
-                    : SettingsWords.text("Check for updates", "检查更新", language)) : row.title.value(language)
+                : key == .updateStatus ? SettingsWords.text("Check for updates", "检查更新", language) : row.title.value(language)
             surfaceAction?.isEnabled = !saving && (key == .diagnostics || (hasHost && row.availability == .available))
                 && (key != .clearAppCache || context.capabilities.appCacheClearAvailable)
-                && (key != .updateStatus || (context.capabilities.updateServiceAvailable && context.updateState != .checking))
+                && (key != .updateStatus || context.capabilities.updateServiceAvailable)
                 && (![.exportDiagnostics, .exportDiagnosticsAbout].contains(key) || context.capabilities.diagnosticsExportAvailable)
             if key == .updateStatus {
                 let words: (String, String)
-                if context.updateState == .checking {
-                    words = ("Checking for updates…", "正在检查更新…")
-                } else if context.usesTEAbout, let version = context.availableUpdateVersion {
-                    let safe = context.about.safeVersion(version)
-                    words = ("New version \(safe) available", "新版本 \(safe) 可安装")
-                } else if context.usesTEAbout && !p.automaticUpdates {
-                    words = ("Automatic checks are off", "自动检查已关")
-                } else {
-                    switch context.updateState {
-                    case .unavailable: words = ("Update service unavailable", "更新服务不可用")
-                    case .checking: words = ("Checking for updates…", "正在检查更新…")
-                    case .notChecked: words = ("Not checked", "尚未检查")
-                    case .current: words = ("Up to date", "已是最新版本")
-                    case .available:
-                        let version = context.about.safeVersion(context.availableUpdateVersion ?? "")
-                        words = ("Available: " + version, "可用版本：" + version)
-                    case .failed: words = ("Could not check for updates", "无法检查更新")
-                    }
+                switch context.updateState {
+                case .unavailable: words = ("Update service unavailable", "更新服务不可用")
+                case .notChecked: words = ("Not checked", "尚未检查")
+                case .current: words = ("Up to date", "已是最新版本")
+                case .available:
+                    let version = context.about.safeVersion(context.availableUpdateVersion ?? "")
+                    words = ("Available: " + version, "可用版本：" + version)
+                case .failed: words = ("Could not check for updates", "无法检查更新")
                 }
                 subtitle.stringValue = SettingsWords.text(words.0, words.1, language)
             }

@@ -1786,18 +1786,28 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
   const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "codex-request-"));
   const repo = "modelplan/modelplan";
   const TOKEN = "github_pat_testtoken0123456789";
-  const state = { comments: [], dispatched: [], files: t1n, ci: "success" };
+  const state = { comments: [], dispatched: [], files: t1n, ci: "success", pr: pr() };
+  const syncBot = { ...R.DATA_SYNC.bot, type: "Bot" };
+  const repoRecord = { full_name: repo };
+  const syncBranch = "data/sync-0.5.21-42";
+  const syncEvidence = { id: 42, path: R.DATA_SYNC.workflow, event: "schedule", head_branch: "main", head_sha: OLD,
+    created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:01:00Z", repository: repoRecord, head_repository: repoRecord };
   const server = createServer((req, res) => {
     const u = req.url.split("?")[0];
     res.setHeader("content-type", "application/json");
     const send = (x) => res.end(JSON.stringify(x));
     if (u === "/user") return send(ME);
-    if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(state.pr);
     if (u === `/repos/${repo}/pulls/7/files`) return send(state.files);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
     if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
-    if (u === `/repos/${repo}/pulls`) return send([{ number: 7, ...pr() }]);
-    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci }] });
+    if (u === `/repos/${repo}/pulls`) return send([state.pr]);
+    if (u === `/repos/${repo}/actions/runs/42`) return send(syncEvidence);
+    if (u === `/repos/${repo}/commits/${H}`) return send({ sha: H, author: syncBot, parents: [{ sha: OLD }] });
+    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{
+      created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci, head_repository: repoRecord,
+      head_branch: req.url.includes("event=workflow_dispatch") ? syncBranch : "feature/x", pull_requests: [],
+    }] });
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
@@ -1832,6 +1842,18 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     state.comments = []; state.files = t1;
     await run({ PR_INPUT: "7", TRIGGER_SHA: H });
     assert.equal(state.comments.length, 0);
+    // A data-sync PR gets the connector request after its trusted exact-head verdict and its dispatched CI.
+    state.pr = pr({ user: syncBot, labels: [{ name: "high-risk" }], created_at: "2026-12-04T00:00:30Z",
+      head: { sha: H, ref: syncBranch, repo: repoRecord } });
+    state.files = [{ filename: "data/manifest.json" }];
+    state.comments = [];
+    await run({ CODEX_AUTO_REVIEW: "on" });
+    assert.deepEqual(state.comments, [], "unadmitted bot PR has no request");
+    state.comments.push(comment(v("merge", H, "macrevb")));
+    await run({ CODEX_AUTO_REVIEW: "on", CODEX_REVIEW_MODE: "" });
+    assert.equal(state.comments[1]?.body, C.requestBody(H), "the sweep asks Codex for the admitted exact head");
+    await run({ CODEX_AUTO_REVIEW: "on", CODEX_NOW: "2026-12-04T02:30:00Z" });
+    assert.equal(state.comments.length, 2, "no GLM fallback is issued for a high-risk data-sync PR");
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });

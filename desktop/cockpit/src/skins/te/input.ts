@@ -40,8 +40,7 @@ export function select(c: TE, index: number) {
 const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
-  if (!key?.current || !key.model.efforts.some(level => level.effort === key.current) ||
-      !key.model.efforts.some(level => level.effort === effort) || effort === (c.preview ?? key.current)) return;
+  if (!key?.current || !key.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.current)) return;
   if (!c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.current ? null : effort;
   c.alerts = false; c.more = false;
@@ -50,11 +49,11 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
 
 export function stepDial(c: TE, step: number) {
   const key = dialModel(c);
-  if (!key) return;
-  const levels = key.model.efforts;
-  const current = levels.findIndex(effort => effort.effort === (c.preview ?? key.current));
+  if (!key?.ladder) return;
+  const levels = key.ladder.efforts;
+  const current = levels.indexOf(c.preview ?? key.ladder.current);
   if (current < 0) return;
-  const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))]?.effort;
+  const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))];
   if (next) previewEffort(c, key, next);
 }
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
@@ -330,9 +329,9 @@ export function wireInput(c: TE) {
   };
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
-    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key || drag) return;
+    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
     const rect = dial.getBoundingClientRect();
-    const initial = key.model.efforts.findIndex(level => level.effort === (c.preview ?? key.current));
+    const initial = key.ladder.efforts.indexOf(c.preview ?? key.ladder.current);
     if (initial < 0) return;
     event.stopPropagation();
     event.preventDefault();
@@ -353,9 +352,9 @@ export function wireInput(c: TE) {
     drag.moved = true;
     drag.hold?.cancel();
     const key = dialModel(c);
-    const levels = key?.model.efforts ?? [];
+    const levels = key?.ladder?.efforts ?? [];
     const next = levels[Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)))];
-    if (next) previewEffort(c, key, next.effort);
+    if (next) previewEffort(c, key, next);
   }, { signal: c.abort.signal });
   dial.addEventListener('pointerup', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer) return;
@@ -384,6 +383,12 @@ export function wireInput(c: TE) {
       if (event.detail > 0) event.stopPropagation();
     }, { signal: c.abort.signal });
   }
+  return () => {
+    const pointer = drag?.pointer;
+    c.holdingDial = false;
+    release();
+    if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
+  };
 }
 
 export function wireKeyPress(c: TE) {

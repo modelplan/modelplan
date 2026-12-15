@@ -194,6 +194,7 @@ jobs:
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
           # WP4b: "on" lets the official Codex review decide routine (NORMAL) heads (scripts/merge-gates/codex.mjs).
+          CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           # D587 WP1: "train" judges merge groups without their macOS and GUI legs (scripts/merge-gates/queue-mac.mjs).
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}

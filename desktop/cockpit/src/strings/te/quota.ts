@@ -149,7 +149,9 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
 }
 
 /** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
-export function teOverageReset(locale: keyof typeof teCopy, duration: string): string {
+/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes. */
+export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false): string {
+  if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后` : `PAYG · in ${duration}`;
   return locale === 'zh-CN' ? `超额按量 · ${duration}后恢复` : `Overage · resets in ${duration}`;
 }
 
@@ -177,12 +179,13 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window:
 export const teHomeQuotaWords = {
   en: {
     noUsageSource: 'Not reported', unusedRange: 'No use in this range',
-    mainModel: 'Top model', shareOf: '{percent}% of {n} subscriptions', seeUsage: 'See {page}',
+    mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
+    seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '范围内没用',
-    mainModel: '主力', shareOf: '占 {n} 家合计 {percent}%', seeUsage: '看「{page}」页',
+    mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;

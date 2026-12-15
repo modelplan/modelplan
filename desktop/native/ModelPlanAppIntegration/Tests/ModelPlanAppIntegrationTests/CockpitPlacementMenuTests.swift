@@ -97,7 +97,7 @@ import ModelPlanSettings
         let app = try await makeApp()
         // Closed: Bring Cockpit Back opens it; Center and Move to wait for an open cockpit.
         var items = app.cockpitPlacementMenuItems(english: true, available: true)
-        XCTAssertEqual(titleList(items), ["Bring Cockpit Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
+        XCTAssertEqual(titleList(items), ["Bring Full Panel Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
         XCTAssertNotNil(items[0].action); XCTAssertNil(items[1].action); XCTAssertNil(items[2].action)
         items[0].action?()
         let console = try XCTUnwrap(console)
@@ -112,7 +112,7 @@ import ModelPlanSettings
             let centeredNow: CGRect? = console.centered[0] ?? nil, movedTo: CGRect? = console.centered[1] ?? nil
             XCTAssertNil(centeredNow); XCTAssertEqual(movedTo, Optional(right))
         }
-        XCTAssertEqual(titleList(app.cockpitPlacementMenuItems(english: false, available: true)), ["找回驾驶舱", "居中", "移到 Built-in Display", "移到 Studio Display"])
+        XCTAssertEqual(titleList(app.cockpitPlacementMenuItems(english: false, available: true)), ["找回完整面板", "居中", "移到 Built-in Display", "移到 Studio Display"])
         XCTAssertTrue(app.cockpitPlacementMenuItems(english: true, available: false).allSatisfy { $0.action == nil }, "paused: nothing acts")
     }
 }

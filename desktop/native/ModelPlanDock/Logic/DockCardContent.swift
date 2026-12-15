@@ -73,7 +73,7 @@ public struct DockCardContent:Equatable,Sendable {
     /// A local action this subscription needs now (D41: allow the Keychain read); empty when none.
     public let actionLabel:String
     /// D371 B4e: the card's one cockpit entry, a full-width footer row under a hairline: the glyph, `cockpitLabel`
-    /// ("在驾驶舱查看"), `cockpitTarget` (the subscription's or plugin's name, in grey) and "›". Empty label = no row.
+    /// ("在完整面板查看"), `cockpitTarget` (the subscription's or plugin's name, in grey) and "›". Empty label = no row.
     public let cockpitLabel:String,cockpitTarget:String
     /// Master spec header (D474): the age ("2 小时前更新") is ink-3 once the reading is over an hour old.
     public var sourceAndAgeDimmed=false
