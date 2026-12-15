@@ -255,7 +255,8 @@ function decisionTestsApply(headSha) {
 // pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (codex.mjs resolverRule; vars.CODEX_LOOP_MODE).
 const codexRule = resolverRule(env.CODEX_LOOP_MODE);
-const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, log });
+const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
+const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log });
 
 async function prResult(number, { strictGui = false } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
@@ -277,9 +278,9 @@ async function prResult(number, { strictGui = false } = {}) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
+  const codex = codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
-  const result = evaluatePr({ codex, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  const result = evaluatePr({ codex, codexAutoReview, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result };
 }
 

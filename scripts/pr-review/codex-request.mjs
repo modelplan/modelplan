@@ -13,8 +13,8 @@
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { feed, isTrusted, parseGlmTiers, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
-import { codexNext, codexState, fallbackBody, readCodex, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
+import { highRiskLabel, feed, isTrusted, parseGlmTiers, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
+import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodex, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
@@ -29,7 +29,8 @@ const me = await gh.get(`${api}/user`);
 if (!isTrusted(me)) fail("the comment token does not belong to the trusted account");
 const now = env.CODEX_NOW ? Date.parse(env.CODEX_NOW) : Date.now();
 const runUrl = env.RUN_URL ?? "";
-const codexOn = env.CODEX_REVIEW_MODE === "on";
+const autoReview = env.CODEX_AUTO_REVIEW === "on";
+const codexOn = autoReview || env.CODEX_REVIEW_MODE === "on";
 const watchOn = env.VERDICT_WATCH_MODE === "on";
 const dispatchReviewer = (n) => gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n) } });
 
@@ -38,6 +39,11 @@ async function one(n, triggerSha = "") {
   const head = String(pr?.head?.sha ?? "");
   if (triggerSha && triggerSha !== head) return say(`#${n}: the trigger was for ${triggerSha.slice(0, 8)}, head is ${head.slice(0, 8)}`);
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
+  if (autoReview) {
+    const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments });
+    if (resolved) say(`#${n} @ ${head.slice(0, 8)}: resolved ${resolved} outdated Codex thread(s)`);
+  }
+  const highRisk = autoReview && highRiskLabel(pr.labels);
   const items = feed(comments, reviews);
   const { tier, cls, codexDecided } = prRoute(pr, files, items, codexOn);
   let ciGreen = !!triggerSha;
@@ -68,12 +74,12 @@ async function one(n, triggerSha = "") {
   }
   if (!codexOn) return;
   // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
-  const reviewed = reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
+  const reviewed = !highRisk && reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
   // AUD-04: a completed Codex review suppresses the fallback only when the gate can read a pass or block from it (the shared evaluator).
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
-  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, log: (x) => console.log(JSON.stringify(x)) })).state);
-  const next = codexNext({ pr, comments, routine: (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, reviewed, codexUsable, now });
+  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, strictSummary: autoReview, log: (x) => console.log(JSON.stringify(x)) })).state);
+  const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, reviewed, codexUsable, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   // Re-read right before writing: a newer head makes this action stale.
   if ((await gh.get(`/pulls/${n}`))?.head?.sha !== head) return say(`#${n}: head moved; nothing posted`);
@@ -83,6 +89,7 @@ async function one(n, triggerSha = "") {
   }
   // AUD-07: same order as above: the CODEX-FALLBACK marker (codexNext stops on it) is posted only after the dispatch was accepted. If the
   // marker post then fails, the next sweep dispatches once more, which only repeats a review of the same head.
+  if (highRisk) return say(`#${n} @ ${head.slice(0, 8)}: Codex ${next.reason}, high-risk review still required`);
   await dispatchReviewer(n);
   await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl) });
   say(`#${n} @ ${head.slice(0, 8)}: Codex fallback (${next.reason}); dispatched the workflow reviewer`);
