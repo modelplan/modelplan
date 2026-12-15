@@ -103,6 +103,10 @@ final class TESettingsDestinationTests: XCTestCase {
         XCTAssertEqual(explicit.te.appearance, .day)
     }
 
+    func testFreeFloatIsOffUntilTheWidgetHostReportsIt() {
+        XCTAssertFalse(SettingsPageContext().capabilities.dockFloatingAvailable)
+    }
+
     func testDockFloatingIsOptionalStoredAndNeverDropsTheSavedEdge() throws {
         var p = SettingsPreferences()
         XCTAssertNil(p.dockFloating)

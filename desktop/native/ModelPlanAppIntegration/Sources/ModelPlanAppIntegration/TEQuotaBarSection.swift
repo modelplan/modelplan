@@ -41,7 +41,8 @@ import ModelPlanTEShell
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let displays = editor.context.displays
-        let key = [p.language.rawValue, displays.map(\.id).joined(separator: ","), p.dockDisplayID ?? ""].joined(separator: "|")
+        let key = [p.language.rawValue, displays.map(\.id).joined(separator: ","), p.dockDisplayID ?? "",
+                   String(editor.context.capabilities.dockFloatingAvailable)].joined(separator: "|")
         if key != structure {
             structure = key
             build(p, displays: displays)
@@ -50,7 +51,9 @@ import ModelPlanTEShell
     }
 
     private static func sizeIndex(_ s: SettingsSize) -> Int { s == .small ? 0 : (s == .medium ? 1 : 2) }
-    private static func positionIndex(_ p: SettingsPreferences) -> Int { p.dockFloating == true ? 2 : (p.dockEdge == .left ? 0 : 1) }
+    private static func positionIndex(_ p: SettingsPreferences, canFloat: Bool) -> Int {
+        canFloat && p.dockFloating == true ? 2 : (p.dockEdge == .left ? 0 : 1)
+    }
 
     private func rocker(_ labels: [String], name: String, _ change: @escaping (Int) -> Void) -> TEWindowRocker {
         let rocker = TEWindowRocker(labels: labels, selected: 0, finish: finish)
@@ -66,7 +69,10 @@ import ModelPlanTEShell
         let size = rocker([t("小", "Small"), t("中", "Medium"), t("大", "Large")], name: t("大小", "Size")) { [weak self] i in
             self?.commit { try await $0.commit(SettingsB20Edit.size([.small, .medium, .large][i])) }
         }
-        let position = rocker([t("左", "Left"), t("右", "Right"), t("自由浮动", "Free float")], name: t("位置", "Position")) { [weak self] i in
+        // A setting must not offer what the app cannot do yet: Free float appears only when the widget host reports it.
+        let canFloat = editor.context.capabilities.dockFloatingAvailable
+        let positionLabels = [t("左", "Left"), t("右", "Right")] + (canFloat ? [t("自由浮动", "Free float")] : [])
+        let position = rocker(positionLabels, name: t("位置", "Position")) { [weak self] i in
             // Left and Right dock at the saved height; free float keeps the saved edge and height.
             let edit: SettingsB21Edit = i == 2 ? .dockMode(edge: nil, floating: true) : .dockMode(edge: i == 0 ? .left : .right, floating: false)
             self?.commit { try await $0.commit(edit) }
@@ -120,10 +126,11 @@ import ModelPlanTEShell
 
     private func sync(_ p: SettingsPreferences) {
         let t = TESettingsText(english: p.language == .english)
-        let floating = p.dockFloating == true
+        // A saved floating flag counts only while the host can float; otherwise the bar is docked on its saved edge.
+        let floating = p.dockFloating == true && editor.context.capabilities.dockFloatingAvailable
         show?.selectDetent(p.showDock ? 1 : 0)
         size?.selectDetent(Self.sizeIndex(p.size))
-        position?.selectDetent(Self.positionIndex(p))
+        position?.selectDetent(Self.positionIndex(p, canFloat: editor.context.capabilities.dockFloatingAvailable))
         fullscreen?.selectDetent(p.showOverFullscreen ? 0 : 1)
         autoHide?.selectDetent(p.autoHide ? 1 : 0)
         reveal?.selectDetent(p.revealMilliseconds == 100 ? 0 : 1) // 150 and the old 300 both read as "After a pause".

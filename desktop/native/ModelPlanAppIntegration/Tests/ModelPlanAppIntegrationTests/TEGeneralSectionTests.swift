@@ -85,8 +85,22 @@ import ModelPlanTEWindowLayout
         _ = control.sendAction(control.action, to: control.target)
     }
 
+    func testQuotaBarOffersLeftAndRightOnlyUntilTheWidgetHostCanFloat() async throws {
+        let editor = try await editor()
+        XCTAssertFalse(editor.context.capabilities.dockFloatingAvailable, "false until P2-35")
+        let section = TEQuotaBarSection(editor: editor, finish: .silver)
+        XCTAssertEqual(rockers(section)[2].segmentCount, 2)
+        var context = editor.context
+        context.capabilities.dockFloatingAvailable = true
+        editor.update(context: context)
+        XCTAssertEqual(rockers(section)[2].segmentCount, 3)
+    }
+
     func testQuotaBarPositionFloatKeepsTheSavedEdgeAndHeight() async throws {
         let editor = try await editor()
+        var context = editor.context
+        context.capabilities.dockFloatingAvailable = true
+        editor.update(context: context)
         try await editor.commit(SettingsB21Edit.dockPlacement(displayID: nil, edge: .left, alongFraction: 0.3))
         let section = TEQuotaBarSection(editor: editor, finish: .silver)
         let r = rockers(section) // show, size, position, full-screen, auto-collapse, reveal
