@@ -13,10 +13,11 @@ const (
 )
 
 // cockpitSubscriptionUsage fills every subscription's per-range usage from the bucket lists already on out (D794). A
-// source counts for a subscription only when no other listed subscription binds it. A subscription with usage in the
-// range reports it; with none, it reports a measured zero only when the daily history reaches back to the range start
-// (covered, no use); otherwise it is not reported.
-func cockpitSubscriptionUsage(out *wire.CockpitHistory, now time.Time) {
+// source counts for a subscription only when no other listed subscription binds it. coverage holds each source's own
+// first fully recorded local day (speed.SourceCoverageFrom); a range is measured, as a total or a zero, only when every
+// source the subscription counts covers it from its start, and is not reported otherwise (F03: one source's long
+// history never stands in for another's late grant or clear).
+func cockpitSubscriptionUsage(out *wire.CockpitHistory, coverage map[string]string, now time.Time) {
 	now = now.Local()
 	owners := map[string]int{}
 	for _, sub := range out.Subscriptions {
@@ -39,17 +40,22 @@ func cockpitSubscriptionUsage(out *wire.CockpitHistory, now time.Time) {
 			today bool
 			into  *wire.CockpitRangeUsage
 		}{{0, true, &usage.Today}, {6, false, &usage.Recent7d}, {29, false, &usage.Recent30d}} {
-			*r.into = cockpitRangeUsage(out, sources, day(r.back), day(0), midnight, now, r.today)
+			*r.into = cockpitRangeUsage(out, sources, coverage, day(r.back), day(0), midnight, now, r.today)
 		}
 		out.Subscriptions[i].Usage = usage
 	}
 }
 
-func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, from, today string, midnight, now time.Time, hourly bool) wire.CockpitRangeUsage {
-	// Nothing is measured until the daily history reaches the range start (a ledger that begins inside the range
-	// has only seen part of it, whatever its buckets say).
-	if out.DailyFrom == nil || *out.DailyFrom > from {
+func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, coverage map[string]string, from, today string, midnight, now time.Time, hourly bool) wire.CockpitRangeUsage {
+	// Nothing is measured until every counted source's own history reaches the range start (a source whose history
+	// begins inside the range has only seen part of it, whatever its or another source's buckets say).
+	if len(sources) == 0 {
 		return wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}
+	}
+	for source := range sources {
+		if c := coverage[source]; c == "" || c > from {
+			return wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}
+		}
 	}
 	var tokens int64
 	var usd float64
@@ -113,8 +119,5 @@ func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, from, 
 	if outputSeen {
 		return wire.CockpitRangeUsage{State: cockpitUsageMeasured, Tokens: output, Unit: "output"}
 	}
-	if len(sources) != 0 {
-		return wire.CockpitRangeUsage{State: cockpitUsageMeasured, Unit: "total"}
-	}
-	return wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}
+	return wire.CockpitRangeUsage{State: cockpitUsageMeasured, Unit: "total"}
 }
