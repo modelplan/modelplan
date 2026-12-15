@@ -255,7 +255,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
    and the panels: they all share the .te-deck root. */
 .te-deck { -webkit-font-smoothing:antialiased }
 /* Soft light on the top of the glass (D26): the big screen and the model small screen. */
-.te-deck .te-screen::after, .te-deck .te-model-window::after { content:''; position:absolute; inset:0; pointer-events:none;
+.te-deck .te-screen::after { content:''; position:absolute; inset:4px; pointer-events:none;
+  background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
+.te-deck .te-model-window::after { content:''; position:absolute; inset:0; pointer-events:none;
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
 .te-deck .te-model-window { position:relative }
 /* The Glance header keeps its own title size. */
@@ -295,7 +297,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reading strong, .te-deck .te-value, .te-deck .te-reading small { min-width:0 }
 .te-deck .te-reading strong { display:flex; align-items:flex-start; gap:6px; font-size:14px; line-height:1.12 }
 .te-deck .te-reading strong > span:last-child { min-width:0 }
-.te-deck .te-reading strong .te-vendor { margin-left:-18px }
+/* E: the row marks use the key set in a 14 box (it was 16), centred at x 127 and row top + 14. */
+.te-deck .te-reading strong .te-vendor { margin-left:-18px; width:14px; height:14px; position:relative; top:-1px }
 .te-deck .te-reading-name, .te-deck .te-reading strong small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-reading strong small { margin-top:5px; font:500 11px/1.18 var(--te-font) }
 .te-deck .te-reading > span:not(.te-value):not(.te-missing) { grid-column:2 / -1 }
@@ -862,6 +865,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-usage-value b { font-size:14px; font-weight:700 }
 /* C (D667): "用完" is 14/700 grey, and the recovery time under it is white, in every cell. */
 .te-deck .te-value b.te-used-up, .te-deck .te-value b.te-used-up sup { font-size:14px; font-weight:700; color:#959592 }
+/* D: the readings share one baseline at row top + 20 (the 14 pt one stood 2.5 high), the plan name and the recovery time another at + 41. */
+.te-deck .te-value b.te-used-up { position:relative; top:2.5px }
+.te-deck .te-quota-home-row > strong small { position:relative; top:3px }
 .te-deck .te-value[data-remaining="0"] > small { color:var(--te-ink) }
 .te-deck .te-home-single-usage .te-home-usage-value b { font-size:19px }
 .te-deck .te-home-line-one sup { color:var(--te-muted); vertical-align:baseline }
@@ -882,7 +888,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   position:absolute; top:25px; left:0; width:var(--te-home-bar-width); height:3px; gap:1.5px;
 }
 .te-deck :is(.te-quota-home-row,.te-home-window-row) .te-value small {
-  position:absolute; top:var(--te-home-detail-inset); left:0; right:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  position:absolute; top:calc(var(--te-home-detail-inset) - 1px); left:0; right:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   line-height:14px; /* room for descenders (the g of "Overage") */
 }
 /* #1849: the label gives way, the time never does. */

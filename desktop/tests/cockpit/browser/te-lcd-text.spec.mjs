@@ -54,11 +54,10 @@ for (const theme of ['day', 'night']) {
     const row = await box(page, '.te-quota-home-row');
     const m = {
       row,
-      reading19: await baseline(page, '.te-quota-home-row .te-home-quota-cell:first-of-type b', 0),
+      reading19: await baseline(page, '.te-quota-home-row .te-home-quota-cell:first-of-type b', 0), name: await baseline(page, '.te-quota-home-row .te-reading-name', 0),
       small: await baseline(page, '.te-quota-home-row .te-value small', 0),
-      name: await baseline(page, '.te-quota-home-row > strong', 0),
-      plan: await page.locator('.te-quota-home-row > strong .te-home-plan').count() ? await baseline(page, '.te-quota-home-row > strong .te-home-plan', 0) : null,
-      mark: await box(page, '.te-quota-home-row img.te-vendor', 0),
+      planName: await baseline(page, '.te-quota-home-row > strong small', 0),
+      mark: { ...(await box(page, '.te-quota-home-row img.te-vendor', 0)), w: await page.locator('.te-quota-home-row img.te-vendor').first().evaluate(node => node.offsetWidth), h: await page.locator('.te-quota-home-row img.te-vendor').first().evaluate(node => node.offsetHeight) },
       title: await box(page, '.te-screen-title'), time: await box(page, '.te-time'), days: await box(page, '.te-tape-days'),
       track: await box(page, '.te-tape-available', 0),
     };
@@ -72,10 +71,11 @@ for (const theme of ['day', 'night']) {
     await expect(used).toHaveCSS('font-weight', '700');
     await expect(used).toHaveCSS('color', 'rgb(149, 149, 146)');
     expect(await page.locator('.te-value[data-remaining="0"] > small').first().evaluate(node => getComputedStyle(node).color)).toBe('rgb(240, 240, 236)');
-    // D: two baselines per row, at +20 and +41
+    // D: two baselines per row, at +20 and +41 (the "Used" reading is the 14 pt one)
     expect(Math.abs(m.reading19 - row.y - 20)).toBeLessThanOrEqual(.5);
+    expect(Math.abs(m.name - row.y - 20)).toBeLessThanOrEqual(.5);
     expect(Math.abs(m.small - row.y - 41)).toBeLessThanOrEqual(.5);
-    if (m.plan !== null) expect(Math.abs(m.plan - row.y - 41)).toBeLessThanOrEqual(.5);
+    expect(Math.abs(m.planName - row.y - 41)).toBeLessThanOrEqual(.5);
     // E: the mark box is 14, centred at x 127, row top + 14
     expect(m.mark.w).toBeCloseTo(14, 0); expect(m.mark.h).toBeCloseTo(14, 0);
     expect(Math.abs(m.mark.cx - 127)).toBeLessThanOrEqual(.5);
@@ -88,3 +88,4 @@ for (const theme of ['day', 'night']) {
     expect(m.track.h).toBeCloseTo(7, 0);
   });
 }
+
