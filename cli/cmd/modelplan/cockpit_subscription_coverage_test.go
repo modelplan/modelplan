@@ -188,7 +188,7 @@ func TestCockpitSubscriptionUsageClearedSourceIsPartialUntilCovered(t *testing.T
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.Local)
 	h := usageHistory("2026-09-20", boundSub("00000000000000a1", "codex"), boundSub("00000000000000a2", "claude-code"))
 	// claude-code cleared yesterday at 15:00: covered whole from today on.
-	cockpitSubscriptionUsage(&h, map[string]string{"codex": "2026-09-20", "claude-code": "2026-11-04"}, now)
+	cockpitSubscriptionUsage(&h, map[string]string{"codex": "2026-09-20", "claude-code": "2026-11-04"}, nil, now)
 	codex, claude := h.Subscriptions[0].Usage, h.Subscriptions[1].Usage
 	if codex.Recent30d.State != "measured" || codex.Recent30d.Tokens != 0 {
 		t.Fatalf("covered codex = %+v, want measured zero", codex.Recent30d)
@@ -203,14 +203,14 @@ func TestCockpitSubscriptionUsageNeedsEveryContributingSourceCovered(t *testing.
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.Local)
 	h := usageHistory("2026-09-20", boundSub("00000000000000a1", "codex", "opencode"))
 	h.Daily = append(h.Daily, wire.CockpitSourceBucket{At: "2026-11-03", Source: "codex", Origin: "live", ObservedOutputTokens: 9})
-	cockpitSubscriptionUsage(&h, map[string]string{"codex": "2026-09-20", "opencode": "2026-11-02"}, now)
+	cockpitSubscriptionUsage(&h, map[string]string{"codex": "2026-09-20", "opencode": "2026-11-02"}, nil, now)
 	u := h.Subscriptions[0].Usage
 	if u.Today.State != "measured" || u.Recent7d.State != "not-reported" || u.Recent30d.State != "not-reported" {
 		t.Fatalf("mixed coverage = %+v", u)
 	}
 	// A source with no coverage at all never reports a zero.
 	none := usageHistory("2026-09-20", boundSub("00000000000000a1", "codex", "opencode"))
-	cockpitSubscriptionUsage(&none, map[string]string{"codex": "2026-09-20"}, now)
+	cockpitSubscriptionUsage(&none, map[string]string{"codex": "2026-09-20"}, nil, now)
 	if r := none.Subscriptions[0].Usage.Today; r.State != "not-reported" {
 		t.Fatalf("uncovered source today = %+v", r)
 	}

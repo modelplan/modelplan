@@ -59,7 +59,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	now := cockpitHistoryNow()
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
-	coverage := map[string]string{}
+	coverage, costFrom := map[string]string{}, map[string]string{}
 	var impLedger speed.ImportLedger
 	if s.cache != "" && len(allowed) != 0 {
 		ledger, ok := speed.LoadPerf(s.cache)
@@ -112,9 +112,8 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
 			if out.Cost != nil {
-				// The totals below come from the cost rows, which can be trimmed sooner than the long ledger (AUD-03).
-				for source, from := range coverage {
-					coverage[source] = max(from, speed.CostCoverageFrom(*live, source))
+				for source := range allowed {
+					costFrom[source] = speed.CostCoverageFrom(*live, source)
 				}
 				stale := snapshot.PublicationStaleAt(view.PublicCheckedAt, now)
 				out.Cost.PublicationStale = &stale
@@ -139,7 +138,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			}
 			out.Subscriptions = append(out.Subscriptions, entry)
 		}
-		cockpitSubscriptionUsage(&out, coverage, now)
+		cockpitSubscriptionUsage(&out, coverage, costFrom, now)
 	}
 	return out, ctx.Err()
 }
