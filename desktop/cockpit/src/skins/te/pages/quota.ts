@@ -51,7 +51,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
-        label || description ? `<small${overage ? ' class="te-overage-reset"' : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+        label || description ? `<small${overage ? ` class="te-overage-reset"${narrow ? ` title="${html(teOverageReset(c.appearance.locale, reset))}"` : ''}` : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
 }
 
 function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number) {
@@ -235,7 +235,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
           ${consentLocationsHTML(c, row.row.id)}</button>` :
         payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
         fields.map((window, index) => `<div class="te-home-quota-cell" role="cell">${value(c, window, row, now, !!window &&
-          (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest, '', index === 0 && !!fields[1] && fields[1].remaining !== null)}</div>`).join('') +
+          (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest, '', index === 1 || (!!fields[1] && fields[1].remaining !== null))}</div>`).join('') +
           (usage?.column(row) ?? '')}</div>`;
   }).join('');
 }

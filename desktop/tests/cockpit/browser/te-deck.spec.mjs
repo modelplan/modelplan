@@ -1609,16 +1609,34 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
   });
 }
 
-test('#1849: an overage line with a reading on its right keeps its time whole', async ({ page }) => {
+for (const locale of ['en', 'zh-CN']) {
+  test(`#1849 (${locale}): a narrow overage line writes PAYG and its time whole, 8 pt clear of the next column`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    for (const [column, ms, en, zh] of [[0, (4 * 60 + 59) * 60_000, 'PAYG · in 4h 59m', '按量 · 4时59分后'], [1, (6 * 24 + 23) * 3_600_000, 'PAYG · in 6d 23h', '按量 · 6天23时后']]) {
+      const data = quotaHomeDesignFixture();
+      const account = data.projection.rows[0].accounts[0];
+      account.windows = account.windows.filter(window => window.id !== 'extra');
+      const window = account.windows[column];
+      Object.assign(window, { full: true, remainingPercent: 0, resetsAt: new Date(now.valueOf() + ms).toISOString() });
+      window.validUntil = window.resetsAt;
+      expect(await receive('display', { data })).toBe(true);
+      const line = page.locator('[data-lcd-key="0"] .te-home-quota-cell').nth(column).locator('.te-overage-reset');
+      await expect(line).toHaveText(locale === 'en' ? en : zh);
+      expect(await line.getAttribute('title')).toBe(locale === 'en' ? en.replace('PAYG · in ', 'Overage · resets in ') : zh.replace('按量 · ', '超额按量 · ') + '恢复');
+      const box = await line.evaluate(node => {
+        const range = document.createRange(); range.selectNodeContents(node);
+        const next = node.closest('.te-home-quota-cell').nextElementSibling;
+        return { cut: node.scrollWidth > node.clientWidth, right: range.getBoundingClientRect().right, nextLeft: next.getBoundingClientRect().left };
+      });
+      expect(box.cut).toBe(false);
+      expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
+    }
+  });
+}
+
+test('#1849: an overage line with an empty right cell keeps the whole sentence, and the single-window row too', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
-  const account = data.projection.rows[0].accounts[0];
-  account.windows = account.windows.filter(window => window.id !== 'extra');
-  Object.assign(account.windows[0], { full: true, remainingPercent: 0 });
   expect(await receive('display', { data })).toBe(true);
-  const line = page.locator('[data-lcd-key="0"] .te-overage-reset');
-  await expect(line).toHaveText('Overage · in 1h');
-  // the single-window row has nothing on its right, so it keeps the whole sentence
   await expect(page.locator('.te-overage-reset').last()).toHaveText('Overage · resets in 1h');
-  expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.clientHeight >= 12)).toBe(true);
 });
