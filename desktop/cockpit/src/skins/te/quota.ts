@@ -146,7 +146,35 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model]));
 }
 
+export type ModelGroupState = 'ready' | 'no_consent' | 'no_models';
+/** Go's cockpit details modelGroup (P2-44, spec section 15). Typed here until the generated wire type reaches this branch. */
+interface ModelGroupWire { state: ModelGroupState; providers: { rowId: string; models: string[] }[] }
+
+/** The one answer for keys, small screen, tier lamps, stars and knob. No details at all reads as no consent. */
+export function modelGroup(data: WireCockpitData | undefined): ModelGroupWire | undefined {
+  const details = data?.details as (WireCockpitData['details'] & { modelGroup?: ModelGroupWire }) | undefined;
+  if (!details) return { state: 'no_consent', providers: [] };
+  return details.modelGroup;
+}
+
+export const modelGroupState = (data: WireCockpitData | undefined): ModelGroupState => modelGroup(data)?.state ?? 'ready';
+
+/**
+ * Spec section 15: the model keys are gated by the consented group here and nowhere else, so keys, the knob (no key, no
+ * ladder), the stars and the tier lamps cannot disagree. Not ready: no keys. Ready: only models of consented providers
+ * (all: the union; one subscription: its own provider). A model the publication does not list (unlisted:) comes from a
+ * consent-fenced local history and stays.
+ */
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
+  const group = modelGroup(data);
+  if (group && group.state !== 'ready') return [];
+  const keys = ungatedModelKeys(data, rows, range, now, all, currentDay);
+  if (!group) return keys;
+  const allowed = new Set(group.providers.filter(provider => all || provider.rowId === rows[0]?.row.id).flatMap(provider => provider.models));
+  return keys.filter(key => key.model.id.startsWith('unlisted:') || allowed.has(key.model.id));
+}
+
+function ungatedModelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));

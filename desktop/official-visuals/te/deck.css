@@ -661,11 +661,33 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-grid button:disabled { opacity:.4; cursor:default }
 .te-sub-empty { height:calc(100% - 28px); display:grid; place-content:center; gap:4px; text-align:center }
 .te-sub-empty b { font-size:14px }
+/* P2-44 first run (te-windows first-1..3): the inside of the black glass; the host draws body, lamps and keys. */
+.te-panel[data-panel=first-run] { -webkit-font-smoothing:antialiased }
+.te-first-promise { padding:16px 20px }
+.te-first-promise h2 { margin:0 0 4px; font:700 14px/18px var(--te-font) }
+.te-first-lead { margin:0 0 8px; color:var(--te-muted) }
+.te-first-last { margin:16px 0 0 }
+.te-first-kv { display:grid; grid-template-columns:56px minmax(0,1fr); align-items:center; height:40px; border-bottom:1px solid #1a1a1b }
+.te-first-kv i { font-style:normal; color:var(--te-muted) }
+.te-first-kv span { font-weight:700 }
+.te-intro-row { display:grid; grid-template-columns:minmax(0,1fr) 120px 104px; column-gap:8px; align-items:center;
+  height:48px; padding:0 12px 0 14px; border-bottom:1px solid #1a1a1b }
+.te-intro-row[data-open=true] { box-shadow:inset 3px 0 var(--te-ink) }
+.te-first-state { overflow:hidden; text-overflow:ellipsis }
+.te-first-detail { padding:4px 14px 10px 38px; border-bottom:1px solid var(--te-empty) }
+.te-first-detail p { margin:0 0 4px; white-space:normal }
+.te-first-detail p i { display:inline-block; width:40px; font-style:normal; color:var(--te-muted) }
+.te-first-missing { display:flex; justify-content:space-between; align-items:center; min-height:28px; padding:0 14px; color:var(--te-muted) }
+.te-first-reading { display:grid; grid-template-columns:16px minmax(0,1fr) auto; column-gap:10px; align-items:center;
+  height:40px; padding:0 14px; border-bottom:1px solid #1a1a1b }
+.te-first-reading b { font:700 11px/14px var(--te-font) }
+.te-first-reading span:last-child { color:var(--te-muted) }
+.te-first-note { margin:0; padding:5px 14px; color:var(--te-muted) }
 .te-sub-panel-note { position:absolute; left:20px; right:20px; top:412px; margin:0;
   font:500 11px/14px var(--te-font); color:var(--te-print) }
 
 /* The host draws the title, the Add key, the plate and the footer: the page is the inside of the black glass. */
-#cockpit.te-panel[data-panel=subscriptions][data-chrome=host] { width:100vw; height:100vh; background:var(--te-glass); border-radius:0; box-shadow:none }
+#cockpit.te-panel[data-panel=subscriptions][data-chrome=host], #cockpit.te-panel[data-panel=first-run][data-chrome=host] { width:100vw; height:100vh; padding:0; background:var(--te-glass); border-radius:0; box-shadow:none }
 .te-panel[data-chrome=host] .te-sub-manage-screen { position:static; width:100%; height:100%; box-sizing:border-box }
 
 .te-tour-shade, .te-tour-border { position:absolute; border-radius:6px; pointer-events:none }

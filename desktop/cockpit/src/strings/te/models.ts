@@ -9,6 +9,7 @@ export const teModelWords = {
     wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best-value frontier",
     compareHint: "Turn to compare", see3D: "Turn to compare · Models → 3D", seeFlat: "Turn to compare · Models → Flat",
     comparisonBasis: ' · same benchmark task · API price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
+    groupNeedsConsent: 'Shown after you allow reading', groupNoModels: 'No model data yet',
   },
   'zh-CN': {
     noScores: '没有评分',
@@ -19,5 +20,6 @@ export const teModelWords = {
     wireframeLegend: "成本 × 速度 = 地板 · 能力 = 高度", frontier: "最划算的边界",
     compareHint: "转旋钮比较", see3D: "转旋钮比较 · 再按「模型」看立体", seeFlat: "转旋钮比较 · 再按「模型」看平面",
     comparisonBasis: ' · 同一基准任务 · API 公开标价', previewDisplay: '预演', emptyModelDisplay: '型号', currentDisplay: '当前',
+    groupNeedsConsent: '同意读取后才显示', groupNoModels: '还没有型号数据',
   },
 } as const;

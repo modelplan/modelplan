@@ -9,7 +9,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
+import { PAGE_SIZE, modelGroupState, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { paintTapeCursor } from './tape-input.js';
@@ -34,6 +34,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
+  c.modelGroup = c.model ? modelGroupState(c.model.data) : 'ready';
   c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);

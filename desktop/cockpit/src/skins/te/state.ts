@@ -10,7 +10,7 @@ import type { RedBelow } from '../../threshold.js';
 import type { TEForm } from './index.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
-import type { ModelKey, QuotaRow } from './quota.js';
+import type { ModelGroupState, ModelKey, QuotaRow } from './quota.js';
 import { mountTETour } from './tour.js';
 
 /** Everything one mounted TE skin shares between its modules; one object per mount, so decks never see each other. */
@@ -61,6 +61,8 @@ export interface TE {
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
   models: ModelKey[];
+  /** Spec section 15: why the model keys are empty (or ready); set by refresh() from the one gate in quota.ts. */
+  modelGroup: ModelGroupState;
   /** The mounted DOM, set once by the shell. */
   screen: HTMLElement;
   top: HTMLElement;
@@ -95,7 +97,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
     tapeDrag: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
-    rows: [], models: [],
+    rows: [], models: [], modelGroup: 'ready',
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,
     refresh: () => {}, act: () => {},

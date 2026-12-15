@@ -1162,11 +1162,27 @@ test('TE empty quota offers the real Subscriptions action', async ({ page }) => 
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-top')).not.toContainText('No readings');
   await expect(page.getByRole('heading', { name: 'No subscriptions yet' })).toBeVisible();
-  const add = page.getByRole('button', { name: 'Subscriptions', exact: true });
+  // P2-44: the empty state is one block for Glance and the Deck; Subscriptions › Connect… is its manage key, with the doctor line.
+  const add = page.getByRole('button', { name: 'Subscriptions › Connect…', exact: true });
   await expect(add).toBeVisible({ timeout: 1500 });
+  await expect(page.locator('.te-doctor')).toContainText('modelplan doctor');
   await add.click();
   expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('openSettingsSubscriptions');
   await expect(page.locator('[data-role=te-next]')).toBeDisabled();
+});
+
+test('P2-44 the empty state names the tool this Mac has and one key goes to that tool', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = [];
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] })).toBe(true);
+  const connect = page.getByRole('button', { name: 'Connect Codex ⏎' });
+  await expect(connect).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Subscriptions › Connect…' })).toBeVisible();
+  await connect.click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({ action: 'openSettingsRow', key: 'codex' });
 });
 
 test('TE D712 a retained reading remains available through one hour and never after a failure', async ({ page }) => {

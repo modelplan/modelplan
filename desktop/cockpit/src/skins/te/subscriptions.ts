@@ -16,6 +16,8 @@ type Tool = {
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean; hidden?: boolean;
+  /** P2-44: the first reading's one-line sentence (Go's readout), shown on the first-run ready step. */
+  readout?: string;
 };
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
@@ -23,6 +25,10 @@ export type TESubscriptionSnapshot = {
   subscriptionPending?: { id: string; action: keyof typeof confirmations };
   /** The host draws the window chrome (title, Add key, plate and footer): the page is the inside of the black glass only. */
   systemWindowControls?: boolean;
+  /** P2-44: which first-run step the host's Back / Continue keys are on. */
+  firstRunStep?: 1 | 2 | 3;
+  /** P2-44: the allowed providers have local history to import quietly; the ready step says so in one line. */
+  firstRunHistory?: boolean;
 };
 
 const isDeclared = (tool: Tool) => tool.id.startsWith('declared:');
@@ -37,6 +43,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.tool === undefined || typeof tool.tool === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(tool.tool)) &&
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       (tool.hidden === undefined || typeof tool.hidden === 'boolean') &&
+      (tool.readout === undefined || bounded(tool.readout, 160)) &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
@@ -49,6 +56,8 @@ export function validSubscriptions(value: Record<string, unknown>) {
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
   }
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
+  if (value.firstRunStep !== undefined && !(value.firstRunStep === 1 || value.firstRunStep === 2 || value.firstRunStep === 3)) return false;
+  if (value.firstRunHistory !== undefined && typeof value.firstRunHistory !== 'boolean') return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
     'id' in pending && bounded(pending.id, 128) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));

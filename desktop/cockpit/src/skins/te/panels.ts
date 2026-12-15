@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { escapeHTML as html } from './tape.js';
+import { firstRunPanel } from './first-run.js';
 import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
 import { tePanelWords } from '../../strings/te/panels.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { teTourWords } from '../../strings/te/tour.js';
 
-export type TEPanelKind = 'settings' | 'about' | 'subscriptions';
+export type TEPanelKind = 'settings' | 'about' | 'subscriptions' | 'first-run';
 type Appearance = 'system' | 'day' | 'night';
 type Motion = 'system' | 'on' | 'off';
 type Channel = 'stable' | 'beta';
@@ -40,6 +41,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   root.dataset.panel = kind;
   let current: Snapshot | null = null;
   const subscriptions = kind === 'subscriptions' ? subscriptionPanel(post) : null;
+  const firstRun = kind === 'first-run' ? firstRunPanel(post) : null;
   let fade: Animation | undefined;
   const close = () => post(JSON.stringify({ action: 'close' }));
   const render = (state: Snapshot | null) => {
@@ -62,13 +64,14 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     root.dataset.finish = state?.theme === 'night' ? 'black' : 'silver';
     root.dataset.contrast = String(!!state?.contrast);
     // A host that draws the window chrome (system controls, later the native TE frame) gets the glass only.
-    root.dataset.chrome = kind === 'subscriptions' && state?.systemWindowControls ? 'host' : 'page';
+    root.dataset.chrome = kind === 'first-run' || (kind === 'subscriptions' && state?.systemWindowControls) ? 'host' : 'page';
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
-    const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
-    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
+    const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en') ??
+      (firstRun ? { add: '', body: firstRun.render(state ?? {}, state?.locale ?? 'en') } : undefined);
+    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : kind === 'first-run' ? '' : words[kind];
     const closeButton = state?.systemWindowControls ? '' :
       `<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button>`;
-    const header = kind === 'subscriptions' && state?.systemWindowControls ? '' :
+    const header = kind === 'first-run' || (kind === 'subscriptions' && state?.systemWindowControls) ? '' :
       `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}${closeButton}</header>`;
     root.innerHTML = header +
       (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
@@ -140,6 +143,11 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (!current) return;
     if (subscriptions && button.dataset.subAction) {
       subscriptions.activate(button);
+      render(current);
+      return;
+    }
+    if (firstRun && button.dataset.firstAction) {
+      firstRun.activate(button);
       render(current);
       return;
     }

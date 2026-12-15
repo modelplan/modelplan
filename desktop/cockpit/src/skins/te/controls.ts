@@ -71,7 +71,9 @@ export function buildControls(c: TE) {
 export function paintDial(c: TE, key: ModelKey | undefined) {
   const dial = c.get<HTMLButtonElement>('te-dial');
   dial.disabled = !key?.ladder?.efforts.includes(key.ladder.current);
-  dial.setAttribute('aria-label', c.text('preview'));
+  const groupWords = teModelWords[c.appearance.locale];
+  dial.setAttribute('aria-label', key || c.modelGroup === 'ready' ? c.text('preview') :
+    `${c.text('preview')} · ${c.modelGroup === 'no_consent' ? groupWords.groupNeedsConsent : groupWords.groupNoModels}`);
   const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.current ?? null;
   const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
   const face = c.root.querySelector<HTMLElement>('.te-dial-face')!;
@@ -157,6 +159,10 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         <span class="te-model-bottom"><span>${html(parts?.[2] ?? '')}</span><b>${entry.current === entry.model.recommended ?
         '<i class="star">★</i>' : ''}${effortMark(entry.current)}</b></span></span>` : '';
     button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
+    if (!entry && index < 3 && c.modelGroup !== 'ready') {
+      const words = teModelWords[c.appearance.locale];
+      button.setAttribute('aria-label', c.modelGroup === 'no_consent' ? words.groupNeedsConsent : words.groupNoModels);
+    } else button.removeAttribute('aria-label');
   });
 }
 
@@ -165,8 +171,11 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const showingPreview = !!c.preview && !c.holdingDial;
   const caption = showingPreview ? teModelWords[c.appearance.locale].previewDisplay : key?.model.name ?? teModelWords[c.appearance.locale].emptyModelDisplay;
   const currentCaption = showingPreview && key?.current ? `${teModelWords[c.appearance.locale].currentDisplay} ${effortMark(key.current)}` : '';
+  const words = teModelWords[c.appearance.locale];
+  // Spec section 15: without a consented model the small screen keeps the neutral name; the reader says why.
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${effortMark(displayedEffort)}` :
-    teModelWords[c.appearance.locale].emptyModelDisplay;
+    c.modelGroup === 'no_consent' ? `${words.emptyModelDisplay} · ${words.groupNeedsConsent}` :
+    c.modelGroup === 'no_models' ? `${words.emptyModelDisplay} · ${words.groupNoModels}` : words.emptyModelDisplay;
   const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
   if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
