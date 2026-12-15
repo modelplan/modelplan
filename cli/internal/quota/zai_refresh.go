@@ -98,8 +98,10 @@ func zaiDiagnosticRefresh(p Paths, source string, cached *ZaiRefreshDiagnostic, 
 
 // zaiAttemptPublished: a published result, or a key change that erased it, can leave the old reservation
 // without an unfinished attempt. A reservation made after the key change is a new attempt; an entry of an
-// earlier version does not tell when that was, only the deadline of the reading it erased.
-func zaiAttemptPublished(p Paths, at time.Time) bool {
+// earlier version does not tell when that was, only the deadline of the reading it erased. A reservation of an
+// earlier version names no route, so after a key change it never counts.
+func zaiAttemptPublished(p Paths, attempt readerAttempt) bool {
+	at := *attempt.AttemptAt
 	snap := loadNative(p.Cache)
 	if snap == nil {
 		return false
@@ -115,7 +117,7 @@ func zaiAttemptPublished(p Paths, at time.Time) bool {
 		if erased == nil {
 			erased = entry.NativeNextAttemptAt
 		}
-		return erased == nil || !erased.Before(at)
+		return attempt.Route == "" || erased == nil || !erased.Before(at)
 	}
 	return false
 }
@@ -126,12 +128,19 @@ func zaiAttemptPublished(p Paths, at time.Time) bool {
 func zaiPendingRefresh(p Paths, source string, now time.Time) (string, time.Time) {
 	budget, _ := readReaderAttempt(p.Cache, "zai")
 	var checkpoint time.Time
-	if source == zaiProviderFile || source == zaiSavedLogin {
+	configured := source == zaiProviderFile || source == zaiSavedLogin
+	if configured {
 		checkpoint = loadZaiConfigState(p.Cache).AttemptAt
+	}
+	// The reservation and the collector's checkpoint are shared by the routes: another route's attempt says nothing
+	// about this one. An earlier version named no route and counted its reservation only on the key routes.
+	own := budget.Route == source || budget.Route == "" && !configured
+	if at := budget.AttemptAt; at != nil && budget.Route != "" && !own && !checkpoint.Before(*at) {
+		checkpoint = time.Time{}
 	}
 	// The dispatcher reserves the attempt before the collector writes its own checkpoint, so a read
 	// interrupted between the two left only the reservation (AUD-04).
-	if at := budget.AttemptAt; at != nil && at.After(checkpoint) && !zaiAttemptPublished(p, *at) {
+	if at := budget.AttemptAt; own && at != nil && at.After(checkpoint) && !zaiAttemptPublished(p, budget) {
 		checkpoint = *at
 	}
 	if note := zaiDeferredAt(p.Cache, source); !note.IsZero() && !note.Before(checkpoint) {

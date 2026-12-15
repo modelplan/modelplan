@@ -68,7 +68,7 @@ func TestDoctorZaiReservationWithoutCheckpointIsAnUnfinishedAttempt(t *testing.T
 			if r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai"); r.Cause != "not_read" || r.Refresh == nil || r.Refresh.Source != source || r.Refresh.Dispatched == nil || *r.Refresh.Dispatched {
 				t.Fatalf("before any attempt: %+v, refresh %+v", r, r.Refresh)
 			}
-			if _, err := startReaderAttempt(context.Background(), cache, "zai", now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
+			if _, err := startReaderAttempt(context.Background(), cache, "zai", source, now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			if at := loadZaiConfigState(cache).AttemptAt; !at.IsZero() {
@@ -98,7 +98,7 @@ func TestDoctorZaiReservationAfterAKeyRemovalIsAnUnfinishedAttempt(t *testing.T)
 			if err := writeAtomic(nativePath(cache), b); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := startReaderAttempt(context.Background(), cache, "zai", now.Add(-9*time.Minute), now.Add(-4*time.Minute)); err != nil {
+			if _, err := startReaderAttempt(context.Background(), cache, "zai", zaiPastedKey, now.Add(-9*time.Minute), now.Add(-4*time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			if err := RemoveManualKey(cache, "zai"); err != nil {
@@ -117,13 +117,53 @@ func TestDoctorZaiReservationAfterAKeyRemovalIsAnUnfinishedAttempt(t *testing.T)
 			if r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai"); r.Refresh == nil || r.Refresh.Source != zaiProviderFile || r.Refresh.Result != "not_read" {
 				t.Fatalf("the erased reading's reservation reads as %+v, refresh %+v", r, r.Refresh)
 			}
-			if _, err := startReaderAttempt(context.Background(), cache, "zai", later, later.Add(5*time.Minute)); err != nil {
+			if _, err := startReaderAttempt(context.Background(), cache, "zai", zaiProviderFile, later, later.Add(5*time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			r := diagnosticRow(t, ReaderDiagnostics(p, later.Add(time.Second)), "zai")
 			if r.State != "unavailable:reader_error:timeout" || r.Refresh == nil || r.Refresh.Result != "timeout" || r.Refresh.Dispatched != nil {
 				t.Fatalf("a reservation after the removal reads as %+v, refresh %+v", r, r.Refresh)
 			}
+		})
+	}
+}
+
+// AUD-04 (macrevb-1866-2): the ZCode routes share one reservation and one checkpoint. A read interrupted on one route is
+// no attempt of the route selected after it.
+func TestDoctorZaiReservationCountsOnlyForItsRoute(t *testing.T) {
+	for _, reached := range []string{"reservation", "checkpoint"} {
+		t.Run(reached, func(t *testing.T) {
+			p, cache := b15ZaiAdmitted(t)
+			now := time.Now().UTC()
+			interrupt := func(route string, at time.Time) {
+				t.Helper()
+				if _, err := startReaderAttempt(context.Background(), cache, "zai", route, at, at.Add(5*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				if reached == "checkpoint" && !saveZaiConfigState(cache, zaiConfigState{SchemaVersion: 1, AttemptAt: at, NextAt: at.Add(5 * time.Minute)}) {
+					t.Fatal("save")
+				}
+			}
+			expect := func(source, result string, dispatched bool) {
+				t.Helper()
+				r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+				if r.Refresh == nil || r.Refresh.Source != source || r.Refresh.Result != result || (r.Refresh.Dispatched != nil) != dispatched {
+					t.Fatalf("want %s on %s, got %+v, refresh %+v", result, source, r, r.Refresh)
+				}
+			}
+			interrupt(zaiProviderFile, now.Add(-time.Minute))
+			expect(zaiProviderFile, "timeout", false)
+			home, _ := os.UserHomeDir()
+			if err := os.Remove(filepath.Join(home, ".zcode", "v2", "provider_config.json")); err != nil { // its key wins over a login
+				t.Fatal(err)
+			}
+			writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true})
+			grantZCodeLogin(t)
+			grantZCodeKeychain(t, "allow")
+			p = ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+			expect(zaiSavedLogin, "not_read", true)
+			interrupt(zaiSavedLogin, now.Add(-10*time.Second))
+			expect(zaiSavedLogin, "timeout", false)
 		})
 	}
 }
@@ -249,7 +289,7 @@ func TestReview1794ProductionBudgetRecordsCause(t *testing.T) {
 	defer server.Close()
 	useClient(t, server, "api.z.ai")
 	now := time.Now().UTC()
-	if _, err := startReaderAttempt(context.Background(), cache, "zai", now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
+	if _, err := startReaderAttempt(context.Background(), cache, "zai", zaiProviderFile, now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	before, err := readReaderAttempt(cache, "zai")
