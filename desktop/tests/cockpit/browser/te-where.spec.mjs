@@ -58,7 +58,7 @@ test('MP1707-1 / B2: failed quota preserves scoped Where and Usage history while
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'Projects', exact: true }).click();
+  await page.getByRole('button', { name: 'Where', exact: true }).click();
   const sessions = page.locator('[data-role=te-where-sessions]');
   const projects = page.locator('[data-role=te-where-projects]');
   await expect(projects.locator('li strong')).toHaveText('10K');
@@ -86,7 +86,7 @@ test('TE Where shows sessions above projects and never gives the selected subscr
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data: usageData() })).toBe(true);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
-  const key = page.getByRole('button', { name: 'Projects' });
+  const key = page.getByRole('button', { name: 'Where' });
   await expect(key).toBeEnabled({ timeout: 2500 });
   await key.click();
   const sessions = page.locator('[data-role=te-where-sessions]');
@@ -137,7 +137,7 @@ test('Where clears the running marker when verified activity expires without a n
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.getByRole('button', { name: 'Where' }).click();
   const session = page.getByRole('row').filter({ hasText: 'Claude work' });
   await expect(session).toContainText('Running');
   expect(await receive('tick', { nowUnixMs: String(Date.parse(expiresAt)), reason: 'deadline' })).toBe(true);
@@ -161,7 +161,7 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.getByRole('button', { name: 'Where' }).click();
   const codex = page.getByRole('row').filter({ hasText: 'Codex work' });
   const claude = page.getByRole('row').filter({ hasText: 'Claude work' });
   await expect(codex.getByRole('cell', { name: 'Alpha M', exact: true })).toBeVisible({ timeout: 2000 });
@@ -194,7 +194,7 @@ test('MP1707-2: the Where midnight tick clears both Today lists until the next d
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data: usageData() })).toBe(true);
-  await page.getByRole('button', { name: 'Projects' }).press('Enter');
+  await page.getByRole('button', { name: 'Where' }).press('Enter');
   const sessions = page.locator('[data-role=te-where-sessions]');
   const projects = page.locator('[data-role=te-where-projects]');
   await expect(sessions).toContainText('Codex work');
@@ -225,7 +225,7 @@ async function openWhere(page, data, instant = now) {
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.getByRole('button', { name: 'Where' }).click();
   return {
     receive,
     sessions: page.locator('[data-role=te-where-sessions]'),
@@ -269,7 +269,7 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
   await expect(projects.locator('h2')).not.toHaveAttribute('aria-description', 'From the listed sessions');
   const keys = page.locator('[data-role=te-model-key]');
   const dial = page.locator('[data-role=te-dial]');
-  for (const name of ['Usage', 'Projects']) {
+  for (const name of ['Usage', 'Where']) {
     await page.getByRole('button', { name, exact: true }).click();
     await expect(keys.first()).toHaveAttribute('title', 'Bravo');
     await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
@@ -314,7 +314,7 @@ test('D698: the rich history-only fixture orders and enables scoped model keys o
   expect(await receive('display', { data })).toBe(true);
   const keys = page.locator('[data-role=te-model-key]');
   const dial = page.locator('[data-role=te-dial]');
-  for (const name of ['Usage', 'Projects']) {
+  for (const name of ['Usage', 'Where']) {
     await page.getByRole('button', { name, exact: true }).click();
     await expect(keys.first()).toHaveAttribute('title', 'Bravo');
     await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
@@ -370,7 +370,7 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
   await expect(sessions.getByRole('row')).toHaveCount(0);
   await expect(projects.locator('li')).toHaveCount(0);
   await expect(projects.locator('h2')).toContainText('0 sessions');
-  for (const name of ['Usage', 'Projects']) {
+  for (const name of ['Usage', 'Where']) {
     await go(name);
     await expect(keys.first()).toHaveAttribute('title', 'Alpha');
     await expect(keys.nth(1)).toBeDisabled();
@@ -378,7 +378,7 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
   }
 
   await go('7 days');
-  for (const name of ['Usage', 'Projects']) {
+  for (const name of ['Usage', 'Where']) {
     await go(name);
     await expect(keys.first()).toHaveAttribute('title', 'Bravo');
     await expect(keys.nth(1)).toHaveAttribute('title', 'Alpha');
@@ -648,7 +648,7 @@ test('ghglm-1709-8: Where names models supplied by either published list', async
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.getByRole('button', { name: 'Where' }).click();
   const sessions = page.locator('[data-role=te-where-sessions]');
   await expect(sessions).toContainText('Charlie', { timeout: 2000 });
   await expect(sessions).toContainText('Alpha');
