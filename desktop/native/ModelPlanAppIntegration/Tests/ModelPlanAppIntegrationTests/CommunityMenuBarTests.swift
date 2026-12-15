@@ -6,6 +6,7 @@ import ModelPlanCore
 import ModelPlanDock
 import ModelPlanShell
 import ModelPlanSettings
+import ModelPlanWire
 @testable import ModelPlanCommunityHost
 @testable import ModelPlanAppIntegration
 
@@ -136,6 +137,52 @@ import ModelPlanSettings
         XCTAssertEqual(changed.map { $0 % 40 }.max(), 35)
         XCTAssertEqual(changed.map { $0 / 40 }.min(), 3)
         XCTAssertEqual(changed.map { $0 / 40 }.max(), 10)
+    }
+
+    /// P2-38: the dot is a template: system-tinted like the mark, so the light and the dark menu bar need no second
+    /// asset; the dot is opaque ink, at 2x the pixels x 28..35, y 3..10, and nothing else changes.
+    func testD831UnreadDotIsOpaqueTemplateInkInLightAndDarkMenuBar() throws {
+        let mark = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(rect: CGRect(x: 2, y: 8, width: 4, height: 4)).fill()
+            return true
+        }
+        func raster(_ name: NSAppearance.Name) throws -> NSBitmapImageRep {
+            let image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: 24, unread: true)
+            XCTAssertTrue(image.isTemplate)
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 48,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                let context = NSGraphicsContext(bitmapImageRep: rep)!
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = context
+                context.cgContext.scaleBy(x: 2, y: 2)
+                image.draw(in: CGRect(x: 0, y: 0, width: 20, height: 24))
+            }
+            return rep
+        }
+        let light = try raster(.aqua), dark = try raster(.darkAqua)
+        for y in 0..<48 {
+            for x in 0..<40 {
+                XCTAssertEqual(light.colorAt(x: x, y: y), dark.colorAt(x: x, y: y), "the template carries no appearance of its own (\(x),\(y))")
+            }
+        }
+        let centre = try XCTUnwrap(light.colorAt(x: 31, y: 6)?.usingColorSpace(.deviceRGB))
+        XCTAssertEqual(centre.alphaComponent, 1, accuracy: 0.01)
+        XCTAssertEqual(centre.redComponent, 0, accuracy: 0.01, "the dot is the mark's ink, not orange or red")
+        XCTAssertEqual(light.colorAt(x: 27, y: 6)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing left of the dot")
+        XCTAssertEqual(light.colorAt(x: 36, y: 6)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing right of the dot")
+    }
+
+    /// P2-38 / P2-29: the engine's set is the only source; no set, an empty set and a rows frame without the field show no dot.
+    func testD831UnreadDotFollowsTheEngineSetOnly() throws {
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(nil))
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: [])))
+        let record = try WireUnreadRecord(id: String(repeating: "a", count: 32), source: "quota", subscriptionRef: String(repeating: "b", count: 16),
+            windowId: "weekly", severity: .warning, expiresAt: try WireTimestamp("2026-12-15T20:00:00Z"))
+        XCTAssertTrue(EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: [record])))
     }
 
     func testD831TEStatusMenuOrderAndShortcuts() {
