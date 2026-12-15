@@ -125,9 +125,9 @@ public enum EngineDeadlineFacts {
             include(row.expiresAt)
             for account in accounts {
                 include(account.freshUntil)
-                // Q1 (windowDeadlinesV1): the engine's own next change and each window's display deadline; absent from an
-                // older engine, which leaves the deadlines above as they were.
+                // Q1 (windowDeadlinesV1): an earlier next change may wake the host before either a window or the wallet expires.
                 if let change = EngineResetTimestampContract.date(account.nextChangeAt) { includeDate(change) }
+                if let until = EngineResetTimestampContract.date(account.credits?.displayUntil) { includeDate(until) }
                 for window in account.windows {
                     if let until = EngineResetTimestampContract.date(window.displayUntil) { includeDate(until) }
                 }
@@ -431,7 +431,7 @@ public enum EngineDeadlineFacts {
             if let resetCount { reserve.append(resetCount.row) }
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
-               let credits=account.credits,let balance=credits.balance,balance.isFinite,balance >= 0 {
+               let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
                 let lastKnown = account.valueState == .retained || row.state != .fresh ||
                     (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                     (date(account.freshUntil).map { context.now >= $0 } ?? false)
@@ -609,8 +609,10 @@ public enum EngineDeadlineFacts {
             }
             var planName: String = member.account.plan.name.map { text($0) } ?? ""
             // S9: "only the balance is shown" (usage_not_reported) holds on the Settings line too.
-            if settingsOnlyIDs.contains(member.id), let balance = settingsBalance(member.account) {
+            if settingsOnlyIDs.contains(member.id), let credits = displayableCredits(member.account, now: context.now),
+               let balance = settingsBalance(credits) {
                 planName = planName.isEmpty ? balance : planName + " · " + balance
+                if let until = date(credits.displayUntil) { keptBoundaries.append(until) }
             }
             return SettingsSubscription(id: member.id,
                 name: .init(member.name(english: true), member.name(english: false)),
@@ -753,10 +755,13 @@ public enum EngineDeadlineFacts {
         if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(value, code: code, english: english) { return money }
         return M5CreditsDisplayFormat.moneyText(value, english: english)
     }
+    private func displayableCredits(_ account: RowsAccount, now: Date) -> RowsCredits? {
+        guard let credits = account.credits, date(credits.displayUntil).map({ now < $0 }) ?? true else { return nil }
+        return credits
+    }
     /// S9: a reported money balance for a Settings-only line ("$0.00"); nil without a finite money balance.
-    private func settingsBalance(_ account: RowsAccount) -> String? {
-        guard let credits = account.credits, let balance = credits.balance, balance.isFinite, balance >= 0,
-              credits.unit == "money" else { return nil }
+    private func settingsBalance(_ credits: RowsCredits) -> String? {
+        guard let balance = credits.balance, balance.isFinite, balance >= 0, credits.unit == "money" else { return nil }
         if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(balance, code: code, english: english) { return money }
         return M5CreditsDisplayFormat.moneyText(balance, english: english)
     }
@@ -960,8 +965,9 @@ public enum EngineDeadlineFacts {
         }
         // D544: an API account has no quota window; its one ring is the balance against the chosen basis, with no
         // reset or time dots (no resetsAt, no duration). With no denominator the readout is the money itself.
+        let credits = displayableCredits(account, now: now)
         var apiBalance = false
-        if account.kind == .api, accountCurrent, let credits = account.credits, let balance = credits.balance, balance.isFinite, balance >= 0 {
+        if account.kind == .api, accountCurrent, let credits, let balance = credits.balance, balance.isFinite, balance >= 0 {
             apiBalance = true
             input.balanceReadout = Self.apiMoneyText(credits, balance, english: english)
             let choice = apiBalanceBasis(member.id)
@@ -974,7 +980,7 @@ public enum EngineDeadlineFacts {
         }
         // D228: a current balance-only reading (Grok's X Subscription: a balance, no usage percentage) is a
         // successful read. Its quota stays unknown ("--"), but the card is not presented as a failed one.
-        let balanceOnly = accountCurrent && row.reason.code == .usageNotReported && account.credits?.balance != nil &&
+        let balanceOnly = accountCurrent && row.reason.code == .usageNotReported && credits?.balance != nil &&
             input.windows.allSatisfy { $0.remainingPercent == nil }
         input.dataState = currentReading || balanceOnly || apiBalance ? .fresh : keptReading ? .stale : .unavailable
         if source.dockContent.status == .ready, accountCurrent, member.isStable, let ref=member.subscriptionRef {

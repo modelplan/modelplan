@@ -38,7 +38,7 @@ private actor ReserveJourneyClient: EngineClient {
 @MainActor final class ReserveTruthNoWindowTests: XCTestCase {
     private enum FixtureState { case fresh, retained, retainedExpired, unknownDeadline, malformedDeadline, currentUnknownDeadline, currentMalformedDeadline, currentAccountMissing, currentAccountMalformed, currentWindowMissing, currentWindowMalformed, currentWindowMissingObservation, atExpiry, expired, refreshed, revoked, revokedWithValues, revokedFreshWithValues, retiredWithValues }
     private enum ProofMutation { case fallbackMember, unknownBound, unrecognizedBound, unknownUnbound, duplicateFallback, duplicateRef, missingLatch, nonStaleLatch, missingReset, absentReset, malformedReset, missingWeeklyReset, absentWeeklyReset, malformedWeeklyReset, mismatchReset, laterReset, missingValidUntil, malformedValidUntil, futureAccountObservation, malformedAccountObservation, futureWindowObservation, malformedWindowObservation, duplicateWindowID }
-    private func projection(balance: Any?, unit: String, english: Bool, state: FixtureState = .fresh, clearAfter: Bool = false, mixedTransition: Bool = false, deadlineOnlyMixed: Bool = false, mixedOneRetained: Bool = false, multiWindowTransition: Bool = false, proofTwoWindows: Bool = false, proofMutation: ProofMutation? = nil, overrideNow: Date? = nil, resetEvents: [EngineResetEvent] = [], replacementEvents: [EngineResetEvent]? = nil, currency: String? = nil, usageNotReported: Bool = false, balanceOnlyNoWindows: Bool = false, providerProbe: ((EngineDockContentProvider, DockContent, Date) -> Void)? = nil, deadlineProbe: (([RowsRow], Date) -> Void)? = nil) async throws -> (DockInstrumentInput?, DockCardRow?) {
+    private func projection(balance: Any?, unit: String, english: Bool, state: FixtureState = .fresh, clearAfter: Bool = false, mixedTransition: Bool = false, deadlineOnlyMixed: Bool = false, mixedOneRetained: Bool = false, multiWindowTransition: Bool = false, proofTwoWindows: Bool = false, proofMutation: ProofMutation? = nil, overrideNow: Date? = nil, resetEvents: [EngineResetEvent] = [], replacementEvents: [EngineResetEvent]? = nil, currency: String? = nil, usageNotReported: Bool = false, balanceOnlyNoWindows: Bool = false, walletDeadline: Date? = nil, nextAccountChange: Date? = nil, providerProbe: ((EngineDockContentProvider, DockContent, Date) -> Void)? = nil, deadlineProbe: (([RowsRow], Date) -> Void)? = nil) async throws -> (DockInstrumentInput?, DockCardRow?) {
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures.appendingPathComponent("WireRowsSnapshot.json"))) as? [String: Any])
         var projection = root["projection"] as! [String: Any], row = (projection["rows"] as! [[String: Any]])[0]
@@ -76,6 +76,16 @@ private actor ReserveJourneyClient: EngineClient {
         account["windows"] = [window]
         account["credits"] = ["balance": balance ?? NSNull(), "unit": unit]
         if let currency { account["credits"] = ["balance": balance ?? NSNull(), "unit": unit, "currency": currency] }
+        if let walletDeadline {
+            let stamp = ISO8601DateFormatter()
+            var credits = account["credits"] as! [String: Any]
+            credits["observedAt"] = stamp.string(from: walletDeadline.addingTimeInterval(-24 * 3600))
+            credits["displayUntil"] = stamp.string(from: walletDeadline)
+            account["credits"] = credits
+        }
+        if let nextAccountChange {
+            account["nextChangeAt"] = ISO8601DateFormatter().string(from: nextAccountChange)
+        }
         if usageNotReported { row["reason"] = ["code": "usage_not_reported", "text": ["en": "engine text", "zh": "engine text"]] }
         // Owner build 14e Grok reply: a current USD balance and no window at all.
         if balanceOnlyNoWindows { account["windows"] = [[String: Any]]() }
@@ -843,6 +853,33 @@ private actor ReserveJourneyClient: EngineClient {
         // Pure projection sequence, not a claim about a live store update or GUI rendering.
         XCTAssertEqual([retainedReading.readout, freshReading.readout], ["42.5%", "42.5%"])
         XCTAssertEqual([expiredReading.readout, refreshedReading.readout], ["--", "42.5%"])
+    }
+
+    func testWalletExpiresDuringNativeRecomputationWithoutAnotherSnapshot() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let firstWake = start.addingTimeInterval(30)
+        let walletDeadline = start.addingTimeInterval(60)
+        _ = try await projection(balance: 12.5, unit: "credits", english: true, overrideNow: start,
+                                 walletDeadline: walletDeadline, nextAccountChange: firstWake,
+                                 providerProbe: { provider, content, _ in
+            let member = "aaaaaaaaaaaaaaaa"
+            func wallet(in content: DockContent) -> DockCardRow? {
+                content.snapshot.presentationRows[member]?.additionalRows.first { $0.id == "credits" }
+            }
+            XCTAssertEqual(wallet(in: content)?.value, "13 credits")
+            XCTAssertEqual(provider.recomputeDeadline, .scheduled(firstWake, hasUnknownDeadline: false))
+
+            let afterFirstWake = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: firstWake))
+            XCTAssertEqual(wallet(in: afterFirstWake.content)?.value, "13 credits")
+            XCTAssertEqual(afterFirstWake.deadline, .scheduled(walletDeadline, hasUnknownDeadline: false))
+
+            for now in [walletDeadline, walletDeadline.addingTimeInterval(120)] {
+                let expired = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: now))
+                XCTAssertNil(wallet(in: expired.content))
+                let input = expired.content.snapshot.inputs.first { $0.id == member }
+                XCTAssertEqual(input?.windows.first?.remainingPercent, 42.5)
+            }
+        })
     }
 
     // Empty and unrecognized units are decoder-boundary inputs; the current
