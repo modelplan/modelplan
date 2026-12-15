@@ -325,29 +325,39 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var refreshAfterHiddenDisplay = false
   private var appearanceGate = CockpitAppearanceGate()
   private var pendingFreshnessReason: CockpitDeadlineReason?
-  private struct OutboundMessage { let code: String, raw: String }
-  private lazy var orderedDelivery: CockpitOrderedDelivery<OutboundMessage> = CockpitOrderedDelivery<OutboundMessage>(
-    answered: { [weak self] in self?.pageAnswered() }) { [weak self] message, complete in
+  /// W1: the page's outbound delivery, clear wait and backlog (CockpitPageDelivery). The window keeps occlusion,
+  /// show/hide, invalidation and teardown.
+  private lazy var delivery = CockpitPageDelivery(bridge: bridge, host: deliveryHost())
+  private func deliveryHost() -> CockpitPageDelivery.Host {
+    let host = CockpitPageDelivery.Host(
+      web: { [weak self] in self?.web },
+      ending: { [weak self] in self?.ending ?? true },
+      answered: { [weak self] in self?.pageAnswered() },
+      late: { [weak self] cause in self?.pageLate(cause) },
+      report: { [weak self] failure, site, line in self?.fail(failure, at: site, line: line) },
+      resendPlugins: { [weak self] in
+        guard let self, self.pluginsResend else { return }
+        self.pluginsResend = false; self.publishPluginState()
+      },
+      resend: { [weak self] pending in
+        guard let self else { return }
+        if pending.visibility { self.lastVisibility = nil; self.visibilityChanged() }
+        if pending.appearance, !self.ending { self.publishAppearance() }
+        if let reason = pending.tick, !self.ending { self.sendFreshnessTick(reason) }
+        if pending.display, !self.ending { self.onReady?() }
+      })
     #if MODELPLAN_TEST_ONLY_SPI
-    if let fake = self?.verificationNoWindowDelivery { fake(message.raw, complete); return }
-    #endif
-    guard let web = self?.web else { complete(.missing); return }
-    web.callAsyncJavaScript(message.code, arguments: ["raw": message.raw], in: nil, in: .page) { result in
-      Task { @MainActor in
-        switch result {
-        case .success(let accepted):
-          if accepted as? String == "accepted" { complete(.accepted) }
-          else if accepted as? String == "missing" { complete(.missing) }
-          else {
-            // "rejected:<code>": the page's fixed code path for the refusal, never message content.
-            let code = (accepted as? String).flatMap { $0.hasPrefix("rejected:") ? String($0.dropFirst(9)) : nil } ?? "unknown"
-            self?.lastRejectCode = String(code.filter { $0.isLetter || $0.isNumber || $0 == "." }.prefix(40))
-            complete(.rejected)
-          }
-        case .failure: complete(.failed)
-        }
-      }
+    var spi = host
+    spi.fake = { [weak self] in self?.verificationNoWindowDelivery }
+    spi.refuseSubmission = { [weak self] in
+      guard let self, self.verificationRefuseSubmissions > 0 else { return false }
+      self.verificationRefuseSubmissions -= 1; return true
     }
+    spi.rejectCode = { [weak self] in self?.verificationRejectCode }
+    return spi
+    #else
+    return host
+    #endif
   }
   private var visibilityTimeout: CockpitTimerHandle?
   private var visibilityFence = CockpitVisibilityFence()
@@ -450,7 +460,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let now = monotonicNow()
     if health.expect(at: now) {
       CockpitFailureLog.record("page-late cause=\(cause) ready=\(bridge.ready) displayPending=\(bridge.hasPendingDisplay) "
-        + "outstanding=\(orderedDelivery.outstanding) reject=\(lastRejectCode)")
+        + "outstanding=\(delivery.outstanding) reject=\(delivery.lastRejectCode)")
     }
     startProbing()
   }
@@ -526,10 +536,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     CockpitFailureLog.record("reading-delayed=\(value) cause=\(cause)")
     onReadingDelayed?(value)
   }
-  /// Page-side code path of the last rejected host message (bridge.ts `lastReject`).
-  private var lastRejectCode = "none"
   /// The kind of the last refusal the page survived (recovery step 2b); step 4 reads it for data retries.
-  public private(set) var lastRejectionKind: CockpitRecoveryPolicy.RejectionKind?
+  public var lastRejectionKind: CockpitRecoveryPolicy.RejectionKind? { delivery.lastRejectionKind }
   private var tickRetries = 0
   private static let maxTickRetries = 3
   /// A tick the page refuses only because its own visibility has not caught up (document still hidden, no
@@ -537,10 +545,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// events. Retry it shortly. Any other refusal leaves the page as it was (recovery contract): the next display,
   /// visibility or show tick brings it up to date.
   private func retryRejectedTick(_ reason: CockpitDeadlineReason) -> Bool {
-    guard lastRejectCode.hasPrefix("tick."), lastRejectCode != "tick.view", tickRetries < Self.maxTickRetries else { return false }
+    guard delivery.lastRejectCode.hasPrefix("tick."), delivery.lastRejectCode != "tick.view", tickRetries < Self.maxTickRetries else { return false }
     tickRetries += 1
     receiptWatchdog.cancel()
-    CockpitFailureLog.record("page-resync tick retry=\(tickRetries) code=\(lastRejectCode)")
+    CockpitFailureLog.record("page-resync tick retry=\(tickRetries) code=\(delivery.lastRejectCode)")
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(120))
       guard let self, !self.ending else { return }
@@ -560,20 +568,18 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       guard let id = bridge.currentDeadlineTrigger else { throw CockpitBridgeError.unavailable }
       receiptWatchdog.wait(for: id)
       // Recovery step 3: a newer tick replaces a queued older one (only the latest trigger is current anyway).
-      send(raw, coalesce: "tick", isCurrent: { [weak self] in self?.bridge.isCurrentDeadlineTrigger(id) == true },
+      delivery.send(raw, coalesce: "tick", isCurrent: { [weak self] in self?.bridge.isCurrentDeadlineTrigger(id) == true },
            onAccepted: { [weak self] in self?.tickRetries = 0 },
            onRejected: { [weak self] in self?.retryRejectedTick(reason) ?? false },
            dropped: { [weak self] in
         guard let self else { return }
         if self.receiptWatchdog.currentID == id { self.receiptWatchdog.cancel() }
-        self.backlog.tick = reason
+        self.delivery.backlog.tick = reason
       })
     } catch { degrade("tick", error: error) }
   }
   private var lastVisibility: CockpitVisibility?
   private var openedAt: TimeInterval?
-  private var clearWaiter: CheckedContinuation<Void, Never>?
-  private var deadline: Task<Void, Never>?
   private var ending = false
   public var onReady: (() -> Void)?
   /// D88: the attachment, or the settled open, changed. Fired after a detach, a put back, a drop and the
@@ -645,7 +651,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     /// G3-86: the next this many submissions are refused as a full delivery queue refuses them.
     var verificationRefuseSubmissions = 0
     /// Calls admitted to the ordered delivery and not completed yet, the active one included.
-    var verificationOutstanding: Int { orderedDelivery.outstanding }
+    var verificationOutstanding: Int { delivery.outstanding }
     /// A data-deadline tick for the given reason, as the deadline driver or a wake would send it.
     func verificationFreshnessTick(_ reason: CockpitDeadlineReason) { sendFreshnessTick(reason) }
     /// Actions are admitted only from the key window (`CockpitVisibility.active`), so a window that is shown for
@@ -1006,6 +1012,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     panel.delegate = self
     // D510: Minimize / Command-M is the close control's gesture, never a miniaturize.
     panel.onHideRequest = { [weak self] in self?.requestClose() }
+    // F05: Command-W is the page's close gesture; a page that cannot take keys (loading, or blocked by a clear while the
+    // engine restarts) never sees it, so the window closes it then.
+    panel.onCloseKey = { [weak self] in
+      guard let self, self.shown, !self.ending, self.bridge.blocked else { return false }
+      self.requestClose(); return true
+    }
     panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
     let root = NSView(frame: .zero)
     root.addSubview(view)
@@ -1146,7 +1158,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       // Recovery step 3: one active display plus the latest replacement. A newer display replaces a queued older one
       // at the back of the queue, so a reply stream never fills it; host sequence order is kept (the newest message
       // carries the highest sequence).
-      send(raw, coalesce: "display", isCurrent: { [weak self] in self?.bridge.isCurrentDisplay(id) == true }, onRejected: { [weak self] in
+      delivery.send(raw, coalesce: "display", isCurrent: { [weak self] in self?.bridge.isCurrentDisplay(id) == true }, onRejected: { [weak self] in
         // Recovery contract: a refused display leaves the last rendered data in place; no receipt is awaited for it.
         guard let self else { return false }
         if self.receiptWatchdog.currentID == id { self.receiptWatchdog.cancel() }
@@ -1169,7 +1181,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         if self.receiptWatchdog.currentID == id { self.receiptWatchdog.cancel() }
         self.bridge.abandonDisplay(id)
         if !self.bridge.hasPendingDisplay { self.renderWatchdog.cancel() }
-        self.backlog.display = true
+        self.delivery.backlog.display = true
         if wasCurrent { self.onDisplayAbandoned?() }
       })
     } catch { degrade("display", error: error); onDisplayAbandoned?() }
@@ -1178,10 +1190,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// or complete view disposal. An unknown floor remains blocked after receipt.
   public func clearPrivateViews(adopting context: CockpitEngineContext? = nil) async {
     freshnessDriver.hide(); freshnessDriver.invalidate(); bridge.cancelDeadlineReports(); visibilityFence.invalidate()
-    orderedDelivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
+    delivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
     // A clear empties the page's placement: nothing it ran before is restored by a later visible update (S3).
     forgetPluginDelivery(); stopPluginSampling(); pageRunning = []
-    receiptWatchdog.cancel(); renderWatchdog.cancel(); backlog = BacklogResync()
+    receiptWatchdog.cancel(); renderWatchdog.cancel(); delivery.backlog = .init()
     visibilityTimeout?.cancel(); visibilityTimeout = nil
     freshnessHasRendered = false; pendingFreshnessReason = nil
     pauseHealth(); setReadingDelayed(false, cause: "clear")
@@ -1192,128 +1204,19 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #else
     let hasPage = web != nil
     #endif
-    guard hasPage, bridge.ready, clearWaiter == nil else {
+    guard hasPage, bridge.ready, !delivery.clearPending else {
       discard()
       return
     }
     do {
       let message = try bridge.clear(adopting: context)
-      await withCheckedContinuation { continuation in
-        clearWaiter = continuation
-        deadline = Task { @MainActor [weak self] in
-          do { try await Task.sleep(for: .seconds(2)) } catch { return }
-          self?.fail(.clearDeadline)
-        }
-        send(message, clear: true)
-      }
+      await delivery.clear(message)
     } catch { fail(.clearRejected, error: error) }
-  }
-  /// G3-86: what a skipped update needs once the queue moves again. The page keeps showing its last state.
-  private struct BacklogResync { var display = false, visibility = false, appearance = false; var tick: CockpitDeadlineReason? }
-  private var backlog = BacklogResync()
-  /// Consecutive messages the ordered queue refused, reset by any accepted delivery (logged; never fatal).
-  private var deliveryRefusals = 0
-  /// `onRejected` runs when the page refused a delivered message; returning true means the caller recovers
-  /// (a retry). Otherwise `pageRejected` classifies the refusal: only a refused load or clear, or a page that unloaded
-  /// itself, ends the page. `dropped` runs when the ordered queue refuses the message before delivery: the caller
-  /// undoes its wait and marks what to resend.
-  private func send(_ raw: String, clear: Bool = false, bootstrap: Bool = false, coalesce: String? = nil,
-                    isCurrent: (() -> Bool)? = nil, onAccepted: (() -> Void)? = nil,
-                    onRejected: (() -> Bool)? = nil, onFailed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
-    let web = self.web
-    #if MODELPLAN_TEST_ONLY_SPI
-    let noWindowTest = web == nil && verificationNoWindowDelivery != nil
-    #else
-    let noWindowTest = false
-    #endif
-    guard web != nil || noWindowTest else { fail(.pageAPIUnavailable); return }
-    let context = bridge.context, revision = bridge.viewRevision
-    // JSON is an argument, never interpolated into executable JavaScript.
-    let body = clear
-      ? "if(!window.modelPlanCockpit)return 'missing';return window.modelPlanCockpit.clear(raw)===true?'accepted':'rejected:'+String((typeof window.modelPlanCockpit.reject==='function'?window.modelPlanCockpit.reject():null)||'none')"
-      : "if(!window.modelPlanCockpit)return 'missing';return window.modelPlanCockpit.receive(raw)===true?'accepted':'rejected:'+String((typeof window.modelPlanCockpit.reject==='function'?window.modelPlanCockpit.reject():null)||'none')"
-    let code = (bootstrap ? "await import('modelplan-cockpit://bundle/src/main.js');" : "") + body
-    #if MODELPLAN_TEST_ONLY_SPI
-    let refused = verificationRefuseSubmissions > 0
-    if refused { verificationRefuseSubmissions -= 1 }
-    #else
-    let refused = false
-    #endif
-    var submitted = false
-    if !refused { submitted = orderedDelivery.submit(OutboundMessage(code: code, raw: raw), coalesce: coalesce, isCurrent: { [weak self, weak web] in
-      guard let self else { return false }
-      #if MODELPLAN_TEST_ONLY_SPI
-      let targetMatches = noWindowTest ? (self.web == nil && self.verificationNoWindowDelivery != nil) : (web != nil && self.web === web)
-      #else
-      let targetMatches = web != nil && self.web === web
-      #endif
-      return targetMatches && !self.ending && self.bridge.context == context &&
-        self.bridge.viewRevision == revision && (isCurrent?() ?? true)
-    }, completed: { [weak self] result in
-      guard let self else { return }
-      switch result {
-      case .accepted: self.deliveryRefusals = 0; onAccepted?(); self.resyncAfterBacklog()
-      case .missing: self.fail(clear ? .clearRejected : .pageAPIUnavailable) // macrevb-981-3: a clear that cannot reach the bridge is a privacy disposal
-      case .rejected:
-        #if MODELPLAN_TEST_ONLY_SPI
-        if let code = self.verificationRejectCode { self.lastRejectCode = code }
-        #endif
-        // macrevb-998-4: every refusal is typed, including the tick refusals that are retried below.
-        self.lastRejectionKind = CockpitRecoveryPolicy.rejectionKind(code: self.lastRejectCode)
-        CockpitFailureLog.record("page-reject code=\(self.lastRejectCode) kind=\(self.lastRejectionKind?.rawValue ?? "none")")
-        if onRejected?() != true { self.pageRejected(clear: clear, bootstrap: bootstrap) }
-      case .failed:
-        // The load call failing means the page module never ran. Any other call that threw was still answered by a
-        // live page (a dead process reports its termination separately), so the page keeps what it shows.
-        if bootstrap { self.fail(.javascriptFailed) }
-        else if clear { self.fail(.clearRejected) }
-        else { CockpitFailureLog.record("page-call-failed type=\(Self.messageType(raw)) kept=true"); onFailed?() }
-      }
-    }) }
-    guard !submitted else { return }
-    // G3-86 (14c C-01): a full queue used to end the cockpit as `localEncoding` after about a minute open. A refused
-    // update is skipped and resent when the queue moves. Recovery contract: a queue that stays full is a page that is
-    // not answering, which the probes decide; a count of refusals never ends the page.
-    deliveryRefusals += 1
-    CockpitFailureLog.record("delivery-skipped type=\(Self.messageType(raw)) outstanding=\(orderedDelivery.outstanding) "
-      + "consecutive=\(deliveryRefusals)")
-    dropped?()
-    pageLate("deliveryBacklog")
-  }
-  /// Recovery contract: a refusal proves the page answered. It ends the page only when the page cannot go on: a
-  /// refused load, a refused privacy clear, or a page that unloaded itself while refusing (bridge.ts).
-  private func pageRejected(clear: Bool, bootstrap: Bool) {
-    switch CockpitRecoveryPolicy.rejection(code: lastRejectCode, clear: clear, bootstrap: bootstrap) {
-    case .privacy: fail(.clearRejected)
-    case .pageGone: fail(bootstrap ? .messageRejected : .pageAPIUnavailable)
-    case .kept:
-      lastRejectionKind = CockpitRecoveryPolicy.rejectionKind(code: lastRejectCode)
-      CockpitFailureLog.record("page-reject-kept kind=\(lastRejectionKind?.rawValue ?? "none") code=\(lastRejectCode) displayPending=\(bridge.hasPendingDisplay)")
-    }
   }
   private static func errorDetail(_ error: Error) -> String {
     let name = CockpitFailureLog.errorName(error)
     guard let encoding = error as? EncodingError, case .invalidValue(_, let context) = encoding else { return name }
     return name + ".path=" + context.codingPath.map(\.stringValue).joined(separator: ".")
-  }
-  private static func messageType(_ raw: String) -> String {
-    guard let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
-      let type = object["type"] as? String, type.utf8.count <= 32, type.allSatisfy({ $0.isLetter }) else { return "unknown" }
-    return type
-  }
-  /// Resends what a refused update left stale, once the queue has room again.
-  private func resyncAfterBacklog() {
-    guard !ending, orderedDelivery.outstanding < 8 else { return }
-    if pluginsResend { pluginsResend = false; publishPluginState() }
-    let pending = backlog
-    guard pending.display || pending.visibility || pending.appearance || pending.tick != nil else { return }
-    backlog = BacklogResync()
-    CockpitFailureLog.record("delivery-resync display=\(pending.display) visibility=\(pending.visibility) "
-      + "appearance=\(pending.appearance) tick=\(pending.tick?.rawValue ?? "none")")
-    if pending.visibility { lastVisibility = nil; visibilityChanged() }
-    if pending.appearance, !ending { publishAppearance() }
-    if let reason = pending.tick, !ending { sendFreshnessTick(reason) }
-    if pending.display, !ending { onReady?() }
   }
   fileprivate func receivePorthole(_ message: WKScriptMessage) {
     guard message.webView === web, message.frameInfo.isMainFrame,
@@ -1350,10 +1253,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         onReady?()
         if !shown { warmPaint() }
       case .cleared:
-        deadline?.cancel()
-        deadline = nil
-        let waiter = clearWaiter
-        clearWaiter = nil
+        waitingVisibility = nil
+        let waiter = delivery.finishClear()
         if shown, bridge.queryTicket != nil {
           publishAppearance()
           lastVisibility = nil
@@ -1375,7 +1276,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         case .putBack: setAttached(true)
         case .shutterToggle:
           toggleShutter()
-        case .close: closeAnimated()
+        // F05: a close taken from a blocked page (a clear pending, or the restart waiting state) closes only a shown window.
+        case .close: if shown || !bridge.blocked { closeAnimated() }
         case .pluginsEdit(let state):
           // The page already shows this state; the host's echo of it is not sent back. A save that fails sends the
           // committed state again (CockpitPluginBridge), which differs from this one and so reaches the page.
@@ -1478,9 +1380,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     catch { recordRejectedBridgeMessage(); return nil }
   }
   private func suspendForHiddenPage() {
-    refreshAfterHiddenDisplay = refreshAfterHiddenDisplay || bridge.hasPendingDisplay || backlog.display
-    backlog = BacklogResync()
-    appearanceGate.deferUntilVisible(); cancelAppearanceWait(); orderedDelivery.invalidate(); forgetPluginDelivery()
+    refreshAfterHiddenDisplay = refreshAfterHiddenDisplay || bridge.hasPendingDisplay || delivery.backlog.display
+    delivery.backlog = .init()
+    appearanceGate.deferUntilVisible(); cancelAppearanceWait(); delivery.invalidate(); forgetPluginDelivery()
     freshnessDriver.hide(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil
     receiptWatchdog.cancel(); renderWatchdog.cancel()
     pauseHealth()
@@ -1595,7 +1497,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       health.resume()
       if shown, !bridge.ready, bootstrapCheck == nil, !health.isWaiting { armBootstrapCheck() }
     }
-    guard bridge.queryTicket != nil else { return }
+    guard bridge.queryTicket != nil else { publishWaitingVisibility(value); return }
     guard value != lastVisibility else { return }
     lastVisibility = value
     let retainVisibleSchedule = visible && freshnessDriver.isVisible
@@ -1620,7 +1522,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     })
     do {
       // Recovery step 3: the latest visibility replaces a queued older one (only the current fence token counts).
-      send(try bridge.setVisibility(value), coalesce: "visibility", isCurrent: { [weak self] in self?.visibilityFence.isCurrent(token) == true }, onAccepted: { [weak self] in
+      delivery.send(try bridge.setVisibility(value), coalesce: "visibility", isCurrent: { [weak self] in self?.visibilityFence.isCurrent(token) == true }, onAccepted: { [weak self] in
         guard let self else { return }
         #if MODELPLAN_TEST_ONLY_SPI
         if self.verificationHoldHiddenVisibilityReceipt, !visible { return }
@@ -1642,7 +1544,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       }, dropped: { [weak self] in
         guard let self else { return }
         self.visibilityTimeout?.cancel(); self.visibilityTimeout = nil
-        self.backlog.visibility = true
+        self.delivery.backlog.visibility = true
       })
     } catch { degrade("visibility", error: error) }
   }
@@ -1677,7 +1579,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       LaunchTimingLog.shared.mark("page-navigation-finish", detail: detail)
     }
     guard let shell = currentShell else { fail(.localEncoding); return }
-    do { send(try bridge.load(appearance, shell: shell), bootstrap: true) } catch { fail(.localEncoding, error: error) }
+    do { delivery.send(try bridge.load(appearance, shell: shell), bootstrap: true) } catch { fail(.localEncoding, error: error) }
   }
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail(.contentTerminated) }
   public func webView(
@@ -1769,7 +1671,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let wanted = newsWanted, force || wanted != newsSentValue,
       let raw = try? bridge.news(wanted) else { return }
     newsSentValue = wanted
-    send(raw, coalesce: "news", onRejected: { [weak self] in self?.newsSentValue = nil; return true },
+    delivery.send(raw, coalesce: "news", onRejected: { [weak self] in self?.newsSentValue = nil; return true },
          onFailed: { [weak self] in self?.newsSentValue = nil }, dropped: { [weak self] in self?.newsSentValue = nil })
   }
   /// D474 decision 3: the host's seen-subscriptions memory. Nil until the app sets it (then the page keeps every member).
@@ -1783,7 +1685,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       force || wanted != seenSentValue,
       let raw = try? bridge.seen(wanted) else { return }
     seenSentValue = wanted
-    send(raw, coalesce: "seen", onRejected: { [weak self] in self?.seenSentValue = nil; return true },
+    delivery.send(raw, coalesce: "seen", onRejected: { [weak self] in self?.seenSentValue = nil; return true },
          onFailed: { [weak self] in self?.seenSentValue = nil }, dropped: { [weak self] in self?.seenSentValue = nil })
   }
   /// b8-owner-55 (D549): the tools this Mac has (the engine's consent facts), for the empty state. Nil until the app sets it.
@@ -1799,7 +1701,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       force || wanted != detectedSentValue || detectedIdleWanted != detectedIdleSent,
       let raw = try? bridge.detected(wanted, idle: detectedIdleWanted) else { return }
     detectedSentValue = wanted; detectedIdleSent = detectedIdleWanted
-    send(raw, coalesce: "detected", onRejected: { [weak self] in self?.detectedSentValue = nil; return true },
+    delivery.send(raw, coalesce: "detected", onRejected: { [weak self] in self?.detectedSentValue = nil; return true },
          onFailed: { [weak self] in self?.detectedSentValue = nil }, dropped: { [weak self] in self?.detectedSentValue = nil })
   }
   private func publishPlugins(force: Bool = false) {
@@ -1812,7 +1714,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       self.pluginsInFlight = nil
       if resend { self.pluginsResend = true }
     }
-    send(raw, coalesce: "plugins",
+    delivery.send(raw, coalesce: "plugins",
          onAccepted: { [weak self] in
            settle(false)
            guard let self else { return }
@@ -1867,7 +1769,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       if self.pluginScreenWanted == nil { self.pluginScreenWanted = id }
       self.pluginsResend = true
     }
-    send(raw, coalesce: "pluginScreen",
+    delivery.send(raw, coalesce: "pluginScreen",
          onAccepted: { [weak self] in
            guard let self, self.pluginScreenInFlight == id else { return }
            self.pluginScreenInFlight = nil; self.publishPluginScreen()
@@ -1882,7 +1784,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// Plugin columns: one reading for a running plugin. Dropped while the page is hidden or has no plugin state.
   public func sendPluginData(id: String, data: [String: Any]) {
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.pluginData(id: id, data: data) else { return }
-    send(raw, onRejected: { true })
+    delivery.send(raw, onRejected: { true })
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection (a public model id, nil for a clear) selects the same model on
   /// the page's HUD, faders and porthole. Presentation only: a page that cannot show it keeps working.
@@ -1890,11 +1792,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public func fieldClosed() {
     porthole?.setFieldOpen(false)
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.fieldClosed() else { return }
-    send(raw, onRejected: { true })
+    delivery.send(raw, onRejected: { true })
   }
   public func selectModel(_ id: String?) {
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.setSelection(id) else { return }
-    send(raw, onRejected: { true })
+    delivery.send(raw, onRejected: { true })
   }
   public func updateScope(_ key:String) {
     guard key != scope, CockpitMemberScopes.isValidKey(key) else { return }
@@ -1933,7 +1835,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     updateAvailable = value
     guard bridge.ready, !bridge.blocked, !ending, let shell = currentShell else { return }
     do {
-      send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
+      delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
   }
   /// b8-owner-63: the engine has not answered this page's read for a while (a busy Mac); the waiting line says so.
@@ -1946,12 +1848,22 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // b15: on a page cleared to an unknown floor, busy decides whether its waiting state is shown or withdrawn.
     if shown, bridge.clearedAwaitingFloor { visibilityChanged() }
   }
+  /// F05: the visibility last sent to the restart waiting state (reset by each clear receipt).
+  private var waitingVisibility: CockpitVisibility?
+  /// F05: the restart waiting state holds no private view, so it is told the window's visibility and key state as it
+  /// changes. A window that lost key during the clear gets its keys (Close among them) back when it is key again, instead
+  /// of an inert page until the engine returns. Nothing else (appearance, freshness, data) follows from this receipt.
+  private func publishWaitingVisibility(_ value: CockpitVisibility) {
+    guard shown, restartWaitShown, value != waitingVisibility, let raw = try? bridge.setVisibility(value) else { return }
+    waitingVisibility = value
+    delivery.send(raw, coalesce: "visibility")
+  }
   /// b15: the engine restarts and this shown page was cleared to an unknown floor: it shows its waiting state.
   private var restartWaitShown: Bool { engineBusy && bridge.ready && !bridge.disposed && bridge.clearedAwaitingFloor }
   private func publishBusyShell() {
     guard bridge.ready, !bridge.blocked || bridge.clearedAwaitingFloor, !ending, let shell = currentShell else { return }
     do {
-      send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
+      delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
   }
   private var memberRefreshActive = false
@@ -1960,7 +1872,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     memberRefreshActive = value
     guard bridge.ready, !bridge.blocked, !ending, let shell = currentShell else { return }
     do {
-      send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
+      delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
   }
   private var currentShell: CockpitShellState? {
@@ -1987,7 +1899,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       if !behindPendingDisplay, let id = bridge.currentAppearanceTrigger {
         // Keep the previously admitted deadline until this repaint reports a replacement.
         receiptWatchdog.wait(for: id)
-        send(raw, isCurrent: { [weak self] in self?.bridge.isCurrentAppearance(id) == true }, onAccepted: { [weak self] in
+        delivery.send(raw, isCurrent: { [weak self] in self?.bridge.isCurrentAppearance(id) == true }, onAccepted: { [weak self] in
           guard let self else { return }
           // The page took it, but visibility or the deadline basis moved meanwhile: the gate stays deferred and the
           // next rendered, deadline or visibility receipt sends the appearance again. Never a page failure.
@@ -2001,17 +1913,17 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         }, dropped: { [weak self] in
           guard let self else { return }
           if self.receiptWatchdog.currentID == id { self.receiptWatchdog.cancel() }
-          self.backlog.appearance = true
+          self.delivery.backlog.appearance = true
         })
       } else {
         // A newer untriggered appearance or shell carries the whole state, so it replaces a queued older one.
-        send(raw, coalesce: "appearance", onAccepted: { [weak self] in
+        delivery.send(raw, coalesce: "appearance", onAccepted: { [weak self] in
           guard let self else { return }
           if self.appearanceGate.acknowledge(appearanceVersion) { self.cancelAppearanceWait() }
-        }, dropped: { [weak self] in self?.backlog.appearance = true })
+        }, dropped: { [weak self] in self?.delivery.backlog.appearance = true })
       }
       guard let shell = currentShell else { CockpitFailureLog.record("page-degraded at=shell layout=none"); return }
-      send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
+      delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
       visibilityChanged()
     } catch { degrade("appearance", error: error) }
   }
@@ -2753,7 +2665,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// #1756: open this tool's consent disclosure on the TE Deck (Glance's "Allow in the Deck").
   public func reviewConsent(_ tool: String) -> Bool {
     guard usesTE, web != nil, !ending, bridge.ready, !bridge.blocked, let raw = try? bridge.consentReview(tool: tool) else { return false }
-    send(raw)
+    delivery.send(raw)
     return true
   }
   public func flashEdge() {
@@ -2793,7 +2705,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // Audit A-2: the invalidation drops a display still queued behind an in-flight call. A re-open during the fade
     // confirms visibility on the same page, so it must ask for fresh data then, as a hidden page does.
     refreshAfterHiddenDisplay = refreshAfterHiddenDisplay || bridge.hasPendingDisplay
-    orderedDelivery.invalidate(); appearanceGate.deferUntilVisible(); cancelAppearanceWait()
+    delivery.invalidate(); appearanceGate.deferUntilVisible(); cancelAppearanceWait()
     forgetPluginDelivery(); stopPluginSampling()
     visibilityFence.invalidate(); visibilityTimeout?.cancel(); visibilityTimeout = nil
     receiptWatchdog.cancel(); renderWatchdog.cancel(); pauseHealth()
@@ -3073,7 +2985,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #endif
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.setIgnition(value) else { return }
     // A page that cannot paint the glow keeps working; the glow is decoration.
-    send(raw, onRejected: { true })
+    delivery.send(raw, onRejected: { true })
   }
   static func lerp(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
     CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
@@ -3088,7 +3000,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let detail: String = error.map { "error=\(Self.errorDetail($0)) " } ?? ""
     CockpitFailureLog.record("page-failure failure=\(failure.rawValue) at=\(site):\(line) ageMs=\(age.map(String.init) ?? "none") "
       + detail + "ready=\(bridge.ready) visible=\(visibilityFence.isConfirmedVisible) rendered=\(freshnessHasRendered) "
-      + "displayPending=\(bridge.hasPendingDisplay) occluded=\(lastVisibility?.occluded.description ?? "unknown") reject=\(lastRejectCode) "
+      + "displayPending=\(bridge.hasPendingDisplay) occluded=\(lastVisibility?.occluded.description ?? "unknown") reject=\(delivery.lastRejectCode) "
       + "recovery=\(failure.recovery.rawValue)")
     onFailure?(failure)
     discard()
@@ -3103,7 +3015,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     ending = true
     warmPaintEnd?.cancel(); warmPaintEnd = nil; warmPainting = false
     freshnessDriver.retire(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil
-    orderedDelivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
+    delivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
     visibilityFence.invalidate(); visibilityTimeout?.cancel(); visibilityTimeout = nil
     receiptWatchdog.cancel(); renderWatchdog.cancel(); pauseHealth()
     freshnessObservers.forEach { center, token in center.removeObserver(token) }
@@ -3125,10 +3037,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         "window.modelPlanCockpit?.receive(raw)", arguments: ["raw": raw], in: nil, in: .page,
         completionHandler: nil)
     }
-    deadline?.cancel()
-    deadline = nil
-    let waiter = clearWaiter
-    clearWaiter = nil
+    let waiter = delivery.finishClear()
     observers.forEach(NotificationCenter.default.removeObserver)
     observers.removeAll()
     web?.configuration.userContentController.removeScriptMessageHandler(forName: "cockpit")
@@ -3166,11 +3075,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
     item.action == #selector(NSWindow.performMiniaturize(_:)) ? onHideRequest != nil : super.validateUserInterfaceItem(item)
   }
+  /// F05: Command-W while the page cannot take it; returns whether the window closed for it.
+  var onCloseKey: (() -> Bool)?
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
        event.charactersIgnoringModifiers?.lowercased() == "m", onHideRequest != nil {
       onHideRequest?(); return true
     }
+    if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+       event.charactersIgnoringModifiers?.lowercased() == "w", onCloseKey?() == true { return true }
     return super.performKeyEquivalent(with: event)
   }
   /// G3-159: the transparent reserve under the hull; AppKit's constraint judges the window without it, so the hull

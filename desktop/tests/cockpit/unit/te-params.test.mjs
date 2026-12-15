@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: MIT
+// P2-11: the TE parameter table (desktop/shared/te/params/params.json) is the one source of every timing, curve, threshold and shader
+// constant of the TE shell (D833). TS and Swift are generated from it; a changed number moves the table and the generated files, nothing else.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build, check, TABLE_FILE, OUTPUTS } from '../../../shared/te/params/generate.mjs';
+import { readProtoParams, refreshDeclared } from '../fidelity/proto-params.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const SNAPSHOT = resolve(here, '../fidelity/snapshot/d26-proto.html');
+const table = () => JSON.parse(readFileSync(TABLE_FILE, 'utf8'));
+const lines = s => s.split('\n');
+const changedLines = (a, b) => { const x = lines(a), y = lines(b); assert.equal(x.length, y.length); return x.filter((l, i) => l !== y[i]).length; };
+
+test('D833: generated TS, Swift and scene files match the table (--check)', () => {
+  assert.deepEqual(check(), []);
+});
+
+test('D833: generation is deterministic: twice gives the same bytes', () => {
+  const a = build(table()), b = build(table());
+  for (const k of Object.keys(OUTPUTS)) assert.equal(a[k], b[k]);
+});
+
+test('D833: changing one number changes only that number in every generated file', () => {
+  const t = table();
+  const base = build(t);
+  t.tok26.lamp.on = t.tok26.lamp.on + 7;
+  const next = build(t);
+  for (const k of Object.keys(OUTPUTS)) {
+    const n = changedLines(base[k], next[k]);
+    assert.ok(n <= 1, k + ': ' + n + ' lines changed');
+  }
+  assert.equal(changedLines(base.ts, next.ts), 1);
+  assert.equal(changedLines(base.swift, next.swift), 1);
+});
+
+test('D833: Metal scenes read the shared light89 and LCD opening parameters', () => {
+  const t = table();
+  const initial = build(t);
+  t.light89.cast = 3.5;
+  t.lcdEdge.radii = [10, 7.6, 6.8, 4];
+  const changed = build(t);
+  for (const name of ['silverScene', 'blackScene']) {
+    const before = JSON.parse(initial[name]);
+    const after = JSON.parse(changed[name]);
+    assert.equal(after.prototypeSHA256, t.source.sha256);
+    assert.deepEqual(Object.keys(after.params).sort(), Object.keys(before.params).sort());
+    assert.deepEqual(after.params, { ...before.params, 'pocket.cast': 3.5 });
+    const wp = before.uniforms.uWP;
+    const outerLcd = wp.findIndex((_, i) => i % 4 === 0 && wp[i + 2] === 7 && wp[i + 3] > 3.5);
+    assert.ok(outerLcd >= 0);
+    assert.equal(wp[outerLcd], 9);
+    const updated = wp.slice();
+    updated[outerLcd] = 10;
+    assert.deepEqual(after.uniforms, { ...before.uniforms, uWP: updated });
+  }
+});
+
+test('D833: the sections the shell needs are in the table and in both languages', () => {
+  const t = table(), out = build(t);
+  assert.deepEqual(Object.keys(t.tok26.wgHide).sort(), ['arrival', 'collapse', 'dwell', 'eventMs', 'leave', 'reveal', 'slackPt', 'slidePt', 'sliverPt', 'wakePt']);
+  for (const key of ['light89', 'lcdEdge', 'knobAddendum', 'wgHide']) {
+    assert.ok(out.ts.includes(key), 'TS lacks ' + key);
+    assert.ok(out.swift.includes(key.charAt(0).toUpperCase() + key.slice(1)), 'Swift lacks ' + key);
+  }
+  assert.ok(Object.keys(t.themes).includes('silver') && Object.keys(t.themes).includes('black'));
+});
+
+test('D833: section 16 LCD edge: the contour widths add up and the corner radii step inward', () => {
+  const e = table().lcdEdge;
+  assert.equal(Math.round((e.wall + e.seal + e.print) * 1000) / 1000, e.total);
+  assert.equal(e.total, 6);
+  assert.equal(e.radii.length, 4);
+  for (let i = 1; i < e.radii.length; i++) assert.ok(e.radii[i] < e.radii[i - 1]);
+});
+
+test('D833: knob addendum: the tune-on-device values are listed and exist', () => {
+  const t = table(), k = t.knobAddendum;
+  assert.ok(t.knobAddendum.tuneOnDevice.length > 0);
+  for (const name of k.tuneOnDevice) assert.ok(name in k.values, 'unknown tuned value ' + name);
+  assert.equal(k.values.detentDeg, 60);
+  assert.equal(k.values.changeAtDetents, 0.56);
+  assert.equal(k.values.backAtDetents, 0.44);
+});
+
+test('D833: the table records the sha256 of the frozen prototype, which is not in the repository', () => {
+  const src = JSON.parse(readFileSync(resolve(here, '../fidelity/snapshot/source.json'), 'utf8'));
+  assert.equal(table().source.sha256, src.sha256);
+  assert.match(table().source.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(table()).includes('<html'));
+});
+
+const skip = existsSync(SNAPSHOT) ? false : 'no prototype snapshot';
+test('D833: the declared sections equal the prototype (timing table, light89, section 16)', { skip }, () => {
+  const src = readFileSync(SNAPSHOT, 'utf8');
+  assert.equal(createHash('sha256').update(src).digest('hex'), table().source.sha256);
+  const p = readProtoParams(src), t = table();
+  assert.deepEqual(t.tok26, p.tok26);
+  assert.deepEqual(t.light89, p.light89);
+  for (const k of ['wall', 'seal', 'print']) assert.equal(t.lcdEdge[k], p.lcdEdge[k]);
+});
+
+test('D833: reading the prototype twice gives byte-identical table text', { skip }, () => {
+  const src = readFileSync(SNAPSHOT, 'utf8');
+  assert.equal(refreshDeclared(table(), src), refreshDeclared(table(), src));
+  assert.equal(refreshDeclared(table(), src), readFileSync(TABLE_FILE, 'utf8'));
+});
+
+test('D833: the declared sections carry the sha256 of the prototype they were read from, and it is the table source', () => {
+  const x = table();
+  assert.match(x.declared.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(x.declared.sha256, x.source.sha256, 'measured tokens and declared parameters come from different prototypes: run npm run fidelity:params');
+});
+
+test('D833: refreshing declared sections from another snapshot updates them and the stamp together', { skip }, () => {
+  const src = readFileSync(SNAPSHOT, 'utf8').replace('lamp:{on:40,', 'lamp:{on:47,');
+  const out = JSON.parse(refreshDeclared(table(), src));
+  assert.equal(out.tok26.lamp.on, 47);
+  assert.equal(out.declared.sha256, createHash('sha256').update(src).digest('hex'));
+});
+
+test('D833: every dagger-marked knob value is listed for device tuning, in both generated languages', () => {
+  const t = table(), out = build(t);
+  for (const k of ['changeAtDetents', 'grabInnerPt', 'dragStartPt', 'abHoldMs', 'snapMs', 'stopOutDeg', 'stopOutPt', 'wheelFirstPt', 'wheelNextPt', 'wheelGapMs']) {
+    assert.ok(t.knobAddendum.tuneOnDevice.includes(k), k);
+    assert.ok(out.ts.includes('"' + k + '"') && out.swift.includes('"' + k + '"'), k + ' missing from generated output');
+  }
+});

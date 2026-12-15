@@ -20,7 +20,7 @@ import ModelPlanEngineClient
         let entry=app(store);await entry.prepare()
         addTeardownBlock { @MainActor in entry.composition.dock.close() }
         await entry.setDockShown(false,commit:{ _ in throw WriteFailed() })
-        XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Gauges. Check Settings and try again.")
+        XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Bar. Check Settings and try again.")
         let kept=await store.snapshot()
         XCTAssertTrue(kept.preferences.showDock)
         await entry.setDockShown(false)
@@ -141,7 +141,7 @@ import ModelPlanEngineClient
                 let dock=entry.composition.dock.menu().items
                 let dockTitles=dock.map { $0.isSeparatorItem ? "—" : $0.title }
                 let group=[en ? "Auto-Collapse" : "自动收起",en ? "Settings…" : "设置…",en ? "Reset Position" : "重置位置","—",en ? "Quit ModelPlan" : "退出 ModelPlan"]
-                XCTAssertEqual(dockTitles,enabled ? [en ? "Open Cockpit" : "打开驾驶舱","—"]+group : group)
+                XCTAssertEqual(dockTitles,enabled ? [en ? "Open Full Panel" : "打开完整面板","—"]+group : group)
                 XCTAssertFalse(dockTitles.contains { $0.contains("Hide") || $0.contains("隐藏") || $0.contains("Close") || $0.contains("关闭") })
                 let toggle=try XCTUnwrap(dock.first { $0.title == (en ? "Auto-Collapse" : "自动收起") })
                 let storedAutoHide=await store.snapshot().preferences.autoHide

@@ -51,7 +51,7 @@ npm run fidelity:snapshot --prefix desktop/cockpit [-- <d26-proto.html>]   # def
 /home/dev/.local/bin/heavy --exclusive npm run fidelity:tokens --prefix desktop/cockpit
 ```
 
-- **Tokens** (`src/skins/te/design-tokens.json`, generated): per finish (silver, black) the box, colours, radii, shadows and press/release durations and curves of every mapped part, plus the thresholds and timings that live in code (press hold, knob px per detent and hysteresis, hold-compare delay, time-slider snap and return). `npm run test:fidelity` measures the built skin and fails on a difference that is not in `known-mismatches.json`, on a listed one whose prototype or skin value changed (each entry records both exact values), and on a listed one that is gone. The list changes only by seeding (`FIDELITY_SEED_KNOWN=1`), which is refused unless the list is missing or belongs to another prototype snapshot. `FIDELITY_STRICT=1` fails on any difference. The skin does not import the tokens yet.
+- **Tokens** (the measured part of the parameter table `desktop/shared/te/params/params.json`; see `desktop/shared/te/params/README.md`): per finish (silver, black) the box, colours, radii, shadows and press/release durations and curves of every mapped part, plus the thresholds and timings that live in code (press hold, knob px per detent and hysteresis, hold-compare delay, time-slider snap and return). `npm run test:fidelity` measures the built skin and fails on a difference that is not in `known-mismatches.json`, on a listed one whose prototype or skin value changed (each entry records both exact values), and on a listed one that is gone. The list changes only by seeding (`FIDELITY_SEED_KNOWN=1`), which is refused unless the list is missing or belongs to another prototype snapshot. `FIDELITY_STRICT=1` fails on any difference. The skin does not import the tokens yet.
 - **Fixtures** (`fixtures.mjs`): normal, pending consent, read failed, stale, warning, exhausted, multi-page; the default run has a scenario for each (rest state compared, then the first plan selected), and stale is listed as a prototype gap; each names the prototype's `D14.set({scen})` hook and the skin test-host scene. A fixture the prototype cannot show (stale) is reported as a prototype gap.
 - **Scenarios** (`scenarios.mjs`): press + release, press + pointercancel, right-click, page turn, knob drag across two detents + hold-compare + release, time-slider drag to half a detent + release. Both sides run the same script; the state trace records lit lamps, pressed keys, the effort detent, the small-LCD text and the time-slider position. Frames are taken at 0/40/80/160 ms of virtual time (Playwright clock for timers, hand-stepped Web Animations for CSS transitions and the skin's `after()` timers) and pixel-diffed per interacting part.
 - **Report**: `npm run fidelity:run --prefix desktop/cockpit` writes `.tmp/te-fidelity/report.md` and `report.html` with every difference and the frame images. The opt-in workflow `te-fidelity-report.yml` (dispatch only) runs it when given a `prototype_url`.
@@ -76,6 +76,18 @@ The prototype page comes from `--proto` or `$TE_PROTO_HTML` (default: the exchan
 To add a part, add an entry to `te-proto-diff-parts.json` (`proto` and `impl` selectors, `states`, optional `interact` and `selected`). To add a state, add it to `STATES` in the tool. An unexplained difference is either a build defect to fix or a decision to record in `te-proto-diff-explained.json`; never delete a part to silence it.
 
 Lanes: it is an opt-in preflight step, `node scripts/preflight.mjs --te-proto-diff` (or `TE_PROTO_DIFF=1`; `=strict` also fails on `DIFFERENT`), run it on a TE visual PR and quote the verdict in the PR body. The report is written to `<git-common-dir>/preflight/te-proto-diff/`.
+
+## Product audit (D863)
+
+Renders the real TE web LCD in every state and asserts rules, instead of looking: `desktop/tests/cockpit/audit/`. Method: the prototype audit that found 22 defects (finish x language x scenario x view, then invariants per state). It reuses the D766 scenes and the D815 fixtures; there is no second fixture system.
+
+- Matrix: silver/black x zh/en x scenarios (normal, pending consent, mixed consent, read failed, stale, exhausted with known and with unknown reset, no subscription, API key, ZCode peak) x views (the four pages x Today/7d/30d x All and selected subscriptions, and Glance). The native widget (S/M/L, hover card) is not a web surface; its leg comes after P2-23 mounts the skin natively.
+- Invariants: `audit/invariants.mjs` (`INVARIANTS`). `snapshot()` reads the page, `judge()` is pure and unit-tested (`unit/te-audit-invariants.test.mjs`).
+- Known bugs: `audit/known-bugs.json` marks a violation as expected, with a reference. The suite stays green; when a bug is fixed its entry must be deleted (a full run fails on an entry that no longer reproduces).
+- Per PR: `browser/te-audit-fast.spec.mjs` (silver, zh, eight scenarios) runs inside the WebKit shard with the rest of `browser/`. A new violation fails it.
+- Nightly: `node audit/nightly.mjs` (cron 11:00Z on the Linux box, no GitHub-hosted minutes) skips when main has no UI-path change, otherwise runs `run.mjs --full` under `heavy` and writes `nightly-sweep/<date>.md`, with the `D815 fidelity summary against `d26-final-v2.html` when that file is present.
+- By hand: `heavy node desktop/tests/cockpit/audit/run.mjs [--fast|--full] [--scenarios a,b] [--out dir]`.
+
 
 ## Native consumer contract
 

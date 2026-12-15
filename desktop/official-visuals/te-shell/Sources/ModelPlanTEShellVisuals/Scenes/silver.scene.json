@@ -1,7 +1,9 @@
 {
  "SPDX-License-Identifier": "LicenseRef-ModelPlan-Visuals-1.0",
+ "generated": "desktop/shared/te/params/generate.mjs",
  "theme": "silver",
- "source": "d26-final.html (md5 eff28214c40f4a26719018d96cdcee49, D837)",
+ "source": "d26-final-v2.html (D845)",
+ "prototypeSHA256": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e",
  "browser": "26.0",
  "size": [
   580,

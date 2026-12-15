@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Design tokens of the TE skin (D815): measure the same named parts on the prototype and on the skin, store the prototype's values in
-// desktop/cockpit/src/skins/te/design-tokens.json and compare the skin against them. Boxes, colours, radii, shadows and the press/release
+// desktop/shared/te/params/params.json (the parameter table, P2-11) and compare the skin against them. Boxes, colours, radii, shadows and the press/release
 // durations and curves come from computed styles; thresholds and timings that live in code come from named source patterns that fail
 // loudly when the pattern is missing (a silent miss would turn a drifted token into a green test).
 import { readFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { STYLE_PROPS, diffBox, diffStyles } from '../../../cockpit/tools/te-proto-diff-lib.mjs';
 import { PARTS, SNAPSHOT, cockpit } from './harness.mjs';
 
-export const TOKENS_FILE = resolve(cockpit, 'src/skins/te/design-tokens.json');
+export const TOKENS_FILE = resolve(cockpit, '../shared/te/params/params.json');
 export const EXTRA_PROPS = ['transform', 'transitionMs', 'transitionEasing'];
 export const PROPS = [...STYLE_PROPS, ...EXTRA_PROPS];
 const KEY = id => id.startsWith('key-') || id === 'knob';

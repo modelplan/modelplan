@@ -16,6 +16,7 @@ import { dirname, resolve } from 'node:path';
 import { STYLE_PROPS, diffBox, diffStyles, applyExplained, verdict, renderReport, interactionMissing } from './te-proto-diff-lib.mjs';
 import { scenes, mutators, NOW } from './te-proto-diff-scenes.mjs';
 import { appearance, commands, pageId, shell } from '../../tests/cockpit/fixture.mjs';
+import { withEffortComparisons } from '../../tests/cockpit/te-comparison-fixture.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cockpit = resolve(here, '..');
@@ -121,7 +122,8 @@ async function implSide(browser, base, state, theme) {
   const ctx = await browser.newContext({ viewport: { width: 580, height: 528 }, deviceScaleFactor: DSF });
   const page = await ctx.newPage();
   const sc = scenes[j.scene]();
-  const data = j.mut ? mutators[j.mut](sc.data) : sc.data;
+  const delivery = j.mut ? mutators[j.mut](sc.data) : sc.data;
+  const data = delivery.details?.publication ? withEffortComparisons(delivery) : delivery;
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => { window.sent = []; window.webkit = { messageHandlers: { cockpit: { postMessage: (r) => window.sent.push(JSON.parse(r)) } } }; });
   await page.goto(base + '/?skin=te&pageId=' + pageId);

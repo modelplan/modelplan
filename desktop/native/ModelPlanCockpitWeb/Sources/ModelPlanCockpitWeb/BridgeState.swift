@@ -152,7 +152,7 @@ public enum CockpitIntent: Equatable, Sendable {
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
-  /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到操控台 key and ⌘↩, its last Esc (after its own layers),
+  /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到完整面板 key and ⌘↩, its last Esc (after its own layers),
   /// and ⌘W. The host routes them to the entry state machine; a Deck page never sends them (`admitsGlanceActions`).
   case glanceToDeck, glanceEscape, glanceDismiss
   case glanceOpenMember(String)
@@ -172,6 +172,7 @@ public enum CockpitIntent: Equatable, Sendable {
   case openSettingsRow(String)
   /// G3-56: the caution identities the owner has acknowledged by pressing the lamp. The coordinator keeps them.
   case cautionAck([String])
+  case teReminderUnread(Bool)
   /// D136: the favourite (long-press pinned) model ids, most recent first. The coordinator keeps them across restarts.
   case pinnedModels([String])
   case openWebsite(CockpitWebsiteLink)
@@ -420,6 +421,9 @@ public final class CockpitBridgeState {
   /// b15: the page acknowledged a clear to an unknown floor (the engine connection was lost). It holds no private view
   /// and stays blocked for data until a context is adopted, but it may show its waiting state and take shell state.
   public private(set) var clearedAwaitingFloor = false
+  /// macrevb-1810-1 (F05): the view a pending clear replaced (nil once its receipt arrives).
+  private struct PreClearView: Equatable { let sessionID: UUID, storeEpoch: String, generation: UInt64, revision: UInt64 }
+  private var preClear: PreClearView?
   public static let requiredCapabilities: Set<String> = ["appearanceUpdates", "shellState", "shellActions"]
   public private(set) var readyCapabilities: Set<String> = []
   public private(set) var appearanceVersion: Int?
@@ -736,7 +740,7 @@ public final class CockpitBridgeState {
     guard CockpitPluginWire.validID(id) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("pluginScreen", extra: ["id": id])
   }
-  /// D695 (spec 1.3, TE Glance form): whether the Deck is open elsewhere, so the top key reads 到操控台. No receipt:
+  /// D695 (spec 1.3, TE Glance form): whether the Deck is open elsewhere, so the top key reads 到完整面板. No receipt:
   /// presentation only (bridge.ts `glance`).
   public func glance(offersDeck: Bool) throws -> String {
     guard ready, !blocked, admitsGlanceActions else { throw CockpitBridgeError.unavailable }
@@ -756,7 +760,9 @@ public final class CockpitBridgeState {
     }
   }
   public func setVisibility(_ value: CockpitVisibility) throws -> String {
-    guard ready, !blocked else { throw CockpitBridgeError.unavailable }
+    // F05: like shell state, visibility carries no private data; a page cleared to an unknown floor takes it so its keys
+    // follow the window's key state during an engine restart.
+    guard ready, !blocked || clearedAwaitingFloor, !disposed else { throw CockpitBridgeError.unavailable }
     if !value.visible || value.occluded { cancelDeadlineReports() }
     visibility = value
     return try envelope(
@@ -775,6 +781,8 @@ public final class CockpitBridgeState {
       throw CockpitBridgeError.limit
     }
     authoritative = nextFloorKnown
+    // macrevb-1810-1: the view this clear replaces; until its receipt a dismissal from exactly this view is still taken.
+    preClear = PreClearView(sessionID: context.sessionID, storeEpoch: context.storeEpoch, generation: context.generation, revision: viewRevision)
     context = next
     viewRevision += 1
     blocked = true
@@ -793,6 +801,7 @@ public final class CockpitBridgeState {
   }
   public func dispose() {
     disposed = true
+    preClear = nil
     blocked = true
     clearedAwaitingFloor = false
     ready = false
@@ -819,14 +828,24 @@ public final class CockpitBridgeState {
       "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
       "sequence", "type",
     ]
+    // F05: a user's dismissal (the Deck's Close, the Glance's Esc and Command-W) carries nothing and reveals nothing, so
+    // it closes in any engine state: while a clear blocks the page (pending, or done to an unknown floor during an engine
+    // restart), and when the page posted it before it saw a clear the host has sent since (an older view revision).
+    let dismissal = m["type"] as? String == "action" && (m["action"] as? String).map {
+      $0 == "close" || (admitsGlanceActions && ($0 == "glanceEscape" || $0 == "glanceDismiss"))
+    } == true
     guard m["version"] as? Int == 2, let page = m["pageId"] as? String,
       UUID(uuidString: page) == pageID, let request = m["requestId"] as? String,
       let id = UUID(uuidString: request), let session = m["sessionId"] as? String,
-      UUID(uuidString: session) == context.sessionID,
-      m["storeEpoch"] as? String == context.storeEpoch, uint(m["generation"]) == context.generation,
-      uint(m["viewRevision"]) == viewRevision, let sequence = uint(m["sequence"]),
+      let sessionID = UUID(uuidString: session), let storeEpoch = m["storeEpoch"] as? String,
+      let generation = uint(m["generation"]), let revision = uint(m["viewRevision"]), let sequence = uint(m["sequence"]),
       let type = m["type"] as? String
     else { throw CockpitBridgeError.invalidMessage }
+    let current = sessionID == context.sessionID && storeEpoch == context.storeEpoch && generation == context.generation
+      && revision == viewRevision
+    // macrevb-1810-1: an older view counts only while its clear is pending, and only the exact view that clear replaced.
+    let preClearView = blocked && preClear == PreClearView(sessionID: sessionID, storeEpoch: storeEpoch, generation: generation, revision: revision)
+    guard current || (dismissal && preClearView) else { throw CockpitBridgeError.invalidMessage }
     // The page emits rendered before its deadline report, but transport may
     // deliver the report and a later action first. Admit only the matching,
     // still-current rendered receipt in the proven gap; never roll back the
@@ -880,14 +899,18 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape" || action == "teReminderUnread", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil, glanceMember = action == "glanceOpenMember", glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
-      guard Set(m.keys) == base.union(extra), ready, !blocked,
-        running ? pluginsSent : visibility.active || resetsTape, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+      // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
+      // the host closes only a shown window. Every other action still waits for an unblocked page.
+      let blockedDismissal = blocked && dismissal
+      let visibleReminderReport = action == "teReminderUnread" && visibility.visible && !visibility.occluded
+      guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
+        running ? pluginsSent : visibility.active || visibleReminderReport || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {
@@ -948,6 +971,9 @@ public final class CockpitBridgeState {
       case "openWebsite":
         guard let link = CockpitWebsiteLink(page: m["page"] as? String, value: m["value"] as? String) else { throw CockpitBridgeError.invalidMessage }
         intent = .openWebsite(link)
+      case "teReminderUnread":
+        guard let key = m["key"] as? String, key == "yes" || key == "no" else { throw CockpitBridgeError.invalidMessage }
+        intent = .teReminderUnread(key == "yes")
       case "cautionAck":
         guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
         intent = .cautionAck(ids)
@@ -1030,6 +1056,7 @@ public final class CockpitBridgeState {
       blocked = false
       return .ready
     case "cleared":
+      preClear = nil
       blocked = !authoritative
       clearedAwaitingFloor = !authoritative
       return .cleared
