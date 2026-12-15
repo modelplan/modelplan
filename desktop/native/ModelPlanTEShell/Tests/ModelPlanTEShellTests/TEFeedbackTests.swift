@@ -152,11 +152,47 @@ final class TEFeedbackTests: XCTestCase {
     center.soundEnabled = true
     center.handle(.pressed("a"))
     clock.advance(29)
-    center.handle(.activated("a"))
+    center.pressReleased("a")
     XCTAssertEqual(sound.played, [.press(0)])
     clock.advance(1)
-    center.handle(.activated("a"))
+    center.pressReleased("a")
     XCTAssertEqual(sound.played, [.press(0), .release])
+  }
+
+  /// macrevb-1840-1: the real machine, a press-down view key. Press and activation arrive together at pointer-down;
+  /// the rebound follows the pointer-up, 30 ms or later, and is dropped at 29 ms.
+  private func pressDownKeyRun(holdMs: Double, activation: TEActivation) -> (sound: [TESoundCue], up: [TEPressEvent], down: [TEPressEvent]) {
+    center.soundEnabled = true
+    let press = TEPressMachine(clock: clock)
+    press.onRelease = { [center] id in center!.pressReleased(id) }
+    let key = TEPressControl(id: "range-7d", kind: .grey, activation: activation)
+    let down = press.pointerDown(key, button: .primary, pointerId: 1, at: .zero)
+    center.handle(down)
+    clock.advance(holdMs)
+    let up = press.pointerUp(pointerId: 1, outsideDistance: 0)
+    center.handle(up)
+    return (sound.played, up, down)
+  }
+
+  func testPressDownViewKeyReboundsOnPointerUpAtThirtyMilliseconds() {
+    let r = pressDownKeyRun(holdMs: 100, activation: .onPress)
+    XCTAssertEqual(r.down, [.pressed("range-7d"), .activated("range-7d")])
+    XCTAssertEqual(r.up, [], "the machine's returned events are unchanged")
+    XCTAssertEqual(r.sound, [.press(0), .release])
+    XCTAssertEqual(pressDownKeyRun2(30), [.press(0), .release], "30 ms: plays")
+    XCTAssertEqual(pressDownKeyRun2(29), [.press(0)], "29 ms: the release is dropped")
+  }
+
+  private func pressDownKeyRun2(_ holdMs: Double) -> [TESoundCue] {
+    setUp()
+    return pressDownKeyRun(holdMs: holdMs, activation: .onPress).sound
+  }
+
+  func testReleaseActivatedKeyKeepsItsActivationTimingAndRebounds() {
+    let r = pressDownKeyRun(holdMs: 100, activation: .onRelease)
+    XCTAssertEqual(r.down, [.pressed("range-7d")])
+    XCTAssertEqual(r.up, [.activated("range-7d")])
+    XCTAssertEqual(r.sound, [.press(0), .release], "one rebound, not one per activation")
   }
 
   func testACancelledPressRebounds() {

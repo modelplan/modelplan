@@ -120,12 +120,21 @@ public final class TEFeedbackCenter {
         nextPressSample = (nextPressSample + 1) % params.pressSamples
         lastPressSoundAt = clock.nowMs
       }
-    case .activated, .cancelled, .commitDropped:
-      guard params.soundEnabled, clock.nowMs - lastPressSoundAt >= params.releaseConflictMs else { return }
-      _ = start(.release)
-    case .superseded, .ignored:
+    case .cancelled:
+      releaseCue()
+    case .activated, .commitDropped, .superseded, .ignored:
+      // the rebound follows the real pointer-up (pressReleased), not the activation: a press-down key activates at once
       break
     }
+  }
+
+  /// The pointer came up on a held press (wire `TEPressMachine.onRelease` to this): the rebound cue, dropped when it
+  /// falls within the conflict window of the press cue.
+  public func pressReleased(_ controlId: String) { releaseCue() }
+
+  private func releaseCue() {
+    guard params.soundEnabled, clock.nowMs - lastPressSoundAt >= params.releaseConflictMs else { return }
+    _ = start(.release)
   }
 
   @discardableResult
