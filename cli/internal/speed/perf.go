@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -43,6 +44,7 @@ type PerfLedger struct {
 	Hourly        []Hourly                     `json:"hourly,omitempty"`
 	Live          []LiveRecord                 `json:"live,omitempty"`
 	Rows          []PerfRow                    `json:"rows"`
+	Shed          []ShedDay                    `json:"shed,omitempty"`
 	Sessions      []PerfSession                `json:"sessions,omitempty"`
 	Files         map[string]Cursor            `json:"files,omitempty"`
 	Counted       []CountedRequest             `json:"counted,omitempty"` // Claude requests already counted (speed.go)
@@ -56,6 +58,29 @@ type PerfLedger struct {
 	subscription string                                                 // while observing: the harness account's reference
 	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+}
+
+// ShedDay: the newest local day of which a size limit removed a row of source. The day's counts cannot tell: the rows
+// that stay can grow past what went.
+type ShedDay struct {
+	Day    string `json:"day"`
+	Source string `json:"source"`
+}
+
+// shed drops the n oldest rows for a size limit and notes their days.
+func (l *PerfLedger) shed(n int) {
+	for _, r := range l.Rows[:n] {
+		if r.ObservedRequests == 0 {
+			continue
+		}
+		i := slices.IndexFunc(l.Shed, func(s ShedDay) bool { return s.Source == r.Source })
+		if i < 0 {
+			l.Shed = append(l.Shed, ShedDay{Day: r.Day, Source: r.Source})
+		} else if r.Day > l.Shed[i].Day {
+			l.Shed[i].Day = r.Day
+		}
+	}
+	l.Rows = l.Rows[n:]
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -611,10 +636,9 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 		}
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return kept[i].Day < kept[j].Day })
-	if len(kept) > maxRows {
-		kept = kept[len(kept)-maxRows:]
-	}
 	l.Rows = kept
+	l.Shed = slices.DeleteFunc(l.Shed, func(s ShedDay) bool { return s.Day < from })
+	l.shed(max(len(kept)-maxRows, 0))
 	sessions := l.Sessions[:0]
 	for _, x := range l.Sessions {
 		days := x.Days[:0]
@@ -670,9 +694,10 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 			continue
 		}
 		if len(l.Rows) > 0 || len(l.Sessions) > 0 {
-			l.Rows = l.Rows[len(l.Rows)/10:]
+			l.shed(len(l.Rows) / 10)
 			l.Sessions = l.Sessions[len(l.Sessions)/10:]
 			if len(l.Rows) < 10 && len(l.Sessions) < 10 {
+				l.shed(len(l.Rows))
 				l.Rows, l.Sessions = nil, nil
 			}
 			continue
