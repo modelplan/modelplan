@@ -90,9 +90,9 @@ final class TEFeedbackTests: XCTestCase {
     center.handle(.select(1))
     center.handle(.detentCrossed(1))
     center.handle(.detentCrossed(2))
-    center.handle(.ignored(.busy))
+    center.handle(TELeverEvent.ignored(.busy))
     XCTAssertEqual(haptics.performed, [])
-    center.handle(.haptic)
+    center.handle(TELeverEvent.haptic)
     XCTAssertEqual(haptics.performed, [.leverSeat])
   }
 
@@ -112,12 +112,12 @@ final class TEFeedbackTests: XCTestCase {
   func testNoHapticsWhenSwitchedOff() {
     center.hapticsEnabled = false
     center.handle(.haptic(.detent))
-    center.handle(.haptic)
+    center.handle(TELeverEvent.haptic)
     XCTAssertEqual(haptics.performed, [])
   }
 
   func testKnobEventsThatAreNotHapticsDoNothing() {
-    center.handle([.endStop(1), .compareStarted, .compareEnded, .ignored(.locked)])
+    center.handle([TEKnobEvent.endStop(1), .compareStarted, .compareEnded, .ignored(.locked)])
     XCTAssertEqual(haptics.performed, [])
   }
 
@@ -179,7 +179,7 @@ final class TEFeedbackTests: XCTestCase {
 
   func testIgnoredAndSupersededPressesAreSilent() {
     center.soundEnabled = true
-    center.handle([.ignored(.disabled), .superseded("a"), .ignored(.notPrimaryButton)])
+    center.handle([TEPressEvent.ignored(.disabled), .superseded("a"), .ignored(.notPrimaryButton)])
     XCTAssertEqual(sound.played, [])
   }
 }
