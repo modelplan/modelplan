@@ -17,9 +17,14 @@ export function withoutDeadlines(value) {
   return value;
 }
 export const capture=()=>JSON.parse(readFileSync(new URL('../../../schema/app-cli/captures/WireCockpitData.json',import.meta.url)));
+// A hand-made display gets the quotaDisplay Go would send for it. rawCommands sends every payload as it is (transport tests).
 export function commands() {
+  const send=rawCommands();
+  return (type,extra={})=>send(type,type==='display'&&extra.data?.projection?{...extra,data:withQuotaDisplay(extra.data)}:extra);
+}
+export function rawCommands() {
   let sequence=0;
-  return (type,{data,...extra}={})=>JSON.stringify({version:2,pageId,sessionId,requestId:`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,sequence:String(sequence),storeEpoch:'epoch-z',generation:'41',viewRevision:'3',type,...extra,...(data===undefined?{}:{data:type==='display'&&data?.projection?withQuotaDisplay(data):data})});
+  return (type,extra={})=>JSON.stringify({version:2,pageId,sessionId,requestId:`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,sequence:String(sequence),storeEpoch:'epoch-z',generation:'41',viewRevision:'3',type,...extra});
 }
 export const appearance={theme:'night',locale:'en',reduceMotion:false,reduceTransparency:false,showProjectNames:true};
 export const shell={profile:'open',attached:true,forcedClosed:false,tier:'tall',scope:'all'};
