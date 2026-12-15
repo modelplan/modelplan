@@ -22,26 +22,6 @@ func TestLastDayRateIsSeparateFromBurst(t *testing.T) {
 	if out := w.LastDayRunout(now); out == nil || *out != 2880 {
 		t.Fatalf("day rate=%v", out)
 	}
-	// The rate behind the projection: 20 points over the last 24 hours.
-	if r := w.LastDayRate(now); r == nil || *r < 0.83 || *r > 0.84 {
-		t.Fatalf("day rate per hour=%v", r)
-	}
-}
-
-func TestRecentRateIgnoresAThinRise(t *testing.T) {
-	t.Setenv("MODELPLAN_HISTORY", "")
-	reset := now.Add(3 * time.Hour)
-	for used, usable := range map[float64]bool{51: false, 53: true} {
-		w := Window{Kind: "five_hour", WindowMinutes: 300, UsedPercent: dayFloat(used), ObservedAt: now, ResetsAt: &reset, ResetMode: "fixed",
-			recent: []Sample{{At: now.Add(-30 * time.Minute), Used: 50, ResetsAt: &reset}}}
-		evalWindow(&w, now)
-		if w.RecentPercentPerHour == nil {
-			t.Fatalf("used %g: no recent rate at all: %+v", used, w)
-		}
-		if got := w.RecentRate() != nil; got != usable {
-			t.Fatalf("used %g: usable=%v, want %v (rate %v)", used, got, usable, *w.RecentPercentPerHour)
-		}
-	}
 }
 
 func TestLastDayRateCoverageResetAndOptOut(t *testing.T) {

@@ -108,7 +108,6 @@ type Window struct {
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
-	recentThin          bool     // the recent rate rests on a rise under recentMinRise
 	recent              []Sample // earlier readings of this window in its current cycle, oldest first
 	// cycleStart: with no reset time, the first reading after a drop that stood for an unseen
 	// reset. Readings before it belong to an earlier cycle, whichever history merge brings them back.
@@ -631,7 +630,7 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	w.UnknownReason = ""
 	w.RemainingPercent, w.ResetsInMinutes, w.ElapsedPercent, w.ProjectedPercent, w.AgeMinutes = nil, nil, nil, nil, nil
-	w.RecentPercentPerHour, w.RunsOutInMinutes, w.recentThin = nil, nil, false
+	w.RecentPercentPerHour, w.RunsOutInMinutes = nil, nil
 	if !w.ObservedAt.IsZero() {
 		age := int(math.Max(0, now.Sub(w.ObservedAt).Minutes()))
 		w.AgeMinutes = &age
@@ -727,7 +726,6 @@ func recentRate(w *Window, now time.Time) {
 	}
 	rate := rise / span.Hours()
 	w.RecentPercentPerHour = round1(rate)
-	w.recentThin = rise < recentMinRise
 	if rise < recentMinRise || *w.UsedPercent >= 100 || (w.ResetsAt != nil && w.ResetsInMinutes == nil) {
 		return
 	}

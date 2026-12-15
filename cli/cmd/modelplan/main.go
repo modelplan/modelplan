@@ -1083,15 +1083,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 				}
 			}
 		}
-		var other *advise.OtherPlan
-		looked := false
 		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
-			if fact.Kind == "low" || fact.Kind == "wait" || (fact.Kind == "pace" && fact.Verdict == "tight") {
-				if !looked {
-					other, looked = otherPlanWithRoom(st, report, harness, now), true
-				}
-				fact.Other = other
-			}
 			parts = append(parts, style.QuotaNotice(fact))
 		}
 	}
@@ -1155,20 +1147,13 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 		model = "" // as on a prompt: the status line's reading for this session, not the start's default
 	}
 	acct := threadAccount(report, harness, model)
-	// Every session start gets the one line of where the account stands against time; a compacted
-	// or resumed one also gets back the low or run-out notice it was sent, while it still holds.
+	// A compacted or resumed thread gets back the run-out or used-up notice it was sent, while it
+	// still holds. A fresh session start says nothing.
 	var lines []string
-	level := advise.LevelNotice(acct, now)
 	if source == "compact" || source == "resume" {
-		if n := advise.Load(st.Dir).QuotaResend(session, acct, now); n != nil {
-			if level != nil && level.Window == n.Window {
-				level = nil // the resent line already says where that window stands
-			}
-			lines = append(lines, style.QuotaNotice(*n))
+		for _, n := range advise.Load(st.Dir).QuotaResend(session, acct, now) {
+			lines = append(lines, style.QuotaNotice(n))
 		}
-	}
-	if level != nil {
-		lines = append([]string{style.QuotaNotice(*level)}, lines...)
 	}
 	if len(lines) == 0 {
 		return 0
@@ -1179,9 +1164,9 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 }
 
 // spendHook is a PreToolUse hook on the tools that spawn subagents (Claude Code's Agent and
-// Workflow, Codex's spawn_agent). When the main thread's quota is low it tells the user one
-// line and the model the same facts, plus a cheaper model as strong when the spawn names none.
-// Notices share the prompt's thresholds and marks and are capped per thread; a subagent's own
+// Workflow, Codex's spawn_agent). When a window of the main thread will not last to its
+// reset it tells the user and the model the same facts, nothing added. Notices share the
+// prompt's rule and marks and are capped per thread; a subagent's own
 // spawns say nothing. It reads cached readings only: no network, no refresh, and it never
 // blocks or changes the tool call.
 func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, agentID, spawnModel string, now, deadline time.Time) int {
@@ -1209,30 +1194,13 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 	if len(ns) == 0 {
 		return 0
 	}
-	other := otherPlanWithRoom(st, report, harness, now)
-	for i := range ns {
-		ns[i].Other = other
-	}
-	var cheaper *advise.Step
-	if spawnModel == "" {
-		d, _, _ := publication.Load(st)
-		_, cheaper = advise.NoticeSteps(acct, report, d, now)
-	}
+	line := style.SpendNotice(ns)
 	b, _ := json.Marshal(map[string]any{
-		"systemMessage":      style.SpendNotice(ns, nil, false),
-		"hookSpecificOutput": map[string]any{"hookEventName": "PreToolUse", "additionalContext": style.SpendNotice(ns, cheaper, true)},
+		"systemMessage":      line,
+		"hookSpecificOutput": map[string]any{"hookEventName": "PreToolUse", "additionalContext": line},
 	})
 	fmt.Fprintln(stdout, string(b))
 	return 0
-}
-
-// otherPlanWithRoom: another connected plan with room for a low notice. Claude Code's prompt
-// hook skips Codex's logs, so they are read here, only when a low notice is due.
-func otherPlanWithRoom(st *store.Store, report quota.Report, harness string, now time.Time) *advise.OtherPlan {
-	if harness == "claude-code" {
-		report = quota.ReadPermitted(quotaPaths(st), now)
-	}
-	return advise.OtherPlanWithRoom(report, harness, now)
 }
 
 // refreshAccountLater asks Codex for the account reading (and CodexBar for the enabled
