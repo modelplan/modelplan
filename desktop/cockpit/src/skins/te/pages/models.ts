@@ -12,8 +12,14 @@ export function createModelsPage(): ModelsPage {
     id: 'models',
     get wireframe() { return wireframe; },
     render(c, v) {
-      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale, v.rows.length > 0);
       const words = teModelWords[v.appearance.locale];
+      // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
+      // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
+      if (v.rows.length === 0) {
+        return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
+          heading: pageHeading(c, v), header: marker => marker };
+      }
+      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale);
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :

@@ -660,7 +660,7 @@ test('b15-owner-15 (D26 map3d19): the 3D view sets a small rocket on the top of 
   expect(await ink(map.locator('g.focus [data-role=te-rocket]'))).toBe(await map.locator('g.focus polyline').first().evaluate(node => getComputedStyle(node).stroke));
 });
 
-test('te-small-web-fixes-1215: the Models page with no subscription says so', async ({ page }) => {
+test('te-small-web-fixes-1215: the Models page with no subscription is the Quota page\'s empty block under a bare title', async ({ page }) => {
   const made = scenes.empty();
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
@@ -671,8 +671,19 @@ test('te-small-web-fixes-1215: the Models page with no subscription says so', as
   expect(await receive('display', { data: made.data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  const map = page.locator('[data-role=te-effort-map]');
-  await expect(map).toHaveText('No subscriptions yet');
+  await expect(page.locator('.te-screen-title b')).toHaveText('Models · All');
+  await expect(page.locator('.te-lower h2')).toHaveText('No subscriptions yet');
+  await expect(page.locator('.te-lower [data-primary]')).toHaveAttribute('data-act', 'subscriptions');
+  // Nothing to compare: no legend or hint on the title line and nothing drawn above.
+  await expect(page.locator('.te-map-header')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveCount(0);
+  await expect(page.locator('.te-top')).not.toContainText('转旋钮比较');
+  // While the engine is still reading it says so, as the Quota page does, and never claims there is no subscription.
+  expect(await receive('shell', { ...shell, busy: true })).toBe(true);
+  await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
+  await expect(page.locator('.te-lower')).not.toContainText('No subscriptions yet');
+  expect(await receive('shell', { ...shell, busy: false })).toBe(true);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
-  await expect(map).toHaveText('还没有订阅');
+  await expect(page.locator('.te-screen-title b')).toHaveText('模型 · 全部');
+  await expect(page.locator('.te-top')).not.toContainText('转旋钮比较');
 });

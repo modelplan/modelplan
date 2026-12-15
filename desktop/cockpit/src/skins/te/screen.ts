@@ -202,9 +202,11 @@ export function wipePage(c: TE) {
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
     const from = Math.min(1, Math.max(0, (box.top - frame.top) / height)), to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
     return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [
-      { clipPath: 'inset(0 0 100% 0)', offset: 0 }, { clipPath: 'inset(0 0 100% 0)', offset: from },
-      { clipPath: 'inset(0)', offset: to }, { clipPath: 'inset(0)', offset: 1 }],
-    { duration: fade ? 150 : 160, easing: 'ease-out' })];
+      // The box is wider than the piece: the title's white bar stands 7 px outside it and must not be cut (designer, #1863).
+      { clipPath: 'inset(0 -30px 100% -30px)', offset: 0 }, { clipPath: 'inset(0 -30px 100% -30px)', offset: from },
+      { clipPath: 'inset(0 -30px 0 -30px)', offset: to }, { clipPath: 'inset(0 -30px 0 -30px)', offset: 1 }],
+    // The prototype's own time and curve (D26 refresh()).
+    fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
   c.screenMotion = { cancel: () => animations.forEach(animation => animation.cancel()) };
 }

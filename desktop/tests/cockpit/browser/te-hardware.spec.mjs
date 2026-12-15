@@ -251,6 +251,31 @@ test('web body: a page turn wipes what is drawn on the glass, not the glass', as
   expect(await page.evaluate(() => document.querySelector('[data-role=te-screen]').getAnimations().length)).toBe(0);
 });
 
+// Each piece is clipped to its own box, but the title's white bar stands 7 px outside it: it flashed for the whole wipe.
+test('web body: halfway through a page turn the bar left of the title is not clipped', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.frozen = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (keyframes.some?.(frame => 'clipPath' in frame)) { animation.pause(); animation.currentTime = 80; window.frozen.push(animation); }
+      return animation;
+    };
+  });
+  const { do: t } = await open(page, { native: false });
+  await t.press('key-page-usage'); await t.release();
+  await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  const clip = await page.evaluate(() => {
+    const title = document.querySelector('.te-screen-title');
+    const bar = getComputedStyle(title, '::before');
+    return { clip: getComputedStyle(title).clipPath, barLeft: bar.left, frozen: window.frozen.length };
+  });
+  expect(clip.frozen).toBeGreaterThan(0);
+  expect(clip.barLeft).toBe('-7px');
+  // The box reaches 30 px past each side, so a bar 7 px outside is inside it.
+  expect(clip.clip).toMatch(/^inset\(0px -30px/);
+});
+
 // The drag compared only the model, so another subscription that shows the same model let it carry on with the old ladder.
 test('web body: a knob drag ends when the subscription changes, though the model is the same', async ({ page }) => {
   await open(page, { native: false });
