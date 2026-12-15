@@ -1598,13 +1598,13 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       // the time is not cut, and it stays clear of the next column
       const box = await line.evaluate(node => {
         const name = node.querySelector('.te-label-time'), cell = node.closest('.te-home-quota-cell');
-        const next = cell.nextElementSibling.querySelector('b, [data-role=reading-number]');
+        const next = cell.nextElementSibling;
         return { cut: name.scrollWidth > name.clientWidth, right: name.getBoundingClientRect().right,
           nextLeft: next ? next.getBoundingClientRect().left : Infinity, shown: !/Resets|恢复/.test(node.textContent) };
       });
       expect(box.cut).toBe(false);
       expect(box.shown).toBe(true);
-      expect(box.right).toBeLessThanOrEqual(box.nextLeft);
+      expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
     }
   });
 }
