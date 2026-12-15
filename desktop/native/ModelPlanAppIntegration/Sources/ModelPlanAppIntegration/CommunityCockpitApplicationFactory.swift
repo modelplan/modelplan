@@ -47,6 +47,9 @@ import ModelPlanResources
     static var verificationPrewarm = true
     /// D709 report fixtures use the archived Rocket page in the pinned official bundle.
     static var verificationFrozenRocket = false
+    /// P2-26: keeps the retired web hull around the TE page, for the entry tests that measure it. Only a test build has
+    /// this: a shipped app draws the web hull only when it cannot draw the native deck.
+    static var verificationWebShell = false
     /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
     static var verificationResourcePlugin = false
     /// The resource journey's synthetic reader (the installed app reads this Mac with SystemResourceReader).
@@ -514,18 +517,36 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         #endif
         return page
     }
+    /// The shell of a TE page (P2-26): no preference or launch argument chooses it. Where the deck cannot be drawn the
+    /// window keeps the web shell, and the log says why, once per reason.
+    private func nativeDeck(_ appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
+        #if MODELPLAN_TEST_ONLY_SPI
+        if CommunityCockpitApplicationFactory.verificationWebShell { return nil }
+        #endif
+        do {
+            let deck = try makeDeck(appearance, bundle)
+            deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
+            return deck
+        } catch {
+            let reason = CockpitFailureLog.errorName(error)
+            if nativeDeckRefusals.insert(reason).inserted {
+                recordDeckRefusal("native-deck unavailable reason=\(reason) shell=web")
+            }
+            return nil
+        }
+    }
+    private(set) var nativeDeckRefusals = Set<String>()
+    /// Tests replace these to take a part away and to read the log.
+    var recordDeckRefusal: @MainActor (String) -> Void = { CockpitFailureLog.record($0) }
+    var makeDeck: @MainActor (CockpitAppearance, VerifiedCockpitBundle) throws -> NativeDeckMount = {
+        try NativeDeckMount(appearance: $0, bundle: $1)
+    }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
-        if UserDefaults.standard.bool(forKey: "teNativeShell") {
-            page.makeNativeDeck = { [weak self] appearance in
-                guard let deck = try? NativeDeckMount(appearance: appearance, bundle: verified) else { return nil }
-                deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
-                return deck
-            }
-        }
+        page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }

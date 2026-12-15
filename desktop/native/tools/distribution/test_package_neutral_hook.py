@@ -100,10 +100,19 @@ elif name == 'swift':
     official = build / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle'
     official.mkdir()
     (official / 'fixture.txt').write_text('synthetic official resource')
-    # The opt-in Settings frame resources ship only in the official edition (P2-39).
-    for extra in ('ModelPlanTEMarks_ModelPlanTEMarks.bundle', 'ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle', 'ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle'):
-        (build / extra).mkdir()
-        (build / extra / 'fixture.txt').write_text('synthetic ' + extra)
+    # The native TE deck and the Settings frame draw with these; they ship only in the official edition (P2-39, P2-26).
+    nested = 'Contents/Resources/' if os.environ.get('PACKAGING_NESTED_TE') == '1' else ''
+    for extra, files in {'ModelPlanTEMarks': ['logo/ring-silver-ink-32.svg', 'logo/ring-black-ink-32.svg'],
+                         'ModelPlanTEShellVisuals': ['Scenes/silver.scene.json', 'Scenes/black.scene.json'],
+                         'ModelPlanTEWindowLayout': ['deck.layout.json', 'windows.layout.json']}.items():
+        if os.environ.get('PACKAGING_WITHOUT_BUNDLE') == extra:
+            continue
+        for relative in files:
+            if os.environ.get('PACKAGING_WITHOUT_FILE') == relative:
+                continue
+            part = build / (extra + '_' + extra + '.bundle') / (nested + relative)
+            part.parent.mkdir(parents=True, exist_ok=True)
+            part.write_text('synthetic ' + extra)
     dock = build / 'ModelPlanDockResources_ModelPlanDockResources.bundle'
     relative_mark = ('Resources/Marks/zai-white.svg' if os.environ.get('PACKAGING_FLAT_BUNDLE') == '1'
                      else 'Contents/Resources/Resources/Marks/zai-white.svg')
@@ -254,9 +263,32 @@ class PackageNeutralHookTests(unittest.TestCase):
             self.assertEqual((resources / f'TE/menubar-mark-v2-{pixels}.png').read_bytes(), f'synthetic TE {pixels}'.encode())
         self.assertIn('<key>CFBundleIconFile</key><string>AppIcon</string>', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle' / 'fixture.txt').is_file())
-        self.assertTrue((resources / 'ModelPlanTEMarks_ModelPlanTEMarks.bundle' / 'fixture.txt').is_file())
         self.assertTrue((resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle/Resources/tray@2x.png').is_file())
         self.assertFalse(list((resources / 'ModelPlanDockResources_ModelPlanDockResources.bundle').rglob('zai-white.svg')))
+
+    TE_BUNDLES = ('ModelPlanTEMarks', 'ModelPlanTEShellVisuals', 'ModelPlanTEWindowLayout')
+
+    def test_p2_26_only_the_official_package_carries_the_four_artwork_bundles(self):
+        for edition, nested in (('official', '0'), ('official', '1'), ('neutral', '0')):
+            with self.subTest(edition=edition, nested=nested), tempfile.TemporaryDirectory() as folder:
+                fixture = PackageNeutralFixture(Path(folder))
+                result = fixture.run(environment={'MODELPLAN_EDITION': edition, 'PACKAGING_NESTED_TE': nested})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                resources = fixture.output / 'ModelPlan.app/Contents/Resources'
+                for name in ('ModelPlanOfficialDock', *self.TE_BUNDLES):
+                    self.assertEqual((resources / f'{name}_{name}.bundle').is_dir(), edition == 'official', name)
+
+    def test_p2_26_an_official_package_that_cannot_draw_the_deck_is_refused(self):
+        cases = [{'PACKAGING_WITHOUT_BUNDLE': name} for name in self.TE_BUNDLES]
+        cases += [{'PACKAGING_WITHOUT_FILE': name} for name in (
+            'logo/ring-silver-ink-32.svg', 'logo/ring-black-ink-32.svg', 'Scenes/silver.scene.json', 'Scenes/black.scene.json', 'deck.layout.json')]
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                fixture = PackageNeutralFixture(Path(folder))
+                result = fixture.run(environment={'MODELPLAN_EDITION': 'official', **case})
+                self.assertNotEqual(result.returncode, 0)
+                name = next(iter(case.values()))
+                self.assertIn(name, result.stderr)
 
     def test_packaging_refuses_a_neutral_bundle_that_still_carries_reserved_art(self):
         # The packager runs the edition check before sealing: a reserved Dock bundle in a neutral app stops it.

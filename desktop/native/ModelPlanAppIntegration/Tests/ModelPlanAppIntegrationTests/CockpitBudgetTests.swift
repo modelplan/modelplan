@@ -133,11 +133,14 @@ extension CommunityCockpitEntryTests {
         let originalPrewarm = CommunityCockpitApplicationFactory.verificationPrewarm
         let originalPage = CommunityCockpitApplicationFactory.verificationPage
         CommunityCockpitApplicationFactory.verificationPrewarm = false
+        // P2-26: this workload is the web hull's breathing lamp. The native deck breathes in Metal and needs its own budget.
+        CommunityCockpitApplicationFactory.verificationWebShell = true
         // Hosted U11 has no key-window guarantee. Keep the real Deck active for its worst-case running-lamp workload.
         CommunityCockpitApplicationFactory.verificationPage = { page in
             page.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: true)
         }
         defer {
+            CommunityCockpitApplicationFactory.verificationWebShell = false
             CommunityCockpitApplicationFactory.verificationPrewarm = originalPrewarm
             CommunityCockpitApplicationFactory.verificationPage = originalPage
         }

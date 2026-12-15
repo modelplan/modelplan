@@ -5,10 +5,11 @@
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
 import ModelPlanTEMarks
+import ModelPlanTEWindowLayout
 
 public enum TEShellVisuals {
-  public static func ringMarkURL(finish: String, points: Int) -> URL? {
-    TEBrandMarks.ringURL(finish: finish, points: points)
+  public static func ringMarkURL(finish: String, points: Int, main: Bundle = .main) -> URL? {
+    TEBrandMarks.ringURL(finish: finish, points: points, main: main)
   }
 
   public static let vertexFunction = "teShellVertex"
@@ -16,8 +17,9 @@ public enum TEShellVisuals {
   public static let themes = ["silver", "black"]
 
   /// URL of a bundled scene file (uniforms + params) for a theme.
-  public static func sceneURL(_ theme: String) -> URL? {
-    Bundle.module.url(forResource: theme, withExtension: "scene.json", subdirectory: "Scenes")
+  public static func sceneURL(_ theme: String, main: Bundle = .main) -> URL? {
+    TEPackagedResource.url("Scenes/\(theme).scene.json", in: "ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle",
+                           main: main, outsideApp: .module)
   }
 
   /// Names of the shader's material parameters, in buffer order (P[0], P[1], ...). Values live in the scene files.

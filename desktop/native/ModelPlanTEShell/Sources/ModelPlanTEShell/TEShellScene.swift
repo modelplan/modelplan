@@ -47,11 +47,17 @@ public struct TEShellScene: Codable, Sendable {
 
   public static let themes = TEShellVisuals.themes
 
-  public static func bundled(_ theme: String) throws -> TEShellScene {
-    guard let url = TEShellVisuals.sceneURL(theme) else {
+  public static func bundled(_ theme: String, main: Bundle = .main) throws -> TEShellScene {
+    guard let url = TEShellVisuals.sceneURL(theme, main: main) else {
       throw TEShellError.missingScene(theme)
     }
     return try load(url)
+  }
+
+  /// Throws if the renderer could not draw the scene: a draw that fails leaves the view empty.
+  public func checkDrawable() throws {
+    _ = try TEShellUniforms.pack(uniforms)
+    _ = try TEShellParams.pack(params)
   }
 
   public static func load(_ url: URL) throws -> TEShellScene {

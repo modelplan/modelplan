@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Metal
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
-import ModelPlanTEWindowLayout
 import WebKit
 
 @MainActor final class NativeDeckMount: NSView, CockpitDeckMount {
-    let layout: ShellLayout
+    private let resources: NativeDeckResources
+    var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
     let lcd: LCDHostView
@@ -25,15 +26,17 @@ import WebKit
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
     override var isFlipped: Bool { true }
 
-    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil) throws {
-        guard let url = TEWindowLayoutResource.deckURL else { throw CocoaError(.fileNoSuchFile) }
-        layout = try ShellLayout.decode(Data(contentsOf: url))
-        guard let deck = layout.surfaces.first(where: { $0.id == "range-lever" }) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
+    /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
+    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
+         device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+        resources = try NativeDeckResources(main: main)
+        let deck = resources.surface
         surface = deck
         presentation = appearance
-        metal = try TEShellView(scene: .bundled(appearance.theme == .night ? "black" : "silver"), layout: deck)
+        guard let device else { throw NativeDeckResources.Failure.device }
+        guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device, layout: deck)
+        else { throw NativeDeckResources.Failure.shader }
+        metal = shell
         lcd = LCDHostView(surface: deck)
         super.init(frame: .zero)
         wantsLayer = true
@@ -73,10 +76,7 @@ import WebKit
     }
 
     func update(_ appearance: CockpitAppearance) {
-        if appearance.theme != presentation.theme,
-           let scene = try? TEShellScene.bundled(appearance.theme == .night ? "black" : "silver") {
-            metal.show(scene)
-        }
+        if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance
         input.setKeySounds(appearance.teKeySounds)

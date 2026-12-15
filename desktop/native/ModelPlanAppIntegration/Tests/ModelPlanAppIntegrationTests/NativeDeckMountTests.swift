@@ -45,14 +45,12 @@ extension NativeDeckMountTests {
         let savedPolicy = app.activationPolicy()
         app.setActivationPolicy(.regular)
         defer { app.setActivationPolicy(savedPolicy) }
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: "teNativeShell")
-        defer { defaults.set(previous, forKey: "teNativeShell") }
+        let makeDeck = owner.makeDeck
         let edgeCases = ProcessInfo.processInfo.environment["TE_DECK_PRINT_STATES"] == "1"
         let names = edgeCases ? ["silver", "L", "M", "XH", "MAX"] : ["silver", "black", "silver-en", "off"]
         for name in names {
             let recommendation = HardwareTier(rawValue: name)
-            defaults.set(name != "off", forKey: "teNativeShell")
+            owner.makeDeck = name == "off" ? { _, _ in throw NativeDeckResources.Failure.device } : makeDeck
             let english = name == "silver-en"
             let dark = name == "black"
             owner.appearance = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN, profile: .full,

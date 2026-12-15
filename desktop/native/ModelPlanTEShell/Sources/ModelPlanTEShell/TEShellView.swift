@@ -56,7 +56,12 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   private func loadBrandMark() {
     guard let rect = markRect, let points = Int(exactly: rect.w) else { return }
-    brandMark.image = TEShellVisuals.ringMarkURL(finish: scene.theme, points: points).flatMap { NSImage(contentsOf: $0) }
+    brandMark.image = Self.brandMark(scene.theme, points: points)
+  }
+
+  /// The ring mark beside the wordmark; nil when its file is missing or unreadable.
+  public static func brandMark(_ theme: String, points: Int, main: Bundle = .main) -> NSImage? {
+    TEShellVisuals.ringMarkURL(finish: theme, points: points, main: main).flatMap { NSImage(contentsOf: $0) }
   }
 
   public override func layout() {

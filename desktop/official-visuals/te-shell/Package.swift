@@ -7,8 +7,9 @@ import PackageDescription
 let package = Package(
   name: "ModelPlanTEShellVisuals", platforms: [.macOS(.v14)],
   products: [.library(name: "ModelPlanTEShellVisuals", targets: ["ModelPlanTEShellVisuals"])],
-  dependencies: [.package(path: "../te")],
+  dependencies: [.package(path: "../te"), .package(path: "../../shared/te/layout")],
   targets: [.target(name: "ModelPlanTEShellVisuals",
-                    dependencies: [.product(name: "ModelPlanTEMarks", package: "te")],
+                    dependencies: [.product(name: "ModelPlanTEMarks", package: "te"),
+                                   .product(name: "ModelPlanTEWindowLayout", package: "layout")],
                     resources: [.copy("Scenes")])]
 )
