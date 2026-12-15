@@ -29,7 +29,7 @@ test('P2-31: the web Glance reads the same subscriptions, numbers and marks as t
    if(/^\d+$/.test(native.value.en))assert.equal(Number(native.value.en),Math.round(shown.remaining),where);
    else assert.equal(shown.remaining,0,where);
    assert.equal(native.mark==='warning',shown.runOut!==null,where);
-   assert.equal(native.markDimmed,row.stale,where);
+   assert.equal(native.emphasis==='none',row.stale,where+': an old or kept reading is grey');
    compared++;
   }
  }

@@ -4830,6 +4830,208 @@
    ]
   },
   {
+   "name": "of two used-up windows the one that comes back last limits",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "used_up",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "used_up"
+      },
+      {
+       "id": "w",
+       "state": "used_up"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
    "name": "an old reading counts as available for an hour",
    "row": {
     "id": "codex",

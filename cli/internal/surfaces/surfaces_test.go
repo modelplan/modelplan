@@ -149,8 +149,10 @@ type scene struct {
 	Name string `json:"name"`
 	// Projection is the snapshot the scene was drawn from, for the web page's own check.
 	Projection rows.Projection `json:"projection"`
-	Surfaces   wire.Surfaces   `json:"surfaces"`
-	input      []sub
+	// Order is the saved order the scene was asked with, when it has one.
+	Order    []string      `json:"order,omitempty"`
+	Surfaces wire.Surfaces `json:"surfaces"`
+	input    []sub
 }
 
 // scenes are the prototype's Glance and widget states (D26 7.6, 8, 14; D880).
@@ -165,11 +167,15 @@ func scenes() []scene {
 		{Name: "empty"},
 		{Name: "old", input: []sub{func() sub { s := codexOK; s.age = 12 * time.Minute; return s }(), claudeOK}},
 		{Name: "eight", input: []sub{codexOK, zcodeRisk, gravity, claudeOK, gemini, kimi, wallet, minimax}},
-		{Name: "nine", input: []sub{codexOK, zcodeRisk, gravity, claudeOK, gemini, kimi, wallet, minimax, cursorLow}},
+		{Name: "nine", input: []sub{codexOK, zcodeRisk, gravity, claudeOK, gemini, kimi, wallet, minimax, cursorLow}, Order: []string{}},
+	}
+	// The one that runs out early stands behind "+N", so the mark of "+N" is in the golden file too.
+	for i := range 8 {
+		out[len(out)-1].Order = append(out[len(out)-1].Order, fmt.Sprintf("%016x", i+1))
 	}
 	for i := range out {
 		out[i].Projection = project(out[i].input...)
-		out[i].Surfaces = at(out[i].Projection, now)
+		out[i].Surfaces = at(out[i].Projection, now, func(in *Input) { in.Params.Order = append([]string{}, out[i].Order...) })
 	}
 	return out
 }
@@ -235,14 +241,14 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		name, zh, note string
 		subs           []sub
 	}{
-		{"a run-out comes before an earlier return", "ZCode 周额约 2天5时后用完", "按当前速度估算", []sub{codexOut, zcodeRisk}},
+		{"a run-out comes before an earlier return", "ZCode / GLM 周额约 2天5时后用完", "按当前速度估算", []sub{codexOut, zcodeRisk}},
 		{"the earliest run-out", "Codex 5时额约 1时后用完", "按当前速度估算", []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour)}}, zcodeRisk}},
 		{"a run-out after the range is none", "近 7 天没有已知变化", "", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}}},
 		{"the earliest return", "Codex 周额 1天2时后恢复", "", []sub{codexOut, spent("antigravity", week(0, 140*hour)), claudeOK}},
-		{"the window that comes back last decides", "Claude 周额 5天20时后恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
+		{"the window that comes back last decides", "Claude Code 周额 5天20时后恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
 		{"an unknown reset is no return", "近 7 天没有已知变化", "", []sub{{tool: "codex", windows: []rows.WindowInput{{Kind: "weekly", DurationSeconds: ptr(int64(604800)), Limit: "main", Pool: "main", RemainingPercent: ptr(0.0)}}}, gravity}},
 		{"nothing changes", "近 7 天没有已知变化", "", []sub{claudeOK, gravity}},
-		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
+		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "现在都用不了 · 最早 Cursor 12天22时后恢复", "", []sub{spent("cursor", month(0, 310*hour))}},
 		{"waiting", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
 		{"one granted, its first read running", "正在读取", "", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
@@ -352,7 +358,8 @@ func TestD880D886ViewsHoldEverySubscription(t *testing.T) {
 			}
 		}
 	}
-	nine := at(project(all...), now)
+	list := scenes()
+	nine := list[len(list)-1].Surfaces
 	if rest := nine.Glance.Rows[7]; rest.Value.ZH != "18" || rest.Detail.ZH != "Cursor" || rest.Mark != wire.SurfaceMarkWarning {
 		t.Errorf("+N of the Glance: %+v", rest)
 	}
@@ -386,17 +393,17 @@ func TestPreferencesChooseAndNameTheRows(t *testing.T) {
 		in         rows.Projection
 		change     func(*wire.SurfacesQueryParams)
 	}{
-		{"saved order first, the rest as reported", "Antigravity,Codex,Claude", project(codexOK, claudeOK, gravity), func(p *wire.SurfacesQueryParams) { p.Order = []string{gravityID} }},
-		{"hidden", "Claude", p, func(p *wire.SurfacesQueryParams) { p.Hidden = []string{codex, gravityID} }},
-		{"alias", "Codex,Work,Antigravity", p, func(p *wire.SurfacesQueryParams) {
+		{"saved order first, the rest as reported", "Antigravity,Claude Code,Codex", project(codexOK, claudeOK, gravity), func(p *wire.SurfacesQueryParams) { p.Order = []string{gravityID} }},
+		{"hidden", "Claude Code", p, func(p *wire.SurfacesQueryParams) { p.Hidden = []string{codex, gravityID} }},
+		{"alias", "Work,Codex,Antigravity", p, func(p *wire.SurfacesQueryParams) {
 			p.Aliases = []wire.SurfaceAlias{{MemberID: claude, Alias: " Work "}}
 		}},
-		{"shared name", "Claude,Claude · 2", twice, func(*wire.SurfacesQueryParams) {}},
-		{"the number stays with the subscription", "Claude · 2", twice, func(p *wire.SurfacesQueryParams) { p.Hidden = []string{"0000000000000001"} }},
-		{"a good reading now counts as seen", "Codex,Claude,Antigravity", p, func(p *wire.SurfacesQueryParams) { p.Seen = &[]string{} }},
+		{"shared name", "Claude Code,Claude Code · 2", twice, func(*wire.SurfacesQueryParams) {}},
+		{"the number stays with the subscription", "Claude Code · 2", twice, func(p *wire.SurfacesQueryParams) { p.Hidden = []string{"0000000000000001"} }},
+		{"a good reading now counts as seen", "Claude Code,Codex,Antigravity", p, func(p *wire.SurfacesQueryParams) { p.Seen = &[]string{} }},
 		{"a first read beside a subscription has no slot (D76)", "Codex", project(codexOK, sub{tool: "claude", unread: true}), func(*wire.SurfacesQueryParams) {}},
 		{"a refused tool is not listed", "Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentDenied}), func(*wire.SurfacesQueryParams) {}},
-		{"a found sign-in waits beside the others", "Codex,Claude", project(codexOK, sub{tool: "claude", consent: rows.ConsentUnset}), func(*wire.SurfacesQueryParams) {}},
+		{"a found sign-in waits beside the others", "Claude Code,Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentUnset}), func(*wire.SurfacesQueryParams) {}},
 	} {
 		if got := list(at(c.in, now, func(in *Input) { c.change(&in.Params) })); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
@@ -406,10 +413,10 @@ func TestPreferencesChooseAndNameTheRows(t *testing.T) {
 
 func TestUsedBasisCountsUp(t *testing.T) {
 	s := at(project(codexOut, claudeOK), now, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed })
-	if row := s.Glance.Rows[1]; row.Value.ZH != "38" || row.Bar.Lit != 5 {
+	if row := s.Glance.Rows[0]; row.Value.ZH != "38" || row.Bar.Lit != 5 {
 		t.Errorf("claude: %+v %+v", row.Value, row.Bar)
 	}
-	if row := s.Glance.Rows[0]; row.Value.ZH != "100" || row.Unit.ZH != "%" || row.Detail.ZH != "1天2时后恢复" {
+	if row := s.Glance.Rows[1]; row.Value.ZH != "100" || row.Unit.ZH != "%" || row.Detail.ZH != "1天2时后恢复" {
 		t.Errorf("codex: %+v", row)
 	}
 }
