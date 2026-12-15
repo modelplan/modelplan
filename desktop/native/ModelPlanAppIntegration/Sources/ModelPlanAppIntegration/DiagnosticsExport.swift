@@ -134,20 +134,30 @@ public enum DiagnosticsBundle {
 
     /// Zips a staged folder (macOS `ditto`, the Finder's own archive format) to `destination`.
     public static func zip(_ folder: URL, to destination: URL) throws {
+        try zip(folder, to: destination, compress: makeZip)
+    }
+
+    static func zip(_ folder: URL, to destination: URL, compress: (URL, URL) throws -> Void) throws {
         let manager = FileManager.default
         let partial = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")
         try? manager.removeItem(at: partial)
+        do { try compress(folder, partial) } catch {
+            try? manager.removeItem(at: partial)
+            throw error
+        }
+        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
+        try manager.moveItem(at: partial, to: destination)
+    }
+
+    private static func makeZip(_ folder: URL, to partial: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", folder.path, partial.path]
         process.standardInput = FileHandle.nullDevice; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
         try process.run(); process.waitUntilExit()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-            try? manager.removeItem(at: partial)
             throw CocoaError(.fileWriteUnknown)
         }
-        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
-        try manager.moveItem(at: partial, to: destination)
     }
 
     /// Stages into a private temporary folder, zips to `destination`, and removes the staging folder.
