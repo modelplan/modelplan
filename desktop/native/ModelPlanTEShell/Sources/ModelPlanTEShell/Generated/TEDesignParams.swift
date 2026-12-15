@@ -425,7 +425,6 @@ public enum TEDesignParams {
     public static let displayRadius: Double = 2
     public static let displayOpacity: Double = 0.82
     public static let lineOffset: Double = 6
-    public static let rangeEN: [String] = ["Today", "7d", "30d"]
-    public static let rangeZH: [String] = ["今天", "7天", "30天"]
+    public static let openAIImageScale: Double = 1.7
   }
 }

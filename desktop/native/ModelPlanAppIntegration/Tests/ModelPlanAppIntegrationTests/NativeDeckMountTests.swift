@@ -62,6 +62,9 @@ extension NativeDeckMountTests {
             page.onReady = { [weak page] in
                 if let ticket = page?.queryTicket { page?.display(data, ticket: ticket) }
             }
+            #if MODELPLAN_TEST_ONLY_SPI
+            page.verificationIgnoreDesktopOcclusion = true
+            #endif
             page.open()
             app.activate(ignoringOtherApps: true)
             page.window?.center()
@@ -80,27 +83,23 @@ extension NativeDeckMountTests {
                 """)
                 print("DECK-METRICS", name, metrics ?? "", deck.metal.frame, deck.metal.drawableSize, deck.metal.drawCount)
                 XCTAssertGreaterThan(deck.metal.drawCount, 0)
+                let frame = try XCTUnwrap(deck.lastFrame)
+                let actual = try XCTUnwrap(frame.legends)
+                XCTAssertTrue(actual.contains { $0.partId == "key-page-quota" })
                 let legends: [HardwareLegend] = [
-                    .init(partId: "key-all", text: "全部"), .init(partId: "key-next", text: "翻页"),
-                    .init(partId: "key-alert", text: "提醒"), .init(partId: "key-close", text: "收起"),
-                    .init(partId: "key-sub-1", text: "1", icon: "openai-white"),
-                    .init(partId: "key-sub-2", text: "2", icon: "zai-white"),
-                    .init(partId: "key-sub-3", text: "3", icon: "antigravity"),
-                    .init(partId: "key-sub-4", text: "4", icon: "claude"),
-                    .init(partId: "key-page-quota", text: "额度"), .init(partId: "key-page-usage", text: "用量"),
-                    .init(partId: "key-page-where", text: "去向"), .init(partId: "key-page-models", text: "模型"),
                     .init(partId: "key-model-1", text: "Sol 6.2", detail: "H", recommended: true),
                     .init(partId: "key-model-2", text: "GLM-5.4", detail: "H", recommended: true),
                     .init(partId: "key-model-3", text: "Claude", detail: "XH"),
                     .init(partId: "key-model-more", text: "更多", detail: "+5")
                 ]
-                let frame = try XCTUnwrap(deck.lastFrame)
+                let printed = actual.filter { !$0.partId.hasPrefix("key-model-") } + legends
                 deck.apply(.init(context: frame.context, viewRevision: frame.viewRevision,
-                                 lamps: frame.lamps, disabled: frame.disabled, legends: legends,
+                                 lamps: frame.lamps, disabled: frame.disabled, legends: printed,
                                  currentTier: .h, recommendedTier: .h, sliderPosition: 1, a11ySummary: frame.a11ySummary))
-                deck.metal.draw()
-                print("WINDOW", window.isVisible, window.occlusionState.contains(.visible), window.alphaValue,
-                      deck.metal.layer as Any, deck.metal.isHiddenOrHasHiddenAncestor)
+                try await Task.sleep(for: .milliseconds(300))
+                let settled = deck.metal.drawCount
+                try await Task.sleep(for: .seconds(1))
+                XCTAssertEqual(deck.metal.drawCount, settled)
             } else { XCTAssertNil(deck) }
             try await Task.sleep(for: .milliseconds(400))
             let available = try await SCShareableContent.current
@@ -114,6 +113,15 @@ extension NativeDeckMountTests {
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: output.appendingPathComponent(name + "-native.png"))
+            if let deck {
+                let next = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "restart", generation: 2)
+                await page.clearPrivateViews(adopting: next)
+                XCTAssertNotEqual(deck.lastFrame?.context, context.sessionID.uuidString + "/1/test")
+                owner.appearance = .init(theme: dark ? .night : .day, locale: .zhCN, profile: .full,
+                                         reduceMotion: true, size: .percent80, skin: dark ? .teBlack : .teSilver)
+                page.updateAppearance(owner.appearance)
+                XCTAssertEqual(deck.lcd.frame.width, deck.lcd.envelope.width * 0.8, accuracy: 1)
+            }
         }
     }
 }

@@ -85,7 +85,7 @@ import WebKit
 
     func apply(_ frame: HardwareFrame) {
         lastFrame = frame
-        controls.legends = frame.legends ?? []
+        if let legends = frame.legends { controls.legends = legends }
         controls.recommendedTier = frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         paint(frame)
@@ -140,7 +140,9 @@ import WebKit
             let box = CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
             if part.id == "wordmark" { draw("ModelPlan", box, P.brandSize, printInk) }
             if part.kind == .slider {
-                let words = presentation.locale == .en ? P.rangeEN : P.rangeZH
+                let words = ["key-range-today", "key-range-7d", "key-range-30d"].map { id in
+                    legends.first { $0.partId == id }?.text ?? ""
+                }
                 let width = box.width / CGFloat(words.count)
                 for (i, word) in words.enumerated() {
                     draw(word, CGRect(x: box.minX + CGFloat(i)*width, y: box.minY, width: width, height: box.height),
@@ -162,9 +164,13 @@ import WebKit
             let ink = (isPage && !dark ? printInk : light).withAlphaComponent((disabled.contains(part.id) || legend.dimmed == true) ? P.dim : 1)
             if part.id.hasPrefix("key-sub-") {
                 draw(legend.text ?? "", box.offsetBy(dx: -P.numberOffset, dy: 0), P.numberSize, ink)
+                let artwork = ["openai": "openai-white", "zai": "zai-white", "kimi": "kimi-white"]
+                if let detail = legend.detail {
+                    draw(detail, box.offsetBy(dx: P.numberOffset, dy: 0), P.keySize, ink)
+                }
                 if let icon = legend.icon, icon.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil,
-                   let data = try? bundle?.resource(path: "assets/brands/" + icon + (icon == "antigravity" ? ".png" : ".svg")), let image = NSImage(data: data) {
-                    let size = P.iconSize
+                   let data = try? bundle?.resource(path: "assets/brands/" + (artwork[icon] ?? icon) + (icon == "antigravity" ? ".png" : ".svg")), let image = NSImage(data: data) {
+                    let size = icon == "openai" ? P.iconSize * P.openAIImageScale : P.iconSize
                     image.draw(in: CGRect(x: box.maxX-P.iconInset-size, y: box.midY-size/2, width: size, height: size),
                                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
                 }
@@ -174,7 +180,21 @@ import WebKit
                 NSBezierPath(roundedRect: display, xRadius: P.displayRadius, yRadius: P.displayRadius).fill()
                 draw(legend.text ?? "", box.offsetBy(dx: 0, dy: -P.lineOffset), P.modelSize, ink)
                 draw((legend.recommended == true ? "★ " : "") + detail, box.offsetBy(dx: 0, dy: P.lineOffset), P.modelSize, ink)
-            } else { draw(legend.text ?? "", box, P.keySize, ink) }
+            } else {
+                let symbols = ["close": "chevron.up.to.line", "next": "chevron.down", "alert": "exclamationmark.square.fill",
+                               "quota": "chart.bar.fill", "usage": "chart.bar.xaxis", "where": "arrow.triangle.branch",
+                               "models": "chart.line.uptrend.xyaxis"]
+                let symbol = legend.icon.flatMap { symbols[$0] }
+                if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+                    let config = NSImage.SymbolConfiguration(pointSize: P.keySize, weight: .medium)
+                        .applying(.init(paletteColors: [ink]))
+                    let rect = CGRect(x: box.minX + P.iconInset, y: box.midY - P.iconSize/2,
+                                      width: P.iconSize, height: P.iconSize)
+                    image.withSymbolConfiguration(config)?.draw(in: rect, from: .zero, operation: .sourceOver,
+                                                               fraction: 1, respectFlipped: true, hints: nil)
+                }
+                draw(legend.text ?? "", box.offsetBy(dx: symbol == nil ? 0 : P.iconSize/2, dy: 0), P.keySize, ink)
+            }
         }
     }
 }

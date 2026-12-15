@@ -425,7 +425,6 @@ export const teParams = {
     displayRadius: 2,
     displayOpacity: 0.82,
     lineOffset: 6,
-    rangeEN: ["Today", "7d", "30d"],
-    rangeZH: ["今天", "7天", "30天"],
+    openAIImageScale: 1.7,
   },
 } as const;
