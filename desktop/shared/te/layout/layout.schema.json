@@ -32,7 +32,8 @@
         "focusIndex": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
         "a11yKey": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
         "parent": { "$ref": "#/$defs/id" },
-        "opening": { "$ref": "#/$defs/rect" }
+        "bezel": { "$ref": "#/$defs/rect" },
+        "inkRect": { "$ref": "#/$defs/rect" }
       },
       "allOf": [
         {
@@ -40,8 +41,12 @@
           "then": { "properties": { "a11yKey": { "$ref": "#/$defs/id" } } }
         },
         {
-          "if": { "required": ["opening"] },
+          "if": { "required": ["bezel"] },
           "then": { "properties": { "kind": { "const": "lcd" } } }
+        },
+        {
+          "if": { "required": ["inkRect"] },
+          "then": { "properties": { "kind": { "const": "label" } } }
         }
       ]
     },
