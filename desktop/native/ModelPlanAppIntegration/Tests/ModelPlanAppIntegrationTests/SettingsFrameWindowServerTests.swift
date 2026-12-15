@@ -99,3 +99,39 @@ import ModelPlanWire
         XCTAssertEqual((second.contentView as? TEWindowFrame)?.finish, .black)
     }
 }
+
+extension SettingsFrameWindowServerTests {
+    func testPageSelectionFitsTheContentAndLinksKeyboardFocus() async throws {
+        let name = "P240Pages-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: {
+            var environment = SettingsEnvironment()
+            environment.reduceMotion = true
+            return environment
+        }, internalDefaults: defaults)
+        defer { host.suspend() }
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
+        await host.present(origin: .userInitiated)
+        let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        let top = window.frame.maxY
+        for id in ["models", "privacy", "appearance", "widget", "general"] {
+            let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-" + id })
+            key.performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+            XCTAssertEqual(frame.bounds.height, max(356, page.contentHeight + 40), accuracy: 0.5, id)
+            XCTAssertEqual(window.frame.maxY, top, accuracy: 1, id)
+            XCTAssertTrue(frame.navigationKeys.last?.nextKeyView === page.controls.first, id)
+            XCTAssertTrue(page.controls.last?.nextKeyView === frame.navigationKeys.first, id)
+            let first = try XCTUnwrap(page.controls.first)
+            XCTAssertTrue(window.makeFirstResponder(first), id)
+            XCTAssertTrue(window.firstResponder === first, id)
+        }
+    }
+}

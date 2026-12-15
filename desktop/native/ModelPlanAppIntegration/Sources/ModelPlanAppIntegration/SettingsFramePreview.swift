@@ -54,10 +54,9 @@ import ModelPlanTEWindowLayout
         self.editor = editor
         self.english = english
         self.presence = presence
-        frame.setBodyHeight(475 - titleHeight, reduceMotion: true)
-        window.center()
         frame.onSelectSection = { [weak self] id in self?.select(id) }
         select("section-general")
+        window.center()
         editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in
@@ -91,6 +90,8 @@ import ModelPlanTEWindowLayout
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     private func select(_ id: String) {
+        frame.setLegend(Self.names(english: english)[id] ?? window.title)
+        frame.layoutSubtreeIfNeeded()
         section = nil
         for view in frame.bodyView.subviews { view.removeFromSuperview() }
         let page: TESettingsSection
@@ -115,10 +116,11 @@ import ModelPlanTEWindowLayout
         frame.bodyView.addSubview(view)
         view.onContentHeightChange = { [weak self] height in
             guard let self else { return }
-            self.frame.setBodyHeight(max(height, 475 - self.titleHeight), reduceMotion: self.editor.environment.reduceMotion)
+            self.frame.setBodyHeight(height, reduceMotion: self.editor.environment.reduceMotion)
         }
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page
+        view.layoutSubtreeIfNeeded()
     }
 
     deinit {
