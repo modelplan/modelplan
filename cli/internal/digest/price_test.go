@@ -35,7 +35,7 @@ func TestUnknownHarnessKeyAndProvisionalAliasKeepThePublication(t *testing.T) {
 	if err := json.Unmarshal(loadPriceFixture(t), &doc); err != nil {
 		t.Fatal(err)
 	}
-	m := doc["models"].([]any)[0].(map[string]any)
+	m := doc["data"].(map[string]any)["models"].([]any)[0].(map[string]any)
 	m["harnessIds"] = map[string]any{"future-tool": []any{"synthetic-slug"}}
 	m["harnessEvidence"] = map[string]any{"checkedAt": "2026-12-03", "sourceUrls": []any{}, "qualification": "synthetic", "requiredEndpoints": map[string]any{}, "provisional": true}
 	raw, err := json.Marshal(doc)

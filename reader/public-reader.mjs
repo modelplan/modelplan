@@ -2318,6 +2318,8 @@ function normalizePublicComponentData(kind, data) {
   return data;
 }
 function validateComponent(kind, value, manifest) {
+  if (!Object.hasOwn(schemas, kind)) // a kind this reader has no schema for, for example calendar-week-*
+    throw new Error("publication_incompatible_component");
   if (!isRecord(value) || value.schemaVersion !== 1 && value.schemaVersion !== 2 || value.schemaVersion !== manifest.components[kind]?.schemaVersion || value.kind !== kind || !isRecord(value.dependencies) || !Array.isArray(value.evidence) || !isRecord(value.data))
     throw new Error("publication_incompatible_component");
   assertPublicOnly(value);
@@ -2335,8 +2337,6 @@ function validateComponent(kind, value, manifest) {
     (key) => suppliedDependencies[key] !== manifest.components[key].hash
   ))
     throw new Error("publication_dependency_mismatch");
-  if (!Object.hasOwn(schemas, kind)) // a kind this reader has no schema for, for example calendar-week-*
-    throw new Error("publication_incompatible_component");
   const d = normalizePublicComponentData(kind, value.data);
   const validation = schemas[kind].safeParse(d);
   if (!validation.success)
