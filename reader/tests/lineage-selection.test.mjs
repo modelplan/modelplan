@@ -133,6 +133,9 @@ test('harnessIds accept the optional per-tool keys and tolerate unknown keys (D5
   await verifyClientDigest(ok);
   const future = await publication(c => { c.data.models[0].harnessIds['future-tool'] = ['x']; });
   await verifyClientDigest(future);
+  // The Go digest reads every key as a list of ids; another type there would lose it the whole publication.
+  const wrongType = await publication(c => { c.data.models[0].harnessIds['future-tool'] = {ids: ['x']}; });
+  await assert.rejects(() => verifyClientDigest(wrongType), /publication_invalid_data_client/);
 });
 
 test('a provisional alias evidence flag and an unknown harness key never break the client (D541)', async () => {

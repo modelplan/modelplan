@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -40,7 +41,7 @@ func nativeRefreshHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	// Suppress public syncs, including the hook's initial synchronous sync.
-	if err := st.SaveState(store.State{LastAttemptAt: time.Now(), CheckedAt: time.Now()}); err != nil {
+	if err := st.SaveState(store.State{Base: publication.NormalizeBase(env("MODELPLAN_BASE", publication.DefaultBase)), LastAttemptAt: time.Now(), CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	return home

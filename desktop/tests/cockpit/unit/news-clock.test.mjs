@@ -4,14 +4,15 @@
 // renders and ticks (no timers) and names its next change as a deadline.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,symlinkSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {capture} from '../fixture.mjs';
 
 const out=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
-if(!existsSync(new URL('study',out)))symlinkSync(new URL('../../study',out).pathname,new URL('study',out).pathname);
+linkCompiledStudy();
 globalThis.document??={documentElement:{}};
 const {createNewsClock,newsClock,NEWS_LOOK_MS,NEWS_CAP_MS,NEWS_PRESENT_MS}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
 const {cautionItems}=await import('../../../cockpit/.tmp/compiled/src/caution.js');
+const {newsIdentity,NEWS_DUE_LEAD_MS}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
 
 const T0=Date.parse('2026-11-27T00:29:00Z'),MIN=60_000,H=3_600_000,iso=t=>new Date(t).toISOString();
 const confirmed={id:'codex-credit',status:'confirmed',publishedAt:iso(T0-2*H),confirmedAt:iso(T0),expiresAt:iso(T0+30*24*H)};
@@ -173,4 +174,75 @@ test('macrev2-1289-4 the shared restart fixture: only a longer-than-5h window re
   const e={id:'shared',status:'confirmed',kind:c.kind,rowId:row.id,publishedAt:iso(confirmed-MIN),confirmedAt:iso(confirmed),expiresAt:iso(confirmed+24*H),provider:'x',source:'official',version:1};
   assert.equal(newsRetired(e,data,now),c.retired,c.name);
  }
+});
+
+// b8-owner-65 (2026-12-02): AIhot's post of 12:44 +08:00 announced a Codex reset "before 12-03 16:00 +08:00". The owner
+// had the cockpit calendar open with it (a look), so its publication clock ended within the hour, and the widget never
+// had a dot for the reset itself. The due phase is a second clock that starts 24 h before the scheduled time.
+test('an announced reset with a schedule is news again in the 24 h before its time',()=>{
+ const published=Date.parse('2026-12-02T04:44:12Z'),deadline=Date.parse('2026-12-03T08:00:00Z');
+ const ann={id:'reset-2127987172976529572-2-1',status:'announced',publishedAt:iso(published),expiresAt:iso(deadline+24*H),
+  schedule:{precision:'deadline',from:iso(deadline),through:iso(deadline)}};
+ const c=createNewsClock(),looks=[];c.onLook((items)=>looks.push(...items));
+ c.observe([ann],published+20*MIN,true);// the cockpit calendar draws it: a look
+ assert.deepEqual(looks,[{id:ann.id,status:'announced'}]);
+ assert.equal(c.isNews(ann,published+20*MIN+NEWS_LOOK_MS),false);
+ const due=deadline-NEWS_DUE_LEAD_MS;
+ assert.equal(newsIdentity(ann,due-MIN).id,ann.id);
+ assert.deepEqual(newsIdentity(ann,due),{id:ann.id+'~due',start:due});
+ assert.equal(c.isNews(ann,due),true,'the due phase is a fresh clock');
+ assert.equal(c.nextChange([ann],due+MIN),deadline,'it ends at the scheduled time at the latest');
+ c.observe([ann],due+MIN,true);
+ assert.deepEqual(looks.at(-1),{id:ann.id+'~due',status:'announced'},'the host records the due look under its own id');
+ assert.equal(c.isNews(ann,due+MIN+NEWS_LOOK_MS),false,'a look still ends it 30 minutes later');
+ assert.equal(c.isNews(ann,deadline),false);
+});
+test('an announcement published inside the lead, or a confirmation, has no due phase',()=>{
+ const published=Date.parse('2026-12-02T10:00:00Z'),deadline=Date.parse('2026-12-03T08:00:00Z');
+ const ann={id:'late',status:'announced',publishedAt:iso(published),expiresAt:iso(deadline+24*H),schedule:{precision:'deadline',from:iso(deadline),through:iso(deadline)}};
+ assert.deepEqual(newsIdentity(ann,published+H),{id:'late',start:published});
+ const conf={...ann,status:'confirmed',confirmedAt:iso(published+2*H)};
+ assert.deepEqual(newsIdentity(conf,published+3*H),{id:'late',start:published+2*H});
+});
+test('the host answers the due phase under its clock id',()=>{
+ const published=Date.parse('2026-12-02T04:44:12Z'),deadline=Date.parse('2026-12-03T08:00:00Z'),due=deadline-NEWS_DUE_LEAD_MS;
+ const ann={id:'x',status:'announced',publishedAt:iso(published),expiresAt:iso(deadline+24*H),schedule:{precision:'deadline',from:iso(deadline),through:iso(deadline)}};
+ const c=createNewsClock();
+ c.host([{id:'x',status:'announced',until:null},{id:'x~due',status:'announced',until:due+H}]);
+ assert.equal(c.isNews(ann,due-MIN),false);
+ assert.equal(c.isNews(ann,due+MIN),true);
+ assert.equal(c.isNews(ann,due+H),false);
+});
+
+// Reset lifecycle (design-audit-1202 LIFECYCLE.md): a dated announcement whose window has passed is "awaiting
+// confirmation"; that record stays 24 h past the window's end and then retires, the same bound the widget card uses.
+test('D466 D537: a dated announcement past its window is awaiting confirmation and retires 24 h after the window ends',async()=>{
+ const mod=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
+ assert.equal(mod.NEWS_PENDING_RETIRE_MS,24*H);
+ const data=capture(),e={...announced,rowId:data.projection.rows[0].id,expiresAt:iso(T0+30*24*H),schedule:{from:iso(T0+72*H),through:iso(T0+73*H),precision:'minute'}};
+ assert.equal(mod.newsRetired(e,data,T0+73*H+23*H),false,'still awaiting confirmation');
+ assert.equal(mod.newsRetired(e,data,T0+73*H+24*H),true,'the pending record has run out');
+ assert.equal(mod.newsRetired({...e,status:'confirmed',confirmedAt:iso(T0+80*H)},data,T0+100*H),false,'a confirmation is not bound by the pending cap');
+});
+
+test('D537: an announcement ends its dot at its scheduled time, early or late in its publication lead',async()=>{
+ const mod=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
+ for(const lead of [2*H,72*H]){
+  const through=T0+lead,e={...announced,publishedAt:iso(T0),expiresAt:iso(T0+30*24*H),schedule:{from:iso(through),through:iso(through),precision:'exact'}};
+  const c=mod.createNewsClock();c.observe([e],T0+MIN,false);
+  assert.equal(c.isNews(e,through-1),true,'live just before the deadline, lead '+lead/H+' h');
+  assert.equal(c.isNews(e,through),false,'no dot at the deadline, lead '+lead/H+' h');
+ }
+});
+
+test('D466 D537: the day/week calendar drops a pending announcement at the same cap as the card, confirmed ones keep their expiry',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const data=capture(),rowId=data.projection.rows[0].id;
+ const official=(ev,now)=>{data.details.resetEvents=[ev];return calendarModel(data,now).items.filter(x=>x.kind==='official').length;};
+ const dated={...announced,id:'dated',rowId,expiresAt:iso(T0+30*24*H),schedule:{from:iso(T0+72*H),through:iso(T0+73*H),precision:'exact'}};
+ assert.equal(official(dated,T0+97*H-1),1);assert.equal(official(dated,T0+97*H),0);
+ const undated={...announced,id:'undated',rowId,expiresAt:iso(T0+30*24*H)};
+ assert.equal(official(undated,T0+48*H-1),1);assert.equal(official(undated,T0+48*H),0);
+ const confirmedEv={...undated,id:'conf',status:'confirmed',confirmedAt:iso(T0+H)};
+ assert.equal(official(confirmedEv,T0+60*H),1,'a confirmation follows its own expiry');
 });

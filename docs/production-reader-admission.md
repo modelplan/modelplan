@@ -60,7 +60,7 @@ MiniMax 收到 HTTP 401/403 后立即结束，不再请求旧版端点。
 | Kiro quota | Shared native selection → fetchKiro | Runtime dispatch already existed; production Automatic/Passive admission now tested |
 | GLM from environment | Shared native selection → fetchZai | Explicit environment-key dispatch already existed |
 | GLM from Claude settings | `connect zai --profile claude-code` → local source descriptor → collectZaiConfig → fixed validated GLM endpoint | No production source/context handoff |
-| OpenCode Go | Shared native selection → fetchOpenCodeGo | Explicit environment-key dispatch already existed |
+| OpenCode Go | Shared native selection → fetchOpenCodeGo (D529: fetchOpenCodeGoScoped under `opencodego.account_usage.opencode_store` for OpenCode's stored key) | Explicit environment-key dispatch already existed; the stored-key route has its own opt-in scope |
 | MiniMax | Shared native selection → fetchMiniMax | Explicit environment-key dispatch already existed |
 | Amp, Droid, Kimi, Copilot, Grok local history | ProductionHistoryAccess → ProductionHistory/ProductionHistories → incremental adapters → desktop localHistory | Adapters existed without production callers |
 | Gemini/Qwen incremental history | Same shared constructor/refresh; their existing localUsage feed remains the displayed source | Incremental adapters had no callers; the original opt-in localUsage path already worked |

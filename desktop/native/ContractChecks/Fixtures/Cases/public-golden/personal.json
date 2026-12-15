@@ -773,8 +773,8 @@
         "qualifier": "approximate"
       },
       "text": {
-        "en": "Codex 5h window has 80% left and resets in 40m; unused allowance is lost: step up to High (+2.5 pts ×1.17)",
-        "zh": "Codex 5小时还剩 80%，40分后重置，用不完就作废：可升到 High（+2.5分 ×1.17）"
+        "en": "Codex 5h window has room to spare (80% left, resets in 40m): at this pace it resets unused: step up to High (+2.5 pts ×1.17)",
+        "zh": "Codex 5小时额度有余量（还剩 80%，40分后重置）：按现在的速度重置前用不完：可升到 High（+2.5分 ×1.17）"
       },
       "short": {
         "en": "↑High ×1.17",

@@ -16,6 +16,13 @@ import ModelPlanSettings
         input.dataState = .fresh
         return input
     }
+    /// D661-3 (ruling 1646b): a forecast on the weekly window never moves the title off the least-remaining percentage.
+    func testMENU_04TitleIgnoresTheBindingWindowForecast() {
+        var preferences = SettingsPreferences(); preferences.menuDisplay = .tightest
+        var forecast = input("a", five: 46, week: 55)
+        forecast.windows[1].runOutAt = now.addingTimeInterval(86_400 / 2)
+        XCTAssertEqual(EngineMenuBarTitle.make(inputs: [forecast], preferences: preferences, now: now), "46%")
+    }
     func testMENU_04EachDisplayChoice() {
         var preferences = SettingsPreferences()
         let inputs = [input("a", five: 60, week: 70), input("b", five: 9, week: 15)]

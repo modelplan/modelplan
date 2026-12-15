@@ -145,6 +145,25 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(result['cleanup']['outcome'], 'cleaned', result['cleanup'])
         self.assertFalse((self.args.output / '.work').exists())
 
+    def test_failed_scenario_surfaces_its_check_code_in_log_and_manifest(self):
+        # A hosted-runner flake showed only the generic scenario-assertion; the specific require() code
+        # the worker records in its evidence must reach the driver's log line and the manifest.
+        stub = self.root / 'stub_worker.py'
+        stub.write_text('import json, sys\n'
+                        'c = json.load(open(sys.argv[2]))\n'
+                        "json.dump(dict(outcome='fail', reason='scenario-assertion', failureClass='EngineFailure',"
+                        " checkCode='startup-cleanup-not-retried'), open(c['result'], 'w'))\n")
+        self.args.scenario_timeout = 15
+        log = io.StringIO()
+        with patch.object(drive, 'IDS', ['U3-shared-revoke-receipt']), patch.object(drive, '__file__', str(stub)), \
+             contextlib.redirect_stderr(log):
+            status, result = self.execute()
+        self.assertEqual(status, 1)
+        entry = result['scenarios'][0]
+        self.assertEqual((entry['outcome'], entry['reason']), ('fail', 'scenario-assertion'))
+        self.assertEqual(entry.get('checkCode'), 'startup-cleanup-not-retried')
+        self.assertIn('"checkCode": "startup-cleanup-not-retried"', log.getvalue())
+
     def test_absolute_deadline_marks_active_case_timeout_and_rest_not_run(self):
         clock = DriverClock()
         self.args.deadline = clock.time() + 17  # 15s cleanup reserve, 2s work
@@ -335,6 +354,88 @@ class DriveTests(unittest.TestCase):
         (self.root / asset).write_bytes(packed + b'modified')
         with self.assertRaisesRegex(ValueError, 'release-checksum-mismatch'):
             release.verify(path)
+
+
+    # WP2: released writers are fetched once per (tag, commit, platform) and a refused API read says which limit it was.
+    def release_files(self):
+        asset = release.asset_name()
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+            item = tarfile.TarInfo('modelplan')
+            item.size = 5
+            archive.addfile(item, io.BytesIO(b'bytes'))
+        packed = stream.getvalue()
+        return asset, packed, (release.sha(packed) + '  ' + asset + '\n').encode()
+
+    def test_released_writers_are_cached_per_tag_commit_and_platform(self):
+        asset, packed, checksums = self.release_files()
+        cache = self.root / 'cache'
+        with patch.object(release, 'resolve_commit', return_value='b' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed) as get:
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'one', cache), 'fetched')
+            self.assertEqual(get.call_count, 2)
+        entry = cache / ('v0.5.47-' + 'b' * 40 + '-' + asset)
+        self.assertTrue((entry / asset).is_file() and (entry / 'checksums.txt').is_file())
+        with patch.object(release, 'resolve_commit') as resolve, \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums) as get:
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'two', cache), 'cache-hit')
+            resolve.assert_not_called()
+            self.assertEqual([c.args[1] for c in get.call_args_list], ['checksums.txt'])  # only the small checksum file
+        self.assertEqual((self.root / 'two' / 'modelplan').read_bytes(), b'bytes')
+        # another commit for the same tag is a different key
+        with patch.object(release, 'resolve_commit', return_value='c' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed) as get:
+            self.assertEqual(release.fetch('v0.5.47', 'c' * 40, self.root / 'three', cache), 'fetched')
+            self.assertEqual(get.call_count, 2)
+
+    def test_corrupt_cache_entry_is_dropped_and_refetched(self):
+        asset, packed, checksums = self.release_files()
+        cache = self.root / 'cache'
+        entry = cache / ('v0.5.47-' + 'b' * 40 + '-' + asset)
+        entry.mkdir(parents=True)
+        (entry / asset).write_bytes(packed + b'tampered')
+        (entry / 'checksums.txt').write_bytes(checksums)
+        with patch.object(release, 'resolve_commit', return_value='b' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed) as get:
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'one', cache), 'fetched')
+            self.assertEqual(get.call_count, 3)  # fresh checksums for the hit attempt, then the full refetch
+        self.assertEqual((entry / asset).read_bytes(), packed)
+
+    def test_cache_with_replaced_archive_and_checksums_is_rejected(self):
+        asset, packed, checksums = self.release_files()
+        cache = self.root / 'cache'
+        entry = cache / ('v0.5.47-' + 'b' * 40 + '-' + asset)
+        entry.mkdir(parents=True)
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+            item = tarfile.TarInfo('modelplan')
+            item.size = 4
+            archive.addfile(item, io.BytesIO(b'evil'))
+        fake = stream.getvalue()
+        (entry / asset).write_bytes(fake)
+        (entry / 'checksums.txt').write_bytes((release.sha(fake) + '  ' + asset + '\n').encode())  # consistent with the archive
+        with patch.object(release, 'resolve_commit', return_value='b' * 40), \
+                patch.object(release, 'download', side_effect=lambda tag, name, limit: checksums if name == 'checksums.txt' else packed):
+            self.assertEqual(release.fetch('v0.5.47', 'b' * 40, self.root / 'one', cache), 'fetched')
+        self.assertEqual((self.root / 'one' / 'modelplan').read_bytes(), b'bytes')  # never the cached bytes
+
+    def test_refused_github_read_records_rate_limit_headers(self):
+        headers = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Resource': 'core', 'Retry-After': '60', 'Set-Cookie': 'secret'}
+        error = release.urllib.error.HTTPError('https://api.github.com/x', 403, 'Forbidden', headers,
+                                               io.BytesIO(b'{"message":"API rate limit exceeded"}'))
+        with patch.object(release.urllib.request, 'urlopen', side_effect=error):
+            with self.assertRaises(ValueError) as caught:
+                release.resolve_commit('v0.5.47')
+        text = str(caught.exception)
+        for part in ('github-api-http-error', 'HTTP 403', 'x-ratelimit-remaining=0', 'x-ratelimit-resource=core', 'retry-after=60',
+                     'category=primary-rate-limit'):
+            self.assertIn(part, text)
+        self.assertNotIn('API rate limit exceeded', text)
+        self.assertNotIn('secret', text)
+        download = release.urllib.error.HTTPError('https://github.com/x', 429, 'Too Many', {'Retry-After': '5'}, io.BytesIO(b''))
+        with patch.object(release.urllib.request, 'urlopen', side_effect=download):
+            with self.assertRaisesRegex(ValueError, 'release-download-http-error: HTTP 429 retry-after=5'):
+                release.download('v0.5.47', 'checksums.txt', 65536)
 
 
 if __name__ == '__main__':

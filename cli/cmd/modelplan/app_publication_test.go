@@ -57,6 +57,9 @@ func saveFixture(t *testing.T, st *store.Store, f publicationFixture, state stor
 	if err := st.PutManifest(f.id, f.manifest); err != nil {
 		t.Fatal(err)
 	}
+	if state.Base == "" {
+		state.Base = publication.DefaultBase
+	}
 	state.PublicationID, state.ManifestHash, state.Component, state.ComponentHash = f.id, publicationHash(f.manifest), "client", f.objectHash
 	if err := st.SaveState(state); err != nil {
 		t.Fatal(err)
@@ -68,7 +71,7 @@ func saveFixture(t *testing.T, st *store.Store, f publicationFixture, state stor
 func scriptedAppPublication(st *store.Store, now time.Time, script []func() error) (*appPublication, *[]time.Duration, *int) {
 	delays, syncs := []time.Duration{}, 0
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &appPublication{st: st, now: func() time.Time { return now }, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	a := &appPublication{st: st, base: publication.DefaultBase, now: func() time.Time { return now }, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	a.sync = func(context.Context) (publication.Result, error) {
 		step := script[syncs]
 		syncs++

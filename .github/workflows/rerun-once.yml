@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# Rerun failed jobs once (process review 2026-12-03, WP7). A required workflow (the merge-queue set) that fails on its first
+# attempt gets its failed jobs rerun once; known infrastructure errors (GitHub API 403/502, a lost runner, a runner never
+# assigned) are classified from annotations and logs and counted as infra, not reported as test failures
+# (scripts/rerun-once.mjs). No third attempt: a failure at run_attempt 2 stays failed.
+#
+# Trust boundary: workflow_run runs main's definition; main's scripts only (checkout of main, no PR code); the run is read
+# through the API. The default token needs only actions: write (rerun) and checks: read (annotations).
+name: rerun once
+on:
+  workflow_run:
+    workflows: [ci, desktop, "U11 cockpit web", "Official visual pack", "U11a aggregation", "U14 harness", "Transport fuzz", "repo checks", "Dock host port seam", "macOS distribution", "Official Dock geometry", "U10 candidate interface", "U11 native cockpit", "U14 engine Drive L1", "U14 macOS skeleton", "U4 Swift wire", "U4b engine client", "U6 engine store core", "U7 credential agent", "U7 prebuilt universal helper", "Verification pointer helper"]
+    types: [completed]
+permissions:
+  contents: read
+  actions: write   # rerun-failed-jobs and the merge-gates workflow_dispatch
+  checks: read
+concurrency:
+  group: rerun-once-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  rerun:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20   # a declined or failed retry waits out the 10-minute gate window, then dispatches one re-evaluation
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/rerun-once.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}

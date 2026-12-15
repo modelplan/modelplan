@@ -38,7 +38,7 @@ import CoreText
         guard size.width >= minimum.width, size.height >= minimum.height else { throw EngineTableError.invalidRecipe }
         let foreground = EngineInk(NSColor.labelColor), muted = EngineInk(NSColor.secondaryLabelColor)
         let background = EngineInk(NSColor.windowBackgroundColor), surface = EngineInk(NSColor.controlBackgroundColor)
-        let rule = EngineInk(NSColor.separatorColor), blue = EngineInk(NSColor.systemBlue), gold = EngineInk(NSColor.systemYellow)
+        let rule = EngineInk(NSColor.separatorColor), blue = EngineInk(UIToken.info), gold = EngineInk(UIToken.star)
         let accent = EngineInk(NSColor.controlAccentColor)
         var commands: [EngineDrawingCommand] = [.fill(rect: CGRect(origin: .zero, size: size), radius: 0, ink: background)]
         var regions: [MainScreenHitRegion] = []
@@ -180,7 +180,7 @@ import CoreText
             let drawing = try NeutralOverviewRecipe.make(overview,in:content)
             commands += drawing.commands; regions += drawing.regions
         } else if p.lines.isEmpty {
-            text("screen.empty", [p.language == .chinese ? "暂无信息" : "No information available"], CGRect(x: screen.minX + 8, y: y + 12, width: screen.width - 16, height: 24), 12, muted)
+            text("screen.empty", [p.language == .chinese ? "还没有信息" : "No information available"], CGRect(x: screen.minX + 8, y: y + 12, width: screen.width - 16, height: 24), 12, muted)
         } else {
             // Lines belong to the supplied page/body snapshot; no future page layout is implemented here.
         }

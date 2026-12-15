@@ -144,7 +144,7 @@ import AppKit
         // The footer shares its row with the buttons, so this line wraps narrower than the column.
         loginSubtitle.preferredMaxLayoutWidth = 300
         let login = NSStackView(views: [loginButton,loginSubtitle]); login.orientation = .vertical; login.alignment = .leading; login.spacing = 5
-        status.font = .systemFont(ofSize: 12); status.textColor = .systemRed
+        status.font = .systemFont(ofSize: 12); status.textColor = UIToken.critText
         status.setAccessibilityIdentifier("firstRun.status")
         doneReason.font = .systemFont(ofSize: 12); doneReason.textColor = .secondaryLabelColor
         doneReason.setAccessibilityIdentifier("firstRun.doneReason"); doneReason.isHidden = true

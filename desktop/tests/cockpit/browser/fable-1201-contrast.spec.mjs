@@ -17,7 +17,7 @@ test('option keys and countdown meet their contrast; quota-only cell has its rea
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  const data=visualFixture().data;
  expect(await receive(send('display',{data}))).toBe(true);
- await page.waitForFunction(()=>document.querySelectorAll('.eng-keys .ek[data-sub]').length>=2);
+ await page.waitForFunction(()=>document.querySelectorAll('.eng-keys [data-role=scope-key][data-sub]').length>=2);
  // B1 the unselected option-key label against the key face (computed colours).
  await page.locator('.mfd-pk .pk').nth(1).click();
  const ok=await page.evaluate(()=>{const b=document.querySelector('.ok-l b:not(.on)');if(!b)return null;return {fg:getComputedStyle(b).color,bg:getComputedStyle(b.closest('.ok')).backgroundColor,bgi:getComputedStyle(b.closest('.ok')).backgroundImage};});
@@ -33,10 +33,35 @@ test('option keys and countdown meet their contrast; quota-only cell has its rea
  const cell=page.locator('.qrow-t:has(.qq-why)').first();
  await expect(cell).toBeVisible();
  await expect(cell.locator('.qq')).toHaveText('Quota only');
- await expect(cell.locator('.qq-why')).toHaveText('No usage history');
+ await expect(cell.locator('.qq-why')).toHaveText('History unavailable');
  await expect(cell.locator('.qq-go')).toHaveText('Details ›');
- await expect(cell).toHaveAttribute('aria-label',/Quota only: this tool keeps no usage history/);
+ await expect(cell).toHaveAccessibleName('Details: quota only, usage history unavailable');
  // nothing in the cell is clipped
  const clipped=await cell.evaluate(e=>[...e.children].some(c=>c.scrollWidth>c.clientWidth+1));
  expect(clipped).toBe(false);
+});
+
+for(const key of ['Enter','Space'])test(`quota-only Details opens the selected subscription with ${key}`,async({page})=>{
+ await page.setViewportSize({width:636,height:951});
+ await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
+ expect(await receive(send('load',{appearance:{...appearance,reduceMotion:true},shell}))).toBe(true);
+ expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+ const data=visualFixture().data;
+ delete data.history;
+ for(const detail of data.details.subscriptions)detail.today=[];
+ expect(await receive(send('display',{data}))).toBe(true);
+ const cell=page.locator('.qrow-t:has(.qq-why)').first();
+ const details=cell.and(page.getByRole('button',{name:'Details: quota only, usage history unavailable'}));
+ await expect(cell.locator('.qq-why')).toHaveText('History unavailable');
+ const column=cell.locator('..');
+ const member=await column.getAttribute('data-col');
+ await column.locator('.qcell[tabindex]').last().focus();
+ await page.keyboard.press('Tab');
+ await expect(details).toBeFocused();
+ const subscriptions=page.locator('.mfd-pk [data-mfd="page:sub"]');
+ await expect(subscriptions).toHaveAttribute('aria-pressed','false');
+ await page.keyboard.press(key);
+ await expect(subscriptions).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator(`.eng-keys [data-sub=${JSON.stringify(member)}]`)).toHaveAttribute('aria-pressed','true');
 });

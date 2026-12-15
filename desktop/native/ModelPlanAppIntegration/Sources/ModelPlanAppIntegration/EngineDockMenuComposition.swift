@@ -66,6 +66,9 @@ public struct EngineMenuRefreshResult {
         HostDeadlineDriver(wallNow: deadlineWall, elapsed: deadlineElapsed, scheduler: deadlineScheduler,
             clear: { [weak self] in
                 guard let self else { return }
+                // b8-owner-63: while the engine reconnects under the same consent the widget keeps its readings; the
+                // driver's withdrawals (a stale source, a timer) leave the face, and the resume after the hold reinstalls.
+                if self.provider.holdsLastReading, self.admittedCache.hasAdmittedContent { return }
                 self.admittedCache.clear()
                 // WP-17: the same empty state was withdrawn already and nothing was installed since; withdrawing and
                 // redrawing it again changes nothing (a kept card is never skipped: its replacement decides it).
@@ -123,6 +126,22 @@ public struct EngineMenuRefreshResult {
             })
     }()
     private var activityExpiryTask: Task<Void, Never>?
+    /// b8-owner-63: how long the widget may keep its readings while the engine is away; after that the hold ends and the
+    /// widget shows what the engine has (nothing yet), as before. Tests shorten it.
+    var readingHoldLimitDuration: Duration = .seconds(300)
+    private var readingHoldLimit: Task<Void, Never>?
+    private func armReadingHoldLimit() {
+        guard readingHoldLimit == nil else { return }
+        let wait = readingHoldLimitDuration
+        DiagnosticsLog.shared.info("widget", "reading-hold start limitS=\(Int(wait.components.seconds))")
+        readingHoldLimit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self else { return }
+            self.readingHoldLimit = nil
+            DiagnosticsLog.shared.info("widget", "reading-hold limit reached")
+            self.provider.releaseHold()
+        }
+    }
     private let clock: EngineDockClock
     // Internal injection seam: the production entry retains the system clock.
     var currentDate: @MainActor () -> Date {
@@ -169,12 +188,40 @@ public struct EngineMenuRefreshResult {
         let provider = EngineDockMenuProvider(store: store)
         self.provider = provider
         adapter = EngineDockContentProvider(source: provider)
+        adapter.teWidgetEnabled = true
         dock = ProductionDockFactory.community(createsNativePanels: createsNativePanels, nativeEnvironment: dockEnvironment, currentDate: { clock.now() }, edition: edition)
         adapter.bindDockMenuTracking(dock)
         // Master spec §2.1 (D474): the card's 今天 row reads the same `cost.daily` sums as the cockpit.
         adapter.todayFigures = { [weak store] ref in
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
+        }
+        dock.tePrimaryModel = { [weak store] ref, now in
+            guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
+                  let details = data.details, let sessions = details.recentSessions,
+                  let models = details.publication?.models ?? details.publishedModels else { return nil }
+            let byID = Dictionary(models.map { ($0.id, $0) }, uniquingKeysWith: { current, _ in current })
+            let weekAgo = now.addingTimeInterval(-7 * 86_400)
+            let scoped = sessions.filter {
+                guard let stamp = EngineResetTimestampContract.date($0.lastObservedAt) else { return false }
+                return $0.subscriptionRef == ref && $0.modelApprox != true && stamp >= weekAgo && stamp <= now &&
+                    byID[$0.model] != nil
+            }
+            let unique = Dictionary(scoped.map { ($0.sessionRef, $0) }, uniquingKeysWith: {
+                ($0.totalTokens ?? 0) >= ($1.totalTokens ?? 0) ? $0 : $1
+            })
+            var totals: [String: Double] = [:]
+            for session in unique.values { totals[session.model, default: 0] += Double(max(0, session.totalTokens ?? 0)) }
+            let main = totals.filter { $0.value > 0 }.sorted {
+                $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
+            }.first
+            guard let main, let model = byID[main.key] else { return nil }
+            let active = unique.values.filter { $0.model == main.key }.compactMap { session in
+                EngineResetTimestampContract.date(session.lastObservedAt).map { (session, $0) }
+            }.max { $0.1 < $1.1 }?.0
+            let marks = ["low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"]
+            guard let effort = active?.effort, let mark = marks[effort] else { return model.name }
+            return model.name + " " + (effort == model.recommended ? "★" : "") + mark
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
@@ -191,6 +238,7 @@ public struct EngineMenuRefreshResult {
             self.deadlineDriver.close()
         }
         admittedCache.fallbackText = { [weak self] in self?.fallbackStatusText }
+        admittedCache.isHeld = { [weak self] in self?.provider.holdsLastReading == true }
         admittedCache.isCurrent = { [weak self] in
             guard let self else { return false }
             return self.pairedProjection.isCurrent(self.pairedProjection.generation)
@@ -204,6 +252,15 @@ public struct EngineMenuRefreshResult {
         dock.setDockContentProvider(admittedCache)
         provider.dockContentDidChange = { [weak self] in
             guard let self else { return }
+            // b8-owner-63: the engine connection dropped or is restarting under the same consent: keep the painted
+            // readings (no withdrawal, no redraw) and refresh only the menu; the hold ends with the engine's next rows,
+            // a privacy clear, or the hold limit.
+            if self.provider.holdsLastReading {
+                self.armReadingHoldLimit()
+                self.menuDidChange?()
+                return
+            }
+            self.readingHoldLimit?.cancel(); self.readingHoldLimit = nil
             let inputs = self.dockInputs()
             if inputs.status == .cleared { self.replacedInputs = nil; self.emptyClearInputs = nil }
             // WP-17: nothing the Dock projects changed (a health, consent or cockpit reply). The admitted content
@@ -390,7 +447,7 @@ public struct EngineMenuRefreshResult {
         case .loading:
             fallback = english ? "Loading readings. If this persists, check Settings." : "正在读取；若持续无响应，请检查设置。"
         case .empty:
-            fallback = english ? "No readings are available. Check Settings." : "暂无读数，请检查设置。"
+            fallback = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed:
             fallback = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared:
@@ -418,7 +475,8 @@ public struct EngineMenuRefreshResult {
         if provider.dockContent.status == .cleared || provider.dockContent.status == .empty { return .none }
         let now = deadlineWall()
         guard let content = admittedCache.admittedContent(.init(snapshot: nil, diagnostics: .init(), now: now)) else { return .unavailable }
-        return EngineMenuBarTitle.autoInput(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now)
+        return EngineMenuBarTitle.autoInput(inputs: content.snapshot.inputs, preferences: settings.snapshot.preferences, now: now,
+                                            fullWindowIDs: content.snapshot.presentationRows.mapValues(\.fullWindowIDs))
     }
     public var menuPresentation: CommunityMenuBarPresentation {
         let now = deadlineWall()

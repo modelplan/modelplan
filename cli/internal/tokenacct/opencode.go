@@ -23,12 +23,12 @@ type openCodeTokens struct {
 }
 
 // OpenCodeTokens converts an OpenCode message's tokens object to buckets:
-// input, output, cache.read and cache.write as stored, reasoning as extra,
-// and the total fallback. ok is false for no tokens object or no usage.
-func OpenCodeTokens(raw string) (Buckets, bool) {
+// input, output, cache and reasoning as stored. The emitter's total is
+// independent because its unexplained remainder has no billable category.
+func OpenCodeTokens(raw string) (Buckets, int64, bool) {
 	var t openCodeTokens
 	if !present(json.RawMessage(raw)) || json.Unmarshal([]byte(raw), &t) != nil {
-		return Buckets{}, false
+		return Buckets{}, 0, false
 	}
 	var cache struct {
 		Read  json.RawMessage `json:"read"`
@@ -36,13 +36,10 @@ func OpenCodeTokens(raw string) (Buckets, bool) {
 	}
 	// A cache field of another shape reads as no cache (jsonl::lenient_object).
 	_ = json.Unmarshal(t.Cache, &cache)
-	b := Buckets{Input: u64(t.Input), Output: u64(t.Output), CacheRead: u64(cache.Read), CacheWrite: u64(cache.Write)}
-	b.Output, b.Reasoning = fallback(b.Input, b.Output, b.CacheWrite, b.CacheRead, u64(t.Reasoning), u64(t.Total))
-	if b.Zero() {
-		return Buckets{}, false
-	}
+	b := Buckets{Input: u64(t.Input), Output: u64(t.Output), CacheRead: u64(cache.Read), CacheWrite: u64(cache.Write), Reasoning: u64(t.Reasoning)}
 	b.Total = b.Sum()
-	return b, true
+	reportedTotal := u64(t.Total)
+	return b, reportedTotal, b.Total > 0 || reportedTotal > 0
 }
 
 // OpenCodeForkCutoffs maps each forked session to the largest session_message

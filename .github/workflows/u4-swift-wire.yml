@@ -1,5 +1,7 @@
 name: U4 Swift wire
 on:
+  # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
@@ -69,6 +71,15 @@ jobs:
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
+      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
+      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
+      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
+      - name: "Queue scope decision: run=true"
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: echo "scope decision run=true - the jobs behind it run on this group commit"
+      - name: "Queue scope decision: run=false"
+        if: ${{ steps.scope.outputs.run == 'false' }}
+        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
 
   generated-contract:
     needs: queue-scope
@@ -101,9 +112,23 @@ jobs:
         with:
           node-version: '24'
       - run: node scripts/check-source-policy.mjs
-  swift-decoder:
+  # D547 (owner 2026-12-03): in a queue window only the last entry that needs the macOS legs runs them; an earlier one waits
+  # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
+  mac-tail:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mac-tail.yml
+    with:
+      workflow: .github/workflows/u4-swift-wire.yml
+      paths: ^(cli/internal/appserver/wire/.*$|cli/internal/appserver/wireschema/.*$|cli/internal/rows/.*$|cli/internal/resetevents/.*$|cli/internal/swiftwire/.*$|schema/app-cli/app-server\.json$|schema/app-cli/captures/.*$|clients/swift/ModelPlanWire/.*$|\.github/workflows/u4-swift-wire\.yml$)
+
+  swift-decoder:
+    needs: [queue-scope, mac-tail]
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

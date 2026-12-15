@@ -538,6 +538,9 @@ func mergeMark(own, disk QuotaMark) QuotaMark {
 		own.Level = disk.Level
 	}
 	own.Pace, own.Surplus = own.Pace || disk.Pace, own.Surplus || disk.Surplus
+	for _, t := range strings.Split(disk.Tier, ",") {
+		own.Tier = own.told(t)
+	}
 	own.WasLow, own.Recovered = own.WasLow || disk.WasLow, own.Recovered || disk.Recovered
 	return own
 }

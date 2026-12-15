@@ -66,7 +66,7 @@ private struct G3WaitTimedOut: Error {}
 @MainActor final class G3CardMarkAndGapTests: XCTestCase {
     /// Every vendor mark the widget can show (T2DockSkin logos), plus the opt-in Z.ai mark.
     static let marks: [(resource: String, zai: Bool)] = [
-        "logo-openai", "logo-claude", "logo-cursor", "logo-copilot", "logo-kimi", "logo-deepseek", "logo-opencode",
+        "logo-openai", "logo-claude", "logo-cursor", "logo-copilot", "logo-kimi", "logo-deepseek", "logo-opencode-outline",
         "logo-gemini", "logo-grok", "logo-x", "logo-qwen", "logo-minimax", "logo-xiaomi", "logo-kiro", "logo-amp",
         "logo-antigravity", "logo-droid", "logo-zhipu",
     ].map { ($0, false) } + [("logo-zai-white", true)]

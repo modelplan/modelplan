@@ -259,3 +259,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   }
 }
+
+// D547 (macrevb-1451-1): on the PR-head path the GUI map only feeds advisory PR GUI info, so a failed or unparsable read never
+// blocks the status: it yields no maps and an info line. Group evaluation reads the map strictly (no wrapper).
+export async function advisoryMaps(read) {
+  try { return { maps: await read(), error: null }; }
+  // macrevb-1451-3: a fixed reason only; the exception text can carry the runner's checkout path or account.
+  catch { return { maps: [], error: "PR GUI map unreadable (advisory, D547)" }; }
+}

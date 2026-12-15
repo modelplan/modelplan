@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,11 +22,14 @@ type HistoryCounts struct {
 	Total      *int64 `json:"totalTokens,omitempty"`
 }
 type historyDatum struct {
+	Copilot     *copilotRecord
 	ID, Model   string
 	At          time.Time
 	Counts      HistoryCounts
 	Unallocated string
-	KimiCode    bool
+	// CostUSD is a provider-recorded cost (Grok costUsdTicks); nil when the provider recorded none.
+	CostUSD  *float64
+	KimiCode bool
 }
 
 var errUnsupportedHistory = errors.New("unsupported history mapping")
@@ -50,6 +54,9 @@ func (c HistoryCounts) known() bool {
 	return c.Input != nil || c.Output != nil || c.CacheRead != nil || c.CacheWrite != nil || c.Reasoning != nil || c.Total != nil
 }
 func (c *HistoryCounts) add(x HistoryCounts) {
+	if !x.known() { // a cost-only entry carries no counts and must not blank the ones already summed
+		return
+	}
 	sum := func(a **int64, b *int64) {
 		if *a == nil || b == nil || **a > 1<<62-*b {
 			*a = nil
@@ -101,6 +108,19 @@ func historyModel(s string) string {
 	s = cleanModel(s)
 	return s
 }
+
+// ccusage@56b9a7b6 (Grok parser) recognizes the xAI routing prefixes. The
+// remaining reported ID still identifies the exact model variant.
+func historyGrokModel(s string) string {
+	if prefix, tail, ok := strings.Cut(s, "/"); ok {
+		switch strings.ToLower(prefix) {
+		case "xai", "x-ai":
+			s = tail
+		}
+	}
+	return historyModel(s)
+}
+
 func historyAllowed(tool, rel string) bool {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	name := p[len(p)-1]
@@ -118,6 +138,8 @@ func historyAllowed(tool, rel string) bool {
 		return name == "wire.jsonl" && (len(p) == 3 || (len(p) == 5 && p[2] == "agents"))
 	case "copilot":
 		return len(p) == 2 && name == "events.jsonl"
+	case "copilot-otel":
+		return strings.HasSuffix(name, ".jsonl")
 	case "grok":
 		return (len(p) == 2 || len(p) == 3) && (name == "usage.json" || name == "summary.json")
 	case "qwen":
@@ -128,7 +150,7 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3}
+var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3, antigravityTool: 0}
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
@@ -197,33 +219,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		}
 		return out, nil
 	case "amp":
-		var r struct {
-			Messages []struct {
-				Role  string          `json:"role"`
-				ID    json.RawMessage `json:"messageId"`
-				Usage *struct {
-					Model      string `json:"model"`
-					At         string `json:"timestamp"`
-					Input      *int64 `json:"inputTokens"`
-					Output     *int64 `json:"outputTokens"`
-					CacheRead  *int64 `json:"cacheReadInputTokens"`
-					CacheWrite *int64 `json:"cacheCreationInputTokens"`
-				} `json:"usage"`
-			} `json:"messages"`
-		}
-		if json.Unmarshal(b, &r) != nil || len(r.Messages) > 50000 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for _, m := range r.Messages {
-			if m.Role != "assistant" || m.Usage == nil || len(m.ID) == 0 {
-				continue
-			}
-			u := m.Usage
-			at, _ := time.Parse(time.RFC3339Nano, u.At)
-			out = append(out, historyDatum{ID: string(m.ID), Model: historyModel(u.Model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}})
-		}
-		return out, nil
+		return decodeAmpHistory(b)
 	case "droid":
 		// Factory settings provide cumulative own-session tokens. Current model and
 		// file mtime cannot allocate them historically: retain them explicitly undated.
@@ -287,6 +283,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 						Output *int64 `json:"output"`
 						Read   *int64 `json:"input_cache_read"`
 						Write  *int64 `json:"input_cache_creation"`
+						Total  *int64 `json:"total"`
 					} `json:"token_usage"`
 				} `json:"payload"`
 			} `json:"message"`
@@ -323,51 +320,9 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			at = time.UnixMilli(int64(r.At * 1000)).UTC()
 		}
 		// StatusUpdate has no model: do not splice session settings into old steps.
-		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
+		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Total: u.Total}}}, nil
 	case "copilot":
-		var r struct {
-			Type string          `json:"type"`
-			At   json.RawMessage `json:"timestamp"`
-			Data struct {
-				Models map[string]struct {
-					Usage struct {
-						Input     *int64 `json:"inputTokens"`
-						Output    *int64 `json:"outputTokens"`
-						Read      *int64 `json:"cacheReadTokens"`
-						Write     *int64 `json:"cacheWriteTokens"`
-						Reasoning *int64 `json:"reasoningTokens"`
-					} `json:"usage"`
-				} `json:"modelMetrics"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(b, &r) != nil {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		at := historyStamp(r.At)
-		if r.Type == "session.start" {
-			if !at.IsZero() {
-				state.StartDay = at.Format("2006-01-02")
-			}
-			return nil, nil
-		}
-		// assistant.usage is ephemeral in the pinned first-party schema. Only durable
-		// shutdown totals are admitted; cumulative checkpoints aren't added to them.
-		if r.Type != "session.shutdown" {
-			return nil, nil
-		}
-		if len(r.Data.Models) > 256 {
-			return nil, fmt.Errorf("unsupported history")
-		}
-		var out []historyDatum
-		for id, m := range r.Data.Models {
-			d := historyDatum{ID: "shutdown/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: m.Usage.Input, Output: m.Usage.Output, CacheRead: m.Usage.Read, CacheWrite: m.Usage.Write, Reasoning: m.Usage.Reasoning}}
-			if at.IsZero() || state.StartDay == "" || state.StartDay != at.Format("2006-01-02") {
-				d.At = time.Time{}
-				d.Unallocated = "session_spans_unknown_or_multiple_days"
-			}
-			out = append(out, d)
-		}
-		return out, nil
+		return decodeCopilotEvent(b, state, "")
 	case "grok":
 		var summary struct {
 			Info     json.RawMessage `json:"info"`
@@ -389,19 +344,21 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			return nil, nil
 		}
 		type usage struct {
-			Input      *int64 `json:"inputTokens"`
-			Output     *int64 `json:"outputTokens"`
-			Read       *int64 `json:"cachedReadTokens"`
-			Write      *int64 `json:"cacheCreationTokens"`
-			Reasoning  *int64 `json:"reasoningTokens"`
-			Total      *int64 `json:"totalTokens"`
-			Incomplete bool   `json:"usageIsIncomplete"`
+			Input      *int64    `json:"inputTokens"`
+			Output     *int64    `json:"outputTokens"`
+			Read       *int64    `json:"cachedReadTokens"`
+			Write      *int64    `json:"cacheCreationTokens"`
+			Reasoning  *int64    `json:"reasoningTokens"`
+			Total      *int64    `json:"totalTokens"`
+			Ticks      grokTicks `json:"costUsdTicks"`
+			Incomplete bool      `json:"usageIsIncomplete"`
 		}
 		var r struct {
 			Turns []struct {
 				Number  int              `json:"turnNumber"`
 				At      string           `json:"endedAt"`
 				Total   *int64           `json:"totalTokens"`
+				Ticks   grokTicks        `json:"costUsdTicks"`
 				Primary string           `json:"primaryModelId"`
 				Models  map[string]usage `json:"modelUsage"`
 			} `json:"turns"`
@@ -442,18 +399,52 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 					incomplete = incomplete || u.Incomplete
 				}
 				counts := HistoryCounts{Total: turn.Total}
+				ticks := turn.Ticks.value()
 				if only != nil {
+					if ticks == nil {
+						ticks = only.Ticks.value()
+					}
 					counts = HistoryCounts{Input: only.Input, Output: only.Output, CacheRead: only.Read, CacheWrite: only.Write, Reasoning: only.Reasoning, Total: turn.Total}
 				}
-				d := historyDatum{ID: key + "/" + model, Model: historyModel(model), At: at, Counts: counts}
+				d := historyDatum{ID: key + "/" + model, Model: historyGrokModel(model), At: at, Counts: counts, CostUSD: grokTicksUSD(ticks)}
 				if incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
 				out = append(out, d)
 				continue
 			}
+			// The turn's own recorded cost is authoritative (Tokei 915e33b _read_grok_saved_usage). A
+			// model's cost is kept only when the model costs add up to it, or when the turn has none.
+			// A lone model takes the turn cost; several models that disagree with it are folded into
+			// one row so the full turn cost survives with no model-level attribution.
+			turnTicks := turn.Ticks.value()
+			ticks := make(map[string]*int64, len(turn.Models))
+			var ticksSum int64
 			for id, u := range turn.Models {
-				d := historyDatum{ID: key + "/" + id, Model: historyModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+				ticks[id] = u.Ticks.value()
+				if ticks[id] != nil && ticksSum <= 1<<62-*ticks[id] {
+					ticksSum += *ticks[id]
+				}
+			}
+			if turnTicks != nil && len(turn.Models) == 1 {
+				for id := range turn.Models {
+					ticks[id] = turnTicks
+				}
+			} else if turnTicks != nil && ticksSum != *turnTicks {
+				// A08: only the cost allocation is uncertain, so each model keeps its own tokens
+				// (no model-level cost) and the turn cost is recorded once on a row with no tokens.
+				for id, u := range turn.Models {
+					m := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
+					if u.Incomplete {
+						m.Unallocated = "provider_reports_incomplete_usage"
+					}
+					out = append(out, m)
+				}
+				out = append(out, historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)})
+				continue
+			}
+			for id, u := range turn.Models {
+				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
 				if u.Incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
@@ -465,9 +456,53 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 	return nil, fmt.Errorf("unsupported history")
 }
 
+// grokTicks is the optional costUsdTicks field. Tokei's integer reader takes a JSON integer or a
+// numeric string holding one; anything else is no recorded cost and never fails the file.
+type grokTicks struct{ v *int64 }
+
+func (g *grokTicks) UnmarshalJSON(b []byte) error {
+	g.v = nil
+	s := strings.TrimSpace(string(b))
+	if strings.HasPrefix(s, "\"") {
+		var str string
+		if json.Unmarshal(b, &str) != nil {
+			return nil
+		}
+		s = strings.TrimSpace(str)
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < 0 || f >= 1<<63 {
+		return nil
+	}
+	n := int64(f)
+	g.v = &n
+	return nil
+}
+
+// value is the recorded ticks, or nil when absent, invalid or negative.
+func (g grokTicks) value() *int64 {
+	if g.v == nil || *g.v < 0 {
+		return nil
+	}
+	return g.v
+}
+
+// grokTicksUSD converts Grok costUsdTicks (ten billion ticks to the dollar; Tokei 915e33b
+// CALCULATION.md, behaviour only). A missing or negative value is no recorded cost, never zero.
+func grokTicksUSD(ticks *int64) *float64 {
+	if ticks == nil || *ticks < 0 {
+		return nil
+	}
+	usd := float64(*ticks) / 1e10
+	return &usd
+}
+
 // Projection discovery visits only projects/<encoded-project>, never other
 // Claude stores. Existing count-reader path rules retain their own bounds.
 func historyDescend(tool, rel string, depth int) bool {
+	if tool == "copilot-otel" {
+		return depth < 4
+	}
 	if tool == projectionTool && depth == 0 {
 		return rel == "projects"
 	}

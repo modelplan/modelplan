@@ -18,7 +18,7 @@ import ModelPlanSettings
 
 /// SET-9-05 / SET-9-06 (D37) through the normal entry: nothing registers by default, a saved
 /// chord registers, Settings shows the outcome, and pressing it reaches its consumer. Since D56
-/// the widget slot is the Find Quota Widget shortcut (FindQuotaWidgetJourneyTests covers the spotlight).
+/// the widget slot is the Find Quota Gauges shortcut (FindQuotaWidgetJourneyTests covers the spotlight).
 @MainActor final class SET905ShortcutRegistrationJourneyTests: XCTestCase {
     func testSET_9_05SavedChordRegistersAndFindsTheWidget() async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("set-9-05-" + UUID().uuidString)

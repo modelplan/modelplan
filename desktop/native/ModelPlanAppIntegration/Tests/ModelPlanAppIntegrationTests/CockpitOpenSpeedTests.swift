@@ -11,7 +11,7 @@ import ModelPlanCockpitWeb
 /// milliseconds. These run the normal entry (`EngineRowsEntry.make` with `cockpitEntryEnabled: true`), the
 /// production factory and console, the real CLI app-server on synthetic data and the real WKWebView page.
 extension CommunityCockpitEntryTests {
-    static func syntheticHome(_ root: URL, helper: URL) async throws -> [String: String] {
+    static func syntheticHome(_ root: URL, helper: URL, runningCodex: Bool = false) async throws -> [String: String] {
         let home = root.appendingPathComponent("home")
         try FileManager.default.createDirectory(at: home.appendingPathComponent("Library/Caches/modelplan/observed"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
@@ -38,12 +38,18 @@ extension CommunityCockpitEntryTests {
         }
         _ = try await command(["consent", "init", "--json"])
         let before = try await command(["consent", "--json"])
+        let epoch = try XCTUnwrap(before["storeEpoch"] as? String)
         _ = try await command(["consent", "grant", "--json"], input: [
-            "requestId": UUID().uuidString.lowercased(), "expectStoreEpoch": try XCTUnwrap(before["storeEpoch"] as? String),
+            "requestId": UUID().uuidString.lowercased(), "expectStoreEpoch": epoch,
             "expectGeneration": try XCTUnwrap(before["generation"] as? Int),
             "consentTextVersion": try XCTUnwrap(before["consentTextVersion"] as? Int),
-            "allow": ["codex.local_history"], "deny": [String]()
+            "allow": runningCodex ? ["codex.local_history", "codex.runtime_usage"] : ["codex.local_history"],
+            "deny": [String]()
         ])
+        if runningCodex {
+            let after = try await command(["consent", "--json"])
+            try seedRunningCodexBudget(home: home, epoch: epoch, generation: XCTUnwrap(after["generation"] as? Int))
+        }
         return environment
     }
     /// One fresh Codex reading in the synthetic home, so the real CLI emits a Codex row on the "dock" surface and the

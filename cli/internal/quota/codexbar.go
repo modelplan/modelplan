@@ -40,7 +40,7 @@ const (
 	// CodexBarEvery: how often a refresh may run CodexBar; when every provider failed, wait longer.
 	CodexBarEvery      = 10 * time.Minute
 	codexbarRetryAfter = 30 * time.Minute
-	codexbarKeep       = 6 * time.Hour
+	codexbarKeep       = QuotaWindowKeep
 	codexbarTimeout    = 60 * time.Second // per provider; Kiro alone may take 20 s
 	codexbarMaxOut     = 1 << 20
 	codexbarMaxArchive = 200 << 20
@@ -806,6 +806,9 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 		if ok && e.Status == "ok" && !captureAllowed(p, prov, e.Admission, true) {
 			ok = false
 		}
+		if ok {
+			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
+		}
 		switch {
 		case s == nil:
 			st.Status, st.Reason = "missing", "no CodexBar reading yet"
@@ -813,8 +816,8 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason, st.ErrorCode = "unreadable", ReaderErrorCode(s.Error), ReaderErrorCode(s.Error)
 		case !ok:
 			st.Status, st.Reason = "missing", "not read yet"
-		case now.Sub(e.ObservedAt) > codexbarKeep || e.ObservedAt.After(now.Add(5*time.Minute)):
-			st.Status, st.Reason = "stale", "last reading older than 6 hours"
+		case !now.Before(e.ObservedAt.Add(codexbarKeep)) && len(e.Windows) == 0 || e.ObservedAt.After(now.Add(5*time.Minute)):
+			st.Status, st.Reason = "stale", quotaKeepReason()
 		case e.Status == "estimated":
 			st.Status, st.Reason = "estimated", "CodexBar only estimated from this machine's history; not shown as quota"
 		case e.Status != "ok":

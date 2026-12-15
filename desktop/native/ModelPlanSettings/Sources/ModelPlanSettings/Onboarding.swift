@@ -53,7 +53,7 @@ public struct OnboardingDefinition: Equatable, Sendable {
     public static let provisional = OnboardingDefinition(provisional: [
         .init(id: .welcome, title: .init("Welcome and privacy", "欢迎与隐私"), capabilities: .trialDemo),
         .init(id: .detectedSubscriptions, title: .init("Detected subscriptions", "已检测到的订阅")),
-        .init(id: .dockLocation, title: .init("Find Quota Widget", "额度挂件位置"), capabilities: .dockLesson),
+        .init(id: .dockLocation, title: .init("Find Quota Bar", "额度条位置"), capabilities: .dockLesson),
     ])
 }
 public enum TutorialResult: String, Codable, Sendable { case quick, hold }
@@ -91,6 +91,12 @@ public struct OnboardingState: Codable, Equatable, Sendable {
         definitionSignature = definition.signature
         if !definition.steps.contains(where: { $0.capabilities.contains(.dockLesson) }) { lesson = nil }
         if !definition.steps.contains(where: { $0.capabilities.contains(.trialDemo) }) { trialDemonstrated = false }
+    }
+    /// SWIFT-03: the finished state of `definition`, for an existing installation whose settings had to be restored.
+    public static func finished(in definition: OnboardingDefinition = .task65) -> OnboardingState {
+        var state = OnboardingState(definition: definition)
+        for _ in definition.steps { state.next(in: definition) }
+        return state
     }
     public mutating func next(in definition: OnboardingDefinition = .task65) {
         reconcile(in: definition)

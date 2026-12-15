@@ -580,8 +580,8 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 }
 
 // fetchZCodeLoginAs sends the one request of a resolved sign-in.
-func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSource, login zcodeLogin, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSource, login zcodeLogin, now time.Time) (e codexbarEntry) {
+	e = codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if _, blocked := zaiConfigAdmission(ctx); blocked != "" {
 		e.ErrorCode, e.Error = "consent_required", "consent_required"
 		return e
@@ -591,6 +591,13 @@ func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSour
 		return e
 	}
 	c = accountReadClient(consent.ScopeZaiAccountUsageSavedLogin, c)
+	defer func() {
+		noteZaiRead(ctx, c, e.ErrorCode)
+		if e.Status != "ok" {
+			e.ErrorCode = zcodeLoginFailure(e.ErrorCode)
+			e.Error = e.ErrorCode
+		}
+	}()
 	headers := map[string]string{"Authorization": "Bearer " + login.credential}
 	if login.billing {
 		if login.deviceMid != "" {
@@ -598,8 +605,7 @@ func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSour
 		}
 		var r zcodeBillingResponse
 		if err := getJSONHeaders(ctx, c, zcodeBillingURL, headers, &r); err != nil {
-			e.ErrorCode = zcodeLoginFailure(errorCode(err))
-			e.Error = e.ErrorCode
+			e.ErrorCode = errorCode(err)
 			return e
 		}
 		return withZCodeResets(ctx, c, login, parseZCodeBilling(r, now), now)
@@ -611,16 +617,10 @@ func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSour
 	}
 	var r zaiResponse
 	if err := getJSONHeaders(ctx, c, host+"/api/monitor/usage/quota/limit", headers, &r); err != nil {
-		e.ErrorCode = zcodeLoginFailure(errorCode(err))
-		e.Error = e.ErrorCode
+		e.ErrorCode = errorCode(err)
 		return e
 	}
-	e = withZCodeResets(ctx, c, login, parseZai(r, now), now)
-	if e.Status != "ok" {
-		e.ErrorCode = zcodeLoginFailure(e.ErrorCode)
-		e.Error = e.ErrorCode
-	}
-	return e
+	return withZCodeResets(ctx, c, login, parseZai(r, now), now)
 }
 
 // zcodeLoginFailure: a rejected ZCode credential means ZCode's sign-in has ended; the remedy is to
@@ -812,6 +812,12 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 			w.ResetsAt = &at
 		}
 		e.Windows = append(e.Windows, w)
+	}
+	if len(e.Windows) == 0 {
+		// A06: a billing answer with no usable balance is not a reading, as for the quota-limit route
+		// (parseZai, b10-owner-146): the last good reading stays, stale, and the next read comes soon.
+		e.ErrorCode, e.Error = zaiNoLimitsCode, "no usable limits in the answer"
+		return e
 	}
 	for _, p := range r.Data.Plans {
 		if p.Status == "active" {

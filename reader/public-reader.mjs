@@ -640,7 +640,8 @@ var harnessIdsSchema = z3.object({
   grok: ids2.optional(),
   copilot: ids2.optional(),
   kimi: ids2.optional()
-}).catchall(z3.unknown());
+  // D541: a later tool's key is accepted; like the known ones it maps to a list of ids, which is all the Go digest can read.
+}).catchall(ids2);
 var clientAliasRegistrySchema = z3.object({
   revision: text3,
   checkedAt: text3,
@@ -709,6 +710,11 @@ var clientDigestSchema = z3.object({
       recommended: text3.nullable(),
       // ADR 0033; optional so digests published before it still validate.
       recommendationBasis: z3.enum(["balanced", "single-configuration", "assumed-highest"]).nullable().optional(),
+      // client-v1.7: the estimated score a single-configuration model is ranked at (absent otherwise).
+      // A published verdict: the reader never computes or re-ranks with it.
+      rankEstimate: z3.object({ ability: scalar.nonnegative(), basis: z3.enum(["same-model", "population"]) }).strict().optional(),
+      // client-v1.7: what a single-configuration ★ is called (fixed setting, thinking on, observed, top effort only). A label.
+      starSetting: z3.enum(["fixed", "thinking-on", "observed", "top-only"]).optional(),
       harnessIds: harnessIdsSchema,
       harnessEvidence: z3.object({
         checkedAt: text3,
@@ -754,7 +760,14 @@ var clientDigestSchema = z3.object({
       // client-v1.6: listed but not yet evaluated; no efforts, recommendation or lineup place.
       evaluation: z3.literal("pending").optional(),
       // client-v1.6: public API list price per 1M tokens (priceUnit).
-      price: modelPriceSchema.optional()
+      price: modelPriceSchema.optional(),
+      // client-v1.6, additive: the same price from each maker endpoint that lists the model (GLM: zai is the
+      // international USD list, zhipuai is BigModel). `price` stays the default; this never replaces it.
+      // zod drops an own "__proto__" key while parsing a record, so the provider-id check must see the raw keys.
+      pricesByProvider: z3.unknown().superRefine((raw, ctx) => {
+        if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
+          ctx.addIssue({ code: "custom", message: "invalid_client_prices_by_provider" });
+      }).pipe(z3.record(z3.string().regex(/^[a-z0-9-]{1,40}$/), modelPriceSchema)).optional()
     }).strict()
   ),
   lineups: z3.array(
@@ -826,10 +839,12 @@ var clientDigestSchema = z3.object({
   const aaScored = d.models.some((m) => m.efforts.some((e) => e.aaScore !== void 0));
   if (d.aaIndexVersion !== void 0 !== aaScored || aaScored && minor < 5)
     fail("invalid_client_aa_score");
-  if (minor < 6 && (d.priceUnit !== void 0 || d.usageTrend !== void 0 || d.models.some((m) => m.small !== void 0 || m.price !== void 0 || m.evaluation !== void 0) || (d.speedTiers ?? []).some((t) => t.apiPriceMultiplier !== void 0)))
+  if (minor < 6 && (d.priceUnit !== void 0 || d.usageTrend !== void 0 || d.models.some((m) => m.small !== void 0 || m.price !== void 0 || m.evaluation !== void 0 || m.pricesByProvider !== void 0) || (d.speedTiers ?? []).some((t) => t.apiPriceMultiplier !== void 0)))
     fail("invalid_client_v16_projection");
   if (d.priceUnit !== void 0 !== d.models.some((m) => m.price !== void 0))
     fail("invalid_client_price_unit");
+  if (d.models.some((m) => m.pricesByProvider !== void 0 && (m.price === void 0 || Object.keys(m.pricesByProvider).length === 0)))
+    fail("invalid_client_prices_by_provider");
   const efforts = d.models.flatMap((m) => m.efforts);
   if (minor < 7 ? efforts.some((e) => e.abilityBasis === "abilityIndex" || e.abilityWithinModel !== void 0) : efforts.some((e) => e.abilityBasis === "abilityWithinModel" || e.abilityWithinModel === void 0))
     fail("invalid_client_v17_projection");
@@ -845,6 +860,14 @@ var clientDigestSchema = z3.object({
       fail("invalid_client_pending_model");
   if (d.lineups.some((l) => pending.has(l.baseline) || l.frontier.some((id3) => pending.has(id3)) || l.members.some((r) => pending.has(r.id)) || l.steps.some((s) => pending.has(s.from) || pending.has(s.to))))
     fail("invalid_client_pending_model");
+  for (const m of d.models) {
+    if (m.starSetting !== void 0 && (minor < 7 || m.recommendationBasis !== "single-configuration" && m.recommendationBasis !== "assumed-highest"))
+      fail("invalid_client_star_setting");
+    if (m.rankEstimate === void 0) continue;
+    const star = m.efforts.find((e) => e.effort === m.recommended);
+    if (minor < 7 || m.evaluation !== void 0 || m.recommendationBasis !== "single-configuration" && m.recommendationBasis !== "assumed-highest" || typeof star?.ability !== "number" || m.rankEstimate.ability > star.ability)
+      fail("invalid_client_rank_estimate");
+  }
   const models = new Map(d.models.map((m) => [m.id, m]));
   for (const t of d.speedTiers ?? [])
     for (const m of t.models)
@@ -2241,9 +2264,58 @@ function validateManifest(value) {
     throw new Error("publication_invalid_components");
   for (const kind of Object.keys(value.components)) {
     const ref = value.components[kind];
-    if (!isRecord(ref) || ref.schemaVersion !== 1 && ref.schemaVersion !== 2 || kind === "client" && ref.schemaVersion !== 1 || typeof ref.hash !== "string" || !PUBLIC_HASH.test(ref.hash) || !Number.isSafeInteger(ref.bytes) || Number(ref.bytes) < 2 || Number(ref.bytes) > 5e7)
+    if (!isRecord(ref) || ref.schemaVersion !== 1 && ref.schemaVersion !== 2 || typeof ref.hash !== "string" || !PUBLIC_HASH.test(ref.hash) || !Number.isSafeInteger(ref.bytes) || Number(ref.bytes) < 2 || Number(ref.bytes) > 5e7)
       throw new Error("publication_invalid_reference");
   }
+}
+// Compact publication shapes (reader-side tolerance). The reader accepts today's rows and
+// these forms, and validates the decoded logical records; see reader/README.md.
+var CALENDAR_UID_SUFFIX = "@modelplan.ai";
+var calendarEventUid = (event) => event.uid ?? event.id + CALENDAR_UID_SUFFIX;
+function expandServiceTable(table) {
+  const bad = () => { throw new Error("publication_invalid_registry"); };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const { keys, constants, derived, columns, rows } = table;
+  const names = (v) => Array.isArray(v) && v.every((k) => typeof k === "string" && k !== "__proto__");
+  if (Object.keys(table).sort().join(",") !== "columns,constants,derived,format,keys,rows" || table.format !== "service-table-v1" || !names(keys) || !names(columns) || !isRecord(constants) || !isRecord(derived) || !Array.isArray(rows) || new Set(keys).size !== keys.length || new Set(columns).size !== columns.length)
+    bad();
+  const sources = [...columns, ...Object.keys(constants), ...Object.keys(derived)];
+  if (sources.length !== keys.length || keys.some((k) => sources.filter((s) => s === k).length !== 1) || Object.keys(constants).includes("__proto__") || Object.keys(derived).includes("__proto__"))
+    bad();
+  for (const t of Object.values(derived)) if (typeof t !== "string") bad();
+  keys.forEach(assertPublicField); // here the field names are values, which assertPublicOnly does not look at
+  return rows.map((row) => {
+    if (!Array.isArray(row) || row.length !== columns.length) bad();
+    const cell = (k) => row[columns.indexOf(k)];
+    const out = {};
+    for (const k of keys) {
+      if (own(constants, k)) out[k] = constants[k];
+      else if (own(derived, k)) out[k] = derived[k].replace(/\{([^{}]+)\}/g, (_, c) => {
+        const v = columns.includes(c) ? cell(c) : void 0;
+        if (typeof v !== "string") bad();
+        return v;
+      });
+      else out[k] = cell(k);
+    }
+    return out;
+  });
+}
+function normalizePublicComponentData(kind, data) {
+  if (!isRecord(data)) return data;
+  if (kind === "registry" && isRecord(data.catalog) && isRecord(data.catalog.services))
+    return { ...data, catalog: { ...data.catalog, services: expandServiceTable(data.catalog.services) } };
+  if ((kind === "calendar" || /^calendar-week-/.test(kind)) && isRecord(data.providers)) {
+    const providers = {};
+    for (const [p, langs] of Object.entries(data.providers)) {
+      if (!isRecord(langs)) { providers[p] = langs; continue; }
+      const out = {};
+      for (const [lang, view] of Object.entries(langs))
+        out[lang] = isRecord(view) && Array.isArray(view.events) ? { ...view, events: view.events.map((e) => isRecord(e) && e.uid === void 0 && typeof e.id === "string" ? Object.fromEntries(Object.entries(e).flatMap(([k, v]) => k === "id" ? [[k, v], ["uid", calendarEventUid(e)]] : [[k, v]])) : e) } : view;
+      providers[p] = out;
+    }
+    return { ...data, providers };
+  }
+  return data;
 }
 function validateComponent(kind, value, manifest) {
   if (!isRecord(value) || value.schemaVersion !== 1 && value.schemaVersion !== 2 || value.schemaVersion !== manifest.components[kind]?.schemaVersion || value.kind !== kind || !isRecord(value.dependencies) || !Array.isArray(value.evidence) || !isRecord(value.data))
@@ -2263,7 +2335,9 @@ function validateComponent(kind, value, manifest) {
     (key) => suppliedDependencies[key] !== manifest.components[key].hash
   ))
     throw new Error("publication_dependency_mismatch");
-  const d = value.data;
+  if (!Object.hasOwn(schemas, kind)) // a kind this reader has no schema for, for example calendar-week-*
+    throw new Error("publication_incompatible_component");
+  const d = normalizePublicComponentData(kind, value.data);
   const validation = schemas[kind].safeParse(d);
   if (!validation.success)
     throw Object.assign(new Error(`publication_invalid_data_${kind}`), {
@@ -2300,6 +2374,138 @@ function validateComponent(kind, value, manifest) {
     throw new Error("publication_comparison_version_mismatch");
 }
 
+// shared/public-record-codec.ts
+// Lossless record-table transport (schemaVersion 2 components): repeated object shapes, long texts and
+// large repeated records are stored once. Key order and values are kept exactly.
+var RECORD_TABLE_LIMIT = 5e7;
+var failRecordTable = () => {
+  throw Error("publication_invalid_record_table");
+};
+function packPublicRecords(value) {
+  const plain = JSON.parse(JSON.stringify(value));
+  const repeated = /* @__PURE__ */ new Map(), texts = /* @__PURE__ */ new Map();
+  const keys = /* @__PURE__ */ new WeakMap();
+  const visit = (x, depth = 0) => {
+    if (depth > 64) failRecordTable();
+    if (x && typeof x === "object") {
+      const key = JSON.stringify(x);
+      if (key.length >= 128) {
+        keys.set(x, key);
+        repeated.set(key, (repeated.get(key) ?? 0) + 1);
+      }
+      for (const y of Object.values(x)) visit(y, depth + 1);
+    } else if (typeof x === "string" && x.length > 24)
+      texts.set(x, (texts.get(x) ?? 0) + 1);
+  };
+  visit(plain);
+  const table = { format: "record-table-v1", shapes: [], texts: [], records: [], data: null };
+  const shapeIds = /* @__PURE__ */ new Map(), textIds = /* @__PURE__ */ new Map(), recordIds = /* @__PURE__ */ new Map();
+  const encode = (x, literal = false) => {
+    if (x && typeof x === "object") {
+      const key = keys.get(x);
+      if (!literal && key && (repeated.get(key) ?? 0) > 1) {
+        let id2 = recordIds.get(key);
+        if (id2 === void 0) {
+          id2 = table.records.length;
+          recordIds.set(key, id2);
+          table.records.push(null);
+          table.records[id2] = encode(x, true);
+        }
+        return { r: id2 };
+      }
+      if (Array.isArray(x)) return x.map((y) => encode(y));
+      const shape = Object.keys(x), shapeKey = JSON.stringify(shape);
+      let id = shapeIds.get(shapeKey);
+      if (id === void 0) {
+        id = table.shapes.length;
+        shapeIds.set(shapeKey, id);
+        table.shapes.push(shape);
+      }
+      return { o: [id, ...Object.values(x).map((y) => encode(y))] };
+    }
+    if (typeof x === "string" && (texts.get(x) ?? 0) > 1) {
+      let id = textIds.get(x);
+      if (id === void 0) {
+        id = table.texts.length;
+        textIds.set(x, id);
+        table.texts.push(x);
+      }
+      return { s: id };
+    }
+    return x;
+  };
+  table.data = encode(plain);
+  return table;
+}
+function unpackPublicRecords(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) failRecordTable();
+  const t = input;
+  if (Object.keys(t).sort().join(",") !== "data,format,records,shapes,texts" || t.format !== "record-table-v1" || !Array.isArray(t.shapes) || !Array.isArray(t.texts) || !Array.isArray(t.records) || t.shapes.length > 5e4 || t.texts.length > 1e5 || t.records.length > 1e5)
+    failRecordTable();
+  const shapes = t.shapes, texts = t.texts, records = t.records;
+  if (texts.some((x) => typeof x !== "string") || shapes.some(
+    (x) => !Array.isArray(x) || x.some((y) => typeof y !== "string") || new Set(x).size !== x.length
+  ))
+    failRecordTable();
+  for (const shape of shapes)
+    for (const key of shape) assertPublicField(key);
+  const memo = /* @__PURE__ */ new Map(), active = /* @__PURE__ */ new Set();
+  let nodes = 0;
+  const utf8 = new TextEncoder();
+  const size = (x) => utf8.encode(JSON.stringify(x)).length;
+  const check = (bytes) => {
+    if (bytes > RECORD_TABLE_LIMIT) throw Error("publication_record_expansion_limit");
+    return bytes;
+  };
+  const index = (value, length) => {
+    if (!Number.isSafeInteger(value) || Number(value) < 0 || Number(value) >= length)
+      failRecordTable();
+    return Number(value);
+  };
+  const decode = (x, depth = 0) => {
+    if (++nodes > 2e6 || depth > 64) failRecordTable();
+    if (x === null || typeof x === "boolean" || typeof x === "string" || typeof x === "number" && Number.isFinite(x))
+      return { value: x, bytes: size(x) };
+    if (Array.isArray(x)) {
+      const values2 = x.map((y) => decode(y, depth + 1));
+      return {
+        value: values2.map((y) => y.value),
+        bytes: check(2 + Math.max(0, x.length - 1) + values2.reduce((n, y) => n + y.bytes, 0))
+      };
+    }
+    if (!x || typeof x !== "object" || Object.keys(x).length !== 1) failRecordTable();
+    const tag = x;
+    if (Object.hasOwn(tag, "s")) {
+      const s = texts[index(tag.s, texts.length)];
+      return { value: s, bytes: size(s) };
+    }
+    if (Object.hasOwn(tag, "r")) {
+      const id = index(tag.r, records.length), cached = memo.get(id);
+      if (cached) return cached;
+      if (active.has(id)) failRecordTable();
+      active.add(id);
+      const value = decode(records[id], depth + 1);
+      active.delete(id);
+      memo.set(id, value);
+      return value;
+    }
+    if (!Object.hasOwn(tag, "o") || !Array.isArray(tag.o)) failRecordTable();
+    const parts = tag.o, shape = shapes[index(parts[0], shapes.length)];
+    if (parts.length !== shape.length + 1) failRecordTable();
+    const values = parts.slice(1).map((y) => decode(y, depth + 1));
+    return {
+      value: Object.fromEntries(shape.map((key, i) => [key, values[i].value])),
+      bytes: check(2 + Math.max(0, shape.length - 1) + shape.reduce((n, key, i) => n + size(key) + 1 + values[i].bytes, 0))
+    };
+  };
+  const result = decode(t.data);
+  for (let i = 0; i < records.length; i++) if (!memo.has(i)) decode({ r: i });
+  return result.value;
+}
+// A schemaVersion 2 component is the record table of the same data; the producer hashes the packed body.
+var encodePublicComponent = (component) => encodePublicJSON(component.schemaVersion === 2 ? { ...component, data: packPublicRecords(component.data) } : component);
+var decodePublicComponent = (value) => isRecord(value) && value.schemaVersion === 2 ? { ...value, data: unpackPublicRecords(value.data) } : value;
+
 // shared/client-reader.ts
 async function verifyClientDigest(value) {
   validateManifest(value.manifest);
@@ -2321,7 +2527,8 @@ async function verifyClientDigest(value) {
     throw Error("publication_identity_mismatch");
   const ref = components.client;
   if (!ref) throw Error("publication_client_unavailable");
-  const bytes = encodePublicJSON(value.component);
+  // The digest holds the decoded component; a schemaVersion 2 body is re-packed to the published bytes.
+  const bytes = encodePublicComponent(value.component);
   if (bytes.length > CLIENT_RAW_LIMIT || bytes.length !== ref.bytes || await publicContentHash(bytes) !== ref.hash)
     throw Error("publication_client_hash_mismatch");
   validateComponent("client", value.component, value.manifest);
@@ -2410,7 +2617,7 @@ var ClientDataReader = class {
         throw Error("publication_client_hash_mismatch");
       const next = {
         manifest,
-        component: JSON.parse(new TextDecoder().decode(cb))
+        component: decodePublicComponent(JSON.parse(new TextDecoder().decode(cb)))
       };
       await verifyClientDigest(next);
       if (generation === this.generation) {
@@ -2443,6 +2650,11 @@ var ClientDataReader = class {
 };
 export {
   ClientDataReader,
+  decodePublicComponent,
+  encodePublicComponent,
+  calendarEventUid,
+  normalizePublicComponentData,
+  validateComponent as validatePublicComponent,
   encodePublicJSON,
   publicContentHash,
   verifyClientDigest

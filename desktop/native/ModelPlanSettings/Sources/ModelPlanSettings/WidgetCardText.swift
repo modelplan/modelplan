@@ -2,14 +2,14 @@
 import Foundation
 import ModelPlanDock
 
-/// WP-15 (V1-FINAL §0, §2; board-3): the Quota Widget card's words, English and Chinese side by side.
+/// WP-15 (V1-FINAL §0, §2; board-3): the Quota Gauges card's words, English and Chinese side by side.
 /// The alert footer's sentence is not here: it is `AlertSentence` (ALR-50, WP-11), shared with the cockpit and the menu.
 public enum WidgetCardText {
     /// C23 (D474): 今天 everywhere, never 今日.
     public static let today = SettingsText("Today", "今天")
     /// DOCK-3.8-51: "1 running" / "1 个在跑".
     public static func running(_ count: Int) -> SettingsText {
-        SettingsText("\(count) running", "\(count) 个在跑")
+        SettingsText("\(count) running", "\(count) 个运行中")
     }
     /// DOCK-3.8-50: the header's right side, "Updated 3 min ago" / "3 分钟前更新".
     public enum Age: Equatable, Sendable { case unknown, justNow, minutes(Int), hours(Int), days(Int), older }
@@ -46,9 +46,10 @@ public enum WidgetCardText {
     }
     /// D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast. Line 2, cockpit teal.
     public static let plentyHint = SettingsText("Resets soon · plenty left", "临近重置，余量充足")
-    /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0). D541: "价格未公布" / "Price not published".
-    public static let unpriced = SettingsText("Price not published", "价格未公布")
+    /// Master spec §2.1: today's tokens have no public price, so no ≈$ (never $0).
+    public static let unpriced = SettingsText("unpriced", "未计价")
     public static let usedUp = SettingsText("used up", "已用完")
+    /// D507 step 3 / Pulse b22fcc3: a limit that may run over is full at 100%, not used up.
     /// G3-136: why the widget is an empty ring. A tool without permission uses the shared cause table's sentence.
     public static let stillReading = SettingsText("Still reading", "正在读取")
     public static let noSubscriptions = SettingsText("No subscriptions yet", "还没有订阅")

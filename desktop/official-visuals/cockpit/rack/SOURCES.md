@@ -11,4 +11,4 @@ Night art only: there is no day variant yet, and the day appearance uses the sam
 | assets/boom-open.png | 315x707 | `45c2abc0a368ece4c7f711e2b79d71e7d636772776141571cae6a8d48f7e04cf` |
 | assets/lug.png | 478x277 | `674c93b5c2dba4c82c349c2387e35b5d32b7edb7481cd84479c647c8fbc8c415` |
 
-The native app draws the boom as wide as the widest status-item width of the session (24-96 pt) and scales its height from the art. Anchor points (fractions of the cut art) are `CockpitDockingBoom.metrics` in `CockpitLaunchRack.swift`.
+The native app draws the boom 30 pt wide under a visible status item (D538) and scales its height from the art. With a hidden status item the boom uses the menu-bar edge anchor's width (D378). Anchor points (fractions of the cut art) are `CockpitDockingBoom.metrics` in `CockpitLaunchRack.swift`.

@@ -53,7 +53,7 @@ func TestSpendWarningOnSubagentSpawn(t *testing.T) {
 		t.Run(harness, func(t *testing.T) {
 			h := newQuotaHookTest(t, harness, "en")
 			now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-			resetW := now.Add(3 * time.Hour)
+			resetW := now.Add(72 * time.Hour) // 43% of the week to go: 8% left is ahead of time
 			h.reading(harness, now, hookWindow("weekly", 40, resetW))
 			if u, m := h.spawn("thread", "", "", now); u != "" || m != "" {
 				t.Fatalf("roomy quota warned: %q %q", u, m)
@@ -63,7 +63,7 @@ func TestSpendWarningOnSubagentSpawn(t *testing.T) {
 			if u, m := h.spawn("thread", "agent-1", "", now); u != "" || m != "" {
 				t.Fatalf("subagent warned: %q %q", u, m)
 			}
-			want := "Quota is tight; keep an eye on usage when spawning subagents. Weekly quota: 8% left, resets in 3h."
+			want := "Quota is tight; keep an eye on usage when spawning subagents. Weekly quota: 8% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d."
 			u, m := h.spawn("thread", "", "", now)
 			if u != want || !strings.HasPrefix(m, want) {
 				t.Fatalf("warning:\nuser  %q\nmodel %q", u, m)
@@ -108,7 +108,7 @@ func TestSpendWarningCapPerThread(t *testing.T) {
 		reset := now.Add(time.Duration(i+1) * 24 * time.Hour)
 		h.reading("codex", now, hookWindow("weekly", 15, reset))
 		if u, _ := h.spawn("thread", "", "", now); u != "" {
-			if !strings.HasPrefix(u, "额度偏紧，派子代理时可以留意一下用量。每周额度：剩余15%") {
+			if !strings.HasPrefix(u, "额度偏紧，派子代理时可以留意一下用量。每周额度：剩 15%") {
 				t.Fatalf("zh warning: %q", u)
 			}
 			sent++
@@ -123,7 +123,7 @@ func TestSpendWarningCapPerThread(t *testing.T) {
 func TestSpendWarningParallelSpawnsWarnOnce(t *testing.T) {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	h.reading("claude-code", now, hookWindow("weekly", 8, now.Add(3*time.Hour)))
+	h.reading("claude-code", now, hookWindow("weekly", 8, now.Add(72*time.Hour)))
 	var wg sync.WaitGroup
 	var warned atomic.Int32
 	for i := 0; i < 10; i++ {
@@ -147,7 +147,7 @@ func TestSpendWarningSilentInCodexSubagentThread(t *testing.T) {
 	codexHome := t.TempDir()
 	t.Setenv("CODEX_HOME", codexHome)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	h.reading("codex", now, hookWindow("weekly", 8, now.Add(3*time.Hour)))
+	h.reading("codex", now, hookWindow("weekly", 8, now.Add(72*time.Hour)))
 	day := filepath.Join(codexHome, "sessions", "2026", "10", "24")
 	if err := os.MkdirAll(day, 0o700); err != nil {
 		t.Fatal(err)

@@ -17,12 +17,17 @@ import ModelPlanSettings
             createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
         var clears = 0
         app.clearAppCache = { clears += 1 }
+        var approves = false
+        app.confirmClearAppCache = { _ in approves }
         await app.prepare()
         let editor = app.settingsHost.application.editor
         let rows = try SettingsCatalogue.rows(preferences: try XCTUnwrap(editor.snapshot).preferences, context: editor.context)
         for key in [SettingKey.clearAppCache, .resetHints] {
             XCTAssertEqual(rows.first { $0.key == key }?.availability, .available, "not usable: \(key)")
         }
+        try editor.request(.clearAppCache)
+        XCTAssertEqual(clears, 0)
+        approves = true
         try editor.request(.clearAppCache)
         XCTAssertEqual(clears, 1)
         let before = try XCTUnwrap(editor.snapshot).revision

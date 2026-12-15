@@ -33,7 +33,10 @@ export function alertDuration(minutes) {
 // The short cause after "no reading", by reader failure code. Any other code has none; codes that mean "still reading"
 // or "nothing to read" never make an unreadable alert at all (`isUnreadable`).
 const CAUSES = {
-  not_signed_in: 'causeSignIn', login_expired: 'causeSignIn', http_401: 'causeSignIn', unsupported_login: 'causeSignIn',
+  // G8 (owner 50): only a signed-out code says "not signed in". A sign-in type the reader cannot use, a tool the provider
+  // retired for the account and an option the installed tool rejects each say what they are (desktop/tests/shared/reader-causes.json).
+  not_signed_in: 'causeSignIn', login_expired: 'causeSignIn', http_401: 'causeSignIn', unsupported_login: 'causeUnsupported',
+  unsupported_client: 'causeRetired', option_rejected: 'causeIncompatible',
   key_missing: 'causeKey',
   keychain_unset: 'causeKeychain', keychain_denied: 'causeKeychain', keychain_canceled: 'causeKeychain', keychain_not_found: 'causeKeychain', keychain_unavailable: 'causeKeychain', keychain_confirmation_needed: 'causeKeychain',
   consent_required: 'causePermission', consent_denied: 'causePermission', consent_outdated: 'causePermission', consent_changed: 'causePermission', no_consent: 'causePermission', browser_session_consent_required: 'causePermission', privacy_blocked: 'causePermission',
@@ -41,14 +44,26 @@ const CAUSES = {
   update_required: 'causeUpdate', schema_changed: 'causeUpdate',
   network: 'causeNetwork', timeout: 'causeNetwork', http_5xx: 'causeNetwork', http_429: 'causeNetwork', http_403: 'causeNetwork',
 };
-const NOT_UNREADABLE = new Set(['ok', 'estimated', 'not_read_yet', 'reader_busy', 'usage_not_reported', 'no_usage_windows', 'stale_reading', 'catalogue_off', 'readers_off', 'no_dock_rows', 'not_admitted', 'cleanup_pending']);
+const NOT_UNREADABLE = new Set(['ok', 'estimated', 'not_read_yet', 'reader_busy', 'usage_not_reported', 'no_plan', 'no_usage_windows', 'stale_reading', 'catalogue_off', 'readers_off', 'no_dock_rows', 'not_admitted', 'cleanup_pending']);
 // G3-218: Antigravity's reader reads the running app (no install step, no Node.js), so its runtime_missing means the
-// app is not running. The tool id comes from the producer row; other tools keep the shared phrase.
-const TOOL_CAUSES = {antigravity: {runtime_missing: 'causeNotRunning'}};
-export function unreadableCause(code, tool = null) {
+// app is not running, and its unsupported_login means the running app's local service could not be verified (G8).
+// G8 (owner 50): Gemini's retired consumer tier names its replacement; Copilot and Cursor report a signed-out tool as
+// unsupported_login, so theirs stays a sign-in. The tool id comes from the producer row; other tools keep the shared phrase.
+const TOOL_CAUSES = {
+  antigravity: {runtime_missing: 'causeNotRunning', unsupported_login: 'causeRestart'},
+  gemini: {unsupported_client: 'causeMigrate'},
+  copilot: {unsupported_login: 'causeSignIn'},
+  cursor: {unsupported_login: 'causeSignIn'},
+};
+/** The reason key (`causeSignIn`, ...) a failure code shows; null when it has no short cause. Swift: AlertSentence.causeKey. */
+export function unreadableCauseKey(code, tool = null) {
   const id = typeof tool === 'string' ? tool.toLowerCase() : '';  // Swift lowercases the tool id the same way
   const own = id && Object.hasOwn(TOOL_CAUSES, id) && Object.hasOwn(TOOL_CAUSES[id], code) ? TOOL_CAUSES[id][code] : null;
-  return own ? both(own) : Object.hasOwn(CAUSES, code) ? both(CAUSES[code]) : null;
+  return own ?? (Object.hasOwn(CAUSES, code) ? CAUSES[code] : null);
+}
+export function unreadableCause(code, tool = null) {
+  const key = unreadableCauseKey(code, tool);
+  return key ? both(key) : null;
 }
 /** A failure that means the subscription cannot be read (grey), not one still being read or with nothing to read. */
 export const isUnreadable = code => !!code && !NOT_UNREADABLE.has(code);

@@ -23,7 +23,7 @@ final class T2ResourceTests: XCTestCase {
     }
     func testAcceptedOriginalLayersAreBundledHashVerifiedAndDecodable() throws {
         let records = try T2BundledArtwork.records()
-        XCTAssertEqual(records.count, 21)
+        XCTAssertEqual(records.count, 22)
         XCTAssertEqual(records.keys.filter { $0.hasSuffix(".webp") }.count, 16)
         XCTAssertEqual(records.keys.filter { $0.hasSuffix(".png") }.count, 5)
         for (name, record) in records {
@@ -94,7 +94,7 @@ final class T2ResourceTests: XCTestCase {
             let mark = try saturations(ofMark: key)
             XCTAssertGreaterThan(mark.colours.max() ?? 0, 0.25, "\(key) carries a brand colour")
         }
-        for key in ["logo-cursor", "logo-copilot", "logo-opencode"] {
+        for key in ["logo-cursor", "logo-copilot", "logo-opencode-outline"] {
             let mark = try saturations(ofMark: key)
             XCTAssertLessThan(mark.colours.max() ?? 0, 0.1, "\(key) stays monochrome")
         }

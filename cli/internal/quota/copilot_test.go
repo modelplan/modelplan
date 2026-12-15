@@ -50,7 +50,10 @@ func TestCopilotHelperProcess(t *testing.T) {
 				result = `{"isAuthenticated":true,"authType":"user"}`
 			}
 		case "account.getQuota":
-			result = copilotQuota
+			result = os.Getenv("MODELPLAN_TEST_COPILOT_QUOTA")
+			if result == "" {
+				result = copilotQuota
+			}
 		case "models.list": // D99: the one method added to the allowlist
 			switch m := os.Getenv("MODELPLAN_TEST_COPILOT_MODELS"); m {
 			case "":
@@ -65,7 +68,11 @@ func TestCopilotHelperProcess(t *testing.T) {
 		}
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":%s}`, req.ID, result)
 		if text := os.Getenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE"); text != "" && req.Method == "account.getQuota" {
-			payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": text}})
+			code := json.RawMessage(os.Getenv("MODELPLAN_TEST_COPILOT_ERROR_CODE"))
+			if len(code) == 0 {
+				code = json.RawMessage("-32000")
+			}
+			payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": code, "message": text}})
 			body = string(payload)
 			fmt.Fprintln(os.Stderr, text)
 		}
@@ -221,5 +228,61 @@ func TestCopilotMissingRuntimeAndResetCounts(t *testing.T) {
 	}
 	if a.Windows[0].ObservedRequests() == nil {
 		t.Fatal("original reading lost for snapshot revision")
+	}
+}
+
+// Pulse b22fcc3: a limit that may run over is full at 100%, not spent; a seat above its allowance shows the overrun.
+func TestCopilotOverageIsFullAndOverrunHonest(t *testing.T) {
+	isolateHome(t)
+	parse := func(snapshot string) Window {
+		e := parseCopilot(json.RawMessage(`{"quotaSnapshots":{"premium_interactions":{`+snapshot+`,"resetDate":"2026-12-31T00:00:00Z"}}}`), now)
+		if e.Status != "ok" || len(e.Windows) != 1 {
+			t.Fatalf("%s: %+v", snapshot, e)
+		}
+		w := e.Windows[0]
+		w.ObservedAt = now
+		evalWindow(&w, now)
+		return w
+	}
+	for _, tc := range []struct {
+		name, snap, pace string
+		over             float64
+	}{
+		{"overage allowed at 100%", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overageAllowedWithExhaustedQuota":true`, "full", 0},
+		{"overage refused at 100%", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overageAllowedWithExhaustedQuota":false`, "exhausted", 0},
+		{"older reply without the flag", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0`, "exhausted", 0},
+		{"350 of 300 with overage", `"usedRequests":350,"entitlementRequests":300,"remainingPercentage":-16.7,"overageAllowedWithExhaustedQuota":true`, "full", 50},
+		{"350 of 300 without remaining", `"usedRequests":350,"entitlementRequests":300`, "exhausted", 50},
+		{"overage count reported", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overage":12,"overageAllowedWithExhaustedQuota":true`, "full", 12},
+		{"fractional overage keeps the windows", `"usedRequests":300,"entitlementRequests":300,"remainingPercentage":0,"overage":1.5,"overageAllowedWithExhaustedQuota":true`, "full", 1.5},
+	} {
+		w := parse(tc.snap)
+		if w.UsedPercent == nil || *w.UsedPercent != 100 || w.Pace != tc.pace {
+			t.Fatalf("%s: used %v pace %s", tc.name, w.UsedPercent, w.Pace)
+		}
+		if tc.over == 0 && w.Requests.Over != nil || tc.over > 0 && (w.Requests.Over == nil || *w.Requests.Over != tc.over) {
+			t.Fatalf("%s: over %v", tc.name, w.Requests.Over)
+		}
+	}
+}
+
+// Pulse@9ebe859's token-billed Business fixture expressed as the owning
+// runtime's account.getQuota result. The SDK exposes the issued counters.
+func TestCopilotTokenBilledBusinessSeatRemainsVisible(t *testing.T) {
+	reply := json.RawMessage(`{"quotaSnapshots":{
+		"chat":{"usedRequests":0,"entitlementRequests":0,"remainingPercentage":100,"isUnlimitedEntitlement":true},
+		"completions":{"usedRequests":0,"entitlementRequests":0,"remainingPercentage":100,"isUnlimitedEntitlement":true},
+		"premium_interactions":{"usedRequests":40000,"entitlementRequests":40000,"remainingPercentage":0,"isUnlimitedEntitlement":false,"overageAllowedWithExhaustedQuota":false}
+	}}`)
+	e := parseCopilot(reply, now)
+	if e.Status != "ok" || len(e.Windows) != 3 {
+		t.Fatalf("Business seat disappeared: %+v", e)
+	}
+	w := e.Windows[0]
+	evalWindow(&w, now)
+	if w.Limit != "premium_interactions" || w.Pace != "exhausted" || w.Requests == nil ||
+		w.Requests.Used == nil || *w.Requests.Used != 40000 ||
+		w.Requests.Limit == nil || *w.Requests.Limit != 40000 {
+		t.Fatalf("issued allowance was lost: %+v", w)
 	}
 }

@@ -56,7 +56,7 @@ public struct ResourceCard: Equatable, Sendable {
         let seconds = Int(interval.rounded())
         cadence = zh ? "每 \(seconds) 秒" : "every \(seconds) s"
         footer = parts.joined(separator: " · ")
-        // D371 B4e: the card's footer row ("在驾驶舱查看" + the target name + ›) opens this plugin's big screen.
-        screenLink = zh ? "在驾驶舱查看" : "View in cockpit"
+        // D371 B4e: the card's footer row ("在完整面板查看" + the target name + ›) opens this plugin's big screen.
+        screenLink = zh ? "在完整面板查看" : "View in full panel"
     }
 }

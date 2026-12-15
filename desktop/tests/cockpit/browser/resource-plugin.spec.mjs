@@ -133,6 +133,17 @@ test('D413 the big screen: the four-card grid on the draw hook, redrawn by readi
  await expect(screen).toHaveCount(0);
 });
 
+test('D548 each ring fades along its arc: the head segment is brighter than the start, nothing animates',async({page})=>{
+ const {push}=await open(page);
+ expect(await push([reading(T0,{cpuUser:51,cpuSystem:25}),reading(T0+5000,{cpuUser:51,cpuSystem:25})])).toBe(true);
+ await expect(column(page).locator('[data-arc="cpu"]')).toHaveAttribute('data-value','76');
+ const fade=await page.evaluate(()=>[...document.querySelectorAll('.pl-col[data-plugin="resources"] .pl-radar [data-arc]')].map(a=>{
+  const s=[...a.querySelectorAll('[data-seg]')].map(p=>Number(p.getAttribute('stroke-opacity')));
+  return {id:a.dataset.arc,n:s.length,start:s[0],head:s[s.length-1],anim:a.closest('.pl-radar').querySelectorAll('animate,animateTransform').length+a.closest('.pl-radar').getAnimations({subtree:true}).length};}));
+ for(const a of fade){expect(a.n,a.id).toBeGreaterThan(5);expect(a.head,a.id).toBe(1);expect(a.start,a.id).toBeCloseTo(0.15,2);expect(a.head,a.id).toBeGreaterThan(a.start);}
+ expect(fade.every(a=>a.anim===0)).toBe(true);
+});
+
 test('macrevb-1096-2 turning the plugin off and on (Settings or page Remove/Add) clears readings until a fresh sample',async({page})=>{
  const {push,receive,send}=await open(page);
  expect(await push([reading(T0,{cpuUser:71,cpuSystem:25}),reading(T0+5000,{cpuUser:71,cpuSystem:25})])).toBe(true);
@@ -160,7 +171,7 @@ test(`D407 R1 ${name}: the radar fills the column rows, the pressure row sits at
  await expect(column(page).locator('.pl-radar')).toHaveCount(1);
  const m=await page.evaluate(()=>{
   const col=document.querySelector('.pl-col[data-plugin="resources"]'),box=e=>e.getBoundingClientRect(),area=box(col.querySelector('.pl-draw')),svg=box(col.querySelector('.pl-radar'));
-  const quota=[...document.querySelectorAll('.eng-cols > .ec[data-col]:not(.pl-col) .qcell')].map(box).filter(r=>r.height>0);
+  const quota=[...document.querySelectorAll('[data-role=subscription-column][data-col]:not(.pl-col) .qcell')].map(box).filter(r=>r.height>0);
   const texts=[...col.querySelectorAll('.pl-radar text')].map(t=>({t:t.textContent,r:box(t),row:t.closest('[data-row]')?.dataset.row}));
   const overlaps=[];for(let i=0;i<texts.length;i++)for(let j=i+1;j<texts.length;j++){const a=texts[i].r,b=texts[j].r;
    if(a.left<b.right-.5&&b.left<a.right-.5&&a.top+a.height*.16<b.bottom-b.height*.16-.5&&b.top+b.height*.16<a.bottom-a.height*.16-.5)overlaps.push(texts[i].t+' / '+texts[j].t);}

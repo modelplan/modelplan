@@ -85,7 +85,7 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 
 func providerIDs() []string {
 	var ids []string
-	ids = append(ids, "kimi", "minimax")
+	ids = append(ids, "kimi", "minimax", "deepseek")
 	for id := range quota.CodexBarProviders {
 		ids = append(ids, id)
 	}

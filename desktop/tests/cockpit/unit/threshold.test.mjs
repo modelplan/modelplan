@@ -14,22 +14,29 @@ test('cockpit query threshold follows the generated committed-setting choices', 
   }
 });
 
-test('D22 used display keeps severity based on remaining quota; D474 decision 2 amber is forecast-only', async () => {
+// The historical title retains D22 coverage. The forecast-only cases here are above both fixed thresholds.
+test('D22 used display keeps severity based on remaining quota; D667 the engine cell is red only for a run-out before the reset', async () => {
  const {positional}=await import('../../../cockpit/study/rocket-r1/engine-model.js');
- // D474 decision 2 (C9): red at or under "turn red below"; amber only when the estimate runs out before the reset;
- // there is no 50 % rule, so a plain 41-51 % reading is ok.
- const plain={trend:null,runOutMin:null,resetIn:120};
- const before={trend:-1,runOutMin:60,resetIn:120};
- const after={trend:-1,runOutMin:180,resetIn:120};
- for(const [remaining,shape,forecast,level] of [
-  [40,plain,false,'low'],[41,plain,false,'ok'],[50,plain,false,'ok'],[51,plain,false,'ok'],[null,plain,false,'none'],
-  [41,before,true,'mid'],[50,before,true,'mid'],[80,before,true,'mid'],[40,before,true,'low'],
-  [50,after,true,'ok'],[50,before,false,'ok'],
- ]){
-  const a={state:'ok',forecast,windows:[{kind:'5h',remaining,...shape}]};
+ for (const [remaining,runOutMin,level] of [[40,null,'ok'],[60,null,'ok'],[60,30,'low'],[60,130,'ok'],[0,null,'grey']]) {
+  const a={state:'ok',forecast:runOutMin!==null,windows:[{kind:'5h',remaining,resetIn:120,trend:runOutMin===null?null:-1,runOutMin}]};
   const left=positional(a,{redAt:40,pctMode:'left'},false).first;
   const used=positional(a,{redAt:40,pctMode:'used'},false).first;
-  const label=`${remaining}% ${JSON.stringify(shape)} forecast=${forecast}`;
+  assert.equal(left.level,level);assert.equal(used.level,level);assert.equal(used.value,100-remaining);
+ }
+});
+
+test('D667 (supersedes D539 for the engine cell): the thresholds no longer colour a cell; a run-out before the reset is red, used up grey', async () => {
+ const {positional}=await import('../../../cockpit/study/rocket-r1/engine-model.js');
+ const resetIn=6*1440+16*60;
+ for(const [remaining,runOutMin,state,yellowAt,level] of [
+  [26,null,'ok',50,'ok'],[60,120,'ok',50,'low'],[24,120,'ok',50,'low'],
+  [60,resetIn+1,'ok',50,'ok'],[45,null,'ok',40,'ok'],[45,null,'ok',50,'ok'],[0,null,'ok',50,'grey'],
+  [24,120,'stale',50,'none'],[26,120,'error-lastgood',50,'none'],[null,null,'ok',50,'none'],
+ ]) {
+  const a={state,forecast:runOutMin!==null,windows:[{kind:'week',remaining,resetIn,trend:runOutMin===null?null:-1,runOutMin}]};
+  const left=positional(a,{redAt:25,yellowAt,pctMode:'left'},false).second;
+  const used=positional(a,{redAt:25,yellowAt,pctMode:'used'},false).second;
+  const label=`${remaining}% / ${runOutMin} / ${state} / ${yellowAt}`;
   assert.equal(left.level,level,label);assert.equal(used.level,level,label);assert.equal(used.value,remaining===null?null:100-remaining);
  }
 });

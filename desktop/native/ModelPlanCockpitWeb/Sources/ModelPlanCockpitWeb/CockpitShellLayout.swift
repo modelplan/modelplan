@@ -44,16 +44,15 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// so every fit is computed on the root plus this reserve, never on the root alone.
     /// D454 (owner, 2026-11-26): the reserve holds the WHOLE flame, attached, detached and flying, and the fit to the
     /// screen counts it, so the cockpit shrinks rather than cut the flame; only a cockpit the user drags to the screen's
-    /// bottom edge may hang its flame off the screen (`hullBottomInset`). 112 px: the tallest flame box is the
-    /// full-thrust sprite under the widest bell (bells.css: bell 101 px, flame 0.95 x the bell, aspect 160:176, its root
-    /// on the lower lip 4.5 px down), 4.5 + 95.95 x 1.1 = 110.1 px, plus 2 px for the sprite's faint tip.
-    /// Pinned on the page by d454-flame-reserve.spec.mjs, which reads this value.
-    public static let baseReserve: CGFloat = 112
+    /// bottom edge may hang its flame off the screen (`hullBottomInset`). At full thrust the widest bell's flame starts
+    /// 4.5 px below the hull, breathes to 1.12 times its 105.5 px height and sways by up to 1.9 degrees.
+    /// Reserve 128 px for that animated box and rounding. d454-flame-reserve.spec.mjs measures it on the page.
+    public static let baseReserve: CGFloat = 128
     /// The bell row at the top of the reserve (G3-47: the bells and their hover boxes, page px). Below it the reserve
     /// is only flame, which the page never hit-tests, so the window passes clicks there through (`passThroughHeight`).
     public static let bellRow: CGFloat = 46
     /// D500 (owner, 2026-11-30; relaxes D454 for the SCALE): the room the fit must hold is the body, the root plus the bell row
-    /// (951 page px), not the whole 1017 px canvas. Below the bells the reserve is only flame, so the window may run that
+    /// (951 page px), independent of the full canvas height. Below the bells the reserve is only flame, so the window may run that
     /// far past the bottom edge of the visible frame (a flame is drawn off screen during a burn); the hull and the bells
     /// stay inside it. Sizing by the 905 px root alone would cut the bells (D51: always shown) by 46 pt.
     public static let fitBody: CGFloat = openRoot + bellRow
@@ -81,6 +80,7 @@ public struct CockpitShellLayout: Equatable, Sendable {
     public let frame: CGRect
     /// The chosen size did not fit this screen, so the cockpit is drawn smaller.
     public let sizeFellBack: Bool
+    public let usesTE: Bool
     /// CKP-SHELL-33 (owner D175/D178): the attached cockpit hangs this far below the menu bar; only the launch rack
     /// shows in the gap.
     public static let menuBarGap: CGFloat = 10
@@ -110,7 +110,7 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// in the owner's shots), so the deck slid by 3 to 10 px while the shutter closed. The kept scale holds whenever its
     /// window still fits the room in the new state; only a room too small for it rescales.
     public static func fit(usable: CGRect, anchor: CGRect, shutterClosed: Bool, size: CockpitSize = .standard, screenWidth: CGFloat? = nil,
-                           basis: CockpitSizeBasis? = nil, keepingScale: CGFloat? = nil) -> Self? {
+                           basis: CockpitSizeBasis? = nil, keepingScale: CGFloat? = nil, usesTE: Bool = false) -> Self? {
         guard !usable.isNull, !usable.isInfinite, usable.width.isFinite, usable.height.isFinite, usable.width > 0, usable.height > 40,
               usable.origin.x.isFinite, usable.origin.y.isFinite,
               anchor.origin.x.isFinite, anchor.origin.y.isFinite else { return nil }
@@ -128,6 +128,16 @@ public struct CockpitShellLayout: Equatable, Sendable {
         guard room >= 1, narrowest >= 1 else { return nil }
         // The chosen size, or less when the (smallest) display is too short or narrow for it.
         let chosen = size.scale(screenWidth: basis?.screenWidth ?? screenWidth ?? usable.width)
+        if usesTE {
+            let scale = min(chosen, narrowest / 580, room / 528)
+            let width = wholePoints(580 * scale), height = wholePoints(528 * scale)
+            let x = max(usable.minX.rounded(.up), min((anchor.midX - 36 * scale).rounded(),
+                                                     (usable.maxX - width).rounded(.down)))
+            return Self(profile: .full, shutterClosed: false, forcedClosed: false, scale: scale, rootHeight: 528,
+                        canvasRootHeight: 528, canvasHeight: height,
+                        frame: CGRect(x: x, y: top - height, width: width, height: height),
+                        sizeFellBack: scale < chosen, usesTE: true)
+        }
         func fitting(_ length: CGFloat, _ room: CGFloat) -> CGFloat { min(chosen, narrowest / Self.width, room / length) }
         // D444: the full cockpit scales to fit, judged on the same room it is drawn in, so an open cockpit is never under
         // the floor. Below the floor it opens forced closed at the floor scale: the closed window (open canvas minus the
@@ -170,7 +180,7 @@ public struct CockpitShellLayout: Equatable, Sendable {
                                                   (usable.maxX - canvas.width).rounded(.down)))
         return Self(profile: .full, shutterClosed: closed, forcedClosed: forcedClosed, scale: scale, rootHeight: height,
                     canvasRootHeight: openRoot, canvasHeight: canvasHeight,
-                    frame: CGRect(x: x, y: top - canvas.height, width: canvas.width, height: canvas.height), sizeFellBack: fellBack)
+                    frame: CGRect(x: x, y: top - canvas.height, width: canvas.width, height: canvas.height), sizeFellBack: fellBack, usesTE: false)
     }
     /// D500: the closed body (the strip, panels and bells, flame left out) the room must hold: the fitted body less the porthole band.
     static func closedBodyHeight(scale: CGFloat) -> CGFloat { fitBody * scale - portholeBand(scale: scale) }
@@ -190,7 +200,7 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// Owner 11-19 (#1062): the porthole band at the top of the web view (the page is top-anchored in it, open or closed):
     /// the canvas above the closed slab. An activation click there only brings the cockpit forward, so it never opens the
     /// enlarged field; below it (faders, keys, tabs) the first click still acts.
-    public var portholeActivationBand: CGFloat { Self.portholeBand(scale: scale) }
+    public var portholeActivationBand: CGFloat { usesTE ? 0 : Self.portholeBand(scale: scale) }
     /// G3-108: the closed slab (16 px) and the gutter under it (9 px) stand directly above the strip.
     public static let closedSlabBand: CGFloat = 25
     /// G3-108: the points the closed window leaves out above the slab (0 when open). Attached, the window keeps its
@@ -291,7 +301,7 @@ public struct CockpitShellLayout: Equatable, Sendable {
         ((stripTop - closedSlabBand) * scale).rounded(.down)
     }
     /// The page canvas in CSS px: the open root plus the base reserve, open or closed (G3-108).
-    public var pageSize: CGSize { .init(width: Self.width, height: canvasRootHeight + Self.baseReserve) }
+    public var pageSize: CGSize { usesTE ? CGSize(width: 580, height: 528) : .init(width: Self.width, height: canvasRootHeight + Self.baseReserve) }
     /// The web view's frame in the window: the open canvas, bottom-anchored, so the body keeps its place in the window
     /// whatever the window's height (G3-108).
     public var webFrame: CGRect { CGRect(x: 0, y: 0, width: frame.width, height: canvasHeight) }
@@ -299,7 +309,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// `scaledTitleDragFrame`. It stops short of ALERT (page x 214, WP-10) so buttons keep their own input. G3-108: the closed page
     /// keeps the strip at its open place on the canvas (253). Pinned on the page by b13-hull-taper.spec.mjs.
     public var titleDragFrame: CGRect {
-        CGRect(x: 24, y: pageSize.height - Self.stripTop - 29, width: 190, height: 32)
+        if usesTE { return CGRect(x: 20, y: 480, width: 160, height: 32) }
+        return CGRect(x: 24, y: pageSize.height - Self.stripTop - 29, width: 190, height: 32)
     }
     public var scaledTitleDragFrame: CGRect { windowRect(page: titleDragFrame) }
     /// A page rect (CSS px, Y up from the canvas bottom) in window points: scaled, then lifted by the slack the
@@ -308,32 +319,32 @@ public struct CockpitShellLayout: Equatable, Sendable {
         rect.applying(.init(scaleX: scale, y: scale)).offsetBy(dx: 0, dy: canvasHeight - pageSize.height * scale)
     }
 
-    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false) -> CockpitShellState {
+    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil) -> CockpitShellState {
         .init(closed: shutterClosed, attached: attached, forcedClosed: forcedClosed,
-              tier: .tall, scope: scope, range: range, refreshing: refreshing)
+              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
     }
     /// G3-159 (owner, build 2) and b8-owner-44: the transparent reserve under the hull (the bell row and the flame), in window
     /// points. A drag, a replayed origin and the panel's own constraint let the window hang this far below the visible
     /// frame, so the hull's bottom edge reaches the bottom edge the way it did in build 7. D500 relaxed the SCALE (the fit
     /// holds the body, `fitBody`) and the detach landing (`flameOnlyInset`); it did not shorten what the user may drag
     /// past the edge. Rounded down so the panel, placed on whole points, never hangs past the reserve.
-    public var hullBottomInset: CGFloat { (Self.baseReserve * scale).rounded(.down) }
+    public var hullBottomInset: CGFloat { usesTE ? 0 : (Self.baseReserve * scale).rounded(.down) }
     /// D500: the flame-only strip under the body (hull, strip, panels and the bell row), in window points. The detach landing
     /// keeps the body on screen and lets only this strip hang below the visible frame. Rounded up so the placed panel never
     /// clamps a body-on-screen frame.
-    public var flameOnlyInset: CGFloat { (canvasHeight - Self.fitBody * scale).rounded(.up) }
+    public var flameOnlyInset: CGFloat { usesTE ? 0 : (canvasHeight - Self.fitBody * scale).rounded(.up) }
     /// D454: the window's bottom strip, in points, that is only flame (the reserve below the bell row, rounded down so
     /// it never reaches a bell). Clicks there go to whatever is beneath the cockpit (the controller's pass-through).
     public var passThroughHeight: CGFloat {
-        max(0, (canvasHeight - (Self.openRoot + Self.bellRow) * scale).rounded(.down))
+        usesTE ? 0 : max(0, (canvasHeight - (Self.openRoot + Self.bellRow) * scale).rounded(.down))
     }
     /// D454: true for a screen point inside `frame`'s flame-only bottom strip, which must not take a click.
     public static func passesThrough(_ point: CGPoint, frame: CGRect, height: CGFloat) -> Bool {
         height > 0 && point.x >= frame.minX && point.x < frame.maxX && point.y >= frame.minY && point.y < frame.minY + min(height, frame.height)
     }
     public func clamping(origin: CGPoint, usable: CGRect) -> CGRect {
-        CockpitScreenSelection.clamp(CGRect(origin: origin, size: frame.size), into: usable,
-                                     bottomOverhang: hullBottomInset)
+        // D635: only the title strip is held on the display; the rest of the window may hang off its edges.
+        CockpitScreenSelection.clamp(CGRect(origin: origin, size: frame.size), handle: scaledTitleDragFrame, into: usable)
     }
 }
 

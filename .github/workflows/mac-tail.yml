@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+# D547 (owner 2026-12-03): merge queue only. Called by the workflows in rules.mjs MAC_TAIL_WORKFLOWS before their macOS jobs:
+# in a queue window only the last entry that needs a workflow's macOS legs runs them; an earlier entry waits for that later
+# run (scripts/merge-gates/mac-tail.mjs) and records the step below, which modelplan-gates re-verifies (rules.mjs
+# macCoverState). Keep the caller job id "mac-tail", this job id "defer" and the step names: the gate reads them.
+# D587 WP1: with QUEUE_MAC_MODE=train every caller skips its mac-tail job (and so its macOS legs) in merge groups; no waiter starts.
+name: Merge queue macOS tail
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        description: The calling workflow file, e.g. .github/workflows/u14-engine-drive.yml
+        type: string
+        required: true
+      paths:
+        description: Extended regex of the paths whose change needs the macOS legs ("*" = every change)
+        type: string
+        required: true
+    outputs:
+      mac:
+        description: "true when this run's macOS jobs run"
+        value: ${{ jobs.defer.outputs.mac }}
+permissions:
+  contents: read
+jobs:
+  defer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      mac: ${{ steps.defer.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: defer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          WORKFLOW_FILE: ${{ inputs.workflow }}
+          QUEUE_PATHS: ${{ inputs.paths }}
+        run: node scripts/merge-gates/mac-tail.mjs
+      - name: macOS legs run in this group
+        if: ${{ steps.defer.outputs.mac == 'true' }}
+        run: echo "this group runs the macOS legs of ${{ inputs.workflow }}"
+      - name: macOS legs covered by a later group
+        if: ${{ steps.defer.outputs.covered == 'true' }}
+        run: echo "a later group's verified run covers the macOS legs of ${{ inputs.workflow }}; see the defer step"

@@ -80,9 +80,10 @@ func readPrices(d *Digest, data json.RawMessage) {
 		ProjectionVersion string `json:"projectionVersion"`
 		PriceUnit         any    `json:"priceUnit"`
 		Models            []struct {
-			ID         string          `json:"id"`
-			Price      json.RawMessage `json:"price"`
-			Evaluation json.RawMessage `json:"evaluation"`
+			ID               string                     `json:"id"`
+			Price            json.RawMessage            `json:"price"`
+			PricesByProvider map[string]json.RawMessage `json:"pricesByProvider"`
+			Evaluation       json.RawMessage            `json:"evaluation"`
 		} `json:"models"`
 		SpeedTiers []struct {
 			APIPriceMultiplier json.RawMessage `json:"apiPriceMultiplier"`
@@ -111,6 +112,15 @@ func readPrices(d *Digest, data json.RawMessage) {
 	for i := range raw.Models {
 		if i < len(d.Models) && d.Models[i].ID == raw.Models[i].ID && len(raw.Models[i].Price) != 0 && !lcDropped[raw.Models[i].ID] {
 			d.Models[i].Price = parsePrice(raw.Models[i].Price)
+		}
+		if i < len(d.Models) && d.Models[i].ID == raw.Models[i].ID && len(raw.Models[i].PricesByProvider) != 0 {
+			prices := make(map[string]*Price, len(raw.Models[i].PricesByProvider))
+			for provider, rawPrice := range raw.Models[i].PricesByProvider {
+				if p := parsePrice(rawPrice); p != nil {
+					prices[provider] = p
+				}
+			}
+			d.Models[i].PricesByProvider = prices
 		}
 	}
 	for i := range raw.SpeedTiers {

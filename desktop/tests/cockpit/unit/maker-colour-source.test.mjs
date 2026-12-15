@@ -31,9 +31,9 @@ function* walk(dir,keep){
 
 test('ADR 0007 control: the scanner sees maker colours in CSS, TS and Swift spellings, and ignores other colours',()=>{
  const hexes=makerHexes();
- for(const h of ['6aa8ff','8f7dff','8594a4','eef2f6','ff9a6a','1352a1','ececec','d97757'])assert.ok(hexes.has(h),'table lost '+h);
+ for(const h of ['6aa8ff','0096ae','8594a4','eef2f6','ff9a6a','1352a1','ececec','d97757'])assert.ok(hexes.has(h),'table lost '+h);
  assert.deepEqual(offenders("const c='#6AA8FF';",hexes),['6aa8ff']);
- assert.deepEqual(offenders('let glm = Color(hex: 0x8F7DFF)',hexes),['8f7dff']);
+ assert.deepEqual(offenders('let glm = Color(hex: 0x0096AE)',hexes),['0096ae']);
  assert.deepEqual(offenders('color: #123456; border: #6aa8ff80;',hexes),[]);
 });
 test('ADR 0007 no cockpit source or native Swift file hard-codes a maker colour outside livery-table.ts',()=>{

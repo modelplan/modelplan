@@ -19,11 +19,11 @@ function data(){
  d.details.sessions[0]={...d.details.sessions[0],subscriptionRef:ref(0),rate:120};
  return d;
 }
-async function open(page){
+async function open(page,reduceMotion=true){
  await page.setViewportSize({width:636,height:ROOT+RESERVE});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
- expect(await receive(send('load',{appearance:{...appearance,reduceMotion:true},shell}))).toBe(true);
+ expect(await receive(send('load',{appearance:{...appearance,reduceMotion},shell}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:data()}))).toBe(true);
  // D459: full thrust is the cockpit's own burn while the host ignites (the tallest flame).
@@ -48,6 +48,33 @@ test('D454 the reserve holds the whole flame, at the widest bell too',async({pag
  const widest=v.flames.filter(f=>f.w>=95);
  expect(widest.length).toBeGreaterThan(0);
  for(const f of widest){expect(f.w).toBeCloseTo(101*.95,0);expect(f.bottom,'the tallest flame ends inside the reserve').toBeLessThanOrEqual(v.rootBottom+RESERVE-1.5);}
+});
+
+test('D454 the widest bells fit at the longest animated full-thrust poses',async({page})=>{
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await open(page,false);
+ const v=await page.evaluate(()=>{
+  const rootBottom=document.getElementById('cockpit').getBoundingClientRect().bottom;
+  for(const bell of document.querySelectorAll('.ck-base :is(.bz,.bz-empty)'))bell.style.setProperty('--cw','200px');
+  const flames=[...document.querySelectorAll('.ck-base .bz-flame')];
+  const pairs=flames.map(flame=>[flame,flame.getAnimations().find(a=>a.animationName==='cockpit-flame-breathe')]);
+  for(const [,breath] of pairs)breath?.pause();
+  let bottom=rootBottom;
+  // Seek the actual browser animations, including the 58% peak of the longest nozzle.
+  // This covers the whole envelope without depending on a runner's frame timing.
+  for(let tick=0;tick<=100;tick++){
+   for(const [flame,breath] of pairs){
+    if(!breath)continue;
+    const {delay,duration}=breath.effect.getTiming();
+    breath.currentTime=delay+Number(duration)*tick/100;
+    bottom=Math.max(bottom,flame.getBoundingClientRect().bottom);
+   }
+  }
+  return {rootBottom,bottom,flames:flames.length,animated:pairs.filter(([,breath])=>breath).length};
+ });
+ expect(v.flames).toBeGreaterThanOrEqual(4);
+ expect(v.animated).toBe(v.flames);
+ expect(v.bottom-v.rootBottom,'animated full-thrust envelope below the hull').toBeLessThanOrEqual(RESERVE-1.5);
 });
 
 test('D454 nothing under the bell row takes the pointer',async({page})=>{

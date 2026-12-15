@@ -26,12 +26,12 @@ function cards(hours,state='complete'){
 // D474: the expiring-reserve line is amber (counted, not lit), with no bullet.
 const blue=page=>page.locator('.pg-overview .mfd-alerts li.al-amber');
 for(const [name,hours,en,zh] of [
- ['one card inside 48 h',[30,72],'Codex · 1 reset expires within 48 hours','Codex · 重置次数中有 1 次将在 48 小时内到期'],
- ['two cards inside 48 h',[2,47.5,100],'Codex · 2 resets expire within 48 hours','Codex · 重置次数中有 2 次将在 48 小时内到期'],
+ ['one card inside 48 h',[30,72],'Codex · 1 reset expires within 48 hours','Codex · 额外重置有 1 次将在 48 小时内到期'],
+ ['two cards inside 48 h',[2,47.5,100],'Codex · 2 resets expire within 48 hours','Codex · 额外重置有 2 次将在 48 小时内到期'],
 ])test(`D63 banked resets expiring soon are listed: ${name}`,async({page})=>{
  const {send,receive}=await open(page,cards(hours));
  await expect(blue(page)).toHaveText(en);
- await expect(page.locator('[data-caution]')).not.toHaveClass(/\b(lit|red|amber)\b/);
+ await expect(page.locator('[data-role=alert-control]')).not.toHaveClass(/\b(lit|red|amber)\b/);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);
  await expect(blue(page)).toHaveText(zh);
 });
@@ -43,11 +43,11 @@ for(const [name,hours,state] of [['cards later than 48 h',[49,200],'complete'],[
 test('D63 the lamp opens the full list with the expiring resets in it',async({page})=>{
  const data=cards([30]);data.projection.rows[0].accounts[0].windows[0].remainingPercent=10;
  await open(page,data);
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  await expect(page.locator('.mfd-alerts.all li.al-red')).toHaveCount(1);
  await expect(page.locator('.mfd-alerts.all li.al-amber.al-t-reserve')).toHaveText('Codex · 1 reset expires within 48 hours');
  await expect(page.locator('.mfd-alerts.all li.al-t-reserve .al-dot')).toHaveCount(0);
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 2');
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 2');
 });
 test('D63 a subscription joined only by row and route gets no personal reset line',async({page})=>{
  const data=cards([30]);data.subscriptions=[];

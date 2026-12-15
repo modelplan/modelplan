@@ -31,6 +31,8 @@ struct StatusAutoReading: Equatable {
     /// D476 (supersedes D377 on amber): the tracked quota is amber, its estimate runs out before the reset (the same
     /// run-out the ring uses, `DockQuotaWindowInput.runOutAt`). A reserve item never sets it (master spec §4.1).
     var amber = false
+    /// D507 step 3: the tracked window may run over, so 0% left is "full", not used up (no red dot, no red number).
+    var full = false
 }
 
 enum StatusAutoInput: Equatable {
@@ -54,13 +56,13 @@ struct StatusAutoDisplay {
     /// before the reset, otherwise the menu-bar colour (nil), for example inside the red latch's recovery band.
     enum Tone: Equatable { case red, amber }
     static func tone(_ reading: StatusAutoReading) -> Tone? {
-        reading.remaining <= reading.alertLine ? .red : reading.amber ? .amber : nil
+        reading.full && reading.remaining <= 0 ? nil : reading.remaining <= reading.alertLine ? .red : reading.amber ? .amber : nil
     }
     static func attributedTitle(_ text: String, tone: Tone?) -> NSAttributedString {
         var attributes: [NSAttributedString.Key: Any] = [.font: compactFont]
         switch tone {
-        case .red?: attributes[.foregroundColor] = NSColor.systemRed
-        case .amber?: attributes[.foregroundColor] = NSColor.systemOrange
+        case .red?: attributes[.foregroundColor] = UIToken.crit
+        case .amber?: attributes[.foregroundColor] = UIToken.warn
         case nil: break
         }
         return NSAttributedString(string: text, attributes: attributes)
@@ -108,6 +110,7 @@ struct StatusAutoDisplay {
         }
         reading = current
         guard let current else { numberShown = false; redShown = false; squeezedSince = nil; return .iconOnly }
+        if current.remaining <= 0, current.full { numberShown = false; redShown = false; squeezedSince = nil; return .iconOnly }
         if current.remaining <= 0 { numberShown = false; redShown = false; squeezedSince = nil; return .usedUp }
         // D377 red keeps its recovery hysteresis: shown at or under the alert line, gone five points above it.
         // D476 amber is not latched (macrev2-1289-9): it shows only while the estimate runs out before the reset, so an
@@ -170,7 +173,7 @@ struct StatusAutoDisplay {
         if superview !== button { button.addSubview(self) }
     }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.systemRed.setFill()
+        UIToken.crit.setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5)).fill()
     }
 }

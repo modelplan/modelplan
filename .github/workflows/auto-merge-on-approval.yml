@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+# WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is armed for GitHub's native auto-merge as the
+# author account, so the merge queue takes it without the coordinator; a push (or a hold label, or a return to draft)
+# withdraws the arm. Decisions: scripts/auto-merge/decide.mjs (read GitHub's own verdict, never re-decide it).
+#
+# Switch: repository variable AUTO_MERGE_ON_APPROVAL = off (or unset) | canary:<pr>[,<pr>] | on. Off starts no job.
+#
+# Triggers: every completed merge-gates evaluation (a VERDICT, a review or a finished CI run re-evaluates the gate, and
+# that evaluation is what can make a head approved and green; it also follows a push, so a moved head is disarmed),
+# a 15-minute sweep for a missed event, and a manual dispatch for one PR (force re-arms a head the queue removed).
+#
+# Trust boundary: workflow_run, schedule and workflow_dispatch run main's definition; the checkout is main's scripts
+# only and no PR code is fetched or run. The arm must come from the owner account, because trusted-mac.yml admits
+# owner-Mac jobs in a merge group only for that actor, so the author's token (secret PR_REVIEW_COMMENT_TOKEN of the
+# pr-review environment, as mac-compile-sweep.yml uses) is named once, in the arm step. decide.mjs arms only trusted
+# same-repository PRs by that account: a stranger's or a fork's PR is never armed as the owner.
+name: auto-merge on approval
+on:
+  workflow_run:
+    workflows: [merge-gates]
+    types: [completed]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Reconcile one PR only
+        type: string
+        default: ""
+      force:
+        description: With pr, re-arm a head the merge queue removed earlier
+        type: boolean
+        default: false
+permissions: {}
+# One reconcile at a time; each run re-reads every PR, so a newer pending run may replace an older pending one.
+concurrency:
+  group: auto-merge-on-approval
+  cancel-in-progress: false
+jobs:
+  arm:
+    if: >-
+      ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
+      && vars.AUTO_MERGE_ON_APPROVAL != '' && vars.AUTO_MERGE_ON_APPROVAL != 'off'
+      && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'merge_group'))
+      && (github.event_name != 'workflow_dispatch' || github.actor_id == '11829005') }}
+    runs-on: ubuntu-24.04
+    environment: pr-review
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Arm or withdraw auto-merge (author token only here)
+        run: node scripts/auto-merge/arm.mjs
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          AUTO_MERGE_ON_APPROVAL: ${{ vars.AUTO_MERGE_ON_APPROVAL }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PR: ${{ inputs.pr }}
+          FORCE: ${{ inputs.force }}

@@ -44,7 +44,7 @@ const (
 var rank = map[string]int{WindowExhausted: 0, WindowPace: 1, WindowTight: 2, SwitchBack: 2, BetterModel: 3, ResetSoonSurplus: 4, AnnouncedSurplus: 5, PeakStartsSoon: 6, OffpeakStartsSoon: 7, CardsExpiring: 8, PublicReset: 9}
 
 const (
-	// A surplus counts as "reset soon" in the last quarter of the window, as in quota's pace rule.
+	// The status line's horizon also wakes at the start of a window's last quarter.
 	soonShare = 0.25
 	// Rate changes and card expiries are announced this far ahead.
 	rateLead = 60 * time.Minute
@@ -125,6 +125,7 @@ type Event struct {
 	Severity         string     `json:"severity"` // warn | info
 	Source           string     `json:"source"`   // claude-code | codex | user | public
 	Plan             string     `json:"plan,omitempty"`
+	DeclaredPlanName string     `json:"-"`
 	Basis            string     `json:"basis,omitempty"` // the declared plan's billing basis, for a session linked to it
 	Window           string     `json:"window,omitempty"`
 	Limit            string     `json:"limit,omitempty"` // the window's allowance when not the main one (Codex: reserve)
@@ -211,6 +212,7 @@ func Derive(in Input) []Event {
 		if in.State != nil {
 			in.State.arm(es)
 		}
+		start := len(out)
 		out = append(out, es...)
 		if plan == nil && harnessOf(a.Source) != "" {
 			out = append(out, betterEvents(a, in.Digest, now)...)
@@ -218,6 +220,9 @@ func Derive(in Input) []Event {
 		out = append(out, cardEvents(a, now)...)
 		if a.Source == "user" && a.Plan != "" && in.Digest != nil {
 			out = append(out, rateEvents(a, in.Digest, now)...)
+		}
+		for i := start; i < len(out); i++ {
+			out[i].DeclaredPlanName = a.DeclaredPlanName
 		}
 	}
 	if in.State != nil {
@@ -307,10 +312,10 @@ func windowKey(prefix string, a *quota.Account, w *quota.Window) string {
 	return strings.Join([]string{prefix, a.Source, a.Plan, w.Kind, a.SafeLimit(w.Limit), at}, "|")
 }
 
-// resetSoonSurplus: a window of the account's pool in its last quarter with a surplus.
-func resetSoonSurplus(a *quota.Account, w *quota.Window) bool {
-	return a.InPool(w) && w.Pace == "surplus" && w.ResetsInMinutes != nil && w.WindowMinutes > 0 &&
-		float64(*w.ResetsInMinutes) <= float64(w.WindowMinutes)*soonShare
+// spendSurplus: a window of the account's pool that runs slower than time (pace "surplus"),
+// wherever it is in its cycle; the pace rule already decides how much room that takes.
+func spendSurplus(a *quota.Account, w *quota.Window) bool {
+	return a.InPool(w) && w.Pace == "surplus" && w.ResetsInMinutes != nil
 }
 
 func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan) []Event {
@@ -320,7 +325,7 @@ func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan
 		w = nil
 		for i := range a.Windows {
 			x := &a.Windows[i]
-			if resetSoonSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
+			if spendSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
 				w = x
 			}
 		}

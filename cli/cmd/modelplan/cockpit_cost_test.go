@@ -147,3 +147,23 @@ func TestPublicationPricerUsesOnlyPublishedFastMultipliers(t *testing.T) {
 		t.Fatal("an unknown tier was priced as standard")
 	}
 }
+
+// ccusage@9f5f8c47 prices Grok Build Fast's input, output and cached input
+// from the Fast row. The decoder supplies the raw model and token buckets.
+func TestGrokBuildCostUsesPublishedFastRow(t *testing.T) {
+	cacheRead := 1.0
+	models := []digest.Model{
+		{ID: "grok-4.7", Price: &digest.Price{Input: 2, Output: 6}},
+		{ID: "grok-4.7-build-fast-preview", Price: &digest.Price{Input: 9, Output: 9}},
+		{ID: "grok-4.7-fast", Price: &digest.Price{Input: 4, CacheRead: &cacheRead, Output: 12}},
+	}
+	b := tokenacct.Buckets{Input: 1000000, Output: 1000000, CacheRead: 500000}
+	p := newPublicationPricer(models, nil)
+	if usd, ok := p.Request("grok", "xai/grok-4.7-build-fast", "", b); !ok || usd != 16.5 {
+		t.Fatalf("Grok Build Fast cost = %v, priced = %v", usd, ok)
+	}
+	p = newPublicationPricer(models[:2], nil)
+	if usd, ok := p.Request("grok", "xai/grok-4.7-build-fast", "", b); ok || usd != 0 {
+		t.Fatalf("missing Fast price resolved to %v, priced = %v", usd, ok)
+	}
+}

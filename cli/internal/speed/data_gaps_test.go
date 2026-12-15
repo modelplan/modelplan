@@ -217,8 +217,8 @@ func TestDatabaseTokenKindsAndLiveUnknownRate(t *testing.T) {
 	if len(v.Ledger.Rows) != 1 {
 		t.Fatal(v.Ledger)
 	}
-	k := v.Ledger.Rows[0].TokenKinds
-	if k.InputTokens == nil || *k.InputTokens != 100 || *k.CacheReadTokens != 30 || *k.CacheWriteTokens != 10 {
+	k := v.Ledger.Rows[0].TokenKinds // ZCode's input_tokens (100) includes the cache: 100 - 30 - 10 uncached
+	if k.InputTokens == nil || *k.InputTokens != 60 || *k.CacheReadTokens != 30 || *k.CacheWriteTokens != 10 {
 		t.Fatal(k)
 	}
 	live := v.LiveSessions()

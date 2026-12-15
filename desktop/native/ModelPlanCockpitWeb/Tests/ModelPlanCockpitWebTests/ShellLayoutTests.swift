@@ -1,8 +1,59 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import ModelPlanShellInterface
 @testable import ModelPlanCockpitWeb
 
 final class ShellLayoutTests: XCTestCase {
+    @MainActor private final class Shell: HardwareShell {
+        let layout: ShellLayout
+        var onInput: ((HardwareInput) -> Void)?
+        init(layout: ShellLayout) { self.layout = layout }
+        func apply(_ frame: HardwareFrame) { XCTFail("Mounting geometry must not apply a hardware frame") }
+    }
+
+    @MainActor func testD833MountKeepsWebGeometryAndReadsNativeLayoutThroughTheShellInterface() async throws {
+        let fitted = try fit(800)
+        let shell = Shell(layout: try ShellLayout.decode(Data("""
+            {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
+             {"id":"lcd","kind":"lcd","rect":{"x":0,"y":0,"w":10,"h":10},"section":"lcd",
+              "focusIndex":null,"a11yKey":null,"parent":null,"bezel":null,"inkRect":null}]}]}
+            """.utf8)))
+        var webFrame: CGRect?, webZoom: CGFloat?
+        CockpitWindowLayout.Mount.web { frame, zoom in
+            webFrame = frame
+            webZoom = zoom
+        }.place(fitted)
+        XCTAssertEqual(webFrame, fitted.webFrame)
+        XCTAssertEqual(webZoom, fitted.scale)
+
+        var nativeFrame: CGRect?, surfaceID: String?
+        CockpitWindowLayout.Mount.shell(shell) { fit, layout in
+            nativeFrame = fit.frame
+            surfaceID = layout.surfaces.first?.id
+        }.place(fitted)
+        XCTAssertEqual(nativeFrame, fitted.frame)
+        XCTAssertEqual(surfaceID, "deck")
+    }
+
+    @MainActor func testD800LayoutKeepsTheExistingShutterTransitionRules() async {
+        let open = CGRect(x: 100, y: 50, width: 500, height: 700)
+        let closed = CGRect(x: 100, y: 50, width: 500, height: 600)
+        typealias Transition = CockpitWindowAnimation.LayoutTransition
+        func transition(to frame: CGRect, animated: Bool = false, reduceMotion: Bool = false,
+                        visible: Bool = true, entering: Bool = false) -> Transition {
+            Transition.choose(current: open, destination: frame, shutter: true, animated: animated,
+                              reduceMotion: reduceMotion, visible: visible, entering: entering)
+        }
+
+        XCTAssertEqual(transition(to: closed), .deferredTopDrop)
+        XCTAssertEqual(transition(to: closed.offsetBy(dx: 0.49, dy: 0)), .deferredTopDrop)
+        XCTAssertEqual(transition(to: closed.offsetBy(dx: 0.5, dy: 0)), .shutter)
+        XCTAssertEqual(transition(to: closed.offsetBy(dx: 0, dy: 100)), .shutter)
+        XCTAssertEqual(transition(to: closed, reduceMotion: true), .immediate)
+        XCTAssertEqual(transition(to: closed, animated: true, visible: false), .relayout)
+        XCTAssertEqual(transition(to: closed, entering: true), .immediate)
+    }
+
     /// D500: the body (hull, strip, bells) is what the room holds; only the flame under the bell row may hang below the
     /// visible frame. The body's bottom edge in screen points (the web view stands on the window's bottom edge).
     func bodyBottom(_ value: CockpitShellLayout) -> CGFloat { value.frame.minY + value.canvasHeight - CockpitShellLayout.fitBody * value.scale }
@@ -17,7 +68,7 @@ final class ShellLayoutTests: XCTestCase {
                 let value = try fit(height, closed: closed), label = "\(Int(height)) closed \(closed)"
                 XCTAssertEqual(value.profile, .full, label)
                 XCTAssertEqual(value.rootHeight, value.shutterClosed ? 691 : 905, label)
-                XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1017), label)
+                XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1033), label)
                 XCTAssertEqual(value.shellState(attached: true).tier, .tall, label)
                 XCTAssertEqual(value.shellState(attached: false).tier, .tall, label)
             }
@@ -87,8 +138,8 @@ final class ShellLayoutTests: XCTestCase {
     func testD444VeryShortDisplayOpensClosedAtTheFloor() throws {
         let value = try fit(450)
         XCTAssertTrue(value.forcedClosed); XCTAssertTrue(value.shutterClosed); XCTAssertEqual(value.profile, .full)
-        XCTAssertEqual(value.scale, 0.5); XCTAssertEqual(value.canvasHeight, 509)
-        XCTAssertEqual(value.frame.height, 509 - 114, "the open canvas minus the porthole band")
+        XCTAssertEqual(value.scale, 0.5); XCTAssertEqual(value.canvasHeight, 517) // (905 + baseReserve 128) * 0.5
+        XCTAssertEqual(value.frame.height, 517 - 114, "the open canvas minus the porthole band")
         XCTAssertLessThanOrEqual(value.frame.height, 440, "inside the room under the 10 pt gap")
         XCTAssertEqual(value.frame.maxY, 490)
         assertHoldsThePage(value, "very short")
@@ -174,7 +225,7 @@ final class ShellLayoutTests: XCTestCase {
         let layout = try placed(width: 1440, height: 2560, bar: 24)
         XCTAssertEqual(layout.profile, .full)
         XCTAssertEqual(layout.scale, 1, "D500: Auto fills the room up to 100 %")
-        XCTAssertEqual(layout.webFrame.size, CGSize(width: 636, height: 1017))
+        XCTAssertEqual(layout.webFrame.size, CGSize(width: 636, height: 1033))
     }
 
     /// The window server places borderless panels on whole points: the layout frame is already whole, so the
@@ -209,7 +260,7 @@ final class ShellLayoutTests: XCTestCase {
     }
     /// G3-39: the menu bar is excluded from `usable` once, and a step is taken when its root really fits.
     func testG3_39ProfileFollowsTheRealFitOnLaptopScreens() throws {
-        // 13-inch Air without a notch at its default size: 876 pt usable, the full canvas needs 1017 + 10. D51: scaled full.
+        // 13-inch Air without a notch at its default size: 876 pt usable, the full canvas needs 1033 + 10. D51: scaled full.
         XCTAssertEqual(try placed(width: 1440, height: 900, bar: 24).profile, .full)
         // The same Air at "More Space".
         XCTAssertEqual(try placed(width: 1680, height: 1050, bar: 24).profile, .full)
@@ -244,7 +295,7 @@ final class ShellLayoutTests: XCTestCase {
             assertHoldsThePage(value, label)
             XCTAssertEqual(value.frame.maxY, height - bar - 10, accuracy: 1e-9, label)
             XCTAssertGreaterThanOrEqual(bodyBottom(value), dock - 1e-9, label)
-            XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1017), label)
+            XCTAssertEqual(value.pageSize, CGSize(width: 636, height: 1033), label)
         }
     }
     /// D454 (owner, 2026-11-26): the reserve holds the WHOLE flame and the fit counts it. Attached on a MacBook Air at its
@@ -254,8 +305,11 @@ final class ShellLayoutTests: XCTestCase {
     /// Expected scales (D454 -> D500): 1470x956 85 -> 95.6 % (Dock: 82.5 -> 88.2 %), 1440x900 85 -> 91.1 % (Dock: 78.3 ->
     /// 83.7 %), 1280x832 77.2 -> 82.5 % (Dock: 70.3 -> 75.2 %).
     func testD454AttachedAirsShowTheHullAndTheWholeFlame() throws {
-        // The tallest flame box under the root: the full-thrust sprite under the widest bell (bells.css).
-        let flameTip: CGFloat = 4.515 + 101 * 0.95 * 176 / 160
+        // Bound the animated full-thrust box below the widest bell, including the sway of its lower corner.
+        let width: CGFloat = 101 * 0.95
+        let height = width * 176 / 160 * 1.12
+        let sway = width * 1.02 / 2 * sin(CGFloat(1.9) * .pi / 180)
+        let flameTip = 4.515 + height + sway
         XCTAssertLessThanOrEqual(flameTip, CockpitShellLayout.baseReserve - 1.5, "the reserve holds the flame with a margin")
         let cases: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
             // width, height, menu bar, Dock, scale.
@@ -294,24 +348,27 @@ final class ShellLayoutTests: XCTestCase {
             let hang = (CockpitShellLayout.baseReserve * value.scale).rounded(.down)
             XCTAssertEqual(value.hullBottomInset, hang)
             let moved = value.clamping(origin: .init(x: 100, y: -5000), usable: usable)
-            XCTAssertEqual(moved.minY, usable.minY - hang, accuracy: 1e-9, "scale \(value.scale): dragged to the bottom the whole reserve hangs")
+            // D635: dragged to the bottom, everything but the title strip may hang below the edge (the whole reserve included).
+            XCTAssertEqual(moved.minY, usable.minY - value.scaledTitleDragFrame.minY, accuracy: 1e-9, "scale \(value.scale): dragged to the bottom only the strip stays")
+            XCTAssertLessThan(moved.minY, usable.minY - hang, "scale \(value.scale): more than the whole reserve hangs")
             let replayed = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: .init(x: 100, y: usable.minY - hang + 3), size: value.frame.size,
                                                                            screens: [.init(frame: usable, visibleFrame: usable)], bottomOverhang: value.hullBottomInset))
             XCTAssertEqual(replayed.minY, usable.minY - hang + 3, accuracy: 1e-9, "a remembered origin with the hull on screen is kept")
             XCTAssertLessThanOrEqual(value.flameOnlyInset, value.hullBottomInset, "the landing's body rule is never looser")
         }
     }
-    /// D454: only a cockpit the user drags to the screen's bottom edge hangs its flame off the screen: the hull's bottom
-    /// reaches the visible frame's bottom, and the flame-only strip under the bell row passes clicks through.
+    /// D454 (superseded by D635 for the drag): a cockpit the user drags to the screen's bottom edge hangs off it until only
+    /// the title strip is left on screen; the flame-only strip under the bell row still passes clicks through.
     func testD454DragToTheBottomHangsOnlyTheFlameOffScreen() throws {
         let usable = CGRect(x: 0, y: 70, width: 1470, height: 849)
         let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: .init(x: 1000, y: 919, width: 28, height: 37), shutterClosed: false, screenWidth: 1470))
-        let moved = value.clamping(origin: .init(x: 200, y: -500), usable: usable)
+        // D635 supersedes D454: dragged to the bottom, the title strip (not the hull) rests on the visible frame's bottom edge.
+        let moved = value.clamping(origin: .init(x: 200, y: -5000), usable: usable)
         let rootBottom = moved.minY + value.canvasHeight - 905 * value.scale
         // b8-owner-44 (G3-159): the hull's bottom reaches the visible frame's bottom; the bell row and the flame hang below it.
-        XCTAssertEqual(rootBottom, usable.minY, accuracy: 2, "the hull's bottom on the visible frame's bottom edge (whole-point rounding)")
-        XCTAssertEqual(moved.minY, usable.minY - (CockpitShellLayout.baseReserve * value.scale).rounded(.down), accuracy: 1e-9, "the whole reserve may hang")
-        XCTAssertGreaterThanOrEqual(rootBottom, usable.minY - 1e-9, "the hull itself never goes off screen")
+        // D635 supersedes b8-owner-44 for the drag: only the title strip has to stay on screen, so the hull hangs below too.
+        XCTAssertEqual(moved.minY + value.scaledTitleDragFrame.minY, usable.minY, accuracy: 1e-9, "the title strip's bottom on the visible frame's bottom edge")
+        XCTAssertLessThan(rootBottom, usable.minY, "the hull itself may hang below the edge")
         XCTAssertLessThan(moved.minY, usable.minY, "the flame runs off the bottom")
         XCTAssertEqual(moved.size, value.frame.size)
         // The pass-through strip: the reserve below the 46 px bell row, on whole points, never into a bell.
@@ -361,7 +418,7 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertEqual(shortClosed.portholeHeight, (228 * shortOpen.scale).rounded(.down))
         XCTAssertEqual(shortClosed.scaledTitleDragFrame, shortOpen.scaledTitleDragFrame)
     }
-    /// D51/D60 Settings "Cockpit size" 80 / 85 (default) / 90 / 100 %: drawn at that size when it fits, otherwise
+    /// D51/D60 Settings "Full Panel size" 80 / 85 (default) / 90 / 100 %: drawn at that size when it fits, otherwise
     /// smaller to fit the screen.
     func testD60SizesFitOrShrinkToTheScreen() throws {
         XCTAssertEqual(CockpitSize.standard, .automatic)
@@ -449,7 +506,7 @@ final class ShellLayoutTests: XCTestCase {
                 assertHoldsThePage(value, label)
             }
         }
-        XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1017)
+        XCTAssertEqual(CockpitShellLayout.openRoot + CockpitShellLayout.baseReserve, 1033)
         XCTAssertEqual(CockpitShellLayout.fitBody, 951)
     }
     /// b8-owner-13 follow-up: the size really drawn for a chosen size (what Settings shows beside the choice) and the diagnostics
@@ -498,7 +555,7 @@ final class ShellLayoutTests: XCTestCase {
         let value = try fit(450, width: 400)
         XCTAssertTrue(value.shutterClosed); XCTAssertTrue(value.forcedClosed)
         XCTAssertEqual(value.rootHeight, 691); XCTAssertEqual(value.scale, 0.5)
-        XCTAssertEqual(value.frame.width / 636, value.canvasHeight / 1017, accuracy: 0.002, "uniform, up to the whole-point rounding")
+        XCTAssertEqual(value.frame.width / 636, value.canvasHeight / 1033, accuracy: 0.002, "uniform, up to the whole-point rounding")
         XCTAssertLessThanOrEqual(value.frame.height, 440, "the closed window fits the room")
         assertHoldsThePage(value, "short and narrow")
         XCTAssertGreaterThanOrEqual(value.frame.minY, 50)
@@ -511,7 +568,8 @@ final class ShellLayoutTests: XCTestCase {
     func testDetachedPositionClampsCompleteSilhouetteOnDisplayChange() throws {
         let value = try fit(680)
         let moved = value.clamping(origin: .init(x: -500, y: 9000), usable: .init(x: 100, y: 50, width: 1400, height: 800))
-        XCTAssertEqual(moved.minX, 100)
+        // D635: the left edge may go as far as the title strip's last 40 pt allow; the top edge stops at the visible frame's top.
+        XCTAssertEqual(moved.minX, 100 + 40 - value.scaledTitleDragFrame.maxX, accuracy: 1e-9)
         XCTAssertEqual(moved.maxY, 850)
         XCTAssertEqual(moved.size, value.frame.size)
     }
@@ -566,19 +624,20 @@ final class ShellLayoutTests: XCTestCase {
         // #1207 round 3: the edge anchor is as wide as the clamp-only boom, so the boom drawn there has that one width with
         // the shutter open or closed and its left side stays on the edge.
         XCTAssertEqual(CockpitDockingBoom.edgeAnchorWidth, 42)
-        for closed in [CGFloat(0), 0.5, 1] {
-            XCTAssertEqual(CockpitDockingBoom.drawnWidth(widest: notch.width), notch.width, "closed \(closed): one width")
-            XCTAssertEqual(CockpitLaunchRack.frame(icon: notch, width: notch.width).minX, 851, "the boom's left side on the edge")
-        }
+        let rack = CockpitLaunchRack.frame(icon: notch, width: notch.width)
+        XCTAssertEqual(rack.width, 42)
+        XCTAssertEqual(rack.minX, 851, "the boom's left side on the edge")
         let plain = CockpitShellLayout.menuBarEdgeAnchor(screen: CockpitScreen(frame: frame, visibleFrame: usable))
         XCTAssertEqual(plain.minX, 756 + 100, "no notch: the nominal notch edge right of the menu bar's centre")
         XCTAssertEqual(plain.minY, usable.maxY)
         let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: notch, shutterClosed: false, size: .percent100))
         XCTAssertEqual(fit.shoulder.x, notch.midX, accuracy: 0.5, "the left shoulder sits under the rack hanging there")
         XCTAssertGreaterThan(fit.frame.minX, 851 - CockpitShellLayout.shoulderX - 1, "not at the top-right corner (G3-46)")
-        // The rack hangs from the anchor: its frame starts at the notch edge, from the menu bar's edge down.
-        let rack = CockpitLaunchRack.frame(icon: notch)
-        XCTAssertEqual(rack.minX, 851); XCTAssertEqual(rack.maxY, usable.maxY)
+        // The rack hangs from the anchor: with the edge width it starts at the notch edge; the bare call is the fixed
+        // visible width (D538) centred on the anchor. Both hang from the menu bar's edge down.
+        let bare = CockpitLaunchRack.frame(icon: notch)
+        XCTAssertEqual(bare.midX, notch.midX, accuracy: 0.5)
+        XCTAssertEqual(bare.maxY, usable.maxY); XCTAssertEqual(rack.maxY, usable.maxY)
     }
     /// Owner question 11-22 (menubar-right-edge-check): a status item at the far right of a 13-inch MacBook Air menu bar
     /// (1470 x 956 pt, 37 pt notched menu bar, 70 pt Dock, Auto = 85 % capped to 82.5 % by the whole flame, D454). NSPopover-style: the rack stays under the icon,
@@ -624,7 +683,7 @@ final class ShellLayoutTests: XCTestCase {
         let state = CockpitBridgeState(context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1))
         let load = try state.load(.init(theme: .night, locale: .en, profile: .full, reduceMotion: true), shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
         var ack = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])
-        ack["shell"] = nil; ack["appearance"] = nil; ack["redBelow"] = nil; ack["showUsedPercent"] = nil; ack["showAllModels"] = nil; ack["type"] = "ready"; ack["sequence"] = "1"
+        ack["shell"] = nil; ack["appearance"] = nil; ack["redBelow"] = nil; ack["yellowBelow"] = nil; ack["showUsedPercent"] = nil; ack["showAllModels"] = nil; ack["type"] = "ready"; ack["sequence"] = "1"
         XCTAssertThrowsError(try state.accept(String(decoding: JSONSerialization.data(withJSONObject: ack), as: UTF8.self), source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle")))
         XCTAssertFalse(state.supportsAppearance)
         XCTAssertNil(state.queryTicket)
@@ -636,7 +695,7 @@ final class ShellLayoutTests: XCTestCase {
         var ack = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])
         let initialAppearance = try XCTUnwrap(ack["appearance"] as? [String: Any])
         XCTAssertEqual(Set(initialAppearance.keys), ["theme", "locale", "reduceMotion", "reduceTransparency", "showProjectNames"], "v2 load appearance excludes shell/profile state")
-        ack["shell"] = nil; ack["appearance"] = nil; ack["redBelow"] = nil; ack["showUsedPercent"] = nil; ack["showAllModels"] = nil; ack["type"] = "ready"; ack["sequence"] = "1"; ack["appearanceVersion"] = 2; ack["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
+        ack["shell"] = nil; ack["appearance"] = nil; ack["redBelow"] = nil; ack["yellowBelow"] = nil; ack["showUsedPercent"] = nil; ack["showAllModels"] = nil; ack["type"] = "ready"; ack["sequence"] = "1"; ack["appearanceVersion"] = 2; ack["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
         let raw = String(decoding: try JSONSerialization.data(withJSONObject: ack), as: UTF8.self)
         _ = try state.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
         XCTAssertTrue(state.supportsAppearance)
@@ -703,8 +762,8 @@ final class ShellLayoutTests: XCTestCase {
             // The boom at rest under the icon (y down from the menu bar): no column is hidden above the canopy frame, so
             // where the frame is below the boom's lowest point the column is drawn whole, hook included.
             let below = icon.minY - open.frame.maxY, boomLine = icon.minY - open.shoulder.y
-            for widest in [CGFloat(24), 46, 62, 96] {
-                let width = CockpitDockingBoom.drawnWidth(widest: widest), panel = CockpitLaunchRack.frame(icon: icon, width: width)
+            for width in [CGFloat(24), CockpitDockingBoom.visibleWidth, 46, 62, 96] {
+                let panel = CockpitLaunchRack.frame(icon: icon, width: width)
                 let pose = CockpitDockingBoom.pose(width: width, line: boomLine, slide: 1, closure: 1, lugShown: true)
                 var whole = 0
                 for column in stride(from: panel.minX + 0.5, to: panel.maxX, by: 1) {
@@ -712,10 +771,10 @@ final class ShellLayoutTests: XCTestCase {
                     guard pageX >= 8 else { continue }
                     let hiddenFrom = below + open.rackMaskDepth(atPageX: pageX, windowHeight: h)
                     let frameEdge = below + CockpitShellLayout.hullEdgeDepth(atPageX: pageX) * s
-                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(widest) pt: never hidden above the frame")
+                    XCTAssertGreaterThanOrEqual(hiddenFrom, min(frameEdge, below + line) - 1e-9, "\(label) \(width) pt: never hidden above the frame")
                     if frameEdge > pose.boom.maxY { XCTAssertGreaterThanOrEqual(hiddenFrom, pose.boom.maxY); whole += 1 }
                 }
-                XCTAssertGreaterThan(whole, 0, "\(label) \(widest) pt: left of the shoulder the hook hangs whole over empty space")
+                XCTAssertGreaterThan(whole, 0, "\(label) \(width) pt: left of the shoulder the hook hangs whole over empty space")
             }
         }
     }

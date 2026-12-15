@@ -13,9 +13,10 @@ public enum InstrumentMembershipKnowledge: Equatable, Sendable {
         case (.unknown, .english): label = "Subscription data not loaded"
         case (.unavailable, .chinese): label = "订阅数据不可用"
         case (.unavailable, .english): label = "Subscription data unavailable"
-        case (.reported, .chinese): label = "已报告的订阅绑定为空"
-        case (.reported, .english): label = "No reported subscription bindings"
+        // b8-owner-55 (D549, D516 §4.15): no doctor command on the instrument faces; it lives under the Overview's details.
+        case (.reported, .chinese): label = "还没有订阅"
+        case (.reported, .english): label = "No subscriptions yet"
         }
-        return label + " · modelplan doctor"
+        return label
     }
 }

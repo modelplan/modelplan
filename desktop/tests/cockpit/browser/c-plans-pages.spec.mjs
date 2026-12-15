@@ -105,7 +105,7 @@ test('CKP-MFD-65 under a selected subscription the Models shares and ≈cost com
 // macrevc-1058-5: after opening a model from the HUD, a list pick selects the picked row.
 test('CKP-MFD-65 a list pick after opening a model from the HUD selects the picked row',async({page})=>{
  await open(page,withHistory());await page.locator('.hud .hp').first().click();
- await page.locator('.ok[data-opt="models"] b[data-choice="list"]').click();
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:list"]').click();
  const rows=page.locator('.mfd-page .md-row'),other=await rows.evaluateAll(r=>r.map(x=>x.dataset.model));
  const sel=await page.locator('.mfd-page .md-row.sel').getAttribute('data-model'),pick=other.find(id=>id!==sel);
  await page.locator(`.mfd-page .md-row[data-model="${pick}"]`).click();
@@ -121,7 +121,7 @@ test('CKP-MFD-65 a used model outside the ten-model field is still listed and se
  const row=page.locator('.mfd-page .md-row[data-model="gpt-x11"]');await expect(row).toBeVisible();await row.click();
  await expect(page.locator('.mfd-page .md-row.sel')).toHaveAttribute('data-model','gpt-x11');
  // macrevc-1058-11: the chart keeps that selected model.
- await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  await expect(page.locator('.mfd-page .mfd-fill')).toHaveAttribute('data-models',/\bgpt-x11\b/);
 });
 
@@ -129,15 +129,15 @@ test('CKP-MFD-65 a used model outside the ten-model field is still listed and se
 test('CKP-MFD-67 ten projects give ten rows',async({page})=>{
  const data=withHistory();
  data.history.projects.recent7d=Array.from({length:10},(_,i)=>({ref:'p'+i,label:'proj'+i,model:'gpt-6.1-sol',effort:'high',observedOutputTokens:10,share:.1}));
- await open(page,data);await page.locator('[data-mfd="page:where"]').click();
+ await open(page,data);await page.locator('[data-mfd="page:where"]').click();await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.mfd-page .wd-h')).toHaveText('7d · 10 projects');await expect(page.locator('.mfd-page .wd')).toHaveCount(10);
 });
 
-// macrevc-1058-7: Today has no per-model ranking, so the list says so instead of showing the published order.
-test('CKP-MFD-65 the Models list says Today has no statistics yet',async({page})=>{
+// b8-owner-77: Today reads its own model use now (one share definition); with none recorded the list keeps the published order and the title counts its models.
+test('CKP-MFD-65 the Models list with no use recorded for Today counts its models and leaves the shares empty',async({page})=>{
  const {send,receive}=await open(page,withHistory());await page.locator('[data-mfd="page:tune"]').click();
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
- await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('Today · no per-model use yet');
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText(`Today · ${await page.locator('.mfd-page .md-row').count()} models`);
  // DESIGN.md: the list stays (ability and cost need no history), the share cells read —.
  expect(await page.locator('.mfd-page .md-s').allTextContents()).toEqual(Array(await page.locator('.mfd-page .md-row').count()).fill('—'));
 });
@@ -153,9 +153,9 @@ test('CKP-MFD-65 the Models page follows the header range: its title, rows and s
  // C8 (owner 11-29): the row ORDER is the shared 7-day order whatever the range; the shares and the title follow the range.
  expect(await rows.evaluateAll(r=>r.slice(0,2).map(x=>x.dataset.model))).toEqual(['gpt-6.1-sol','gpt-6.1-terra']);
  await expect(rows.nth(0).locator('.md-s')).toHaveText('20%');await expect(rows.nth(1).locator('.md-s')).toHaveText('80%');
- // Today has no model ranking yet: the page says so (macrevc-1058-7).
+ // Today has no recorded model use in this fixture (b8-owner-77): the title counts the listed models.
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
- await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText('Today · no per-model use yet');
+ await expect(page.locator('.mfd-page .md-h > span:first-child')).toHaveText(`Today · ${await rows.count()} models`);
 });
 
 test('CKP-MFD-65 the Models page lists models by usage with a share each, and a row selects the model',async({page})=>{
@@ -177,8 +177,8 @@ test('CKP-MFD-65 without a usage record the Models list keeps the published orde
 
 test('CKP-MFD-66 the Models chart key shows the frontier and names every plotted model without hover (G3-168)',async({page})=>{
  await open(page,withHistory());await page.locator('[data-mfd="page:tune"]').click();
- expect(await page.locator('.ok[data-opt="models"] b').allTextContents()).toEqual(['List','Chart']);
- await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ expect(await page.locator('.mfd-page .md-seg button').allTextContents()).toEqual(['List','Chart']);await expect(page.locator('.mfd-ok [data-opt="models"]')).toHaveCount(0);// D667: one 列表 | 图, in the page's title line
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  await expect(page.locator('.mfd-page svg.fc')).toBeVisible();
  expect(await page.locator('.mfd-page svg.fc .fc-l').count()).toBe(await page.locator('.mfd-page svg.fc .fc-star').count());
 });
@@ -191,7 +191,7 @@ for(const [kind,wide] of [
  const data=withHistory();
  data.details.publishedModels.push({...structuredClone(data.details.publishedModels[0]),id:'wide-x',name:wide});
  await open(page,data);await page.evaluate(()=>document.fonts.ready);await page.locator('[data-mfd="page:tune"]').click();
- await page.locator('.ok[data-opt="models"] b[data-choice="chart"]').click();
+ await page.locator('.mfd-page .md-seg [data-mfd="mview:chart"]').click();
  const label=page.locator('.mfd-page svg.fc .fc-l',{has:page.locator('title',{hasText:wide})});
  await expect(label).toHaveCount(1);
  const fit=await page.locator('.mfd-page svg.fc').evaluate(svg=>{const vb=svg.viewBox.baseVal;return [...svg.querySelectorAll('.fc-l')].map(t=>{const b=t.getBBox();return b.x>=0&&b.x+b.width<=vb.width&&b.y>=0&&b.y+b.height<=vb.height;});});
@@ -200,17 +200,28 @@ for(const [kind,wide] of [
  expect(await page.locator('.mfd-page svg.fc .fc-inspect').evaluateAll(c=>c.map(x=>x.dataset.tip))).toContainEqual(expect.stringContaining(wide));
 });
 
-test('CKP-MFD-67 the Breakdown page has Projects | Sessions and (D536) the range key in the middle; project rows carry their share as a bar',async({page})=>{
+test('CKP-MFD-67 / D667 the Breakdown page has Projects | Sessions and no second range key; project rows carry their share as a bar',async({page})=>{
  await open(page,withHistory());await page.locator('[data-mfd="page:where"]').click();
- expect(await page.locator('.ok[data-opt="where"] b').allTextContents()).toEqual(['Projects','Sessions']);
- await expect(page.locator('.mfd-ok > *').nth(1)).toHaveAttribute('data-opt','range');await expect(page.locator('.mfd-ok .ok:not(.off)')).toHaveCount(2);
+ expect(await page.locator('.ok[data-opt="where"] b').allTextContents()).toEqual(['Projects','Sessions']);await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
+ await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);await expect(page.locator('.mfd-ok .ok:not(.off)')).toHaveCount(1);
  await expect(page.locator('.mfd-page .wd-h')).toHaveText('7d · 2 projects');
  expect(await page.locator('.mfd-page .wd').evaluateAll(r=>r.map(x=>x.dataset.p+'%'))).toEqual(['90%','10%']);
  await expect(page.locator('.mfd-page .wd .wd-s').first()).toHaveText('90%');
 });
 
+// b11-owner-15: the page first paints on Sessions (the Projects choice is one click away).
+test('b11-owner-15 the Breakdown page first paints with Sessions on and Projects off',async({page})=>{
+ await open(page,withHistory());await page.locator('[data-mfd="page:where"]').click();
+ await expect(page.locator('.ok[data-opt="where"] b[data-choice="time"]')).toHaveClass(/\bon\b/);
+ await expect(page.locator('.ok[data-opt="where"] b[data-choice="proj"]')).not.toHaveClass(/\bon\b/);
+ await expect(page.locator('.mfd-page .wd-list')).toHaveCount(0);
+});
+
 test('CKP-MFD-67 the Sessions view titles its count; an empty period says so',async({page})=>{
  await open(page,withHistory(false));await page.locator('[data-mfd="page:where"]').click();
+ // The default is Sessions; switch to Projects (empty here), then back.
+ await expect(page.locator('.ok[data-opt="where"] b[data-choice="time"]')).toHaveClass(/\bon\b/);
+ await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  await expect(page.locator('.mfd-page .mp-empty')).toHaveText('No sessions in this period');
  await page.locator('.ok[data-opt="where"] b[data-choice="time"]').click();
  await expect(page.locator('.mfd-page .wd-h')).toHaveText('7d · 1 session');
@@ -218,15 +229,15 @@ test('CKP-MFD-67 the Sessions view titles its count; an empty period says so',as
 
 test('unreadable: with no publication and no history the Models and Breakdown pages say the data is unavailable',async({page})=>{
  await open(page,dataFor(2));
- await page.locator('[data-mfd="page:tune"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('Data unavailable');
- await page.locator('[data-mfd="page:where"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('Data unavailable');
+ await page.locator('[data-mfd="page:tune"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('No data');
+ await page.locator('[data-mfd="page:where"]').click();await expect(page.locator('.mfd-page .mp-empty')).toHaveText('No data');
 });
 
 test('CKP-MFD-68 the Models and Breakdown lists scroll inside the page, so a short cockpit shows fewer rows',async({page})=>{
  await open(page,withHistory());
  await page.locator('[data-mfd="page:tune"]').click();
  expect(await page.locator('.mfd-page .md-list').evaluate(e=>getComputedStyle(e).overflowY)).toBe('auto');
- await page.locator('[data-mfd="page:where"]').click();
+ await page.locator('[data-mfd="page:where"]').click();await page.locator('.ok[data-opt="where"] b[data-choice="proj"]').click();
  expect(await page.locator('.mfd-page .wd-list').evaluate(e=>getComputedStyle(e).overflowY)).toBe('auto');
 });
 

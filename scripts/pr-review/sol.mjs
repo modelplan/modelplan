@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Sol workflow reviewer (pr-review-sol.yml, owner D352 change 1): pure functions, no I/O. It moves the official Sol
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
-// the coordinator's sol-consult.sh policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
+// the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, REVIEW_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
+import { rulingsSection } from "./rulings.mjs";
 import { GLM_MODEL } from "./providers.mjs";
+import { fallbackMarked } from "../merge-gates/codex.mjs";
+import { watchFallbackMarked } from "../merge-gates/review-watch.mjs";
 
 export const SOL_LANE = "ghsol";
 export const SOL_SHADOW_LANE = "ghsolshadow";
@@ -41,8 +44,10 @@ export const REVIEW_TIERS = Object.freeze([0, 1, 2]);
 // The routing class of a PR from the REST pull request and files, as the gate computes it.
 // D482: items (rules.mjs feed()) give the trusted REVIEW-TIER override; the body gives the R13 ledger line.
 // prRoute: { tier, cls } exactly as the gate computes them (rules.mjs prReview: an IMPORTANT PR is at least tier 1).
-export const prRoute = (pr, files, items = []) => prReview({ paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files) });
-export const prClass = (pr, files, items = []) => prRoute(pr, files, items).cls;
+// codexDecides (D566): vars.CODEX_REVIEW_MODE is "on", so a non-sensitive IMPORTANT head is routed like a NORMAL one.
+// Before the Codex fallback marker (fallbackMarked, a CODEX-FALLBACK note for this head) a codexDecided head is still IMPORTANT for lane purposes.
+export const prRoute = (pr, files, items = [], codexDecides = false) => prReview({ paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: codexDecides && fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase()) });
+export const prClass = (pr, files, items = [], codexDecides = false) => prRoute(pr, files, items, codexDecides).cls;
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
 // The paths themselves live in rules.mjs: the merge gate needs them too (a native PR cannot merge without mac-compile).
@@ -84,7 +89,9 @@ export const blockerIds = (body) => [...new Set(String(body).replace(/\r/g, "").
 // Returns { review: true, head, tier, compile, since, earlier, record, providers } where providers lists the providers
 // whose verdict would count here ("openai" always unless (ghglm) is the assigned reviewer; "glm" on glmTiers unless
 // (ghsol) is assigned).
-export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS }) {
+// codex (WP4b): vars.CODEX_REVIEW_MODE is "on"; dispatched: the run is a workflow_dispatch (the owner's, or the Codex fallback's).
+// comments: the PR's raw issue comments (for the CODEX-FALLBACK marker, which only the trusted account's comments carry).
+export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [] }) {
   if (lane !== SOL_LANE && lane !== SOL_SHADOW_LANE) return skip(`unknown lane ${lane}`);
   if (pr.state !== "open") return skip(`PR is ${pr.state}`);
   if (pr.draft) return skip("draft");
@@ -98,8 +105,16 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   const paths = prPaths(files);
-  const { tier, cls } = prRoute(pr, files, items);   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
+  const { tier, cls, codexDecided } = prRoute(pr, files, items, codex);
+  if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
   if (!REVIEW_TIERS.includes(tier)) return skip(`tier ${tier} is unknown`);
+  // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
+  // fallback (no Codex review within 30 min, or Codex quota out: codex-review.yml posts CODEX-FALLBACK and dispatches this
+  // workflow) or on a dispatch. IMPORTANT heads that are sensitive (D566: credentials, privacy/consent, CI trust) keep the Sol review; tier 0 keeps its advisory GLM review.
+  // Verdict watch: after a VERDICT-FALLBACK note for this head the workflow reviewer is the fallback reviewer, whoever is assigned.
+  const watchFallback = watchFallbackMarked(comments, head);
+  if (codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
+    return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success
   // no longer gates the review; the merge gate (rules.mjs evaluatePr) still requires it for a native head before merge.
   // `compile` is reported only (the review sees the mac-compile status among the CI lines).
@@ -107,7 +122,8 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!checks.ci) return skip("ci has not passed at this head");
   const all = verdictLines(items);
   const atHead = all.filter((v) => v.sha === head);
-  const gpt = wantsGpt(pr);
+  // D663: at the Codex fallback a labelled PR is routed NORMAL (codexDecided), so a GLM verdict settles it like any other.
+  const gpt = wantsGpt(pr) && !(codexDecided && cls === NORMAL);
   // D395: on a NORMAL PR no assignment holds the GLM reviewer back (a Codex lane that took an earlier head during a GLM outage
   // keeps nothing); a workflow assignment (ghsol or ghglm) is the provider pair, never one provider (D396-1).
   // An outside PR (owner dispatch, advice only) ignores any assignment too: nothing it posts can count (D395-4).
@@ -127,7 +143,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (lane === SOL_LANE && tier !== 0 && !outside) {
     // Counting mode spends no tokens when another lane owns or already settled this head.
     if (sticky && !eligible.includes(sticky)) return skip(`the assigned reviewer ${sticky} cannot review tier ${tier}`);
-    if (sticky && !ownCounting.includes(sticky)) return skip(`the assigned reviewer is ${sticky}`);
+    if (sticky && !ownCounting.includes(sticky) && !watchFallback) return skip(`the assigned reviewer is ${sticky}`);
     if (!force && !sticky && atHead.some(settles)) return skip("a counting verdict already exists at this head");
   }
   // Shadow runs mirror what counting would do, so the comparison is fair. A workflow assignment never narrows the provider
@@ -151,7 +167,11 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // latest earlier GPT verdict.
   // Only an official review (a lane that counts on this tier: never a shadow lane, nor Terra on tier 2, nor (ghglm) outside
   // REVIEW_GLM_TIERS) may narrow the scope; the others stay in `earlier` as context, but the first counting review is full.
-  const official = earlier.filter((v) => eligible.includes(v.lane));
+  // D663-1 (round-cap ruling on #1645): on a head routed by the Codex fallback (codexDecided NORMAL) only a Sol verdict may be a
+  // delta baseline; a GLM verdict never is (a stale advisory one from an IMPORTANT head could narrow the first binding review).
+  const downgraded = !!codexDecided && cls === NORMAL;
+  const counted = (v) => !downgraded || SOL_LANES.includes(v.lane);
+  const official = earlier.filter((v) => eligible.includes(v.lane) && counted(v));
   let record = null;
   for (let i = official.length - 1; i >= 0 && !record; i--) {
     const r = extractRecord(official[i].body);
@@ -168,7 +188,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
     earlier.push(...prior);
     for (const v of prior) { const r = extractRecord(v.body); if (r) record = { sha: v.sha, lane: v.lane, text: r }; }
   }
-  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: gpt || (advisoryGlm && providers.includes("glm")) };
+  return { review: true, head, tier, compile, since, replace, earlier: earlier.slice(-MAX_EARLIER), record, providers, gpt, cls, glmAdvisory: advisoryGlm && providers.includes("glm"), gptFirst: wantsGpt(pr) || downgraded || (advisoryGlm && providers.includes("glm")) };
 }
 
 // The R19 record block: the line "Record: <sha>" and the lines after it up to the first blank line (at most 15 lines),
@@ -187,8 +207,8 @@ export function extractRecord(body) {
   return out.join("\n");
 }
 
-// Verbatim the policy /home/dev/coordinator/sol-consult.sh prepends (D340, rules R18-R20 of gate-rules.md). Keep the
-// two in step: the workflow lane must review by the same policy as an interactive Sol consult.
+// Verbatim the reviewer policy text that the maintainers' consult wrapper prepends. Keep the
+// two in step: the workflow lane must review by the same policy as an interactive consult.
 export function solPolicy(base, sha) {
   return `Consult policy (sol-consult.sh, rules R18-R20 of rules/gate-rules.md; the wrapper adds it, do not skip it).
 - Scope: the delta since ${base || "the first commit"} up to ${sha} (git diff ${base || "<root>"}..${sha} in the checkout). Unchanged code is reopened only for a demonstrated material defect or an invalidated assumption, and then say why it was missed before.
@@ -289,7 +309,7 @@ export function renderOversizeNote({ head, lane, chars, budget, omitted = [], ru
 // contents: [{ path, text }] changed files at the head, already cut to the budget; omitted: paths left out.
 // checks: lines describing CI at the head (check runs and commit statuses with their results), since the reviewer
 // cannot run anything itself.
-export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents = [], omitted = [], checks = [] }) {
+export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents = [], omitted = [], checks = [], rulings = [] }) {
   const isDelta = d.mode === "delta";
   const brief = [
     `Official Sol review (${lane}) of modelplan/modelplan PR #${pr.number}, tier ${d.tier}, head ${d.head}, run by a GitHub workflow.`,
@@ -308,6 +328,7 @@ export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents =
     "",
     "## PR title and body (data)",
     fence(clip(`${pr.title ?? ""}\n\n${pr.body ?? ""}`, MAX_BODY_CHARS)),
+    ...rulingsSection(rulings, "a non-blocking line starting with 'FOLLOW-UP:'"),
   ];
   if (checks.length) brief.push("", "## CI at this head (data: check runs and commit statuses; you cannot run tests, so rely on these)", fence(checks.join("\n")));
   if (d.replace) brief.push("", `## Same-head replacement (D484-5)`, `- This is a forced re-review of the same head ${d.head}: you replace your own earlier block (below). ${d.replace.ids.length ? `For every earlier blocker (${d.replace.ids.join(", ")}) write one Record line '<id> -> closed|fixed|withdrawn: <reason>'; a merge whose Record lacks such a line for one (a bare mention, 'open', no reason) is rejected.` : "Account for every earlier finding in the Record."}`);
@@ -324,7 +345,7 @@ export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents =
     for (const c of contents) brief.push("", `### ${c.path}`, fence(c.text));
   }
   if (omitted.length) brief.push("", "## Changed files not included (size budget, binary or deleted)", fence(omitted.join("\n")));
-  // Same shape as sol-consult.sh: the policy first, then the brief.
+  // Same shape as the consult wrapper: the policy first, then the brief.
   return `${solPolicy(d.base, d.head)}\n\n--- Brief ---\n${brief.join("\n")}\n`;
 }
 
@@ -361,29 +382,29 @@ export function validatorProblems(body) {
   return problems;
 }
 
-// The model's answer, canonicalised as sol-consult.sh does (trailing whitespace dropped). Not ok unless the last line is
+// The model's answer, canonicalised as the consult wrapper does (trailing whitespace dropped). Not ok unless the last line is
 // exactly "VERDICT: merge|block" (marker-looking lines before it are defused), an unquoted "Record: <sha>" block for this head
 // precedes it, and a block names at least one labelled blocker (what the coordinator's validator will demand of the comment).
 export function parseAnswer(text, head, priorIds = []) {
   const body = String(text ?? "").replace(/\r/g, "").replace(/\s+$/, "");
   const ls = body.split("\n");
   const m = /^VERDICT: (merge|block)$/.exec(ls[ls.length - 1] ?? "");
-  if (!m) return { ok: false, why: "the answer has no final VERDICT line" };
+  if (!m) return { ok: false, code: "MISSING_VERDICT", why: "the answer has no final VERDICT line" };
   // A line that starts with a gate marker (a forged VERDICT, REVIEWER, REVIEW-TIER ...) is defused with a word joiner, so
   // the answer is posted as written but the gate and the coordinator never read it as a marker.
   const rest = ls.slice(0, -1).map((l) => (MARKER.test(l) ? `\u2060${l}` : l)).join("\n").replace(/\s+$/, "");
   const rm = /^Record: ([0-9a-f]{7,40})\b/m.exec(rest);
-  if (!rm) return { ok: false, why: "the answer has no top-level Record block (R19)" };
-  if (!head.startsWith(rm[1].toLowerCase())) return { ok: false, why: "the Record names another commit" };
+  if (!rm) return { ok: false, code: "MISSING_RECORD", why: "the answer has no top-level Record block (R19)" };
+  if (!head.startsWith(rm[1].toLowerCase())) return { ok: false, code: "WRONG_RECORD_COMMIT", why: "the Record names another commit" };
   const record = extractRecord(rest);
   // D484-5: a merge that replaces a block at the same head must give every blocker of that block an explicit disposition line in its Record: `<id> -> closed|fixed|withdrawn: <reason>` (one line per ID, any case, `->`, `=>` or the arrow character; a bare mention, `open` or no reason is rejected).
   if (m[1] === "merge") {
     const lines = String(record ?? "").split("\n");
     const missing = priorIds.filter((id) => !lines.some((l) => new RegExp(`^\\s*(?:[-*]\\s*)?\\**${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\**\\s*(?:->|=>|\u2192)\\s*(?:closed|fixed|withdrawn)\\s*:\\s*\\S.{2,}`, "i").test(l)));
-    if (missing.length) return { ok: false, why: `the Record gives no disposition for the replaced blocker ${missing.join(", ")}` };
+    if (missing.length) return { ok: false, code: "MISSING_DISPOSITION", why: `the Record gives no disposition for the replaced blocker ${missing.join(", ")}` };
   }
   const problems = validatorProblems(`${rest}\n\nVERDICT: ${m[1]} @ ${head} (ghsol)`);
-  if (problems.length) return { ok: false, why: `the answer would fail the verdict format: ${problems[0]}` };
+  if (problems.length) return { ok: false, code: /at least one blocker/.test(problems[0]) ? "BLOCK_WITHOUT_BLOCKER" : "VERDICT_FORMAT", why: `the answer would fail the verdict format: ${problems[0]}` };
   return { ok: true, verdict: m[1], body: rest, record };
 }
 
@@ -438,16 +459,18 @@ export function renderSolComment({ answer, head, lane, mode, base, tier, meta = 
 // assigned meanwhile to another reviewer (REVIEWER:) or to the other provider, and in counting mode no other counting
 // verdict may have landed unless the run was forced. posted: the lane the verdict goes out under (postLane), or null for
 // the advisory wait note, which has no lane of its own. Returns null to post, else the reason.
-export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, files = null, glmTiers = DEFAULT_GLM_TIERS }) {
+export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, cls: preparedCls = null, files = null, glmTiers = DEFAULT_GLM_TIERS, codex = false }) {
   if (pr?.state !== "open") return `PR is ${pr?.state}`;
   if (String(pr.head?.sha ?? "").toLowerCase() !== head) return `head moved to ${pr.head?.sha ?? "?"} after the review of ${head}`;
   // The tier is read again from the fresh feed and files (a trusted REVIEW-TIER while the model ran changes which lanes
   // may decide); the prepared tier is only the fallback when the caller has no file list.
-  const tier = files ? prRoute(pr, files, items).tier : Number(preparedTier);
+  const route = files ? prRoute(pr, files, items, codex) : null;
+  if (route?.codexDecided && route.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
+  const tier = route ? route.tier : Number(preparedTier);
   if (!REVIEW_TIERS.includes(tier)) return `tier ${tier} is unknown`;
   // D395: the class is read again too; without a file list it is IMPORTANT (fail closed: GLM decides nothing).
-  const cls = files ? prClass(pr, files, items) : IMPORTANT;
-  const gpt = wantsGpt(pr);
+  const cls = files ? prClass(pr, files, items, codex) : IMPORTANT;
+  const gpt = wantsGpt(pr) && !(route?.codexDecided && route.cls === NORMAL);   // D663: GLM counts at the Codex fallback
   // Tier 0 and an outside PR (D395 advisory review): only the GLM verdict goes out, once per head, and only on the owner's dispatch
   // for an outside PR; nothing else is checked (the gate counts no verdict there).
   const advisory = tier === 0 || outsidePr(pr);
@@ -479,15 +502,18 @@ export function postProblem({ pr, items, head, lane, posted = lane, force = fals
   // means that scope is wrong for the new tier (a tier-1 delta after a Terra-only predecessor is not a tier-2 review), so no
   // counting verdict goes out; the next run prepares fresh at the right tier. A delta is never upgraded.
   if (files && tier !== Number(preparedTier)) return `${SCOPE_CHANGED}: prepared for tier ${preparedTier}, now tier ${tier}`;
+  // The same holds for the class (D566): a delta prepared on an eligible predecessor (an earlier GLM review of a NORMAL head) is
+  // wrong once an explicit label, a sensitive change or a lost fallback makes the head IMPORTANT at the same tier.
+  if (files && preparedCls && cls !== preparedCls) return `${SCOPE_CHANGED}: prepared for a ${preparedCls} head, now ${cls}`;
   return null;
 }
 export const SCOPE_CHANGED = "scope changed, full review required";
 export const scopeEvent = (head, lane) => `${SCOPE_CHANGED} @ ${head} (${lane})`;
 export const scopeNoted = (items, head) => items.some((x) => String(x.body).split("\n")[0].replace(/\r$/, "").startsWith(`${SCOPE_CHANGED} @ ${head} `));
 // Non-counting notice: no VERDICT line, no gate marker.
-export function renderScopeNote({ head, lane, preparedTier, tier, runUrl = "" }) {
+export function renderScopeNote({ head, lane, preparedTier, tier, preparedCls = null, cls = null, runUrl = "" }) {
   const body = [scopeEvent(head, lane), "",
-    `_Advisory, no verdict. This review was prepared for tier ${preparedTier}, but the trusted tier is now ${tier}, so its scope does not fit and nothing is counted. The next run prepares a complete tier-${tier} review of this head.${runUrl ? ` [run](${runUrl})` : ""}_`].join("\n");
+    `_Advisory, no verdict. This review was prepared for tier ${preparedTier}${preparedCls ? ` (${preparedCls})` : ""}, but the trusted tier is now ${tier}${cls ? ` (${cls})` : ""}, so its scope does not fit and nothing is counted. The next run prepares a complete tier-${tier} review of this head.${runUrl ? ` [run](${runUrl})` : ""}_`].join("\n");
   if (body.split("\n").some((l) => MARKER.test(l))) throw new Error("scope note has a gate marker");
   return body;
 }
@@ -504,8 +530,20 @@ export function renderNoVerdictNote({ head, lane, why = "", runUrl = "" }) {
   if (body.split("\n").some((l) => MARKER.test(l))) throw new Error("no-verdict note has a gate marker");
   return body;
 }
-// The correction appended to the request for the one retry: what was wrong, and the format again.
-export const retryInput = (input, why) => `${input}\n\n--- Format correction ---\nYour previous answer was discarded: ${tidy(why)}. Answer the whole review again from the start. The last line must be exactly VERDICT: merge or VERDICT: block, a top-level Record block precedes it, and a block verdict names at least one BLOCKER with Trigger:, Consequence: and Acceptance test: lines. If nothing material blocks, answer merge.\n`;
+// The correction for the one retry. It is trusted text and goes through the provider's instruction channel
+// (providers.mjs, `instructions`), never into the evidence payload, which a reviewer rightly treats as untrusted
+// (sol-1298-4, SOL-1393-11). It is a FIXED template chosen from a closed list of failure codes (SOL-1638-1): nothing
+// the previous answer said, and nothing derived from it (blocker IDs, validator messages), ever reaches it.
+const FORMAT_RULE = "The last line must be exactly VERDICT: merge or VERDICT: block, a top-level Record block precedes it, and a block verdict names at least one BLOCKER with Trigger:, Consequence: and Acceptance test: lines. If nothing material blocks, answer merge.";
+export const RETRY_DEFECTS = {
+  MISSING_VERDICT: "it had no final line of the exact form VERDICT: merge or VERDICT: block",
+  MISSING_RECORD: "it had no top-level Record block",
+  WRONG_RECORD_COMMIT: "its Record block named a commit other than the head under review",
+  MISSING_DISPOSITION: "its Record gave no closed, fixed or withdrawn disposition line, with a reason, for each blocker of the earlier review it replaces",
+  BLOCK_WITHOUT_BLOCKER: "a block verdict did not name a BLOCKER with Trigger:, Consequence: and Acceptance test: lines",
+  VERDICT_FORMAT: "it did not follow the required verdict format",
+};
+export const retryInstructions = (code) => `Format correction (from the workflow, not from the PR). Your previous answer to this same request was discarded because ${RETRY_DEFECTS[code] ?? RETRY_DEFECTS.VERDICT_FORMAT}. Answer the whole review again from the start. ${FORMAT_RULE}`;
 
 // Every provider that could count here is out of quota (by default: tier 2 with the OpenAI quota out, since GLM decides
 // only the tiers in REVIEW_GLM_TIERS). The run posts this advisory note (no VERDICT) once per head, whichever lane
@@ -540,13 +578,16 @@ export function agreement(items, head, lane = SOL_SHADOW_LANE, tier = 1, glmTier
 }
 
 // The mac-compile status on a head is trusted only when its latest entry (statuses come newest first) is a success
-// posted by the Actions bot that links to a run of this repository; the caller then checks that run (compileRunProblem).
+// posted by the Actions bot or the modelplan-gates App bot that links to a run of this repository; the caller then checks that run (compileRunProblem).
 export const ACTIONS_BOT = Object.freeze({ login: "github-actions[bot]", id: 41898282 });
+// Since the report job mints the modelplan-gates App token (#1507), its status is created by that App's bot user.
+export const GATES_APP_BOT = Object.freeze({ login: "modelplan-gates[bot]", id: 364911924 });
 export function compileStatus(statuses, repo) {
   const s = (statuses ?? []).find((x) => x.context === "mac-compile");
   if (!s) return { ok: false, why: "no mac-compile status" };
   if (s.state !== "success") return { ok: false, why: `mac-compile is ${s.state}` };
-  if (s.creator?.login !== ACTIONS_BOT.login || s.creator?.id !== ACTIONS_BOT.id) return { ok: false, why: "mac-compile status not posted by GitHub Actions" };
+  const by = (b) => s.creator?.login === b.login && s.creator?.id === b.id;
+  if (!by(ACTIONS_BOT) && !by(GATES_APP_BOT)) return { ok: false, why: "mac-compile status not posted by GitHub Actions or the modelplan-gates App" };
   const m = new RegExp(`^https://github\\.com/${repo.replace(/[.]/g, "\\.")}/actions/runs/(\\d+)$`).exec(s.target_url ?? "");
   if (!m) return { ok: false, why: "mac-compile status does not link to a run of this repository" };
   return { ok: true, runId: Number(m[1]) };

@@ -25,13 +25,14 @@ private enum MembershipFixture {
 
 final class MembershipKnowledgeModelTests: XCTestCase {
     func testAllEmptyKnowledgeStatesHaveFixedDistinctLocalizedCopy() {
-        let english = ["Subscription data not loaded", "Subscription data unavailable", "No reported subscription bindings"]
-        let chinese = ["订阅数据尚未加载", "订阅数据不可用", "已报告的订阅绑定为空"]
+        let english = ["Subscription data not loaded", "Subscription data unavailable", "No subscriptions yet"]
+        let chinese = ["订阅数据尚未加载", "订阅数据不可用", "还没有订阅"]
         for (index, knowledge) in membershipStates.enumerated() {
             for (language, text) in [(InstrumentLanguage.english, english[index]), (.chinese, chinese[index])] {
                 let p = EngineTablePresentation(columns: [], requestedPage: 0, scope: .all, language: language,
                     now: Fixtures.now, membershipKnowledge: knowledge)
-                XCTAssertEqual(p.emptyLabel, text + " · modelplan doctor")
+                XCTAssertEqual(p.emptyLabel, text)
+                XCTAssertFalse(p.emptyLabel?.contains("modelplan doctor") ?? true, "b8-owner-55: the doctor command is only under the Overview's details")
                 XCTAssertEqual(p.membershipKnowledge, knowledge)
                 XCTAssertEqual(p.tracks, 6); XCTAssertEqual(p.pageCount, 1)
             }
