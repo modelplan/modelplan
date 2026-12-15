@@ -10,6 +10,10 @@ import ModelPlanTEWindowLayout
 @MainActor final class SettingsFramePreview {
     private let window: NSWindow
     private let presence: PulseDockPresence
+    private let frame: TEWindowFrame
+    private let editor: SettingsEditor
+    private let titleHeight: CGFloat
+    private var section: TESettingsSection?
     private var closeObserver: NSObjectProtocol?
 
     init(editor: SettingsEditor, presence: PulseDockPresence) throws {
@@ -29,14 +33,37 @@ import ModelPlanTEWindowLayout
         }
         let frame = try TEWindowFrame(surface: surface, finish: dark ? .black : .silver, navigationTitles: names)
         window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
-        let titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
+        titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
+        self.frame = frame
+        self.editor = editor
         frame.setBodyHeight(475 - titleHeight, reduceMotion: true)
         window.center()
         self.presence = presence
+        frame.onSelectSection = { [weak self] id in self?.select(id) }
+        select("section-general")
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { self?.presence.apply(closing: window) }
         }
+    }
+
+    /// P2-40 builds the pages one by one; a section without a page yet stays empty.
+    private func select(_ id: String) {
+        section = nil
+        for view in frame.bodyView.subviews { view.removeFromSuperview() }
+        guard id == "section-general" else { return }
+        let general = TEGeneralSection(editor: editor, finish: frame.finish,
+                                       openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
+        let page = general.page
+        page.frame = frame.bodyView.bounds
+        page.autoresizingMask = [.width, .height]
+        frame.bodyView.addSubview(page)
+        page.onContentHeightChange = { [weak self] height in
+            guard let self else { return }
+            self.frame.setBodyHeight(max(height, 475 - self.titleHeight), reduceMotion: self.editor.environment.reduceMotion)
+        }
+        page.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
+        section = general
     }
 
     deinit {

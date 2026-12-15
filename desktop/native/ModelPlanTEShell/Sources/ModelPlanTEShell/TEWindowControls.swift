@@ -18,6 +18,15 @@ struct TEWindowPalette {
   var rockerOn: NSColor { color(S.rockerOn, B.rockerOn) }
   var rockerOnInk: NSColor { color(S.rockerOnInk, B.rockerOnInk) }
   var rockerOffInk: NSColor { color(S.rockerOffInk, B.rockerOffInk) }
+  var ink: NSColor { color(S.ink, B.ink) }
+  var ink2: NSColor { color(S.ink2, B.ink2) }
+  var ink3: NSColor { color(S.ink3, B.ink3) }
+  var groupLine: NSColor { NSColor.black.withAlphaComponent(dark ? B.groupLineOpacity : S.groupLineOpacity) }
+  var groupLight: NSColor { NSColor.white.withAlphaComponent(dark ? B.groupLightOpacity : S.groupLightOpacity) }
+  var lcdFace: NSColor { color(S.lcdFace, B.lcdFace) }
+  var lcdInk: NSColor { color(S.lcdInk, B.lcdInk) }
+  var lcdEmptyInk: NSColor { color(S.lcdEmptyInk, B.lcdEmptyInk) }
+  var lcdLip: NSColor { .white.withAlphaComponent(dark ? 0.13 : 0.85) }
 
   func face(_ style: TEWindowFrame.KeyStyle) -> NSColor {
     switch style {
@@ -284,6 +293,16 @@ struct TEWindowPalette {
   private let size: NSSize
   public var onSelection: ((Int) -> Void)?
   public var selectedSegment: Int { segments.selectedSegment }
+  /// The view that takes keyboard focus.
+  public var focusView: NSView { segments }
+  /// A disabled rocker ignores input and is drawn at the shared disabled opacity.
+  public var isEnabled: Bool {
+    get { segments.isEnabled }
+    set {
+      segments.isEnabled = newValue
+      alphaValue = newValue ? 1 : WindowDesign.Page.disabledControlOpacity
+    }
+  }
 
   public init(labels: [String], selected: Int, finish: TEWindowFrame.Finish = .silver) {
     let r = WindowDesign.Rocker.self

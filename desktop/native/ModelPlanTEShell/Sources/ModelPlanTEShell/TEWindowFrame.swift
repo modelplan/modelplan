@@ -21,7 +21,7 @@ import ModelPlanShellInterface
   private let plate = NSImageView()
   private let windowTitle = NSTextField(labelWithString: "")
   private let navigation: [TELayout.Part]
-  private(set) var navigationKeys: [NSButton] = []
+  public private(set) var navigationKeys: [NSButton] = []
   private(set) var materialRenderCount = 0
   private(set) var materialError: Error?
   private var cachedPlate: PlateKey?
@@ -222,6 +222,10 @@ import ModelPlanShellInterface
 
   public static func makeKey(_ title: String, style: KeyStyle, finish: Finish) -> NSButton {
     TEWindowActionKey(title: title, style: style, palette: TEWindowPalette(finish: finish))
+  }
+
+  public static func makeReadout(_ text: String, empty: Bool = false, finish: Finish) -> TEWindowReadout {
+    TEWindowReadout(text: text, empty: empty, finish: finish)
   }
 
   public static func makePopup(_ options: [String], selected: Int, finish: Finish) -> NSPopUpButton {
