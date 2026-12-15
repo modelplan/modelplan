@@ -799,6 +799,7 @@ struct TELampInk {
   float4 tierShadeRadii[2], tierShadeCoverage[2];
   float4 tierSilverOff, tierBlackOff; // base RGB and inset shadow opacity
   float4 tierEdges; // silver and black shadow Y offsets, then white rim width and opacity
+  float4 pointerInk;
 };
 
 static float sampleProfile(float r, constant float* radii, constant float* coverage) {
@@ -942,7 +943,7 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     float2 q = p - uKnob.xy;
     float2 rotated = float2(cos(angle) * q.x + sin(angle) * q.y, -sin(angle) * q.x + cos(angle) * q.y);
     float d = rbox(rotated - float2(0., -14.), float2(1.2, 6.), 1.2);
-    rgb = mix3(rgb, float3(.98, .97, .93) * base.a, cover89(C, -d));
+    rgb = mix3(rgb, I.pointerInk.rgb * (base.a / 255.), cover89(C, -d));
   }
   if (O.flags.y != 0.) {
     float2 h = O.focus.zw * .5;
