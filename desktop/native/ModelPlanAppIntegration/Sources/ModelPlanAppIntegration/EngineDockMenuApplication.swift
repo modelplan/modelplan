@@ -839,7 +839,10 @@ struct StatusNoticePresentation {
         teDeckBecameVisible()
         // The user closed a cockpit opened before the lifecycle started: the ready does not bring it back. A hide by
         // the launch pause itself runs while paused and keeps the open.
-        if console?.isShowing != true, !lifecyclePaused { launchOpen = nil }
+        if console?.isShowing != true, !lifecyclePaused {
+            launchOpen = nil
+            teHelpPending = false
+        }
         // D627: detached, the cockpit forgets the display and the click it was opened with; its put back goes to the
         // widget's display.
         if console?.isDetached == true { cockpitActed = nil; statusClickAnchor = nil }
@@ -1243,6 +1246,7 @@ struct StatusNoticePresentation {
         guard context.updateState != state || context.availableUpdateVersion != version else { return }
         context.updateState = state; context.availableUpdateVersion = version
         settings.update(context: context)
+        if usesTEMenuBar { renderMenu() }
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
@@ -1804,19 +1808,40 @@ struct StatusNoticePresentation {
     /// G3-122: a render that arrived while the status menu was open.
     private(set) var statusRenderHeld = false
     static func teStatusMenu(language: SettingsLanguage, deck: (() -> Void)?, glance: (() -> Void)?,
-                             close: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void) -> [DockMenuPresentationItem] {
+                             close: (() -> Void)?, quotaBarShown: Bool, toggleQuotaBar: (() -> Void)?,
+                             reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
+                             help: (() -> Void)?, feedback: @escaping () -> Void,
+                             update: DockMenuPresentationItem? = nil) -> [DockMenuPresentationItem] {
         func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
-        return [
-            .init(title: label("Open Deck", "打开操控台"), accessibilityID: "status.openDeck", action: deck),
+        var items: [DockMenuPresentationItem] = []
+        if let update { items += [update, .init(title: nil)] }
+        items += [
+            .init(title: label("Open Deck", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
             .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
             .init(title: label("Close", "收起"), accessibilityID: "status.close", keyEquivalent: "w", action: close),
             .init(title: nil),
+            .init(title: label("Show Quota Bar", "显示额度条"), accessibilityID: "status.showQuotaWidget",
+                  checked: quotaBarShown, action: toggleQuotaBar),
+            .init(title: label("Reset Position", "重置位置"), accessibilityID: "status.resetPosition", action: reset),
+            .init(title: nil),
             .init(title: label("Settings…", "设置…"), keyEquivalent: ",", action: settings),
             .init(title: label("About ModelPlan", "关于 ModelPlan"), action: about),
+            .init(title: label("Help…", "说明…"), accessibilityID: "status.help", action: help),
+            .init(title: label("Send Feedback…", "发送反馈…"), accessibilityID: "status.sendFeedback", action: feedback),
             .init(title: nil),
             .init(title: label("Quit ModelPlan", "退出 ModelPlan"), keyEquivalent: "q",
                   target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
         ]
+        return items
+    }
+
+    private func teUpdateMenuItem(language: SettingsLanguage) -> DockMenuPresentationItem? {
+        guard updateService != nil, let offeredVersion = settings.editor.context.availableUpdateVersion else { return nil }
+        let version = SettingsAbout(appVersion: offeredVersion).version
+        let title = SettingsText("New Version \(version) Available…", "新版本 \(version) 可安装…").value(language)
+        return .init(title: title, accessibilityID: "status.installUpdate", action: { [weak self] in
+            self?.updateService?.checkNow()
+        })
     }
 
     func renderHeldStatusMenu() {
@@ -1856,7 +1881,10 @@ struct StatusNoticePresentation {
         let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Gauges are visible.", "说明暂不可用，请在额度仪表可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
-        if composition.provider.dockContent.status == .cleared { LivePrivateMenus.scrub(menu) }
+        if composition.provider.dockContent.status == .cleared {
+            teHasUnread = false
+            LivePrivateMenus.scrub(menu)
+        }
         let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
         let available = !lifecyclePaused
@@ -2000,19 +2028,23 @@ struct StatusNoticePresentation {
                     self?.teEntry.handle(.menuClose)
                     self?.refreshStatusTooltip()
                 } : nil,
+                quotaBarShown: widgetShown,
+                toggleQuotaBar: showAvailability == .ready ? { [weak self] in
+                    Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
+                } : nil,
+                reset: available ? { [weak self] in self?.resetPositions(restoreDockDefaults: true) } : nil,
                 settings: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil,
-                about: { [weak self] in self?.showAbout() })
+                about: { [weak self] in self?.showAbout() },
+                help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
+                feedback: { [weak self] in self?.openFeedback() },
+                update: teUpdateMenuItem(language: language))
         }
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            let te = usesTEMenuBar
-            let image = te ? teStatusImage ?? CommunityMenuBarResources.statusImage() : CommunityMenuBarResources.statusImage()
-            Self.configureStatusButton(button, image: image, barThickness: NSStatusBar.system.thickness,
-                                       replacingImage: te != statusUsesTEImage)
-            statusUsesTEImage = te
+            configureStatusImage(button, te: usesTEMenuBar)
             button.contentTintColor = nil
         }
         if let status, let button = status.button {
@@ -2056,6 +2088,29 @@ struct StatusNoticePresentation {
     static let statusFallbackTitle = "MP"
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
+    private var statusTEImageHasUnread = false
+    private var teHasUnread = false
+    func setTEStatusUnread(_ unread: Bool) {
+        guard teHasUnread != unread, !terminating else { return }
+        teHasUnread = unread
+        if usesTEMenuBar { renderMenu() }
+    }
+
+    private func configureStatusImage(_ button: NSStatusBarButton, te: Bool) {
+        let height = NSStatusBar.system.thickness
+        if te, let mark = teStatusImage ?? CommunityMenuBarResources.statusImage() {
+            if !statusUsesTEImage || statusTEImageHasUnread != teHasUnread || button.image?.size.height != height {
+                button.image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: height, unread: teHasUnread)
+                button.imageScaling = .scaleNone
+                statusTEImageHasUnread = teHasUnread
+            }
+        } else {
+            Self.configureStatusButton(button, image: CommunityMenuBarResources.statusImage(),
+                                       barThickness: height, replacingImage: statusUsesTEImage)
+        }
+        statusUsesTEImage = te
+    }
+
     static func configureStatusButton(_ button:NSButton,image:NSImage?,barThickness:CGFloat,replacingImage:Bool=false) {
         let side=min(16,max(0,barThickness.isFinite ? barThickness : 0))
         // Every menu render calls this; a button that already shows the image at this size is left alone, so a
@@ -2124,7 +2179,8 @@ struct StatusNoticePresentation {
             // a percentage title keeps a variable length. The autosave name keeps a ⌘-dragged position.
             // D377: the automatic number is a fixed compact width (icon, a small gap, up to three characters).
             let compact = !iconOnly && autoMode != nil
-            let length = compact ? StatusAutoDisplay.length(for: title) : iconOnly ? NSStatusItem.squareLength : NSStatusItem.variableLength
+            let length = usesTEMenuBar ? CommunityMenuBarResources.teStatusWidth :
+                compact ? StatusAutoDisplay.length(for: title) : iconOnly ? NSStatusItem.squareLength : NSStatusItem.variableLength
             if forceStatusRewrite || appliedStatusLength != length || item.length != length { item.length = length; appliedStatusLength = length }
             forceStatusRewrite = false
         }
@@ -2185,6 +2241,22 @@ struct StatusNoticePresentation {
     }
     /// D88: open and attached. A detached cockpit is its own window, so the icon is not pressed.
     var statusItemPressed: Bool { (console?.isShowing == true && console?.isDetached != true) || (launchOpen != nil && lifecyclePaused) }
+    var teHelpPageReady: (() -> Bool)?
+    private var teHelpPending = false
+
+    private func showTEHelp() {
+        teHelpPending = true
+        teEntry.handle(.menuOpenDeck, display: teStatusDisplay)
+        presentPendingTEHelp()
+    }
+
+    func presentPendingTEHelp() {
+        guard teHelpPending, teHelpPageReady?() == true, console?.isShowing == true,
+              let page = currentCockpitPage?() else { return }
+        teHelpPending = false
+        page.showHelpMap()
+    }
+
     private func showHelp(fromStatusMenu: Bool = false) {
         guard !terminating, !lifecyclePaused else { return }
         spotlight.finish(.cancelled)
@@ -2287,13 +2359,17 @@ struct StatusNoticePresentation {
     /// Set by the cockpit factory: returns a dragged-out cockpit under the menu bar icon.
     var resetCockpitPosition: (() -> Void)?
     /// "Reset Position" (widget and status menus): the cockpit goes back under the icon and the widget
-    /// returns to the default along-edge position. Edge and display choices are kept.
-    func resetPositions() {
+    /// returns to the default along-edge position. The TE status menu restores its edge and display too.
+    func resetPositions(restoreDockDefaults: Bool = false) {
         guard !terminating, !lifecyclePaused else { return }
         resetCockpitPosition?()
         Task { @MainActor [weak self] in
             guard let self, !self.terminating else { return }
-            await self.commitBounded(.dockPosition(SettingsPreferences().dockAlongFraction))
+            let defaults = SettingsPreferences()
+            let edit: SettingsB21Edit = restoreDockDefaults
+                ? .dockPlacement(displayID: defaults.dockDisplayID, edge: defaults.dockEdge, alongFraction: defaults.dockAlongFraction)
+                : .dockPosition(defaults.dockAlongFraction)
+            await self.commitBounded(edit)
         }
     }
     /// The cockpit menu's Quota Gauges Size choice: the same stored setting as Settings.
