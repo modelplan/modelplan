@@ -101,6 +101,10 @@ import ModelPlanShellInterface
 
   public func setTitle(_ title: String, in window: NSWindow) {
     window.title = title
+    setLegend(title)
+  }
+
+  public func setLegend(_ title: String) {
     windowTitle.stringValue = title
     let t = WindowDesign.Typography.self
     windowTitle.font = TEWindowDrawing.font(size: t.titleSize, weight: t.titleWeight, text: title)

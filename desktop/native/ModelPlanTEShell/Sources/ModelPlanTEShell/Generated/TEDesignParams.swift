@@ -398,7 +398,7 @@ public enum TEDesignParams {
       public static let plateTop: [Double] = [54, 56, 59]
       public static let plateMiddle: [Double] = [42, 44, 46]
       public static let plateBottom: [Double] = [35, 37, 40]
-      public static let plateHi: [Double] = [84, 88, 94]
+      public static let plateHi: [Double] = [88, 91, 98]
       public static let plateLo: [Double] = [17, 18, 20]
       public static let title: [Double] = [220, 220, 216]
       public static let sectionSeam: [Double] = [15, 15, 16]
@@ -423,7 +423,7 @@ public enum TEDesignParams {
       public static let ink3: [Double] = [102, 103, 106]
       public static let groupLineOpacity: Double = 0.55
       public static let groupLightOpacity: Double = 0.06
-      public static let lcdFace: [Double] = [9, 10, 11]
+      public static let lcdFace: [Double] = [10, 10, 11]
       public static let lcdInk: [Double] = [240, 240, 236]
       public static let lcdEmptyInk: [Double] = [149, 149, 146]
       public static let pressedPrimaryFace: [Double] = [185, 185, 181]

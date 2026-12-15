@@ -23,6 +23,7 @@ import AppKit
     text = value
     setAccessibilityLabel(value)
     invalidateIntrinsicContentSize()
+    (superview as? TESettingsPage)?.invalidateRowSizes()
     needsDisplay = true
   }
 

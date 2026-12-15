@@ -3491,9 +3491,9 @@
     40
    ],
    "plateHi": [
-    84,
     88,
-    94
+    91,
+    98
    ],
    "plateLo": [
     17,
@@ -3604,7 +3604,7 @@
    "groupLineOpacity": 0.55,
    "groupLightOpacity": 0.06,
    "lcdFace": [
-    9,
+    10,
     10,
     11
    ],

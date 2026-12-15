@@ -62,6 +62,9 @@ public struct TESettingsGroup {
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
+  private weak var entryView: NSView?
+  private weak var exitView: NSView?
+
   public func setGroups(_ value: [TESettingsGroup]) {
     for view in labels + controlViews { view.removeFromSuperview() }
     labels = []
@@ -78,6 +81,7 @@ public struct TESettingsGroup {
         }
       }
     }
+    linkKeyViews(after: entryView, before: exitView)
     dirty = true
     needsLayout = true
   }
@@ -95,6 +99,11 @@ public struct TESettingsGroup {
       dirty = true
       needsLayout = true
     }
+  }
+
+  func invalidateRowSizes() {
+    dirty = true
+    needsLayout = true
   }
 
   private func paragraph(height: Double) -> NSParagraphStyle {
@@ -127,7 +136,7 @@ public struct TESettingsGroup {
     field.lineBreakMode = .byWordWrapping
     field.cell?.wraps = true
     field.cell?.isScrollable = false
-    field.frame = frame
+    field.frame = field.frame(forAlignmentRect: frame)
     field.setAccessibilityElement(false) // The control carries the accessible name.
     addSubview(field)
     labels.append(field)
@@ -214,6 +223,8 @@ public struct TESettingsGroup {
 
   /// Links the controls into one key view loop that starts after `entry` and ends before `exit`.
   public func linkKeyViews(after entry: NSView?, before exit: NSView?) {
+    entryView = entry
+    exitView = exit
     var previous = entry
     for control in controls {
       previous?.nextKeyView = control
