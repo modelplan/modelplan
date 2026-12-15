@@ -149,7 +149,9 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
 }
 
 /** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
-export function teOverageReset(locale: keyof typeof teCopy, duration: string): string {
+/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes. */
+export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false): string {
+  if (narrow) return locale === 'zh-CN' ? `超额按量 · ${duration}后` : `Overage · in ${duration}`;
   return locale === 'zh-CN' ? `超额按量 · ${duration}后恢复` : `Overage · resets in ${duration}`;
 }
 

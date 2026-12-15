@@ -1581,3 +1581,44 @@ test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions 
     await expect(subscriptionKey('Claude Code')).toBeVisible();
   }
 });
+
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  test(`#1849 (${theme}, ${locale}): a labelled window writes its reset time whole and only the label gives way`, async ({ page }) => {
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
+    for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4时59分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6天23时']]) {
+      const data = quotaHomeDesignFixture();
+      const extra = data.projection.rows[0].accounts[0].windows.find(window => window.id === 'extra');
+      extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
+      expect(await receive('display', { data })).toBe(true);
+      const line = page.locator('.te-label-reset').first();
+      const time = locale === 'en' ? en : zh;
+      await expect(line.locator('.te-label-time')).toContainText(time);
+      await expect(line).toHaveAttribute('title', /\S+ · .*\S/);
+      expect(await line.getAttribute('title')).toContain(time);
+      // the time is not cut, and it stays clear of the next column
+      const box = await line.evaluate(node => {
+        const name = node.querySelector('.te-label-time'), cell = node.closest('.te-home-quota-cell');
+        const next = cell.nextElementSibling.querySelector('b, [data-role=reading-number]');
+        return { cut: name.scrollWidth > name.clientWidth, right: name.getBoundingClientRect().right,
+          nextLeft: next ? next.getBoundingClientRect().left : Infinity, shown: !/Resets|恢复/.test(node.textContent) };
+      });
+      expect(box.cut).toBe(false);
+      expect(box.shown).toBe(true);
+      expect(box.right).toBeLessThanOrEqual(box.nextLeft);
+    }
+  });
+}
+
+test('#1849: an overage line with a reading on its right keeps its time whole', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  const account = data.projection.rows[0].accounts[0];
+  account.windows = account.windows.filter(window => window.id !== 'extra');
+  Object.assign(account.windows[0], { full: true, remainingPercent: 0 });
+  expect(await receive('display', { data })).toBe(true);
+  const line = page.locator('[data-lcd-key="0"] .te-overage-reset');
+  await expect(line).toHaveText('Overage · in 1h');
+  // the single-window row has nothing on its right, so it keeps the whole sentence
+  await expect(page.locator('.te-overage-reset').last()).toHaveText('Overage · resets in 1h');
+  expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.clientHeight >= 12)).toBe(true);
+});
