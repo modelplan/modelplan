@@ -47,6 +47,7 @@
         "CLIConsentPortTests",
         "CancellationPresentationTests",
         "CanonicalConnectionBackendTests",
+        "CockpitConsoleRecoveryTests",
         "CockpitInstrumentCompositionTests",
         "CommunityContextHelpTests",
         "CommunityEmptyReaderMenuTests",

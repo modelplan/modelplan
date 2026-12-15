@@ -8,7 +8,7 @@
       "height": 528,
       "parts": [
         {"id": "wordmark-logo", "kind": "label", "rect": {"x": 20, "y": 16, "w": 32, "h": 32}, "section": "header", "focusIndex": null, "a11yKey": null},
-        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 65.16, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null},
+        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 65.16, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null, "inkRect": {"x": 60, "y": 33, "w": 64, "h": 11}},
         {"id": "key-close", "kind": "key", "rect": {"x": 484, "y": 20, "w": 76, "h": 24}, "section": "header", "focusIndex": 0, "a11yKey": "key-close"},
         {"id": "key-all", "kind": "key", "rect": {"x": 20, "y": 52, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 1, "a11yKey": "key-all"},
         {"id": "key-sub-1", "kind": "key", "rect": {"x": 20, "y": 100, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 2, "a11yKey": "key-sub-1"},
@@ -40,8 +40,8 @@
         {"id": "key-model-2-lamp", "kind": "lamp", "rect": {"x": 171, "y": 474, "w": 3, "h": 3}, "section": "models", "focusIndex": null, "a11yKey": null, "parent": "key-model-2"},
         {"id": "key-model-3-lamp", "kind": "lamp", "rect": {"x": 255, "y": 474, "w": 3, "h": 3}, "section": "models", "focusIndex": null, "a11yKey": null, "parent": "key-model-3"},
         {"id": "key-model-more-lamp", "kind": "lamp", "rect": {"x": 339, "y": 474, "w": 3, "h": 3}, "section": "models", "focusIndex": null, "a11yKey": null, "parent": "key-model-more"},
-        {"id": "lcd-main", "kind": "lcd", "rect": {"x": 104, "y": 52, "w": 456, "h": 360}, "section": "screen", "focusIndex": 16, "a11yKey": "lcd-main", "opening": {"x": 102, "y": 50, "w": 460, "h": 364}},
-        {"id": "lcd-model", "kind": "lcd", "rect": {"x": 356, "y": 420, "w": 76, "h": 88}, "section": "models", "focusIndex": null, "a11yKey": null, "opening": {"x": 354, "y": 418, "w": 80, "h": 92}},
+        {"id": "lcd-main", "kind": "lcd", "rect": {"x": 102, "y": 50, "w": 460, "h": 364}, "section": "screen", "focusIndex": 16, "a11yKey": "lcd-main", "bezel": {"x": 104, "y": 52, "w": 456, "h": 360}},
+        {"id": "lcd-model", "kind": "lcd", "rect": {"x": 354, "y": 418, "w": 80, "h": 92}, "section": "models", "focusIndex": null, "a11yKey": null, "bezel": {"x": 356, "y": 420, "w": 76, "h": 88}},
         {"id": "knob", "kind": "knob", "rect": {"x": 464, "y": 436, "w": 72, "h": 72}, "section": "models", "focusIndex": 17, "a11yKey": "knob.label"},
         {"id": "range-lever", "kind": "slider", "rect": {"x": 188, "y": 20, "w": 244, "h": 24}, "section": "range", "focusIndex": 18, "a11yKey": "lever.label"}
       ]
@@ -52,7 +52,7 @@
       "height": 528,
       "parts": [
         {"id": "wordmark-logo", "kind": "label", "rect": {"x": 20, "y": 16, "w": 32, "h": 32}, "section": "header", "focusIndex": null, "a11yKey": null},
-        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 65.16, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null},
+        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 65.16, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null, "inkRect": {"x": 60, "y": 33, "w": 64, "h": 11}},
         {"id": "key-close", "kind": "key", "rect": {"x": 484, "y": 20, "w": 76, "h": 24}, "section": "header", "focusIndex": 3, "a11yKey": "key-close"},
         {"id": "key-all", "kind": "key", "rect": {"x": 20, "y": 52, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 4, "a11yKey": "key-all"},
         {"id": "key-sub-1", "kind": "key", "rect": {"x": 20, "y": 100, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 5, "a11yKey": "key-sub-1"},
@@ -84,8 +84,8 @@
         {"id": "key-model-2-lamp", "kind": "lamp", "rect": {"x": 171, "y": 474, "w": 3, "h": 3}, "section": "models", "focusIndex": null, "a11yKey": null, "parent": "key-model-2"},
         {"id": "key-model-3-lamp", "kind": "lamp", "rect": {"x": 255, "y": 474, "w": 3, "h": 3}, "section": "models", "focusIndex": null, "a11yKey": null, "parent": "key-model-3"},
         {"id": "key-model-more-lamp", "kind": "lamp", "rect": {"x": 339, "y": 474, "w": 3, "h": 3}, "section": "models", "focusIndex": null, "a11yKey": null, "parent": "key-model-more"},
-        {"id": "lcd-main", "kind": "lcd", "rect": {"x": 104, "y": 52, "w": 456, "h": 360}, "section": "screen", "focusIndex": 19, "a11yKey": "lcd-main", "opening": {"x": 102, "y": 50, "w": 460, "h": 364}},
-        {"id": "lcd-model", "kind": "lcd", "rect": {"x": 356, "y": 420, "w": 76, "h": 88}, "section": "models", "focusIndex": null, "a11yKey": null, "opening": {"x": 354, "y": 418, "w": 80, "h": 92}},
+        {"id": "lcd-main", "kind": "lcd", "rect": {"x": 102, "y": 50, "w": 460, "h": 364}, "section": "screen", "focusIndex": 19, "a11yKey": "lcd-main", "bezel": {"x": 104, "y": 52, "w": 456, "h": 360}},
+        {"id": "lcd-model", "kind": "lcd", "rect": {"x": 354, "y": 418, "w": 80, "h": 92}, "section": "models", "focusIndex": null, "a11yKey": null, "bezel": {"x": 356, "y": 420, "w": 76, "h": 88}},
         {"id": "knob", "kind": "knob", "rect": {"x": 464, "y": 436, "w": 72, "h": 72}, "section": "models", "focusIndex": 20, "a11yKey": "knob.label"},
         {"id": "key-range-today", "kind": "key", "rect": {"x": 188, "y": 20, "w": 76, "h": 24}, "section": "range", "focusIndex": 0, "a11yKey": "key-range-today"},
         {"id": "key-range-7d", "kind": "key", "rect": {"x": 272, "y": 20, "w": 76, "h": 24}, "section": "range", "focusIndex": 1, "a11yKey": "key-range-7d"},

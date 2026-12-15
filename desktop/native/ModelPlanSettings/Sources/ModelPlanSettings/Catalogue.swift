@@ -9,7 +9,7 @@ public struct SettingsText: Equatable, Sendable {
 }
 public enum SettingKey: String, CaseIterable, Sendable {
     case theme, size, motion, transparency, percentageMode, showPercentages, percentagePin, redBelow, yellowBelow, sliverAlert
-    case showAllModels
+    case showAllModels, teRunLamp
     /// D604: the cockpit's night colourway (Settings > Appearance).
     case skin, teAppearance, teContrast, teKeySounds, teHaptics, teSelfTest
     case showDock, autoHide, reveal, magnification, fullscreen, captureHiding, activeDisplay, order
@@ -268,6 +268,7 @@ public enum SettingsCatalogue {
         .init(.teContrast,"Enhanced Deck contrast","增强操控台对比度","Use higher contrast on the Deck and Glance.","提高操控台和速览的对比度。"),
         .init(.teKeySounds,"Key sounds","按键声","Play a sound when a Deck key is pressed.","按操控台按键时播放声音。"),
         .init(.teHaptics,"Haptics","触感","Play tactile feedback on supported Macs.","在受支持的 Mac 上提供触感反馈。"),
+        .init(.teRunLamp,"Run light","运行灯","Choose how the run light appears.","选择运行灯的显示方式。"),
         .init(.teSelfTest,"Startup self-test","启动自检","Show the Deck's light check when it opens.","打开操控台时进行灯光自检。"),
         .init(.skin,"Cockpit skin","驾驶舱外观","Choose Rocket graphite/grey or TE following the system, silver or black. A new skin opens the next time you show the cockpit.","选择火箭石墨／灰，或机械面板的跟随系统、银／黑。下次打开驾驶舱时应用新皮肤。"),
         .init(.showDock,"Show Quota Gauges","显示额度仪表","Same as Show Quota Gauges in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度仪表」相同；关闭后可在那里重新打开。"),
@@ -339,6 +340,7 @@ public enum SettingsCatalogue {
         let catalogue = c.subscriptions.map(\.id)
         guard !catalogue.contains(""), Set(catalogue).count == catalogue.count,
               Set(definitions.map(\.key)) == Set(SettingKey.allCases) else { throw SettingsError.invalidCatalogue }
+        let isTE = structure == .te
         let byID = Dictionary(uniqueKeysWithValues: c.subscriptions.map { ($0.id, $0) })
         let byKey = Dictionary(uniqueKeysWithValues: definitions.map { ($0.key, $0) })
         let ordered = try p.presentedSubscriptionIDs(catalogue, includingHidden: true).compactMap { byID[$0] }
@@ -347,6 +349,7 @@ public enum SettingsCatalogue {
             pane.groups.flatMap { group in
                 group.keys.compactMap { key -> SettingsRow? in
                     // nil means that no history producer is connected; do not show a dead row.
+                    if isTE && key == .reveal && !p.autoHide { return nil }
                     if key == .refreshHistory && c.refreshHistory == nil { return nil }
                     if c.v1NormalEntry && [.theme, .opening, .countdown].contains(key) { return nil }
                     if c.v1NormalEntry && key == .loginSystemSettings && !c.systemSettingsFallbacks.contains(.loginItems) { return nil }
@@ -358,7 +361,15 @@ public enum SettingsCatalogue {
                     // No dead control: the export row appears once the app can write the file.
                     if c.v1NormalEntry && [.exportDiagnostics, .exportDiagnosticsAbout].contains(key) && !c.capabilities.diagnosticsExportAvailable { return nil }
                     guard let d = byKey[key] else { return nil }
-                    let baseMatches = query.isEmpty || [d.key.rawValue, d.title.english, d.title.chinese,
+                    let title: SettingsText
+                    switch (isTE, key) {
+                    case (true, .dockEdge): title = .init("Position", "位置")
+                    case (true, .teAppearance): title = .init("Finish", "外观")
+                    case (true, .fullscreen): title = .init("Hide in full screen", "全屏时隐藏")
+                    case (true, .reveal): title = .init("Reveal delay", "唤出延迟")
+                    default: title = d.title
+                    }
+                    let baseMatches = query.isEmpty || [d.key.rawValue, title.english, title.chinese,
                         d.subtitle.english, d.subtitle.chinese, pane.title.english, pane.title.chinese,
                         group.title?.english ?? "", group.title?.chinese ?? ""].contains { normalized($0).contains(query) }
                     let perSubscription = [.percentagePin, .order, .visible, .alias, .source].contains(d.key)
@@ -370,6 +381,10 @@ public enum SettingsCatalogue {
                     let subtitle: SettingsText
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if isTE && key == .fullscreen {
+                        subtitle = .init("Hide the Quota Bar while an app is in full screen.", "应用全屏时隐藏额度条。")
+                    } else if isTE && key == .dockEdge {
+                        subtitle = .init("Choose which side of the display holds the Quota Bar.", "选择额度条停靠在显示器的哪一侧。")
                     } else if key == .skin && !c.supportsTESkin {
                         subtitle = .init("Choose Rocket graphite or grey. The change applies the next time you open the cockpit.",
                                          "选择火箭石墨或灰色。下次打开驾驶舱时应用。")
@@ -378,8 +393,8 @@ public enum SettingsCatalogue {
                         subtitle = .init(current.english + " " + d.subtitle.english, current.chinese + " " + d.subtitle.chinese)
                     } else { subtitle = d.subtitle }
                     return .init(key: key, paneID: pane.id, groupID: group.id,
-                                 groupTitle: group.title, title: d.title, subtitle: subtitle,
-                                 availability: availability(key, c), value: value(key, p, c, subs))
+                                 groupTitle: group.title, title: title, subtitle: subtitle,
+                                 availability: availability(key, c), value: value(key, p, c, subs, isTE: isTE))
                 }
             }
         }
@@ -400,7 +415,7 @@ public enum SettingsCatalogue {
         default: return .available
         }
     }
-    private static func value(_ k: SettingKey, _ p: SettingsPreferences, _ c: SettingsPageContext, _ subs: [SettingsSubscription]) -> SettingsRowValue {
+    private static func value(_ k: SettingKey, _ p: SettingsPreferences, _ c: SettingsPageContext, _ subs: [SettingsSubscription], isTE: Bool) -> SettingsRowValue {
         let p = p.withoutUnstableMemberChoices(c.subscriptions)
         func choices<T: RawRepresentable & CaseIterable>(_ v: T) -> SettingsRowValue where T.RawValue == String {
             .choice(v.rawValue, options: T.allCases.map(\.rawValue))
@@ -418,7 +433,10 @@ public enum SettingsCatalogue {
             var options = stride(from: 0, through: 100, by: 5).map { String(Double($0) / 100) }
             if !options.contains(selected) { options.append(selected) }
             return .choice(selected, options: options)
-        case .dockEdge: return choices(p.dockEdge)
+        case .dockEdge:
+            guard isTE else { return choices(p.dockEdge) }
+            let sides: [SettingsDockEdge] = p.dockEdge.isHorizontal ? [.left, .right, p.dockEdge] : [.left, .right]
+            return .choice(p.dockEdge.rawValue, options: sides.map(\.rawValue))
         case .detectedReaders: return .readers(ReaderSetting.project(consent: p.readerConsent, observations: c.readerObservations).filter { $0.consent == nil })
         case .optionalReaders: return .readers(ReaderSetting.project(consent: p.readerConsent, observations: c.readerObservations).filter { $0.consent != nil })
         case .teAppearance: return choices(p.te.appearance)
@@ -426,6 +444,7 @@ public enum SettingsCatalogue {
         case .teKeySounds: return .toggle(p.te.keySounds)
         case .teHaptics: return .toggle(p.te.haptics)
         case .teSelfTest: return .toggle(p.te.selfTest)
+        case .teRunLamp: return choices(p.te.runLamp ?? .breathing)
         case .theme: return choices(p.theme)
         case .size: return choices(p.size)
         case .motion: return choices(p.motion)
@@ -445,7 +464,7 @@ public enum SettingsCatalogue {
         case .autoHide: return .toggle(p.autoHide)
         case .reveal: return .choice(String(p.revealMilliseconds), options: [100,150,300].map(String.init))
         case .magnification: return choices(p.magnification)
-        case .fullscreen: return .toggle(p.showOverFullscreen)
+        case .fullscreen: return .toggle(isTE ? !p.showOverFullscreen : p.showOverFullscreen)
         case .captureHiding: return .text("unsupported")
         case .activeDisplay: return .toggle(p.followActiveDisplay)
         case .order: return perSub { $0.id }
@@ -473,7 +492,9 @@ public enum SettingsCatalogue {
             return sub.source.rawValue + SubscriptionSourceState.causeSeparator + entry.reason.value(p.language) + " · " + entry.action.value(p.language)
         }
         case .projectNames: return .toggle(p.showProjectNames)
-        case .retention: return .text("sessions=35d; dailyTotals=371d; owner=CLI")
+        case .retention:
+            if isTE { return .text(SettingsText("Sessions: 35 days. Daily totals: 371 days.", "会话保留 35 天，每日汇总保留 371 天。").value(p.language)) }
+            return .text("sessions=35d; dailyTotals=371d; owner=CLI")
         case .clearCLI: return .action(nil)
         case .clearAppCache: return .action(c.capabilities.clearRequest)
         case .privacyStatement: return .text(SettingsAbout.privacy.value(p.language))

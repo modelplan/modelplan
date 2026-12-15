@@ -11,7 +11,8 @@ export type TEPart = Readonly<{
   focusIndex: number | null;
   a11yKey: string | null;
   parent?: string;
-  opening?: TERect;
+  bezel?: TERect;
+  inkRect?: TERect;
 }>;
 export type TESurface = Readonly<{ id: string; width: number; height: number; parts: readonly TEPart[] }>;
 export type TELayout = Readonly<{ version: 1; family: TELayoutFamily; surfaces: readonly TESurface[] }>;
@@ -42,24 +43,34 @@ function decodeRect(value: unknown): TERect {
 }
 
 function decodePart(value: unknown): TEPart {
-  const { id, kind, rect, section, focusIndex, a11yKey, parent, opening } = object(value);
+  const { id, kind, rect, section, focusIndex, a11yKey, parent, bezel, inkRect } = object(value);
   if (kind !== "key" && kind !== "knob" && kind !== "slider" && kind !== "lamp" &&
       kind !== "lcd" && kind !== "label" && kind !== "plate-region") throw new Error("Unknown TE layout part kind");
   if (focusIndex !== null && (typeof focusIndex !== "number" || !Number.isSafeInteger(focusIndex) || focusIndex < 0 || a11yKey === null)) {
     throw new Error("Invalid TE layout focus entry");
   }
-  if (opening !== undefined && kind !== "lcd") throw new Error("Only a TE LCD may specify an opening");
+  if (bezel !== undefined && kind !== "lcd") throw new Error("Only a TE LCD may specify a bezel");
+  if (inkRect !== undefined && kind !== "label") throw new Error("Only a TE label may specify ink bounds");
   return {
     id: name(id), kind, section: name(section), focusIndex,
     rect: decodeRect(rect),
     a11yKey: a11yKey === null ? null : name(a11yKey),
     ...(parent === undefined ? {} : { parent: name(parent) }),
-    ...(opening === undefined ? {} : { opening: decodeRect(opening) }),
+    ...(bezel === undefined ? {} : { bezel: decodeRect(bezel) }),
+    ...(inkRect === undefined ? {} : { inkRect: decodeRect(inkRect) }),
   };
 }
 
 const right = (rect: TERect) => rect.x + rect.w;
 const bottom = (rect: TERect) => rect.y + rect.h;
+
+function contains(outer: TERect, inner: TERect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y && right(inner) <= right(outer) && bottom(inner) <= bottom(outer);
+}
+
+function overlaps(a: TERect, b: TERect): boolean {
+  return a.x < right(b) && right(a) > b.x && a.y < bottom(b) && bottom(a) > b.y;
+}
 
 function decodeSurface(value: unknown): TESurface {
   const { id, width, height, parts } = object(value);
@@ -69,21 +80,17 @@ function decodeSurface(value: unknown): TESurface {
   const focus = surface.parts.flatMap((part) => part.focusIndex === null ? [] : [part.focusIndex]).sort((a, b) => a - b);
   if (focus.some((index, expected) => index !== expected)) throw new Error("Noncontiguous TE layout focus order");
 
-  for (const [index, { id, rect, parent, opening }] of surface.parts.entries()) {
+  for (const [index, { id, rect, parent, bezel, inkRect }] of surface.parts.entries()) {
     if (right(rect) > surface.width || bottom(rect) > surface.height) throw new Error(`TE layout part outside surface: ${id}`);
-    if (opening && (right(opening) > surface.width || bottom(opening) > surface.height ||
-        opening.x > rect.x || opening.y > rect.y || right(opening) < right(rect) || bottom(opening) < bottom(rect))) {
-      throw new Error(`Invalid TE LCD opening: ${id}`);
-    }
+    if (bezel && !contains(rect, bezel)) throw new Error(`Invalid TE LCD bezel: ${id}`);
+    if (inkRect && !contains(rect, inkRect)) throw new Error(`Invalid TE label ink bounds: ${id}`);
     if (parent !== undefined) {
       const host = byID.get(parent);
-      if (!host || host.id === id || host.parent || rect.x < host.rect.x || rect.y < host.rect.y ||
-          right(rect) > right(host.rect) || bottom(rect) > bottom(host.rect)) throw new Error(`Invalid TE layout parent: ${id}`);
+      if (!host || host.id === id || host.parent || !contains(host.rect, rect)) throw new Error(`Invalid TE layout parent: ${id}`);
     }
     for (const other of surface.parts.slice(index + 1)) {
       if (parent === other.id || other.parent === id) continue;
-      if (rect.x < right(other.rect) && right(rect) > other.rect.x &&
-          rect.y < bottom(other.rect) && bottom(rect) > other.rect.y) throw new Error(`TE layout overlap: ${id}, ${other.id}`);
+      if (overlaps(inkRect ?? rect, other.inkRect ?? other.rect)) throw new Error(`TE layout overlap: ${id}, ${other.id}`);
     }
   }
   return surface;

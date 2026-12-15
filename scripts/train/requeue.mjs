@@ -21,9 +21,9 @@
 //   node scripts/train/requeue.mjs [--dry-run]   GITHUB_TOKEN (actions: write, checks: read), GITHUB_REPOSITORY
 import { client } from "../merge-gates/github.mjs";
 import { POLICY } from "./train.mjs";
+import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
 export const MAX_ATTEMPTS = 3;
-export const NOT_ACQUIRED = /^The job was not acquired by Runner of type hosted\b/;
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const OK = new Set(["success", "skipped", "neutral"]);
 const file = (p) => String(p ?? "").split("@")[0];
@@ -32,9 +32,6 @@ const file = (p) => String(p ?? "").split("@")[0];
 export function trainRuns(runs, policy = POLICY) {
   return (runs ?? []).filter((r) => file(r.path) === policy.workflow && r.head_branch === "main" && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
 }
-
-// A job GitHub never started: cancelled with no runner and no step.
-export const unstarted = (j) => j?.status === "completed" && j.conclusion === "cancelled" && !j.runner_name && !(j.steps ?? []).length;
 
 // runs: the train runs on main; jobs: the newest run's current-attempt jobs; notes: job id -> its check-run annotation
 // messages (read only for the unstarted jobs). -> {run, attempt, jobs: [names]} to requeue, or {run: null, why}.
@@ -47,9 +44,12 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
   if (newest.conclusion === "success") return { run: null, why: "the newest train run " + newest.id + " passed" };
   if (!(newest.run_attempt < MAX_ATTEMPTS)) return { run: null, why: "run " + newest.id + " is at attempt " + newest.run_attempt + " of " + MAX_ATTEMPTS };
   const mine = (jobs ?? []).filter((j) => j.run_attempt === undefined || j.run_attempt === newest.run_attempt);
+  const fallbackJobs = Object.values(FALLBACK_LEGS).map(fallbackName);
+  if (mine.some((j) => fallbackJobs.includes(j.name) && j.conclusion !== "skipped"))
+    return { run: null, why: "this attempt already used an owner fallback" };
   const bad = mine.filter((j) => !(j.status === "completed" && OK.has(j.conclusion)));
   if (!bad.length) return { run: null, why: "run " + newest.id + " has no failed job (coalesced, or nothing to requeue)" };
-  const other = bad.filter((j) => !unstarted(j) || !(notes.get(j.id) ?? []).some((m) => NOT_ACQUIRED.test(String(m))));
+  const other = bad.filter((j) => !unstarted(j) || !(notes.get(j.id) ?? []).includes(NOT_ACQUIRED));
   if (other.length) return { run: null, why: "not only never-acquired jobs: " + other.slice(0, 3).map((j) => j.name + " " + (j.conclusion ?? j.status)).join(", ") };
   return { run: newest.id, attempt: newest.run_attempt, sha: newest.head_sha, jobs: bad.map((j) => j.name) };
 }
