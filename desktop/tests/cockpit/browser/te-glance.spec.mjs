@@ -180,20 +180,17 @@ test('Signed Glance usage follows the host range and verified subscription bindi
 });
 
 for (const theme of ['day', 'night']) {
-  test(`Glance prints the D753 rocket in the ModelPlan wordmark ink (${theme})`, async ({ page }) => {
+  test(`Glance draws the ringed logo from the library (${theme})`, async ({ page }) => {
     await open(page, theme);
     const header = await page.locator('[data-form=glance]').evaluate(root => {
       const logo = getComputedStyle(root.querySelector('.te-brand'));
       return {
-        background: logo.backgroundColor,
         image: logo.backgroundImage,
         mask: logo.maskImage,
-        wordmark: getComputedStyle(root.querySelector('[data-role=wordmark]')).fill,
       };
     });
-    expect(header.background).toBe(header.wordmark);
-    expect(header.image).toBe('none');
-    expect(header.mask).toContain('/assets/te/deck-silver.svg');
+    expect(header.image).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-24.svg`);
+    expect(header.mask).toBe('none');
   });
 
   test(`D695 spec 1.3: the Glance form sits on the 4 pt grid at 352 × 396 (${theme})`, async ({ page }, testInfo) => {
@@ -560,4 +557,22 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const sent = await page.evaluate(() => window.sent.filter(message => message.type === 'action' && message.action !== 'teReminderUnread').map(({ action, key }) => ({ action, key })));
   expect(sent.length).toBeGreaterThanOrEqual(1);
   for (const message of sent) expect(message).toEqual({ action: 'glanceConsent', key: first.id });
+});
+
+test('b15-owner-16 (D879): the Glance shows every subscription, its conclusion and its tape for all, whatever the Deck selected', async ({ page }) => {
+  const { receive } = await open(page, 'day', 'en');
+  const screen = page.locator('[data-role=te-screen]');
+  const rows = page.locator('[data-role=glance-row-open]');
+  await expect(rows).toHaveCount(4);
+  const everyone = await screen.innerText();
+  const member = readings().subscriptions[0].subscriptionRef;
+  for (const revision of [1, 2]) {
+    expect(await receive('shell', { ...shell, scope: member, scopeRevision: revision })).toBe(true);
+    await expect(rows).toHaveCount(4);
+    expect(await screen.innerText()).toBe(everyone);
+  }
+  // Following the Deck's selection is not a request: no scope is sent back, and a row still opens the Deck on its subscription.
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'scopeSelect').length)).toBe(0);
+  await rows.first().click();
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'glanceOpenMember').map(message => message.key))).toEqual([member]);
 });
