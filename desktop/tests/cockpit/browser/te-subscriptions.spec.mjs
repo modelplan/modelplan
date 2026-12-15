@@ -297,9 +297,11 @@ test('D771 b14-owner-11/12: Subscriptions asks for native state and lets a user 
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
 
   expect(await receive({ ...state, subscriptionTools: [...accounts, { ...failed, dismissed: true, actions: ['restore'] }] })).toBe(true);
-  await expect(page.getByRole('heading', { name: '4 个订阅' })).toBeVisible();
-  await page.getByText('已忽略的订阅', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: '恢复', exact: true }).press('Enter');
+  // Prototype: a hidden subscription stays in the main list at its place, dimmed, with the state 隐藏 · 不读 and a 显示 key.
+  await expect(page.getByRole('heading', { name: '5 个订阅' })).toBeVisible();
+  await expect(page.locator('details')).toHaveCount(0);
+  await expect(page.locator('[data-sub-row=cursor] .te-sub-status')).toContainText('隐藏 · 不读');
+  await page.getByRole('button', { name: '显示 Cursor', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
 
@@ -416,4 +418,56 @@ test('P2-43: with a host-drawn frame the page is the black glass only, with the 
   const add = await page.locator('[data-sub-row=gemini] .te-sub-outline').boundingBox();
   expect(add.width).toBeLessThan(80);
   expect(add.height).toBe(18);
+});
+
+test('P2-43: a hidden subscription stays in the list at its place, dimmed, unchecked, and keyboard and drag order include it', async ({ page }) => {
+  await page.setViewportSize({ width: 512, height: 352 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const tool = (id, name, extra = {}) => ({ id, name, plan: 'Pro', status: 'reading', attached: true, routes: ['local'], location: '',
+    last: '', actions: ['move', 'dismiss', 'alias'], ...extra });
+  const base = { version: 1, locale: 'en', theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+    channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', systemWindowControls: true };
+  const receive = tools => page.evaluate(value => window.modelPlanTEPanel.receive(value), { ...base, subscriptionTools: tools });
+  const ids = () => page.locator('[data-sub-row]').evaluateAll(rows => rows.map(row => row.dataset.subRow));
+  const live = [tool('codex', 'Codex'), tool('claude', 'Claude Code'), tool('gemini', 'Gemini CLI')];
+  expect(await receive(live)).toBe(true);
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  const box = await page.locator('[data-sub-row=claude]').boundingBox();
+
+  // Unchecking asks native to hide it; the row stays under the pointer until native answers, and then stays at its index.
+  await clickControl(page, page.getByRole('checkbox', { name: /Claude Code/ }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'claude', value: 'dismiss' });
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  const hidden = [live[0], tool('claude', 'Claude Code', { dismissed: true, actions: ['move', 'alias', 'restore'] }), live[2]];
+  expect(await receive(hidden)).toBe(true);
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  expect(await page.locator('[data-sub-row=claude]').boundingBox()).toEqual(box);
+  await expect(page.locator('details')).toHaveCount(0);
+  const check = page.getByRole('checkbox', { name: /Claude Code/ });
+  await expect(check).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('[data-sub-row=claude] .te-sub-status')).toContainText('Hidden · not read');
+  expect(await page.locator('[data-sub-row=claude] .te-sub-name b').evaluate(el => getComputedStyle(el).opacity)).toBe('0.4');
+  expect(await page.locator('[data-sub-row=claude] .te-sub-mark').evaluate(el => getComputedStyle(el).opacity)).toBe('0.4');
+  expect(await page.locator('[data-sub-row=codex] .te-sub-name b').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+  await expect(page.getByRole('heading', { name: '3 subscriptions' })).toBeVisible();
+
+  // Keyboard and drag order include the hidden row.
+  await page.getByRole('button', { name: 'Reorder Codex' }).press('ArrowDown');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'codex', value: 'claude' });
+  await page.getByRole('button', { name: 'Reorder Gemini CLI' }).press('ArrowUp');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'gemini', value: 'claude' });
+  await page.locator('[data-sub-move=gemini]').dragTo(page.locator('[data-sub-row=claude]'));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'gemini', value: 'claude' });
+
+  // Checking again restores in place.
+  await clickControl(page, check);
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'claude', value: 'restore' });
+  expect(await receive(live)).toBe(true);
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  expect(await page.locator('[data-sub-row=claude]').boundingBox()).toEqual(box);
+  await expect(page.getByRole('checkbox', { name: /Claude Code/ })).toHaveAttribute('aria-checked', 'true');
 });

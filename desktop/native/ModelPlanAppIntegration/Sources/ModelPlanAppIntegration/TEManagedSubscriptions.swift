@@ -165,7 +165,7 @@ import ModelPlanWire
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
                 let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
                 if declared { actions = [] }
-                else if isDismissed { actions = ["restore"] }
+                else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
                 else if attached && status != "reading" { actions.append("dismiss") }
                 let observed = found?.observedAt
                 let formatter = DateFormatter()

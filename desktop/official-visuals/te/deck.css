@@ -623,6 +623,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-panel[data-panel=subscriptions] { -webkit-font-smoothing:antialiased }
 .te-sub-manage-row:has(button.te-sub-summary) { cursor:pointer }
 .te-sub-manage-row[data-expanded=true] { box-shadow:inset 3px 0 var(--te-ink) }
+.te-sub-manage-row[data-hidden=true] .te-sub-mark, .te-sub-manage-row[data-hidden=true] .te-sub-name b { opacity:.4 }
 .te-sub-summary, .te-sub-grid button { display:grid; text-align:left; align-items:center;
   font:inherit; color:inherit; padding:0; border:0; background:none; cursor:pointer }
 .te-sub-summary { grid-template-columns:16px minmax(0,1fr); column-gap:8px }
