@@ -10,7 +10,7 @@ import ModelPlanWire
         let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
-        let attached: Bool, dismissed: Bool, isDeclared: Bool
+        let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool
         let routes: [String], actions: [String]
         var panelID: String {
             guard isDeclared else { return id }
@@ -110,6 +110,7 @@ import ModelPlanWire
             !$0.isEmpty && seen.insert($0).inserted
         }
         let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
+        let hidden = editor.snapshot?.preferences.subscriptions.hiddenIDs ?? []
         return Array(toolIDs.flatMap { toolID -> [Row] in
             let declared = toolID.hasPrefix("declared:")
             let tool = catalogue[toolID]?.first
@@ -158,7 +159,9 @@ import ModelPlanWire
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                     } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
                 }
-                let isDismissed = !declared && dismissed.contains(dismissalKey)
+                let canChangeVisibility = !declared && found?.isUnstable == false
+                let isHidden = canChangeVisibility && hidden.contains(rowID)
+                let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
                 if declared { actions = [] }
                 else if isDismissed { actions = ["restore"] }
                 else if attached && status != "reading" { actions.append("dismiss") }
@@ -173,7 +176,8 @@ import ModelPlanWire
                            last: observed.map(formatter.string(from:)) ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
-                           attached: attached, dismissed: isDismissed, isDeclared: declared, routes: routes, actions: actions)
+                           attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
+                           isDeclared: declared, routes: routes, actions: actions)
             }
         }.prefix(64))
     }
@@ -216,8 +220,11 @@ import ModelPlanWire
         guard row.actions.contains(action) else { return }
         cancel()
         switch action {
-        case "dismiss", "restore":
-            setDismissed(action == "dismiss", row: row, window: window)
+        case "dismiss":
+            setDismissed(true, row: row, window: window)
+        case "restore":
+            if row.hidden { setVisibility(true, row: row, window: window) }
+            else { setDismissed(false, row: row, window: window) }
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else { openOriginal?(tool); return }
@@ -264,10 +271,12 @@ import ModelPlanWire
             alert.icon = NSApplication.shared.applicationIconImage
             alert.messageText = text("Remove \(row.name)?", "移除 \(row.name)？")
             alert.informativeText = text(
-                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nYou can hide it if you just want it out of view.",
-                "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n只是暂时不想看，可以改成隐藏。")
+                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nHide Instead removes it from the Full Panel and Quota Bar and keeps its reading permission and records.",
+                "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅，并保留读取同意和记录。")
             alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = ""
-            alert.addButton(withTitle: text("Hide Instead", "改成隐藏")).keyEquivalent = ""
+            let hideInstead = alert.addButton(withTitle: text("Hide Instead", "改成隐藏"))
+            hideInstead.keyEquivalent = ""
+            hideInstead.isEnabled = row.canChangeVisibility
             alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
             alert.window.defaultButtonCell = nil
             alert.beginSheetModal(for: window) { [weak self, weak window] reply in
@@ -277,7 +286,7 @@ import ModelPlanWire
                     if reply == .alertFirstButtonReturn {
                         await controller.confirm(confirmation.id)
                     } else if reply == .alertSecondButtonReturn {
-                        self.setDismissed(true, row: row, window: window)
+                        self.setVisibility(false, row: row, window: window)
                     }
                     self.refresh?()
                 }
@@ -294,11 +303,24 @@ import ModelPlanWire
         refresh?()
     }
 
+    private func setVisibility(_ visible: Bool, row: Row, window: NSWindow) {
+        guard row.canChangeVisibility else { return }
+        saveVisibility(window: window) { editor in
+            _ = try await editor.commit(SettingsB21Edit.visible(row.id, visible))
+        }
+    }
+
     private func setDismissed(_ dismissed: Bool, row: Row, window: NSWindow) {
+        saveVisibility(window: window) { editor in
+            _ = try await editor.commit(TESurfaceEdit.dismissSubscription(row.dismissalKey, dismissed))
+        }
+    }
+
+    private func saveVisibility(window: NSWindow, edit: @escaping @MainActor (SettingsEditor) async throws -> Void) {
         Task { [weak self, weak window] in
             guard let self, let window, window.isVisible else { return }
             do {
-                try await self.editor.commit(TESurfaceEdit.dismissSubscription(row.dismissalKey, dismissed))
+                try await edit(self.editor)
                 self.refresh?()
             } catch {
                 guard window.isKeyWindow, window.attachedSheet == nil else { return }

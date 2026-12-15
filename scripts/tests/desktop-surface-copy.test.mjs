@@ -35,3 +35,20 @@ test('D796 native dialogs use the accepted titles and actions', () => {
     for (const phrase of expected) assert.ok(source.includes(phrase), file + ' is missing ' + phrase);
   }
 });
+
+test('D831 Hide Instead uses the shared subscription visibility preference', () => {
+  const source = readFileSync(native + 'TEManagedSubscriptions.swift', 'utf8');
+  assert.ok(/reply == \.alertSecondButtonReturn\s*\{\s*self\.setVisibility\(false, row: row, window: window\)/.test(source),
+    'the Remove sheet must use the shared visibility action');
+  assert.ok(source.includes('SettingsB21Edit.visible(row.id, visible)'));
+  assert.ok(source.includes('preferences.subscriptions.hiddenIDs'));
+  assert.ok(source.includes('defaultButtonCell = nil'));
+  assert.ok(source.includes('keyEquivalent = "\\u{1b}"'));
+});
+
+test('D796 shared-bundle alerts direct the user to reinstall', () => {
+  const source = readFileSync(native + 'CommunityCockpitApplicationFactory.swift', 'utf8');
+  assert.ok(source.includes('if bundleProblem {\n            return english'));
+  assert.ok(source.includes('Reinstall ModelPlan'));
+  assert.ok(source.includes('alert.informativeText = notice.fullPanelMessage(english: english)'));
+});
