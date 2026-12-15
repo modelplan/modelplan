@@ -94,12 +94,12 @@ test('D833: the declared sections carry the sha256 of the prototype they were re
   assert.equal(x.declared.sha256, x.source.sha256, 'measured tokens and declared parameters come from different prototypes: run npm run fidelity:params');
 });
 
-test('D833: refreshing declared sections from another snapshot updates them and the stamp together', () => {
+test('D833: refreshing declared sections from another snapshot updates them and the stamp together', { skip }, () => {
   const src = readFileSync(SNAPSHOT, 'utf8').replace('lamp:{on:40,', 'lamp:{on:47,');
   const out = JSON.parse(refreshDeclared(table(), src));
   assert.equal(out.tok26.lamp.on, 47);
   assert.equal(out.declared.sha256, createHash('sha256').update(src).digest('hex'));
-}, { skip });
+});
 
 test('D833: every dagger-marked knob value is listed for device tuning, in both generated languages', () => {
   const t = table(), out = build(t);
