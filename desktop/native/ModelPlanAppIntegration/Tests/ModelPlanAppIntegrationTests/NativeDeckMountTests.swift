@@ -135,9 +135,11 @@ extension NativeDeckMountTests {
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: output.appendingPathComponent(name + "-native.png"))
             if let deck {
+                let previousContext = try XCTUnwrap(deck.lastFrame?.context)
+                XCTAssertEqual(previousContext, page.bridge.hardwareView?.context)
                 let next = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "restart", generation: 2)
                 await page.clearPrivateViews(adopting: next)
-                XCTAssertNotEqual(deck.lastFrame?.context, context.sessionID.uuidString + "/1/test")
+                XCTAssertNotEqual(deck.lastFrame?.context, previousContext)
                 owner.appearance = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN, profile: .full,
                                          reduceMotion: true, size: .percent80, skin: dark ? .teBlack : .teSilver)
                 page.updateAppearance(owner.appearance)
