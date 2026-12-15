@@ -16,13 +16,12 @@ export function createModelsPage(): ModelsPage {
       const words = teModelWords[v.appearance.locale];
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
-      const lower = !key ? '' : !unscored ? compare(c, key, true) :
+      const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :
         `<h2>${html(key.model.name)}</h2><p>${html(words.noScores)}</p>`;
-      const hint = unscored ? '' : `${map.fallback ? '<span aria-hidden="true"> · </span>' : ''}<small>${map.hint}</small>`;
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `<span class="te-map-header"><small>${map.legend}</small>${hint}</span>${marker}`,
+        header: marker => `<span class="te-map-header"><small>${map.legend}</small></span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

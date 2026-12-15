@@ -111,6 +111,7 @@ export function refresh(c: TE, deliveredAt: number) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
     }
+    for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.left = mark.dataset.nowLeft + 'px';
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
       column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }

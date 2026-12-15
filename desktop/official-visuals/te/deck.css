@@ -401,11 +401,21 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   padding:2px 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; z-index:2 }
 .te-deck .te-tape-preview { position:absolute; right:5px; top:3px; background:var(--te-glass); padding-left:4px }
 .te-deck .te-tape-preview button { margin:0 0 0 4px }
-.te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px }
-.te-deck .te-comparison + p { white-space:nowrap }
-.te-deck .te-comparison > div { display:grid; grid-template-columns:auto 1fr; gap:4px }
-.te-deck .te-comparison .te-bar { grid-column:1 / -1; width:100%; height:6px }
-.te-deck .te-comparison .needle::after { width:100%; height:100%; inset:0; background:none; outline:1px solid var(--te-accent) }
+/* D26 compare19: a plate and the model, three 140 px columns (value, 12 cells with the accent frame on the current tier, its name, its basis). */
+.te-deck .te-compare-head { gap:10px; margin:2px 0 0; height:15px; line-height:15px }
+.te-deck .te-compare-head .te-badge { padding:0 5px; line-height:15px; font-size:10px }
+.te-deck .te-compare-head .te-compare-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-compare-head small { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
+.te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,140px); margin-top:12px }
+.te-deck .te-comparison > div { position:relative; display:block; width:131px; height:84px }
+.te-deck .te-comparison > div > span { display:block; height:12px; color:var(--te-muted); font:500 10px/12px var(--te-font) }
+.te-deck .te-comparison [data-role=comparison-value] { display:block; height:22px; margin-top:9px; font:700 19px/22px var(--te-font) }
+.te-deck .te-comparison .te-bar { width:131px; height:5px; margin-top:4px; grid-template-columns:repeat(12,10px); gap:1px }
+.te-deck .te-comparison .te-bar i { background:var(--te-empty) }
+.te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
+.te-deck .te-comparison em { position:absolute; top:60px; transform:translateX(-50%); color:var(--te-accent); font:500 10px/12px var(--te-font); font-style:normal; white-space:nowrap }
+.te-deck .te-comparison em .star { color:var(--te-accent) }
+.te-deck .te-comparison > div > small { position:absolute; left:0; top:75px; color:var(--te-muted); font:500 10px/12px var(--te-font); white-space:nowrap }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }
@@ -550,9 +560,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-top[data-models=true] .te-screen-title { height:40px }
 .te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
-.te-deck .te-effort-map { display:block; width:100%; max-height:192px; color:var(--te-muted) }
+.te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 .te-deck .te-effort-map .guide { stroke:var(--te-rule) }
+.te-deck .te-effort-map .axis { stroke:var(--te-muted); opacity:.6 }
+.te-deck .te-effort-map ellipse { fill:none; stroke:currentColor; stroke-width:1 }
+.te-deck .te-effort-map .te-pole { stroke-width:1 }
+.te-deck .te-effort-map .secondary .te-pole { stroke-dasharray:2 3 }
+.te-deck .te-effort-map[data-view=wireframe] .secondary > polyline:not(.te-pole) { stroke-dasharray:1.5 3 }
 .te-deck .te-effort-map .focus { color:var(--te-ink) }
 .te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
 .te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
@@ -572,9 +587,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   gap:8px; padding-left:8px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
-.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div { grid-template-columns:1fr; gap:3px }
-.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div > span:first-child { color:var(--te-muted) }
-.te-deck .te-top[data-models=true] + .te-lower [data-role=comparison-value] { font:700 19px/20px var(--te-font) }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }
 .te-panel > header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; height:24px }

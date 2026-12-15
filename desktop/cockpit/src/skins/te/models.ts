@@ -29,6 +29,7 @@ function crossesLabel(rect: Bounds, [[x, y], [endX, endY]]: Segment) {
   return true;
 }
 
+const traceFrame = (positions: readonly Position[]): Segment[] => positions.slice(1).map((position, index) => [positions[index], position]);
 const nearest = ({ left, right, top, bottom }: Bounds, [x, y]: Position): Position =>
   [Math.max(left, Math.min(right, x)), Math.max(top, Math.min(bottom, y))];
 const distance = ([x, y]: Position, [u, v]: Position) => Math.hypot(x - u, y - v);
@@ -95,45 +96,49 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const reference = base ?? Math.min(...points.map(point => point.cost));
   const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);
   const tickCost = costTicks.map(Math.log2);
-  const cost = axis([...points.map(relative), ...tickCost, -1.4, 3.4]);
+  // The signed drawing's cost span (log2 -2.2 to 3.3) is kept, and widened only when a model lies outside it.
+  const lowCost = Math.min(-2.2, ...points.map(relative)) - (points.some(point => relative(point) < -2.2) ? .15 : 0);
+  const highCost = Math.max(3.3, ...points.map(relative)) + (points.some(point => relative(point) > 3.3) ? .15 : 0);
+  const cost = (value: number) => (value - lowCost) / (highCost - lowCost);
   const abilities = points.map(point => point.ability);
-  const span = Math.max(...abilities) - Math.min(...abilities);
-  const step = Math.max(10, Math.ceil(span / 50) * 10);
-  const minAbility = Math.floor(Math.min(...abilities) / step) * step;
-  const maxAbility = Math.ceil(Math.max(...abilities) / step) * step;
-  const tickAbility = Array.from({ length: Math.round((maxAbility - minAbility) / step) + 1 }, (_, i) => minAbility + i * step);
-  const ability = axis([minAbility - 5, maxAbility + 5]);
+  const lowAbility = Math.min(...abilities) - 2, highAbility = Math.max(...abilities) + 1;
+  // Round steps and no more lines than the prototype's three.
+  const step = [1, 2, 5, 10, 20, 25, 50, 100].find(size =>
+    Math.floor(highAbility / size) - Math.ceil(lowAbility / size) + 1 <= 3) ?? 100;
+  const tickAbility = Array.from({ length: Math.max(0, Math.floor(highAbility / step) - Math.ceil(lowAbility / step) + 1) },
+    (_, i) => (Math.ceil(lowAbility / step) + i) * step);
+  const ability = (value: number) => (value - lowAbility) / (highAbility - lowAbility);
   const speed = axis(withSpeed.map(point => point.speed!));
+  // D26 map19 and map3d19 coordinates, less the 30 px of glass padding and the 40 px title: this drawing owns the whole 413 × 192 area.
   const project = (x: number, y: number, z: number): Position => wireframe ?
-    [34 + 259 * x + 88 * y, 153 - 39 * y - 98 * z] : [36 + 322 * x, 149 - 126 * z];
+    [26 + 260 * x + 92 * y, 166 - 50 * y - 105 * z] : [38 + 362 * x, 160 - 142 * z];
   const at = (point: Point, height = ability(point.ability)) =>
     project(cost(relative(point)), wireframe ? speed(point.speed!) : 0, height);
   const guide = 'class="guide"';
   const axisLabel = 'data-role="te-axis-label"';
-  const axes = path([project(0, 0, 1), project(0, 0, 0), project(1, 0, 0)]) +
-    (wireframe ? label(40, 55, words.ability, axisLabel) +
-      label(164, 169, words.costAxis, axisLabel + ' text-anchor="middle"') +
-      label(380, 107, words.speed, axisLabel + ' text-anchor="end"') :
-      label(42, 17, words.ability, axisLabel));
-  const grid = wireframe ? Array.from({ length: 5 }, (_, i) => {
-    const v = i / 4;
+  const frame: Position[] = wireframe ? [project(0, 0, 1.05), project(0, 0, 0)] : [[30, 6], [30, 160], [400, 160]];
+  const axes = path(frame, 'class="axis"') +
+    (wireframe ? path([project(0, 0, 0), project(1, 0, 0), project(1, 1, 0), project(0, 1, 0), project(0, 0, 0)], 'class="guide"') +
+      label(32, 60, words.ability, axisLabel) +
+      label(156, 181, words.costAxis, axisLabel + ' text-anchor="middle"') +
+      label(374, 110, words.speed, axisLabel + ' text-anchor="end"') :
+      label(36, 14, words.ability, axisLabel));
+  const grid = wireframe ? Array.from({ length: 6 }, (_, i) => {
+    const v = i / 5;
     return path([project(v, 0, 0), project(v, 1, 0)], guide) + path([project(0, v, 0), project(1, v, 0)], guide);
   }).join('') : tickCost.map((value, i) => {
-    const x = cost(value), [px, py] = project(x, 0, 0);
-    return path([project(x, 0, 0), project(x, 0, 1)], guide) +
-      label(px, py + 16, '×' + costTicks[i], 'text-anchor="middle" data-role="te-cost-tick"');
+    const x = cost(value), [px] = project(x, 0, 0);
+    return path([[px, 18], [px, 160]], guide) + label(px, 174, '×' + costTicks[i], 'text-anchor="middle" data-role="te-cost-tick"');
   }).join('') + tickAbility.map(value => {
-    const height = ability(value), [x, y] = project(0, 0, height);
-    return path([project(0, 0, height), project(1, 0, height)], guide) +
-      label(x - 7, y + 3, String(value), 'text-anchor="end" data-role="te-ability-tick"');
+    const y = project(0, 0, ability(value))[1];
+    return path([[30, y], [400, y]], guide) + label(24, y + 3.5, String(value), 'text-anchor="end" data-role="te-ability-tick"');
   }).join('');
 
-  const segments: Segment[] = [
-    [project(0, 0, 1), project(0, 0, 0)], [project(0, 0, 0), project(1, 0, 0)],
-  ];
+  const segments: Segment[] = traceFrame(frame);
   const traceSegments = (positions: Position[]): Segment[] =>
     positions.slice(1).map((position, index) => [positions[index], position]);
   let frontier = '';
+  let frontierPositions: Position[] = [];
   if (!wireframe) {
     let best = -Infinity;
     const boundary = [...points].sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
@@ -143,8 +148,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     });
     const positions = boundary.map(point => at(point));
     segments.push(...traceSegments(positions));
-    frontier = `<g data-role="te-frontier">${path(positions, 'class="frontier"')}
-      ${path([[287, 14], [301, 14]], 'class="frontier"')}${label(305, 17, words.frontier)}</g>`;
+    frontierPositions = positions;
   }
   const seriesData = ladders.map(({ key, points }) => ({ key, shown: wireframe ? points.filter(p => p.speed !== null) : points }))
     .filter(group => group.shown.length > 0)
@@ -152,17 +156,18 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const tracks = new Map(seriesData.map(({ key, shown }) => {
     const positions = shown.map(point => at(point));
     const trace = traceSegments(positions);
-    if (wireframe) trace.push(...shown.map((point, index): Segment => [positions[index], at(point, 0)]));
+    // 3D: one pole per model, from the floor to the top of its current tier (D26 map3d19).
+    const standing = wireframe ? shown.find(point => point.effort === key.current) : undefined;
+    if (standing) trace.push([at(standing, 0), at(standing)]);
     return [key, trace.length ? trace : [[positions[0], positions[0]] as Segment]];
   }));
   for (const track of tracks.values()) segments.push(...track);
   const occupied: Bounds[] = wireframe ? [
-    { left: 37, right: 96, top: 44, bottom: 58 },
-    { left: 129, right: 198, top: 158, bottom: 172 },
-    { left: 332, right: 386, top: 97, bottom: 111 },
+    { left: 31, right: 92, top: 49, bottom: 64 },
+    { left: 120, right: 192, top: 170, bottom: 185 },
+    { left: 330, right: 378, top: 99, bottom: 114 },
   ] : [
-    { left: 39, right: 98, top: 6, bottom: 20 },
-    { left: 280, right: 413, top: 0, bottom: 22 },
+    { left: 35, right: 98, top: 3, bottom: 18 },
   ];
   for (const point of points) {
     const [x, y] = at(point);
@@ -176,6 +181,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     if (!tip) continue;
     const [x, y] = at(tip);
     occupied.push({ left: x - 7, right: x + 7, top: y - 18, bottom: y - 2 });
+    const [floorX, floorY] = at(tip, 0);
+    occupied.push({ left: floorX - 6, right: floorX + 6, top: floorY - 3, bottom: floorY + 3 });
   }
   const joins: Segment[] = [];
   function place(text: string, point: Point, key: ModelKey, name: boolean, tight = false): Annotation | undefined {
@@ -212,8 +219,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const reservation = { ...box, top: labelY - 11, bottom: labelY + 4 };
       const attachment = nearest(box, origin);
       const gap = distance(origin, attachment);
-      if (gap > 12 || box.left < (wireframe ? 4 : 36) || box.right > 409 ||
-          box.top < 3 || box.bottom > (wireframe ? 172 : 151) ||
+      if (gap > 12 || box.left < (wireframe ? 4 : 32) || box.right > 409 ||
+          box.top < 3 || box.bottom > (wireframe ? 189 : 158) ||
           occupied.some(other => reservation.left < other.right && reservation.right > other.left &&
             reservation.top < other.bottom && reservation.bottom > other.top) ||
           segments.some(segment => crossesLabel(box, segment)) ||
@@ -234,12 +241,41 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     }
     // The point's tooltip remains available when its nearby positions are occupied.
   }
+  type Candidate = readonly [number, number, 'start' | 'middle' | 'end'];
+  /** D26 LB.best: the first of the candidate places where the text meets nothing; `force` draws at the first when none is free. */
+  function placeBox(text: string, candidates: readonly Candidate[], name: boolean, force: boolean): Annotation | undefined {
+    const { width } = labelMetrics(text, name);
+    const rects = candidates.map(([x, y, anchor]) => {
+      const left = anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
+      return { x, y, anchor, box: { left: left - .5, right: left + width + .5, top: y - 11, bottom: y + 4 } };
+    });
+    const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 189 : 158) &&
+      !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&
+      !segments.some(segment => crossesLabel(box, segment)) && !joins.some(segment => crossesLabel(box, segment));
+    const chosenPlace = rects.find(free) ?? (force ? rects[0] : undefined);
+    if (!chosenPlace) return;
+    occupied.push(chosenPlace.box);
+    return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor };
+  }
+  const tipOf = (key: ModelKey, shown: Point[]) => shown.find(point => point.effort === key.current);
+  // 3D: each model names itself beside the top of its pole with its current tier (D26 map3d19, focus first).
+  const nameText = (key: ModelKey) => key.model.name + ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current);
+  const names = new Map<ModelKey, Annotation>();
+  if (wireframe) for (const { key, shown } of seriesData) {
+    const tip = tipOf(key, shown);
+    if (!tip) continue;
+    const [x, y] = at(tip);
+    const layout = placeBox(nameText(key), [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
+      [x - 10, y + 6, 'end'], [x + 10, y - 20, 'start'], [x - 10, y - 20, 'end']], key === chosen, key === chosen);
+    if (layout) names.set(key, layout);
+  }
   const tiersByPoint = new Map<Point, Annotation>();
   const ranking = (point: Point) => point.effort === chosen?.current ? 0 : point.effort === chosen?.model.recommended ? 1 :
     point.effort === preview ? 2 : 3;
   const selectedSeries = seriesData.find(({ key }) => key === chosen);
   if (selectedSeries && chosen) {
     for (const point of [...selectedSeries.shown].sort((a, b) => ranking(a) - ranking(b))) {
+      if (wireframe && point.effort === chosen.current) continue;
       const caption = (point.effort === chosen.model.recommended ? '★' : '') + effortMark(point.effort);
       // Reserve the full text line normally. A priority mark can use its measured ink in tighter trace gaps.
       const layout = place(caption, point, chosen, false) ??
@@ -261,22 +297,35 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const layout = focus ? tiersByPoint.get(point) : undefined;
       const annotation = layout ? leaderHTML(layout) +
         label(layout.x, layout.y, caption, anchorHTML(layout) + ' data-role="te-tier-label"') : '';
-      return `<g><title>${html(detail)}</title>${wireframe ? path([at(point), at(point, 0)], 'class="guide" data-role="te-tier-drop"') : ''}
-        <circle cx="${number(x)}" cy="${number(y)}" r="${current || previewed ? 6.5 : 2.7}"
-          class="${current ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
+      // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring.
+      if (wireframe && !focus) return '';
+      const ring = wireframe ? previewed : current || previewed;
+      return `<g><title>${html(detail)}</title>
+        <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : wireframe ? 2.2 : 2.7}"
+          class="${current && !wireframe ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
-    const position = place(key.model.name, shown[shown.length - 1], key, true);
-    const name = position ? leaderHTML(position) + label(position.x, position.y, html(key.model.name),
+    const position = wireframe ? names.get(key) : place(key.model.name, shown[shown.length - 1], key, true);
+    const name = position ? leaderHTML(position) + label(position.x, position.y, html(wireframe ? nameText(key) : key.model.name),
       'class="model-name" ' + anchorHTML(position)) : '';
     const tip = rocketTip(key, shown);
     const [tipX, tipY] = tip ? at(tip) : [0, 0];
+    const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];
+    const pole = tip ? `<polyline class="te-pole" points="${number(floorX)},${number(floorY)} ${number(tipX)},${number(tipY)}"/>
+      <ellipse class="te-floor" cx="${number(floorX)}" cy="${number(floorY)}" rx="6" ry="2.2"/>` : '';
     const rocket = tip ? `<g class="te-rocket" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
       <path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/>
       <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
-    return `<g class="${focus ? 'focus' : 'secondary'}">${path(shown.map(point => at(point)))}${nodes}${rocket}${name}</g>`;
+    return `<g class="${focus ? 'focus' : 'secondary'}">${pole}${path(shown.map(point => at(point)))}${nodes}${rocket}${name}</g>`;
   }).join('');
+  if (frontierPositions.length) {
+    // The label sits on the line, at the best-value end first (D26 map19).
+    const candidates = [...frontierPositions].reverse().flatMap(([x, y]): Candidate[] => [[x - 6, y - 8, 'end'], [x + 6, y + 14, 'start'], [x - 6, y + 14, 'end']]);
+    const layout = placeBox(words.frontier, candidates, false, false);
+    frontier = `<g data-role="te-frontier">${path(frontierPositions, 'class="frontier"')}${layout ?
+      label(layout.x, layout.y, words.frontier, anchorHTML(layout) + ' data-role="te-frontier-label"') : ''}</g>`;
+  }
 
-  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 174"
+  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
     role="img" aria-label="${wireframe ? words.wireframe : words.ladder}">${grid}${axes}${frontier}${series}</svg>` };
 }
