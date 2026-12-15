@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
-import ModelPlanCockpitWeb
+@testable import ModelPlanCockpitWeb
 import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
@@ -38,9 +38,13 @@ extension NativeDeckMountTests {
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let data = try JSONDecoder().decode(WireCockpitData.self, from: Data(contentsOf:
-            repo.appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")))
+            output.appendingPathComponent("normal.json")))
         let store = try SettingsStore(url: output.appendingPathComponent("settings.json"))
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: store)
+        let app = NSApplication.shared
+        let savedPolicy = app.activationPolicy()
+        app.setActivationPolicy(.regular)
+        defer { app.setActivationPolicy(savedPolicy) }
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: "teNativeShell")
         defer { defaults.set(previous, forKey: "teNativeShell") }
@@ -59,8 +63,11 @@ extension NativeDeckMountTests {
                 if let ticket = page?.queryTicket { page?.display(data, ticket: ticket) }
             }
             page.open()
+            app.activate(ignoringOtherApps: true)
+            page.window?.center()
+            page.window?.makeKeyAndOrderFront(nil)
             let window = try XCTUnwrap(page.window)
-            let end = ContinuousClock.now.advanced(by: .seconds(15))
+            let end = ContinuousClock.now.advanced(by: .seconds(6))
             while !rendered && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(30)) }
             XCTAssertTrue(rendered)
             let deck = window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
@@ -71,8 +78,9 @@ extension NativeDeckMountTests {
                 let metrics = try await web.evaluateJavaScript("""
                 JSON.stringify([location.search, ...['#cockpit','.te-screen','.te-dot'].map(s=>document.querySelector(s)?.getBoundingClientRect())])
                 """)
-                print("DECK-METRICS", name, metrics)
-                deck.controls.legends = [
+                print("DECK-METRICS", name, metrics ?? "", deck.metal.frame, deck.metal.drawableSize, deck.metal.drawCount)
+                XCTAssertGreaterThan(deck.metal.drawCount, 0)
+                let legends: [HardwareLegend] = [
                     .init(partId: "key-all", text: "全部"), .init(partId: "key-next", text: "翻页"),
                     .init(partId: "key-alert", text: "提醒"), .init(partId: "key-close", text: "收起"),
                     .init(partId: "key-sub-1", text: "1", icon: "openai-white"),
@@ -86,7 +94,13 @@ extension NativeDeckMountTests {
                     .init(partId: "key-model-3", text: "Claude", detail: "XH"),
                     .init(partId: "key-model-more", text: "更多", detail: "+5")
                 ]
-                deck.controls.recommendedTier = .h
+                let frame = try XCTUnwrap(deck.lastFrame)
+                deck.apply(.init(context: frame.context, viewRevision: frame.viewRevision,
+                                 lamps: frame.lamps, disabled: frame.disabled, legends: legends,
+                                 currentTier: .h, recommendedTier: .h, sliderPosition: 1, a11ySummary: frame.a11ySummary))
+                deck.metal.draw()
+                print("WINDOW", window.isVisible, window.occlusionState.contains(.visible), window.alphaValue,
+                      deck.metal.layer as Any, deck.metal.isHiddenOrHasHiddenAncestor)
             } else { XCTAssertNil(deck) }
             try await Task.sleep(for: .milliseconds(400))
             let available = try await SCShareableContent.current

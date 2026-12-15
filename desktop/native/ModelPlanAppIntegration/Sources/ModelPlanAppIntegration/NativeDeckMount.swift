@@ -6,14 +6,6 @@ import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 import WebKit
 
-struct DeckLegend: Codable, Equatable {
-    let partId: String
-    var text: String?
-    var detail: String?
-    var icon: String?
-    var recommended: Bool?
-}
-
 @MainActor final class NativeDeckMount: NSView, CockpitDeckMount {
     let layout: ShellLayout
     let surface: ShellLayout.Surface
@@ -39,6 +31,9 @@ struct DeckLegend: Codable, Equatable {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
+        metal.wantsLayer = true
+        lcd.wantsLayer = true
+        controls.wantsLayer = true
         addSubview(metal)
         addSubview(lcd)
         addSubview(controls)
@@ -61,6 +56,10 @@ struct DeckLegend: Codable, Equatable {
         guard origin.count == 2 else { return }
         metal.frame = CGRect(x: -origin[0] * scale, y: -origin[1] * scale,
                              width: canvas.width * scale, height: canvas.height * scale)
+        if let screenScale = window?.backingScaleFactor {
+            metal.layer?.contentsScale = screenScale
+        }
+        if metal.drawCount == 0 { metal.needsDisplay = true }
         lcd.place(scale: scale)
         controls.frame = self.bounds
         controls.bounds = surfaceBounds
@@ -86,6 +85,8 @@ struct DeckLegend: Codable, Equatable {
 
     func apply(_ frame: HardwareFrame) {
         lastFrame = frame
+        controls.legends = frame.legends ?? []
+        controls.recommendedTier = frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         paint(frame)
     }
@@ -112,7 +113,7 @@ struct DeckLegend: Codable, Equatable {
 @MainActor final class TEControlLayer: NSView {
     var surface: ShellLayout.Surface?
     var bundle: VerifiedCockpitBundle?
-    var legends: [DeckLegend] = [] { didSet { if legends != oldValue { needsDisplay = true } } }
+    var legends: [HardwareLegend] = [] { didSet { if legends != oldValue { needsDisplay = true } } }
     var recommendedTier: HardwareTier? { didSet { if recommendedTier != oldValue { needsDisplay = true } } }
     var disabled = Set<String>() { didSet { if disabled != oldValue { needsDisplay = true } } }
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
@@ -158,11 +159,11 @@ struct DeckLegend: Codable, Equatable {
             }
             guard let legend = legends.first(where: { $0.partId == part.id }) else { continue }
             let isPage = part.id.hasPrefix("key-page-")
-            let ink = (isPage && !dark ? printInk : light).withAlphaComponent(disabled.contains(part.id) ? P.dim : 1)
+            let ink = (isPage && !dark ? printInk : light).withAlphaComponent((disabled.contains(part.id) || legend.dimmed == true) ? P.dim : 1)
             if part.id.hasPrefix("key-sub-") {
                 draw(legend.text ?? "", box.offsetBy(dx: -P.numberOffset, dy: 0), P.numberSize, ink)
                 if let icon = legend.icon, icon.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil,
-                   let data = try? bundle?.resource(path: "assets/brands/" + icon + ".svg"), let image = NSImage(data: data) {
+                   let data = try? bundle?.resource(path: "assets/brands/" + icon + (icon == "antigravity" ? ".png" : ".svg")), let image = NSImage(data: data) {
                     let size = P.iconSize
                     image.draw(in: CGRect(x: box.maxX-P.iconInset-size, y: box.midY-size/2, width: size, height: size),
                                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
