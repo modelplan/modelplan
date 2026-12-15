@@ -178,7 +178,7 @@
       "properties": {
         "partId": {"type": "string", "minLength": 1},
         "text": {"type": "string", "minLength": 1, "description": "The main words. A line feed is where the page breaks a model name."},
-        "detail": {"type": "string", "minLength": 1, "description": "Model key: its tier. More key: the count. Subscription key: the initials of a brand without artwork."},
+        "detail": {"type": "string", "minLength": 1, "description": "Model key: its tier, or a dash when it is not known. More key: the count. Subscription key: the initials of a brand without artwork."},
         "icon": {"type": "string", "minLength": 1, "description": "Subscription key: antigravity, claude, copilot, cursor, deepseek, gemini, kimi, minimax, openai, opencode, qwen or zai. Other keys: alert, close, models, next, quota, usage or where."},
         "recommended": {"type": "boolean", "description": "The star stands before the detail."},
         "dimmed": {"type": "boolean", "description": "The brand of an exhausted subscription, or the number of an empty slot, is faded."}
