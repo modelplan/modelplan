@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 00cd66be20253ea91ba71bac7698c14e36046882842fe424190dbbcbfc5f5c86
+// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -659,7 +659,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "detail": {
         "type": "string",
         "minLength": 1,
-        "description": "Model key: its tier. More key: the count. Subscription key: the initials of a brand without artwork."
+        "description": "Model key: its tier, or a dash when it is not known. More key: the count. Subscription key: the initials of a brand without artwork."
       },
       "icon": {
         "type": "string",
