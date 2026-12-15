@@ -4,8 +4,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
@@ -21,6 +23,17 @@ type cockpitViewBackend struct {
 func (b cockpitViewBackend) Get(ctx context.Context) (appserver.View, error) {
 	return b.view, ctx.Err()
 }
+
+func (b cockpitViewBackend) Publish(ctx context.Context, stamp appserver.Stamp, write func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if stamp != b.view.Stamp {
+		return appserver.ProtocolError{Code: wire.CodeConsentChanged}
+	}
+	return write()
+}
+
 func TestSharedCockpitGroupsVerifiedBindingsWithoutChangingRows(t *testing.T) {
 	ref := "0123456789abcdef"
 	a := rows.Account{SubscriptionRef: &ref, Plan: rows.Plan{ID: "known"}}
@@ -53,6 +66,113 @@ func TestSharedCockpitGroupsVerifiedBindingsWithoutChangingRows(t *testing.T) {
 	if _, err := source.ReadCockpit(context.Background(), admission); err == nil {
 		t.Fatal("stale cockpit source admission accepted")
 	}
+}
+
+func TestCockpitNegotiatesWindowDeadlinesAndAPIAccountsIndependently(t *testing.T) {
+	observed := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	deadline, reset := observed.Add(24*time.Hour), observed.Add(7*24*time.Hour)
+	remaining, balance, peak := 25.0, 36.0, 60.0
+	inputs := rows.Input{
+		Catalogue: []rows.CatalogueEntry{{ToolID: "kimi", Detected: true, ReaderExists: true}, {ToolID: "deepseek", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "kimi", State: rows.ConsentAllowed}, {ToolID: "deepseek", State: rows.ConsentAllowed}},
+		Accounts: []rows.AccountInput{
+			{ToolID: "kimi", Source: "native:kimi", Route: rows.RouteSavedLoginAPI, Windows: []rows.WindowInput{{Kind: "weekly", RemainingPercent: &remaining, ResetsAt: &reset, ObservedAt: &observed, KeepUntil: &deadline}}},
+			{ToolID: "deepseek", Source: "native:deepseek", Route: rows.RouteAPIKeyAPI, Credits: &rows.CreditsInput{Balance: &balance, Unit: "money", Currency: "CNY", Peak: &peak, PeakSince: &observed}},
+		},
+	}
+	before := inputs
+	before.Now = deadline.Add(-time.Millisecond)
+	projection := rows.Build(before)
+	for _, test := range []struct {
+		name           string
+		deadlines, api bool
+	}{
+		{name: "legacy"},
+		{name: "deadlines only", deadlines: true},
+		{name: "API accounts only", api: true},
+		{name: "both", deadlines: true, api: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caps := []string{"cockpit"}
+			if test.deadlines {
+				caps = append(caps, appserver.CapabilityWindowDeadlinesV1)
+			}
+			if test.api {
+				caps = append(caps, appserver.CapabilityAPIAccountsV1)
+			}
+			got := queryCockpitProjection(t, projection, caps)
+			quota, api := cockpitTestAccount(t, got, "kimi"), cockpitTestAccount(t, got, "deepseek")
+			if quota.ValueState != rows.ValueStateRetained || len(quota.Windows) != 1 || quota.Windows[0].RemainingPercent == nil {
+				t.Fatalf("weekly reading was not retained before its deadline: %+v", quota)
+			}
+			w := quota.Windows[0]
+			if test.deadlines && (w.DisplayUntil == nil || !w.DisplayUntil.Equal(deadline) || w.NextChangeAt == nil || !w.NextChangeAt.Equal(deadline)) {
+				t.Errorf("negotiated deadline = %v, next change = %v, want %v", w.DisplayUntil, w.NextChangeAt, deadline)
+			}
+			if !test.deadlines && (w.DisplayUntil != nil || w.NextChangeAt != nil) {
+				t.Errorf("client received unnegotiated deadline fields: %+v", w)
+			}
+			if api.Credits == nil || (api.Kind == rows.AccountKindAPI) != test.api || (api.Credits.Baseline != nil) != test.api {
+				t.Errorf("API projection with apiAccountsV1=%v: %+v", test.api, api)
+			}
+		})
+	}
+	inputs.Now = deadline
+	expired := queryCockpitProjection(t, rows.Build(inputs), []string{"cockpit", appserver.CapabilityWindowDeadlinesV1})
+	for _, window := range cockpitTestAccount(t, expired, "kimi").Windows {
+		if window.RemainingPercent != nil {
+			t.Errorf("retained reading reached the cockpit at its deadline: %+v", window)
+		}
+	}
+}
+
+func cockpitTestAccount(t *testing.T, projection wire.RowsProjection, tool string) rows.Account {
+	t.Helper()
+	for _, row := range projection.Rows {
+		if row.ID == tool && len(row.Accounts) == 1 {
+			return row.Accounts[0]
+		}
+	}
+	t.Fatalf("expected one %s account in cockpit rows", tool)
+	return rows.Account{}
+}
+
+func queryCockpitProjection(t *testing.T, projection rows.Projection, caps []string) wire.RowsProjection {
+	t.Helper()
+	backend := cockpitViewBackend{view: appserver.View{
+		Stamp: appserver.Stamp{Epoch: "synthetic"}, Scopes: []string{"kimi.account_usage.saved_login", "deepseek.account_usage.api_key"}, Projection: projection,
+		Consent: wire.ConsentFacts{Scopes: []wire.ConsentScope{}}, Diagnostics: []wire.ScopeDiag{},
+	}}
+	handler, err := queries.CockpitHandler(queries.CockpitConfig{State: backend, Source: sharedCockpit{backend: backend}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	in, send := io.Pipe()
+	receive, out := io.Pipe()
+	defer receive.Close()
+	server := appserver.New(appserver.Config{Backend: backend, Handlers: map[string]appserver.Handler{"cockpit/query": handler}})
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ctx, in, out) }()
+	defer func() {
+		send.Close()
+		if err := <-done; err != nil {
+			t.Errorf("app-server exit: %v", err)
+		}
+	}()
+	client := &queryBinary{t: t, in: send, frames: make(chan []byte, 8)}
+	go client.readFrames(ctx, receive)
+	init := client.call("initialize", wire.InitializeParams{SessionID: "q1-cockpit", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: caps})
+	if init["result"] == nil {
+		t.Fatalf("initialize: %s", init["error"])
+	}
+	reply := client.call("cockpit/query", wire.Empty{})
+	var envelope wire.Envelope[wire.CockpitData]
+	if err := json.Unmarshal(reply["result"], &envelope); err != nil {
+		t.Fatalf("cockpit query: %s (%v)", reply["error"], err)
+	}
+	return envelope.Data.Projection
 }
 
 // countingCockpitBackend counts the views built and answers the current consent fence on its own.

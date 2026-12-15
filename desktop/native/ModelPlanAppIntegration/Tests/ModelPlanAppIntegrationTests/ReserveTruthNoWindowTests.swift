@@ -64,11 +64,13 @@ private actor ReserveJourneyClient: EngineClient {
         }
         account["subscriptionRef"] = "aaaaaaaaaaaaaaaa"; account["valueState"] = isRetained ? "retained" : "current"
         account["observedAt"] = observed; account["freshUntil"] = deadline
+        account.removeValue(forKey: "nextChangeAt")
         account["lastFailure"] = NSNull(); account["plan"] = ["id": "unknown", "name": NSNull()]
         var window = (account["windows"] as! [[String: Any]])[0]
         window["id"] = "session:18000:main:main"; window["role"] = "session"; window["durationSeconds"] = 18000
         window["label"] = ["en": "Session", "zh": "会话"]; window["limitKey"] = "main"; window["poolKey"] = "main"
-        window.removeValue(forKey: "modelScope")
+        // This legacy replay controls its clock with the reset and validity fields below.
+        for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt"] { window.removeValue(forKey: key) }
         window["current"] = !isRetained; window["observedAt"] = observed; window["validUntil"] = deadline
         window["resetsAt"] = deadline; window["remainingPercent"] = 42.5
         account["windows"] = [window]
