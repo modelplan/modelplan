@@ -168,6 +168,20 @@ test.describe('Quota ranges in local time', () => {
   });
 });
 
+test('te-small-web-fixes-1215: an output figure reads "12.3 M output" with the whole text in the title', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  const figureUsage = { state: 'measured', tokens: 12_300_000, unit: 'output' };
+  Object.assign(data.history.subscriptions[0].usage, { today: figureUsage, recent7d: figureUsage, recent30d: figureUsage });
+  expect(await receive('display', { data })).toBe(true);
+  const figure = page.locator('[data-role=quota-home-usage] b').first();
+  await expect(figure).toHaveText('12.3 M output');
+  await expect(figure).toHaveAttribute('title', '12.3 M output tokens');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(figure).toHaveText('12.3 M 输出');
+  await expect(figure).toHaveAttribute('title', '12.3 M 输出 token');
+});
+
 test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
@@ -1525,7 +1539,7 @@ for (const [theme, finish, ink] of [
   ['day', 'silver', 'rgb(65, 66, 68)'],
   ['night', 'black', 'rgb(185, 187, 190)'],
 ]) {
-  test(`b14-owner-41: the ${finish} Deck mark uses the same ink as the ModelPlan wordmark`, async ({ page }, testInfo) => {
+  test(`b14-owner-41: the ${finish} Deck draws its library ring, whose ink is the wordmark's`, async ({ page }, testInfo) => {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion: true } });
     expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
     await page.evaluate(() => document.fonts.ready);
@@ -1538,12 +1552,13 @@ for (const [theme, finish, ink] of [
     await page.screenshot({ clip: { x: 16, y: 12, width: 124, height: 40 }, path: testInfo.outputPath(`header-${finish}-1x.png`), scale: 'css' });
 
     await expect(wordmark).toHaveCSS('fill', ink);
-    await expect(mark).toHaveCSS('background-color', ink);
-    await expect(mark).toHaveCSS('mask-image', /assets\/te\/deck-silver\.svg/);
+    await expect(mark).toHaveCSS('background-image', new RegExp('assets/te/logo/ring-' + finish + '-ink-32\\.svg'));
+    await expect(mark).toHaveCSS('mask-image', 'none');
+    const ring = readFileSync(new URL('../../../official-visuals/te/logo/ring-' + finish + '-ink-32.svg', import.meta.url), 'utf8').match(/style="color:([^"]+)"/)[1];
+    expect(ring).toBe(finish === 'silver' ? '#414244' : '#b9bbbe');
     if (finish === 'silver') await expect(deck.locator('.te-dial-scale text.observed')).toHaveCSS('fill', ink);
     await deck.evaluate(root => root.style.setProperty('--te-wordmark-ink', 'rgb(127, 127, 127)'));
     await expect(wordmark).toHaveCSS('fill', 'rgb(127, 127, 127)');
-    await expect(mark).toHaveCSS('background-color', 'rgb(127, 127, 127)');
   });
 }
 

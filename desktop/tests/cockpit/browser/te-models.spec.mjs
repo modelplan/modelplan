@@ -4,6 +4,7 @@ import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
@@ -633,4 +634,56 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await expectLocalChartLabels(chart);
   await expect(chart.locator('[data-role=te-recommended-point] [data-role=te-tier-label]')).toHaveText('★M');
   await captureOwnerModels(page, receive, testInfo, 'history');
+});
+
+test('b15-owner-15 (D26 map3d19): the 3D view sets a small rocket on the top of each model\'s pole, at its current tier', async ({ page }) => {
+  const { data, models } = ownerModels();
+  data.details.recentSessions[1].model = models[0].id;
+  await openOwnerModels(page, withEffortComparisons(data));
+  const key = page.getByRole('button', { name: 'Models', exact: true });
+  await key.click();
+  const map = page.locator('[data-role=te-effort-map]');
+  await expect(map.locator('[data-role=te-rocket]')).toHaveCount(0);
+  await key.click();
+  await expect(map).toHaveAttribute('data-view', 'wireframe');
+  const rockets = map.locator('[data-role=te-rocket]');
+  await expect(rockets).toHaveCount(await map.locator('g.focus, g.secondary').count());
+  // The signed glyph: two paths, scaled .9, centred on the pole and standing on its top.
+  await expect(rockets.first().locator('path')).toHaveCount(2);
+  await expect(rockets.first()).toHaveAttribute('transform', /scale\(\.9\)$/);
+  const ring = await map.locator('circle.current').boundingBox();
+  const glyph = await map.locator('g.focus [data-role=te-rocket]').boundingBox();
+  expect(Math.abs(glyph.x + glyph.width / 2 - (ring.x + ring.width / 2))).toBeLessThan(1);
+  expect(glyph.y + glyph.height).toBeLessThanOrEqual(ring.y + ring.height / 2 + 1);
+  // White for the selected model, grey for the others.
+  const ink = locator => locator.evaluate(node => getComputedStyle(node.querySelector('path')).stroke);
+  expect(await ink(map.locator('g.focus [data-role=te-rocket]'))).toBe(await map.locator('g.focus polyline').first().evaluate(node => getComputedStyle(node).stroke));
+});
+
+test('te-small-web-fixes-1215: the Models page with no subscription is the Quota page\'s empty block under a bare title', async ({ page }) => {
+  const made = scenes.empty();
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
+  expect(await receive('display', { data: made.data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('.te-screen-title b')).toHaveText('Models · All');
+  await expect(page.locator('.te-lower h2')).toHaveText('No subscriptions yet');
+  await expect(page.locator('.te-lower [data-primary]')).toHaveAttribute('data-act', 'subscriptions');
+  // Nothing to compare: no legend or hint on the title line and nothing drawn above.
+  await expect(page.locator('.te-map-header')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveCount(0);
+  await expect(page.locator('.te-top')).not.toContainText('转旋钮比较');
+  // While the engine is still reading it says so, as the Quota page does, and never claims there is no subscription.
+  expect(await receive('shell', { ...shell, busy: true })).toBe(true);
+  await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
+  await expect(page.locator('.te-lower')).not.toContainText('No subscriptions yet');
+  expect(await receive('shell', { ...shell, busy: false })).toBe(true);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(page.locator('.te-screen-title b')).toHaveText('模型 · 全部');
+  await expect(page.locator('.te-top')).not.toContainText('转旋钮比较');
 });
