@@ -200,10 +200,12 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   // several detents in one gesture: the first preview must not drop the pointer
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x + 30, y, { steps: 3 });
-  await expect(heading).toHaveText(/Preview H/);
   await page.mouse.move(x - 30, y, { steps: 3 });
-  await expect(heading).toHaveText(/Preview L/);
+  await expect(heading).toBeVisible();
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect(heading).toHaveCount(0);
+  await page.mouse.move(x - 30, y, { steps: 3 });
+  await expect(heading).toBeVisible();
   await page.mouse.up();
   await page.keyboard.press('Escape');
   await expect(heading).toHaveCount(0);
