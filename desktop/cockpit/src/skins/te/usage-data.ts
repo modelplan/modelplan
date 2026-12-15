@@ -34,9 +34,11 @@ export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number
 
 // D794: Go sums each subscription's usage per range and says whether it was measured; the page only displays it.
 // (Cell placement and scoped-window replacement stay in the web until the architecture refactor moves them to Go.)
-export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly QuotaRow[], _at: number, range: CockpitRange) {
+export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly QuotaRow[], currentDay: boolean, range: CockpitRange) {
   const values = new Map<string, QuotaUsage>();
   const todaySpend = new Map<string, number>();
+  // The engine computes all three ranges against the same local day.
+  if (!currentDay) return { values, todaySpend };
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
   const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
   for (const row of rows) {
