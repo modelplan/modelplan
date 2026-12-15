@@ -441,6 +441,32 @@ test('D695: the Glance offersDeck message is strictly typed, and the Glance acti
   assert.deepEqual(f.events.filter(e=>e.type==='action').map(e=>e.action),['glanceToDeck','glanceEscape','glanceDismiss']);
   assert.equal(f.bridge.action('glanceOpen'),false);
 });
+test('Glance opens only an active, currently displayed member', () => {
+  const f = fixture();
+  const data = capture();
+  const key = data.subscriptions[0].subscriptionRef;
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+  assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', 'all'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', 'ffffffffffffffff'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', key), true);
+  assert.equal(f.events.at(-1).key, key);
+  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+});
+test('Alerts Retry is a payload-free action from an active display', () => {
+  const f = fixture();
+  assert.equal(f.bridge.action('retryReadings'), false);
+  assert.equal(f.bridge.receive(f.send('display', { data: capture() }), source), true);
+  assert.equal(f.bridge.action('retryReadings', 'all'), false);
+  assert.equal(f.bridge.action('retryReadings'), true);
+  const [sent] = f.events.filter(e => e.type === 'action');
+  assert.equal(sent.action, 'retryReadings');
+  assert.equal('tool' in sent || 'key' in sent, false);
+  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
+  assert.equal(f.bridge.action('retryReadings'), false);
+  assert.equal(f.events.filter(e => e.type === 'action').length, 1);
+});
 test('G3-96: reset events as CLI v0.5.59 emits them (kind, confirmedAt, confirmedAtBasis) are displayed, not rejected as data.schema',()=>{
   // Build 14d: the CLI sets kind on every reset event and a confirmation time on a confirmed one. Their schema nodes
   // carried an enum without a type, which the page's bounded validator refuses, so every display with a published

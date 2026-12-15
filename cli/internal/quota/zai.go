@@ -17,8 +17,7 @@ import (
 // unit table and plausibility rule for a five-hour reset. Team scope, the BigModel balance and
 // the per-model usage charts are not ported.
 
-// zaiNoLimitsCode: the answer carried no usable limit. It is not in the reader vocabulary (ReaderErrorCode
-// shows it as "other"), and readingSurvivesFailure keeps the last good reading for it.
+// zaiNoLimitsCode reports an answer with no usable limit. It keeps any last-good reading.
 const zaiNoLimitsCode = "no_limits"
 
 // zaiEmptyRetry: after an empty answer the next read comes at the normal cadence, not after the
@@ -67,9 +66,10 @@ func fetchZai(ctx context.Context, c *http.Client, region, key string, now time.
 // fetchZaiAuthorization: ZCode's own quota call sends the selected key as the complete
 // Authorization value, without "Bearer" (zai-org/ZCode docs/coding-plan-quota-remaining-api.md
 // and its bigmodelUsageQuotaProvider); the ZCode source follows that contract exactly.
-func fetchZaiAuthorization(ctx context.Context, c *http.Client, region, key, authorization string, now time.Time) codexbarEntry {
+func fetchZaiAuthorization(ctx context.Context, c *http.Client, region, key, authorization string, now time.Time) (e codexbarEntry) {
 	c = accountReadClient(consent.ScopeZaiAccountUsageAPIKey, c)
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+	defer func() { noteZaiRead(ctx, c, e.ErrorCode) }()
+	e = codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	host := zaiHosts[region]
 	if host == "" {
 		e.Error = "unknown region"

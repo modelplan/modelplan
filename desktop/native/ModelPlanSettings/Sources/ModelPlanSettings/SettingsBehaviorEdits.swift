@@ -5,7 +5,7 @@ import Foundation
 public enum SettingsB21Edit: Sendable {
     case showDock(Bool), autoHide(Bool), reveal(Int), magnification(HoverMagnification)
     case dockDisplay(String?), dockPosition(Double)
-    case dockPlacement(displayID: String, edge: SettingsDockEdge, alongFraction: Double)
+    case dockPlacement(displayID: String?, edge: SettingsDockEdge, alongFraction: Double)
     case fullscreen(Bool), activeDisplay(Bool), dockEdge(SettingsDockEdge)
     case login(Bool), automaticUpdates(Bool), updateChannel(UpdateChannel), menuDisplay(MenuDisplay), language(SettingsLanguage)
     /// "Follow System": carries the language the macOS list resolves to now; the app re-resolves it at each launch.
@@ -90,7 +90,9 @@ public enum SettingsB21Edit: Sendable {
             if visible { p.subscriptions.hiddenIDs.remove(id) } else { p.subscriptions.hiddenIDs.insert(id) }
         case .alias(let draft): try draft.commit(to: &p)
         case .readerConsent(let id, let consent): p.readerConsent[id] = consent
-        case .resetHints: p.helpHints = .init()
+        case .resetHints:
+            p.helpHints = .init()
+            p.te.tourSeen = false
         }
         try p.validate()
     }

@@ -56,6 +56,7 @@ export interface CautionMemory {
  acknowledge():string|null;
  /** D667: how many lit cautions are not acknowledged yet (the lamp's count; 0 = dark lamp). */
  unread():number;
+ isUnread(stable:string):boolean;
  /** D667: the newest unread caution's stable identity (the row the list marks when the lamp opens it), without acknowledging. */
  peek():string|null;
  /** Identities the host remembered from an earlier run. They count as acknowledged and are not reported back. */
@@ -112,6 +113,7 @@ export function createCautionMemory(onChange:(ids:string[])=>void=()=>{}):Cautio
    return fresh.length>0;
   },
   unread(){return current.filter(x=>!acked.has(x.stable)).length;},
+  isUnread(stable){return current.some(x=>x.stable===stable)&&!acked.has(stable);},
   peek(){const open=current.filter(x=>!acked.has(x.stable)).map(x=>x.stable);return newest!==null&&open.includes(newest)?newest:open[0]??null;},
   acknowledge(){
    const before=durable().join('|');for(const x of current)if(!acked.has(x.stable))acked.set(x.stable,x.cycle??null);if(durable().join('|')!==before)report();

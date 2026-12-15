@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { teTourWords } from '../../strings/te.js';
+import { teTourWords } from '../../strings/te/tour.js';
+import type { TEKey } from './input.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teTourWords;
@@ -29,7 +30,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     guide.setAttribute('aria-label', words.steps[0][0]);
     const forward = step === 0 ? words.start : step === highlights.length - 1 ? words.finish : words.next;
     guide.innerHTML = `<h2 tabindex="-1">${step ? `${step} / ${highlights.length - 1} · ` : ''}${html(title)}</h2>
-      <p>${html(line)}</p><p>${html(detail)}</p>
+      <p>${html(line)}</p>${detail ? `<p>${html(detail)}</p>` : ''}
       <div class="te-tour-controls">
         <button type="button" data-tour="next">${step === 0 || step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
         ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
@@ -69,26 +70,31 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     if (event.target.dataset.tour === 'skip') finish();
   }, { signal });
 
-  document.addEventListener('keydown', event => {
-    if (!event.isTrusted || !guide.isConnected) return;
-    if (event.metaKey && event.key.toLowerCase() === 'w') return;
-    event.stopImmediatePropagation();
+  /** True: the open tour took this key. */
+  function key(event: TEKey): boolean {
+    if (!guide.isConnected || event.metaKey && event.key.toLowerCase() === 'w') return false;
     if (event.key === 'Tab') {
       const buttons = [...guide.querySelectorAll('button')];
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
       event.preventDefault(); buttons[next].focus();
-      return;
+      return true;
     }
-    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return true;
     if (event.key === 'Escape') finish();
     else if (event.key === 'ArrowLeft') back();
     else if (event.key === 'ArrowRight' || event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) next();
-    else return;
+    else return true;
     event.preventDefault();
+    return true;
+  }
+
+  document.addEventListener('keydown', event => {
+    if (event.isTrusted && key(event)) event.stopImmediatePropagation();
   }, { capture: true, signal });
 
   return {
+    key,
     show(ready: boolean, requested: boolean, language: Locale) {
       if (!requested) handled = false;
       if (!ready || !requested) { close(); return; }

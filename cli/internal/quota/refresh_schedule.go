@@ -20,6 +20,9 @@ type ScopeRefreshPlan struct {
 	Admitted      bool
 	BudgetKnown   bool
 	PolicyPending bool
+	// Early: a new sign-in or grant ended this reader's failure back-off (G3-103), so a
+	// scheduler pace left over from that failure no longer applies.
+	Early bool
 }
 
 // Deadline returns the earliest planned dispatch for this trigger. The locked
@@ -150,6 +153,7 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 			// behind the shared gates, as the locked read admits it (macrev2-942-1).
 			if earlyAt, ok := state.earlyNext(p.Cache, definition.Tool); ok && state.earlyEligible(p, definition.Tool, grant) && state.NextAttemptAt.After(earlyAt) {
 				early = true
+				plan.Early = true
 				next = earlyAt
 			}
 		}

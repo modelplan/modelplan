@@ -106,7 +106,7 @@ func TestD658ZCodeCostUsesRecordedEndpoint(t *testing.T) {
 
 func TestMP06ZCodeEndpointPricesReachSessionsAndProjects(t *testing.T) {
 	d, v := zcodeRegionalCostFixture(t)
-	got := cockpitUsage(v, map[string]bool{"zcode": true}, false, d.Models, nil).Today
+	got := cockpitUsage(v, map[string]bool{"zcode": true}, nil, false, d.Models, nil).Today
 	if got.SessionCount != 2 || len(got.Sessions) != 2 || got.ProjectCount != 1 || len(got.Projects) != 1 {
 		t.Fatalf("expected two sessions in one project bucket: %+v", got)
 	}

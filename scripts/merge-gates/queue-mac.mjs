@@ -4,8 +4,8 @@
 //   unset, unknown, "legacy" -> today's contract (D508: every macOS and GUI leg runs in the queue and gates the group).
 //   "train"                  -> merge groups run no macOS or GUI leg and start no defer waiter; the gate judges a group by
 //                               its Linux jobs (plus review, merge proof and the D489 visual report, unchanged). The macOS
-//                               legs keep running on every main push (post-merge-hosted.yml files post-merge-red) and the
-//                               GUI share in the nightly main run, until the v3 main train (WP2) replaces both.
+//                               legs and the GUI share run after the merge in the main train (train.yml); with MAIN_TRAIN
+//                               off, the macOS legs run on every main push. post-merge-hosted.yml files post-merge-red.
 // Rollback: QUEUE_MAC_MODE=legacy. A group built in train mode is then failed by the legacy gate (TRAIN_MARKER_STEP), so it
 // is rebuilt with fresh legacy evidence instead of merging without its macOS legs.
 //

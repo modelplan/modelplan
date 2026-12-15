@@ -5,10 +5,14 @@ Synthetic values and a scripted curl only; nothing here reaches R2, Cloudflare o
 """
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import plistlib
+import shutil
 import tempfile
 import unittest
+import zipfile
 
 spec = importlib.util.spec_from_file_location('update_publish', Path(__file__).with_name('update_publish.py'))
 publish = importlib.util.module_from_spec(spec); spec.loader.exec_module(publish)
@@ -30,12 +34,14 @@ class Receipt(unittest.TestCase):
         self.record = {'bundleIdentifier': 'ai.modelplan.app', 'edition': 'official', 'signing': 'Developer ID Application',
                        'notarized': True, 'stapled': True, 'hardenedRuntime': True, 'updateCandidate': True,
                        'updateFeedURL': FEED, 'version': '1.0.0', 'build': '4321', 'archive': 'ModelPlan-arm64.zip',
-                       'archiveSHA256': sha(self.zip), 'ownerTestBuild': False}
+                       'archiveSHA256': sha(self.zip), 'ownerTestBuild': False,
+                       'cockpitEntry': 'closed', 'updateChannel': 'stable'}
         self.checked = []
 
-    def run_receipt(self, **change):
+    def run_receipt(self, channel='stable', **change):
         (self.artifact / 'build-receipt.json').write_text(json.dumps(dict(self.record, **change)))
-        return publish.receipt(self.artifact, '1.0.0', 4321, FEED, self.root / 'out', check_archive=self.checked.append)
+        return publish.receipt(self.artifact, '1.0.0', 4321, FEED, self.root / 'out', check_archive=self.checked.append,
+                               channel=channel)
 
     def test_a_notarized_updater_build_gets_its_feed_name(self):
         name = self.run_receipt()
@@ -55,6 +61,21 @@ class Receipt(unittest.TestCase):
                     self.run_receipt(**change)
                 self.assertFalse((self.root / 'out').exists())
 
+    def test_d770_an_open_cockpit_receipt_reaches_only_the_beta_feed(self):
+        """D770: the beta channel package opens the cockpit entry; its receipt is taken for the beta feed only."""
+        self.assertEqual(self.run_receipt('beta', cockpitEntry='open', updateChannel='beta'), 'ModelPlan-1.0.0-4321-arm64.zip')
+        for channel, change in (('stable', {'cockpitEntry': 'open'}), ('stable', {'cockpitEntry': 'open', 'updateChannel': 'beta'}),
+                                ('beta', {'cockpitEntry': 'open'}), ('stable', {'cockpitEntry': None}),
+                                ('stable', {'cockpitEntry': True}), ('stable', {'updateChannel': None})):
+            with self.subTest(channel=channel, change=change):
+                shutil.rmtree(self.root / 'out', ignore_errors=True)
+                record = dict(self.record, **change)
+                record = {k: v for k, v in record.items() if v is not None}
+                (self.artifact / 'build-receipt.json').write_text(json.dumps(record))
+                with self.assertRaises(publish.PublishError):
+                    publish.receipt(self.artifact, '1.0.0', 4321, FEED, self.root / 'out', check_archive=self.checked.append,
+                                    channel=channel)
+                self.assertFalse((self.root / 'out').exists())
 
     def test_d665_an_owner_test_receipt_never_reaches_the_feed(self):
         """The receipt developer_id.py writes for an owner test package with the updater (D665) is refused as it is,
@@ -89,12 +110,23 @@ class CheckUpload(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.host = {}
 
-    def draft(self, build, channel):
+    @staticmethod
+    def archive_bytes(build, cockpit_entry=False):
+        """A notarized archive stand-in whose ModelPlan.app Info.plist states the cockpit entry (D770)."""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as bundle:
+            info = {'CFBundleIdentifier': 'ai.modelplan.app', 'CFBundleVersion': str(build)}
+            if cockpit_entry is not None:
+                info['ModelPlanCockpitEntryEnabled'] = cockpit_entry
+            bundle.writestr('ModelPlan.app/Contents/Info.plist', plistlib.dumps(info))
+        return buffer.getvalue()
+
+    def draft(self, build, channel, cockpit_entry=False, archive=None):
         version = f'1.0.{build}' + ('-beta.1' if channel == 'beta' else '')
         out = self.root / f'draft-{build}'
         out.mkdir()
         name = f'ModelPlan-{version}-{build}-arm64.zip'
-        archive = b'PK-notarized-' + str(build).encode()
+        archive = self.archive_bytes(build, cockpit_entry) if archive is None else archive
         (out / name).write_bytes(archive)
         feed_module.write_feeds(out, feed=FEED, version=str(build), display_version=version, channel=channel,
                                 archive_url=f'{BASE}/{name}', length=len(archive), signature=SIG,
@@ -179,6 +211,21 @@ class CheckUpload(unittest.TestCase):
         out, approved = self.draft(10, 'beta')
         with self.assertRaisesRegex(publish.PublishError, 'first-publication'):
             self.check(out, approved)
+
+    def test_d770_the_stable_feed_never_offers_an_open_cockpit_build(self):
+        """D770: only the beta channel package opens the cockpit entry; check-upload reads the approved archive's own
+        Info.plist and refuses a stable release (appcast.xml) unless the entry is closed."""
+        for build, entry, archive in ((10, True, None), (11, None, None), (12, 'yes', None), (13, False, b'PK-not-a-zip')):
+            with self.subTest(entry=entry, archive=archive):
+                out, approved = self.draft(build, 'stable', cockpit_entry=entry, archive=archive)
+                with self.assertRaisesRegex(publish.PublishError, 'D770'):
+                    self.check(out, approved, first=('appcast.xml', 'appcast-beta.xml'))
+        self.assertEqual(self.host, {})
+        closed, closed_ok = self.draft(20, 'stable', cockpit_entry=False)
+        self.publish(closed, closed_ok, first=('appcast.xml', 'appcast-beta.xml'))
+        opened, opened_ok = self.draft(21, 'beta', cockpit_entry=True)
+        self.publish(opened, opened_ok)
+        self.assertEqual((self.offered(FEED), self.offered(BETA_FEED)), (['20'], ['21']))
 
     def test_a_beta_draft_carrying_a_stable_feed_is_refused(self):
         out, approved = self.draft(10, 'beta')

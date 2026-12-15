@@ -18,8 +18,16 @@ private actor LifecycleEngine: EngineClient {
     private var starts = 0, stops = 0
     private var consentError: EngineClientError = .unsupportedCapability
     private var consentCalls = 0
+    private var consentTimeout = false
+    private var consentRetry: CheckedContinuation<Void, Never>?
+    private var consentRetryReleased = false
     func consentCount() -> Int { consentCalls }
     func failConsent() { consentError = .protocolViolation }
+    func timeOutFirstConsent() { consentTimeout = true }
+    func releaseConsentRetry() {
+        consentRetryReleased = true
+        consentRetry?.resume(); consentRetry = nil
+    }
     private var holdStop = false
     private var stopGate: CheckedContinuation<Void, Never>?
     func holdNextStop() { holdStop = true }
@@ -86,7 +94,15 @@ private actor LifecycleEngine: EngineClient {
         if starts == 1, let current { try await publish(current) }
         return .init(requestID: .string("synthetic-subscribe-\(starts)"))
     }
-    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { consentCalls += 1; throw consentError }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion {
+        consentCalls += 1
+        if consentTimeout {
+            if consentCalls == 1 { throw EngineClientError.deadlineExceeded(.cancelled) }
+            if !consentRetryReleased { await withCheckedContinuation { consentRetry = $0 } }
+            return .init(requestID: .string("synthetic-consent"))
+        }
+        throw consentError
+    }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -225,6 +241,71 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(stops, 0)
     }
 
+    func testStartupConsentTimeoutRecoversOnTheSameSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-consent-timeout-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in
+            await engine.releaseConsentRetry()
+            await app.stopLifecycle()
+        }
+        await engine.makeNextSubscribeBusy()
+        await engine.timeOutFirstConsent()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        for _ in 0..<400 { if await engine.consentCount() >= 2 { break }; try await Task.sleep(for: .milliseconds(5)) }
+        let calls = await engine.consentCount()
+        XCTAssertEqual(calls, 2, "startup retries consent on the connected child")
+
+        try await engine.publishFresh()
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
+        XCTAssertTrue(app.lifecyclePaused, "current rows alone must not release the pause before consent completes")
+        await engine.releaseConsentRetry()
+        await until({ !app.lifecyclePaused }, "accepted consent and rows restore readiness on the original session")
+        let (starts, stops) = await engine.counts()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0)
+    }
+
+    func testStartupRowsTimeoutThenBusyRecoversAtNormalEntry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-rows-timeout-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../clients/swift/tests/fixtures/rows-startup-timeout.py").standardizedFileURL
+        let configuration = EngineClientConfiguration(executableURL: script, applicationVersion: "synthetic",
+            allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
+        let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings,
+            createsNativePanels: false, activateSettings: {})
+        let release = root.appendingPathComponent("rows-release")
+        addTeardownBlock { @MainActor in
+            try? Data().write(to: release)
+            await app.stopLifecycle()
+        }
+
+        await app.prepare()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        let success = root.appendingPathComponent("rows-success-request")
+        let deadline = ContinuousClock.now + .seconds(45)
+        while !FileManager.default.fileExists(atPath: success.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: success.path), "the busy reply must lead to another subscription")
+        let session = try String(contentsOf: success, encoding: .utf8)
+        let sessions = try String(contentsOf: root.appendingPathComponent("rows-sessions"), encoding: .utf8)
+        XCTAssertEqual(sessions.split(separator: "\n").map(String.init), [session])
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, session)
+        XCTAssertNil(app.composition.store.snapshot.rows)
+        XCTAssertNotNil(app.composition.store.snapshot.acceptedConsent)
+        XCTAssertTrue(app.lifecyclePaused, "consent alone cannot release the startup pause")
+
+        try Data().write(to: release)
+        await until({ !app.lifecyclePaused }, "the app resumes when the original child delivers rows")
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, session)
+        XCTAssertNotNil(app.composition.store.snapshot.rows)
+    }
+
     /// Recovery step 6: the resume's own start failed (a child that crashed during its handshake), so the readings are
     /// withdrawn. The supervisor then brings a fresh session up by itself: the lifecycle adopts it and the readings come
     /// back without Refresh, without another start, and without showing the failed session's data.
@@ -340,10 +421,10 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertFalse(app.lifecyclePaused)
         XCTAssertEqual(app.composition.provider.dockContent.dockRows.map(\.id), ["codex"])
         // MENU-50 (WP-09): the status menu has no Refresh item; any live row shows the scrub.
-        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Gauges" })
+        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Bar" })
         // A second normal presentation can retire the item before sleep gets to scrub the current menu.
         app.renderMenu()
-        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Gauges" })
+        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Bar" })
         XCTAssertFalse(currentStatus === oldStatus)
         let oldDock = app.composition.dock.menu()
         let retainedDockItems = oldDock.items
@@ -449,6 +530,7 @@ private actor LifecycleEngine: EngineClient {
     /// These journeys exercise an expanded widget. Auto-collapse is off by default since D114, but a new profile still records it off explicitly unless `freshDefaults` asks for
     /// the shipped defaults. A relaunch on an existing profile keeps whatever it saved.
     private func make(_ root: URL, topology: Topology, rows: WireRowsSnapshot? = nil, native: Bool = false, freshDefaults: Bool = false,
+                      isolatedResetNotificationLedger: URL? = nil,
                       beforePrepare: ((EngineDockMenuApplication) -> Void)? = nil, edit: ((inout SettingsPreferences) -> Void)? = nil)
         async throws -> EngineDockMenuApplication {
         let newProfile = !FileManager.default.fileExists(atPath: root.path)
@@ -459,7 +541,8 @@ private actor LifecycleEngine: EngineClient {
             applicationVersion: "test", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: native, bundleURL: root.appendingPathComponent("Synthetic.app"),
             dockEnvironment: topology.read,
-            makeClient: { _, store in LifecycleEngine(store: store, rows: rows) }, activateSettings: {})
+            makeClient: { _, store in LifecycleEngine(store: store, rows: rows) },
+            isolatedResetNotificationLedger: isolatedResetNotificationLedger, activateSettings: {})
         beforePrepare?(app)
         await app.prepare()
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
@@ -508,8 +591,9 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(place.edge, .right)
         XCTAssertEqual(place.sliverFrame.midY, topology.primary.visibleFrame.midY, accuracy: 0.5)
         XCTAssertNil(app.composition.store.snapshot.rows)
-        let skin = try XCTUnwrap(app.composition.dock.dockView.presentedSkinForChecks)
-        XCTAssertTrue(skin.stations.contains { $0.placeholderLabel != nil && $0.subscriptionID == nil })
+        let view = app.composition.dock.dockView
+        XCTAssertNotNil(view.emptyStationAnchor)
+        XCTAssertTrue(view.interactionTargets(edge: place.edge).isEmpty)
     }
 
     private func showDockRow(_ app: EngineDockMenuApplication) throws -> SettingsRowValue? {
@@ -542,7 +626,7 @@ private actor LifecycleEngine: EngineClient {
         saved.removeValue(forKey: "readerConsent")
         let reread = try JSONDecoder().decode(SettingsPreferences.self, from: JSONSerialization.data(withJSONObject: saved))
         XCTAssertEqual(reread.showDock, true, "The created document reads back with the switch on")
-        XCTAssertEqual(try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Gauges" }).isEnabled, true)
+        XCTAssertEqual(try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" }).isEnabled, true)
         XCTAssertNotNil(app.composition.dock.edgePresentation?.paintedFrame)
     }
 
@@ -606,20 +690,20 @@ private actor LifecycleEngine: EngineClient {
         }
         func showFromMenu(_ application: EngineDockMenuApplication, hints: FirstUseHintPreferences) async throws {
             let editor = application.settingsHost.application.editor
-            try select("Show Quota Gauges", in: XCTUnwrap(application.liveStatusMenu))
+            try select("Show Quota Bar", in: XCTUnwrap(application.liveStatusMenu))
             try await waitForSettings(editor) { editor.snapshot?.preferences.showDock == true && !editor.isSaving }
             try await wait { application.composition.dock.edgePresentation?.state == .expanded }
             XCTAssertEqual(try showDockRow(application), .toggle(true), "Show turns the Settings switch on")
             let saved = await application.foundationStore.snapshot()
             XCTAssertTrue(saved.preferences.showDock)
             XCTAssertEqual(saved.preferences.helpHints, hints, "The ledger write is kept")
-            XCTAssertFalse(application.liveStatusMenu?.items.contains { $0.title == "Settings changed. Choose Show Quota Gauges again." } ?? true)
+            XCTAssertFalse(application.liveStatusMenu?.items.contains { $0.title == "Settings changed. Choose Show Quota Bar again." } ?? true)
         }
 
         // In session: uncheck Show Quota Gauges in the status menu, the hint ledger saves,
         // then check it again (owner decision 11-06: no Hide item in the widget menu).
         try await ledgerWrite(app, .init(seen: [.ringRefresh]))
-        XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" || $0.title == "隐藏额度仪表" })
+        XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" || $0.title == "隐藏额度条" })
         try await chooseShowQuotaWidget(app, checked: true)
         XCTAssertEqual(try showDockRow(app), .toggle(false))
         try await ledgerWrite(app, .init(seen: [.ringRefresh, .findWidget]))
@@ -804,7 +888,7 @@ private actor LifecycleEngine: EngineClient {
         let workspace = start(app)
         app.allowDockPresentation()
         let before = try expanded(app)
-        XCTAssertEqual(app.composition.dock.dockView.layer?.contentsScale, 2)
+        XCTAssertEqual(app.composition.dock.dockView.presentationBackingScale, 2)
         topology.fullscreen = true; app.composition.dock.refreshPresence()
         XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame)
         topology.fullscreen = false; app.composition.dock.refreshPresence()
@@ -813,7 +897,7 @@ private actor LifecycleEngine: EngineClient {
             visibleFrame: CGRect(x: 0, y: 70, width: 1280, height: 693))
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let resized = try expanded(app)
-        XCTAssertEqual(app.composition.dock.dockView.layer?.contentsScale, 1)
+        XCTAssertEqual(app.composition.dock.dockView.presentationBackingScale, 1)
         XCTAssertEqual(resized.edge, .bottom)
         XCTAssertEqual(resized.alongFraction, 0.62, accuracy: 0.001)
         // A resolution change need not cross a logical size band. Backing scale and
@@ -868,7 +952,7 @@ private actor LifecycleEngine: EngineClient {
             XCTAssertEqual(rows.first { $0.key == .showDock }?.value, .toggle(shown))
             XCTAssertEqual(app.composition.dock.edgePresentation?.paintedFrame != nil, shown)
             let menu = try XCTUnwrap(app.liveStatusMenu)
-            XCTAssertEqual(menu.items.first { $0.title == "Show Quota Gauges" }?.isEnabled, true)
+            XCTAssertEqual(menu.items.first { $0.title == "Show Quota Bar" }?.isEnabled, true)
         }
 
         let strip = try await make(profile(), topology: topology) { $0.autoHide = true; $0.motion = .on }
@@ -965,7 +1049,7 @@ private actor LifecycleEngine: EngineClient {
         let editor = app.settingsHost.application.editor
         func exercise(block: () -> Void, unblock: () -> Void) async throws {
             block()
-            try select("Show Quota Gauges", in: XCTUnwrap(app.liveStatusMenu))
+            try select("Show Quota Bar", in: XCTUnwrap(app.liveStatusMenu))
             try await waitForSettings(editor) { editor.snapshot?.preferences.showDock == true && !editor.isSaving }
             let saved = await editor.store.snapshot()
             XCTAssertTrue(saved.preferences.showDock)
@@ -1040,8 +1124,8 @@ private actor LifecycleEngine: EngineClient {
         }
 
         for (language, reveal, cockpit, settings, close) in [
-            (SettingsLanguage.english, "Show Quota Gauges", "Open cockpit", "Settings", "Close"),
-            (.chinese, "显示额度仪表", "打开驾驶舱", "设置", "关闭"),
+            (SettingsLanguage.english, "Show Quota Bar", "Open full panel", "Settings", "Close"),
+            (.chinese, "显示额度条", "打开完整面板", "设置", "关闭"),
         ] {
             _ = try await editor.commit(SettingsB21Edit.language(language))
             try await wait({ dock.edgePresentation?.state == .sliver }, seconds: 4)
@@ -1077,6 +1161,101 @@ private actor LifecycleEngine: EngineClient {
             XCTAssertNil(dock.detachedCardForChecks, "Esc closes the card held by VoiceOver focus")
             nozzle.setAccessibilityFocused(false)
         }
+    }
+
+    func testD678TEHoverCardOpensInwardWithTheTileGapAndTopAlignment() async throws {
+        let topology = Topology()
+        let (rows, ids) = try aliasedRows(memberCount: 3)
+        let root = profile()
+        let app = try await make(root, topology: topology, rows: rows, native: true,
+                                 isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json")) {
+            $0.dockEdge = .right
+            $0.size = .medium
+            for _ in 0..<16 { $0.onboarding.next() }
+        }
+        _ = start(app)
+        app.allowDockPresentation()
+        let dock = app.composition.dock, view = dock.dockView
+        let id = ids[1]
+        try await wait({
+            !app.lifecyclePaused && view.window?.isVisible == true && view.bounds.width == 56 && view.interactionAnchor(id) != nil
+        }, seconds: 10)
+        let window = try XCTUnwrap(view.window)
+        XCTAssertTrue(window === dock.nativePanel)
+        let local = try XCTUnwrap(view.interactionAnchor(id))
+        let tile = window.convertToScreen(view.convert(local, to: nil))
+        topology.pointer = CGPoint(x: tile.midX, y: tile.midY)
+        try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(id)
+        try await wait({
+            dock.interactionControllerForChecks?.refresh()
+            return dock.cardPlateForChecks != nil
+        }, seconds: 5)
+
+        let plate = try XCTUnwrap(dock.cardPlateForChecks)
+        XCTAssertEqual(plate.width, 240, accuracy: 1)
+        XCTAssertEqual(tile.minX - plate.maxX, 2, accuracy: 1)
+        XCTAssertEqual(plate.maxY, tile.maxY, accuracy: 1)
+        XCTAssertTrue(topology.primary.visibleFrame.insetBy(dx: -1, dy: -1).contains(plate))
+        XCTAssertNil(dock.cardArrowForChecks)
+    }
+
+    func testD678TEOverflowOpensTheTwoHiddenSubscriptionsFromPointerAndAccessibility() async throws {
+        let topology = Topology()
+        let (rows, _) = try aliasedRows(memberCount: 9)
+        let app = try await make(profile(), topology: topology, rows: rows) {
+            $0.dockEdge = .right
+            $0.autoHide = false
+            $0.size = .medium
+        }
+        let dock = app.composition.dock
+        dock.cockpitEntryEnabled = true
+        var opened: [String] = []
+        dock.subscriptionCockpitRequested = { opened.append($0) }
+        app.allowDockPresentation()
+        await app.composition.start()
+
+        let view = dock.dockView
+        let tray = try XCTUnwrap(dock.detachedOverflowForChecks)
+        let env = dock.interactionEnvironment()
+        let order = try env.preferences.orderedIDs(in: env.catalogue)
+        XCTAssertEqual(order.count, 9)
+        let expected = Array(order.suffix(2))
+        XCTAssertEqual(env.overflowIDs, Set(expected))
+
+        func entries(_ root: NSView) -> [NSView] {
+            if root.accessibilityIdentifier().hasPrefix("dock.overflow.") { return [root] }
+            return root.subviews.flatMap(entries)
+        }
+        let node = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            .first { $0.accessibilityIdentifier() == "dock.overflow" })
+        XCTAssertEqual(node.accessibilityValue() as? String, "2")
+        dock.refreshDockContent()
+        let updatedNode = try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            .first { $0.accessibilityIdentifier() == "dock.overflow" })
+        XCTAssertTrue(updatedNode === node, "The same overflow control keeps its accessibility identity across a repaint")
+        let lastTile = try XCTUnwrap(TEWidgetLayout(side: 56, count: 9).tiles.last)
+        let local = CGPoint(x: lastTile.midX, y: lastTile.midY)
+        let regions = try XCTUnwrap(view.registeredDragRegions(excluding: []))
+        XCTAssertFalse(regions.contains(local), "The overflow tile must not start a body drag")
+        let placement = try XCTUnwrap(dock.edgePresentation?.placement)
+        let global = CGPoint(x: placement.frame.minX + local.x, y: placement.frame.maxY - local.y)
+        topology.pointer = global
+        // The production pointer gate waits out the widget's arrival guard.
+        try await wait { view.permitsAction?(.overflow, .pointer) == true }
+        XCTAssertTrue(entries(tray).isEmpty)
+        XCTAssertTrue(view.performPointerDown(atLocal: local, global: global))
+        XCTAssertFalse(dock.hasPanelCarry, "A press on the overflow tile cannot start a widget drag")
+        view.performPointerUp(atLocal: local, global: global)
+        XCTAssertEqual(entries(tray).map { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
+        XCTAssertEqual(opened, expected)
+
+        XCTAssertTrue(node.accessibilityPerformPress())
+        XCTAssertTrue(entries(tray).isEmpty)
+        XCTAssertTrue(node.accessibilityPerformPress())
+        XCTAssertEqual(entries(tray).map { $0.accessibilityIdentifier() }, expected.map { "dock.overflow." + $0 })
+        for row in entries(tray) { XCTAssertTrue(row.accessibilityPerformPress()) }
+        XCTAssertEqual(opened, expected + expected)
     }
 
     func testD18OverflowRowsKeepAccessibleActionsAcrossReopening() async throws {

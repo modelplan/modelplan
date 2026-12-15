@@ -197,16 +197,28 @@ lacks or shares with the GUI Mac's session.
 newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
 evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
 Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
-measurement) on the GUI Mac, `native-headless` and `u11-native` on the ordinary owner Macs, `transport` and
+measurement) on the GUI Mac, `native-headless` on the ordinary owner Macs, `transport` and
 `sequences` on hosted `macos-15`, and every hosted macOS leg of `scripts/merge-gates/hosted.mjs` through its own workflow,
-called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger). The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
+called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger).
+
+While `vars.MAIN_TRAIN` is `on`, a workflow's own push run skips the macOS legs the train runs (`PRE_MERGE_SKIP` and
+`TRAIN_OWN_SKIP` in `hosted.mjs`), so each main commit does not ask for the same hosted Macs twice. Path filters do not
+apply in the train, so it runs every leg, but on the newest commit: a replaced commit gets no Mac evidence of its own. With
+the variable unset or `off`, the push runs carry the legs again. A called workflow sees the train's own `push` event, so
+the guard recognises the train by `github.workflow_ref`. The exception is `universal-helper`, which keeps its push run because it
+supplies the pinned credential helper from a wholly green run. `post-merge-hosted.yml` reads the finished trains (with the
+train off: the push runs) and keeps one `post-merge-red` issue for these legs, plus the five legs the train
+runs as its own jobs (`native`, `native-headless`, `perf`, `transport`, `sequences`). A leg that ran on an owner Mac after
+hosted misses (D857, below) is read from that job. For a job on an owner Mac the public issue names only the failed step.
+
+The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
 ref exactly (expressions ignore case) and stops a hosted fallback.
 
-`train-ok.yml` (main only; after each train and after each hosted-leg workflow on main) runs
+`train-ok.yml` (main only; after each train) runs
 `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
-hosted macOS leg in the same run (absent, cancelled, skipped or red holds the train). The last read before any success
+hosted macOS leg in the same run, with the D857 substitution below. The last read before any success
 lists the train runs at that commit again: the judged run must still be the newest, completed, at the judged attempt. It publishes the check run `train-ok` (app github-actions;
 `external_id` = `train-ok:<publisher run>:<attempt>:<train run>:<train attempt>`; the newest one on a commit wins, so a
 later failed attempt supersedes an earlier success) and moves `green` forward, fast-forward only, to the newest passing
@@ -233,11 +245,29 @@ GitHub-hosted macOS job that gets no machine is cancelled with no runner and no 
 not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08: every cancelled leg of every started
 train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
 newest train run on the same commit when those are its only failures, no train is waiting or running, and the run is below
-attempt 3. Those jobs used no minutes; the passed jobs carry into the new attempt, which is judged as usual. A product
-failure, a job that ran, or a cancel without that annotation is never requeued. Switch: `TRAIN_REQUEUE=off` stops it.
+attempt 3. Those jobs used no minutes; the passed jobs carry into the new attempt. A product failure, a job that ran,
+or a cancel without that annotation is never requeued. Automatic requeue also stops once the current attempt uses
+an owner fallback, since rerunning all failed jobs would reopen the original hosted miss. Switch: `TRAIN_REQUEUE=off` stops it.
+
+D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. When the current leg and
+an earlier job for that leg at the exact commit both have the hosted acquisition annotation, the train can ask the
+pinned `trusted-mac.yml` for one run on `modelplan-mac-nongui`. The selector reads the history of that commit, including
+the job attempts of earlier main train runs. The pinned job checks protected main, the push or dispatch event, the
+caller and the current attempt before admission. It applies the D94 runner guard and checks out the train SHA without
+persistent credentials. The allowlist is `FALLBACK_LEGS` in `scripts/train/fallback.mjs`. It covers the non-GUI checks
+for Claude Code, the Dock host port and geometry, notices, U11, the U14 engine drive, the Swift wire decoder, the fake
+credential contract and the pointer helper. GUI, packaging and helper production stay hosted. The policy tests keep the
+pinned workloads in step with their hosted commands.
+
+If D648 defers the retry while a newer train waits, a capacity-only train publishes a neutral `train-ok` and stays
+unverified. An owner result can substitute for the missed hosted result only in the judged run and attempt, with
+proof of both misses and the owner runner. Every other required leg still has to pass before the train advances
+`green` or authorizes a build. Actual job failures still hold the train as failures.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
-verified commit, and builds use only that commit or hold.
+verified commit, and builds use only that commit or hold. With the train off nothing reads its own five legs any more, so a
+`post-merge-red` row of one of them (workflow "main train") would stay: once its cause is settled, the coordinator closes the
+issue by hand, and the next report opens a new one for whatever the push runs still show red.
 
 ## Test build walkthrough
 

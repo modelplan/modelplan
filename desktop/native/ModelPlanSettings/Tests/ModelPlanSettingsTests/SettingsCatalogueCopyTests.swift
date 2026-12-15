@@ -10,9 +10,9 @@ final class SettingsCatalogueCopyTests: XCTestCase {
         XCTAssertEqual(try row(.detectedReaders).subtitle.english, "Read-only local reader status.")
         XCTAssertEqual(try row(.detectedReaders).subtitle.chinese, "本地读取器的只读状态。")
         XCTAssertEqual(try row(.menuDisplay).subtitle.chinese, "自动：平时只显示图标，额度偏低时才显示数字；也可选仅图标、最紧的百分比或并列两个窗口。")
-        XCTAssertEqual(try row(.openShortcut).title.chinese, "打开驾驶舱快捷键")
-        XCTAssertEqual(try row(.opening).title.chinese, "打开驾驶舱方式")
-        XCTAssertEqual(try row(.resetHints).subtitle.chinese, "重置首次提示及打开驾驶舱、额度仪表展开的提示预算。")
+        XCTAssertEqual(try row(.openShortcut).title.chinese, "打开完整面板快捷键")
+        XCTAssertEqual(try row(.opening).title.chinese, "打开完整面板方式")
+        XCTAssertEqual(try row(.resetHints).subtitle.chinese, "重置首次提示及打开完整面板、额度条展开的提示预算。")
         XCTAssertEqual(try row(.reset).subtitle.chinese, "读取到重置时通知。")
         XCTAssertEqual(try row(.expiring).title.english, "Resets expiring")
         XCTAssertEqual(try row(.expiring).title.chinese, "额外重置即将过期")
@@ -26,7 +26,7 @@ final class SettingsCatalogueCopyTests: XCTestCase {
         func row(_ key: SettingKey) throws -> SettingsRow { try XCTUnwrap(rows.first { $0.key == key }) }
         XCTAssertEqual(try row(.autoHide).title.chinese, "鼠标离开后自动收起")
         XCTAssertEqual(try row(.autoHide).title.english, "Auto-collapse when the pointer leaves")
-        XCTAssertEqual(try row(.showDock).title.chinese, "显示额度仪表")
+        XCTAssertEqual(try row(.showDock).title.chinese, "显示额度条")
         for key in [SettingKey.autoHide, .sliverAlert] {
             let text = try row(key)
             XCTAssertFalse(text.title.chinese.contains("隐藏") || text.subtitle.chinese.contains("隐藏"), "\(key)")
@@ -38,8 +38,8 @@ final class SettingsCatalogueCopyTests: XCTestCase {
     func testD56WidgetShortcutRowNamesFindQuotaWidget() throws {
         let rows = try SettingsCatalogue.rows(preferences: .init(), context: .init())
         let row = try XCTUnwrap(rows.first { $0.key == .dockShortcut })
-        XCTAssertEqual(row.title.english, "Find Quota Gauges shortcut")
-        XCTAssertEqual(row.title.chinese, "找到额度仪表快捷键")
+        XCTAssertEqual(row.title.english, "Find Quota Bar shortcut")
+        XCTAssertEqual(row.title.chinese, "找到额度条快捷键")
         XCTAssertFalse(row.title.chinese.contains("隐藏"))
     }
     func testQuotaWindowChoicesUseGlossaryLabelsInBothLanguages() {
@@ -56,7 +56,7 @@ final class SettingsCatalogueCopyTests: XCTestCase {
     @MainActor func testShortcutAccessibilityUsesCockpitGlossaryName() {
         let control = SettingsShortcutControl(key: .openShortcut, chord: .init("O", modifiers: [.command, .shift]))
         control.configure(chord: .init("O", modifiers: [.command, .shift]), language: .chinese)
-        XCTAssertEqual(control.accessibilityLabel(), "打开驾驶舱快捷键")
+        XCTAssertEqual(control.accessibilityLabel(), "打开完整面板快捷键")
     }
 
 }

@@ -47,6 +47,36 @@ extension CommunityCockpitEntryTests {
         return app
     }
 
+    /// D770: the official package `package-neutral.sh --beta-cockpit` writes for the beta channel: the release consent
+    /// identity (helper version, source pins, bundled helper pin), the canonical page in Resources/Cockpit, the entry
+    /// flag and `ModelPlanUpdateChannel`, and NO owner-test marker. `channel: "stable", entryOpen: false` is the stable
+    /// package's shape (`package-neutral.sh` without a mode, updater on), which ships no page.
+    static func betaReleaseShapedApp(at root: URL, helper: URL, official: URL?, channel: String = "beta", entryOpen: Bool = true) throws -> URL {
+        let app = root.appendingPathComponent("ModelPlan.app"), contents = app.appendingPathComponent("Contents")
+        let fm = FileManager.default
+        for dir in ["MacOS", "Helpers", "Resources"] {
+            try fm.createDirectory(at: contents.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        let bundled = contents.appendingPathComponent("Helpers/modelplan")
+        try fm.copyItem(at: helper, to: bundled)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bundled.path)
+        let digest = SHA256.hash(data: try Data(contentsOf: bundled)).map { String(format: "%02x", $0) }.joined()
+        try Data((digest + "\n").utf8).write(to: contents.appendingPathComponent("Resources/modelplan.sha256"))
+        if let official {
+            try fm.copyItem(at: official, to: contents.appendingPathComponent("Resources/Cockpit"))
+            try JSONSerialization.data(withJSONObject: ["edition": "official", "stage": "beta"])
+                .write(to: contents.appendingPathComponent("Resources/build-edition.json"))
+        }
+        let info: [String: Any] = ["CFBundleIdentifier": "ai.modelplan.app", "CFBundleExecutable": "ModelPlan", "CFBundlePackageType": "APPL",
+                                   "ModelPlanEdition": "official", "ModelPlanCockpitEntryEnabled": entryOpen, "ModelPlanUpdateChannel": channel,
+                                   "SUFeedURL": "https://updates.modelplan.ai/macos/appcast.xml",
+                                   "ModelPlanPublicSource": String(repeating: "a", count: 40), "ModelPlanBundledHelperSHA256": digest,
+                                   "ModelPlanHelperVersion": CommunityConsentBundleIdentity.version,
+                                   "ModelPlanSourceHelperSHA256ByArchitecture": CommunityConsentBundleIdentity.sourceSHA256ByArchitecture]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+        return app
+    }
+
     /// Identity gate only: no CLI, no window. Runs in every leg.
     func testOwnerTestIdentityAdmitsOnlyTheMarkedPinnedBundle() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("owner-test-identity-" + UUID().uuidString)
@@ -339,7 +369,7 @@ extension CommunityCockpitEntryTests {
         }
     }
 
-    /// CKP-SHELL-07 / D66 through the normal entry (re-review of #712): the Settings "Cockpit size" a person commits
+    /// CKP-SHELL-07 / D66 through the normal entry (re-review of #712): the Settings "Full Panel size" a person commits
     /// reaches the real cockpit. The setting goes through the settings store and SettingsApplicationCoordinator into the
     /// console's applySettings, the page is opened by the coordinator, and the drawn scale and page zoom follow it, at
     /// open and live when the setting changes on an open cockpit.

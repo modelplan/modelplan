@@ -50,7 +50,10 @@ func TestCopilotHelperProcess(t *testing.T) {
 				result = `{"isAuthenticated":true,"authType":"user"}`
 			}
 		case "account.getQuota":
-			result = copilotQuota
+			result = os.Getenv("MODELPLAN_TEST_COPILOT_QUOTA")
+			if result == "" {
+				result = copilotQuota
+			}
 		case "models.list": // D99: the one method added to the allowlist
 			switch m := os.Getenv("MODELPLAN_TEST_COPILOT_MODELS"); m {
 			case "":

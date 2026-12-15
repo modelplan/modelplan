@@ -69,16 +69,16 @@ func TestFailedRefreshKeepsTheLastGoodWindowsStale(t *testing.T) {
 	}
 }
 
-func TestD692FailedCodexRefreshKeepsWeeklyPastAccountKeep(t *testing.T) {
+func TestD692FailedCodexRefreshKeepsWeeklyUntilTheRetentionCeiling(t *testing.T) {
 	isolateHome(t)
-	for _, elapsed := range []time.Duration{10 * time.Minute, accountKeep + time.Minute} {
+	for _, elapsed := range []time.Duration{10 * time.Minute, accountKeep - time.Minute} {
 		cache := t.TempDir()
 		goodAccount(t, cache, acctNow)
 		if err := RefreshCodexAccount(context.Background(), cache, failingCodex(t), acctNow.Add(elapsed)); err == nil {
 			t.Fatal("a failing Codex reported success")
 		}
 		var report Report
-		applyAccount(&report, cache, acctNow.Add(accountKeep+time.Minute))
+		applyAccount(&report, cache, acctNow.Add(accountKeep-time.Minute))
 		if len(report.Accounts) != 1 {
 			t.Fatalf("accounts %+v", report.Accounts)
 		}
@@ -86,10 +86,10 @@ func TestD692FailedCodexRefreshKeepsWeeklyPastAccountKeep(t *testing.T) {
 		if len(a.Windows) != 1 || a.Windows[0].Kind != "weekly" || !a.retained || !a.ObservedAt.Equal(acctNow) {
 			t.Fatalf("expected the still-current weekly window: %+v", a)
 		}
-		var afterReset Report
-		applyAccount(&afterReset, cache, *a.Windows[0].ResetsAt)
-		if len(afterReset.Accounts) != 0 {
-			t.Fatalf("after the weekly reset: %+v", afterReset.Accounts)
+		var expired Report
+		applyAccount(&expired, cache, acctNow.Add(accountKeep))
+		if len(expired.Accounts) != 0 {
+			t.Fatalf("after the retention ceiling: %+v", expired.Accounts)
 		}
 	}
 }

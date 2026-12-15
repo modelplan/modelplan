@@ -68,6 +68,7 @@ func cockpitRecentSessions(sessions []speed.PerfSession, allowed map[string]bool
 			}
 		} else if raw != "" {
 			entry.Model = cockpitModelID(raw, session.Source, models)
+			entry.ModelDisplay = cockpitUnlistedModelDisplay(entry.Model, raw)
 		}
 		entry.ProjectKind = usageKind(session.Kind())
 		var ref, label *string

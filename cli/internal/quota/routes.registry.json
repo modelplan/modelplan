@@ -313,6 +313,7 @@
     },
     {
       "id": "antigravity.hub",
+      "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",
@@ -458,6 +459,7 @@
     },
     {
       "id": "antigravity.agy_cli",
+      "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "unmigrated",
@@ -499,6 +501,7 @@
     },
     {
       "id": "antigravity.language_server",
+      "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",

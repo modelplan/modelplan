@@ -8,12 +8,14 @@ enum TEEntry: Equatable {
     case markClick
     /// The mark's right-click / control-click menu (spec 1.5).
     case menuOpenDeck, menuOpenGlance, menuClose
-    /// A widget tile: the Deck (操控台) with that subscription selected.
+    /// A widget tile: the Deck (完整面板) with that subscription selected.
     case widgetTile(String)
     /// The widget's top key: the Deck on 全部.
     case widgetTopKey
-    /// Glance's 展开 / 到操控台 key, or ⌘↩ in Glance.
+    /// Glance's 展开 / 到完整面板 key, or ⌘↩ in Glance.
     case glanceToDeck
+    /// A Glance quota row or its keyboard shortcut opens the Deck on that member.
+    case glanceOpenMember(String)
     /// ⌘↩ in the Deck.
     case deckToGlance
     /// The Deck's 收起 key or ⌘W in the Deck.
@@ -22,7 +24,7 @@ enum TEEntry: Equatable {
     case glanceDismiss
     /// Esc in Glance once the page has no layer left to close (spec 3: 预演 → 提醒 → 白线 → 速览).
     case glanceEscape
-    /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成操控台).
+    /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成完整面板).
     case glanceTearOff
 }
 
@@ -60,7 +62,7 @@ enum TEDeckSight: Equatable {
 /// press that arrives while a surface still animates sees where it is going, not where it was.
 enum TEGlanceState: Equatable {
     case closed
-    /// `offersDeck`: its top key reads 到操控台 (the Deck exists elsewhere) instead of 展开.
+    /// `offersDeck`: its top key reads 到完整面板 (the Deck exists elsewhere) instead of 展开.
     case open(origin: TEEntryOrigin, offersDeck: Bool)
     var isOpen: Bool { self != .closed }
 }
@@ -68,7 +70,7 @@ enum TEGlanceState: Equatable {
 enum TEEntryEffect: Equatable {
     case showGlance(TEEntryOrigin, offersDeck: Bool)
     case closeGlance
-    /// Glance grows into the Deck where it is (spec 4: 操控台从来处放大).
+    /// Glance grows into the Deck where it is (spec 4: 完整面板从来处放大).
     case expandGlance(scope: TEDeckScope?)
     case openDeck(TEEntryOrigin, scope: TEDeckScope?)
     /// The Deck is open elsewhere: bring it forward where it is (never pulled onto this display) and flash its edge.
@@ -99,7 +101,10 @@ enum TEEntryRouter {
             case .elsewhere: return [.showGlance(.mark, offersDeck: true)]
             case .closed: return [.showGlance(.mark, offersDeck: false)]
             }
-        case .menuOpenDeck, .glanceToDeck: return deckEntry(.mark, scope: nil, deck: deck, glance: glance)
+        case .menuOpenDeck: return deckEntry(.mark, scope: nil, deck: deck, glance: glance)
+        case .glanceToDeck: return deckEntry(.mark, scope: .all, deck: deck, glance: glance)
+        case .glanceOpenMember(let id):
+            return glance.isOpen ? deckEntry(.mark, scope: .subscription(id), deck: deck, glance: glance) : []
         case .widgetTile(let id): return deckEntry(.widget, scope: .subscription(id), deck: deck, glance: glance)
         case .widgetTopKey: return deckEntry(.widget, scope: .all, deck: deck, glance: glance)
         case .deckToGlance: return deck == .closed ? [] : [.shrinkDeck]

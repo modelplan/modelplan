@@ -537,6 +537,11 @@ func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time
 
 func (s *RefreshScheduler) pacingDeadlineForPlan(source string, manual bool, plan quota.ScopeRefreshPlan) (time.Time, wire.MemberRefreshReason) {
 	at, reason := s.pacingDeadline(source, manual)
+	if plan.Early && reason == wire.MemberRefreshBackoff {
+		// b15-audit1212-f05: the reader state ended this failure back-off (new sign-in or grant);
+		// the plan already carries the five-minute floor, Retry-After and the attempt gate.
+		return time.Time{}, ""
+	}
 	if manual && s.autoReason[source] == wire.MemberRefreshFloor &&
 		plan.ManualAt != nil && plan.ManualAt.Before(plan.At) {
 		floor := s.autoLast[source].Add(30 * time.Second)
@@ -611,20 +616,13 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	credentialBound := original.Credential != nil
 	paths := s.safePaths(rawPaths)
 	if job.member != nil {
-		definition, ok := consent.Definition(job.scope)
-		if !ok {
-			return
-		}
 		view, err := s.config.Backend.Get(s.ctx)
 		if err != nil || view.Stamp != job.stamp {
 			return
 		}
-		matches, routeMembers := matchingMemberCount(view, *job.member)
-		if matches != 1 || (!quota.MemberProfilesAreScoped(definition.Tool) && routeMembers != 1) || liveMemberScope(job.member.RowID, job.member.Route, admission.State(), admission.Mode(), view.Scopes) != job.scope {
-			return
-		}
-		paths, ok = quota.NarrowMemberPaths(paths, definition.Tool, job.member.AccountLocator, job.member.SubscriptionRef)
-		if !ok {
+		var scope string
+		paths, scope = resolveMemberRefresh(paths, view, *job.member, admission)
+		if scope != job.scope {
 			return
 		}
 	}
