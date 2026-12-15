@@ -91,6 +91,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 }
 /* D16.1 ch6 / fc6 and D21 black finish. */
 #cockpit.te-deck:not(.te-panel) { background:none; box-shadow:none; overflow:visible }
+/* Native mode (te-hardware v1): the shell draws the machine, cutouts and printed frames included; the page draws the two glasses.
+   Nothing else is rendered, so the body's lamps and keys cost no frames and are not in the accessibility tree. */
+.te-deck[data-hardware=native] > :not(.te-screen, .te-dot) { display:none!important }
+.te-deck[data-hardware=native] > :is(.te-screen, .te-dot) { background:none; border-color:transparent; box-shadow:none }
 .te-deck > :is(.te-chassis, .te-face) { position:absolute; inset:0; border-radius:inherit; pointer-events:none }
 .te-deck > .te-chassis { background:var(--te-plate-base);
   box-shadow:var(--te-plate-outline-shadow),var(--te-plate-cast-shadow) }

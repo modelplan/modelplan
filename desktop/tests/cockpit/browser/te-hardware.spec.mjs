@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: MIT
+// P2-18: the TE page in native mode. One script runs twice: with real pointer and keyboard events on the web body, and with the
+// te-hardware v1 inputs the Swift shell sends (schema/te-hardware/v1). The page must reach the same state after every step.
+import { readFileSync } from 'node:fs';
+import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { mutators, scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { FIXTURES } from '../fidelity/fixtures.mjs';
+import { appearance, commands, pageId, shell } from '../fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+
+const NOW = new Date('2026-11-04T12:00:00Z');
+const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
+const partIds = new Set(layout.surfaces.flatMap(surface => surface.parts.map(part => part.id)));
+const TIERS = ['L', 'M', 'H', 'XH', 'MAX'];
+const PARTS = { 'key-close': ['te-close'], 'key-all': ['te-all'], 'key-sub-1': ['te-subscription', 0], 'key-sub-2': ['te-subscription', 1],
+  'key-sub-3': ['te-subscription', 2], 'key-sub-4': ['te-subscription', 3], 'key-next': ['te-next'], 'key-alert': ['te-alert'],
+  'key-page-quota': ['te-page-key', 0], 'key-page-usage': ['te-page-key', 1], 'key-page-where': ['te-page-key', 2], 'key-page-models': ['te-page-key', 3],
+  'key-model-1': ['te-model-key', 0], 'key-model-2': ['te-model-key', 1], 'key-model-3': ['te-model-key', 2], 'key-model-more': ['te-model-key', 3],
+  'key-range-today': ['te-range-key', 0], 'key-range-7d': ['te-range-key', 1], 'key-range-30d': ['te-range-key', 2], knob: ['te-dial'] };
+
+const fixture = name => {
+  const { scene, mut } = FIXTURES[name].skin;
+  const made = scenes[scene]();
+  const data = mut ? mut(made.data) : made.data;
+  return { data: data.details?.publication ? withEffortComparisons(data) : data, load: made.load ?? {} };
+};
+
+/** Mounts the built page as main.ts does. `native` hands the skin a port; frames and their cause land in window.frames. */
+async function open(page, { native, name = 'normal', load = {}, data: given }) {
+  const { data, load: sceneLoad } = fixture(name);
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(NOW);
+  await page.goto('/');
+  await page.evaluate(async ({ native, pageId }) => {
+    const [{ CockpitBridge }, { deckModel }, { createTESkin }] = await Promise.all(
+      ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
+    window.sent = []; window.frames = [];
+    const root = document.getElementById('cockpit');
+    const skin = createTESkin('deck', native ? { frame: (frame, input) => window.frames.push(structuredClone({ frame, input })) } : undefined);
+    let bridge;
+    const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
+    bridge = new CockpitBridge(pageId, location.origin, raw => window.sent.push(JSON.parse(raw)),
+      { ...mounted.view, render: (data, now) => skin.render(deckModel(data, now)) }, () => crypto.randomUUID());
+    root.addEventListener('cockpit-deadline', () => bridge.deadlineChanged());
+    bridge.documentHidden(false); bridge.ready();
+    window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true });
+    window.hardware = skin.hardware;
+  }, { native, pageId });
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, theme: 'day' }, shell, ...sceneLoad, ...load })).toBe(true);
+  if (native) await page.evaluate(() => window.hardware.view('deck-1', 3));
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data: given ?? data })).toBe(true);
+  await page.evaluate(() => document.fonts.ready);
+  let gen = 0, sequence = 100;
+  const input = (event, view = {}) => page.evaluate(message => window.hardware.receive(message), { context: 'deck-1', viewRevision: 3, ...view, event });
+  const part = id => page.locator('[data-role=' + PARTS[id][0] + ']').nth(PARTS[id][1] ?? 0);
+  const keyEvent = (key, modifiers = []) => ({ kind: 'key', key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, modifiers, isRepeat: false });
+  const centre = async id => { const box = await part(id).boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+  const web = {
+    press: async id => { await page.mouse.move(...await centre(id)); await page.mouse.down(); },
+    release: () => page.mouse.up(),
+    // A real cancel ends in no click. WebKit offers no trusted pointercancel here, so the pointer leaves the key instead.
+    cancel: async () => { await page.mouse.move(2, 2); await page.mouse.up(); },
+    key: (key, modifiers = []) => page.keyboard.press([...modifiers.map(name => name[0].toUpperCase() + name.slice(1)), key].join('+')),
+    range: index => part(['key-range-today', 'key-range-7d', 'key-range-30d'][index]).click(),
+    // 26 pt a detent on the web dial.
+    drag: async steps => {
+      const [x, y] = await centre('knob');
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x, y - 26 * steps, { steps: 4 }); await page.mouse.up();
+    },
+    tier: index => page.locator('[data-role=te-detent-key]').nth(index).click(),
+    holdStart: async () => { await web.press('knob'); await expect.poll(() => view(page)).toBe('H'); },
+    holdEnd: () => page.mouse.up(),
+    exit: () => page.mouse.click(...knobCentre),
+  };
+  const knobCentre = native ? undefined : await centre('knob');
+  let held;
+  const shellSide = {
+    press: async id => { held = { id, gen: ++gen }; },
+    release: () => input({ kind: 'commit', partId: held.id, pointerGen: held.gen }),
+    cancel: () => input({ kind: 'cancel', partId: held.id, pointerGen: held.gen, reason: 'pointerCancel' }),
+    key: (key, modifiers) => input(keyEvent(key, modifiers)),
+    range: async position => { await input({ kind: 'slider', partId: 'range-lever', phase: 'detentCrossed', position }); await input({ kind: 'slider', partId: 'range-lever', phase: 'committed', position }); },
+    drag: async steps => {
+      const pointerGen = ++gen, at = TIERS.indexOf(await view(page));
+      const drag = (phase, tier) => input({ kind: 'knobDrag', partId: 'knob', pointerGen, mode: 'capCentre', phase, ...(tier ? { tier } : {}) });
+      await drag('began');
+      for (let step = 1; step <= steps; step++) await drag('changed', TIERS[at + step]);
+      await drag('ended', TIERS[at + steps]);
+    },
+    tier: index => input({ kind: 'knobStep', partId: 'knob', tier: TIERS[index] }),
+    // The knob machine shows the real level while held and the preview again after it; both come as tier updates too.
+    holdStart: async () => { await input({ kind: 'knobHold', partId: 'knob', phase: 'started' }); await input({ kind: 'knobStep', partId: 'knob', tier: 'H' }); },
+    holdEnd: async () => { await input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }); await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' }); },
+    exit: () => input({ kind: 'knobPreviewExit', partId: 'knob' }),
+  };
+  return { receive, send, input, keyEvent, do: native ? shellSide : web, nextGen: () => ++gen };
+}
+
+const lastFrame = page => page.evaluate(() => window.frames.at(-1)?.frame);
+const view = async page => {
+  const frame = await lastFrame(page);
+  return frame ? frame.previewTier ?? frame.currentTier ?? null :
+    page.evaluate(() => document.querySelector('[data-role=te-detent].current')?.textContent ?? null);
+};
+
+/** What the user would see and the host was asked: from the web body's DOM, or from the last frame. The glass is read the same way in both. */
+async function trace(page) {
+  return page.evaluate(({ parts, tiers }) => {
+    const root = document.querySelector('[data-role=te-deck]'), frame = window.frames.at(-1)?.frame;
+    const element = ([role, index = 0]) => root.querySelectorAll('[data-role=' + role + ']')[index];
+    const text = selector => root.querySelector(selector).innerText.replace(/\s+/g, ' ').trim();
+    const lit = {}, off = [];
+    let current = null, preview = null, range;
+    if (frame) {
+      for (const { partId, state, breathing } of frame.lamps) lit[partId.replace(/-lamp$/, '')] = state + (breathing ? ' breathing' : '');
+      for (const { partId } of frame.disabled) if (parts[partId]) off.push(partId);
+      current = frame.currentTier ?? null; preview = frame.previewTier ?? null; range = frame.sliderPosition;
+    } else {
+      // The colours the body really paints, so a wrong rule in the frame cannot hide behind the same attribute.
+      const orange = 'rgb(223, 96, 76)', white = ['rgb(240, 240, 236)', 'rgb(246, 246, 242)'];
+      for (const [id, place] of Object.entries(parts)) {
+        const button = element(place);
+        if (button.disabled) off.push(id);
+        if (id === 'knob' || id === 'key-close' || id.startsWith('key-range-')) continue;
+        const own = button.querySelector('.te-running-lamp, .te-reminder-lamp');
+        const style = own ? getComputedStyle(own) : getComputedStyle(button, '::after');
+        const colour = style.backgroundColor;
+        lit[id] = (colour === orange || style.backgroundImage.includes(orange) ? 'orange' : white.includes(colour) ? 'white' : 'off') + (own?.getAnimations().length ? ' breathing' : '');
+      }
+      const shown = root.querySelector('[data-role=te-detent].current')?.textContent ?? null;
+      if (!element(parts.knob).disabled) {
+        current = root.querySelector('[data-role=te-detent].observed')?.textContent ?? null;
+        preview = shown === current ? null : shown;
+      }
+      range = ['key-range-today', 'key-range-7d', 'key-range-30d'].findIndex(id => element(parts[id]).getAttribute('aria-pressed') === 'true');
+    }
+    if (![null, ...tiers].includes(current)) throw Error('unknown tier ' + current);
+    const handle = root.querySelector('[data-role=tape-handle]');
+    return { lit, off: off.sort(), current, preview, range, top: text('.te-top'), lower: text('.te-lower'), dot: root.querySelector('[data-role=te-dot]').textContent,
+      tape: handle && !handle.hidden ? handle.style.left : null,
+      // The haptic is the native knob's own in native mode.
+      asked: window.sent.filter(message => message.type === 'action' && message.action !== 'deckDetent').map(({ action, key }) => key === undefined ? action : action + ':' + key) };
+  }, { parts: PARTS, tiers: TIERS });
+}
+
+/** The scripted interactions of the fidelity harness (#1798, desktop/tests/cockpit/fidelity/scenarios.mjs) and the cases P2-18 adds. */
+const SCRIPTS = {
+  'press and release a subscription key': ['normal', async (t, at) => { await t.press('key-sub-2'); await t.release(); await at('selected'); await t.press('key-all'); await t.release(); await at('all again'); }],
+  'press cancelled': ['normal', async (t, at) => { await t.press('key-sub-2'); await t.cancel(); await at('after cancel'); await t.press('key-sub-3'); await t.release(); await at('next press works'); }],
+  'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
+  'page change during a press': ['normal', async (t, at) => {
+    await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
+    await t.press('key-page-where'); await t.key('3'); await at('third subscription while held'); await t.release(); await at('where');
+  }],
+  'drag two detents, hold to compare, release': ['normal', async (t, at) => {
+    await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
+    await t.drag(2); await at('two detents'); await t.tier(0); await at('label L'); await t.tier(2); await at('label of the current tier');
+  }],
+  'every key, the range and the reminder list': ['warning', async (t, at) => {
+    for (const id of ['key-page-usage', 'key-page-where', 'key-page-models', 'key-page-quota', 'key-alert', 'key-alert', 'key-model-1', 'key-sub-4', 'key-page-usage']) {
+      await t.press(id); await t.release(); await at(id);
+    }
+    for (const index of [2, 0, 1]) { await t.range(index); await at('range ' + index); }
+  }],
+  'keyboard': ['normal', async (t, at) => {
+    for (const key of ['ArrowRight', 'Enter', 'ArrowLeft', 'Escape', 'l', 'Escape', '2', 'ArrowDown', 'ArrowUp', '0', 'q', 't']) { await t.key(key); await at(key); }
+    await t.key('4', ['meta']); await at('command 4');
+  }],
+  ...Object.fromEntries(['pending-consent', 'read-failed', 'stale', 'exhausted'].map(name => ['the ' + name + ' state', [name, async (t, at) => {
+    for (const id of ['key-sub-1', 'key-alert', 'key-all']) { await t.press(id); await t.release(); await at(id); }
+  }]])),
+};
+
+for (const [title, [name, script]] of Object.entries(SCRIPTS)) {
+  test('same states on the web body and the native shell: ' + title, async ({ page }) => {
+    const run = async native => {
+      const side = await open(page, { native, name }), steps = [['rest', await trace(page)]];
+      await script(side.do, async label => steps.push([label, await trace(page)]));
+      return steps;
+    };
+    const web = await run(false), native = await run(true);
+    expect(new Set(web.map(([, state]) => JSON.stringify(state))).size).toBeGreaterThan(1);
+    expect(native).toEqual(web);
+  });
+}
+
+test('close asks the host once, on commit, and leaves the opening and closing to the shell', async ({ page }) => {
+  const { input, nextGen } = await open(page, { native: true });
+  expect(await page.evaluate(() => document.querySelector('[data-role=te-deck]').getAnimations().length)).toBe(0);
+  const closes = () => page.evaluate(() => window.sent.filter(message => message.action === 'close').length);
+  const pointerGen = nextGen();
+  await input({ kind: 'cancel', partId: 'key-close', pointerGen, reason: 'slidOff' });
+  expect(await input({ kind: 'commit', partId: 'key-close', pointerGen })).toBe(false);
+  expect(await closes()).toBe(0);
+  await input({ kind: 'commit', partId: 'key-close', pointerGen: nextGen() });
+  expect(await closes()).toBe(1);
+});
+
+test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
+  const { input } = await open(page, { native: true, name: 'multi-page' });
+  const sequence = [
+    { kind: 'commit', partId: 'key-next', pointerGen: 1 }, { kind: 'commit', partId: 'key-alert', pointerGen: 2 },
+    { kind: 'commit', partId: 'key-page-usage', pointerGen: 3 }, { kind: 'cancel', partId: 'key-close', pointerGen: 4, reason: 'escape' },
+    { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 },
+  ];
+  for (const event of sequence) expect(await input(event)).toBe(true);
+  const first = await trace(page), count = await page.evaluate(() => window.frames.length);
+  expect(first.lit['key-page-usage']).toBe('orange');
+  for (const event of sequence.slice(0, 3)) expect(await input(event), event.partId).toBe(false);
+  expect(await page.evaluate(() => window.frames.length)).toBe(count);
+  for (const event of sequence.slice(3)) await input(event);
+  expect(await trace(page)).toEqual(first);
+});
+
+test('a cancelled knob drag returns to the preview it started from and its leftovers do not count', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  const drag = (pointerGen, phase, tier) => input({ kind: 'knobDrag', partId: 'knob', pointerGen, mode: 'rim', phase, ...(tier ? { tier } : {}) });
+  await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
+  for (const [gen, cancel] of [[1, () => drag(1, 'cancelled')], [2, () => input({ kind: 'cancel', partId: 'knob', pointerGen: 2, reason: 'windowResignedKey' })]]) {
+    await drag(gen, 'began'); await drag(gen, 'changed', 'MAX');
+    expect((await lastFrame(page)).previewTier).toBe('MAX');
+    await cancel();
+    expect(await lastFrame(page)).toMatchObject({ currentTier: 'H', previewTier: 'XH' });
+    expect(await drag(gen, 'ended', 'MAX')).toBe(false);
+    expect((await lastFrame(page)).previewTier).toBe('XH');
+  }
+  // The subject changes under a drag: the old preview does not come back.
+  await drag(3, 'began'); await drag(3, 'changed', 'L');
+  await input({ kind: 'key', key: '2', code: 'Digit2', modifiers: [], isRepeat: false });
+  await drag(3, 'cancelled');
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
+});
+
+test('inputs for another view are refused, and a frame carries the view it was drawn for', async ({ page }) => {
+  const { receive, input, send } = await open(page, { native: true });
+  await input({ kind: 'commit', partId: 'key-sub-2', pointerGen: 1 });
+  const late = await lastFrame(page);
+  expect(late).toMatchObject({ context: 'deck-1', viewRevision: 3 });
+  expect(late.lamps.find(lamp => lamp.partId === 'key-sub-2-lamp').state).toBe('orange');
+  // The barrier arrives while a key is held: its commit still names the old view.
+  expect(await page.evaluate(raw => window.receive(raw), JSON.stringify({ ...JSON.parse(send('clear')), viewRevision: '4' }))).toBe(true);
+  await page.evaluate(() => window.hardware.view('deck-1', 4));
+  const cleared = await lastFrame(page);
+  expect(cleared.viewRevision).toBe(4);
+  expect(cleared.lamps.filter(lamp => lamp.state !== 'off').map(lamp => lamp.partId)).toEqual(['key-all-lamp', 'key-page-quota-lamp']);
+  expect(await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 2 })).toBe(false);
+  expect(await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 2 }, { context: 'deck-0', viewRevision: 4 })).toBe(false);
+  expect(await lastFrame(page)).toEqual(cleared);
+  expect(await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 2 }, { viewRevision: 4 })).toBe(true);
+  // The shell's rule for a late frame, as the bridge must apply it: only the stamp tells, because the old frame looks complete.
+  const frames = [cleared, late, await lastFrame(page)];
+  const shown = frames.reduce((held, frame) => frame.context === held.context && frame.viewRevision === held.viewRevision ? frame : held);
+  expect(shown).toEqual(frames[2]);
+  void receive;
+});
+
+test('every accepted input is answered by one frame that names it; a repaint without a change sends none', async ({ page }) => {
+  const { receive, input } = await open(page, { native: true });
+  const count = () => page.evaluate(() => window.frames.length);
+  for (const event of [{ kind: 'commit', partId: 'key-page-usage', pointerGen: 1 }, { kind: 'commit', partId: 'key-next', pointerGen: 2 },
+    { kind: 'knobEndStop', partId: 'knob', direction: 'increase' }, { kind: 'slider', partId: 'range-lever', phase: 'detentCrossed', position: 2 },
+    { kind: 'focusChanged', partId: 'knob' }]) {
+    const before = await count();
+    expect(await input(event)).toBe(true);
+    expect(await count(), event.kind).toBe(before + 1);
+    expect(await page.evaluate(() => window.frames.at(-1).input.event)).toEqual(event);
+  }
+  const before = await count();
+  expect(await receive('tick', { nowUnixMs: String(NOW.getTime() + 1000), reason: 'deadline' })).toBe(true);
+  expect(await count()).toBe(before);
+  expect(await receive('shell', { ...shell, range: '30d' })).toBe(true);
+  expect(await count()).toBe(before + 1);
+  expect(await page.evaluate(() => window.frames.at(-1))).toMatchObject({ frame: { sliderPosition: 2 } });
+});
+
+test('frames name parts of the layout and give a reason for every locked one', async ({ page }) => {
+  for (const name of ['normal', 'pending-consent', 'multi-page']) {
+    const { receive } = await open(page, { native: true, name });
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+      const frame = await lastFrame(page);
+      expect(frame.lamps.map(lamp => lamp.partId).filter(id => !partIds.has(id))).toEqual([]);
+      expect(frame.lamps).toHaveLength(15);
+      expect(frame.disabled.map(part => part.partId).filter(id => !partIds.has(id) && !/^knob-tier-/.test(id))).toEqual([]);
+      expect(frame.disabled.every(part => part.reason.length > 0)).toBe(true);
+      expect(frame.a11ySummary.length).toBeGreaterThan(0);
+    }
+  }
+});
+
+test('a tier the model does not publish is named and refused', async ({ page }) => {
+  const { data } = fixture('normal');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.filter(level => !['xhigh', 'max'].includes(level.effort));
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const frame = await lastFrame(page);
+  expect(frame.disabled.map(part => part.partId).filter(id => id.startsWith('knob-'))).toEqual(['knob-tier-xh', 'knob-tier-max']);
+  expect(await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' })).toBe(true);
+  expect(await lastFrame(page)).toEqual(frame);
+});
+
+test('the native page draws its two glasses exactly as the web body does, and nothing else', async ({ page }) => {
+  const glass = [{ x: 108, y: 56, width: 448, height: 352 }, { x: 360, y: 424, width: 68, height: 80 }];
+  for (const name of ['normal', 'pending-consent', 'read-failed', 'warning', 'exhausted', 'multi-page']) for (const theme of ['day', 'night']) {
+    const shots = {};
+    for (const native of [false, true]) {
+      const side = await open(page, { native, name, load: { appearance: { ...appearance, theme } } });
+      shots[native] = [];
+      for (const step of ['rest', 'key-sub-1', 'key-page-usage', 'key-page-where', 'key-page-models', 'preview']) {
+        if (step === 'preview') await side.do.tier(3);
+        else if (step !== 'rest') { await side.do.press(step); await side.do.release(); }
+        await page.mouse.move(2, 2);
+        await page.evaluate(() => document.getAnimations().filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime)).forEach(animation => animation.finish()));
+        for (const clip of glass) shots[native].push([step, (await page.screenshot({ clip })).toString('base64')]);
+      }
+    }
+    const different = await page.evaluate(async ([web, native]) => {
+      const pixels = async png => {
+        const image = new Image(); image.src = 'data:image/png;base64,' + png; await image.decode();
+        const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }), g = canvas.getContext('2d');
+        g.drawImage(image, 0, 0);
+        return g.getImageData(0, 0, image.width, image.height).data;
+      };
+      const list = [];
+      for (const [index, [step, png]] of web.entries()) {
+        const [a, b] = [await pixels(png), await pixels(native[index][1])];
+        let count = 0, first;
+        for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) { count++; first ??= [i / 4, a[i], b[i]]; }
+        if (count) list.push([step, index % 2 ? 'small' : 'big', count, first]);
+      }
+      return list;
+    }, [shots.false, shots.true]);
+    expect(different, name + ' ' + theme).toEqual([]);
+  }
+  // Outside the two glasses the page is clear, and no key of the body can be reached.
+  const drawn = await page.evaluate(() => [...document.querySelectorAll('[data-role=te-deck] > *')].filter(element => element.getClientRects().length).map(element => element.dataset.role));
+  expect(drawn).toEqual(['te-screen', 'te-dot']);
+  const shot = await page.screenshot({ omitBackground: true });
+  const opaque = await page.evaluate(async ({ png, glass }) => {
+    const image = new Image(); image.src = 'data:image/png;base64,' + png; await image.decode();
+    const canvas = Object.assign(document.createElement('canvas'), { width: 580, height: 528 }), g = canvas.getContext('2d');
+    g.drawImage(image, 0, 0);
+    const { data } = g.getImageData(0, 0, 580, 528);
+    let outside = 0;
+    for (let y = 0; y < 528; y++) for (let x = 0; x < 580; x++)
+      if (data[(y * 580 + x) * 4 + 3] && !glass.some(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)) outside++;
+    return outside;
+  }, { png: shot.toString('base64'), glass });
+  expect(opaque).toBe(0);
+});
+
+test('focus leaves the glass at either end and comes back to the key that opened the tour', async ({ page }) => {
+  const { receive, input, keyEvent } = await open(page, { native: true });
+  const directive = () => page.evaluate(() => window.frames.at(-1).frame.focus);
+  // Arrow keys walk the subscription keys: the shell owns that focus.
+  await input({ kind: 'focusChanged', partId: 'key-sub-1' });
+  await input(keyEvent('ArrowDown'));
+  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'key-sub-2' });
+  await input(keyEvent('ArrowDown'));
+  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'key-sub-3' });
+  await input({ kind: 'focusChanged', partId: 'key-sub-3' });
+  expect(await directive()).toBeUndefined();
+
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  const stops = await page.evaluate(() => [...document.querySelectorAll('.te-screen button:not(:disabled), .te-screen [tabindex="0"]')].length);
+  for (let step = 0; step < stops; step++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.querySelector('.te-screen').contains(document.activeElement))).toBe(true);
+  }
+  await page.keyboard.press('Tab');
+  expect(await directive()).toEqual({ kind: 'focusExit', partId: 'lcd-main', direction: 'next' });
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
+  await input({ kind: 'focusChanged', partId: 'key-alert' });
+  expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
+  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
+  const locked = await lastFrame(page);
+  expect(new Set(locked.disabled.map(part => part.partId))).toEqual(new Set([...Object.keys(PARTS), 'range-lever']));
+  const before = await trace(page);
+  for (const event of [{ kind: 'commit', partId: 'key-page-usage', pointerGen: 50 }, { kind: 'knobStep', partId: 'knob', tier: 'MAX' }, { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 }]) await input(event);
+  expect(await trace(page)).toEqual(before);
+  await input(keyEvent('Escape'));
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'teTourDone').length)).toBe(1);
+  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'key-alert' });
+  expect((await lastFrame(page)).disabled.map(part => part.partId)).not.toContain('key-page-usage');
+});
+
+test('without a port the page is the web body', async ({ page }) => {
+  await open(page, { native: false });
+  expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
+});
+void mutators;

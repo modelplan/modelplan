@@ -7,6 +7,7 @@ import { INITIAL_RANGE } from '../../range.js';
 import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
 import { glanceResetDeadline } from './glance.js';
+import { mountHardware, type HardwarePort } from './hardware.js';
 import type { TEForm } from './index.js';
 import { act, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
@@ -18,23 +19,25 @@ import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { nextUsageDeadline } from './usage.js';
 
-export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm) {
+export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
   let deliveredAt = 0;
-  c.refresh = () => refresh(c, deliveredAt);
+  c.refresh = () => { refresh(c, deliveredAt); c.hardware?.changed(); };
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
-  c.tour = mountTETour(c.root, c.screen, () => c.actions.action('teTourDone'), c.abort.signal);
+  c.tour = mountTETour(c.root, c.screen, () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
   c.top = c.screen.firstElementChild as HTMLElement;
   c.lower = c.screen.lastElementChild as HTMLElement;
   c.subKeys = c.buttons('te-subscription');
   c.modelButtons = c.buttons('te-model-key');
-  const resetDial = wireInput(c);
+  const releaseDial = wireInput(c);
+  const resetDial = () => { releaseDial(); c.hardware?.dropDrag(); };
   if (!c.glance) wireTape(c);
   wireKeyPress(c);
+  if (port) c.hardware = mountHardware(c, port);
 
   const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
@@ -122,6 +125,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   };
   return {
     view,
+    hardware: c.hardware,
     render(value: DeckModel) {
       c.model = value;
       deliveredAt = value.now;
