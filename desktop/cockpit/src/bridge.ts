@@ -244,7 +244,7 @@ export class CockpitBridge {
   }
   /** P2-22: the view hardware inputs must name and frames carry; CockpitBridgeState.hardwareView builds the same string. */
   private hardwareView():void {
-    const c=this.context;if(c)this.view.hardware?.view(`${c.sessionId}/${c.generation}/${c.storeEpoch}`,Number(c.viewRevision));
+    const c=this.context;if(c)this.view.hardware?.view(`${this.pageId}/${c.sessionId}/${c.generation}/${c.storeEpoch}`,Number(c.viewRevision));
   }
   /** P2-22: posts a frame of the native mode. The host shows it only if `through` covers every input it has sent. */
   hardwareFrame(frame:HardwareFrame):void {if(!this.ended)this.emit('hardwareFrame',this.requestId(),{through:this.hardwareThrough,frame});}

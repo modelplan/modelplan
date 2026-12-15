@@ -7,7 +7,7 @@ import { conforms } from '../../../cockpit/.tmp/compiled/src/schema.js';
 import { definitions } from '../../../cockpit/.tmp/compiled/generated/hardware.js';
 import { appearance, commands, pageId, sessionId, shell, source } from '../fixture.mjs';
 
-const CONTEXT = sessionId + '/41/epoch-z';
+const CONTEXT = [pageId, sessionId, '41', 'epoch-z'].join('/');
 const commit = (pointerGen, partId = 'key-next') => ({ kind: 'commit', partId, pointerGen });
 
 /** A page whose hardware toggles a lamp for every input it takes, so an input applied twice shows. */
@@ -115,9 +115,9 @@ test('clear starts a new view: old inputs are refused, the old picture keeps the
   assert.equal(f.bridge.clear(f.send('clear', next), source), true);
   const order = f.posted.slice(2).map(message => [message.type, message.viewRevision, message.frame?.viewRevision]);
   assert.deepEqual(order, [['hardwareFrame', '3', 3], ['cleared', '4', undefined], ['hardwareFrame', '4', 4]]);
-  assert.equal(f.frames().at(-1).frame.context, sessionId + '/42/epoch-z');
+  assert.equal(f.frames().at(-1).frame.context, [pageId, sessionId, '42', 'epoch-z'].join('/'));
   assert.equal(f.receive(old), false);
-  assert.equal(f.receive(f.input(commit(1), { head: next, context: sessionId + '/42/epoch-z', viewRevision: 4 })), true);
+  assert.equal(f.receive(f.input(commit(1), { head: next, context: [pageId, sessionId, '42', 'epoch-z'].join('/'), viewRevision: 4 })), true);
   assert.equal(f.taken.length, 1);
 });
 
