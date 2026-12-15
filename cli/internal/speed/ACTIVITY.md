@@ -22,11 +22,19 @@ names a Z.ai or BigModel endpoint. Of that file only `model.main` and that provi
 `options.baseURL` are decoded; an unchanged file is not read again. A ZCode turn binds to that
 account only when it started at or after both the moment that account became the route's
 current one and the moment the main model was switched to the GLM endpoint, each bounded by the
-modification time of the file that recorded the switch (a turn whose start is beyond the tail
-uses its oldest record there); a new ZCode session in the performance ledger (b11-owner-7) binds
+modification time of the file that recorded the switch (a turn whose start no sample saw binds
+to nothing); a new ZCode session in the performance ledger (b11-owner-7) binds
 only by a request started after that moment. A reading binds only while one of its windows has not
 reset, and never while ModelPlan's connections file selects another GLM source. Records pair on
-the turn id alone; a session id on any record of the turn names its session.
+the turn id alone, over all ZCode logs together (ZCode starts a new log every day, so a turn can
+start in one file and complete in the next); a session id on any record of the turn names its
+session. A completion settles its turn unless the same turn started again after it. A turn id
+that records give to different sessions is ambiguous: a record without a session id then settles
+none of them.
+
+The consent store is asked again immediately before every open of a provider file here: ZCode's
+CLI config and each session log. A sample whose permission was withdrawn after it was captured
+opens nothing more and publishes nothing.
 All raw buffers are transient, never logged or placed in the verdict cache.
 The only content inspection is fixed Claude prefix comparisons: the interruption marker and the
 local slash-command markers (`<local-command-caveat>`, `<local-command-stdout>`,

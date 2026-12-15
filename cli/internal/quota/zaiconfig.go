@@ -237,6 +237,9 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 		e.Plan = ""
 		return e, ""
 	}
+	if !zaiReadAdmitted(ctx) {
+		return codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: zaiConfigNext("consent_required")}, ""
+	}
 	region, key, state, code := zaiConfiguredKeyCode(source)
 	if state != "" {
 		return codexbarEntry{Status: "error", ErrorCode: code, Error: zaiConfigNext(state)}, ""

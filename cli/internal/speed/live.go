@@ -363,7 +363,7 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 				continue
 			}
 			// Reuse the decisive lifecycle parser without changing token/rate eligibility.
-			if verdicts, err := readActivityTail(log, fi, now); err == nil && len(verdicts) == 1 && !verdicts[0].RecordAt.Before(l.start(log.Source)) {
+			if verdicts, _, err := readActivityTail(log, fi, now); err == nil && len(verdicts) == 1 && !verdicts[0].RecordAt.Before(l.start(log.Source)) {
 				for j := range l.Live {
 					if l.Live[j].Key == fileKey(log.Path) && l.Live[j].Source == log.Source && sameEpoch(l.Live[j].GrantEpoch, currentEpoch(l.admission, log.Source)) {
 						v := verdicts[0].TurnActivity

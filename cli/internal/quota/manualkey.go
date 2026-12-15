@@ -379,6 +379,9 @@ func fetchManualKey(ctx context.Context, c *http.Client, provider string, k Manu
 // Z_AI_API_KEY), read on this Mac only to compare with the entered key. "" when there is none.
 func detectedZaiKey(p Paths, x Selection) string {
 	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil {
+		if g.StillValid != nil && !g.StillValid() {
+			return ""
+		}
 		_, key, state, _ := zaiConfiguredKeyCode(*g.ConfigSource)
 		if state != "" {
 			return ""

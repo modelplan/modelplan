@@ -34,6 +34,9 @@ import (
 //     holds a verified, current reading of the account signed in now (ZCodeSubscription: ModelPlan's
 //     cache and file metadata only);
 //  3. ZCode's main model is configured against a Z.ai or BigModel endpoint (ZCodeStorefront).
+//
+// admission was captured by the caller before this ran. The one file opened here, ZCode's CLI config,
+// is opened only while the consent store is still the captured one (macrevb-1641-1).
 func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (root, ref string, since time.Time) {
 	home, _ := os.UserHomeDir()
 	scope := consent.ScopeZaiLocalHistory
@@ -49,7 +52,7 @@ func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (ro
 		zcodeForgetCutoffs(cache, home)
 		return "", "", time.Time{}
 	}
-	storefront, glmSince := zcodeStorefrontSince(home)
+	storefront, glmSince := zcodeStorefrontSince(home, func() bool { return consent.CurrentFence(admission.Fence()) })
 	if storefront == "" {
 		return "", "", time.Time{}
 	}
@@ -119,16 +122,17 @@ func ZCodeCLIConfig(home string) string { return filepath.Join(home, ".zcode", "
 // Privacy: callers ask only after the user's ZCode consent and a verified ZCode account
 // (app_activity.go). Only model.main and that provider's options.baseURL are decoded; any key
 // the file holds is never decoded or kept, and the buffer is cleared. An unchanged file
-// (size, modification time, mode) is not opened again.
-func ZCodeStorefront(home string) string {
-	storefront, _ := zcodeStorefrontSince(home)
+// (size, modification time, mode) is not opened again. admit is the live consent check, asked
+// immediately before every open; when it refuses, nothing is opened or remembered.
+func ZCodeStorefront(home string, admit func() bool) string {
+	storefront, _ := zcodeStorefrontSince(home, admit)
 	return storefront
 }
 
 // zcodeStorefrontSince is ZCodeStorefront with the moment ZCode's main model was switched to that
 // storefront (ZC-5): the config file's modification time when this process first saw it there, or
 // saw it change to it; a rewrite that keeps the storefront keeps the moment.
-func zcodeStorefrontSince(home string) (string, time.Time) {
+func zcodeStorefrontSince(home string, admit func() bool) (string, time.Time) {
 	if home == "" {
 		return "", time.Time{}
 	}
@@ -145,6 +149,9 @@ func zcodeStorefrontSince(home string) (string, time.Time) {
 	last, seen := zcodeStorefrontSeen.Load(path)
 	if seen && last.(zcodeStorefrontMemo).meta == meta {
 		return last.(zcodeStorefrontMemo).storefront, last.(zcodeStorefrontMemo).since
+	}
+	if !admit() {
+		return "", time.Time{}
 	}
 	b, status := readBounded(path, zcodeCLIConfigLimit)
 	if status != "" {

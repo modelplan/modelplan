@@ -403,12 +403,19 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	var registry struct {
 		Provider map[string]zcodeProvider `json:"provider"`
 	}
+	// Each file is opened only while the read's grant still stands (macrevb-1641-1).
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
+	}
 	b, err := zcodeLoginRead(filepath.Join(dir, "setting.json"))
 	if err != nil {
 		return zcodeLogin{}, errorCode(err)
 	}
 	if json.Unmarshal(b, &settings) != nil {
 		return zcodeLogin{}, "parse_error"
+	}
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
 	}
 	if b, err = zcodeLoginRead(filepath.Join(dir, "config.json")); err != nil {
 		return zcodeLogin{}, errorCode(err)
@@ -422,6 +429,9 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	}
 	family, region, kind, provider, start := sel.family, sel.region, sel.kind, sel.provider, sel.start
 	var store map[string]any
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
+	}
 	if b, err = zcodeLoginRead(filepath.Join(dir, "credentials.json")); err == nil {
 		if json.Unmarshal(b, &store) != nil {
 			store = nil
@@ -492,6 +502,9 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 		if zcodeJWTExpired(login.credential, now) {
 			return zcodeLogin{}, "login_expired"
 		}
+		if !zaiReadAdmitted(ctx) {
+			return zcodeLogin{}, "consent_required"
+		}
 		login.deviceMid = zcodeDeviceMid(dir)
 	} else {
 		switch {
@@ -513,6 +526,9 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 		}
 	}
 	if format == "os" && keychain.StillValid != nil && !keychain.StillValid() {
+		return zcodeLogin{}, "consent_required"
+	}
+	if !zaiReadAdmitted(ctx) { // the reset tokens' device id is one more file
 		return zcodeLogin{}, "consent_required"
 	}
 	login.reset = zcodeResetCredentials(store, open, family, kind, dir, now)

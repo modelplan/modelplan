@@ -13,7 +13,7 @@
       "ours": [
         {
           "path": "cli/internal/quota/zaiconfig.go",
-          "lines": "266-345",
+          "lines": "269-348",
           "covers": "provider file path and selected-key parse (zcodeProviderKey)"
         },
         {
@@ -106,7 +106,7 @@
           "behaviour": "the key comes from ZCode's provider_config.json (selected rule, coding-plan template or access type only)",
           "gap": "no_coverage",
           "reason": "no reference app reads provider_config.json: searched CodexBar, Pulse, Token Monitor and ccusage at the pins for provider_config (only Bifrost's unrelated provider_configs matched); the references read env keys, key files or ZCode's sign-in store",
-          "ours": "cli/internal/quota/zaiconfig.go:279"
+          "ours": "cli/internal/quota/zaiconfig.go:282"
         },
         {
           "behaviour": "no BIGMODEL_/ZHIPU_/GLM_ env keys or ~/.config key files are harvested",
@@ -118,7 +118,7 @@
           "behaviour": "after a provider-file rewrite the kept reading is hidden until a read checks the key; a failed read whose key looks up to the same verified subscription keeps it stale under the new generation, any other key never borrows it (b8-owner-61)",
           "gap": "privacy",
           "reason": "Pulse keys its cache by account and never re-checks a rewritten key file; G3-21 / macrev2-1284-2: a rewritten file may name another account, so numbers wait for the key check",
-          "ours": "cli/internal/quota/zaiconfig_state.go:322"
+          "ours": "cli/internal/quota/zaiconfig_state.go:328"
         },
         {
           "behaviour": "a moved route generation is read at once, at most once a minute, by the dispatcher, the desktop planner and NativeDue alike (b8-owner-61, macrevb-1413-1)",
@@ -169,12 +169,12 @@
         "ours": [
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "37-82",
+            "lines": "40-69",
             "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint; work binds only from when this account became current (ZC-1)"
           },
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "123-195",
+            "lines": "116-202",
             "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
           },
           {
@@ -184,13 +184,13 @@
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "387",
+            "lines": "395",
             "covers": "ZCode tail"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "516-551",
-            "covers": "per-turn verdict keyed by turn id alone, with the turn's start (ZC-6)"
+            "lines": "519-665",
+            "covers": "per-turn verdict keyed by turn id alone over all logs together, with the turn's start (ZC-6)"
           },
           {
             "path": "cli/cmd/modelplan/app_activity.go",
@@ -243,12 +243,12 @@
         },
         {
           "path": "cli/internal/quota/zcode_login.go",
-          "lines": "389-523",
+          "lines": "390-539",
           "covers": "store read, key choice, mirror rules (readZCodeLogin)"
         },
         {
           "path": "cli/internal/quota/zcode_login.go",
-          "lines": "839-880",
+          "lines": "855-896",
           "covers": "provider-file keyless verdict that hands the zai key scope to this route"
         }
       ],
@@ -313,19 +313,19 @@
           "behaviour": "an account key entry that is present but does not decrypt is login_expired, never the provider mirror",
           "gap": "privacy",
           "reason": "the entry names an account; a mirror may hold whoever wrote it before a switch (Token Monitor's own identityWithoutKey rule, zcodeDiscovery.js:197-210 and 322, applied to a decrypt failure too); no decision id yet (parity audit D!)",
-          "ours": "cli/internal/quota/zcode_login.go:508"
+          "ours": "cli/internal/quota/zcode_login.go:521"
         },
         {
           "behaviour": "a provider_config.json classified keyless keeps this route across rewrites and engine restarts until an admitted scan finds a key (#1348)",
           "gap": "no_coverage",
           "reason": "no reference app has a provider-file key route, so none arbitrates between it and the sign-in",
-          "ours": "cli/internal/quota/zcode_login.go:839"
+          "ours": "cli/internal/quota/zcode_login.go:855"
         },
         {
           "behaviour": "one quota request per read for the selected plan, no billing (Start/Weekend) leg",
           "gap": "privacy",
           "reason": "docs/readers/zai.md:117 one request per read; the pinned request set (cli/internal/readers/request_set.go)",
-          "ours": "cli/internal/quota/zcode_login.go:595"
+          "ours": "cli/internal/quota/zcode_login.go:611"
         },
         {
           "behaviour": "after a reseal the last reading stays stale only while the sealed store's account is unresolved (including a settling read that fails at the Keychain before it opens the store); a resolved other account, a withdrawn scope or the 24 h keep ends it (b8-owner-61, macrevb-1413-2)",
@@ -389,12 +389,12 @@
         "ours": [
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "37-82",
+            "lines": "40-69",
             "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint; work binds only from when this account became current (ZC-1)"
           },
           {
             "path": "cli/internal/quota/zcode_login_storefront.go",
-            "lines": "123-195",
+            "lines": "116-202",
             "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
           },
           {
@@ -404,13 +404,13 @@
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "387",
+            "lines": "395",
             "covers": "ZCode tail"
           },
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "516-551",
-            "covers": "per-turn verdict keyed by turn id alone, with the turn's start (ZC-6)"
+            "lines": "519-665",
+            "covers": "per-turn verdict keyed by turn id alone over all logs together, with the turn's start (ZC-6)"
           },
           {
             "path": "cli/cmd/modelplan/app_activity.go",
@@ -884,7 +884,7 @@
         "ours": [
           {
             "path": "cli/internal/speed/activity.go",
-            "lines": "315-331",
+            "lines": "321-333",
             "covers": "Codex rollout verdict"
           }
         ],

@@ -65,7 +65,8 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		if len(logs) > 0 {
 			bindings = speed.ExistingActivityBindings(cache, a)
 		}
-		values := observer.Observe(ctx, logs, bindings, now)
+		// a was captured before this sample: every log open asks the consent store as it is now.
+		values := observer.ObserveAdmitted(ctx, func() bool { return consent.CurrentFence(a.Fence()) }, logs, bindings, now)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
 			if v.Source == "zcode" && (v.StartedAt.IsZero() || v.StartedAt.Before(zcodeSince)) {

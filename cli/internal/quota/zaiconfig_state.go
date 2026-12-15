@@ -151,6 +151,12 @@ func zaiConfigAdmission(ctx context.Context) (ZaiConfigAccess, string) {
 	return a, ""
 }
 
+// zaiReadAdmitted asks the read's live grant, if it carries one, immediately before a credential file is opened.
+func zaiReadAdmitted(ctx context.Context) bool {
+	a, ok := ctx.Value(zaiConfigAccessKey{}).(ZaiConfigAccess)
+	return !ok || a.StillValid == nil || a.StillValid()
+}
+
 // ReadZaiConfigCache does no detection, subprocess or credential I/O. Expired
 // windows disappear without changing the original capture time or stored read.
 func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiConfigResult {

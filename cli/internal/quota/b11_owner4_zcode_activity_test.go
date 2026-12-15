@@ -301,11 +301,11 @@ func TestB11Owner4ZCodeStorefront(t *testing.T) {
 	}
 	isolateHome(t)
 	home, _ := os.UserHomeDir()
-	if got := ZCodeStorefront(home); got != "" {
+	if got := ZCodeStorefront(home, func() bool { return true }); got != "" {
 		t.Fatalf("no config: %q", got)
 	}
 	writeZCodeCLIConfig(t, home, "https://api.z.ai/v4")
-	if got := ZCodeStorefront(home); got != "global" {
+	if got := ZCodeStorefront(home, func() bool { return true }); got != "global" {
 		t.Fatalf("config: %q", got)
 	}
 	// A linked config is not followed.
@@ -317,7 +317,7 @@ func TestB11Owner4ZCodeStorefront(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip(err)
 	}
-	if got := ZCodeStorefront(home); got != "" {
+	if got := ZCodeStorefront(home, func() bool { return true }); got != "" {
 		t.Fatalf("a linked config was followed: %q", got)
 	}
 }

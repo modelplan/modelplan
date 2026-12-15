@@ -28,82 +28,9 @@ func TestB11OwnerReportsThroughTheAppServer(t *testing.T) {
 	binary := buildObserverBinary(t)
 	for _, route := range []string{"zcode.provider_file_key", "zcode.signin"} {
 		t.Run(route, func(t *testing.T) {
-			home := setupQueryHome(t)
-			cache := filepath.Join(home, "cache")
-			const ref = "fedcba9876543210"
 			now := time.Now().UTC()
-			before := now.Add(-30 * time.Minute) // ZCode's own files are older than its work
-			dir := filepath.Join(home, ".zcode", "v2")
-			put := func(path, body string) {
-				t.Helper()
-				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Chtimes(path, before, before); err != nil {
-					t.Fatal(err)
-				}
-			}
-			allow, keychain := []string{consent.ScopeZaiLocalHistory}, map[string]string(nil)
-			if route == "zcode.signin" {
-				const secret = "synthetic-machine-secret"
-				t.Setenv("ZCODE_CREDENTIAL_SECRET", secret)
-				t.Setenv("Z_AI_API_KEY", "")
-				put(filepath.Join(dir, "setting.json"), `{"providerFamilyDomain":"zai","providerFamilyConnectionSelections":{"zai":{"kind":"individual-coding-plan"}}}`)
-				put(filepath.Join(dir, "config.json"), `{"provider":{"builtin:zai-coding-plan":{"enabled":true,"options":{"apiKey":""}}}}`)
-				store, _ := json.Marshal(map[string]string{
-					"oauth:zai:user_info": b11Seal(t, `{"user_id":"synthetic-user"}`, secret),
-					"account-provider:coding-plan:account:zai-individual-coding-plan:account:synthetic-user:api-key": b11Seal(t, "synthetic-canary", secret),
-				})
-				put(filepath.Join(dir, "credentials.json"), string(store))
-				allow = append(allow, consent.ScopeZaiAccountUsageSavedLogin)
-				keychain = map[string]string{consent.ScopeZaiAccountUsageSavedLogin: "allow"}
-			} else {
-				put(filepath.Join(dir, "provider_config.json"), `{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"glm-plan","templateId":"zai-api","enabled":true,"config":{"access":{"type":"zhipu-coding-plan-api-key","apiKey":"synthetic-canary"}}}]},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]},"defaultModelSelection":{"providerId":"glm-plan","modelId":"glm-5"}}}`)
-			}
-			put(filepath.Join(home, ".zcode", "cli", "config.json"), `{"model":{"main":"glm/glm-5.4"},"provider":{"glm":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}}}}`)
-			s, err := consent.EnsureStore(consent.Path())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "b11-app-server", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
-				ConsentTextVersion: consent.TextVersion, Allow: allow, Keychain: keychain}, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
-				return consent.Record{ReaderID: "native:zai", Backend: "native"}, nil
-			}}); err != nil {
-				t.Fatal(err)
-			}
-			grant, ok := quota.ProductionPathsWithAdmission(cache, version, consent.Capture()).ReaderAccessGrant("zai")
-			if !ok || grant.ConfigSource == nil {
-				t.Fatalf("setup: the %s route is not selected", route)
-			}
-			if route == "zcode.signin" {
-				// The reference an earlier read gave the sign-in.
-				path := filepath.Join(cache, "observed", "subscriptions.json")
-				raw, err := os.ReadFile(path)
-				m := map[string]any{}
-				if err != nil || json.Unmarshal(raw, &m) != nil {
-					t.Fatalf("setup: no subscription map: %v", err)
-				}
-				refs, _ := m["refs"].(map[string]any)
-				if refs == nil {
-					refs = map[string]any{}
-				}
-				refs["synthetic"] = map[string]any{"ref": ref, "basis": "zcode-login:zai", "lastAt": now}
-				m["refs"] = refs
-				writeObserved(t, path, m)
-			}
-			good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": now, "subscriptionRef": ref,
-				"windows": []map[string]any{{"kind": "five_hour", "windowMinutes": 300, "usedPercent": 25.0, "resetsAt": now.Add(time.Hour), "observedAt": now}}}
-			generation := fmt.Sprintf("%x", sha256.Sum256([]byte("modelplan/consent/"+grant.Generation)))
-			if route == "zcode.signin" {
-				good["zcodeLoginGeneration"] = generation
-			}
-			writeObserved(t, filepath.Join(cache, "observed", "zai-config-v1.json"), map[string]any{"schemaVersion": 1, "attemptAt": now, "nextAt": now.Add(time.Hour), "availability": "ok",
-				"loginGeneration": generation, "attemptGeneration": generation, "goodGeneration": generation, "lastGood": good})
-			writeObserved(t, filepath.Join(cache, "observed", "native.json"), map[string]any{"schemaVersion": 1, "observedAt": now, "providers": []any{good}})
-			writeObserved(t, speed.PerfPath(cache), map[string]any{"schemaVersion": 1, "since": now.Add(-time.Hour), "rows": []any{}})
+			const ref = b11Ref
+			home, cache, put := b11RouteHome(t, route, now)
 
 			time.Sleep(1100 * time.Millisecond) // the ledger counts only work started after the local-history grant
 			start := time.Now().UTC()
@@ -166,6 +93,89 @@ func TestB11OwnerReportsThroughTheAppServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+const b11Ref = "fedcba9876543210"
+
+// b11RouteHome is a home signed in to ZCode on one route, with ZCode's local history allowed, a GLM endpoint and a
+// verified reading of b11Ref at now. put writes a file as of half an hour before.
+func b11RouteHome(t *testing.T, route string, now time.Time) (home, cache string, put func(path, body string)) {
+	t.Helper()
+	home = setupQueryHome(t)
+	cache = filepath.Join(home, "cache")
+	before := now.Add(-30 * time.Minute) // ZCode's own files are older than its work
+	dir := filepath.Join(home, ".zcode", "v2")
+	put = func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, before, before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow, keychain := []string{consent.ScopeZaiLocalHistory}, map[string]string(nil)
+	if route == "zcode.signin" {
+		const secret = "synthetic-machine-secret"
+		t.Setenv("ZCODE_CREDENTIAL_SECRET", secret)
+		t.Setenv("Z_AI_API_KEY", "")
+		put(filepath.Join(dir, "setting.json"), `{"providerFamilyDomain":"zai","providerFamilyConnectionSelections":{"zai":{"kind":"individual-coding-plan"}}}`)
+		put(filepath.Join(dir, "config.json"), `{"provider":{"builtin:zai-coding-plan":{"enabled":true,"options":{"apiKey":""}}}}`)
+		store, _ := json.Marshal(map[string]string{
+			"oauth:zai:user_info": b11Seal(t, `{"user_id":"synthetic-user"}`, secret),
+			"account-provider:coding-plan:account:zai-individual-coding-plan:account:synthetic-user:api-key": b11Seal(t, "synthetic-canary", secret),
+		})
+		put(filepath.Join(dir, "credentials.json"), string(store))
+		allow = append(allow, consent.ScopeZaiAccountUsageSavedLogin)
+		keychain = map[string]string{consent.ScopeZaiAccountUsageSavedLogin: "allow"}
+	} else {
+		put(filepath.Join(dir, "provider_config.json"), `{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"glm-plan","templateId":"zai-api","enabled":true,"config":{"access":{"type":"zhipu-coding-plan-api-key","apiKey":"synthetic-canary"}}}]},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]},"defaultModelSelection":{"providerId":"glm-plan","modelId":"glm-5"}}}`)
+	}
+	put(filepath.Join(home, ".zcode", "cli", "config.json"), `{"model":{"main":"glm/glm-5.4"},"provider":{"glm":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}}}}`)
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "b11-app-server", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+		ConsentTextVersion: consent.TextVersion, Allow: allow, Keychain: keychain}, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:zai", Backend: "native"}, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	grant, ok := quota.ProductionPathsWithAdmission(cache, version, consent.Capture()).ReaderAccessGrant("zai")
+	if !ok || grant.ConfigSource == nil {
+		t.Fatalf("setup: the %s route is not selected", route)
+	}
+	if route == "zcode.signin" {
+		// The reference an earlier read gave the sign-in.
+		path := filepath.Join(cache, "observed", "subscriptions.json")
+		raw, err := os.ReadFile(path)
+		m := map[string]any{}
+		if err != nil || json.Unmarshal(raw, &m) != nil {
+			t.Fatalf("setup: no subscription map: %v", err)
+		}
+		refs, _ := m["refs"].(map[string]any)
+		if refs == nil {
+			refs = map[string]any{}
+		}
+		refs["synthetic"] = map[string]any{"ref": b11Ref, "basis": "zcode-login:zai", "lastAt": now}
+		m["refs"] = refs
+		writeObserved(t, path, m)
+	}
+	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": now, "subscriptionRef": b11Ref,
+		"windows": []map[string]any{{"kind": "five_hour", "windowMinutes": 300, "usedPercent": 25.0, "resetsAt": now.Add(time.Hour), "observedAt": now}}}
+	generation := fmt.Sprintf("%x", sha256.Sum256([]byte("modelplan/consent/"+grant.Generation)))
+	if route == "zcode.signin" {
+		good["zcodeLoginGeneration"] = generation
+	}
+	writeObserved(t, filepath.Join(cache, "observed", "zai-config-v1.json"), map[string]any{"schemaVersion": 1, "attemptAt": now, "nextAt": now.Add(time.Hour), "availability": "ok",
+		"loginGeneration": generation, "attemptGeneration": generation, "goodGeneration": generation, "lastGood": good})
+	writeObserved(t, filepath.Join(cache, "observed", "native.json"), map[string]any{"schemaVersion": 1, "observedAt": now, "providers": []any{good}})
+	writeObserved(t, speed.PerfPath(cache), map[string]any{"schemaVersion": 1, "since": now.Add(-time.Hour), "rows": []any{}})
+	return home, cache, put
 }
 
 // b11Seal writes ZCode's "enc:v1:" envelope (quota.zcodeDecrypt).
