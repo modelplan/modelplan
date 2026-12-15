@@ -2735,6 +2735,19 @@
    "wheelIdleMs"
   ]
  },
+ "feedback": {
+  "note": "Haptics and sound (merged interaction spec rows 7 and 8, P2-25). Haptics only at the knob detent, the knob end stop and the lever seat; sound is off by default and silent when no samples are bundled.",
+  "haptic": {
+   "enabledDefault": true,
+   "coalesceMs": 80
+  },
+  "sound": {
+   "enabledDefault": false,
+   "pressSamples": 3,
+   "releaseConflictMs": 30,
+   "startBudgetMs": 10
+  }
+ },
  "declared": {
   "sha256": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e"
  }
