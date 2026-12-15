@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 const now = new Date('2026-11-04T12:00:00Z');
 
@@ -120,7 +121,7 @@ test('F02: a mixed-model recent session cannot outrank its scoped model totals',
   expect(await receive('display', { data })).toBe(true);
   await expect(keys.first()).toHaveAttribute('title', 'Alpha');
   await expect(keys).toHaveCount(1);
-  await expect(keys.first()).toContainText('★M');
+  await expect(page.getByRole('button', { name: 'Effort preview' })).toBeDisabled();
 
   // Bravo can still rank when another verified scope actually reports its usage.
   recent7d.subscriptionProjects.push(scope(claude.subscriptionRef, bravo.id, 100));
@@ -651,7 +652,7 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   const pending = { ...data.projection.rows[0], id: 'test-consent', name: { en: 'Pending Test', zh: '待同意测试' },
     consent: 'unset', state: 'needs_consent', accounts: [], vendorKey: null };
   data.projection.rows = [pending, ...data.projection.rows];
-  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Pending Test' });
   await expect(row).toContainText(/waiting for consent|等你同意/i);
   await expect(row.locator('[data-role=quota-value]')).toHaveCount(0);
@@ -784,7 +785,7 @@ test('TE-05: saved percentage basis changes both the quota value and bar on load
 
 test('D696 and D697: knob preview requests detent feedback only with motion enabled', async ({ page }) => {
   const { receive } = await open(page);
-  expect(await receive('display', { data: readings() })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
   const duration = () => page.locator('.te-dial-index').evaluate(node => getComputedStyle(node).transitionDuration);
@@ -1021,7 +1022,7 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   const { receive } = await open(page);
   const data = readings();
   for (const [i, effort] of data.details.publication.models[0].efforts.entries()) effort.time = 5 + i * 5;
-  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
   const speed = page.locator('[data-role=comparison-value]').last().locator('..');
@@ -1071,7 +1072,7 @@ test('D712: the comparison denominator names the current tier code and zero has 
   low.ability = medium.ability;
   low.time = 5;
   medium.time = 10;
-  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '0.50×', '2.00×']);
   await expect(page.getByText(/相对当前档 M · 同一基准任务/)).toBeVisible();
@@ -1415,14 +1416,14 @@ test('D712: the preview dot matrix names the current tier and clears the legend 
     { effort: 'max', label: 'Max', star: false, ability: 60, cost: 5, time: 18 });
   const current = data.details.recentSessions[0];
   current.effort = 'high';
-  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   const dial = page.locator('[data-role=te-dial]');
   const dot = page.locator('[data-role=te-dot]');
   await expect(dot.getByText('当前 H', { exact: true })).toHaveCount(0);
   await dial.press('ArrowLeft');
   await expect(dot.getByText('当前 H', { exact: true })).toBeVisible();
   current.effort = 'max';
-  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   const currentLabel = dot.getByText('当前 MAX', { exact: true });
   await expect(currentLabel).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -1526,7 +1527,7 @@ for (const [theme, finish, ink] of [
 ]) {
   test(`b14-owner-41: the ${finish} Deck mark uses the same ink as the ModelPlan wordmark`, async ({ page }, testInfo) => {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion: true } });
-    expect(await receive('display', { data: readings() })).toBe(true);
+    expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
     await page.evaluate(() => document.fonts.ready);
 
     const deck = page.locator('[data-role=te-deck]');
