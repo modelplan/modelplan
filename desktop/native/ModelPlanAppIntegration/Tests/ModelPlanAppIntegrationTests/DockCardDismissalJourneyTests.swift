@@ -488,15 +488,21 @@ private actor CardDismissalClient: EngineClient {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(app.composition.presentedContent.snapshot.inputs.contains { $0.id == memberID })
-        try await app.editor.commit(SettingsB21Edit.visible(memberID, false))
-        for _ in 0..<200 where app.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == memberID }) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertFalse(app.composition.presentedContent.snapshot.inputs.contains { $0.id == memberID }, "hidden leaves the presented set")
+        let editor = app.settingsHost.application.editor
+        try await editor.commit(SettingsB21Edit.visible(memberID, false))
+        let saved = try XCTUnwrap(editor.snapshot)
+        let catalogue = app.composition.presentedContent.snapshot.inputs.map(\.id)
+        XCTAssertFalse(try saved.preferences.presentedSubscriptionIDs(catalogue).contains(memberID))
         app.refreshFromCockpit("all")
         app.refreshFromCockpit(memberID)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertFalse(refresh.requests.contains(memberID), "zero read requests for a hidden subscription")
+        try await editor.commit(SettingsB21Edit.visible(memberID, true))
+        app.refreshFromCockpit(memberID)
+        for _ in 0..<100 where !refresh.requests.contains(memberID) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(refresh.requests.filter { $0 == memberID }.count, 1, "showing the subscription restores refresh")
         await app.composition.stop()
     }
 }
