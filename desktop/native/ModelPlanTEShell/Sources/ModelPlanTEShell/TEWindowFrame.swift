@@ -68,10 +68,11 @@ import ModelPlanShellInterface
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
-  public func makeWindow(title: String) -> NSWindow {
+  public func makeWindow(title: String, above widgetLevel: NSWindow.Level? = nil) -> NSWindow {
     let window = TEFrameWindow(contentRect: bounds, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
     install(in: window, title: title)
+    if let widgetLevel { window.level = NSWindow.Level(rawValue: widgetLevel.rawValue + 1) }
     return window
   }
 
@@ -82,6 +83,7 @@ import ModelPlanShellInterface
     window.titleVisibility = .hidden
     window.backgroundColor = .clear
     window.isOpaque = false
+    window.isReleasedWhenClosed = false
     window.standardWindowButton(.zoomButton)?.isEnabled = false
     window.contentMinSize = NSSize(width: surface.width, height: surface.height)
     window.setContentSize(window.contentMinSize)
@@ -92,6 +94,23 @@ import ModelPlanShellInterface
   public func setTitle(_ title: String, in window: NSWindow) {
     window.title = title
     windowTitle.stringValue = title
+  }
+
+  public func setDefaultKey(_ button: NSButton?) {
+    window?.defaultButtonCell?.keyEquivalent = ""
+    window?.defaultButtonCell = button?.cell as? NSButtonCell
+    button?.keyEquivalent = "\r"
+  }
+
+  public func setBodyHeight(_ height: CGFloat, reduceMotion: Bool) {
+    guard let window, height.isFinite, height >= 0 else { return }
+    let header = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
+    let wholeHeight = max(CGFloat(surface.height), height + CGFloat(header))
+    guard abs(bounds.height - wholeHeight) > 0.5 else { return }
+    let content = NSRect(x: 0, y: 0, width: surface.width, height: wholeHeight)
+    let size = window.frameRect(forContentRect: content).size
+    let frame = NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height)
+    window.setFrame(frame, display: true, animate: window.isVisible && !reduceMotion)
   }
 
   public func selectSection(_ id: String) {
@@ -154,12 +173,21 @@ import ModelPlanShellInterface
       return [r.x - apron, r.y - apron, r.w + apron * 2, r.h + apron * 2]
     }
     let height = template.uniforms["uBP"]?[1] ?? 16
+    // The window prototype uses a shallow seam and a subdued selected face.
+    let face: Double = finish == .silver ? 3 : 2
+    let selectedFace = 15
+    if var colors = uniforms["uCol"], colors.count >= 48 {
+      let start = Int(face) * 3
+      let scale = finish == .silver ? 0.94 : 0.80
+      colors.replaceSubrange(selectedFace * 3..<selectedFace * 3 + 3, with: colors[start..<start + 3].map { $0 * scale })
+      uniforms["uCol"] = colors
+    }
     uniforms["uNB"] = [Double(keys.count)]
     uniforms["uB"] = keys.flatMap { box($0, apron: 0) }
-    uniforms["uBP"] = keys.flatMap { [4, height, 3, $0.id == key.selection ? 1 : 0] }
+    uniforms["uBP"] = keys.flatMap { [4, height, $0.id == key.selection ? Double(selectedFace) : face, 0] }
     uniforms["uNW"] = [Double(keys.count + screens.count)]
-    uniforms["uW"] = keys.flatMap { box($0, apron: 2) } + screens.flatMap { box($0, apron: 0) }
-    uniforms["uWP"] = Array(repeating: [6.0, 3, 12, 0], count: keys.count).flatMap { $0 }
+    uniforms["uW"] = keys.flatMap { box($0, apron: 0.5) } + screens.flatMap { box($0, apron: 0) }
+    uniforms["uWP"] = Array(repeating: [4.5, 3, 12, 0], count: keys.count).flatMap { $0 }
       + Array(repeating: [9.0, 3, 7, 4], count: screens.count).flatMap { $0 }
     let scene = TEShellScene(theme: template.theme, source: template.source, browser: template.browser, size: size,
                              pixels: canvas.map { Int(($0 * key.scale).rounded()) }, dpr: key.scale,
