@@ -102,6 +102,7 @@ type RowsSnapshot struct {
 // The standalone desktop projection retains its independent legacy contract.
 type RowsProjection struct {
 	ResetEvents *[]rows.ResetEvent `json:"resetEvents,omitempty" null:"forbidden"`
+	Unread      *UnreadState       `json:"unread,omitempty" null:"forbidden"`
 	// Forecasts is present only for a client that negotiated cockpitForecastV1, so the App can
 	// notify while the cockpit is closed.
 	Forecasts   *[]CockpitForecast `json:"forecasts,omitempty" schema:"maxItems=128" null:"forbidden"`
