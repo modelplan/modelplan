@@ -18,8 +18,16 @@ private actor LifecycleEngine: EngineClient {
     private var starts = 0, stops = 0
     private var consentError: EngineClientError = .unsupportedCapability
     private var consentCalls = 0
+    private var consentTimeout = false
+    private var consentRetry: CheckedContinuation<Void, Never>?
+    private var consentRetryReleased = false
     func consentCount() -> Int { consentCalls }
     func failConsent() { consentError = .protocolViolation }
+    func timeOutFirstConsent() { consentTimeout = true }
+    func releaseConsentRetry() {
+        consentRetryReleased = true
+        consentRetry?.resume(); consentRetry = nil
+    }
     private var holdStop = false
     private var stopGate: CheckedContinuation<Void, Never>?
     func holdNextStop() { holdStop = true }
@@ -86,7 +94,15 @@ private actor LifecycleEngine: EngineClient {
         if starts == 1, let current { try await publish(current) }
         return .init(requestID: .string("synthetic-subscribe-\(starts)"))
     }
-    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { consentCalls += 1; throw consentError }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion {
+        consentCalls += 1
+        if consentTimeout {
+            if consentCalls == 1 { throw EngineClientError.deadlineExceeded(.cancelled) }
+            if !consentRetryReleased { await withCheckedContinuation { consentRetry = $0 } }
+            return .init(requestID: .string("synthetic-consent"))
+        }
+        throw consentError
+    }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -220,6 +236,28 @@ private actor LifecycleEngine: EngineClient {
         try await engine.publishFresh()
         await until({ !app.lifecyclePaused }, "accepted rows restore readiness on the original session")
         XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
+        let (starts, stops) = await engine.counts()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0)
+    }
+
+    func testStartupConsentTimeoutRecoversOnTheSameSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-consent-timeout-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        await engine.makeNextSubscribeBusy()
+        await engine.timeOutFirstConsent()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        for _ in 0..<400 { if await engine.consentCount() >= 2 { break }; try await Task.sleep(for: .milliseconds(5)) }
+        let calls = await engine.consentCount()
+        XCTAssertEqual(calls, 2, "startup retries consent on the connected child")
+
+        try await engine.publishFresh()
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
+        XCTAssertTrue(app.lifecyclePaused, "current rows alone must not release the pause before consent completes")
+        await engine.releaseConsentRetry()
+        await until({ !app.lifecyclePaused }, "accepted consent and rows restore readiness on the original session")
         let (starts, stops) = await engine.counts()
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(stops, 0)
