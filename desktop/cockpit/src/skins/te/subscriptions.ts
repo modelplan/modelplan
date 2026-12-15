@@ -21,6 +21,8 @@ export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
   subscriptionFocus?: string;
   subscriptionPending?: { id: string; action: keyof typeof confirmations };
+  /** The host draws the window chrome (title, Add key, plate and footer): the page is the inside of the black glass only. */
+  systemWindowControls?: boolean;
 };
 
 const isDeclared = (tool: Tool) => tool.id.startsWith('declared:');
@@ -77,6 +79,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
     const routeDetails = (tool: Tool, mode: Route | undefined) =>
       mode === 'key' ? words.secure : tool.location || words.signIn;
+    const host = state.systemWindowControls === true;
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
     const failure = (tool: Tool) => {
@@ -131,15 +134,18 @@ export function subscriptionPanel(post: (message: string) => void) {
               }
               return button(words[action], action, tool.id, 'te-sub-outline');
             }).join('')}</div></div>` : '';
-        const handle = tool.actions.includes('move') ? `<button type="button" draggable="true" data-sub-move="${html(tool.id)}"
-          aria-label="${html(words.move.replace('{name}', () => tool.name))}">⠿</button>` : '';
+        // Prototype row: grip, display checkbox, brand mark and name on one line.
+        const handle = tool.actions.includes('move') ? `<button type="button" class="te-sub-grip" draggable="true" data-sub-move="${html(tool.id)}"
+          aria-label="${html(words.move.replace('{name}', () => tool.name))}"></button>` : '<span></span>';
+        const visible = tool.actions.includes('dismiss') ? `<button type="button" class="te-sub-check" role="checkbox" aria-checked="true"
+          data-sub-action="dismiss" data-sub-id="${html(tool.id)}" aria-label="${html(words.dismiss + ' ' + tool.name)}"></button>` : '<span></span>';
         const summary = `<button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
             <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b>
             <small>${html([tool.plan, routeLabel].filter(Boolean).join(' · '))}</small></span>
           </button>`;
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-sub-row="${html(tool.id)}">
-          ${handle ? `<div style="display:flex;align-items:center">${handle}${summary}</div>` : summary}
+          ${handle}${visible}${summary}
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
             ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${primary ? button(signIn ? words.retryLogin : shortActions[primary],
@@ -147,16 +153,21 @@ export function subscriptionPanel(post: (message: string) => void) {
             signIn ? words.retryLogin : words[primary]) : ''}</div></div>${disclosure}`;
       }).join('') : empty(words.empty, words.emptyHint)) +
       (detected.length ? heading(words.detected, '') + detected.map(tool =>
-        `<div class="te-sub-manage-row"><span>${html(tool.name)}</span><span></span>
-        ${button(words.add, 'pick', tool.id, 'te-sub-outline', words.connect.replace('{name}', () => tool.name))}</div>`).join('') : '') +
+        `<div class="te-sub-manage-row" data-sub-row="${html(tool.id)}"><span></span><span></span>
+        <span class="te-sub-summary"><span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b>
+          <small>${html(tool.localLocation || tool.location)}</small></span></span>
+        <span class="te-sub-status" data-state="${tool.status}">${html(words[tool.status])}</span>
+        <div class="te-sub-row-action">${button(words.add, 'pick', tool.id, 'te-sub-outline', words.connect.replace('{name}', () => tool.name))}</div></div>`).join('') : '') +
       (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>
-        ${dismissed.map(tool => `<div class="te-sub-manage-row"><span class="te-sub-summary">
+        ${dismissed.map(tool => `<div class="te-sub-manage-row"><span></span><span></span><span class="te-sub-summary">
           <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b></span></span>
           <span class="te-sub-status">${html(words[tool.status])}</span>
           <div class="te-sub-row-action">${button(words.restore, 'restore', tool.id, 'te-sub-outline')}</div></div>`).join('')}</details>` : '');
+    const screen = `<div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>`;
     return {
-      add: button(adding ? words.back : words.add, adding ? 'back' : 'add', '', 'te-key'),
-      body: `<div class="te-sub-frame" aria-hidden="true"></div><div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>
+      // With a host-drawn frame the Add key, plate and footer belong to the host; `setAdding` is its way in.
+      add: host ? '' : button(adding ? words.back : words.add, adding ? 'back' : 'add', '', 'te-key'),
+      body: host ? screen : `<div class="te-sub-frame" aria-hidden="true"></div>${screen}
         <p class="te-sub-panel-note">${words.footer}</p>`,
     };
   }
@@ -169,6 +180,8 @@ export function subscriptionPanel(post: (message: string) => void) {
 
   return {
     render,
+    /** The host's Add key (and its Back state) while the page draws no header of its own. */
+    setAdding(value: boolean) { adding = value; selecting = ''; },
     keyMove(id: string, step: number) {
       const order = tools.filter(tool => tool.attached && !tool.dismissed && tool.actions.includes('move')).map(tool => tool.id);
       const index = order.indexOf(id);

@@ -289,7 +289,8 @@ test('D771 b14-owner-11/12: Subscriptions asks for native state and lets a user 
     return [frame.width, frame.height, row.getBoundingClientRect().height,
       row.querySelector('.te-sub-status').getBoundingClientRect().left];
   });
-  expect(d24).toEqual([512, 356, 48, 230]);
+  // The frozen prototype (te-windows-final, subsWin) puts the status column 8 px gap and 132/116 px columns from the right edge.
+  expect(d24).toEqual([512, 356, 48, 252]);
   expect(await receive({ ...state, subscriptionTools: [...accounts, failed] })).toBe(true);
   await page.getByRole('button', { name: /Cursor/ }).press('Enter');
   await page.getByRole('button', { name: '忽略', exact: true }).press('Enter');
@@ -363,4 +364,56 @@ test('P2-43: the opened row keeps history, system permission and update as secon
   await expect(disclosure.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
   await clickControl(page, disclosure.getByRole('button', { name: 'Check for updates' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'update' });
+});
+
+test('P2-43: with a host-drawn frame the page is the black glass only, with the prototype row on one line', async ({ page }) => {
+  await page.setViewportSize({ width: 512, height: 352 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const tool = (id, name, extra = {}) => ({ id, name, plan: 'Pro', status: 'reading', attached: true, routes: ['local'], location: '',
+    last: '', actions: ['move', 'dismiss', 'alias'], ...extra });
+  const state = {
+    version: 1, locale: 'en', theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+    channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', systemWindowControls: true,
+    subscriptionTools: [tool('codex', 'Codex'), tool('claude', 'Claude Code'),
+      tool('gemini', 'Gemini CLI', { attached: false, status: 'waiting', location: '~/.gemini', actions: ['allow'] })],
+  };
+  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
+  // No title, Add key, close key, plate or footer of its own.
+  await expect(page.locator('header, h1, .te-sub-frame, .te-sub-panel-note, .te-panel-close')).toHaveCount(0);
+  const screen = await page.locator('.te-sub-manage-screen').boundingBox();
+  expect([screen.x, screen.y, screen.width, screen.height]).toEqual([0, 0, 512, 352]);
+  // The host's Add key reaches the page through setAdding.
+  expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(true))).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Add a subscription' })).toBeVisible();
+  expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(false))).toBe(true);
+
+  // Prototype row: 48 pt, grip x 10, checkbox x 26, mark x 46, name x 70, all on one line; the plan line leaves room to the next row.
+  const geometry = await page.locator('[data-sub-row=codex]').evaluate(row => {
+    const origin = row.getBoundingClientRect();
+    const at = selector => { const r = row.querySelector(selector).getBoundingClientRect(); return [r.x - origin.x, r.y - origin.y, r.width, r.height]; };
+    const name = at('.te-sub-name b'), plan = at('.te-sub-name small');
+    return { height: origin.height, grip: at('.te-sub-grip'), check: at('.te-sub-check'), mark: at('.te-sub-mark'), name, plan };
+  });
+  expect(geometry.height).toBe(48);
+  expect(geometry.grip.slice(0, 1)).toEqual([10]);
+  expect(geometry.check.slice(0, 1)).toEqual([26]);
+  expect(geometry.mark[0]).toBe(46);
+  expect(geometry.name[0]).toBe(70);
+  expect(Math.abs(geometry.name[1] - 9)).toBeLessThanOrEqual(0.5); // 16 + 14 pt of text centred in a 48 pt row with a 1 pt rule
+  expect(48 - (geometry.plan[1] + geometry.plan[3])).toBeGreaterThanOrEqual(8);
+  const middle = row => row[1] + row[3] / 2;
+  for (const part of [geometry.grip, geometry.check, geometry.mark]) expect(Math.abs(middle(part) - 24)).toBeLessThanOrEqual(1);
+
+  // The display checkbox hides the row through the same native request as the Hide key.
+  await clickControl(page, page.getByRole('checkbox', { name: /Codex/ }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'dismiss' });
+
+  // The Add control of a found tool is a small key, not a box across its column.
+  const add = await page.locator('[data-sub-row=gemini] .te-sub-outline').boundingBox();
+  expect(add.width).toBeLessThan(80);
+  expect(add.height).toBe(18);
 });

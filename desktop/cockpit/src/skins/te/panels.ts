@@ -61,12 +61,16 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     document.documentElement.lang = state?.locale ?? 'en';
     root.dataset.finish = state?.theme === 'night' ? 'black' : 'silver';
     root.dataset.contrast = String(!!state?.contrast);
+    // A host that draws the window chrome (system controls, later the native TE frame) gets the glass only.
+    root.dataset.chrome = kind === 'subscriptions' && state?.systemWindowControls ? 'host' : 'page';
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
     const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
     const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
     const closeButton = state?.systemWindowControls ? '' :
       `<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button>`;
-    root.innerHTML = `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}${closeButton}</header>` +
+    const header = kind === 'subscriptions' && state?.systemWindowControls ? '' :
+      `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}${closeButton}</header>`;
+    root.innerHTML = header +
       (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
         ${toggle('keySounds')}${toggle('haptics')}${toggle('selfTest')}
         ${row('motion', [words.system, words.on, words.off])}${row('contrast', [words.standard, words.more])}
@@ -151,6 +155,13 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     }
   });
   return Object.freeze({
+    /** The host's Add key and its Back state, for a subscription window whose chrome the host draws. */
+    setAdding(value: boolean) {
+      if (!subscriptions || !current) return false;
+      subscriptions.setAdding(value);
+      render(current);
+      return true;
+    },
     receive(value: unknown) {
       if (!snapshot(value)) return false;
       const changed = current?.theme !== value.theme && current !== null;

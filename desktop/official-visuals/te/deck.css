@@ -612,14 +612,21 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   border-bottom:1px solid var(--te-empty); line-height:28px }
 .te-sub-heading h2 { margin:0; font:700 14px var(--te-font) }
 .te-sub-manage-screen small { color:var(--te-muted); font:500 11px/14px var(--te-font) }
-.te-sub-manage-row { display:grid; grid-template-columns:minmax(0,1fr) 150px 128px; align-items:center;
+/* Prototype row (subsWin .sr): grip, display checkbox, brand mark and name on one line. */
+.te-sub-manage-row { display:grid; grid-template-columns:8px 12px minmax(0,1fr) 132px 116px; column-gap:8px; align-items:center;
   height:48px; padding:0 12px 0 10px; border-bottom:1px solid #1a1a1b }
+.te-sub-grip { appearance:none; width:8px; height:12px; padding:0; border:0; font-size:0; cursor:grab;
+  background:radial-gradient(circle,#6a6a67 .9px,transparent 1.1px) 0 0/4px 4px }
+.te-sub-check { appearance:none; box-sizing:border-box; width:12px; height:12px; padding:0; border:1.5px solid var(--te-ink);
+  background:none; cursor:pointer }
+.te-sub-check[aria-checked=true] { background:var(--te-ink); box-shadow:inset 0 0 0 2px var(--te-glass) }
+.te-panel[data-panel=subscriptions] { -webkit-font-smoothing:antialiased }
 .te-sub-manage-row:has(button.te-sub-summary) { cursor:pointer }
 .te-sub-manage-row[data-expanded=true] { box-shadow:inset 3px 0 var(--te-ink) }
 .te-sub-summary, .te-sub-grid button { display:grid; text-align:left; align-items:center;
   font:inherit; color:inherit; padding:0; border:0; background:none; cursor:pointer }
-.te-sub-summary { grid-template-columns:28px minmax(0,1fr) }
-.te-sub-mark .te-vendor { display:block }
+.te-sub-summary { grid-template-columns:16px minmax(0,1fr); column-gap:8px }
+.te-sub-mark .te-vendor { display:block; width:16px; height:16px }
 .te-sub-name b, .te-sub-name small, .te-sub-grid b, .te-sub-grid small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .te-sub-name b { font:700 14px/16px var(--te-font) }
 .te-sub-manage-screen .te-vendor[src$="openai-white.svg"] { transform:scale(1.7) }
@@ -635,7 +642,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   border-radius:1px; font:700 11px/16px var(--te-font); white-space:nowrap; cursor:pointer }
 .te-sub-primary { color:#000; background:var(--te-ink) }
 .te-sub-outline { color:var(--te-ink); background:none }
-.te-sub-disclosure { padding:8px 14px 12px 40px; border-bottom:1px solid var(--te-empty) }
+.te-sub-disclosure { padding:8px 14px 12px 70px; border-bottom:1px solid var(--te-empty) }
 .te-sub-disclosure dl { margin:0 }
 .te-sub-disclosure dl > div { display:grid; grid-template-columns:64px minmax(0,1fr); margin-bottom:6px }
 .te-sub-disclosure dt { color:var(--te-muted) }
@@ -655,6 +662,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-empty b { font-size:14px }
 .te-sub-panel-note { position:absolute; left:20px; right:20px; top:412px; margin:0;
   font:500 11px/14px var(--te-font); color:var(--te-print) }
+
+/* The host draws the title, the Add key, the plate and the footer: the page is the inside of the black glass. */
+#cockpit.te-panel[data-panel=subscriptions][data-chrome=host] { width:100vw; height:100vh; background:var(--te-glass); border-radius:0; box-shadow:none }
+.te-panel[data-chrome=host] .te-sub-manage-screen { position:static; width:100%; height:100%; box-sizing:border-box }
 
 .te-tour-shade, .te-tour-border { position:absolute; border-radius:6px; pointer-events:none }
 .te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .54) }
