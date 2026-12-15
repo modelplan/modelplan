@@ -56,7 +56,7 @@ struct DeckTierTarget {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         guard event.type == .leftMouseDown, event.window === window, event.eventNumber > 0 else { return }
-        input.begin(self, at: location(event))
+        input.begin(self, at: location(event), forceTouch: event.associatedEventsMask.contains(.pressure))
     }
     override func mouseDragged(with event: NSEvent) { input.move(self, to: location(event)) }
     override func mouseUp(with event: NSEvent) { input.end(self, at: location(event)) }
@@ -76,7 +76,10 @@ struct DeckTierTarget {
 
 @MainActor final class DeckInput {
     unowned let deck: NativeDeckMount
-    let clock = TESystemClock()
+    let clock: TEControlClock
+    private let feedback: TEFeedbackCenter
+    var hapticsEnabled: () -> Bool = { false }
+    private var forceTouchSequence = false
     private static let params: TEControlParameters = {
         typealias K = TEDesignParams.KnobAddendum.Values
         typealias L = TEDesignParams.Tok26.Slider
@@ -138,8 +141,11 @@ struct DeckTierTarget {
 
     private var page: WKWebView? { deck.lcd.subviews.first as? WKWebView }
 
-    init(deck: NativeDeckMount) {
+    init(deck: NativeDeckMount, clock: TEControlClock = TESystemClock(),
+         haptics: TEHapticPerforming = TEAppKitHaptics()) {
         self.deck = deck
+        self.clock = clock
+        feedback = TEFeedbackCenter(haptics: haptics, sound: TEBundledSoundPlayer(), clock: clock)
         targets = deck.surface.parts.compactMap { part in
             guard part.lampStyle == .tier,
                   let level = TEEffortLevel(code: part.id.dropFirst("tier-lamp-".count).uppercased()) else { return nil }
@@ -167,7 +173,7 @@ struct DeckTierTarget {
     private func key(_ id: String) -> TEPressControl {
         let kind: TEPressKind = id.hasPrefix("key-sub-") ? .dark :
             (id.hasPrefix("key-page-") ? .light : (id.hasPrefix("key-model-") ? .model : .grey))
-        return .init(id: id, kind: kind, activation: .onRelease)
+        return .init(id: id, kind: kind, activation: id == "key-close" ? .onRelease : .onPress)
     }
     private func turn(_ batch: [TEKnobEvent], _ cause: TEKnobInputs.Cause = .step) {
         for event in TEKnobInputs.events(for: batch, cause: cause) { send(event) }
@@ -314,7 +320,7 @@ struct DeckTierTarget {
     private func outside(_ p: CGPoint, in view: NSView) -> Double {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
-    func begin(_ view: DeckPartView, at p: CGPoint) {
+    func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
         guard deck.lastFrame != nil, view.enabled else { return }
         if held != nil { cancel(.lostCapture) }
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
@@ -327,11 +333,18 @@ struct DeckTierTarget {
             return
         }
         gen = deck.nextPointer()
+        forceTouchSequence = forceTouch
         held = view
         switch view.part.kind {
         case .knob: turn(knob.pointerDown(at: point(p, in: view), button: .primary, pointerId: gen))
         case .slider: shift(lever.pointerDown(x: p.x, trackWidth: view.bounds.width, button: .primary, pointerId: gen))
-        default: keys.pointerDown(key(view.id), button: .primary, pointerId: gen, at: TEPoint(p.x, p.y))
+        default:
+            let events = keys.pointerDown(key(view.id), button: .primary, pointerId: gen, at: TEPoint(p.x, p.y))
+            if events.contains(.activated(view.id)) {
+                refresh()
+                send(.commit(.init(partId: view.id, pointerGen: gen)))
+                return
+            }
         }
         refresh()
     }
@@ -341,6 +354,7 @@ struct DeckTierTarget {
         case .knob:
             let events = knob.pointerMove(to: point(p, in: view), pointerId: gen)
             if knob.dragging, let drag = knob.dragMode {
+                if forceTouchSequence && hapticsEnabled() { feedback.handle(events) }
                 if mode == nil {
                     mode = drag
                     send(.knobDrag(.init(partId: view.id, pointerGen: gen, mode: drag == .rim ? .rim : .capCentre, phase: .began)))
@@ -357,6 +371,10 @@ struct DeckTierTarget {
     func end(_ view: DeckPartView, at p: CGPoint) {
         guard held === view else { return }
         held = nil
+        defer {
+            forceTouchSequence = false
+            feedback.endKnobPush()
+        }
         if let level = heldTier {
             heldTier = nil
             let same = tier(at: view.convert(p, to: deck.controls)) == level
@@ -372,24 +390,31 @@ struct DeckTierTarget {
                 send(.knobDrag(.init(partId: view.id, pointerGen: gen, mode: mode == .rim ? .rim : .capCentre, phase: .ended)))
                 self.mode = nil
             } else { turn(events) }
-        case .slider: shift(lever.pointerUp(pointerId: gen))
+        case .slider:
+            let events = lever.pointerUp(pointerId: gen)
+            if forceTouchSequence && hapticsEnabled() { feedback.handle(events) }
+            shift(events)
         default:
             let events = keys.pointerUp(pointerId: gen, outsideDistance: outside(p, in: view), enabled: view.enabled)
             if events.contains(.activated(view.id)) { send(.commit(.init(partId: view.id, pointerGen: gen))) }
-            else { send(.cancel(.init(partId: view.id, pointerGen: gen, reason: .releasedOutside))) }
+            else if key(view.id).activation == .onRelease {
+                send(.cancel(.init(partId: view.id, pointerGen: gen, reason: .releasedOutside)))
+            }
         }
         refresh()
     }
 
     func cancel(_ source: TECancelSource, reason: HardwareCancelReason? = nil) {
         let target = held
+        forceTouchSequence = false
+        feedback.endKnobPush()
         held = nil
         mode = nil
         heldTier = nil
         keys.cancel(source)
         shift(lever.cancel(source))
         turn(knob.cancel(source), .cancel)
-        if let target {
+        if let target, target.part.kind != .key || key(target.id).activation == .onRelease {
             send(.cancel(.init(partId: target.id, pointerGen: gen,
                                reason: reason ?? HardwareCancelReason(rawValue: source.rawValue) ?? .pointerCancel)))
         }
