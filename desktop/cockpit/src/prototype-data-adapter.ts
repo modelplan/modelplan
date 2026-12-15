@@ -64,6 +64,13 @@ export function currentWindow(account:WireAccount,window:WireWindow,now:number):
 export function beforeDisplayDeadline(window:WireWindow,now:number):boolean {
  return !window.displayUntil || !(Date.parse(window.displayUntil)<=now);
 }
+// Q1: the wallet carries its own engine deadline, independent of the windows and of nextChangeAt. Past it the wallet is gone
+// (no credits at all), so every consumer of the recomputed row sees one rule. No deadline (older engine) changes nothing.
+export function withoutExpiredCredits(account:WireAccount,now:number):WireAccount {
+ const until=account.credits?.displayUntil;
+ if(!account.credits||!until||!(Date.parse(until)<=now))return account;
+ const {credits:_credits,...rest}=account;return rest as WireAccount;
+}
 // Minutes until the engine's forecast run-out. Only a current window qualifies, and a forecast that has
 // passed or no longer falls before a known reset is not shown. WP-03: the engine also forecasts a window whose reset time
 // is unknown (from the burn rate); `unknownReset` admits that one (the alert model, ALR-51), with no reset to beat.

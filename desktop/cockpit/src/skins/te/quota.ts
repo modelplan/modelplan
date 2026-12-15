@@ -2,7 +2,7 @@
 import type { WireAccount, WireCockpitData, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
-import { beforeDisplayDeadline, currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
+import { beforeDisplayDeadline, currentWindow, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
@@ -26,6 +26,8 @@ export interface QuotaRow {
   failed: boolean;
   stale: boolean;
   observed: number;
+  /** The wallet's own display deadline (ms), kept after the wallet is dropped; NaN when none. */
+  walletUntil: number;
   workingUntil: number | null;
   windows: QuotaWindow[];
 }
@@ -81,7 +83,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   const signalDeadline = Math.max(...(account?.activity ?? []).filter(activity => activity.bindingVerified &&
     activity.subscriptionRef === account?.subscriptionRef && time(activity.recordAt) <= now)
     .map(activity => time(activity.recordAt) + STALE_MS));
-  return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent ? undefined : account, consent, failed, stale, observed, windows };
+  return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), consent, failed, stale, observed, windows };
 }
 
 export function slots(windows: QuotaWindow[]): (QuotaWindow | undefined)[] {
@@ -130,7 +132,7 @@ export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS,
-    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), time(row.account?.nextChangeAt),
+    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), time(row.account?.nextChangeAt), row.walletUntil,
     ...row.windows.flatMap(window => [window.reset, time(window.wire.validUntil), time(window.wire.displayUntil), window.runOut ?? NaN])])
     .filter(value => value > now));
   return Number.isFinite(next) ? next : null;

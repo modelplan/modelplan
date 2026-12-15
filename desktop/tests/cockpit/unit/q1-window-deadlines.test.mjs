@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {conforms} from '../../../cockpit/.tmp/compiled/src/schema.js';
 import {definitions} from '../../../cockpit/.tmp/compiled/generated/wire.js';
-import {displayWindow,currentWindow} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
+import {displayWindow,currentWindow,withoutExpiredCredits} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
 import {quotaRows,quotaDeadline} from '../../../cockpit/.tmp/compiled/src/skins/te/quota.js';
 
 // Q1: the Go producer's golden captures (cli/internal/swiftwire/captures.go windowDeadlinesCapture), as a
@@ -61,4 +61,34 @@ test('Q1: the TE quota page withdraws the value and wakes at the engine next cha
  assert.equal(row(at).windows.find(w=>w.wire.role==='weekly').remaining,null);
  const start=Date.parse('2026-12-14T08:00:00Z');
  assert.equal(quotaDeadline([row(start)],start)<=Date.parse(a.nextChangeAt),true);
+});
+
+// Wallet: its own deadline, independent of the windows and of nextChangeAt. Fixed clock throughout.
+test('Q1: the wallet leaves every TE consumer at its own deadline, and is scheduled on its own',()=>{
+ const a=account(current),wallet=Date.parse(a.credits.displayUntil);
+ const make=(changes)=>({projection:{...current,rows:current.rows.map(r=>r.id!=='kimi'?r:{...r,accounts:[changes(r.accounts[0])]})},subscriptions:[]});
+ const row=(data,now)=>quotaRows(data,now).find(r=>r.row.id==='kimi');
+ // 1. no new delivery: kept just before, gone at the deadline
+ const base=make(x=>x);
+ assert.equal(row(base,wallet-1).account.credits.balance,a.credits.balance);
+ assert.equal(row(base,wallet).account.credits,undefined);
+ // 2. wallet and a window expire at different times
+ const weekly=a.windows.find(w=>w.role==='weekly'),shortUntil=Date.parse(a.windows.find(w=>w.role==='session').displayUntil);
+ assert.notEqual(shortUntil,wallet);
+ assert.notEqual(Date.parse(weekly.displayUntil),wallet);
+ const mid=Math.min(shortUntil,wallet)-1;
+ assert.notEqual(row(base,mid).account.credits,undefined);
+ // 3. nextChangeAt earlier than the wallet deadline: the wallet deadline is still scheduled
+ const early=make(x=>({...x,nextChangeAt:new Date(wallet-3600e3).toISOString()}));
+ const at=wallet-1800e3;
+ assert.equal(quotaDeadline([row(early,at)],at)<=wallet,true);
+ const only=make(x=>({...x,nextChangeAt:new Date(wallet-3600e3).toISOString(),windows:[]}));
+ const t0=wallet-1800e3;
+ assert.equal(quotaDeadline([row(only,t0)],t0),wallet);
+ // 4. a new delivery before the deadline carries a later deadline and keeps the wallet
+ const renewed=make(x=>({...x,credits:{...x.credits,displayUntil:new Date(wallet+24*3600e3).toISOString()}}));
+ assert.notEqual(row(renewed,wallet).account.credits,undefined);
+ // 5. an older engine sends no deadline: unchanged
+ const old=account(legacy);
+ assert.equal(withoutExpiredCredits(old,wallet+1e12),old);
 });
