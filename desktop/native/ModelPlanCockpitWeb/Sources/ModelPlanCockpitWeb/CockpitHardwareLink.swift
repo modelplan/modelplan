@@ -9,8 +9,10 @@ import ModelPlanShellInterface
 /// Invariants (CockpitHardwareLinkTests; the page's end is bridge.ts, hardware-bridge.test.mjs):
 /// - an input reaches the page at most once, in the order it was made, and only for the view whose frame the shell showed.
 ///   It is never sent again: one that cannot be delivered did not happen;
-/// - a frame is shown only if it is of the current page and view, is the newest, and was drawn after the page had taken
-///   every input sent so far (its `through`), so an answer still on its way cannot move the shell back;
+/// - a frame, new or kept, is shown only if it is of the page and view the bridge has at that moment (`show` is the only
+///   place that shows one, and `sync` the only rule), is the newest, and was drawn after the page had taken every input
+///   sent so far (its `through`), so an answer still on its way cannot move the shell back;
+/// - an input made on another page's frame does nothing here, now or later: that page's numbers and focus are not ours;
 /// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since.
 ///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
 /// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input. The
@@ -65,12 +67,19 @@ import ModelPlanShellInterface
   }
 
   func send(_ input: HardwareInput) {
+    guard bridge.isOfThisPage(input) else {
+      CockpitFailureLog.record("hardware-input of another page")
+      settle()
+      return
+    }
     sync()
     flush()
     let made = Input(event: input.event, confirms: confirms(input.event))
-    if owed.isEmpty, view == .init(context: input.context, viewRevision: input.viewRevision), submit(made) { return }
+    let isCurrent = view == .init(context: input.context, viewRevision: input.viewRevision)
+    if owed.isEmpty, isCurrent, submit(made) { return }
     CockpitFailureLog.record("hardware-input skipped ready=\(bridge.ready) blocked=\(bridge.blocked) outstanding=\(delivery.outstanding)")
-    lost(made)
+    // The page's clear ended the gestures of an earlier view; which part has the focus is still true.
+    if isCurrent || made.event.isFocusChange { lost(made) }
     settle()
   }
 
@@ -116,7 +125,8 @@ import ModelPlanShellInterface
     settle()
   }
 
-  /// A clear starts a new view: whatever was on its way belongs to the old one. The page's clear ended its gestures.
+  /// A clear starts a new view, and the end of the page ends it: whatever was on its way or kept belongs to the old one
+  /// and is dropped. The page's clear ended its gestures.
   private func sync() {
     let now = bridge.hardwareView
     guard now != view else { return }
@@ -202,7 +212,9 @@ import ModelPlanShellInterface
     if held == nil { held = shown }
     show()
   }
+  /// The only call of `apply`: a connected or returning shell, a settled input and a new frame all pass the same rule.
   private func show() {
+    sync()
     guard unanswered.isEmpty, let shell, let frame = held ?? (focus == nil ? nil : shown) else { return }
     let directive = focus
     held = nil
