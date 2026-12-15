@@ -1100,13 +1100,29 @@ const syncCommit = (over = {}) => ({ sha: H, author: BOT, parents: [{ sha: OLD }
 // The dispatched checks data-sync.yml starts on the branch: same repository, no PR list, the PR's branch.
 const syncChecks = (...paths) => (paths.length ? paths : [".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"])
   .map((path, i) => run(path, "success", i + 1, "completed", { event: "workflow_dispatch", head_branch: `data/sync-0.5.21-${RUN_ID}`, pull_requests: [] }));
-const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks() } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit } });
+const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview });
 
 test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head verdict passes without a ci.yml run", () => {
   const r = evalSync();
   assert.equal(r.state, R.SUCCESS, r.why);
   assert.equal(evalSync({ run: syncRun({ event: "workflow_dispatch" }) }).state, R.SUCCESS);
+});
+
+test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {
+  const p = syncPr({ labels: [{ name: "high-risk" }] });
+  const mac = [comment(v("merge", H, "macrevb"))];
+  const other = [comment(v("merge", H, "macrev2"))];
+  const clean = { state: "pass" };
+  const checked = (more) => evalSync({ p, codexAutoReview: true, ...more });
+  assert.match(checked({ comments: mac }).why, /clean Codex review at the exact head/);
+  assert.equal(checked({ comments: mac }).state, R.PENDING);
+  assert.match(checked({ comments: other, codex: clean }).why, /macrevb VERDICT merge at the exact head/);
+  assert.equal(checked({ comments: other, codex: clean }).state, R.PENDING);
+  assert.equal(checked({ comments: mac, codex: { state: "block", why: "Codex P1" } }).state, R.FAILURE);
+  assert.equal(checked({ comments: mac, codex: clean }).state, R.SUCCESS);
+  assert.equal(evalSync({ p, comments: mac }).state, R.SUCCESS, "flag unset");
+  assert.equal(evalSync({ codexAutoReview: true }).state, R.SUCCESS, "unlabelled data-sync still uses its usual review");
 });
 
 test("data-sync: with a REVIEWER assignment only the assigned lane's merge admits the PR", () => {
@@ -2949,9 +2965,9 @@ test("WP4: the probe re-evaluates on the App's review; the probe itself stays lo
 function probeIf(ctx) {
   const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
   let expr = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(probe)[1].split("\n").map((l) => l.trim()).join(" ").trim();
-  expr = expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").replace(/!=/g, "!==").replace(/([^!=])==(?!=)/g, "$1===").replace(/\bgithub\./g, "ctx.github.");
+  expr = expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").replace(/!=/g, "!==").replace(/([^!=])==(?!=)/g, "$1===").replace(/\b(github|vars)\./g, "ctx.$1.");
   const contains = (a, b) => String(a ?? "").toLowerCase().includes(String(b).toLowerCase());
-  return new Function("ctx", "contains", `return (${expr});`)(ctx, contains);
+  return new Function("ctx", "contains", `return (${expr});`)({ vars: {}, ...ctx }, contains);
 }
 test("macrevb-1478-2: submit, marker-removal edit and dismissal of an App review each reach the evaluator; the withdrawn review stops counting", () => {
   const ev = (review, changes = {}) => ({ github: { event_name: "pull_request_review", event: { review, changes: { body: { from: null }, ...changes } } } });
@@ -3015,7 +3031,7 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   // The evaluator reads the switch, and merge-gates.yml passes it.
   const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(ev, /const codexRule = resolverRule\(env\.CODEX_LOOP_MODE\);/);
-  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, log \}\)/);
+  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
   const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
@@ -3284,7 +3300,7 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
   for (const f of ["merge-gates.yml", "merge-gates-probe.yml", "codex-review.yml", "pr-review-sol.yml"]) assert.deepEqual(workflowProblems(readFileSync(join(root, ".github/workflows", f), "utf8"), `.github/workflows/${f}`), [], f);
   const cx = readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8");
   assert.match(cx, /^on:\n  workflow_run:\n    workflows: \[ci\]\n    types: \[completed\]\n  schedule:\n    - cron: "\*\/10 \* \* \* \*"\n  workflow_dispatch:\npermissions: \{\}$/m);
-  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
+  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
   assert.match(cx, /          ref: main\n          sparse-checkout: scripts\n          persist-credentials: false/);
   assert.equal([...cx.matchAll(/secrets\./g)].length, 1);
   assert.doesNotMatch(cx, /pull_request_target|^  pull_request:|upload-artifact/m);
@@ -3307,7 +3323,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, log \}\)/);
+  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
@@ -3415,4 +3431,78 @@ test("macrevb-1501-1: git subprocesses receive neither GITHUB_TOKEN nor GH_TOKEN
   assert.equal(env.GIT_NO_REPLACE_OBJECTS, "1");
   process.env.GITHUB_TOKEN = "canary-a";
   try { assert.doesNotMatch(G.git(process.cwd(), ["-c", "alias.penv=!env", "penv"]), /canary-a/); } finally { delete process.env.GITHUB_TOKEN; }
+});
+
+test("D860 requires a clean, exact-head summary to count and preserves a local verdict", () => {
+  const p2 = cxFinding("P2");
+  const strictReview = (comments, extra = {}) => C.codexReview({ comments, head: H, strictSummary: true, ...extra });
+  assert.equal(strictReview([cxState(H)]).state, "pass");
+  assert.equal(strictReview([cxState(OLD)]).state, "pending");
+  assert.equal(strictReview([cxState(H, { status: "in_progress" })]).state, "pending");
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] }).state, "pending");
+  const args = { pr: pr(), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf };
+  const pending = strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] });
+  assert.equal(R.evaluatePr({ ...args, items: [], codex: pending, codexAutoReview: true }).state, R.PENDING);
+  assert.equal(R.evaluatePr({ ...args, items: R.feed([comment(v("merge", H, "macrevb"))]), codex: pending, codexAutoReview: true }).state, R.SUCCESS);
+});
+
+test("D860 high-risk label requires both connector clearance and the exact macrevb verdict", () => {
+  const run = (comments, codex, codexAutoReview = true) => R.evaluatePr({
+    pr: pr({ labels: [{ name: "high-risk" }] }), items: R.feed(comments), files: NORMAL_T1,
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, proveMainMerges: () => true,
+    conf, codex, codexAutoReview,
+  });
+  const clean = { state: "pass" }, pending = { state: "pending" };
+  const local = comment(v("merge", H, "macrevb"));
+  assert.match(run([], clean).why, /macrevb/);
+  assert.match(run([local], pending).why, /clean Codex review/);
+  assert.equal(run([comment(v("merge", H, "macrev2"))], clean).state, R.PENDING);
+  assert.equal(run([comment(v("merge", OLD, "macrevb"))], clean).state, R.PENDING);
+  assert.equal(run([local], clean).state, R.SUCCESS);
+  assert.equal(run([local], pending, false).state, R.SUCCESS);
+});
+
+test("D860 only selects an outdated connector thread from an earlier head and keeps current findings blocking", () => {
+  const root = cxFinding("P1", { commit: OLD });
+  const thread = { id: "thread-1", firstCommentId: root.id, outdated: true, resolved: false };
+  const stranger = cxFinding("P1", { user: ME, commit: OLD });
+  const current = cxFinding("P1");
+  const reviewComments = [root, stranger, current];
+  const threads = [thread, { ...thread, id: "thread-2", firstCommentId: stranger.id }, { ...thread, id: "thread-3", firstCommentId: current.id }];
+  const caseFor = (comments, extra = {}) => ({ comments, head: H, reviewComments, threads, ...extra });
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H)])).map((t) => t.id), ["thread-1"]);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(OLD)])), []);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H, { unresolved: true })])), []);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H)], { threads: [{ ...thread, resolved: true }] })), []);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H)], { threads: [{ ...thread, outdated: false }] })), []);
+  assert.equal(C.codexReview(caseFor([cxState(H)], { strictSummary: true })).state, "block");
+  assert.equal(C.codexReview(caseFor([cxState(H)], { strictSummary: true, threads: [thread], reviewComments: [root] })).state, "pass");
+  assert.equal(C.codexReview(caseFor([cxState(H)], { threads: [thread], reviewComments: [root] })).state, "block");
+});
+
+test("D860 cleanup rechecks the live head and resolves only the outdated connector thread", async () => {
+  const old = cxFinding("P1", { commit: OLD }), now = cxFinding("P1");
+  const original = pr();
+  const comments = [cxState(H)];
+  const mutations = [];
+  let live = pr({ head: { ...original.head, sha: OLD } });
+  const thread = (id, root) => ({ id, isOutdated: true, isResolved: false, comments: { nodes: [{ databaseId: root.id }] } });
+  const nodes = [thread("old", old), thread("current", now)];
+  const gh = {
+    all: async (path) => path.includes("/issues/") ? comments : [old, now],
+    get: async () => live,
+    graphql: async (query, vars) => {
+      if (query.startsWith("mutation")) {
+        mutations.push(vars.id);
+        return { resolveReviewThread: { thread: { isResolved: true } } };
+      }
+      const page = vars.cursor ? { nodes: nodes.slice(1), pageInfo: { hasNextPage: false } }
+        : { nodes: nodes.slice(0, 1), pageInfo: { hasNextPage: true, endCursor: "page-2" } };
+      return { repository: { pullRequest: { reviewThreads: { totalCount: 2, ...page } } } };
+    },
+  };
+  assert.equal(await C.closeOutdatedCodexThreads({ gh, repo: "modelplan/modelplan", pr: original, comments }), 0);
+  live = original;
+  assert.equal(await C.closeOutdatedCodexThreads({ gh, repo: "modelplan/modelplan", pr: original, comments }), 1);
+  assert.deepEqual(mutations, ["old"]);
 });

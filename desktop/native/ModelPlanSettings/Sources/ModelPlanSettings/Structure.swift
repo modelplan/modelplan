@@ -34,7 +34,7 @@ public struct SettingsStructure: Equatable, Sendable {
     public init(panes: [SettingsPaneDefinition]) throws {
         let keys = panes.flatMap { $0.groups.flatMap(\.keys) }
         // D709 retains the legacy preference on disk without requiring a settings control.
-        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin])
+        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin, .teRunLamp])
         guard !panes.isEmpty, panes.count <= 32, Set(panes.map(\.id)).count == panes.count,
               panes.allSatisfy({ pane in
                   validSettingsIdentifier(pane.id) && !pane.title.english.isEmpty && !pane.title.chinese.isEmpty &&
@@ -58,6 +58,27 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames,.retention,.clearCLI,.clearAppCache,.privacyStatement])]),
         .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.exportDiagnostics])]),
         .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.cliStatus,.consentHelp,.architecture,.updateStatus,.updateChannel,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
+    ])
+    // Retained in the preference decoder for existing profiles and the legacy surface.
+    static let teRetiredKeys: Set<SettingKey> = [
+        .theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin,
+        .redBelow, .yellowBelow, .sliverAlert, .magnification, .captureHiding, .dockPosition,
+        .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
+    ]
+    public static let te = SettingsStructure(provisional: [
+        .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "general", keys: [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .resetHints])]),
+        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "te", keys: [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .motion, .teRunLamp])]),
+        .init(id: "dock", title: .init("Quota Bar", "额度条"), groups: [
+            .init(id: "display", keys: [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay]),
+            .init(id: "sequence", title: .init("Order", "顺序"), keys: [.order]),
+        ]),
+        .init(id: "notifications", title: .init("Notifications", "通知"), groups: [.init(id: "main", keys: [.notificationConsent, .notificationSystemSettings, .reset, .official, .forecast, .expiring, .stale])]),
+        .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [.init(id: "subscriptions", keys: [.visible, .alias, .detectedReaders, .optionalReaders])]),
+        .init(id: "models", title: .init("Models", "模型"), groups: [.init(id: "main", keys: [.showAllModels])]),
+        .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames, .retention, .clearAppCache, .privacyStatement])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source, .readerDetails, .refreshHistory, .diagnostics, .exportDiagnostics])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
+        .init(id: "plugins", title: .init("Plugins", "插件"), groups: []),
     ])
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.
     /// Current content only, not a final page/visual freeze. Regrouping changes this input table alone.

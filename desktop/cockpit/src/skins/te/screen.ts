@@ -14,8 +14,9 @@ import { after } from './state.js';
 import type { TE } from './state.js';
 import { paintTapeCursor } from './tape-input.js';
 import { escapeHTML as html } from './tape.js';
+import { sameLocalDay } from './usage.js';
 
-export function refresh(c: TE) {
+export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
@@ -30,9 +31,13 @@ export function refresh(c: TE) {
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
   const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
-  c.models = c.model ? modelKeys(c.model.data, selected ? [selected] : c.rows, c.range, now, c.scope === 'all') : [];
+  const all = c.scope === 'all';
+  const scopedRows = all ? c.rows : selected ? [selected] : [];
+  const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
+  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
+  if (c.preview && (c.preview === key?.current || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
