@@ -245,7 +245,10 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-consent-timeout-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        addTeardownBlock { @MainActor in
+            await engine.releaseConsentRetry()
+            await app.stopLifecycle()
+        }
         await engine.makeNextSubscribeBusy()
         await engine.timeOutFirstConsent()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
