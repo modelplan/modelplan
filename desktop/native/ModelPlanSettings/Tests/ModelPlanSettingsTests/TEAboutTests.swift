@@ -3,7 +3,7 @@ import XCTest
 @testable import ModelPlanSettings
 
 final class TEAboutTests: XCTestCase {
-    func testAboutContainsDiagnosticsAndExactlyOneExport() throws {
+    func testD831AboutContainsDiagnosticsAndExactlyOneExport() throws {
         var context = SettingsPageContext()
         context.capabilities.diagnosticsExportAvailable = true
         let rows = try SettingsCatalogue.rows(preferences: .init(), context: context,

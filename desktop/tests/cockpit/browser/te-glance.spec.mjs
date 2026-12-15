@@ -57,7 +57,7 @@ async function open(page, theme = 'day', locale = 'en') {
 }
 const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(message => message.action));
 
-test('an update adds one unread item and the second Alerts press acknowledges its offer', async ({ page }) => {
+test('D667: an update adds one unread item and the second Alerts press acknowledges its offer', async ({ page }) => {
   const { receive } = await open(page);
   const offer = '00000000-0000-4000-8000-000000000041';
   const alerts = page.locator('[data-role=te-alert]');
