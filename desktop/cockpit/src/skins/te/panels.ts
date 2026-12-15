@@ -12,7 +12,7 @@ type Channel = 'stable' | 'beta';
 type Snapshot = TESubscriptionSnapshot & {
   version: 1; locale: 'en' | 'zh-CN'; theme: 'day' | 'night'; reduceMotion: boolean;
   appearance: Appearance; motion: Motion; contrast: boolean; channel: Channel; canUpdate: boolean;
-  keySounds: boolean; haptics: boolean; selfTest: boolean; appVersion: string; appBuild?: string;
+  keySounds: boolean; haptics: boolean; selfTest: boolean; appVersion: string; appBuild?: string; systemWindowControls?: boolean;
 };
 type Setting = 'appearance' | 'motion' | 'contrast' | 'channel' | 'keySounds' | 'haptics' | 'selfTest';
 const choices = {
@@ -29,6 +29,7 @@ function snapshot(value: unknown): value is Snapshot {
     typeof state.motion === 'string' && (choices.motion as readonly string[]).includes(state.motion) &&
     typeof state.channel === 'string' && (choices.channel as readonly string[]).includes(state.channel) &&
     typeof state.appVersion === 'string' && state.appVersion.length <= 64 &&
+    (state.systemWindowControls === undefined || typeof state.systemWindowControls === 'boolean') &&
     (state.appBuild === undefined || typeof state.appBuild === 'string' && /^\d+(?:\.\d+){0,2}$/.test(state.appBuild) && state.appBuild.length <= 32) &&
     ['reduceMotion', 'contrast', 'canUpdate', 'keySounds', 'haptics', 'selfTest'].every(key => typeof state[key] === 'boolean');
 }
@@ -63,7 +64,9 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
     const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
     const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
-    root.innerHTML = `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button></header>` +
+    const closeButton = state?.systemWindowControls ? '' :
+      `<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button>`;
+    root.innerHTML = `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}${closeButton}</header>` +
       (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
         ${toggle('keySounds')}${toggle('haptics')}${toggle('selfTest')}
         ${row('motion', [words.system, words.on, words.off])}${row('contrast', [words.standard, words.more])}

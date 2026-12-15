@@ -76,10 +76,13 @@ import WebKit
         browser.underPageBackgroundColor = .clear
         browser.setValue(false, forKey: "drawsBackground")
 
-        let window = TEAuxiliaryWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let style: NSWindow.StyleMask = kind == .subscriptions ? [.titled, .closable, .miniaturizable] : [.borderless]
+        let window = TEAuxiliaryWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        if kind == .about {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+        }
         window.hasShadow = true
         window.isMovableByWindowBackground = true
         window.delegate = self
@@ -96,6 +99,8 @@ import WebKit
     }
 
     public func update(_ state: [String: Any]) {
+        var state = state
+        if kind == .subscriptions { state["systemWindowControls"] = true }
         self.state = state
         let chinese = state["locale"] as? String == "zh-CN"
         switch kind {
