@@ -62,6 +62,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
   }
+  // Every other action may change the range, scope or model the knob gesture started in: end it where the change is made.
+  c.endKnobDrag?.();
   const selected = c.rows.find(row => row.id === c.scope);
   const dismissed = action === 'all' ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
@@ -316,9 +318,9 @@ export function wireInput(c: TE) {
     }
   }, { passive: false, signal: c.abort.signal });
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
-    initial: number; model: string; range: CockpitRange; scope: string; moved: boolean; hold?: Animation } | null = null;
-  // The drag's starting effort belongs to the ladder of one model in one range and scope; a change of either ends the gesture.
-  const stale = () => !!drag && (drag.model !== c.modelID || drag.range !== c.range || drag.scope !== c.scope);
+    initial: number; model: string; moved: boolean; hold?: Animation } | null = null;
+  // A range or scope change ends the gesture where it is made (act, shell echo); the model can also change under a delivery.
+  const stale = () => !!drag && drag.model !== c.modelID;
   const release = () => {
     drag?.hold?.cancel();
     drag = null;
@@ -329,6 +331,7 @@ export function wireInput(c: TE) {
     release();
     if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
   };
+  c.endKnobDrag = cancelDrag;
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
     if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
@@ -338,7 +341,7 @@ export function wireInput(c: TE) {
     event.stopPropagation();
     event.preventDefault();
     drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
-      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, range: c.range, scope: c.scope, moved: false };
+      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, moved: false };
     dial.setPointerCapture(event.pointerId);
     if (c.preview) drag.hold = after(c, dial, 260, () => {
       if (!drag || drag.moved || !canTurn() || stale()) return;

@@ -201,6 +201,14 @@ test('AUD-08: a knob drag ends when the range changes by keyboard, and one witho
   await page.mouse.move(x - 60, y, { steps: 4 });
   await page.mouse.up();
   await expect(preview).toHaveCount(0);
+
+  // cycling all three ranges back to the starting one while the knob is held still ends the gesture too
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let turn = 0; turn < 3; turn++) await page.keyboard.press('t');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
 });
 
 test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {

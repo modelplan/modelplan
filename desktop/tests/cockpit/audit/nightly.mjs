@@ -23,7 +23,13 @@ const head = git('rev-parse', 'origin/main').stdout.trim();
 const last = existsSync(state) ? readFileSync(state, 'utf8').trim() : '';
 if (last && git('diff', '--quiet', last, head, '--', ...UI).status === 0) { console.log('nightly audit: no UI-path change since ' + last.slice(0, 8) + ', skipped'); process.exit(0); }
 
-if (!existsSync(work)) git('worktree', 'add', '--detach', work, head); else run('git', ['-C', work, 'checkout', '-q', '--detach', head]);
+// The audit must run the tree it names: a checkout that failed, or left another commit in place, ends the run before any report or marker.
+const checkout = existsSync(work) ? run('git', ['-C', work, 'checkout', '-q', '--detach', head]) : git('worktree', 'add', '--detach', work, head);
+const at = run('git', ['-C', work, 'rev-parse', 'HEAD']).stdout.trim();
+if (checkout.status !== 0 || at !== head) {
+  console.error('nightly audit: the audit worktree is at ' + (at || 'unknown') + ', not ' + head + '; nothing published, marker unchanged');
+  process.exit(1);
+}
 const cockpit = resolve(work, 'desktop/cockpit');
 if (!existsSync(resolve(cockpit, 'node_modules'))) run('npm', ['ci', '--ignore-scripts'], { cwd: cockpit, stdio: 'inherit' });
 // A fresh output directory per run: a report left by an earlier commit can never be read as this commit's result.

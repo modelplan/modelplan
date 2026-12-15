@@ -50,6 +50,8 @@ export interface TE {
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
+  /** Set by the knob wiring: ends a held knob gesture. */
+  endKnobDrag?: () => void;
   tapeOffset: number;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
