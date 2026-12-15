@@ -353,3 +353,14 @@ test('P2-43: subscription handles send row identities in order and alias opens n
   await page.getByRole('button', { name: 'Edit alias…' }).press('Enter');
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'alias' });
 });
+
+test('P2-43: the opened row keeps history, system permission and update as secondary actions without repeating the primary one', async ({ page }) => {
+  await openZCode(page, { status: 'failed', reason: 'file_unreadable', routes: ['local'], activeRoute: 'local',
+    actions: ['permissions', 'update', 'history', 'revoke', 'remove', 'dismiss'] });
+  const disclosure = page.locator('#te-sub-zai');
+  await expect(disclosure.getByRole('button', { name: 'Check for updates' })).toHaveCount(1);
+  await expect(disclosure.getByRole('button', { name: 'Also read local history…' })).toHaveCount(1);
+  await expect(disclosure.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
+  await clickControl(page, disclosure.getByRole('button', { name: 'Check for updates' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'update' });
+});

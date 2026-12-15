@@ -125,7 +125,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
             (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
           <div class="te-sub-disclosure-actions">${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' || action === 'alias' ||
-            (action === 'key' && primary !== 'key')).map(action => {
+            ((action === 'key' || action === 'permissions' || action === 'update') && primary !== action)).map(action => {
               if ((action === 'history' || action === 'revoke') && pending?.id === tool.id && pending.action === action) {
                 return button(words[confirmations[action]], action === 'history' ? 'confirm-history' : 'confirm', tool.id, 'te-sub-outline');
               }

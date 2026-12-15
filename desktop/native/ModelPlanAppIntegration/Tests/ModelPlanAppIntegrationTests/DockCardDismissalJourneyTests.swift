@@ -463,4 +463,40 @@ private actor CardDismissalClient: EngineClient {
         XCTAssertEqual(refresh.requests.last, memberID, "a rendered key reads that member only")
         await app.composition.stop()
     }
+
+    /// P2-43: hiding a subscription means it is not read. Once the member is hidden, neither Refresh all nor a refresh of
+    /// its own key reaches the member-refresh adapter, while the other presented members are still read.
+    func testHiddenSubscriptionSpendsNoReadRequest() async throws {
+        _ = NSApplication.shared
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("hidden-no-read-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let rows = try fixture(remaining: 42.5)
+        let config = EngineClientConfiguration(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-05T12:00:00Z"))
+        let app = EngineRowsEntry.make(configuration: config,
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"]),
+            createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
+            deadlineNow: { now }, makeClient: { _, store in CardDismissalClient(store: store, rows: rows) }, activateSettings: {})
+        await app.prepare()
+        let refresh = LandingMemberRefresh(); app.memberRefreshAdapter = refresh
+        let dock = app.composition.dock
+        app.allowDockPresentation()
+        await app.composition.start()
+        defer { dock.close() }
+        let memberID = "0123456789abcdef"
+        for _ in 0..<100 where !app.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == memberID }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(app.composition.presentedContent.snapshot.inputs.contains { $0.id == memberID })
+        try await app.editor.commit(SettingsB21Edit.visible(memberID, false))
+        for _ in 0..<200 where app.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == memberID }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(app.composition.presentedContent.snapshot.inputs.contains { $0.id == memberID }, "hidden leaves the presented set")
+        app.refreshFromCockpit("all")
+        app.refreshFromCockpit(memberID)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(refresh.requests.contains(memberID), "zero read requests for a hidden subscription")
+        await app.composition.stop()
+    }
 }
