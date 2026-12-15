@@ -3188,7 +3188,8 @@
         "sentence",
         "note",
         "rows",
-        "restRows"
+        "restRows",
+        "days"
       ]
     },
     {
@@ -3198,6 +3199,23 @@
       "required": [
         "memberId",
         "alias"
+      ]
+    },
+    {
+      "file": "WireSurfaceBand.json",
+      "type": "WireSurfaceBand",
+      "optional": [
+        {
+          "field": "until",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "usable"
       ]
     },
     {
@@ -3215,6 +3233,32 @@
       ],
       "required": [
         "lit"
+      ]
+    },
+    {
+      "file": "WireSurfaceDay.json",
+      "type": "WireSurfaceDay",
+      "optional": [
+        {
+          "field": "at",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "label"
+      ]
+    },
+    {
+      "file": "WireSurfaceLane.json",
+      "type": "WireSurfaceLane",
+      "optional": [],
+      "required": [
+        "bands",
+        "resets"
       ]
     },
     {
@@ -3247,6 +3291,14 @@
         },
         {
           "field": "runningUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lane",
           "omission": true,
           "null": false,
           "wrongType": false,

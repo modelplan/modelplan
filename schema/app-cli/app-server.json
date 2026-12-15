@@ -6742,6 +6742,13 @@
     "Surface": {
       "additionalProperties": false,
       "properties": {
+        "days": {
+          "items": {
+            "$ref": "#/$defs/SurfaceDay"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
         "note": {
           "$ref": "#/$defs/Text"
         },
@@ -6786,7 +6793,8 @@
         "sentence",
         "note",
         "rows",
-        "restRows"
+        "restRows",
+        "days"
       ],
       "type": "object"
     },
@@ -6810,6 +6818,22 @@
       ],
       "type": "object"
     },
+    "SurfaceBand": {
+      "additionalProperties": false,
+      "properties": {
+        "until": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "usable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "usable"
+      ],
+      "type": "object"
+    },
     "SurfaceBar": {
       "additionalProperties": false,
       "properties": {
@@ -6826,6 +6850,45 @@
       },
       "required": [
         "lit"
+      ],
+      "type": "object"
+    },
+    "SurfaceDay": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "SurfaceLane": {
+      "additionalProperties": false,
+      "properties": {
+        "bands": {
+          "items": {
+            "$ref": "#/$defs/SurfaceBand"
+          },
+          "type": "array"
+        },
+        "resets": {
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bands",
+        "resets"
       ],
       "type": "object"
     },
@@ -6862,6 +6925,9 @@
         },
         "labelLong": {
           "$ref": "#/$defs/Text"
+        },
+        "lane": {
+          "$ref": "#/$defs/SurfaceLane"
         },
         "mark": {
           "enum": [

@@ -38,8 +38,9 @@ func Build(in Input) wire.Surfaces {
 	state := stateOf(list)
 	sentence, note := b.conclusion(list, state)
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note}
+	glance.Days = b.days()
 	glance.Rows, glance.RestRows = b.views(list, min(max(in.Params.GlanceSlots, 4), MaxSlots), b.glanceRow, b.glanceRest)
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: tucked(list)}
+	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: tucked(list), Days: []wire.SurfaceDay{}}
 	widget.Rows, _ = b.views(list, MaxSlots, b.widgetRow, b.widgetRest)
 	widget.RestRows = []wire.SurfaceRow{} // the widget's "+N" opens the Glance at the rest
 	if len(list) == 0 {
@@ -125,7 +126,7 @@ func (m member) balance() bool {
 
 func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	row := b.base(m)
-	row.Plan = planLine(m)
+	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
 		row.Label, _ = windowWords(*m.window)
 	}
@@ -480,8 +481,8 @@ func Offline(state wire.SurfaceState) wire.Surfaces {
 			Emphasis: wire.SurfaceEmphasisValue, Value: note, Spoken: plus(sentence, text("，", ", "), note)}
 	}
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note,
-		Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}}
+		Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{}}
 	row.Name, row.Value = rows.Text{}, rows.Text{}
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: rows.Text{}, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}}
+	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: rows.Text{}, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{}}
 	return wire.Surfaces{Glance: glance, Widget: widget}
 }
