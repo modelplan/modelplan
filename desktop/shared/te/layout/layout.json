@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "surfaces": {
+    "deck": {
+      "width": 580,
+      "height": 528,
+      "wordmark": { "x": 60, "y": 28, "baseline": 43.24 },
+      "parts": [
+        {"id": "logo", "kind": "mark", "rect": {"x": 20, "y": 16, "w": 32, "h": 32}},
+        {"id": "screen", "kind": "lcd", "rect": {"x": 102, "y": 50, "w": 460, "h": 364}},
+        {"id": "screen-small", "kind": "lcd", "rect": {"x": 354, "y": 418, "w": 80, "h": 92}},
+        {"id": "key-range-today", "kind": "key", "rect": {"x": 188, "y": 20, "w": 76, "h": 24}, "focusIndex": 0},
+        {"id": "key-range-7d", "kind": "key", "rect": {"x": 272, "y": 20, "w": 76, "h": 24}, "focusIndex": 1},
+        {"id": "key-range-30d", "kind": "key", "rect": {"x": 356, "y": 20, "w": 76, "h": 24}, "focusIndex": 2},
+        {"id": "key-close", "kind": "key", "rect": {"x": 484, "y": 20, "w": 76, "h": 24}, "focusIndex": 3},
+        {"id": "key-all", "kind": "key", "rect": {"x": 20, "y": 52, "w": 76, "h": 40}, "focusIndex": 4},
+        {"id": "key-sub-1", "kind": "key", "rect": {"x": 20, "y": 100, "w": 76, "h": 40}, "focusIndex": 5},
+        {"id": "key-sub-2", "kind": "key", "rect": {"x": 20, "y": 148, "w": 76, "h": 40}, "focusIndex": 6},
+        {"id": "key-sub-3", "kind": "key", "rect": {"x": 20, "y": 196, "w": 76, "h": 40}, "focusIndex": 7},
+        {"id": "key-sub-4", "kind": "key", "rect": {"x": 20, "y": 244, "w": 76, "h": 40}, "focusIndex": 8},
+        {"id": "key-alert", "kind": "key", "rect": {"x": 20, "y": 372, "w": 76, "h": 40}, "focusIndex": 9},
+        {"id": "key-next", "kind": "key", "rect": {"x": 20, "y": 292, "w": 76, "h": 40}, "focusIndex": 10},
+        {"id": "key-page-quota", "kind": "key", "rect": {"x": 20, "y": 420, "w": 76, "h": 40}, "focusIndex": 11},
+        {"id": "key-page-usage", "kind": "key", "rect": {"x": 104, "y": 420, "w": 76, "h": 40}, "focusIndex": 12},
+        {"id": "key-page-where", "kind": "key", "rect": {"x": 188, "y": 420, "w": 76, "h": 40}, "focusIndex": 13},
+        {"id": "key-page-models", "kind": "key", "rect": {"x": 272, "y": 420, "w": 76, "h": 40}, "focusIndex": 14},
+        {"id": "key-model-1", "kind": "key", "rect": {"x": 20, "y": 468, "w": 76, "h": 40}, "focusIndex": 15},
+        {"id": "key-model-2", "kind": "key", "rect": {"x": 104, "y": 468, "w": 76, "h": 40}, "focusIndex": 16},
+        {"id": "key-model-3", "kind": "key", "rect": {"x": 188, "y": 468, "w": 76, "h": 40}, "focusIndex": 17},
+        {"id": "key-model-more", "kind": "key", "rect": {"x": 272, "y": 468, "w": 76, "h": 40}, "focusIndex": 18},
+        {"id": "knob", "kind": "knob", "rect": {"x": 464, "y": 436, "w": 72, "h": 72}, "focusIndex": 19}
+      ]
+    },
+    "glance": {
+      "width": 352,
+      "height": 352,
+      "wordmark": { "x": 44, "y": 16, "baseline": 32.43 },
+      "parts": [
+        {"id": "logo", "kind": "mark", "rect": {"x": 12, "y": 12, "w": 24, "h": 24}},
+        {"id": "screen", "kind": "lcd", "rect": {"x": 10, "y": 42, "w": 332, "h": 300}},
+        {"id": "key-alert", "kind": "key", "rect": {"x": 180, "y": 12, "w": 76, "h": 24}, "focusIndex": 0},
+        {"id": "key-expand", "kind": "key", "rect": {"x": 264, "y": 12, "w": 76, "h": 24}, "focusIndex": 1}
+      ]
+    }
+  },
+  "deckRangeLever": {
+    "x": 188,
+    "y": 20,
+    "w": 244,
+    "h": 24
+  }
+}

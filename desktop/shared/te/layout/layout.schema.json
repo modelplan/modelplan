@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TE shell layout v1",
+  "type": "object",
+  "required": ["version", "surfaces", "deckRangeLever"],
+  "properties": {
+    "version": { "const": 1 },
+    "surfaces": {
+      "type": "object",
+      "required": ["deck", "glance"],
+      "properties": {
+        "deck": { "$ref": "#/$defs/surface" },
+        "glance": { "$ref": "#/$defs/surface" }
+      }
+    },
+    "deckRangeLever": {
+      "$ref": "#/$defs/rect",
+      "description": "Replaces the three Deck range keys in lever mode."
+    }
+  },
+  "$defs": {
+    "rect": {
+      "type": "object",
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0 },
+        "y": { "type": "number", "minimum": 0 },
+        "w": { "type": "number", "exclusiveMinimum": 0 },
+        "h": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "surface": {
+      "type": "object",
+      "required": ["width", "height", "wordmark", "parts"],
+      "properties": {
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 },
+        "wordmark": {
+          "type": "object",
+          "required": ["x", "y", "baseline"],
+          "properties": {
+            "x": { "type": "number", "minimum": 0 },
+            "y": { "type": "number", "minimum": 0 },
+            "baseline": { "type": "number", "minimum": 0 }
+          }
+        },
+        "parts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/part" } }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["id", "kind", "rect"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["mark", "lcd", "key", "knob", "lever"] },
+        "rect": { "$ref": "#/$defs/rect" },
+        "focusIndex": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "kind": { "enum": ["key", "knob", "lever"] } } },
+      "then": { "required": ["focusIndex"] },
+      "else": { "not": { "required": ["focusIndex"] } }
+    }
+  }
+}
