@@ -425,6 +425,7 @@
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
+          "SettingsFrameWindowServerTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -444,6 +445,7 @@
           "EngineLifecycleNormalEntryTests",
           "EngineRowsEntryTests",
           "P1ExactPlacementTests",
+          "SettingsFrameWindowServerTests",
           "WP15WidgetRingCardGUITests",
           "WP17LaunchOpenTests"
         ]
