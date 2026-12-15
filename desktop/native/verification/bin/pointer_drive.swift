@@ -416,7 +416,7 @@ final class ButtonGuard: @unchecked Sendable {
             let parsedDefault = try SubjectAdmission.parseMode(nil), parsedGlobal = try SubjectAdmission.parseMode("global"), parsedPid = try SubjectAdmission.parseMode("pid")
             precondition(parsedDefault == .global && parsedGlobal == .global && parsedPid == .pid)
             for bad in ["PID","Global","","pid ","hid","both"] {
-                do { _ = try SubjectAdmission.parseMode(bad); preconditionFailure("unknown mode admitted") } catch DriveError.invalidPlan { }
+                do { _ = try SubjectAdmission.parseMode(bad); preconditionFailure("unknown mode admitted") } catch DriveError.invalidPlan { } catch { preconditionFailure("wrong error: \(error)") }
             }
             func pidPlan(_ steps: [PointerStep], window: Int? = 77, seconds: Int64? = 1000, micro: Int64? = 5, mode: String? = "pid") -> PointerPlan {
                 PointerPlan(profile:"synthetic",runID:"fixture",epoch:"epoch",lease:"unused",stop:"unused",output:"unused",subjectPID:4242,subjectBundle:"/unused.app",
@@ -427,7 +427,7 @@ final class ButtonGuard: @unchecked Sendable {
             }
             let good = [step(nil),step(.press),step(.drag),step(.release),step(.scroll,sy:-20),step(.keyDown,key:36),step(.keyUp,key:36)]
             try validate(pidPlan(good))
-            func refused(_ plan: PointerPlan) { do { try validate(plan); preconditionFailure("invalid plan admitted") } catch DriveError.invalidPlan { } }
+            func refused(_ plan: PointerPlan) { do { try validate(plan); preconditionFailure("invalid plan admitted") } catch DriveError.invalidPlan { } catch { preconditionFailure("wrong error: \(error)") } }
             refused(pidPlan(good,window:nil)); refused(pidPlan(good,window:0)); refused(pidPlan(good,seconds:nil)); refused(pidPlan(good,micro:1_000_000))
             refused(pidPlan([step(.click)])); refused(pidPlan([step(.press)])); refused(pidPlan([step(.drag)])); refused(pidPlan([step(.release)]))
             refused(pidPlan([step(.press),step(.press),step(.release)])); refused(pidPlan([step(.press),step(nil),step(.release)]))
@@ -443,9 +443,9 @@ final class ButtonGuard: @unchecked Sendable {
                             SubjectIdentity(pid:4242,startSeconds:1001,startMicroseconds:5,windowNumber:77),
                             SubjectIdentity(pid:4242,startSeconds:1000,startMicroseconds:6,windowNumber:77),
                             SubjectIdentity(pid:4242,startSeconds:1000,startMicroseconds:5,windowNumber:78)] {
-                do { try SubjectAdmission.admit(registered,observe:{ _,_ in changed }); preconditionFailure("changed subject admitted") } catch DriveError.subjectChanged { }
+                do { try SubjectAdmission.admit(registered,observe:{ _,_ in changed }); preconditionFailure("changed subject admitted") } catch DriveError.subjectChanged { } catch { preconditionFailure("wrong error: \(error)") }
             }
-            do { try SubjectAdmission.admit(registered,observe:{ _,_ in nil }); preconditionFailure("absent subject admitted") } catch DriveError.subjectChanged { }
+            do { try SubjectAdmission.admit(registered,observe:{ _,_ in nil }); preconditionFailure("absent subject admitted") } catch DriveError.subjectChanged { } catch { preconditionFailure("wrong error: \(error)") }
             // Event fields: window number, click count and pressure; the event has no global destination.
             let pidDown = try mouseEvent(.leftMouseDown,at:target,identity:registered), pidUp = try mouseEvent(.leftMouseUp,at:target,identity:registered)
             let pidMove = try mouseEvent(.mouseMoved,at:target,identity:registered)
@@ -458,14 +458,14 @@ final class ButtonGuard: @unchecked Sendable {
             // The poster sends only to the registered pid, admits before every event, and never falls back.
             final class Sent { var pids: [Int32] = [], types: [CGEventType] = [] }
             final class Live { var identity: SubjectIdentity? ; init(_ i: SubjectIdentity?) { identity = i } }
-            let sent = Sent(), live = Live(registered)
-            let poster = PidPoster(expected:registered,observe:{ _,_ in live.identity },send:{ sent.pids.append($1); sent.types.append($0.type) })
+            let sent = Sent(), liveBox = Live(registered)
+            let poster = PidPoster(expected:registered,observe:{ _,_ in liveBox.identity },send:{ sent.pids.append($1); sent.types.append($0.type) })
             poster.post(pidMove); poster.post(pidDown)
             precondition(sent.pids == [4242,4242] && !poster.refused)
-            live.identity = SubjectIdentity(pid:4242,startSeconds:1000,startMicroseconds:5,windowNumber:99) // window changed before the third event
+            liveBox.identity = SubjectIdentity(pid:4242,startSeconds:1000,startMicroseconds:5,windowNumber:99) // window changed before the third event
             poster.post(pidUp)
             precondition(sent.pids.count == 2 && poster.refused) // refused, nothing posted anywhere else
-            do { try poster.throwIfRefused(); preconditionFailure("refusal not reported") } catch DriveError.subjectChanged { }
+            do { try poster.throwIfRefused(); preconditionFailure("refusal not reported") } catch DriveError.subjectChanged { } catch { preconditionFailure("wrong error: \(error)") }
             // Release on termination goes to the same pid, only while the subject is still the registered one.
             for subjectGone in [false,true] {
                 let seen = Sent(), liveIdentity = Live(registered)
