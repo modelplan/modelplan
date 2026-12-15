@@ -295,7 +295,7 @@ public enum TEDesignParams {
     public enum Typography {
       public static let titleSize: Double = 13
       public static let titleHeight: Double = 16
-      public static let titleTop: Double = 11
+      public static let titleTop: Double = 10
       public static let titleInset: Double = 96
       public static let titleWeight: Double = 600
       public static let sectionSize: Double = 12
@@ -304,7 +304,8 @@ public enum TEDesignParams {
       public static let controlSize: Double = 11
       public static let controlWeight: Double = 500
       public static let keyTracking: Double = 0.22
-      public static let controlCJKFont: String = "PingFangSC-Regular"
+      public static let controlCJKFont: String = "PingFangSC-Medium"
+      public static let titleCJKFont: String = "PingFangSC-Semibold"
     }
     public enum Key {
       public static let height: Double = 24
@@ -461,6 +462,8 @@ public enum TEDesignParams {
       public static let lcdSize: Double = 11
       public static let lcdWeight: Double = 700
       public static let lcdTracking: Double = 0.66
+      public static let linkUnderlineOffset: Double = 2
+      public static let linkUnderlineWidth: Double = 1
       public static let controlGap: Double = 8
     }
   }

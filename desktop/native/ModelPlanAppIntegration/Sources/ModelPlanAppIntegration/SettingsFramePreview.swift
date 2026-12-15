@@ -40,12 +40,17 @@ import ModelPlanTEWindowLayout
         }
     }
 
+    static func configureTypography() {
+        TEWindowFrame.latinFont = StaticDockPreviewHost.teWidgetFont
+    }
+
     init(editor: SettingsEditor, presence: PulseDockPresence) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
+        Self.configureTypography()
         let frame = try TEWindowFrame(surface: surface, finish: Self.finish(editor), navigationTitles: Self.names(english: english))
         window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
         titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0

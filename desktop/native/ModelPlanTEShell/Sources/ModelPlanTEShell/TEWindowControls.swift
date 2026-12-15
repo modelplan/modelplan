@@ -64,21 +64,40 @@ struct TEWindowPalette {
   typealias K = WindowDesign.Key
   typealias T = WindowDesign.Typography
 
-  static func font(size: Double, weight: Double, text: String) -> NSFont {
-    let title = weight == T.titleWeight
-    if !title, text.unicodeScalars.contains(where: { (0x4e00...0x9fff).contains($0.value) }),
-       let font = NSFont(name: T.controlCJKFont, size: size) { return font }
-    return .systemFont(ofSize: size, weight: title ? .semibold : .medium)
+  // Match the prototype's Latin unicode-range, including punctuation embedded in Chinese.
+  static func text(_ title: String, size: CGFloat = T.controlSize, weight: Double = T.controlWeight,
+                   color: NSColor, tracking: Double = 0) -> NSMutableAttributedString {
+    let style: NSFont.Weight = weight == WindowDesign.Page.lcdWeight ? .bold : weight == T.titleWeight ? .semibold : .medium
+    let latin = TEWindowFrame.latinFont(size, style)
+    let result = NSMutableAttributedString(string: title, attributes: [.font: latin, .foregroundColor: color])
+    if tracking != 0 { result.addAttribute(.kern, value: tracking, range: NSRange(location: 0, length: result.length)) }
+    let chinese = NSFont(name: style == .semibold ? T.titleCJKFont : T.controlCJKFont, size: size)
+    var offset = 0
+    for scalar in title.unicodeScalars {
+      defer { offset += scalar.utf16.count }
+      switch scalar.value {
+      case 0...0xff, 0x2000...0x206f, 0x2190...0x2193, 0x2212, 0x2605: continue
+      default:
+        let fallback = NSFont.systemFont(ofSize: size, weight: .medium)
+        let face = scalar == "⌃" || scalar == "⌥" ? fallback : chinese ?? fallback
+        result.addAttribute(.font, value: face, range: NSRange(location: offset, length: scalar.utf16.count))
+      }
+    }
+    return result
   }
 
-  static func text(_ title: String, font: NSFont? = nil, color: NSColor, tracking: Double = 0) -> NSAttributedString {
-    NSAttributedString(string: title, attributes: [.font: font ?? Self.font(size: T.controlSize, weight: T.controlWeight, text: title), .foregroundColor: color, .kern: tracking])
+  static func printText(_ body: () -> Void) {
+    let context = NSGraphicsContext.current?.cgContext
+    context?.saveGState()
+    context?.setShouldSmoothFonts(false)
+    body()
+    context?.restoreGState()
   }
 
   static func text(_ title: NSAttributedString, in rect: NSRect, leading: Bool = false) {
     let size = title.size()
     let origin = NSPoint(x: leading ? rect.minX : rect.midX - size.width / 2, y: rect.midY - size.height / 2 + K.textLift)
-    title.draw(at: origin)
+    printText { title.draw(at: origin) }
   }
 
   static func fill(_ rect: NSRect, radius: Double, color: NSColor) {
@@ -162,6 +181,8 @@ struct TEWindowPalette {
   override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
   override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
 
+  override var isFlipped: Bool { false }
+
   override func highlight(_ flag: Bool) {
     super.highlight(flag)
     onHighlight?(flag)
@@ -170,7 +191,7 @@ struct TEWindowPalette {
   override func draw(_ dirtyRect: NSRect) {
     let t = WindowDesign.Typography.self
     let ink = palette.lightInk
-    let legend = TEWindowDrawing.text(title, font: TEWindowDrawing.font(size: t.sectionSize, weight: t.sectionWeight, text: title), color: ink)
+    let legend = TEWindowDrawing.text(title, size: t.sectionSize, weight: t.sectionWeight, color: ink)
     let box = bounds.offsetBy(dx: t.sectionLegendInset, dy: 0)
     TEWindowDrawing.text(legend, in: box, leading: true)
     if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: ink) }
@@ -278,7 +299,6 @@ struct TEWindowPalette {
 
 @MainActor private final class TEWindowRockerSegments: NSSegmentedControl {
   var palette = TEWindowPalette(finish: .silver)
-  var labelFont: NSFont?
   override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
   override var wantsDefaultClipping: Bool { false }
   override var isFlipped: Bool { false }
@@ -314,7 +334,7 @@ struct TEWindowPalette {
         }
       }
       let ink = active ? palette.rockerOnInk : palette.rockerOffInk
-      TEWindowDrawing.text(TEWindowDrawing.text(label(forSegment: index) ?? "", font: labelFont, color: ink), in: segment)
+      TEWindowDrawing.text(TEWindowDrawing.text(label(forSegment: index) ?? "", color: ink), in: segment)
       left += width
     }
     if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: palette.lightInk) }
@@ -339,22 +359,19 @@ struct TEWindowPalette {
     }
   }
 
-  public init(labels: [String], selected: Int, finish: TEWindowFrame.Finish = .silver,
-              font: ((CGFloat, NSFont.Weight) -> NSFont)? = nil) {
+  public init(labels: [String], selected: Int, finish: TEWindowFrame.Finish = .silver) {
     let r = WindowDesign.Rocker.self
     var params = TEControlParameters.d26.lever
     params.positions = max(1, labels.count)
     machine = TELeverMachine(selected: selected, params: params, clock: TESystemClock())
-    let labelFont = font?(WindowDesign.Typography.controlSize, .medium)
     let widths = labels.map { label in
-      let ink = TEWindowDrawing.text(label, font: labelFont, color: .black)
+      let ink = TEWindowDrawing.text(label, color: .black)
       return max(r.segmentMinWidth, round(ink.size().width + 2 * r.textPad))
     }
     size = NSSize(width: widths.reduce(2 * r.inset, +), height: r.height)
     segments = TEWindowRockerSegments(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
     super.init(frame: NSRect(origin: .zero, size: size))
     segments.palette = TEWindowPalette(finish: finish)
-    segments.labelFont = labelFont
     segments.focusRingType = .none
     segments.target = self
     segments.action = #selector(selectNativeSegment)

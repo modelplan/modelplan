@@ -116,10 +116,9 @@ public struct TESettingsGroup {
 
   private func attributed(_ text: String, size: Double, weight: Double, lineHeight: Double, color: NSColor,
                           tracking: Double = 0) -> NSAttributedString {
-    NSAttributedString(string: text, attributes: [
-      .font: TEWindowDrawing.font(size: size, weight: weight, text: text),
-      .foregroundColor: color, .kern: tracking, .paragraphStyle: paragraph(height: lineHeight),
-    ])
+    let label = TEWindowDrawing.text(text, size: size, weight: weight, color: color, tracking: tracking)
+    label.addAttribute(.paragraphStyle, value: paragraph(height: lineHeight), range: NSRange(location: 0, length: label.length))
+    return label
   }
 
   private func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
@@ -130,7 +129,7 @@ public struct TESettingsGroup {
   }
 
   private func makeLabel(_ text: NSAttributedString, frame: NSRect) -> NSTextField {
-    let field = NSTextField(labelWithString: "")
+    let field = TEWindowLabel(labelWithString: "")
     field.attributedStringValue = text
     field.maximumNumberOfLines = 0
     field.lineBreakMode = .byWordWrapping
